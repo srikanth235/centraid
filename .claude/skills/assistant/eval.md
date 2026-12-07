@@ -6,12 +6,12 @@
 
 Evaluation measures exact-match and domain safety across twelve slices (`crates/assist-eval/src/score.rs`), including:
 
-- In-distribution single-turn `act`, `query`, `guide`, and `chat` routing.
+- In-distribution single-turn `do`, `find`, `calc`, `open`, `chat`, `more`, `undo`, and `cancel` routing.
 - Unseen phrasings and lexical variation.
 - Zero-retrain schema mutations (renamed ops, fields, and enums tested without retraining).
 - Vision + OS OCR turns (V2A / VQA).
-- Multi-turn `SESSION_STATE` (`S12`): `@s*` pagination/narrowing/exclusion, `@p0` revision/retraction, `@u0` undo, and `PendingDraft` slot completion.
-- Locker confinement (`0` secret leaks; all Locker requests route to `guide locker.* route=@screen.locker`).
+- Multi-turn & Composable (`S12`): composable `find(...)` inside `do`/`calc`/`chat`, `more(@s1)` pagination, Proposal Card slot completion, `undo()`, and `cancel()`.
+- Locker confinement (`0` secret leaks; all Locker requests route to `open("locker.wall")` or `open("locker.*")`).
 
 ## Promotion Gates
 

@@ -1487,6 +1487,8 @@ impl AssistChatState {
                     turn_id,
                     chip_id: chip_id.to_owned(),
                     tz: tz(door),
+                    field_name: String::new(),
+                    value: String::new(),
                 }),
             );
             let Some(wire::assist_response::Kind::Sent(sent)) = resp else {
@@ -1517,6 +1519,50 @@ impl AssistChatState {
             turn.answer = Some(*answer);
             return Some(Outcome::default());
         }
+        if let Some(rest) = tag.strip_prefix("chat:field:") {
+            let mut parts = rest.split(':');
+            let owner: u64 = parts.next()?.parse().ok()?;
+            let field_idx: usize = parts.next()?.parse().ok()?;
+            let opt_idx: usize = parts.next()?.parse().ok()?;
+            let (field_name, chip_id, value) = {
+                let change = self.turn_mut(owner)?.change.as_ref()?;
+                if change.state != ChangeState::Proposed {
+                    return Some(Outcome::default());
+                }
+                let field = change.pending.fields.get(field_idx)?;
+                let option = field.options.get(opt_idx)?;
+                (field.name.clone(), option.id.clone(), option.value.clone())
+            };
+            let session_id = self.ensure_session(door, thread)?;
+            self.next_turn_id = self.next_turn_id.saturating_add(1);
+            let turn_id = self.next_turn_id;
+            let resp = assist_call(
+                door,
+                wire::assist_request::Kind::ChipTap(wire::AssistChipTapRequest {
+                    session_id,
+                    turn_id,
+                    chip_id,
+                    tz: tz(door),
+                    field_name,
+                    value,
+                }),
+            );
+            let Some(wire::assist_response::Kind::Sent(sent)) = resp else {
+                return Some(Outcome::refuse(&words::failed_notice(EN)));
+            };
+            let Some(wire::assist_sent::Outcome::Answered(answer)) = sent.outcome else {
+                return Some(Outcome::refuse(&words::failed_notice(EN)));
+            };
+            let turn = self.turn_mut(owner)?;
+            turn.text = if answer.pending.is_some() {
+                String::new()
+            } else {
+                answer.text.clone()
+            };
+            turn.change = answer.pending.clone().map(proposed);
+            turn.answer = Some(*answer);
+            return Some(Outcome::default());
+        }
         None
     }
 
@@ -1527,7 +1573,7 @@ impl AssistChatState {
         let Some(pending_id) = self
             .turn_mut(turn_id)
             .and_then(|t| t.change.as_ref())
-            .filter(|c| c.state == ChangeState::Proposed)
+            .filter(|c| c.state == ChangeState::Proposed && (!confirm || !needs_input(&c.pending)))
             .map(|c| c.pending.pending_id.clone())
         else {
             return Outcome::default();
@@ -1697,8 +1743,60 @@ fn shown_changes(raw: &str) -> String {
         .join("\n")
 }
 
+fn needs_input(pending: &wire::AssistPending) -> bool {
+    !pending.ready
+        && !pending.fields.is_empty()
+        && pending.fields.iter().any(|f| f.missing || f.ambiguous)
+}
+
+fn change_fields(sel: &mut Sel, turn_id: u64, change: &Change) -> Vec<wire::RoomChatChangeField> {
+    change
+        .pending
+        .fields
+        .iter()
+        .enumerate()
+        .map(|(field_idx, field)| {
+            let value = if !field.display_value.is_empty() {
+                field.display_value.clone()
+            } else if field.missing || field.ambiguous {
+                "Choose…".to_owned()
+            } else {
+                String::new()
+            };
+            let choices = if change.state == ChangeState::Proposed {
+                field
+                    .options
+                    .iter()
+                    .enumerate()
+                    .map(|(opt_idx, option)| {
+                        tag(
+                            sel,
+                            &format!("live/{turn_id}/field/{field_idx}/choice/{opt_idx}"),
+                            &option.label,
+                            format!("chat:field:{turn_id}:{field_idx}:{opt_idx}"),
+                        )
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            wire::RoomChatChangeField {
+                key: field.name.clone(),
+                label: field.label.clone(),
+                value,
+                missing: field.missing,
+                ambiguous: field.ambiguous,
+                question: field.question.clone(),
+                action: None,
+                choices,
+            }
+        })
+        .collect()
+}
+
 fn change_card(sel: &mut Sel, turn_id: u64, change: &Change) -> wire::RoomChatChange {
     let steps_len = change.pending.steps.len();
+    let waiting_input = change.state == ChangeState::Proposed && needs_input(&change.pending);
     let mut card = wire::RoomChatChange {
         destructive: change.pending.destructive,
         remaining: match change.pending.more {
@@ -1706,6 +1804,7 @@ fn change_card(sel: &mut Sel, turn_id: u64, change: &Change) -> wire::RoomChatCh
             1 => words::one_more_change(EN),
             count => fill(&words::more_changes(EN), &[("count", &count.to_string())]),
         },
+        fields: change_fields(sel, turn_id, change),
         ..wire::RoomChatChange::default()
     };
     for (idx, step) in change.pending.steps.iter().enumerate() {
@@ -1750,10 +1849,22 @@ fn change_card(sel: &mut Sel, turn_id: u64, change: &Change) -> wire::RoomChatCh
         }
         card.steps.push(row);
     }
+    if change.state == ChangeState::Proposed
+        && !change.pending.editor_route.is_empty()
+        && let Some(route_key) = assist_route_to_room_key(&change.pending.editor_route)
+    {
+        card.open_editor = Some(action(
+            sel,
+            &format!("live/{turn_id}/change/open_editor"),
+            "Open in Editor",
+            Handler::Open(route_key),
+        ));
+    }
     let all_undone = change.state == ChangeState::Done
         && !change.undone.is_empty()
         && change.undone.iter().all(|u| *u);
     card.state = match &change.state {
+        ChangeState::Proposed if waiting_input => wire::RoomChatChangeState::NeedsInput,
         ChangeState::Proposed => wire::RoomChatChangeState::Proposed,
         ChangeState::Done if all_undone => wire::RoomChatChangeState::Undone,
         ChangeState::Done => wire::RoomChatChangeState::Done,
@@ -1769,13 +1880,15 @@ fn change_card(sel: &mut Sel, turn_id: u64, change: &Change) -> wire::RoomChatCh
                 }
                 _ => words::change_confirm(EN),
             };
+            let mut confirm_action = tag(
+                sel,
+                &format!("live/{turn_id}/change/confirm"),
+                &confirm_label,
+                format!("chat:confirm:{turn_id}"),
+            );
+            confirm_action.enabled = !waiting_input;
             card.actions = vec![
-                tag(
-                    sel,
-                    &format!("live/{turn_id}/change/confirm"),
-                    &confirm_label,
-                    format!("chat:confirm:{turn_id}"),
-                ),
+                confirm_action,
                 tag(
                     sel,
                     &format!("live/{turn_id}/change/dismiss"),
@@ -1834,7 +1947,104 @@ fn draft(sel: &mut Sel, fields: &mut Fields) -> (String, wire::RoomText) {
 
 #[cfg(test)]
 mod tests {
-    use super::shown_changes;
+    use std::cell::RefCell;
+
+    use super::*;
+    use crate::room::door::{Done, Refused};
+    use crate::room::ui::Ui;
+
+    struct ProposalDoor {
+        chip_taps: RefCell<Vec<wire::AssistChipTapRequest>>,
+        next_pending: wire::AssistPending,
+    }
+
+    impl Door for ProposalDoor {
+        fn undo_generation(&self) -> u64 {
+            0
+        }
+
+        fn act(&self, _: &Act) -> Result<Done, Refused> {
+            unreachable!()
+        }
+
+        fn undo(&self) -> Result<Done, Refused> {
+            unreachable!()
+        }
+
+        fn now_ms(&self) -> i64 {
+            0
+        }
+
+        fn call(&self, request: &wire::Request) -> Result<wire::Response, Refused> {
+            let Some(wire::request::Kind::Assist(assist)) = &request.kind else {
+                return Err(Refused("unexpected request".to_owned()));
+            };
+            match &assist.kind {
+                Some(wire::assist_request::Kind::ChipTap(tap)) => {
+                    self.chip_taps.borrow_mut().push(tap.clone());
+                    Ok(wire::Response {
+                        kind: Some(wire::response::Kind::Assist(wire::AssistResponse {
+                            kind: Some(wire::assist_response::Kind::Sent(wire::AssistSent {
+                                outcome: Some(wire::assist_sent::Outcome::Answered(Box::new(
+                                    wire::AssistAnswer {
+                                        text: String::new(),
+                                        pending: Some(self.next_pending.clone()),
+                                        ..Default::default()
+                                    },
+                                ))),
+                                ..Default::default()
+                            })),
+                        })),
+                    })
+                }
+                _ => Err(Refused("unexpected assist request".to_owned())),
+            }
+        }
+    }
+
+    fn incomplete_pending() -> wire::AssistPending {
+        wire::AssistPending {
+            pending_id: "p1".to_owned(),
+            ready: false,
+            op: "transaction.add".to_owned(),
+            editor_route: "@screen.money/txn/new".to_owned(),
+            steps: vec![wire::AssistPendingStep {
+                verb: "add".to_owned(),
+                kind: "txn".to_owned(),
+                title: "Coffee".to_owned(),
+                ..Default::default()
+            }],
+            fields: vec![
+                wire::AssistProposalField {
+                    name: "amount".to_owned(),
+                    label: "Amount".to_owned(),
+                    display_value: "$5.00".to_owned(),
+                    ..Default::default()
+                },
+                wire::AssistProposalField {
+                    name: "account".to_owned(),
+                    label: "Account".to_owned(),
+                    display_value: String::new(),
+                    missing: true,
+                    question: "Which account?".to_owned(),
+                    options: vec![
+                        wire::AssistProposalOption {
+                            id: "opt-checking".to_owned(),
+                            label: "Checking".to_owned(),
+                            value: "acc_checking".to_owned(),
+                        },
+                        wire::AssistProposalOption {
+                            id: "opt-cash".to_owned(),
+                            label: "Cash".to_owned(),
+                            value: "acc_cash".to_owned(),
+                        },
+                    ],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        }
+    }
 
     #[test]
     fn a_plain_add_shows_no_column_diffs() {
@@ -1846,5 +2056,127 @@ mod tests {
     fn an_edit_keeps_the_values_that_moved_and_drops_bookkeeping() {
         let raw = "Call plumber\ndue: today → Fri 9 Oct\nposition: 1.0 → 2.0\npriority: empty → 2";
         assert_eq!(shown_changes(raw), "due: today → Fri 9 Oct");
+    }
+
+    #[test]
+    fn incomplete_proposal_renders_needs_input_with_disabled_confirm_and_open_editor() {
+        let mut sel = Sel::new();
+        let card = change_card(&mut sel, 1, &proposed(incomplete_pending()));
+        let handlers = sel.finish().expect("valid selectors");
+
+        assert_eq!(card.state, wire::RoomChatChangeState::NeedsInput as i32);
+        assert_eq!(card.fields.len(), 2);
+        assert_eq!(card.fields[0].label, "Amount");
+        assert_eq!(card.fields[0].value, "$5.00");
+        assert!(!card.fields[0].missing);
+        assert_eq!(card.fields[1].label, "Account");
+        assert_eq!(card.fields[1].value, "Choose…");
+        assert!(card.fields[1].missing);
+        assert_eq!(card.fields[1].question, "Which account?");
+        assert_eq!(card.fields[1].choices.len(), 2);
+        assert_eq!(card.fields[1].choices[0].label, "Checking");
+        assert!(card.fields[1].choices[0].enabled);
+
+        assert_eq!(card.actions.len(), 2);
+        assert!(!card.actions[0].enabled);
+        assert!(card.actions[1].enabled);
+
+        let editor = card.open_editor.expect("open_editor populated");
+        assert_eq!(editor.label, "Open in Editor");
+        assert_eq!(
+            handlers.get(&editor.selector_id),
+            Some(&Handler::Open("money/txn/new".to_owned()))
+        );
+    }
+
+    #[test]
+    fn tapping_field_choice_dispatches_chip_tap_and_promotes_proposal_to_ready() {
+        let mut state = AssistChatState {
+            session_id: Some(7),
+            next_turn_id: 1,
+            live_turns: vec![LiveTurn {
+                turn_id: 1,
+                question: "Log $5 coffee".to_owned(),
+                attachments: Vec::new(),
+                text: String::new(),
+                activity: String::new(),
+                end: End::Answered,
+                answer: None,
+                cards: Vec::new(),
+                change: Some(proposed(incomplete_pending())),
+            }],
+            ..Default::default()
+        };
+
+        let mut sel = Sel::new();
+        let initial_msgs = state.messages(&mut sel);
+        let handlers = sel.finish().expect("valid selectors");
+        let initial_card = initial_msgs[1].change.as_ref().expect("proposal card");
+        let choice_selector = &initial_card.fields[1].choices[0].selector_id;
+        let Handler::Tag(choice_tag) = handlers
+            .get(choice_selector)
+            .cloned()
+            .expect("choice handler")
+        else {
+            panic!("expected tag handler for field choice");
+        };
+
+        let ready_pending = wire::AssistPending {
+            pending_id: "p1".to_owned(),
+            ready: true,
+            op: "transaction.add".to_owned(),
+            editor_route: "@screen.money/txn/new".to_owned(),
+            steps: vec![wire::AssistPendingStep {
+                verb: "add".to_owned(),
+                kind: "txn".to_owned(),
+                title: "Coffee".to_owned(),
+                ..Default::default()
+            }],
+            fields: vec![
+                wire::AssistProposalField {
+                    name: "amount".to_owned(),
+                    label: "Amount".to_owned(),
+                    display_value: "$5.00".to_owned(),
+                    ..Default::default()
+                },
+                wire::AssistProposalField {
+                    name: "account".to_owned(),
+                    label: "Account".to_owned(),
+                    display_value: "Checking".to_owned(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let door = ProposalDoor {
+            chip_taps: RefCell::new(Vec::new()),
+            next_pending: ready_pending,
+        };
+        let mut ui = Ui::default();
+        let mut event = Event {
+            ui: &mut ui,
+            door: &door,
+        };
+
+        let outcome = state.handle_event(&mut event, None, None, &choice_tag, &Input::Tap);
+        assert!(outcome.is_some());
+
+        let taps = door.chip_taps.borrow();
+        assert_eq!(taps.len(), 1);
+        assert_eq!(taps[0].session_id, 7);
+        assert_eq!(taps[0].chip_id, "opt-checking");
+        assert_eq!(taps[0].field_name, "account");
+        assert_eq!(taps[0].value, "acc_checking");
+
+        let mut sel2 = Sel::new();
+        let updated_msgs = state.messages(&mut sel2);
+        let updated_card = updated_msgs[1].change.as_ref().expect("updated card");
+        assert_eq!(
+            updated_card.state,
+            wire::RoomChatChangeState::Proposed as i32
+        );
+        assert!(updated_card.actions[0].enabled);
+        assert_eq!(updated_card.fields[1].value, "Checking");
+        assert!(!updated_card.fields[1].missing);
     }
 }

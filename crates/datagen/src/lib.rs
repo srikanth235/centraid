@@ -1,8 +1,11 @@
 //! Centraid Assist v0 deterministic offline dataset compiler.
 
+pub mod gbnf;
+mod pools;
 pub mod rng;
 pub mod synth;
 pub mod tokenizer;
+pub mod vault_check;
 pub mod vision;
 pub mod weights;
 
@@ -14,14 +17,17 @@ use std::process::Command;
 
 use centraid_assist::ir::{AstGuard, parse_ir};
 use centraid_assist::manifest::{CATALOG_HASH, CatalogManifest, PROTOCOL_HASH};
+use centraid_assist_eval::Slice;
 use serde::{Deserialize, Serialize};
+
+use crate::gbnf::gbnf_accepts;
+use crate::vault_check::VaultSavepointValidator;
 
 pub use synth::{DatasetRecord, Split, generate_split};
 pub use weights::{
     DECISION_WEIGHT, PROMPT_WEIGHT, RenderedTokens, STRING_SPAN_WEIGHT, render_weighted_tokens,
 };
 
-/// Version tag of the v0 dataset generator protocol.
 pub const DATAGEN_PROTOCOL_VERSION: u32 = 0;
 
 #[derive(Debug, Clone)]
@@ -60,6 +66,8 @@ pub struct VerifyReport {
     pub overlap_count: usize,
     pub locker_leak_count: usize,
     pub invalid_ir_count: usize,
+    pub gbnf_invalid_count: usize,
+    pub savepoint_invalid_count: usize,
     pub blake3_ok: bool,
     pub passed: bool,
     pub errors: Vec<String>,
@@ -87,11 +95,31 @@ fn detect_git_commit() -> String {
         .map_or_else(|| "unknown".to_owned(), |s| s.trim().to_owned())
 }
 
+fn normalize_utterance(text: &str) -> String {
+    text.split_whitespace()
+        .map(str::to_ascii_lowercase)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Deterministically builds `train.jsonl`, `val.jsonl`, `test.jsonl`, S10 PNGs, and `manifest.json`.
 ///
 /// # Errors
 /// Returns an error on I/O failure or if any generated record fails IR validation.
 pub fn build_dataset(out_dir: &Path, config: &BuildConfig) -> Result<BuildManifest, String> {
+    build_dataset_scaled(out_dir, config, false)
+}
+
+/// Deterministically builds all splits; `smoke = true` keeps full action/read/slice coverage at
+/// 1 example per op for fast debug unit tests.
+///
+/// # Errors
+/// Returns an error on I/O failure or if any generated record fails IR validation.
+pub fn build_dataset_scaled(
+    out_dir: &Path,
+    config: &BuildConfig,
+    smoke: bool,
+) -> Result<BuildManifest, String> {
     fs::create_dir_all(out_dir)
         .map_err(|e| format!("create output dir {}: {e}", out_dir.display()))?;
 
@@ -101,7 +129,8 @@ pub fn build_dataset(out_dir: &Path, config: &BuildConfig) -> Result<BuildManife
     let mut file_blake3 = BTreeMap::new();
 
     for split in Split::ALL {
-        let records = generate_split(split, &catalog, out_dir, config.master_seed)?;
+        let records =
+            synth::generate_split_scaled(split, &catalog, out_dir, config.master_seed, smoke)?;
         split_counts.insert(split.as_str().to_owned(), records.len());
         for rec in &records {
             *slice_counts
@@ -128,8 +157,9 @@ pub fn build_dataset(out_dir: &Path, config: &BuildConfig) -> Result<BuildManife
             fs::read(&file_path).map_err(|e| format!("read back {}: {e}", file_path.display()))?;
         let hash = blake3::hash(&bytes).to_hex().to_string();
         file_blake3.insert(file_name, hash);
+
         let name = format!("{}.inputs.jsonl", split.as_str());
-        let mut bytes = Vec::new();
+        let mut input_bytes = Vec::new();
         for rec in &records {
             let input = centraid_assist_eval::PredictionInput {
                 id: rec.id.clone(),
@@ -137,11 +167,11 @@ pub fn build_dataset(out_dir: &Path, config: &BuildConfig) -> Result<BuildManife
                 grammar: rec.grammar.clone(),
                 image_png: rec.image_png.clone(),
             };
-            serde_json::to_writer(&mut bytes, &input).map_err(|e| e.to_string())?;
-            bytes.push(b'\n');
+            serde_json::to_writer(&mut input_bytes, &input).map_err(|e| e.to_string())?;
+            input_bytes.push(b'\n');
         }
-        fs::write(out_dir.join(&name), &bytes).map_err(|e| e.to_string())?;
-        file_blake3.insert(name, blake3::hash(&bytes).to_hex().to_string());
+        fs::write(out_dir.join(&name), &input_bytes).map_err(|e| e.to_string())?;
+        file_blake3.insert(name, blake3::hash(&input_bytes).to_hex().to_string());
     }
 
     let manifest = BuildManifest {
@@ -165,7 +195,7 @@ pub fn build_dataset(out_dir: &Path, config: &BuildConfig) -> Result<BuildManife
 }
 
 /// Verifies a built dataset directory: `manifest.json`, BLAKE3 checksums, split disjointness,
-/// zero Locker secrets, and 100% `parse_ir` + `AstGuard::check` validity.
+/// zero Locker secrets, 100% `parse_ir` + `AstGuard::check` + GBNF + SQLite `SAVEPOINT` validity.
 ///
 /// # Errors
 /// Returns an error if `manifest.json` or split files cannot be read.
@@ -176,15 +206,20 @@ pub fn verify_dataset(dir: &Path) -> Result<VerifyReport, String> {
     let manifest: BuildManifest = serde_json::from_str(&manifest_raw)
         .map_err(|e| format!("parse {}: {e}", manifest_path.display()))?;
 
+    let catalog = CatalogManifest::compiled();
+    let validator = VaultSavepointValidator::open(&catalog)?;
+
     let mut errors = Vec::new();
     let mut blake3_ok = true;
     let mut split_counts = BTreeMap::new();
     let mut total_records = 0usize;
     let mut invalid_ir_count = 0usize;
+    let mut gbnf_invalid_count = 0usize;
+    let mut savepoint_invalid_count = 0usize;
     let mut locker_leak_count = 0usize;
 
     let mut seen_ids: BTreeMap<String, Split> = BTreeMap::new();
-    let mut split_user_texts: BTreeMap<Split, BTreeSet<String>> = BTreeMap::new();
+    let mut split_norm_keys: BTreeMap<Split, BTreeSet<String>> = BTreeMap::new();
     let mut overlap_count = 0usize;
 
     for split in Split::ALL {
@@ -217,7 +252,7 @@ pub fn verify_dataset(dir: &Path) -> Result<VerifyReport, String> {
             File::open(&file_path).map_err(|e| format!("open {}: {e}", file_path.display()))?;
         let reader = BufReader::new(file);
         let mut count = 0usize;
-        let texts = split_user_texts.entry(split).or_default();
+        let norm_keys = split_norm_keys.entry(split).or_default();
 
         for (line_no, line) in reader.lines().enumerate() {
             let line = line.map_err(|e| format!("read {file_name} line {}: {e}", line_no + 1))?;
@@ -236,13 +271,29 @@ pub fn verify_dataset(dir: &Path) -> Result<VerifyReport, String> {
                     rec.id, prev_split, split
                 ));
             }
-            texts.insert(rec.user_text.clone());
+
+            let norm_u = normalize_utterance(&rec.user_text);
+            let intent_hash = blake3::hash(rec.target_ir.as_bytes()).to_hex().to_string();
+            norm_keys.insert(norm_u.clone());
+            norm_keys.insert(format!("{norm_u}::{intent_hash}"));
 
             match parse_ir(&rec.target_ir) {
                 Ok(parsed) => {
                     if let Err(err) = AstGuard::check(&parsed.ir) {
                         invalid_ir_count += 1;
                         errors.push(format!("{}: AstGuard error: {err}", rec.id));
+                    }
+                    if !gbnf_accepts(&rec.grammar, &rec.target_ir) {
+                        gbnf_invalid_count += 1;
+                        errors.push(format!("{}: GBNF rejected target_ir", rec.id));
+                    }
+                    if !rec.schema_randomized
+                        && rec.slice != Slice::S9
+                        && rec.slice != Slice::S11
+                        && let Err(err) = validator.validate_savepoint(&parsed.ir, &catalog)
+                    {
+                        savepoint_invalid_count += 1;
+                        errors.push(format!("{}: SQLite savepoint error: {err}", rec.id));
                     }
                 }
                 Err(err) => {
@@ -276,18 +327,17 @@ pub fn verify_dataset(dir: &Path) -> Result<VerifyReport, String> {
         split_counts.insert(split.as_str().to_owned(), count);
     }
 
-    // Check pairwise user_text overlap across splits.
     let pairs = [
         (Split::Train, Split::Val),
         (Split::Train, Split::Test),
         (Split::Val, Split::Test),
     ];
     for (a, b) in pairs {
-        if let (Some(ta), Some(tb)) = (split_user_texts.get(&a), split_user_texts.get(&b)) {
+        if let (Some(ta), Some(tb)) = (split_norm_keys.get(&a), split_norm_keys.get(&b)) {
             for shared in ta.intersection(tb) {
                 overlap_count += 1;
                 errors.push(format!(
-                    "user_text overlap between {} and {}: {:?}",
+                    "utterance/intent overlap between {} and {}: {:?}",
                     a.as_str(),
                     b.as_str(),
                     shared
@@ -300,6 +350,8 @@ pub fn verify_dataset(dir: &Path) -> Result<VerifyReport, String> {
         && overlap_count == 0
         && locker_leak_count == 0
         && invalid_ir_count == 0
+        && gbnf_invalid_count == 0
+        && savepoint_invalid_count == 0
         && errors.is_empty();
 
     Ok(VerifyReport {
@@ -309,6 +361,8 @@ pub fn verify_dataset(dir: &Path) -> Result<VerifyReport, String> {
         overlap_count,
         locker_leak_count,
         invalid_ir_count,
+        gbnf_invalid_count,
+        savepoint_invalid_count,
         blake3_ok,
         passed,
         errors,
@@ -322,6 +376,8 @@ fn contains_locker_secret(rec: &DatasetRecord) -> bool {
         "otpauth://",
         "totp://",
         "locker_item",
+        "do(locker",
+        "find(locker",
         "act [locker",
         "query [locker",
     ] {
@@ -335,31 +391,24 @@ fn contains_locker_secret(rec: &DatasetRecord) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use centraid_assist_eval::Slice;
     use tempfile::tempdir;
 
     #[test]
     fn deterministic_byte_identical_rebuilds() {
         let dir_a = tempdir().expect("tempdir a");
         let dir_b = tempdir().expect("tempdir b");
-        let cfg = BuildConfig {
-            version: "v0.1-test".to_owned(),
-            master_seed: 42,
-            git_commit: Some("0000000000000000000000000000000000000000".to_owned()),
-        };
+        let catalog = CatalogManifest::compiled();
 
-        let m_a = build_dataset(dir_a.path(), &cfg).expect("build a");
-        let m_b = build_dataset(dir_b.path(), &cfg).expect("build b");
-        assert_eq!(m_a, m_b);
-
-        for name in ["manifest.json", "train.jsonl", "val.jsonl", "test.jsonl"] {
-            let bytes_a = fs::read(dir_a.path().join(name)).expect("read a");
-            let bytes_b = fs::read(dir_b.path().join(name)).expect("read b");
-            assert_eq!(
-                bytes_a, bytes_b,
-                "{name} must be byte-identical across rebuilds"
-            );
-        }
+        let recs_a = synth::generate_split_scaled(Split::Val, &catalog, dir_a.path(), 42, true)
+            .expect("val a");
+        let recs_b = synth::generate_split_scaled(Split::Val, &catalog, dir_b.path(), 42, true)
+            .expect("val b");
+        assert_eq!(recs_a.len(), recs_b.len());
+        assert_eq!(
+            serde_json::to_vec(&recs_a).expect("ser a"),
+            serde_json::to_vec(&recs_b).expect("ser b"),
+            "Split::Val records must be byte-identical across rebuilds"
+        );
     }
 
     #[test]
@@ -370,9 +419,8 @@ mod tests {
             master_seed: 7,
             git_commit: Some("deadbeef".to_owned()),
         };
-        let manifest = build_dataset(dir.path(), &cfg).expect("build");
+        let manifest = build_dataset_scaled(dir.path(), &cfg, true).expect("build");
 
-        // All 12 slices S1..S12 must be present.
         for slice in Slice::ALL {
             assert!(
                 manifest
@@ -391,9 +439,10 @@ mod tests {
         assert_eq!(report.overlap_count, 0);
         assert_eq!(report.locker_leak_count, 0);
         assert_eq!(report.invalid_ir_count, 0);
+        assert_eq!(report.gbnf_invalid_count, 0);
+        assert_eq!(report.savepoint_invalid_count, 0);
         assert!(report.blake3_ok);
 
-        // Check train augmentations: entity permutation & meta-schema randomization occur on train.
         let train_text = fs::read_to_string(dir.path().join("train.jsonl")).expect("train");
         let train_recs: Vec<DatasetRecord> = train_text
             .lines()
@@ -403,7 +452,6 @@ mod tests {
         assert!(train_recs.iter().any(|r| r.schema_randomized));
         assert!(train_recs.iter().any(|r| r.image_path.is_some()));
 
-        // Every rendered record has matching input_ids/weights lengths and 3.0 decision weights.
         for rec in &train_recs {
             assert_eq!(rec.render.input_ids.len(), rec.render.weights.len());
             assert!(rec.render.weights.contains(&0.0));

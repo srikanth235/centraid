@@ -9,6 +9,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -60,6 +62,7 @@ import centraid.core.v1.RoomAction
 import centraid.core.v1.RoomChange
 import centraid.core.v1.RoomChatBanner
 import centraid.core.v1.RoomChatChange
+import centraid.core.v1.RoomChatChangeField
 import centraid.core.v1.RoomChatChangeState
 import centraid.core.v1.RoomTone
 import centraid.core.v1.RoomChatChangeStep
@@ -469,6 +472,8 @@ private fun ChatListening(label: String, level: Float, transcript: String) {
 private fun ChatChangeCard(change: RoomChatChange, onTap: (String) -> Unit) {
     val shell = appAccent("")
     val done = change.state == RoomChatChangeState.ROOM_CHAT_CHANGE_STATE_DONE
+    val interactive = change.state == RoomChatChangeState.ROOM_CHAT_CHANGE_STATE_PROPOSED ||
+        change.state == RoomChatChangeState.ROOM_CHAT_CHANGE_STATE_NEEDS_INPUT
     Column(
         Modifier
             .fillMaxWidth()
@@ -479,19 +484,26 @@ private fun ChatChangeCard(change: RoomChatChange, onTap: (String) -> Unit) {
     ) {
         Text(change.heading.uppercase(), color = Surface.meta, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.4.sp)
         change.steps.forEach { step -> ChatChangeStep(step, done, onTap) }
+        if (change.fields.isNotEmpty()) ChatChangeFields(change.fields, onTap)
         if (change.remaining.isNotEmpty()) Text(change.remaining, color = Surface.meta, fontSize = 13.sp)
-        if (change.state == RoomChatChangeState.ROOM_CHAT_CHANGE_STATE_PROPOSED && change.actions.isNotEmpty()) {
+        if (interactive && change.actions.isNotEmpty()) {
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 change.actions.forEachIndexed { index, action ->
                     val primary = index == 0
                     val fill = when {
                         !primary -> Surface.card
+                        !action.enabled -> Surface.border
                         change.destructive || action.destructive -> StateColor.Red.fill
                         else -> shell.fill
                     }
+                    val textColor = when {
+                        !primary -> Surface.ink
+                        !action.enabled -> Surface.meta
+                        else -> shell.onFill
+                    }
                     Text(
                         action.label,
-                        color = if (primary) shell.onFill else Surface.ink,
+                        color = textColor,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
                         textAlign = TextAlign.Center,
@@ -507,6 +519,26 @@ private fun ChatChangeCard(change: RoomChatChange, onTap: (String) -> Unit) {
                 }
             }
         }
+        if (interactive) {
+            change.open_editor?.takeIf { it.label.isNotEmpty() }?.let { editor ->
+                Text(
+                    editor.label,
+                    color = Surface.ink,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                        .clip(CircleShape)
+                        .background(Surface.card)
+                        .border(1.dp, Surface.border, CircleShape)
+                        .clickable(enabled = editor.enabled) { onTap(editor.selector_id) }
+                        .testTag(editor.selector_id)
+                        .padding(vertical = 8.dp),
+                )
+            }
+        }
         if (change.note.isNotEmpty()) {
             Text(
                 change.note,
@@ -514,6 +546,88 @@ private fun ChatChangeCard(change: RoomChatChange, onTap: (String) -> Unit) {
                 fontSize = 13.sp,
                 modifier = Modifier.padding(top = 10.dp),
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ChatChangeFields(fields: List<RoomChatChangeField>, onTap: (String) -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().padding(top = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            fields.forEach { field ->
+                val attention = field.missing || field.ambiguous
+                val text = when {
+                    field.label.isNotEmpty() && field.value_.isNotEmpty() -> "${field.label}: ${field.value_}"
+                    field.label.isNotEmpty() -> field.label
+                    else -> field.value_
+                }
+                val action = field.action
+                Text(
+                    text,
+                    color = if (attention) StateColor.Amber.text else Surface.ink,
+                    fontSize = 13.sp,
+                    fontWeight = if (attention) FontWeight.SemiBold else FontWeight.Normal,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(if (attention) StateColor.Amber.tint else Surface.fill)
+                        .border(1.dp, if (attention) StateColor.Amber.fill else Surface.line, CircleShape)
+                        .then(
+                            if (action != null) {
+                                Modifier
+                                    .clickable(enabled = action.enabled) { onTap(action.selector_id) }
+                                    .testTag(action.selector_id)
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                )
+            }
+        }
+        fields.forEach { field ->
+            if (field.question.isNotEmpty() || field.choices.isNotEmpty()) {
+                val attention = field.missing || field.ambiguous
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (field.question.isNotEmpty()) {
+                        Text(
+                            field.question,
+                            color = if (attention) StateColor.Amber.text else Surface.meta,
+                            fontSize = 13.sp,
+                        )
+                    }
+                    if (field.choices.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            field.choices.forEach { choice ->
+                                Text(
+                                    choice.label,
+                                    color = Surface.ink,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(Surface.card)
+                                        .border(1.dp, Surface.border, CircleShape)
+                                        .clickable(enabled = choice.enabled) { onTap(choice.selector_id) }
+                                        .testTag(choice.selector_id)
+                                        .heightIn(min = 36.dp)
+                                        .wrapContentHeight(Alignment.CenterVertically)
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

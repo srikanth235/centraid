@@ -11,7 +11,9 @@ use centraid_api_proto::core_v1 as wire;
 use centraid_assist::ground::{CeixHit, ScreenFocus};
 use centraid_assist::ir::{ActCall, Handle, QueryCall, SlotValue};
 use centraid_assist::result::{CARD_CAP, Card};
-use centraid_assist::state::{EntityHandle, PendingProposal, SessionState};
+use centraid_assist::state::{
+    EntityHandle, Proposal, ProposalField, ProposalOption, SessionState, WorkingSet,
+};
 use centraid_assist::turn::{CommitOutcome, QueryResult, SavepointPreview, VaultDoor};
 use centraid_vault::commands::Registry;
 use centraid_vault::{Principal, Vault};
@@ -21,8 +23,6 @@ use crate::events::{ChangeFeed, EventQueue};
 
 const MAX_ATOMIC_STEPS: usize = 512;
 
-/// Rich preview returned by [`CoreDoor::dry_run_savepoint_detailed`], carrying wire-ready
-/// [`wire::AssistPendingStep`] summaries alongside [`SavepointPreview`].
 #[derive(Debug, Clone)]
 pub struct DetailedPreview {
     pub preview: SavepointPreview,
@@ -31,12 +31,28 @@ pub struct DetailedPreview {
     pub more: u32,
 }
 
-/// Rich commit outcome carrying [`wire::AssistUndo`] entries for the wire response.
 #[derive(Debug, Clone)]
 pub struct DetailedCommit {
     pub outcome: CommitOutcome,
     pub undo: Vec<wire::AssistUndo>,
     pub complete_undo: bool,
+}
+
+enum ExecutionMode<'a> {
+    Preview {
+        pre_images: &'a mut BTreeMap<String, String>,
+        observed: &'a mut BTreeMap<String, Value>,
+        resolved_calls: &'a mut Vec<ActCall>,
+        steps: &'a mut Vec<wire::AssistPendingStep>,
+        verbs: &'a mut Vec<String>,
+        summary_lines: &'a mut Vec<String>,
+        any_destructive: &'a mut bool,
+    },
+    Commit {
+        proposal_id: &'a str,
+        receipts: &'a mut Vec<super::changes::Receipt>,
+        committed_entities: &'a mut Vec<EntityHandle>,
+    },
 }
 
 fn preview_abort() -> centraid_vault::VaultError {
@@ -91,8 +107,6 @@ fn app_for_prefix(prefix: &str) -> &'static str {
     }
 }
 
-/// The catalogue's paired inverse over the row a write touched (a reminder Chat added goes to the
-/// trash). Empty when the action pairs with none: Undo is then not offered.
 fn paired_undo(app: &str, command: &str, entity_id: &str) -> wire::AssistUndo {
     let pair = centraid_domain::ACTIONS
         .iter()
@@ -116,7 +130,6 @@ fn paired_undo(app: &str, command: &str, entity_id: &str) -> wire::AssistUndo {
     }
 }
 
-/// Resolves an `ActCall.op` to `(app, action_name, command_name)`.
 fn resolve_op(op: &str) -> (&'static str, String, String) {
     if let Some(decl) = centraid_domain::ACTIONS
         .iter()
@@ -129,8 +142,111 @@ fn resolve_op(op: &str) -> (&'static str, String, String) {
     (app, String::new(), op.to_owned())
 }
 
-/// Core vault door bridging `centraid-assist` to the open [`Vault`] without opening a second
-/// connection.
+fn proposal_option_to_wire(opt: &ProposalOption) -> wire::AssistProposalOption {
+    wire::AssistProposalOption {
+        id: opt.id.clone(),
+        label: opt.label.clone(),
+        value: opt.value.clone(),
+    }
+}
+
+fn proposal_field_to_wire(field: &ProposalField) -> wire::AssistProposalField {
+    wire::AssistProposalField {
+        name: field.name.clone(),
+        label: field.label.clone(),
+        display_value: field.display_value.clone(),
+        missing: field.missing,
+        ambiguous: field.ambiguous,
+        question: field.question.clone(),
+        options: field.options.iter().map(proposal_option_to_wire).collect(),
+    }
+}
+
+fn slot_text(slots: &BTreeMap<String, SlotValue>, key: &str) -> Option<String> {
+    match slots.get(key)? {
+        SlotValue::Text(s) | SlotValue::Enum(s) => Some(s.clone()),
+        SlotValue::Bool(b) => Some(b.to_string()),
+        SlotValue::Json(v) => v.as_str().map(str::to_owned),
+        SlotValue::Handle(Handle::Date(s) | Handle::Money(s) | Handle::Number(s)) => {
+            Some(s.clone())
+        }
+        _ => None,
+    }
+}
+
+#[must_use]
+pub fn proposal_to_wire(
+    proposal: &Proposal,
+    cached: Option<&wire::AssistPending>,
+) -> wire::AssistPending {
+    let op = if proposal.op.is_empty() {
+        proposal
+            .calls
+            .first()
+            .map(|c| c.op.clone())
+            .unwrap_or_default()
+    } else {
+        proposal.op.clone()
+    };
+    let fields = proposal.fields.iter().map(proposal_field_to_wire).collect();
+    let editor_route = proposal.editor_route.clone().unwrap_or_default();
+
+    if let Some(c) = cached.filter(|c| c.pending_id == proposal.id) {
+        return wire::AssistPending {
+            pending_id: proposal.id.clone(),
+            verbs: c.verbs.clone(),
+            steps: c.steps.clone(),
+            destructive: proposal.destructive,
+            more: c.more,
+            ready: proposal.ready,
+            fields,
+            editor_route,
+            op,
+        };
+    }
+
+    let mut verbs = Vec::with_capacity(proposal.calls.len());
+    let mut steps = Vec::with_capacity(proposal.calls.len());
+    for call in &proposal.calls {
+        let (_, _, command) = resolve_op(&call.op);
+        let verb = command.split('.').nth(1).unwrap_or(&command).to_owned();
+        let kind = command.split('.').next().unwrap_or("item").to_owned();
+        let title = slot_text(&call.slots, "title")
+            .or_else(|| slot_text(&call.slots, "name"))
+            .unwrap_or_default();
+        let when = slot_text(&call.slots, "due")
+            .or_else(|| slot_text(&call.slots, "starts"))
+            .unwrap_or_default();
+        let summary = if title.is_empty() {
+            format!("{verb} {kind}")
+        } else {
+            format!("{verb} {kind} \"{title}\"")
+        };
+        verbs.push(verb.clone());
+        steps.push(wire::AssistPendingStep {
+            verb,
+            kind,
+            title,
+            summary,
+            destructive: is_destructive_op(&command),
+            when,
+            changes: String::new(),
+        });
+    }
+
+    wire::AssistPending {
+        pending_id: proposal.id.clone(),
+        verbs,
+        steps,
+        destructive: proposal.destructive,
+        more: 0,
+        ready: proposal.ready,
+        fields,
+        editor_route,
+        op,
+    }
+}
+
 pub struct CoreDoor {
     vault: Arc<Mutex<Option<Vault>>>,
     registry: Arc<Registry>,
@@ -141,6 +257,7 @@ pub struct CoreDoor {
     seq: AtomicU64,
     focused: String,
     visible: Vec<String>,
+    working_sets: Mutex<Vec<WorkingSet>>,
     pub(super) pending: Mutex<Option<wire::AssistPending>>,
 }
 
@@ -163,6 +280,7 @@ impl CoreDoor {
             seq: AtomicU64::new(0),
             focused: String::new(),
             visible: Vec::new(),
+            working_sets: Mutex::default(),
             pending: Mutex::default(),
         }
     }
@@ -170,6 +288,14 @@ impl CoreDoor {
     pub(super) fn with_focus(mut self, focused: &str, visible: &[String]) -> Self {
         self.focused = focused.to_owned();
         self.visible = visible.iter().take(CARD_CAP).cloned().collect();
+        self
+    }
+
+    pub(super) fn with_working_sets(self, sets: &[WorkingSet]) -> Self {
+        *self
+            .working_sets
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = sets.to_vec();
         self
     }
 
@@ -189,6 +315,229 @@ impl CoreDoor {
         format!("{prefix}-{n}")
     }
 
+    fn execute_steps(
+        &self,
+        vault: &Vault,
+        outer: &centraid_vault::CommitTx<'_>,
+        expanded: &[ActCall],
+        changes: &ChangeFeed,
+        mode: &mut ExecutionMode<'_>,
+    ) -> Result<Option<String>, centraid_vault::VaultError> {
+        let mut cursor = 0;
+        let mut chain_ids: Vec<String> = Vec::new();
+        let mut created_in_chain: BTreeSet<String> = BTreeSet::new();
+
+        for (idx, call) in expanded.iter().enumerate() {
+            if is_locker_op(&call.op) {
+                return Ok(Some("Locker changes must be made in Locker.".to_owned()));
+            }
+            let (app, action_name, command) = resolve_op(&call.op);
+            if needs_owner_confirmation(&command, &action_name) {
+                return Ok(Some(
+                    "This action requires owner confirmation in its app.".to_owned(),
+                ));
+            }
+
+            let mut input_map =
+                match resolve_slots(outer.connection(), &command, &call.slots, &chain_ids) {
+                    Ok(map) => map,
+                    Err(err) => return Ok(Some(err)),
+                };
+
+            super::changes::protect_measurement(outer.connection(), &command, &input_map)?;
+
+            if let ExecutionMode::Preview { pre_images, .. } = mode
+                && let Some(target_id) = input_map.get("id").and_then(Value::as_str)
+                && !target_id.is_empty()
+                && !created_in_chain.contains(target_id)
+                && !pre_images.contains_key(target_id)
+            {
+                let digest = super::changes::digest(&super::changes::snapshot(
+                    outer.connection(),
+                    target_id,
+                )?);
+                pre_images.insert(target_id.to_owned(), digest);
+            }
+
+            let is_create = mints_id(&command);
+            let mut resolved_call = call.clone();
+            if is_create && !input_map.contains_key("id") {
+                let minted = vault.ids().next();
+                if matches!(mode, ExecutionMode::Preview { .. }) {
+                    resolved_call
+                        .slots
+                        .insert("id".into(), SlotValue::Text(minted.clone()));
+                    created_in_chain.insert(minted.clone());
+                }
+                input_map.insert("id".to_owned(), Value::String(minted));
+            }
+
+            let invoke_key = match mode {
+                ExecutionMode::Preview { .. } => {
+                    format!("assist.preview:{}:{}", vault.ids().next(), idx)
+                }
+                ExecutionMode::Commit { proposal_id, .. } => {
+                    format!("assist.confirm:{proposal_id}:{idx}")
+                }
+            };
+
+            let input_val = Value::Object(input_map.clone());
+            let ctx = crate::act::Ctx {
+                vault,
+                registry: &self.registry,
+                owner: &self.owner,
+                changes,
+                plane: &self.plane,
+                actor: Some("assist"),
+            };
+
+            let answer = if action_name.is_empty() || crate::catalog::app(app).is_none() {
+                crate::act::command_keyed(&ctx, &command, &invoke_key, &input_val)
+            } else {
+                let req = wire::ActRequest {
+                    app: app.to_owned(),
+                    action: action_name.clone(),
+                    input: crate::act::input_to_wire(&input_map),
+                    invoke_key: invoke_key.clone(),
+                    autosave: false,
+                };
+                crate::act::act(&ctx, &req)
+            };
+
+            let answer = match answer {
+                Ok(ans) => ans,
+                Err(err) => return Ok(Some(format!("{command}: {err}"))),
+            };
+            if answer.status != wire::ActStatus::Executed as i32 {
+                let reason = if answer.reason.is_empty() {
+                    format!("{command} was refused")
+                } else {
+                    answer.reason
+                };
+                return Ok(Some(reason));
+            }
+
+            let out_json: Value = serde_json::from_slice(&answer.output).unwrap_or(Value::Null);
+            let step_id = out_json
+                .get("id")
+                .and_then(Value::as_str)
+                .or_else(|| input_map.get("id").and_then(Value::as_str))
+                .unwrap_or_default()
+                .to_owned();
+            if is_create && !step_id.is_empty() {
+                created_in_chain.insert(step_id.clone());
+            }
+            chain_ids.push(step_id.clone());
+
+            match mode {
+                ExecutionMode::Preview {
+                    pre_images,
+                    observed,
+                    resolved_calls,
+                    steps,
+                    verbs,
+                    summary_lines,
+                    any_destructive,
+                } => {
+                    resolved_calls.push(resolved_call);
+                    let mut row_changes = super::changes::auxiliary_changes(&out_json, pre_images);
+                    let mut observed_title = String::new();
+                    outer.observe_changes(vault, &mut cursor, |id, committed, writer| {
+                        let before = super::changes::snapshot(committed, id)?;
+                        let after = super::changes::snapshot(writer, id)?;
+                        pre_images
+                            .entry(id.to_owned())
+                            .or_insert_with(|| super::changes::digest(&before));
+                        let previous = observed
+                            .insert(id.to_owned(), after.clone())
+                            .unwrap_or(before);
+                        let title = after["entity"]["title"]
+                            .as_str()
+                            .or(previous["entity"]["title"].as_str())
+                            .unwrap_or("Item");
+                        if observed_title.is_empty() && title != "Item" {
+                            observed_title = title.to_owned();
+                        }
+                        let diff = super::changes::describe(&previous, &after);
+                        if !diff.is_empty() {
+                            row_changes.push(format!("{title}\n{diff}"));
+                        }
+                        Ok(())
+                    })?;
+                    let destructive = is_destructive_op(&command);
+                    **any_destructive |= destructive;
+                    let verb = command.split('.').nth(1).unwrap_or(&command).to_owned();
+                    let kind = command.split('.').next().unwrap_or("item").to_owned();
+                    let title = input_map
+                        .get("title")
+                        .or_else(|| input_map.get("name"))
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                        .unwrap_or(observed_title);
+                    let summary = if title.is_empty() {
+                        format!("{verb} {kind}")
+                    } else {
+                        format!("{verb} {kind} \"{title}\"")
+                    };
+                    verbs.push(verb.clone());
+                    summary_lines.push(summary.clone());
+                    steps.push(wire::AssistPendingStep {
+                        verb,
+                        kind,
+                        title,
+                        summary,
+                        destructive,
+                        when: input_map
+                            .get("due")
+                            .or_else(|| input_map.get("starts"))
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned(),
+                        changes: row_changes.join("\n"),
+                    });
+                }
+                ExecutionMode::Commit {
+                    receipts,
+                    committed_entities,
+                    ..
+                } => {
+                    let mut touched = BTreeSet::new();
+                    outer.observe_changes(vault, &mut cursor, |id, _, _| {
+                        touched.insert(id.to_owned());
+                        Ok(())
+                    })?;
+                    let fallback = paired_undo(app, &command, &step_id);
+                    receipts.push(super::changes::Receipt {
+                        touched,
+                        fallback,
+                        output: out_json,
+                    });
+                    if !step_id.is_empty() {
+                        let kind = command.split('.').next().unwrap_or("item").to_owned();
+                        let title = input_map
+                            .get("title")
+                            .or_else(|| input_map.get("name"))
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned();
+                        committed_entities.push(EntityHandle {
+                            handle: format!("@e{}", idx + 1),
+                            kind,
+                            entity_id: step_id,
+                            title,
+                            exact: true,
+                            last_committed: true,
+                            deleted: false,
+                        });
+                    }
+                }
+            }
+        }
+
+        Ok(None)
+    }
+
     /// Runs `calls` through real domain command handlers inside `SAVEPOINT assist_preview`,
     /// capturing real validation errors, pre-image digests, and [`wire::AssistPendingStep`]
     /// summaries, then immediately rolls back so zero rows are committed.
@@ -198,20 +547,21 @@ impl CoreDoor {
     pub fn dry_run_savepoint_detailed(
         &self,
         calls: &[ActCall],
-        _tz: &str,
+        tz: &str,
     ) -> Result<DetailedPreview, String> {
         if calls.is_empty() {
             return Err("no actions to preview".to_owned());
-        }
-        let expanded = expand_bulk_calls(calls);
-        if expanded.len() > MAX_ATOMIC_STEPS {
-            return Err("action chain exceeds maximum step limit".to_owned());
         }
 
         let _locker_guard = self
             .locker_session
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        let sets = self
+            .working_sets
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
 
         let mut pre_images: BTreeMap<String, String> = BTreeMap::new();
         let mut steps_out: Vec<wire::AssistPendingStep> = Vec::new();
@@ -226,9 +576,9 @@ impl CoreDoor {
             // Use a disconnected change feed during dry-run so nothing is published.
             let silent_events = Arc::new(EventQueue::new());
             let silent_changes = ChangeFeed::new(silent_events);
+            let now_ms = vault.clock().now_ms();
 
             let result = vault.commit(|outer| {
-                let mut cursor = 0;
                 outer
                     .connection()
                     .execute_batch("SAVEPOINT assist_preview")
@@ -236,166 +586,28 @@ impl CoreDoor {
                         centraid_vault::VaultError::from_sqlite("opening assist_preview", e)
                     })?;
 
-                let mut chain_ids: Vec<String> = Vec::new();
-                let mut created_in_chain: BTreeSet<String> = BTreeSet::new();
-
-                for (idx, call) in expanded.iter().enumerate() {
-                    if is_locker_op(&call.op) {
-                        dry_run_error = Some("Locker changes must be made in Locker.".to_owned());
-                        break;
-                    }
-                    let (app, action_name, command) = resolve_op(&call.op);
-                    if needs_owner_confirmation(&command, &action_name) {
-                        dry_run_error =
-                            Some("This action requires owner confirmation in its app.".to_owned());
-                        break;
-                    }
-
-                    let mut input_map = match resolve_slots(
-                        outer.connection(),
-                        &command,
-                        &call.slots,
-                        &chain_ids,
-                    ) {
-                        Ok(map) => map,
-                        Err(err) => {
-                            dry_run_error = Some(err);
-                            break;
-                        }
-                    };
-
-                    super::changes::protect_measurement(outer.connection(), &command, &input_map)?;
-                    if let Some(target_id) = input_map.get("id").and_then(Value::as_str)
-                        && !target_id.is_empty()
-                        && !created_in_chain.contains(target_id)
-                        && !pre_images.contains_key(target_id)
-                    {
-                        let digest = super::changes::digest(&super::changes::snapshot(
-                            outer.connection(),
-                            target_id,
-                        )?);
-                        pre_images.insert(target_id.to_owned(), digest);
-                    }
-
-                    let is_create = mints_id(&command);
-                    let mut resolved_call = call.clone();
-                    if is_create && !input_map.contains_key("id") {
-                        let minted = vault.ids().next();
-                        resolved_call
-                            .slots
-                            .insert("id".into(), SlotValue::Text(minted.clone()));
-                        created_in_chain.insert(minted.clone());
-                        input_map.insert("id".to_owned(), Value::String(minted));
-                    }
-
-                    resolved_calls.push(resolved_call);
-                    let invoke_key = format!("assist.preview:{}:{}", vault.ids().next(), idx);
-                    let input_val = Value::Object(input_map.clone());
-                    let ctx = crate::act::Ctx {
-                        vault,
-                        registry: &self.registry,
-                        owner: &self.owner,
-                        changes: &silent_changes,
-                        plane: &self.plane,
-                        actor: Some("assist"),
-                    };
-
-                    let answer = if action_name.is_empty() || crate::catalog::app(app).is_none() {
-                        crate::act::command_keyed(&ctx, &command, &invoke_key, &input_val)
-                    } else {
-                        let req = wire::ActRequest {
-                            app: app.to_owned(),
-                            action: action_name.clone(),
-                            input: crate::act::input_to_wire(&input_map),
-                            invoke_key: invoke_key.clone(),
-                            autosave: false,
+                match expand_bulk_calls(outer.connection(), calls, &sets, tz, now_ms) {
+                    Ok(expanded) => {
+                        let mut mode = ExecutionMode::Preview {
+                            pre_images: &mut pre_images,
+                            observed: &mut observed,
+                            resolved_calls: &mut resolved_calls,
+                            steps: &mut steps_out,
+                            verbs: &mut verbs,
+                            summary_lines: &mut summary_lines,
+                            any_destructive: &mut any_destructive,
                         };
-                        crate::act::act(&ctx, &req)
-                    };
-
-                    let answer = match answer {
-                        Ok(ans) => ans,
-                        Err(err) => {
-                            dry_run_error = Some(format!("{command}: {err}"));
-                            break;
-                        }
-                    };
-
-                    if answer.status != wire::ActStatus::Executed as i32 {
-                        let reason = if answer.reason.is_empty() {
-                            format!("{command} was refused")
-                        } else {
-                            answer.reason
-                        };
-                        dry_run_error = Some(reason);
-                        break;
+                        dry_run_error = self.execute_steps(
+                            vault,
+                            outer,
+                            &expanded,
+                            &silent_changes,
+                            &mut mode,
+                        )?;
                     }
-
-                    let out_json: Value =
-                        serde_json::from_slice(&answer.output).unwrap_or(Value::Null);
-                    let step_id = out_json
-                        .get("id")
-                        .and_then(Value::as_str)
-                        .or_else(|| input_map.get("id").and_then(Value::as_str))
-                        .unwrap_or_default()
-                        .to_owned();
-                    if is_create && !step_id.is_empty() {
-                        created_in_chain.insert(step_id.clone());
+                    Err(err) => {
+                        dry_run_error = Some(err);
                     }
-                    chain_ids.push(step_id);
-
-                    let mut row_changes =
-                        super::changes::auxiliary_changes(&out_json, &mut pre_images);
-                    outer.observe_changes(vault, &mut cursor, |id, committed, writer| {
-                        let before = super::changes::snapshot(committed, id)?;
-                        let after = super::changes::snapshot(writer, id)?;
-                        pre_images
-                            .entry(id.to_owned())
-                            .or_insert_with(|| super::changes::digest(&before));
-                        let previous = observed
-                            .insert(id.to_owned(), after.clone())
-                            .unwrap_or(before);
-                        let diff = super::changes::describe(&previous, &after);
-                        if !diff.is_empty() {
-                            let title = after["entity"]["title"]
-                                .as_str()
-                                .or(previous["entity"]["title"].as_str())
-                                .unwrap_or("Item");
-                            row_changes.push(format!("{title}\n{diff}"));
-                        }
-                        Ok(())
-                    })?;
-                    let destructive = is_destructive_op(&command);
-                    any_destructive |= destructive;
-                    let verb = command.split('.').nth(1).unwrap_or(&command).to_owned();
-                    let kind = command.split('.').next().unwrap_or("item").to_owned();
-                    let title = input_map
-                        .get("title")
-                        .or_else(|| input_map.get("name"))
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_owned();
-                    let summary = if title.is_empty() {
-                        format!("{verb} {kind}")
-                    } else {
-                        format!("{verb} {kind} \"{title}\"")
-                    };
-                    verbs.push(verb.clone());
-                    summary_lines.push(summary.clone());
-                    steps_out.push(wire::AssistPendingStep {
-                        verb,
-                        kind,
-                        title,
-                        summary,
-                        destructive,
-                        when: input_map
-                            .get("due")
-                            .or_else(|| input_map.get("starts"))
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned(),
-                        changes: row_changes.join("\n"),
-                    });
                 }
 
                 // Always rollback SAVEPOINT assist_preview and abort outer commit: zero rows written!
@@ -424,10 +636,20 @@ impl CoreDoor {
         let more = u32::try_from(total.saturating_sub(shown)).unwrap_or(u32::MAX);
         steps_out.truncate(shown);
 
-        let proposal = PendingProposal {
-            pending_id: self.next_id("pending"),
+        let op = resolved_calls
+            .first()
+            .map(|c| c.op.clone())
+            .unwrap_or_default();
+        let proposal = Proposal {
+            id: self.next_id("pending"),
+            op,
             calls: resolved_calls,
+            ready: true,
             destructive: any_destructive,
+            fields: Vec::new(),
+            missing_slots: Vec::new(),
+            editor_route: None,
+            summary_lines: summary_lines.clone(),
             pre_images,
         };
 
@@ -449,11 +671,10 @@ impl CoreDoor {
     /// Returns an error on vault I/O failure.
     pub fn commit_pending_detailed(
         &self,
-        proposal: &PendingProposal,
-        _tz: &str,
+        proposal: &Proposal,
+        tz: &str,
     ) -> Result<DetailedCommit, String> {
-        let expanded = expand_bulk_calls(&proposal.calls);
-        if expanded.is_empty() {
+        if proposal.calls.is_empty() {
             return Ok(DetailedCommit {
                 outcome: CommitOutcome::Refused {
                     line: "Nothing to apply.".to_owned(),
@@ -467,11 +688,17 @@ impl CoreDoor {
             .locker_session
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        let sets = self
+            .working_sets
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
 
         let mut stale = false;
         let mut refused_reason: Option<String> = None;
         let commit_result = self.with(|vault| {
             let changes = ChangeFeed::new(Arc::clone(&self.events));
+            let now_ms = vault.clock().now_ms();
             let res = vault.commit(|outer| {
                 for (id, expected) in &proposal.pre_images {
                     let current =
@@ -482,117 +709,33 @@ impl CoreDoor {
                     }
                 }
                 outer.instant(|| vault.clock().now_text());
-                let mut chain_ids: Vec<String> = Vec::new();
-                let mut cursor = 0;
-                let mut receipts = Vec::new();
-                let mut committed_entities: Vec<EntityHandle> = Vec::new();
 
-                for (idx, call) in expanded.iter().enumerate() {
-                    if is_locker_op(&call.op) {
-                        refused_reason = Some("Locker changes must be made in Locker.".to_owned());
-                        return Err(atomic_abort());
-                    }
-                    let (app, action_name, command) = resolve_op(&call.op);
-                    if needs_owner_confirmation(&command, &action_name) {
-                        refused_reason =
-                            Some("This action requires owner confirmation in its app.".to_owned());
-                        return Err(atomic_abort());
-                    }
-                    let mut input_map = match resolve_slots(
-                        outer.connection(),
-                        &command,
-                        &call.slots,
-                        &chain_ids,
-                    ) {
-                        Ok(map) => map,
+                let expanded =
+                    match expand_bulk_calls(outer.connection(), &proposal.calls, &sets, tz, now_ms)
+                    {
+                        Ok(expanded) => expanded,
                         Err(err) => {
                             refused_reason = Some(err);
                             return Err(atomic_abort());
                         }
                     };
-                    super::changes::protect_measurement(outer.connection(), &command, &input_map)?;
-                    let is_create = mints_id(&command);
-                    if is_create && !input_map.contains_key("id") {
-                        input_map.insert("id".to_owned(), Value::String(vault.ids().next()));
-                    }
-                    let invoke_key = format!("assist.confirm:{}:{idx}", proposal.pending_id);
-                    let input_val = Value::Object(input_map.clone());
-                    let ctx = crate::act::Ctx {
-                        vault,
-                        registry: &self.registry,
-                        owner: &self.owner,
-                        changes: &changes,
-                        plane: &self.plane,
-                        actor: Some("assist"),
-                    };
-                    let answer = if action_name.is_empty() || crate::catalog::app(app).is_none() {
-                        crate::act::command_keyed(&ctx, &command, &invoke_key, &input_val)
-                    } else {
-                        let req = wire::ActRequest {
-                            app: app.to_owned(),
-                            action: action_name.clone(),
-                            input: crate::act::input_to_wire(&input_map),
-                            invoke_key: invoke_key.clone(),
-                            autosave: false,
-                        };
-                        crate::act::act(&ctx, &req)
-                    };
-                    let answer = match answer {
-                        Ok(ans) => ans,
-                        Err(err) => {
-                            refused_reason = Some(format!("{command}: {err}"));
-                            return Err(atomic_abort());
-                        }
-                    };
-                    if answer.status != wire::ActStatus::Executed as i32 {
-                        refused_reason = Some(if answer.reason.is_empty() {
-                            format!("{command} was refused")
-                        } else {
-                            answer.reason
-                        });
-                        return Err(atomic_abort());
-                    }
+                if expanded.is_empty() {
+                    refused_reason = Some("Nothing to apply.".to_owned());
+                    return Err(atomic_abort());
+                }
 
-                    let out_json: Value =
-                        serde_json::from_slice(&answer.output).unwrap_or(Value::Null);
-                    let entity_id = out_json
-                        .get("id")
-                        .and_then(Value::as_str)
-                        .or_else(|| input_map.get("id").and_then(Value::as_str))
-                        .unwrap_or_default()
-                        .to_owned();
-                    chain_ids.push(entity_id.clone());
-
-                    let mut touched = BTreeSet::new();
-                    outer.observe_changes(vault, &mut cursor, |id, _, _| {
-                        touched.insert(id.to_owned());
-                        Ok(())
-                    })?;
-                    let fallback = paired_undo(app, &command, &entity_id);
-                    receipts.push(super::changes::Receipt {
-                        touched,
-                        fallback,
-                        output: out_json,
-                    });
-
-                    if !entity_id.is_empty() {
-                        let kind = command.split('.').next().unwrap_or("item").to_owned();
-                        let title = input_map
-                            .get("title")
-                            .or_else(|| input_map.get("name"))
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned();
-                        committed_entities.push(EntityHandle {
-                            handle: format!("@e{}", idx + 1),
-                            kind,
-                            entity_id,
-                            title,
-                            exact: true,
-                            last_committed: true,
-                            deleted: false,
-                        });
-                    }
+                let mut receipts = Vec::new();
+                let mut committed_entities: Vec<EntityHandle> = Vec::new();
+                let mut mode = ExecutionMode::Commit {
+                    proposal_id: &proposal.id,
+                    receipts: &mut receipts,
+                    committed_entities: &mut committed_entities,
+                };
+                if let Some(reason) =
+                    self.execute_steps(vault, outer, &expanded, &changes, &mut mode)?
+                {
+                    refused_reason = Some(reason);
+                    return Err(atomic_abort());
                 }
 
                 outer.set_producer("assist.confirm");
@@ -651,20 +794,31 @@ impl VaultDoor for CoreDoor {
     fn dry_run_savepoint(&self, calls: &[ActCall], tz: &str) -> Result<SavepointPreview, String> {
         let detailed = self.dry_run_savepoint_detailed(calls, tz)?;
         *self.pending.lock().unwrap_or_else(PoisonError::into_inner) = Some(wire::AssistPending {
-            pending_id: detailed.preview.proposal.pending_id.clone(),
+            pending_id: detailed.preview.proposal.id.clone(),
             verbs: detailed.verbs,
             steps: detailed.steps,
             destructive: detailed.preview.proposal.destructive,
             more: detailed.more,
+            ready: detailed.preview.proposal.ready,
+            fields: detailed
+                .preview
+                .proposal
+                .fields
+                .iter()
+                .map(proposal_field_to_wire)
+                .collect(),
+            editor_route: detailed
+                .preview
+                .proposal
+                .editor_route
+                .clone()
+                .unwrap_or_default(),
+            op: detailed.preview.proposal.op.clone(),
         });
         Ok(detailed.preview)
     }
 
-    fn commit_pending(
-        &self,
-        proposal: &PendingProposal,
-        tz: &str,
-    ) -> Result<CommitOutcome, String> {
+    fn commit_pending(&self, proposal: &Proposal, tz: &str) -> Result<CommitOutcome, String> {
         Ok(self.commit_pending_detailed(proposal, tz)?.outcome)
     }
 
@@ -755,32 +909,152 @@ impl VaultDoor for CoreDoor {
     }
 }
 
-fn expand_bulk_calls(calls: &[ActCall]) -> Vec<ActCall> {
+fn extract_query_ids(result: &QueryResult) -> Vec<String> {
+    if !result.working_set.entity_ids.is_empty() {
+        return result
+            .working_set
+            .entity_ids
+            .iter()
+            .filter_map(|bytes| centraid_vault::id::format_id_bytes(bytes).ok())
+            .collect();
+    }
+    result.cards.iter().map(|c| c.id.clone()).collect()
+}
+
+fn resolve_set_ids(
+    conn: &centraid_vault::rusqlite::Connection,
+    set_handle: &str,
+    sets: &[WorkingSet],
+    tz: &str,
+    now_ms: i64,
+) -> Result<Vec<String>, String> {
+    let Some(set) = sets.iter().find(|s| s.handle == set_handle) else {
+        return Err("That result set has expired.".to_owned());
+    };
+    if !set.entity_ids.is_empty() {
+        let ids: Vec<String> = set
+            .entity_ids
+            .iter()
+            .filter_map(|bytes| centraid_vault::id::format_id_bytes(bytes).ok())
+            .collect();
+        if !ids.is_empty() {
+            return Ok(ids);
+        }
+    }
+    let state = SessionState {
+        working_sets: sets.to_vec(),
+        ..SessionState::default()
+    };
+    let query = QueryCall {
+        kind: set.kind.clone(),
+        within: Some(Handle::Set(set_handle.to_owned())),
+        exclude: Vec::new(),
+        filters: BTreeMap::new(),
+        aggregate: None,
+        page: None,
+    };
+    let res = super::query::run(conn, &query, &state, tz, now_ms)?;
+    Ok(extract_query_ids(&res))
+}
+
+fn expand_bulk_calls(
+    conn: &centraid_vault::rusqlite::Connection,
+    calls: &[ActCall],
+    sets: &[WorkingSet],
+    tz: &str,
+    now_ms: i64,
+) -> Result<Vec<ActCall>, String> {
+    let state = SessionState {
+        working_sets: sets.to_vec(),
+        ..SessionState::default()
+    };
     let mut out = Vec::new();
     for call in calls {
-        let bulk_key = if matches!(call.slots.get("id"), Some(SlotValue::HandleList(_))) {
+        let mut call = call.clone();
+        let non_id_finds: Vec<(String, QueryCall)> = call
+            .slots
+            .iter()
+            .filter(|(k, _)| k.as_str() != "id" && k.as_str() != "ids")
+            .filter_map(|(k, v)| match v {
+                SlotValue::Find(inner) => Some((k.clone(), (**inner).clone())),
+                _ => None,
+            })
+            .collect();
+        for (key, query) in non_id_finds {
+            let res = super::query::run(conn, &query, &state, tz, now_ms)?;
+            let ids = extract_query_ids(&res);
+            if ids.is_empty() {
+                return Err(centraid_assist::turn::NOTHING_FOUND.to_owned());
+            }
+            let bound = if ids.len() == 1 {
+                SlotValue::Handle(Handle::Entity(ids[0].clone()))
+            } else {
+                SlotValue::HandleList(ids.into_iter().map(Handle::Entity).collect())
+            };
+            call.slots.insert(key, bound);
+        }
+
+        let target_key = if call.slots.contains_key("id") {
             Some("id")
-        } else if matches!(call.slots.get("ids"), Some(SlotValue::HandleList(_))) {
+        } else if call.slots.contains_key("ids") {
             Some("ids")
         } else {
             None
         };
-        if let Some(key) = bulk_key
-            && let Some(SlotValue::HandleList(handles)) = call.slots.get(key)
-        {
-            for handle in handles {
-                let mut single = call.clone();
-                single.slots.remove(key);
-                single
-                    .slots
-                    .insert("id".to_owned(), SlotValue::Handle(handle.clone()));
-                out.push(single);
+
+        if let Some(key) = target_key {
+            match call.slots.get(key).cloned() {
+                Some(SlotValue::HandleList(handles)) => {
+                    for handle in handles {
+                        let mut single = call.clone();
+                        single.slots.remove(key);
+                        single
+                            .slots
+                            .insert("id".to_owned(), SlotValue::Handle(handle));
+                        out.push(single);
+                    }
+                    continue;
+                }
+                Some(SlotValue::Find(inner)) => {
+                    let res = super::query::run(conn, &inner, &state, tz, now_ms)?;
+                    let ids = extract_query_ids(&res);
+                    if ids.is_empty() {
+                        return Err(centraid_assist::turn::NOTHING_FOUND.to_owned());
+                    }
+                    for id in ids {
+                        let mut single = call.clone();
+                        single.slots.remove(key);
+                        single
+                            .slots
+                            .insert("id".to_owned(), SlotValue::Handle(Handle::Entity(id)));
+                        out.push(single);
+                    }
+                    continue;
+                }
+                Some(SlotValue::Handle(Handle::Set(set_handle))) => {
+                    let ids = resolve_set_ids(conn, &set_handle, sets, tz, now_ms)?;
+                    if ids.is_empty() {
+                        return Err(centraid_assist::turn::NOTHING_FOUND.to_owned());
+                    }
+                    for id in ids {
+                        let mut single = call.clone();
+                        single.slots.remove(key);
+                        single
+                            .slots
+                            .insert("id".to_owned(), SlotValue::Handle(Handle::Entity(id)));
+                        out.push(single);
+                    }
+                    continue;
+                }
+                _ => {}
             }
-        } else {
-            out.push(call.clone());
         }
+        out.push(call);
     }
-    out
+    if out.len() > MAX_ATOMIC_STEPS {
+        return Err("action chain exceeds maximum step limit".to_owned());
+    }
+    Ok(out)
 }
 
 fn mints_id(command: &str) -> bool {
@@ -811,6 +1085,9 @@ fn resolve_slots(
                     arr.push(resolve_handle(h, chain_ids)?);
                 }
                 Value::Array(arr)
+            }
+            SlotValue::Find(_) => {
+                return Err("Nested find must be expanded before execution.".to_owned());
             }
         };
         out.insert(key.clone(), resolved);
@@ -914,8 +1191,6 @@ fn resolve_handle(handle: &Handle, chain_ids: &[String]) -> Result<Value, String
         | Handle::Entity(s)
         | Handle::Ambiguous(s)
         | Handle::Set(s)
-        | Handle::Proposal(s)
-        | Handle::Undo(s)
         | Handle::Reply(s) => Ok(Value::String(s.clone())),
     }
 }
@@ -1121,5 +1396,77 @@ mod tests {
         }];
         door.revalidate_entities(&mut ring);
         assert!(ring[0].deleted, "missing entity is marked deleted");
+    }
+
+    #[test]
+    fn bulk_find_and_set_handle_expand_atomically_through_savepoint_and_commit() {
+        let (_dir, handle) = open_test_core();
+        for i in 1..=7 {
+            handle
+                .command(
+                    "task.add",
+                    &serde_json::json!({"title": format!("Overdue {i}"), "due": "2026-01-01"}),
+                    &format!("seed-bulk-{i}"),
+                )
+                .expect("task seeded");
+        }
+
+        let door = handle.assist_door();
+        let find_open = QueryCall {
+            kind: "task".to_owned(),
+            within: None,
+            exclude: Vec::new(),
+            filters: BTreeMap::from([("status".to_owned(), SlotValue::Enum("open".to_owned()))]),
+            aggregate: None,
+            page: None,
+        };
+        let bulk_find_call = vec![ActCall {
+            op: "task.edit".to_owned(),
+            slots: BTreeMap::from([
+                (
+                    "id".to_owned(),
+                    SlotValue::Find(Box::new(find_open.clone())),
+                ),
+                ("due".to_owned(), SlotValue::Text("2026-12-08".to_owned())),
+            ]),
+        }];
+        let preview = door
+            .dry_run_savepoint_detailed(&bulk_find_call, "UTC")
+            .expect("bulk find preview succeeds");
+        assert_eq!(preview.steps.len(), 7);
+        assert_eq!(preview.preview.proposal.calls.len(), 7);
+        assert!(preview.steps.iter().all(|s| !s.title.is_empty()));
+
+        let committed = door
+            .commit_pending_detailed(&preview.preview.proposal, "UTC")
+            .expect("bulk commit succeeds");
+        assert!(matches!(committed.outcome, CommitOutcome::Applied { .. }));
+
+        let mut set = door
+            .execute_query(&find_open, "UTC")
+            .expect("query open")
+            .working_set;
+        set.handle = "@s1".to_owned();
+        let door_with_set = handle.assist_door().with_working_sets(&[set]);
+        let bulk_set_call = vec![ActCall {
+            op: "task.complete".to_owned(),
+            slots: BTreeMap::from([(
+                "id".to_owned(),
+                SlotValue::Handle(Handle::Set("@s1".to_owned())),
+            )]),
+        }];
+        let preview_set = door_with_set
+            .dry_run_savepoint_detailed(&bulk_set_call, "UTC")
+            .expect("bulk @s1 preview succeeds");
+        assert_eq!(preview_set.steps.len(), 7);
+        let settled = door_with_set
+            .commit_pending_detailed(&preview_set.preview.proposal, "UTC")
+            .expect("bulk @s1 commit succeeds");
+        assert!(matches!(settled.outcome, CommitOutcome::Applied { .. }));
+
+        let remaining = door
+            .execute_query(&find_open, "UTC")
+            .expect("query after complete");
+        assert_eq!(remaining.working_set.total_count, 0);
     }
 }

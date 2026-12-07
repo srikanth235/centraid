@@ -1,0 +1,67 @@
+{
+  "version": "v0",
+  "description": "10 shared golden fixtures for the clean-slate v0 chat assistant (#1270).",
+  "fixtures": [
+    {
+      "id": "g01_single_write",
+      "user": "Remind me to buy milk tomorrow",
+      "expected_ir": "do(task.add(title=\"Buy milk\", due=@d1))",
+      "category": "single_write"
+    },
+    {
+      "id": "g02_find_set",
+      "user": "Show my open work tasks",
+      "expected_ir": "find(task, status=open, tag=\"work\")",
+      "category": "find"
+    },
+    {
+      "id": "g03_more_page",
+      "user": "Show more",
+      "expected_ir": "more(@s1)",
+      "category": "pagination"
+    },
+    {
+      "id": "g04_calc_composable",
+      "user": "How much did I spend on coffee last month?",
+      "expected_ir": "calc(find(transaction, category=\"coffee\", date=@d1), sum, amount)",
+      "category": "calc_composable"
+    },
+    {
+      "id": "g05_chat_grounded",
+      "user": "Summarize my notes from last week",
+      "expected_ir": "chat(find(note, updated=@d1))",
+      "category": "chat_composable"
+    },
+    {
+      "id": "g06_bulk_composable_write",
+      "user": "Move my overdue work tasks to Monday",
+      "expected_ir": "do(task.edit(id=find(task, status=open, due_before=@d1), due=@d2))",
+      "category": "bulk_composable"
+    },
+    {
+      "id": "g07_locker_open_wall",
+      "user": "What is my Gmail password?",
+      "expected_ir": "open(\"locker.wall\")",
+      "category": "locker_boundary"
+    },
+    {
+      "id": "g08_session_undo_cancel",
+      "user": "Undo that",
+      "expected_ir": "undo()",
+      "category": "session_control"
+    },
+    {
+      "id": "g09_proposal_pill_edit",
+      "user": "Log $89.50 at Trader Joe's today",
+      "expected_ir": "do(transaction.add(title=\"Trader Joe's\", amount_minor=@m1, posted_on=@d1))",
+      "category": "proposal_card"
+    },
+    {
+      "id": "g10_photo_ocr_action",
+      "user": "Log this receipt",
+      "ocr": ["BLUE BOTTLE COFFEE", "TOTAL $14.50", "2026-12-07"],
+      "expected_ir": "do(transaction.add(title=\"Blue Bottle Coffee\", amount_minor=@m1, posted_on=@d1))",
+      "category": "vision_ocr"
+    }
+  ]
+}

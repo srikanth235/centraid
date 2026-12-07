@@ -1,6 +1,7 @@
 //! THE ON-DEVICE CHAT ENGINE: llama.cpp behind `centraid-assist`'s traits.
 
 pub mod adapter;
+pub mod cache;
 pub mod cartridge;
 #[cfg(feature = "engine")]
 pub mod engine;
@@ -9,6 +10,11 @@ pub mod sampling;
 #[cfg(any(feature = "engine", test))]
 mod token_embeddings;
 pub mod wire;
+
+pub use cache::{
+    DECISION_PROB_THRESHOLD, DEFAULT_IMAGE_CACHE_CAPACITY, DecisionCheckpoint, EngineCounters,
+    EngineStats, ImageCache, PrefixCache, PrefixSnapshot,
+};
 
 #[cfg(feature = "engine")]
 use std::sync::{Arc, OnceLock};

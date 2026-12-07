@@ -16,8 +16,8 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(cmd[2:4], ["--base", "/base"])
         self.assertIn("f16", cmd)
         tg = export.pin()
-        self.assertEqual(tg.LLAMA_CPP_COMMIT, "26394b4e6749a41c3633db040e0987500a5f7013")  # the commit llama-cpp-sys-2 0.1.158 vendors
-        self.assertEqual(tg.ENGINE, "llama-cpp-sys-2 0.1.158")
+        self.assertEqual(tg.LLAMA_CPP_COMMIT, "d81235049384534c167caea52b85a694f6103d14")
+        self.assertEqual(tg.ENGINE, "llama-cpp-sys-2 0.1.161")
 
     def test_a_directory_that_is_not_an_adapter_is_refused_and_a_failed_converter_says_why(self):
         tmp = Path(tempfile.mkdtemp(prefix="export-test-"))

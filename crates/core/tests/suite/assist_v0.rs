@@ -16,7 +16,11 @@ impl Model for ChatModel {
         _request: &GenerateRequest,
         on_token: &mut dyn FnMut(&str),
     ) -> Result<GenerateOutput, ModelError> {
-        let reply = "chat";
+        let reply = if _request.gbnf_grammar.is_some() {
+            "chat()"
+        } else {
+            "Hello there."
+        };
         on_token(reply);
         Ok(GenerateOutput {
             text: reply.to_owned(),
