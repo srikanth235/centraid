@@ -10,4 +10,4 @@ The content store ([#1080](https://github.com/srikanth235/centraid/issues/1080))
 
 **What it does not do.** It moves nothing over a network and opens no socket. What a transfer rule admits is the phone's pass, `centraid_core::phone::drain::Conditions`; the `plan` module that once answered it is deleted (#1080). An original the operating system's library holds is never copied in here (#1080 ruling 6): the store holds the app's own bytes and the derivatives.
 
-`tests/eviction.rs` and `tests/reopen.rs` hold the sweep's budget and a store reopened in the same process.
+`tests/suite/eviction.rs` and `tests/suite/reopen.rs` hold the sweep's budget and a store reopened in the same process.

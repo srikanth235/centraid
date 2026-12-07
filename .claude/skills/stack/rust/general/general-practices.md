@@ -276,7 +276,7 @@ reproduce -> measure (optimized build) -> find the line -> fix -> measure again 
    | --- | --- |
    | A test or request is slow | `RUST_LOG=debug cargo test --release -p <crate> --test <name> -- --nocapture`, with `tracing` spans (`#[tracing::instrument]`, `tracing` is a workspace dependency) around the suspects |
    | CPU hot spot, any function | `perf record -g` then `perf report` on the test binary, if installed (Linux); `cargo flamegraph` if installed; on macOS `xcrun xctrace record --template 'Time Profiler'` |
-   | A SQL read is slow | `EXPLAIN QUERY PLAN` (see the sqlite skill); `crates/domain/tests/read_registry.rs` plans every page query |
+   | A SQL read is slow | `EXPLAIN QUERY PLAN` (see the sqlite skill); `crates/domain/tests/suite/read_registry.rs` plans every page query |
    | Allocation churn | count allocations with a counting `#[global_allocator]` in a test, or `heaptrack` if installed |
    | Slow incremental build | `cargo build --timings` |
    | Two implementations, which is faster | a `criterion` or `divan` bench with `std::hint::black_box`; no crate here has `benches/` yet, so adding one is a new dependency to justify |

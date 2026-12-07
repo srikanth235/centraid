@@ -1,8 +1,6 @@
 # Manual skill selection and behavior evaluations
 
-These cases are a small human/model review set for whether the assistant selects the right skill and follows its guidance. They are not run by `cargo xtask rules skills`, and passing a static frontmatter, link, or router-table check does not establish that a model behaves correctly.
-
-`cargo xtask rules skills` validates every `.claude/skills/*/SKILL.md` frontmatter mapping, relative links, and router table; repository-wide relative Markdown links are also covered by `cargo xtask doc-links`.
+These cases are a small human/model review set for whether the assistant selects the right skill and follows its guidance. Static markdown links across skills and docs are checked by `cargo xtask doc-links`; passing link checks does not establish that a model behaves correctly.
 
 For each case, provide the prompt to the model with the repository available. Record the selected skill(s), the material constraints it applies, and whether the response follows the expected behavior. Evaluate the skill choice and the resulting answer separately. No model invocation or external service is part of the repository checks.
 

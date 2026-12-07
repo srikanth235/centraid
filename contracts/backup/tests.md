@@ -33,7 +33,7 @@ The v0 proofs live in these suites:
 
 The named tests for [#1191](https://github.com/srikanth235/centraid/issues/1191): one or more for every trust gap 1 to 8 and every durability gap D1 to D8, then the gate-level checks of the acceptance criteria. Written with the decisions now in the [backup skill](../../.claude/skills/backup/gateway.md) (cited as E1 to E14). Each line: `test_name` (crate, file), what the attacker does or what fault is caused and what must be observed, the checklist row that lands it. A test lands in the same pull request as its fix, so `main` is never red.
 
-The entries below preserve the existing signature, credential, takeover and durability guarantees. The engine's invariants and planted faults are exercised by `crates/vault/tests/backup_sim.rs`; core recovery suites exercise the real gateway and the singleton restore flow.
+The entries below preserve the existing signature, credential, takeover and durability guarantees. The engine's invariants and planted faults are exercised by `crates/vault/tests/suite/backup_sim.rs`; core recovery suites exercise the real gateway and the singleton restore flow.
 
 A name below is the checklist's title for the test; the function in the named file may carry a different name.
 
@@ -85,7 +85,7 @@ Layout used below: `gateway/tests/` is `crates/gateway/tests/`, `gateway/conform
 
 ### Gap 6: read-back checks 4 parts of 100,000 and a part only has to open
 
-- `the_rate_sentence_states_what_was_read` (screens, `crates/screens/tests/backup_page.rs`). Observe: the line carries `s` and `n` as read and never says "verified". B13, B16.
+- `the_rate_sentence_states_what_was_read` (screens, `crates/screens/tests/suite/backup_page.rs`). Observe: the line carries `s` and `n` as read and never says "verified". B13, B16.
 
 ### Gap 7: pairing by secret needs no proof of the vault key
 
@@ -152,7 +152,7 @@ Layout used below: `gateway/tests/` is `crates/gateway/tests/`, `gateway/conform
 
 ## #1212 regression tests
 
-- `sealed5_vectors` (media, `crates/media/tests/sealed5_vectors.rs`): pins CSB5 derived keys, vault-bound AAD, records/chunk/manifest domains, profiles, Padmé lengths, nonces, objects, and digests against `contracts/crypto/sealed5-vectors.json`.
+- `sealed5_vectors` (media, `crates/media/tests/suite/sealed5_vectors.rs`): pins CSB5 derived keys, vault-bound AAD, records/chunk/manifest domains, profiles, Padmé lengths, nonces, objects, and digests against `contracts/crypto/sealed5-vectors.json`.
 - `pack_compaction` (gateway, `gateway/tests/pack_compaction.rs`): verifies sparse packfile compaction (`>= 50%` dead bytes) after `purge` and small-pack coalescing (`< 16 MiB` up to `256 MiB`) with atomic CAS `(pack_id, pack_pos)` remap while preserving every byte and digest on `GET`, ranged `GET`, `POST /fetch`, and `scrub`.
 - `split_brain_stale_vault_with_later_timestamp_cannot_claim_over_higher_writes_head` (core, `core/tests/restore_edges.rs`): proves a stale split-brain vault with a later local timestamp (`own.last_write_ms >= head.taken_at_ms`) cannot claim over a remote head with higher `writes`; `pair` refuses `VaultMoved` and leaves the gateway's head intact.
 - `a_second_gateway_is_refused_after_local_originals_are_freed` (core, `core/tests/phone_backup.rs`): proves that a freed original does not permit a second gateway pairing; the existing gateway and confirmations remain authoritative.

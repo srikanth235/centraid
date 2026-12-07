@@ -32,12 +32,12 @@ Each file carries its own reasoning in comments.
 
 `buf` is not in the build path. `buf.gen.yaml` documents what the other consumers (Swift, Kotlin) generate, and `buf lint` / `buf breaking` are steps of `cargo xtask gate --profile pr`.
 
-`build.rs` names every file rather than globbing. `tests/tree.rs` asserts the list and the directory agree, and that there is exactly one package, declaring the package its directory implies.
+`build.rs` names every file rather than globbing. `tests/suite/tree.rs` asserts the list and the directory agree, and that there is exactly one package, declaring the package its directory implies.
 
 ## How to add a field
 
 1. Add it with a **new field number**. For persisted `ScheduleNotifications` fields, reserve both the number and name when removing a field. Process-lifetime ABI messages may remove obsolete fields without reservations because old and new shell/core artifacts never communicate; do not reuse numbers for any field that remains in the schema.
-2. Ask whether the field is `optional`. On a scalar, proto3's `optional` is the only way to tell "absent" from "the default": a `uint64 commit_seq = 3` cannot say "there is no commit yet", and `optional uint64` can. `row.proto`'s `PriorDelta` is the case where the distinction is load-bearing — absent means "no prior is known", present-and-empty means "the statement touched only the key" — and `tests/roundtrip.rs` is what holds it.
+2. Ask whether the field is `optional`. On a scalar, proto3's `optional` is the only way to tell "absent" from "the default": a `uint64 commit_seq = 3` cannot say "there is no commit yet", and `optional uint64` can. `row.proto`'s `PriorDelta` is the case where the distinction is load-bearing — absent means "no prior is known", present-and-empty means "the statement touched only the key" — and `tests/suite/roundtrip.rs` is what holds it.
 3. Write the comment before the field. A field whose meaning lives only in a lane's head is a field the next reader guesses at.
 4. Run `cargo test -p centraid-api-proto` and `cargo xtask gate --profile local`.
 5. Run `buf lint` and `buf breaking --against '.git#branch=main,subdir=crates/api-proto/proto'`.

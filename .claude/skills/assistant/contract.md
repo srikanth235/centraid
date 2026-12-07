@@ -24,10 +24,10 @@ Every structured turn decodes ~14 tokens into one of four forms ([`crates/assist
   `op(req:type, ?opt:enum[a|b(cue)]) // 5-word gloss`.
 - Top-10 candidates per turn are selected by BM25 + `embed_tokens`-SIF + sibling closure.
 - `PROTOCOL_HASH` hashes the invariant meta-protocol; `CATALOG_HASH` hashes the compile-time domain schema.
-  - Changing the meta-protocol moves `PROTOCOL_HASH` and fails `cargo xtask gate --profile pr --lane model-record`.
+  - Changing the meta-protocol moves `PROTOCOL_HASH` and fails `cargo test -p centraid-assist -- suite::model_record`.
   - Changing domain actions/fields moves `CATALOG_HASH` only; run `cargo xtask assist-drift` to inspect drift (zero-retrain meta-LoRA remains valid without forcing an immediate retrain).
 
 ## Prompt-Injection Confinement
 
 - [`crates/assist/src/escape.rs`](../../../crates/assist/src/escape.rs) (`vault_text`) breaks every control and user-defined special token of every pinned base model before vault or OCR text enters a prompt.
-- `cargo xtask gate --profile pr --lane prompt-injection` runs `crates/assist/tests/injection.rs`.
+- `cargo test -p centraid-assist -- suite::injection` runs [`crates/assist/tests/suite/injection.rs`](../../../crates/assist/tests/suite/injection.rs).

@@ -19,8 +19,8 @@ This crate seals backup objects and generates JPEG derivatives. The vault choose
 
 The committed vectors are checked and opened by these tests:
 
-- [sealed5_vectors.rs](tests/sealed5_vectors.rs) reads `contracts/crypto/sealed5-vectors.json`, pinning keys, vault identity, all three object kinds, names, nonces, framing and digests.
-- [chunk_digest_vectors.rs](tests/chunk_digest_vectors.rs) reads `contracts/crypto/chunk-digest-vectors.json`, pinning object sizes and digests at chunk boundaries.
-- [primitives.rs](tests/primitives.rs) reads `contracts/crypto/blake3-vectors.json`, pinning the keyed hash and KDF primitives.
+- [sealed5_vectors.rs](tests/suite/sealed5_vectors.rs) reads `contracts/crypto/sealed5-vectors.json`, pinning keys, vault identity, all three object kinds, names, nonces, framing and digests.
+- [chunk_digest_vectors.rs](tests/suite/chunk_digest_vectors.rs) reads `contracts/crypto/chunk-digest-vectors.json`, pinning object sizes and digests at chunk boundaries.
+- [primitives.rs](tests/suite/primitives.rs) reads `contracts/crypto/blake3-vectors.json`, pinning the keyed hash and KDF primitives.
 
 `CENTRAID_UPDATE_FIXTURES=1 cargo test -p centraid-media` regenerates these fixtures and still compares the results. Tests also cover authenticated malformed frames, cross-vault substitution, manifest bounds, buffer reuse and oversized inputs.
