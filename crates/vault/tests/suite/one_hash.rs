@@ -148,7 +148,7 @@ const SHA256_ALLOWED: &[(&str, &str)] = &[
         "its tests build a cartridge key whose digests are model files' published SHA-256; same reason as `assist-llama/src/cartridge.rs`",
     ),
     (
-        "assist/src/ground.rs",
+        "assist/src/ground/retrieve.rs",
         "reads the base model's published SHA-256 off the cartridge key to tell which model produced a grounding; same reason as `assist-llama/src/cartridge.rs`",
     ),
     (
