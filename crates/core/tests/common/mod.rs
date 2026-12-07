@@ -286,6 +286,7 @@ pub fn try_ask(
     handle: &Handle,
     kind: wire::request::Kind,
 ) -> centraid_core::Result<wire::response::Kind> {
+    let _pool = enter_memory_pool();
     writer::with_writer_credentials(kind, |request| {
         handle
             .call(&wire::Request {
@@ -391,6 +392,7 @@ pub fn stage_frame(handle: &Handle, kind: wire::stage_request::Kind) -> wire::st
 }
 
 pub fn stage(handle: &Handle, begin: wire::StageBegin, bytes: &[u8]) -> wire::StageHandle {
+    let _pool = enter_memory_pool();
     let send = |kind| stage_frame(handle, kind);
     let wire::stage_response::Kind::Begun(begun) =
         send(wire::stage_request::Kind::Begin(begin.into()))
@@ -754,6 +756,7 @@ pub fn chunk_of(
 static POOL_GATE: std::sync::RwLock<()> = std::sync::RwLock::new(());
 std::thread_local! {
     static EXCLUSIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static READ_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 pub struct MemoryLockGuard(Option<std::sync::RwLockWriteGuard<'static, ()>>);
@@ -765,8 +768,18 @@ impl Drop for MemoryLockGuard {
     }
 }
 
+pub struct MemoryPoolReadGuard(Option<std::sync::RwLockReadGuard<'static, ()>>);
+
+impl Drop for MemoryPoolReadGuard {
+    fn drop(&mut self) {
+        if self.0.take().is_some() {
+            READ_DEPTH.with(|depth| depth.set(0));
+        }
+    }
+}
+
 /// Serializes `core` backup tests whose assertions depend on uncontended access
-/// to the process-global 16 MiB backup `MemoryPool` (`drain`/`restore` helpers hold a shared
+/// to the process-global 16 MiB backup `MemoryPool` (`drain`/`restore`/`stage`/`ask` helpers hold a shared
 /// read lock, while exclusive tests take the write lock without re-entrant deadlock).
 pub fn backup_memory_lock() -> MemoryLockGuard {
     let guard = POOL_GATE
@@ -776,15 +789,15 @@ pub fn backup_memory_lock() -> MemoryLockGuard {
     MemoryLockGuard(Some(guard))
 }
 
-fn enter_memory_pool() -> Option<std::sync::RwLockReadGuard<'static, ()>> {
-    if EXCLUSIVE.with(std::cell::Cell::get) {
-        None
+fn enter_memory_pool() -> MemoryPoolReadGuard {
+    if EXCLUSIVE.with(std::cell::Cell::get) || READ_DEPTH.with(std::cell::Cell::get) > 0 {
+        MemoryPoolReadGuard(None)
     } else {
-        Some(
-            POOL_GATE
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        )
+        let guard = POOL_GATE
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        READ_DEPTH.with(|depth| depth.set(1));
+        MemoryPoolReadGuard(Some(guard))
     }
 }
 

@@ -4,11 +4,9 @@ use centraid_media::sealed::{MAX_OBJECT_BYTES, PlaintextHash};
 use centraid_vault::backup::content::{ChunkHashes, MemoryBudget, RUST_PIPELINE_BYTES};
 use common::*;
 
-static MEMORY_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
 #[test]
 fn an_unknown_size_original_uses_a_small_hash_window_beside_records_work() {
-    let _serial = MEMORY_TEST.lock().unwrap();
+    let _serial = backup_memory_lock();
     let dir = tempfile::tempdir().expect("phone");
     let handle = phone(dir.path());
     let other_work = MemoryBudget::acquire(RUST_PIPELINE_BYTES - MAX_OBJECT_BYTES - 128 * 1024)
@@ -29,7 +27,7 @@ fn an_unknown_size_original_uses_a_small_hash_window_beside_records_work() {
 
 #[test]
 fn growing_a_hash_window_accounts_for_both_allocations_and_releases_them() {
-    let _serial = MEMORY_TEST.lock().unwrap();
+    let _serial = backup_memory_lock();
     let hash = PlaintextHash::of(b"an original chunk");
     let old_bytes = 128 * std::mem::size_of::<PlaintextHash>();
     let new_bytes = 256 * std::mem::size_of::<PlaintextHash>();
