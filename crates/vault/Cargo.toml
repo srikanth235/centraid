@@ -63,3 +63,9 @@ tempfile.workspace = true
 rusqlite = { workspace = true, features = ["backup"] }
 hex.workspace = true
 centraid-ontology = { path = "../ontology" }
+
+# SQLCipher needs a crypto library. Apple builds use CommonCrypto and Linux the system's
+# libcrypto, but the Android NDK ships no OpenSSL, so Android builds compile one in. Kept
+# Android-only so the other targets keep their platform crypto.
+[target.'cfg(target_os = "android")'.dependencies]
+libsqlite3-sys = { version = "0.40", features = ["bundled-sqlcipher-vendored-openssl"] }

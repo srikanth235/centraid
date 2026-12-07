@@ -176,4 +176,4 @@ Where each lives: **rules** is a check in `cargo xtask rules` (`crates/xtask/src
 | Generated lists fresh | `generated_lists_are_fresh` | rules (the existing `git diff --exit-code` pattern) | Any L1 generated file (check lists, link shapes, sealed-column lists, blob renters, ontology table list, grace and page-size constants) differs from its generator's output |
 | No credential in a database file | `no_credential_is_in_a_database_file` | test | See gap 5; scans the vault file, `state.db`, the gateway's `state.db` and the data directory |
 | A damaged page stops a backup | `a_damaged_page_stops_a_backup_pass` | test | See D1 |
-| Every member-visible behaviour is the same on both platforms | the existing `native_parity` and `promises` rows | rules | New B16 behaviours get rows in `promises.rs` and shared fixtures under `contracts/backup/` |
+| Every member-visible behaviour is the same on both platforms | shared fixtures under `contracts/backup/`, read by both shells' tests | test | New B16 behaviours get a shared fixture |

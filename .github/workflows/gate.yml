@@ -6,8 +6,7 @@ name: gate
 #
 #   changes            Computes which native mobile surfaces changed.
 #   gate               `cargo xtask gate --profile pr` (all Rust suites, rules,
-#                      buf lint, deny, ci-policy, release-build, sites, design,
-#                      fault-door).
+#                      buf lint, deny, ci-policy, sites, design, fault-door).
 #   mobile-jvm         `cargo xtask gate --profile mobile-jvm` (Kotlin/JVM ABI
 #                      binding specs over real cdylib).
 #   android            Path-gated fast Compose compile + Robolectric unit tests.
@@ -58,7 +57,7 @@ jobs:
           while IFS= read -r path; do
             [ -n "$path" ] || continue
             case "$path" in
-              crates/core/*|crates/core-ffi/*|crates/screens/*|design/*|.github/workflows/gate.yml|.github/actions/*)
+              crates/core/*|crates/core-ffi/*|crates/screens/*|crates/api-proto/*|contracts/*|design/*|.github/workflows/gate.yml|.github/actions/*)
                 android=true
                 ios=true
                 ;;

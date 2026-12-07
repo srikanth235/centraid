@@ -329,7 +329,7 @@ Each kind declares in `crates/domain` one `KINDS` row ([`kind.rs`](../../../crat
 | Footers it takes (`attachments`, `linked`, `mentioned_in`, `origin`; `says` where followed) | P8, P3 |
 | Trash read | P9 |
 
-The charter is [promises](../product/promises.md). The registry tests also fail: a read with a full scan or a temp B-tree outside the allowlist; a read touching a sealed column; a `PagedList` with no cursor; an action with no inverse and no `outlined`/`owner` class; an action neither `Direct` nor `Handoff`; a screen-only action; a room whose selectors repeat (held by `Sel::finish`, which refuses the room, exercised across the room snapshot suites in `crates/screens/tests/room_*.rs`).
+The charter is [promises](../product/promises.md); `crates/domain/tests/suite/kind_behaviour.rs` runs trash, restore, delete forever and empty-trash for every kind. The registry tests also fail: a read with a full scan or a temp B-tree outside the allowlist; a read touching a sealed column; a `PagedList` with no cursor; an action with no inverse and no `outlined`/`owner` class; an action neither `Direct` nor `Handoff`; a screen-only action; a room whose selectors repeat (held by `Sel::finish`, which refuses the room, exercised across the room snapshot suites in `crates/screens/tests/suite/`).
 
 ## 9. Notifications
 
@@ -450,7 +450,7 @@ Requests, answered inside `centraid_call`; no symbol was added. `RoomRequest` (`
 | An action | The vault command ([vault-model](vault-model.md)); the catalogue row with `inverse`, `confirm`, `chat`; the census row; if the prompt moves, `cargo xtask model-pin` |
 | A screen | Its board in `design/mockups/` first ([design](../design/SKILL.md)); a builder that returns a `Room` of existing blocks; a room-tree snapshot test |
 | A block | A part board first; the `RoomBlock` arm and fields in `room.proto` with this page's row; both native blocks; a golden per state |
-| A string | A `strings/` row, as today ([wording](../design/wording.md)); `cargo xtask rules copy` |
+| A string | A `strings/` row, as today ([wording](../design/wording.md)); `cargo xtask design --check` verifies the shared words |
 | A kind | The `KINDS` row (section 8) and the vault steps in [vault-model](vault-model.md) |
 | A followed store | [following](following.md), section 16 |
 | The C ABI or a wire message | [ffi](ffi.md) |

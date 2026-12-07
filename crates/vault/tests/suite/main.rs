@@ -113,6 +113,7 @@ mod time_corpus;
 mod trash_and_bytes;
 mod txn_import;
 mod txn_portable;
+mod undo_sweep;
 mod unusual_input;
 mod v0_vault_invariants;
 mod vault_export;

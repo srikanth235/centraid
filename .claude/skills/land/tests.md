@@ -18,7 +18,7 @@ A test says what must stay true, on counts and data, the same on every machine. 
 - `CENTRAID_UPDATE_FIXTURES=1 cargo test -p <crate>` regenerates the fixtures that have a generator, and the comparison still runs.
 - Examples:
   - `contracts/screens/money-render.json` is read by the Rust money formatter test and Android's `MoneyRenderTest`.
-  - `contracts/photos/editor-geometry.json` is read by Android's `PhotosEditGeometryTest` and iOS's `PhotoEditGeometryTests`.
+  - `contracts/photos/editor-geometry.json` has no reader today: neither shell's tests nor a Rust test open it (target: a Rust generator test and a test in each shell).
   - `contracts/backup/check-controls.json` is read by both shells' `BackupCheckControls` tests.
   - `contracts/notify/reconcile-cases.json` is read by `NotifyPlanTest` and `NotificationPlanTests`.
 - A rule that two shells must agree on gets a fixture here, not a copy in each.
@@ -29,6 +29,8 @@ A test says what must stay true, on counts and data, the same on every machine. 
 - Call `start()`, `send(instance, event)`, `nav(..)` and `answer_effect(..)`. Assert on `driver.views`, `driver.effects` and `driver.navigation`. `serve` answers the secrets plumbing, and `pump` drains pushed events and returns how many arrived.
 - `crates/screens/tests/suite/runtime_navigation.rs` is the model. Cover loading, data, a failed read, empty, a refusal sentence and each effect answer. The steps are in [app-plane](../change/app-plane.md).
 - `crates/screens/tests/suite/room_follow.rs` covers room-level follow behavior, and `crates/screens/tests/suite/golden_apps.rs` covers golden cross-app journeys. Core follow state and read counts are tested under `crates/core/tests/suite/follow.rs`.
+- What the member typed in Notes and Docs is one journey per app in `crates/screens/tests/suite/golden_notes_docs.rs`, on the shared `promise_support.rs` (one fast phone and the room calls a shell makes).
+- The promise charter is behaviour in `crates/domain/tests/suite/kind_behaviour.rs`: one item of every registered kind is made, trashed, restored and deleted forever, a kind purged outright refuses the trash, and emptying one app's trash keeps the others'. Drafts (ruling 29) are held by `crates/core/tests/suite/drafts.rs`.
 - Each workspace crate with integration tests uses a single harness entrypoint `tests/suite/main.rs`, enforced by `cargo xtask rules` (`single-test-harness`), with only `crates/vault/tests/durability.rs`, `crates/core-ffi/tests/contract.rs` and `crates/centraid/tests/restore_drill.rs` outside `suite/`. Shared helpers such as `vault_support` and `words_support` live beside the suite.
 
 ## Vault and app tests

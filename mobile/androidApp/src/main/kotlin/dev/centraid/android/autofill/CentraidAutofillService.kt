@@ -118,8 +118,8 @@ internal interface AutofillCredentialSource {
 internal object AppSessionAutofillSource : AutofillCredentialSource {
     override fun lookup(context: ParsedFillContext): CredentialLookupResult =
         when (AppSession.current.value) {
-            is AppSession.Open -> CredentialLookupResult.Unavailable
-            is AppSession.Locked, null -> CredentialLookupResult.Locked()
+            null -> CredentialLookupResult.Locked()
+            else -> CredentialLookupResult.Unavailable
         }
 }
 

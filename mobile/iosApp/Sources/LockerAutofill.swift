@@ -402,7 +402,7 @@ enum LockerAutofill {
     private static func hostMatches(stored: String, ident: String) -> Bool {
         switch (parseURI(stored), parseURI(ident)) {
         case (.androidApp(let pkg), let other), (let other, .androidApp(let pkg)):
-            return androidPackage(other) == pkg
+            return other.flatMap(androidPackage) == pkg
         case let (.web(_, ha, _, pa, _), .web(_, hb, _, pb, _)):
             return ha == hb && pa == pb
         default:
@@ -413,7 +413,7 @@ enum LockerAutofill {
     private static func domainMatches(stored: String, ident: String) -> Bool {
         switch (parseURI(stored), parseURI(ident)) {
         case (.androidApp(let pkg), let other), (let other, .androidApp(let pkg)):
-            return androidPackage(other) == pkg
+            return other.flatMap(androidPackage) == pkg
         case let (.web(_, ha, _, _, _), .web(_, hb, _, _, _)):
             return baseDomain(ha) == baseDomain(hb)
         default:
