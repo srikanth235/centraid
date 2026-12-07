@@ -5,6 +5,9 @@ use crate::common;
 
 use centraid_search::sqlite::SqliteDoor;
 use centraid_search::{Answer, EachRequest, Principal, Search, SearchRequest, Target};
+use std::sync::Arc;
+
+use centraid_vault::clock::{FixedClock, SeededIds};
 use centraid_vault::commands::Registry;
 use centraid_vault::model::Kind;
 use centraid_vault::{Command, CommandStatus, Principal as VaultPrincipal, Vault};
@@ -14,21 +17,30 @@ struct World {
     _dir: tempfile::TempDir,
     vault: Vault,
     registry: Registry,
+    clock: Arc<FixedClock>,
 }
 
 impl World {
     fn new() -> Self {
         let dir = tempfile::tempdir().expect("a directory");
-        let vault = Vault::create(dir.path().join("vault.db")).expect("a vault");
+        let clock = Arc::new(FixedClock::frozen());
+        let vault = Vault::create_with(
+            dir.path().join("vault.db"),
+            Box::new(Arc::clone(&clock)),
+            Box::new(SeededIds::new("earlier")),
+        )
+        .expect("a vault");
         vault.found("Search", "Ada").expect("founded");
         Self {
             _dir: dir,
             vault,
             registry: Registry::with_system_commands().expect("a registry"),
+            clock,
         }
     }
 
     fn run(&self, name: &str, input: serde_json::Value) {
+        self.clock.advance_ms(1_000);
         let outcome = self
             .vault
             .execute(
