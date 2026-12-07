@@ -2384,7 +2384,13 @@ fn a_reading_may_be_negative_has_a_context_when_it_says_so_and_is_a_person_s() {
     w.takes(&reading(163, "", "", &person, -86_400_000));
     w.refuses(&reading(164, ", offset_min", ", -1200", &person, AT));
     w.refuses(&reading(169, ", sleep_on", ", '2026-02-30'", &person, AT));
-    w.takes(&reading(170, ", offset_min, sleep_on", ", -300, '2026-03-01'", &person, AT));
+    w.takes(&reading(
+        170,
+        ", offset_min, sleep_on",
+        ", -300, '2026-03-01'",
+        &person,
+        AT,
+    ));
     // a context is words or absent, never blank
     w.takes(&reading(165, ", context", ", 'fasting'", &person, AT));
     w.refuses(&reading(166, ", context", ", '  '", &person, AT));

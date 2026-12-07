@@ -37,8 +37,8 @@ use crate::commands::person_date;
 use crate::commands::person_portable::{self as portable, Card, CardDate, Point};
 use crate::commands::tag::ensure_concept;
 use crate::commands::{
-    CommandCondition, CommandCtx, CommandDefinition, Idempotency, Risk, arrival,
-    deserialize_patch, reminder,
+    CommandCondition, CommandCtx, CommandDefinition, Idempotency, Risk, arrival, deserialize_patch,
+    reminder,
 };
 use crate::error::{Result, VaultError};
 use crate::links;
@@ -322,12 +322,7 @@ fn lists_keyed(value: &Json) -> BTreeMap<String, String> {
 }
 
 fn lists_canon(value: &Json) -> Json {
-    Json::Array(
-        lists_keyed(value)
-            .into_values()
-            .map(Json::String)
-            .collect(),
-    )
+    Json::Array(lists_keyed(value).into_values().map(Json::String).collect())
 }
 
 fn lists_items(value: &Json) -> BTreeMap<String, Json> {
@@ -405,7 +400,14 @@ fn put_list(
         }
         (None, Some(title)) => {
             let list_id = ensure_list(ctx, title)?;
-            edge::put(ctx, &list_id, Rel::Contains, person, None, &Extras::default())
+            edge::put(
+                ctx,
+                &list_id,
+                Rel::Contains,
+                person,
+                None,
+                &Extras::default(),
+            )
         }
         _ => Ok(false),
     }
@@ -2769,10 +2771,8 @@ fn cards_of(
                 let photo_base64 = avatar_hash.and_then(|hash| {
                     let bytes = blobs?.get(&hash).ok()?;
                     let kind = photo_type_of(&bytes).to_owned();
-                    let encoded = base64::Engine::encode(
-                        &base64::engine::general_purpose::STANDARD,
-                        bytes,
-                    );
+                    let encoded =
+                        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, bytes);
                     Some((kind, encoded))
                 });
                 let met: Option<String> = row.get(12)?;
@@ -2839,7 +2839,9 @@ fn cards_of(
             blank(field);
         }
         card.extra_orgs = orgs
-            .query_map([id_bytes], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .query_map([id_bytes], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         card.dates = person_date::of_person(connection, &id)?
             .into_iter()
@@ -3403,10 +3405,7 @@ fn edit_org(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         )?;
     }
     if let Some(role) = input.role {
-        let trimmed = role
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
+        let trimmed = role.as_deref().map(str::trim).filter(|s| !s.is_empty());
         ctx.connection().execute(
             "UPDATE person_org SET role = ?2 WHERE id = ?1",
             rusqlite::params![org_bytes, trimmed],

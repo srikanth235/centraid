@@ -293,7 +293,10 @@ fn bitwarden_csv_parses_logins_notes_multiline_quoted_cells_and_custom_fields() 
         .filter(|f| f.field_key.as_deref() == Some("url"))
         .map(plain_val)
         .collect();
-    assert_eq!(uris, vec!["https://bank.example", "androidapp://com.bank.app"]);
+    assert_eq!(
+        uris,
+        vec!["https://bank.example", "androidapp://com.bank.app"]
+    );
 
     let pin = bank
         .fields
@@ -317,7 +320,10 @@ fn browser_csv_auto_detects_chrome_firefox_and_safari() {
     assert_eq!(parsed_chrome.format, ImportFormat::ChromeCsv);
     assert_eq!(parsed_chrome.items.len(), 1);
     assert_eq!(parsed_chrome.items[0].title, "GitHub");
-    assert_eq!(plain_val(field(&parsed_chrome.items[0], "username")), "octo");
+    assert_eq!(
+        plain_val(field(&parsed_chrome.items[0], "username")),
+        "octo"
+    );
     assert_eq!(
         secret_val(field(&parsed_chrome.items[0], "password")),
         "gh-secret"
@@ -367,9 +373,13 @@ fn import_budget_refuses_streams_over_16_mib_and_handles_chunked_json() {
         ImportRefusal::TooLarge
     );
 
-    let json = br#"{"encrypted":false,"items":[{"type":2,"name":"Chunked","notes":"chunk-secret"}]}"#;
+    let json =
+        br#"{"encrypted":false,"items":[{"type":2,"name":"Chunked","notes":"chunk-secret"}]}"#;
     let reader = BufReader::with_capacity(13, &json[..]);
     let parsed = parse_import_reader(reader, None).expect("parses across small chunks");
     assert_eq!(parsed.items.len(), 1);
-    assert_eq!(secret_val(field(&parsed.items[0], "content")), "chunk-secret");
+    assert_eq!(
+        secret_val(field(&parsed.items[0], "content")),
+        "chunk-secret"
+    );
 }

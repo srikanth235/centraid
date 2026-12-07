@@ -7,7 +7,9 @@ use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::clock::format_iso_ms;
-use crate::commands::locker::{PLAIN_VALUE_BUDGET_BYTES, SEALED_VALUE_BUDGET_BYTES, normalise_date};
+use crate::commands::locker::{
+    PLAIN_VALUE_BUDGET_BYTES, SEALED_VALUE_BUDGET_BYTES, normalise_date,
+};
 use crate::commands::txn_import::csv_reader;
 use crate::custody::locker_key::is_locker_ciphertext;
 
@@ -287,9 +289,7 @@ impl<R: Read> Read for LimitedReader<'_, R> {
     }
 }
 
-fn deserialize_opt_secret<'de, D>(
-    deserializer: D,
-) -> Result<Option<Zeroizing<String>>, D::Error>
+fn deserialize_opt_secret<'de, D>(deserializer: D) -> Result<Option<Zeroizing<String>>, D::Error>
 where
     D: Deserializer<'de>,
 {
@@ -857,7 +857,14 @@ fn map_bitwarden_item(
                 raw.notes,
             );
         }
-        "card" => map_bw_card(item_index, &title, raw.card, raw.notes, &mut fields, warnings),
+        "card" => map_bw_card(
+            item_index,
+            &title,
+            raw.card,
+            raw.notes,
+            &mut fields,
+            warnings,
+        ),
         "identity" => map_bw_identity(
             item_index,
             &title,
@@ -870,7 +877,13 @@ fn map_bitwarden_item(
     }
 
     map_bw_custom_fields(item_index, &title, raw.fields, &mut fields, warnings);
-    cap_item_arrays(item_index, &title, &mut fields, &mut password_history, warnings);
+    cap_item_arrays(
+        item_index,
+        &title,
+        &mut fields,
+        &mut password_history,
+        warnings,
+    );
 
     Some(ImportedItem {
         item_type: item_type.to_owned(),
@@ -928,7 +941,8 @@ fn map_bw_login(
                     reason: "truncated a URL field to the 16 KiB limit".to_owned(),
                 });
             });
-            let match_mode = resolve_bw_match_mode(item_index, title, &uri_val, uri_entry.match_mode, warnings);
+            let match_mode =
+                resolve_bw_match_mode(item_index, title, &uri_val, uri_entry.match_mode, warnings);
             fields.push(ImportedField {
                 field_key: Some("url".to_owned()),
                 label: None,
@@ -938,7 +952,15 @@ fn map_bw_login(
             });
         }
     }
-    push_sealed(fields, warnings, item_index, title, Some("notes"), None, notes);
+    push_sealed(
+        fields,
+        warnings,
+        item_index,
+        title,
+        Some("notes"),
+        None,
+        notes,
+    );
     for hist in raw_history.into_iter().flatten() {
         let Some(pw) = hist.password else {
             continue;
@@ -1038,7 +1060,15 @@ fn map_bw_card(
                 });
             }
         }
-        push_sealed(fields, warnings, item_index, title, Some("cvv"), None, card.code);
+        push_sealed(
+            fields,
+            warnings,
+            item_index,
+            title,
+            Some("cvv"),
+            None,
+            card.code,
+        );
         push_plain(
             fields,
             warnings,
@@ -1049,7 +1079,15 @@ fn map_bw_card(
             card.brand.as_deref(),
         );
     }
-    push_sealed(fields, warnings, item_index, title, Some("notes"), None, notes);
+    push_sealed(
+        fields,
+        warnings,
+        item_index,
+        title,
+        Some("notes"),
+        None,
+        notes,
+    );
 }
 
 fn map_bw_identity(
@@ -1113,7 +1151,15 @@ fn map_bw_identity(
         ] {
             push_plain(fields, warnings, item_index, title, Some(key), None, val);
         }
-        push_sealed(fields, warnings, item_index, title, Some("national_id"), None, id.ssn);
+        push_sealed(
+            fields,
+            warnings,
+            item_index,
+            title,
+            Some("national_id"),
+            None,
+            id.ssn,
+        );
         push_sealed(
             fields,
             warnings,
@@ -1133,7 +1179,15 @@ fn map_bw_identity(
             id.license_number,
         );
     }
-    push_sealed(fields, warnings, item_index, title, Some("notes"), None, notes);
+    push_sealed(
+        fields,
+        warnings,
+        item_index,
+        title,
+        Some("notes"),
+        None,
+        notes,
+    );
 }
 
 fn map_bw_custom_fields(
@@ -1157,9 +1211,25 @@ fn map_bw_custom_fields(
             continue;
         }
         if custom.field_type == Some(1) {
-            push_sealed(fields, warnings, item_index, title, None, Some(label), Some(val));
+            push_sealed(
+                fields,
+                warnings,
+                item_index,
+                title,
+                None,
+                Some(label),
+                Some(val),
+            );
         } else {
-            push_plain(fields, warnings, item_index, title, None, Some(label), Some(&val));
+            push_plain(
+                fields,
+                warnings,
+                item_index,
+                title,
+                None,
+                Some(label),
+                Some(&val),
+            );
         }
     }
 }
@@ -1410,10 +1480,7 @@ fn detect_csv_format(cols: &HashMap<String, usize>) -> Option<ImportFormat> {
     {
         return Some(ImportFormat::ChromeCsv);
     }
-    if cols.contains_key("url")
-        && cols.contains_key("username")
-        && cols.contains_key("password")
-    {
+    if cols.contains_key("url") && cols.contains_key("username") && cols.contains_key("password") {
         return Some(ImportFormat::FirefoxCsv);
     }
     None
@@ -1603,17 +1670,10 @@ fn map_chrome_csv_row(
     let url = take_plain_cell(cells, cols, "url");
     let username = take_plain_cell(cells, cols, "username");
     let password = take_secret_cell(cells, cols, "password");
-    let note = take_secret_cell(cells, cols, "note")
-        .or_else(|| take_secret_cell(cells, cols, "notes"));
+    let note =
+        take_secret_cell(cells, cols, "note").or_else(|| take_secret_cell(cells, cols, "notes"));
     build_browser_login(
-        item_index,
-        &raw_name,
-        &url,
-        &username,
-        password,
-        note,
-        None,
-        warnings,
+        item_index, &raw_name, &url, &username, password, note, None, warnings,
     )
 }
 
@@ -1627,14 +1687,7 @@ fn map_firefox_csv_row(
     let username = take_plain_cell(cells, cols, "username");
     let password = take_secret_cell(cells, cols, "password");
     build_browser_login(
-        item_index,
-        "",
-        &url,
-        &username,
-        password,
-        None,
-        None,
-        warnings,
+        item_index, "", &url, &username, password, None, None, warnings,
     )
 }
 
@@ -1651,14 +1704,7 @@ fn map_safari_csv_row(
     let notes = take_secret_cell(cells, cols, "notes");
     let otp = take_secret_cell(cells, cols, "otpauth");
     build_browser_login(
-        item_index,
-        &raw_title,
-        &url,
-        &username,
-        password,
-        notes,
-        otp,
-        warnings,
+        item_index, &raw_title, &url, &username, password, notes, otp, warnings,
     )
 }
 
@@ -1764,9 +1810,7 @@ fn title_from_url(raw: &str) -> String {
             .unwrap_or(trimmed)
             .to_owned();
     }
-    let after_scheme = trimmed
-        .split_once("://")
-        .map_or(trimmed, |(_, rest)| rest);
+    let after_scheme = trimmed.split_once("://").map_or(trimmed, |(_, rest)| rest);
     let authority = after_scheme
         .split(['/', '?', '#'])
         .next()
@@ -1845,7 +1889,8 @@ fn normalise_totp_seed(entry: &str) -> Result<Zeroizing<String>, &'static str> {
             .iter()
             .position(|known| *known as char == upper)
             .ok_or("skipped invalid one-time-code seed")?;
-        value = (value << 5) | u32::try_from(idx).map_err(|_| "skipped invalid one-time-code seed")?;
+        value =
+            (value << 5) | u32::try_from(idx).map_err(|_| "skipped invalid one-time-code seed")?;
         bits += 5;
         if bits >= 8 {
             bits -= 8;

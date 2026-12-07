@@ -1139,8 +1139,14 @@ fn multi_org_relation_inverse_and_e164_phone_reach_key() {
 #[test]
 fn social_im_points_tier2_person_fields_department_orgs_and_merge() {
     let w = World::new("people_tier2");
-    assert_eq!(contact_point::reach_key("social", "@Alice_Dev"), "alice_dev");
-    assert_eq!(contact_point::reach_key("im", " @Bob:matrix.org "), "bob:matrix.org");
+    assert_eq!(
+        contact_point::reach_key("social", "@Alice_Dev"),
+        "alice_dev"
+    );
+    assert_eq!(
+        contact_point::reach_key("im", " @Bob:matrix.org "),
+        "bob:matrix.org"
+    );
 
     let a = id_of(
         &w.ok(
@@ -1191,8 +1197,11 @@ fn social_im_points_tier2_person_fields_department_orgs_and_merge() {
         "id",
     );
     assert_eq!(
-        w.one::<Option<String>>("SELECT department FROM person_org WHERE id = ?1", &[&org_id])
-            .as_deref(),
+        w.one::<Option<String>>(
+            "SELECT department FROM person_org WHERE id = ?1",
+            &[&org_id]
+        )
+        .as_deref(),
         Some("AI")
     );
     w.ok(
@@ -1200,8 +1209,11 @@ fn social_im_points_tier2_person_fields_department_orgs_and_merge() {
         json!({ "id": &a, "org_id": &org_id, "department": "Systems", "expected_rev": 3 }),
     );
     assert_eq!(
-        w.one::<Option<String>>("SELECT department FROM person_org WHERE id = ?1", &[&org_id])
-            .as_deref(),
+        w.one::<Option<String>>(
+            "SELECT department FROM person_org WHERE id = ?1",
+            &[&org_id]
+        )
+        .as_deref(),
         Some("Systems")
     );
 
@@ -1233,7 +1245,10 @@ fn social_im_points_tier2_person_fields_department_orgs_and_merge() {
         "Dr.|Engineering|Met at conference"
     );
     assert_eq!(
-        w.one::<i64>("SELECT COUNT(*) FROM person_org WHERE person_id = ?1", &[&a]),
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM person_org WHERE person_id = ?1",
+            &[&a]
+        ),
         2
     );
 

@@ -650,7 +650,9 @@ impl Vault {
             "ATTACH DATABASE ?1 AS ix",
             [index.to_string_lossy().as_ref()],
         )?;
-        let _ = vault.connection().pragma_update(Some("ix"), "synchronous", "OFF");
+        let _ = vault
+            .connection()
+            .pragma_update(Some("ix"), "synchronous", "OFF");
         Ok(vault)
     }
 

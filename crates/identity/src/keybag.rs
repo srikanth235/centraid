@@ -191,7 +191,11 @@ fn hardware_kek(secret: &[u8]) -> [u8; KEY_BYTES] {
     blake3::derive_key(KEYSLOT_HARDWARE_KEK_DOMAIN, secret)
 }
 
-fn keyslot_aad(vault_id: &[u8; KEY_BYTES], slot_id: &[u8; SLOT_ID_BYTES], bag_version: u64) -> Vec<u8> {
+fn keyslot_aad(
+    vault_id: &[u8; KEY_BYTES],
+    slot_id: &[u8; SLOT_ID_BYTES],
+    bag_version: u64,
+) -> Vec<u8> {
     let mut aad = Vec::with_capacity(KEYSLOT_AAD_PREFIX.len() + KEY_BYTES + SLOT_ID_BYTES + 8);
     aad.extend_from_slice(KEYSLOT_AAD_PREFIX);
     aad.extend_from_slice(vault_id);
@@ -208,14 +212,15 @@ fn epoch_aad(vault_id: &[u8; KEY_BYTES], epoch: u32) -> Vec<u8> {
     aad
 }
 
-fn seal_32(key: &[u8; KEY_BYTES], aad: &[u8], secret: &[u8; KEY_BYTES]) -> Result<Vec<u8>, KeyBagError> {
+fn seal_32(
+    key: &[u8; KEY_BYTES],
+    aad: &[u8],
+    secret: &[u8; KEY_BYTES],
+) -> Result<Vec<u8>, KeyBagError> {
     let cipher = XChaCha20Poly1305::new(key.into());
     let nonce = random_bytes::<NONCE_BYTES>();
     let ct = cipher
-        .encrypt(
-            (&nonce).into(),
-            Payload { msg: secret, aad },
-        )
+        .encrypt((&nonce).into(), Payload { msg: secret, aad })
         .map_err(|_| KeyBagError::Malformed("AEAD seal failed".to_owned()))?;
     let mut out = Vec::with_capacity(NONCE_BYTES + ct.len());
     out.extend_from_slice(&nonce);
@@ -263,13 +268,18 @@ impl KeyBag {
             return Err(KeyBagError::MasterMismatch);
         }
         let preimage = self.sign_preimage()?;
-        self.signature = master.identity().signing().sign(&preimage).to_bytes().to_vec();
+        self.signature = master
+            .identity()
+            .signing()
+            .sign(&preimage)
+            .to_bytes()
+            .to_vec();
         Ok(())
     }
 
     pub fn verify(&self) -> Result<(), KeyBagError> {
-        let verifying = VerifyingKey::from_bytes(&self.vault_id)
-            .map_err(|_| KeyBagError::InvalidSignature)?;
+        let verifying =
+            VerifyingKey::from_bytes(&self.vault_id).map_err(|_| KeyBagError::InvalidSignature)?;
         let sig_bytes: [u8; 64] = self
             .signature
             .as_slice()
@@ -368,8 +378,9 @@ impl KeyBag {
         let mut epochs = BTreeMap::new();
         for entry in &self.key_ring {
             let aad = epoch_aad(&self.vault_id, entry.epoch);
-            let seed = open_32(&vrk, &aad, &entry.wrapped_epoch_seed)
-                .ok_or_else(|| KeyBagError::Malformed(format!("epoch {} failed to open", entry.epoch)))?;
+            let seed = open_32(&vrk, &aad, &entry.wrapped_epoch_seed).ok_or_else(|| {
+                KeyBagError::Malformed(format!("epoch {} failed to open", entry.epoch))
+            })?;
             epochs.insert(entry.epoch, seed);
         }
         Ok(VaultMaster::from_vrk(vrk, epochs))
@@ -412,8 +423,7 @@ impl KeyBag {
         secret: &[u8],
     ) -> Result<[u8; SLOT_ID_BYTES], KeyBagError> {
         let mut kek = hardware_kek(secret);
-        let res =
-            self.add_slot_with_kek(master, &kek, KeySlotKind::HardwareKey { credential_id });
+        let res = self.add_slot_with_kek(master, &kek, KeySlotKind::HardwareKey { credential_id });
         kek.zeroize();
         res
     }
@@ -430,7 +440,11 @@ impl KeyBag {
         }
         let next_version = self.bag_version + 1;
         let slot_id = random_bytes::<SLOT_ID_BYTES>();
-        let wrapped_vrk = seal_32(kek, &keyslot_aad(&self.vault_id, &slot_id, next_version), &master.vrk)?;
+        let wrapped_vrk = seal_32(
+            kek,
+            &keyslot_aad(&self.vault_id, &slot_id, next_version),
+            &master.vrk,
+        )?;
         self.bag_version = next_version;
         self.slots.push(KeySlot {
             slot_id,
@@ -473,17 +487,20 @@ impl KeyBag {
             return Err(KeyBagError::MasterMismatch);
         }
         let prev = self.active_gen;
-        let next_gen = prev.checked_add(1).ok_or_else(|| {
-            KeyBagError::Malformed("epoch generation overflow".to_owned())
-        })?;
+        let next_gen = prev
+            .checked_add(1)
+            .ok_or_else(|| KeyBagError::Malformed("epoch generation overflow".to_owned()))?;
         for entry in &mut self.key_ring {
             if entry.epoch == prev && entry.retired_at_ms.is_none() {
                 entry.retired_at_ms = Some(now_ms);
             }
         }
         let epoch_seed = random_bytes::<KEY_BYTES>();
-        let wrapped_epoch_seed =
-            seal_32(&master.vrk, &epoch_aad(&self.vault_id, next_gen), &epoch_seed)?;
+        let wrapped_epoch_seed = seal_32(
+            &master.vrk,
+            &epoch_aad(&self.vault_id, next_gen),
+            &epoch_seed,
+        )?;
         master.epochs.insert(next_gen, epoch_seed);
         self.active_gen = next_gen;
         self.key_ring.push(EpochKeyEntry {
@@ -565,7 +582,10 @@ mod tests {
             opened.locker_key(0).unwrap().as_bytes(),
             master.locker_key(0).unwrap().as_bytes()
         );
-        assert_eq!(decoded.open_with_phrase(&seed_b).unwrap_err(), KeyBagError::NoMatchingSlot);
+        assert_eq!(
+            decoded.open_with_phrase(&seed_b).unwrap_err(),
+            KeyBagError::NoMatchingSlot
+        );
     }
 
     #[test]
@@ -574,7 +594,10 @@ mod tests {
         let (mut bag, _) = KeyBag::found_with_phrase(&seed_a, 1_700_000_000_000).unwrap();
         bag.active_gen = 99;
         assert_eq!(bag.verify().unwrap_err(), KeyBagError::InvalidSignature);
-        assert_eq!(bag.open_with_phrase(&seed_a).unwrap_err(), KeyBagError::InvalidSignature);
+        assert_eq!(
+            bag.open_with_phrase(&seed_a).unwrap_err(),
+            KeyBagError::InvalidSignature
+        );
     }
 
     #[test]
@@ -590,9 +613,18 @@ mod tests {
         assert_eq!(opened_b.vault_id(), master.vault_id());
 
         bag.revoke_slot(&master, first_slot).unwrap();
-        assert_eq!(bag.open_with_phrase(&seed_a).unwrap_err(), KeyBagError::NoMatchingSlot);
-        assert_eq!(bag.open_with_phrase(&seed_b).unwrap().vault_id(), master.vault_id());
-        assert_eq!(bag.revoke_slot(&master, second_slot).unwrap_err(), KeyBagError::LastSlot);
+        assert_eq!(
+            bag.open_with_phrase(&seed_a).unwrap_err(),
+            KeyBagError::NoMatchingSlot
+        );
+        assert_eq!(
+            bag.open_with_phrase(&seed_b).unwrap().vault_id(),
+            master.vault_id()
+        );
+        assert_eq!(
+            bag.revoke_slot(&master, second_slot).unwrap_err(),
+            KeyBagError::LastSlot
+        );
     }
 
     #[test]
@@ -606,15 +638,32 @@ mod tests {
         assert_eq!(gen1, 1);
         assert_eq!(bag.active_gen, 1);
         assert_ne!(master.locker_key(1).unwrap().as_bytes(), locker0.as_slice());
-        assert_ne!(master.backup_root_key(1).unwrap().as_bytes(), backup0.as_slice());
+        assert_ne!(
+            master.backup_root_key(1).unwrap().as_bytes(),
+            backup0.as_slice()
+        );
 
         let reopened = bag.open_with_phrase(&seed_a).unwrap();
-        assert_eq!(reopened.locker_key(0).unwrap().as_bytes(), locker0.as_slice());
-        assert_eq!(reopened.locker_key(1).unwrap().as_bytes(), master.locker_key(1).unwrap().as_bytes());
+        assert_eq!(
+            reopened.locker_key(0).unwrap().as_bytes(),
+            locker0.as_slice()
+        );
+        assert_eq!(
+            reopened.locker_key(1).unwrap().as_bytes(),
+            master.locker_key(1).unwrap().as_bytes()
+        );
 
-        assert_eq!(bag.drop_retired_epoch(&mut master, 1).unwrap_err(), KeyBagError::ActiveEpoch(1));
+        assert_eq!(
+            bag.drop_retired_epoch(&mut master, 1).unwrap_err(),
+            KeyBagError::ActiveEpoch(1)
+        );
         bag.drop_retired_epoch(&mut master, 0).unwrap();
         assert!(master.locker_key(0).is_none());
-        assert!(bag.open_with_phrase(&seed_a).unwrap().locker_key(0).is_none());
+        assert!(
+            bag.open_with_phrase(&seed_a)
+                .unwrap()
+                .locker_key(0)
+                .is_none()
+        );
     }
 }

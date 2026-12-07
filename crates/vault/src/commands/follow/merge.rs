@@ -1034,10 +1034,7 @@ fn match_existing(
             }
             Match::Second(name) => {
                 if is_instant_column(host, name) {
-                    format!(
-                        "(k.{} / 1000) IS (?{at} / 1000)",
-                        crate::log::quoted(name)
-                    )
+                    format!("(k.{} / 1000) IS (?{at} / 1000)", crate::log::quoted(name))
                 } else {
                     format!(
                         "substr(k.{}, 1, 19) IS substr(?{at}, 1, 19)",

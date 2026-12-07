@@ -78,10 +78,7 @@ pub fn schema_digest(connection: &Connection) -> rusqlite::Result<String> {
                 hash_table_structure(connection, name, sql, &index_sqls, &mut hasher)?;
             }
             "trigger" | "view" => {
-                hash_parts(
-                    &mut hasher,
-                    &[kind.as_str(), name, table, &normalised(sql)],
-                );
+                hash_parts(&mut hasher, &[kind.as_str(), name, table, &normalised(sql)]);
             }
             // Indexes are hashed structurally under their owning table via PRAGMA index_list.
             "index" => {}

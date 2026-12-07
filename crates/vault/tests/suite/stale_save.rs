@@ -368,7 +368,10 @@ fn occurrence_edit_refuses_a_stale_series_head_without_counting_the_occurrence_a
             "expected_rev": 1
         }),
     );
-    assert_eq!(fresh["rev"], 2, "occurrence overrides record a series revision");
+    assert_eq!(
+        fresh["rev"], 2,
+        "occurrence overrides record a series revision"
+    );
     assert_eq!(w.versions(&series), 2);
     assert_eq!(
         w.count(

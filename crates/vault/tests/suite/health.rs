@@ -1648,9 +1648,15 @@ fn offset_min_and_sleep_on_persist_and_csv_uses_stored_offset() {
     assert_eq!(w.one::<i64>("SELECT offset_min FROM touch", &[]), 60);
 
     let (_, readings_csv) = file(&w, json!({ "what": "readings" }));
-    assert!(readings_csv.contains("2026-03-04T12:30:00+05:30"), "{readings_csv}");
+    assert!(
+        readings_csv.contains("2026-03-04T12:30:00+05:30"),
+        "{readings_csv}"
+    );
     let (_, workouts_csv) = file(&w, json!({ "what": "workouts" }));
-    assert!(workouts_csv.contains("2026-03-04T03:00:00-05:00"), "{workouts_csv}");
+    assert!(
+        workouts_csv.contains("2026-03-04T03:00:00-05:00"),
+        "{workouts_csv}"
+    );
 }
 
 #[test]
@@ -1725,17 +1731,12 @@ fn apple_health_export_xml_streams_records_workouts_and_wake_day_sleep_idempoten
         5000.0
     );
     // Workout imported with offset_min = 330, 5000m, 1800s
-    assert_eq!(
-        w.one::<i64>("SELECT offset_min FROM workout", &[]),
-        330
-    );
-    assert_eq!(
-        w.one::<f64>("SELECT distance_m FROM workout", &[]),
-        5000.0
-    );
+    assert_eq!(w.one::<i64>("SELECT offset_min FROM workout", &[]), 330);
+    assert_eq!(w.one::<f64>("SELECT distance_m FROM workout", &[]), 5000.0);
 
     // Stream via file path as second idempotent pass: adds 0 rows.
-    let tmp = std::path::PathBuf::from(format!("/tmp/apple-health-test-{}.xml", std::process::id()));
+    let tmp =
+        std::path::PathBuf::from(format!("/tmp/apple-health-test-{}.xml", std::process::id()));
     std::fs::write(&tmp, xml).expect("write xml temp file");
     let second = w.ok(
         "health.import_apple_xml",

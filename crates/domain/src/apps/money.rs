@@ -1406,7 +1406,10 @@ pub const BUDGET_CONFLICTS: Read<BudgetConflict> = read(
         reads: &["budget"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
-        cursor: &[asc("month", "after_month"), asc("currency", "after_currency")],
+        cursor: &[
+            asc("month", "after_month"),
+            asc("currency", "after_currency"),
+        ],
     },
     BudgetConflict::of,
 );

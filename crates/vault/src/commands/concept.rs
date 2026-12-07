@@ -101,7 +101,10 @@ fn budget_choice_refusal(
     let mut by_key = BTreeMap::new();
     for choice in choices {
         let currency = choice.currency.as_deref().unwrap_or(&default_currency);
-        if by_key.insert((choice.month.as_str(), currency), choice).is_some() {
+        if by_key
+            .insert((choice.month.as_str(), currency), choice)
+            .is_some()
+        {
             return Ok(Some(format!(
                 "The budget choice for {} ({currency}) appears more than once.",
                 choice.month
@@ -198,7 +201,11 @@ fn apply_budget_choices(
             BudgetResolution::Source => {
                 connection.execute(
                     "DELETE FROM budget WHERE category_id = ?1 AND month = ?2 AND currency = ?3",
-                    rusqlite::params![destination_bytes, conflict.month.as_str(), conflict.currency.as_str()],
+                    rusqlite::params![
+                        destination_bytes,
+                        conflict.month.as_str(),
+                        conflict.currency.as_str()
+                    ],
                 )?;
                 connection.execute(
                     "UPDATE budget SET category_id = ?2 WHERE category_id = ?1 AND month = ?3 AND currency = ?4",
@@ -208,7 +215,11 @@ fn apply_budget_choices(
             BudgetResolution::Destination => {
                 connection.execute(
                     "DELETE FROM budget WHERE category_id = ?1 AND month = ?2 AND currency = ?3",
-                    rusqlite::params![source_bytes, conflict.month.as_str(), conflict.currency.as_str()],
+                    rusqlite::params![
+                        source_bytes,
+                        conflict.month.as_str(),
+                        conflict.currency.as_str()
+                    ],
                 )?;
             }
             BudgetResolution::Combine => {
@@ -230,7 +241,11 @@ fn apply_budget_choices(
                 )?;
                 connection.execute(
                     "DELETE FROM budget WHERE category_id = ?1 AND month = ?2 AND currency = ?3",
-                    rusqlite::params![source_bytes, conflict.month.as_str(), conflict.currency.as_str()],
+                    rusqlite::params![
+                        source_bytes,
+                        conflict.month.as_str(),
+                        conflict.currency.as_str()
+                    ],
                 )?;
             }
         }

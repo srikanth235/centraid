@@ -106,7 +106,9 @@ fn every_type_is_created_edited_trashed_and_restored_with_its_built_in_keys() {
             "SELECT id FROM locker_item_field WHERE item_id = ?1 AND field_key = 'url' LIMIT 1",
             &[&item],
         );
-        let mut edit = vec![json!({ "field_id": url_id, "field_key": "url", "value": "https://changed.example/login" })];
+        let mut edit = vec![
+            json!({ "field_id": url_id, "field_key": "url", "value": "https://changed.example/login" }),
+        ];
         if let Some(key) = secrets.first() {
             let mut field = secret(&w, &item, key, "A NEW SECRET");
             field["changed"] = json!(true);
@@ -663,7 +665,10 @@ fn passkey_metadata_round_trips_and_duplicate_rp_credential_id_is_refused() {
             "credential_id": "cred-123"
         }),
     );
-    assert!(sentence.contains("already exists for this site"), "{sentence}");
+    assert!(
+        sentence.contains("already exists for this site"),
+        "{sentence}"
+    );
 }
 
 fn explain(w: &common::world::World, sql: &str, bind: &str) -> String {
@@ -889,7 +894,10 @@ fn autofill_finds_the_items_for_a_site_by_the_url_index_and_a_use_is_not_an_edit
         json!({ "item_id": two, "fields": [plain("url", "androidapp://com.example.app")] }),
     );
     assert_eq!(found(&w, "androidapp://com.example.app"), vec![two.clone()]);
-    assert_eq!(found(&w, "ANDROIDAPP://COM.EXAMPLE.APP/"), vec![two.clone()]);
+    assert_eq!(
+        found(&w, "ANDROIDAPP://COM.EXAMPLE.APP/"),
+        vec![two.clone()]
+    );
     assert_eq!(found(&w, "com.example.app"), vec![two.clone()]);
     assert_eq!(found(&w, "https://com.example.app"), Vec::<String>::new());
     // A trashed item is not offered.
@@ -1169,42 +1177,54 @@ fn url_match_modes_and_androidapp_cross_matching_work_and_invalid_rules_are_refu
         &host_item,
         "login",
         "Host",
-        vec![json!({ "field_key": "url", "value": "https://sub.example.com", "match_mode": "host" })],
+        vec![
+            json!({ "field_key": "url", "value": "https://sub.example.com", "match_mode": "host" }),
+        ],
     );
     add(
         &w,
         &host_port_item,
         "login",
         "HostPort",
-        vec![json!({ "field_key": "url", "value": "https://sub.example.com:8443", "match_mode": "host" })],
+        vec![
+            json!({ "field_key": "url", "value": "https://sub.example.com:8443", "match_mode": "host" }),
+        ],
     );
     add(
         &w,
         &starts_item,
         "login",
         "StartsWith",
-        vec![json!({ "field_key": "url", "value": "https://example.com/app/", "match_mode": "starts_with" })],
+        vec![
+            json!({ "field_key": "url", "value": "https://example.com/app/", "match_mode": "starts_with" }),
+        ],
     );
     add(
         &w,
         &exact_item,
         "login",
         "Exact",
-        vec![json!({ "field_key": "url", "value": "https://example.com/login", "match_mode": "exact" })],
+        vec![
+            json!({ "field_key": "url", "value": "https://example.com/login", "match_mode": "exact" }),
+        ],
     );
     add(
         &w,
         &regex_item,
         "login",
         "Regex",
-        vec![json!({ "field_key": "url", "value": r"^https://[a-z]+\.example\.org/auth$", "match_mode": "regex" })],
+        vec![
+            json!({ "field_key": "url", "value": r"^https://[a-z]+\.example\.org/auth$", "match_mode": "regex" }),
+        ],
     );
     add(
         &w,
         &never_item,
         "login",
         "Never",
-        vec![json!({ "field_key": "url", "value": "https://never.example", "match_mode": "never" })],
+        vec![
+            json!({ "field_key": "url", "value": "https://never.example", "match_mode": "never" }),
+        ],
     );
     add(
         &w,
@@ -1231,28 +1251,22 @@ fn url_match_modes_and_androidapp_cross_matching_work_and_invalid_rules_are_refu
         found("https://other.example.com/page"),
         vec![domain_item.clone()]
     );
-    assert_eq!(
-        found("https://sub.example.com:8443/panel"),
-        {
-            let mut want = vec![domain_item.clone(), host_port_item.clone()];
-            want.sort();
-            want
-        }
-    );
+    assert_eq!(found("https://sub.example.com:8443/panel"), {
+        let mut want = vec![domain_item.clone(), host_port_item.clone()];
+        want.sort();
+        want
+    });
 
     sub_hits = found("https://example.com/app/settings");
     let mut app_want = vec![domain_item.clone(), starts_item.clone()];
     app_want.sort();
     assert_eq!(sub_hits, app_want);
 
-    assert_eq!(
-        found("https://example.com/login"),
-        {
-            let mut want = vec![domain_item.clone(), exact_item.clone()];
-            want.sort();
-            want
-        }
-    );
+    assert_eq!(found("https://example.com/login"), {
+        let mut want = vec![domain_item.clone(), exact_item.clone()];
+        want.sort();
+        want
+    });
     assert!(!found("http://example.com/login").contains(&exact_item));
     assert!(!found("https://example.com/login?next=/").contains(&exact_item));
 
@@ -1260,7 +1274,10 @@ fn url_match_modes_and_androidapp_cross_matching_work_and_invalid_rules_are_refu
         found("https://portal.example.org/auth"),
         vec![regex_item.clone()]
     );
-    assert_eq!(found("https://portal.example.org/other"), Vec::<String>::new());
+    assert_eq!(
+        found("https://portal.example.org/other"),
+        Vec::<String>::new()
+    );
     assert_eq!(found("https://never.example"), Vec::<String>::new());
 
     // Public suffix isolation: `a.example.co.uk` matches `example.co.uk`, never `other.co.uk`.
@@ -1270,16 +1287,27 @@ fn url_match_modes_and_androidapp_cross_matching_work_and_invalid_rules_are_refu
         &uk_item,
         "login",
         "UK",
-        vec![json!({ "field_key": "url", "value": "https://example.co.uk", "match_mode": "domain" })],
+        vec![
+            json!({ "field_key": "url", "value": "https://example.co.uk", "match_mode": "domain" }),
+        ],
     );
     assert_eq!(found("https://a.example.co.uk/home"), vec![uk_item]);
     assert_eq!(found("https://other.co.uk/home"), Vec::<String>::new());
 
     // `androidapp://` normalization and bare package cross-matching.
-    assert_eq!(found("androidapp://org.centraid.app"), vec![app_item.clone()]);
-    assert_eq!(found("ANDROIDAPP://org.centraid.app/"), vec![app_item.clone()]);
+    assert_eq!(
+        found("androidapp://org.centraid.app"),
+        vec![app_item.clone()]
+    );
+    assert_eq!(
+        found("ANDROIDAPP://org.centraid.app/"),
+        vec![app_item.clone()]
+    );
     assert_eq!(found("org.centraid.app"), vec![app_item.clone()]);
-    assert_eq!(found("androidapp://org.centraid.bare"), vec![bare_app_item.clone()]);
+    assert_eq!(
+        found("androidapp://org.centraid.bare"),
+        vec![bare_app_item.clone()]
+    );
 
     // Readback via `reads::fields_of` and clearing `match_mode` via `locker.set_field`.
     let fields = w.vault().read(|c| reads::fields_of(c, &host_item)).unwrap();
@@ -1290,7 +1318,10 @@ fn url_match_modes_and_androidapp_cross_matching_work_and_invalid_rules_are_refu
         json!({ "item_id": host_item, "field_id": url_field.field_id, "match_mode": null }),
     );
     let cleared = w.vault().read(|c| reads::fields_of(c, &host_item)).unwrap();
-    assert_eq!(cleared.iter().find(|f| f.kind == "url").unwrap().match_mode, None);
+    assert_eq!(
+        cleared.iter().find(|f| f.kind == "url").unwrap().match_mode,
+        None
+    );
 
     // Non-url fields refuse `match_mode`; invalid regex is refused.
     assert!(

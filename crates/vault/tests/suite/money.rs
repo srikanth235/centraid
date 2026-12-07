@@ -2694,11 +2694,17 @@ fn rule_edit_checks_the_exact_opened_state_and_omitted_snapshots_remain_compatib
 #[test]
 fn d15_cross_app_rules_target_non_txn_entities_and_respect_enabled_flag() {
     let w = world("d15-cross-app-rules");
-    let urgent_note = w.ok("note.create", json!({ "title": "Tax Invoice 2026", "body": "..." }))["id"]
+    let urgent_note = w.ok(
+        "note.create",
+        json!({ "title": "Tax Invoice 2026", "body": "..." }),
+    )["id"]
         .as_str()
         .unwrap()
         .to_owned();
-    let other_note = w.ok("note.create", json!({ "title": "Grocery ideas", "body": "..." }))["id"]
+    let other_note = w.ok(
+        "note.create",
+        json!({ "title": "Grocery ideas", "body": "..." }),
+    )["id"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -2733,12 +2739,18 @@ fn d15_cross_app_rules_target_non_txn_entities_and_respect_enabled_flag() {
     assert_eq!(applied["matched"], 1);
     assert_eq!(applied["updated"], 1);
     assert!(
-        w.one::<Option<i64>>("SELECT starred_at FROM entity WHERE id = ?1", &[&urgent_note])
-            .is_some()
+        w.one::<Option<i64>>(
+            "SELECT starred_at FROM entity WHERE id = ?1",
+            &[&urgent_note]
+        )
+        .is_some()
     );
     assert!(
-        w.one::<Option<i64>>("SELECT starred_at FROM entity WHERE id = ?1", &[&other_note])
-            .is_none()
+        w.one::<Option<i64>>(
+            "SELECT starred_at FROM entity WHERE id = ?1",
+            &[&other_note]
+        )
+        .is_none()
     );
     assert_eq!(
         w.one::<i64>(
@@ -2764,15 +2776,9 @@ fn d15_cross_app_rules_target_non_txn_entities_and_respect_enabled_flag() {
     );
     // Disabling an active rule or editing enabled flag works cleanly.
     w.ok("rule.edit", json!({ "id": rule_id, "enabled": false }));
-    assert_eq!(
-        w.ok("rule.apply", json!({ "scope": "note" }))["matched"],
-        0
-    );
+    assert_eq!(w.ok("rule.apply", json!({ "scope": "note" }))["matched"], 0);
     w.ok("rule.edit", json!({ "id": disabled_rule, "enabled": true }));
-    assert_eq!(
-        w.ok("rule.apply", json!({ "scope": "note" }))["updated"],
-        1
-    );
+    assert_eq!(w.ok("rule.apply", json!({ "scope": "note" }))["updated"], 1);
 }
 
 #[test]
@@ -2830,7 +2836,10 @@ fn check_number_and_value_date_are_validated_edited_and_confirmed_like_memo() {
         .expect("an id")
         .to_owned();
     assert_eq!(
-        w.one::<Option<String>>("SELECT check_number FROM txn WHERE id = ?1", &[&blank_check]),
+        w.one::<Option<String>>(
+            "SELECT check_number FROM txn WHERE id = ?1",
+            &[&blank_check]
+        ),
         None
     );
 

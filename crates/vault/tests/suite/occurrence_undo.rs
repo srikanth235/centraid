@@ -318,10 +318,7 @@ fn occurrence_edits_guard_forward_save_and_round_trip_exact_undo_and_redo() {
     assert_eq!(current(&w, &id), cleared_state);
     let stale_redo = w.run("event.edit_occurrence", redo_clear.clone());
     assert_eq!(stale_redo.status, CommandStatus::Failed);
-    assert_eq!(
-        stale_redo.predicate.as_deref(),
-        Some("stale_revision")
-    );
+    assert_eq!(stale_redo.predicate.as_deref(), Some("stale_revision"));
     assert!(stale_redo.tables.is_empty());
     let mut current_rev_redo = redo_clear;
     current_rev_redo["expected_rev"] = redone.output["rev"].clone();

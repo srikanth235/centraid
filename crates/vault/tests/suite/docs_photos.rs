@@ -1264,10 +1264,7 @@ fn derive_image_tiers_respects_existing_blob_derivatives_without_re_deriving() {
     let store = w.vault().blobs().expect("a store");
     let blob = store.put(png).expect("stored");
     let custom_thumb = store.put(b"custom-thumb").expect("thumb");
-    w.ok(
-        "blob.stage",
-        json!({ "hash": blob, "size": png.len() }),
-    );
+    w.ok("blob.stage", json!({ "hash": blob, "size": png.len() }));
     w.ok(
         "blob.stage",
         json!({ "hash": custom_thumb, "size": b"custom-thumb".len() }),
@@ -1290,9 +1287,8 @@ fn derive_image_tiers_respects_existing_blob_derivatives_without_re_deriving() {
     let variants: Vec<(String, String)> = w
         .vault()
         .read(|c| {
-            let mut stmt = c.prepare(
-                "SELECT variant, out FROM derivative WHERE blob = ?1 ORDER BY variant",
-            )?;
+            let mut stmt =
+                c.prepare("SELECT variant, out FROM derivative WHERE blob = ?1 ORDER BY variant")?;
             Ok(stmt
                 .query_map([blob_bytes.as_slice()], |row| {
                     Ok((
@@ -1332,11 +1328,17 @@ fn captures_use_captured_in_edges_and_preserve_provenance_when_filed_or_albumed(
     ));
 
     assert_eq!(
-        w.one::<Option<String>>("SELECT parent_id FROM entity WHERE id = ?1", &[&captured_doc]),
+        w.one::<Option<String>>(
+            "SELECT parent_id FROM entity WHERE id = ?1",
+            &[&captured_doc]
+        ),
         None
     );
     assert_eq!(
-        w.one::<i64>("SELECT library_hidden FROM document WHERE id = ?1", &[&captured_doc]),
+        w.one::<i64>(
+            "SELECT library_hidden FROM document WHERE id = ?1",
+            &[&captured_doc]
+        ),
         1
     );
     assert_eq!(
@@ -1347,11 +1349,17 @@ fn captures_use_captured_in_edges_and_preserve_provenance_when_filed_or_albumed(
         txn
     );
     assert_eq!(
-        w.one::<Option<String>>("SELECT parent_id FROM entity WHERE id = ?1", &[&captured_photo]),
+        w.one::<Option<String>>(
+            "SELECT parent_id FROM entity WHERE id = ?1",
+            &[&captured_photo]
+        ),
         None
     );
     assert_eq!(
-        w.one::<i64>("SELECT library_hidden FROM photo WHERE id = ?1", &[&captured_photo]),
+        w.one::<i64>(
+            "SELECT library_hidden FROM photo WHERE id = ?1",
+            &[&captured_photo]
+        ),
         1
     );
     assert_eq!(
@@ -1383,8 +1391,11 @@ fn captures_use_captured_in_edges_and_preserve_provenance_when_filed_or_albumed(
         json!({ "id": &captured_doc, "parent": &docs_folder }),
     );
     assert_eq!(
-        w.one::<Option<String>>("SELECT parent_id FROM entity WHERE id = ?1", &[&captured_doc])
-            .as_deref(),
+        w.one::<Option<String>>(
+            "SELECT parent_id FROM entity WHERE id = ?1",
+            &[&captured_doc]
+        )
+        .as_deref(),
         Some(docs_folder.as_str())
     );
     assert_eq!(
@@ -1462,20 +1473,14 @@ fn photo_edit_params_round_trip_and_keep_version_history() {
         None
     );
 
-    w.ok(
-        "history.restore_version",
-        json!({ "id": &id, "seq": 2 }),
-    );
+    w.ok("history.restore_version", json!({ "id": &id, "seq": 2 }));
     assert_eq!(
         w.one::<Option<String>>("SELECT edit_params FROM photo WHERE id = ?1", &[&id])
             .as_deref()
             .and_then(|s| serde_json::from_str::<Value>(s).ok()),
         Some(v1)
     );
-    w.ok(
-        "history.restore_version",
-        json!({ "id": &id, "seq": 1 }),
-    );
+    w.ok("history.restore_version", json!({ "id": &id, "seq": 1 }));
     assert_eq!(
         w.one::<Option<String>>("SELECT edit_params FROM photo WHERE id = ?1", &[&id])
             .as_deref()
@@ -1516,8 +1521,11 @@ fn document_sniffs_media_type_tracks_original_name_and_updates_v2_text() {
         "application/pdf"
     );
     assert_eq!(
-        w.one::<Option<String>>("SELECT original_name FROM document WHERE id = ?1", &[&doc_id])
-            .as_deref(),
+        w.one::<Option<String>>(
+            "SELECT original_name FROM document WHERE id = ?1",
+            &[&doc_id]
+        )
+        .as_deref(),
         Some("scan_0042.bin")
     );
 
@@ -1667,7 +1675,9 @@ fn photo_add_supports_raw_jpeg_companion_blob_and_paired_validation() {
     let w = world("dp_companion_blob");
     let raw = bytes(&w, "raw-dng-bytes");
     let store = w.vault().blobs().expect("store");
-    let companion = store.put(b"jpeg-companion-bytes").expect("stored companion");
+    let companion = store
+        .put(b"jpeg-companion-bytes")
+        .expect("stored companion");
 
     let id = id_of(&w.ok(
         "photo.add",
@@ -1767,8 +1777,11 @@ fn document_add_records_optional_file_created_at_and_validates_instant() {
         }),
     ));
     assert_eq!(
-        w.one::<Option<String>>("SELECT file_created_at FROM document WHERE id = ?1", &[&doc_id])
-            .as_deref(),
+        w.one::<Option<String>>(
+            "SELECT file_created_at FROM document WHERE id = ?1",
+            &[&doc_id]
+        )
+        .as_deref(),
         Some("2024-05-01T08:30:00.000Z")
     );
 

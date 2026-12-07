@@ -26,8 +26,7 @@ pub fn items_for_urls_sql(candidates: usize) -> String {
 
 /// The statement behind pattern-matched URLs (`starts_with`, `regex`), served by the partial
 /// index `locker_item_field_by_url_pattern`.
-pub const ITEMS_FOR_URL_PATTERNS_SQL: &str =
-    "SELECT f.item_id, f.value_text, f.match_mode
+pub const ITEMS_FOR_URL_PATTERNS_SQL: &str = "SELECT f.item_id, f.value_text, f.match_mode
        FROM locker_item_field f JOIN entity e ON e.id = f.item_id
       WHERE f.kind = 'url'
         AND f.match_mode IN ('starts_with', 'regex')
@@ -330,9 +329,7 @@ fn normalize_scheme_host(raw: &str) -> String {
 
 fn exact_matches(stored: &str, ident: &str) -> bool {
     match (parse_uri(stored), parse_uri(ident)) {
-        (Some(ParsedUri::AndroidApp { pkg: a }), Some(ParsedUri::AndroidApp { pkg: b })) => {
-            a == b
-        }
+        (Some(ParsedUri::AndroidApp { pkg: a }), Some(ParsedUri::AndroidApp { pkg: b })) => a == b,
         (
             Some(ParsedUri::Web {
                 scheme: sa,

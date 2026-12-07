@@ -1127,7 +1127,12 @@ fn follow_files_syncs_file_created_at_folder_path_and_tags() {
         ),
         vec!["receipts", "Tax"]
     );
-    assert!(w.vault().read(|c| differences(c, &doc_id)).expect("diffs").is_empty());
+    assert!(
+        w.vault()
+            .read(|c| differences(c, &doc_id))
+            .expect("diffs")
+            .is_empty()
+    );
 
     // Canonical separator / case rescan is unchanged and leaves no differences.
     let second = w.ok(
@@ -1151,7 +1156,12 @@ fn follow_files_syncs_file_created_at_folder_path_and_tags() {
         }),
     );
     assert_eq!(second["unchanged"], json!(1));
-    assert!(w.vault().read(|c| differences(c, &doc_id)).expect("diffs").is_empty());
+    assert!(
+        w.vault()
+            .read(|c| differences(c, &doc_id))
+            .expect("diffs")
+            .is_empty()
+    );
 
     // Member moves doc outside fills, untags Tax, and adds Urgent.
     w.ok("entity.move", json!({ "id": doc_id, "parent": null }));

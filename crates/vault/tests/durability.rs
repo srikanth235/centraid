@@ -18,7 +18,9 @@ use centraid_vault::format::APPLICATION_ID;
 use centraid_vault::index::{drain_batch, index_file_for};
 use centraid_vault::pagesource::PinnedPages;
 use centraid_vault::stage::{self, Stage};
-use centraid_vault::{Command as VaultCommand, CommandStatus, Principal, Vault, VaultError, durability_pragmas};
+use centraid_vault::{
+    Command as VaultCommand, CommandStatus, Principal, Vault, VaultError, durability_pragmas,
+};
 use serde_json::json;
 
 // -----------------------------------------------------------------------------
@@ -95,9 +97,18 @@ fn execute(
 ) -> serde_json::Value {
     clock.advance_ms(1_000);
     let out = vault
-        .execute(registry, &Principal::owner("phone"), &VaultCommand::new(cmd, input))
+        .execute(
+            registry,
+            &Principal::owner("phone"),
+            &VaultCommand::new(cmd, input),
+        )
         .unwrap_or_else(|err| panic!("{cmd}: {err}"));
-    assert_eq!(out.status, CommandStatus::Executed, "{cmd}: {:?}", out.reason);
+    assert_eq!(
+        out.status,
+        CommandStatus::Executed,
+        "{cmd}: {:?}",
+        out.reason
+    );
     out.output
 }
 
@@ -147,7 +158,10 @@ fn encrypted_vault_hides_plaintext_on_disk_and_supports_edits_fts5_and_pagesourc
                 )?)
             })
             .expect("queries FTS5 index");
-        assert!(hits_before_finish >= 1, "expected FTS5 rows indexed on commit");
+        assert!(
+            hits_before_finish >= 1,
+            "expected FTS5 rows indexed on commit"
+        );
 
         let drained = vault
             .commit(|tx| drain_batch(tx.connection(), 64, clock.now_ms()))
@@ -190,7 +204,10 @@ fn encrypted_vault_hides_plaintext_on_disk_and_supports_edits_fts5_and_pagesourc
         "unkeyed restore_check must fail"
     );
     let report = restore_check_with_key(&db_path, Some(&db_key)).expect("keyed restore_check");
-    assert!(report.is_clean(), "expected clean integrity/fk check: {report:?}");
+    assert!(
+        report.is_clean(),
+        "expected clean integrity/fk check: {report:?}"
+    );
 
     let reopened = Vault::open_encrypted(&db_path, db_key).expect("opens encrypted vault");
     let (body, fts_hits): (String, i64) = reopened
@@ -209,9 +226,15 @@ fn encrypted_vault_hides_plaintext_on_disk_and_supports_edits_fts5_and_pagesourc
         })
         .expect("reads reopened encrypted vault");
     assert!(body.contains(SQLCIPHER_CANARY));
-    assert!(fts_hits >= 1, "expected FTS5 search to match indexed canary");
+    assert!(
+        fts_hits >= 1,
+        "expected FTS5 search to match indexed canary"
+    );
 
-    assert!(PinnedPages::begin(&db_path).is_err(), "unkeyed PinnedPages must fail");
+    assert!(
+        PinnedPages::begin(&db_path).is_err(),
+        "unkeyed PinnedPages must fail"
+    );
     let mut pinned =
         PinnedPages::begin_with_key(&db_path, Some(&db_key)).expect("keyed PinnedPages opens");
     assert!(pinned.range_count() > 0);
@@ -369,8 +392,14 @@ fn a_full_disk_while_founding_leaves_no_vault_and_no_side_file_and_says_so() {
         .expect("lists")
         .map(|entry| entry.expect("an entry").file_name())
         .collect();
-    assert!(leftovers.is_empty(), "nothing is left behind: {leftovers:?}");
-    Vault::create(&path).expect("founds again").close().expect("closes");
+    assert!(
+        leftovers.is_empty(),
+        "nothing is left behind: {leftovers:?}"
+    );
+    Vault::create(&path)
+        .expect("founds again")
+        .close()
+        .expect("closes");
     Vault::open(&path).expect("opens").close().expect("closes");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -385,7 +414,9 @@ fn a_full_disk_in_a_migration_at_open_changes_nothing_and_the_file_opens_when_th
         lower
             .pragma_update(None, "application_id", APPLICATION_ID)
             .expect("tagged");
-        lower.pragma_update(None, "journal_mode", "wal").expect("wal");
+        lower
+            .pragma_update(None, "journal_mode", "wal")
+            .expect("wal");
     }
     stage::set_hook(Some(full_in_a_rung));
     let outcome = Vault::open(&path);
@@ -489,7 +520,12 @@ fn durability_child_worker() {
 fn spawn_and_kill(role: &str, stage: &str, dir: &Path) {
     let exe = std::env::current_exe().expect("test binary");
     let mut child = Command::new(exe)
-        .args(["--exact", "durability_child_worker", "--nocapture", "--test-threads=1"])
+        .args([
+            "--exact",
+            "durability_child_worker",
+            "--nocapture",
+            "--test-threads=1",
+        ])
         .env(KILL_ROLE, role)
         .env(KILL_STAGE, stage)
         .env(KILL_DIR, dir)
@@ -510,7 +546,13 @@ fn spawn_and_kill(role: &str, stage: &str, dir: &Path) {
 fn side_files(dir: &Path) -> Vec<String> {
     std::fs::read_dir(dir)
         .expect("lists")
-        .map(|entry| entry.expect("entry").file_name().to_string_lossy().into_owned())
+        .map(|entry| {
+            entry
+                .expect("entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
         .filter(|name| name.contains(".founding"))
         .collect()
 }
@@ -537,7 +579,10 @@ fn a_process_killed_mid_founding_leaves_a_vault_that_founds_again() {
             assert!(!side_files(&dir).is_empty(), "left side file at `{stage}`");
             let vault = Vault::create(&vault_file).expect("founds again");
             vault.close().expect("closes");
-            Vault::open(&vault_file).expect("reopens").close().expect("closes");
+            Vault::open(&vault_file)
+                .expect("reopens")
+                .close()
+                .expect("closes");
         }
         assert!(side_files(&dir).is_empty(), "`{stage}` side file survived");
         let _ = std::fs::remove_dir_all(&dir);
@@ -575,10 +620,17 @@ fn an_open_during_a_founding_leaves_its_side_file_alone() {
         std::thread::yield_now();
     }
     assert!(!side_files(&dir).is_empty(), "the founding has a side file");
-    assert!(matches!(Vault::open(&path), Err(VaultError::Missing { .. })));
+    assert!(matches!(
+        Vault::open(&path),
+        Err(VaultError::Missing { .. })
+    ));
     assert!(!side_files(&dir).is_empty(), "open kept side file");
     RELEASE.store(true, SeqCst);
-    founding.join().expect("thread").expect("lands").expect("closes");
+    founding
+        .join()
+        .expect("thread")
+        .expect("lands")
+        .expect("closes");
     Vault::open(&path).expect("opens").close().expect("closes");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -588,7 +640,13 @@ fn a_process_killed_mid_commit_loses_the_commit_and_opens_clean() {
     let notes = |dir: &Path| -> i64 {
         let vault = Vault::open(dir.join("vault.db")).expect("killed commit opens clean");
         let count = vault
-            .read(|c| Ok(c.query_row("SELECT COUNT(*) FROM entity WHERE kind = 'note'", [], |r| r.get(0))?))
+            .read(|c| {
+                Ok(
+                    c.query_row("SELECT COUNT(*) FROM entity WHERE kind = 'note'", [], |r| {
+                        r.get(0)
+                    })?,
+                )
+            })
             .expect("counts");
         vault.finish().expect("closes");
         count
@@ -601,9 +659,11 @@ fn a_process_killed_mid_commit_loses_the_commit_and_opens_clean() {
     vault.finish().expect("closes");
     spawn_and_kill("commit", "before-commit", &dir_before);
     assert!(
-        std::fs::read_dir(&dir_before)
-            .expect("lists")
-            .any(|e| e.expect("entry").file_name().to_string_lossy().ends_with("-wal")),
+        std::fs::read_dir(&dir_before).expect("lists").any(|e| e
+            .expect("entry")
+            .file_name()
+            .to_string_lossy()
+            .ends_with("-wal")),
         "kill left a WAL beside the vault"
     );
     assert_eq!(notes(&dir_before), 0, "uncommitted write must be absent");
@@ -615,16 +675,32 @@ fn a_process_killed_mid_commit_loses_the_commit_and_opens_clean() {
     vault.found("Home", "Ada").expect("founds");
     vault.finish().expect("closes");
     spawn_and_kill("commit", "committed", &dir_after);
-    assert_eq!(notes(&dir_after), COMMIT_ROWS, "committed write must survive");
+    assert_eq!(
+        notes(&dir_after),
+        COMMIT_ROWS,
+        "committed write must survive"
+    );
 
     let vault = Vault::open(dir_after.join("vault.db")).expect("opens durable commit");
-    let ledger = centraid_vault::backup::state::DeviceState::open_beside(vault.path()).expect("ledger");
-    let writes = vault.read(centraid_vault::clock::writes_and_written_at).expect("writes").0 as u64;
+    let ledger =
+        centraid_vault::backup::state::DeviceState::open_beside(vault.path()).expect("ledger");
+    let writes = vault
+        .read(centraid_vault::clock::writes_and_written_at)
+        .expect("writes")
+        .0 as u64;
     assert!(ledger.applied_vault_writes().expect("ledger writes") < writes);
-    assert!(ledger.reconcile_from_vault(&vault).expect("repairs interrupted ledger commit"));
+    assert!(
+        ledger
+            .reconcile_from_vault(&vault)
+            .expect("repairs interrupted ledger commit")
+    );
     assert_eq!(ledger.applied_vault_writes().expect("applied"), writes);
     let reads = centraid_vault::testdoor::backup_blob_read_probe(&vault).expect("probe");
-    assert!(!ledger.reconcile_from_vault(&vault).expect("next pass incremental"));
+    assert!(
+        !ledger
+            .reconcile_from_vault(&vault)
+            .expect("next pass incremental")
+    );
     assert_eq!(reads.load(std::sync::atomic::Ordering::Relaxed), 0);
     centraid_vault::testdoor::clear_backup_blob_read_probe(&vault).expect("clear");
     drop(ledger);
@@ -639,8 +715,12 @@ fn a_process_killed_mid_migration_leaves_zero_partial_tables_and_recovers() {
     let path = dir.join("vault.db");
     {
         let lower = centraid_vault::rusqlite::Connection::open(&path).expect("a file");
-        lower.pragma_update(None, "application_id", APPLICATION_ID).expect("tagged");
-        lower.pragma_update(None, "journal_mode", "wal").expect("wal");
+        lower
+            .pragma_update(None, "application_id", APPLICATION_ID)
+            .expect("tagged");
+        lower
+            .pragma_update(None, "journal_mode", "wal")
+            .expect("wal");
     }
     spawn_and_kill("migration", "rung-written", &dir);
     let tables: i64 = {
@@ -648,7 +728,10 @@ fn a_process_killed_mid_migration_leaves_zero_partial_tables_and_recovers() {
         conn.query_row("SELECT COUNT(*) FROM sqlite_schema", [], |row| row.get(0))
             .expect("counts")
     };
-    assert_eq!(tables, 0, "SIGKILL mid-rung must roll back the rung cleanly");
+    assert_eq!(
+        tables, 0,
+        "SIGKILL mid-rung must roll back the rung cleanly"
+    );
     Vault::open(&path)
         .expect("reopen after SIGKILL climbs cleanly")
         .close()
@@ -704,7 +787,9 @@ fn wal_fold_checkpoint_and_reopen_keep_all_committed_rows() {
     let note_id = common::insert_note(&vault, "WAL Fold Survival").expect("insert");
     let wal = path.with_file_name("vault.db-wal");
     assert!(wal.exists(), "WAL file exists before explicit finish/fold");
-    vault.finish().expect("checkpoints WAL into main file and closes");
+    vault
+        .finish()
+        .expect("checkpoints WAL into main file and closes");
 
     // Reopening from the folded main file alone (even with no WAL) preserves the note.
     let reopened = Vault::open(&path).expect("reopens folded vault");

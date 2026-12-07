@@ -193,10 +193,7 @@ fn record_password_history(
                 && let crate::history::SlotName::PerRow(prefix) = slot.slot
                 && let Some(serde_json::Value::Array(rows)) = state.get_mut("locker_item_field")
             {
-                for obj in rows
-                    .iter_mut()
-                    .filter_map(serde_json::Value::as_object_mut)
-                {
+                for obj in rows.iter_mut().filter_map(serde_json::Value::as_object_mut) {
                     let Some(row_id) = obj
                         .get("id")
                         .and_then(serde_json::Value::as_str)

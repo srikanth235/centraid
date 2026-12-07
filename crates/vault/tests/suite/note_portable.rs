@@ -370,7 +370,10 @@ fn nested_notebooks_properties_links_and_vault_wide_attachments_round_trip() {
 
     let plan_id = done["ids"][0].as_str().expect("plan id").to_owned();
     assert_eq!(
-        w.one::<i64>("SELECT COUNT(*) FROM note_asset WHERE note_id = ?1", &[&plan_id]),
+        w.one::<i64>(
+            "SELECT COUNT(*) FROM note_asset WHERE note_id = ?1",
+            &[&plan_id]
+        ),
         1
     );
     let props_raw: Option<String> = w.one("SELECT properties FROM note WHERE id = ?1", &[&plan_id]);

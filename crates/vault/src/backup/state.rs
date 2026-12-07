@@ -1101,7 +1101,10 @@ mod tests {
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .expect("reads user_version");
         assert_eq!(version, 2);
-        assert_eq!(v2.dirty_ranges().expect("reads ranges"), BTreeSet::from([7, 42]));
+        assert_eq!(
+            v2.dirty_ranges().expect("reads ranges"),
+            BTreeSet::from([7, 42])
+        );
         let has_col: bool = v2
             .connection()
             .query_row(

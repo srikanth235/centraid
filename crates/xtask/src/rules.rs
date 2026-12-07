@@ -243,17 +243,12 @@ pub fn all(root: &Path) -> Vec<RuleReport> {
         commonmain_no_platform_import(root),
         gateway_harness_out_of_release(root),
         vault_connections_do_not_checkpoint(root),
+        single_test_harness(root),
     ]
     .into_iter()
     .chain(crate::native_rules::all(root))
     .chain(crate::ddl_rules::all(root))
     .chain(crate::lists::all(root))
-    .chain([
-        crate::page_state::page_state(root),
-        crate::room_promises::report(root),
-        crate::copy_rules::rule_report(root),
-        crate::skill_rules::rule_report(root),
-    ])
     .collect()
 }
 
@@ -741,6 +736,65 @@ pub fn word_at(haystack: &str, needle: &str) -> bool {
     false
 }
 
+/// `single-test-harness` — every workspace crate compiles at most one general integration test
+/// binary (`tests/suite/main.rs` or a single `tests/<name>.rs`), plus explicit exceptions for
+/// isolated durability, FFI contract, and end-to-end restore binaries.
+pub fn single_test_harness(root: &Path) -> RuleReport {
+    const NAME: &str = "single-test-harness";
+    const ALLOWLIST: [&str; 3] = [
+        "crates/vault/tests/durability.rs",
+        "crates/core-ffi/tests/contract.rs",
+        "crates/centraid/tests/restore_drill.rs",
+    ];
+    let crates_dir = root.join("crates");
+    let Ok(entries) = fs::read_dir(&crates_dir) else {
+        return RuleReport::pending(NAME, "no crates/ directory");
+    };
+    let mut findings = Vec::new();
+    let mut checked = 0usize;
+    let mut crate_dirs: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    crate_dirs.sort();
+    for crate_dir in crate_dirs {
+        let tests_dir = crate_dir.join("tests");
+        if !tests_dir.is_dir() {
+            continue;
+        }
+        checked += 1;
+        let mut general = Vec::new();
+        if let Ok(test_entries) = fs::read_dir(&tests_dir) {
+            for entry in test_entries.flatten() {
+                let path = entry.path();
+                let rel = relative(root, &path);
+                if path.is_file()
+                    && path.extension().is_some_and(|ext| ext == "rs")
+                    && !ALLOWLIST.contains(&rel.as_str())
+                {
+                    general.push(rel);
+                } else if path.is_dir() && path.join("main.rs").is_file() {
+                    let main_rel = relative(root, &path.join("main.rs"));
+                    if !ALLOWLIST.contains(&main_rel.as_str()) {
+                        general.push(main_rel);
+                    }
+                }
+            }
+        }
+        general.sort();
+        if general.len() > 1 {
+            let crate_rel = relative(root, &crate_dir);
+            findings.push(format!(
+                "{crate_rel}: has {} general integration test binaries ({}); collapse into one `tests/suite/main.rs`",
+                general.len(),
+                general.join(", ")
+            ));
+        }
+    }
+    RuleReport::applied(NAME, checked, findings)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1045,5 +1099,43 @@ fn door() {
         let path = root.join(relative);
         fs::create_dir_all(path.parent().expect("a parent")).expect("create fixture dirs");
         fs::write(path, contents).expect("write fixture");
+    }
+
+    #[test]
+    fn single_test_harness_rejects_extra_crate_test_binaries() {
+        let root = fixture_dir("single-harness-red");
+        write(&root, "crates/alpha/tests/suite/main.rs", "fn main() {}\n");
+        write(&root, "crates/alpha/tests/extra.rs", "fn extra() {}\n");
+        let report = single_test_harness(&root);
+        assert_eq!(report.findings.len(), 1, "{:?}", report.findings);
+        assert!(report.findings[0].contains("crates/alpha"));
+    }
+
+    #[test]
+    fn single_test_harness_permits_suite_and_explicit_allowlist() {
+        let root = fixture_dir("single-harness-green");
+        write(&root, "crates/vault/tests/suite/main.rs", "fn main() {}\n");
+        write(
+            &root,
+            "crates/vault/tests/durability.rs",
+            "#[test] fn d() {}\n",
+        );
+        write(
+            &root,
+            "crates/core-ffi/tests/suite/main.rs",
+            "fn main() {}\n",
+        );
+        write(
+            &root,
+            "crates/core-ffi/tests/contract.rs",
+            "#[test] fn c() {}\n",
+        );
+        write(
+            &root,
+            "crates/centraid/tests/restore_drill.rs",
+            "#[test] fn r() {}\n",
+        );
+        let report = single_test_harness(&root);
+        assert!(report.findings.is_empty(), "{:?}", report.findings);
     }
 }

@@ -474,7 +474,12 @@ pub fn write(card: &Card) -> String {
     if let Some(nick) = &card.nickname {
         out.push_str(&fold(&format!("NICKNAME:{}", escape(nick))));
     }
-    if card.org.is_some() || card.department.as_deref().is_some_and(|d| !d.trim().is_empty()) {
+    if card.org.is_some()
+        || card
+            .department
+            .as_deref()
+            .is_some_and(|d| !d.trim().is_empty())
+    {
         let org = card.org.as_deref().unwrap_or_default();
         match card.department.as_deref().filter(|d| !d.trim().is_empty()) {
             Some(dept) => out.push_str(&fold(&format!("ORG:{};{}", escape(org), escape(dept)))),

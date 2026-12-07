@@ -1476,7 +1476,11 @@ fn preferred_seed(bug: Bug) -> u64 {
         Bug::SkipHeadCheck | Bug::GatewayCommitsTruncatedFrame => 4,
         Bug::HeadBeforeRecords => 3,
         Bug::UnboundDelete => 8,
-        Bug::None | Bug::AckTaken | Bug::NoFullRead | Bug::OneKeyForTwoVaults | Bug::NamespaceNotScopedPerVault => 0,
+        Bug::None
+        | Bug::AckTaken
+        | Bug::NoFullRead
+        | Bug::OneKeyForTwoVaults
+        | Bug::NamespaceNotScopedPerVault => 0,
     }
 }
 

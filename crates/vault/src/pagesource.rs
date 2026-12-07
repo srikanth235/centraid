@@ -74,7 +74,10 @@ impl PinnedPages {
     /// # Errors
     /// [`PinError::NotWal`], [`PinError::NoPageTable`] for a build without
     /// `SQLITE_ENABLE_DBPAGE_VTAB`, or SQLite's refusal.
-    pub fn begin_with_key(path: &Path, db_key: Option<&[u8; 32]>) -> std::result::Result<Self, PinError> {
+    pub fn begin_with_key(
+        path: &Path,
+        db_key: Option<&[u8; 32]>,
+    ) -> std::result::Result<Self, PinError> {
         let connection = Connection::open_with_flags(
             path,
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,

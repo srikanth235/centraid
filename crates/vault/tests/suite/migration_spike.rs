@@ -56,15 +56,17 @@ impl SpikeVault {
                 &Command::new(cmd, input),
             )
             .unwrap_or_else(|e| panic!("{cmd}: {e}"));
-        assert_eq!(out.status, CommandStatus::Executed, "{cmd}: {:?}", out.reason);
+        assert_eq!(
+            out.status,
+            CommandStatus::Executed,
+            "{cmd}: {:?}",
+            out.reason
+        );
         out.output
     }
 
     fn id_of(&self, cmd: &str, input: Value) -> String {
-        self.ok(cmd, input)["id"]
-            .as_str()
-            .expect("id")
-            .to_owned()
+        self.ok(cmd, input)["id"].as_str().expect("id").to_owned()
     }
 
     fn count(&self, table: &str) -> i64 {
@@ -178,10 +180,7 @@ fn two_rung_climb_with_rust_steps_matches_fresh_schema_digest() {
     fresh
         .pragma_update(None, "foreign_keys", "OFF")
         .expect("fks off");
-    assert_eq!(
-        run_rungs(&fresh, &ladder, 0).expect("founds fresh v3"),
-        3
-    );
+    assert_eq!(run_rungs(&fresh, &ladder, 0).expect("founds fresh v3"), 3);
     fresh
         .pragma_update(None, "foreign_keys", "ON")
         .expect("fks on");
@@ -355,7 +354,8 @@ fn entity_table_rebuild_preserves_all_children_edges_revisions_and_schema_digest
     connection
         .pragma_update(None, "foreign_keys", "OFF")
         .expect("fks off");
-    let reached = run_rungs(&connection, &rebuild_ladder, 1).expect("rebuilds entity via run_rungs");
+    let reached =
+        run_rungs(&connection, &rebuild_ladder, 1).expect("rebuilds entity via run_rungs");
     assert_eq!(reached, 2);
     connection
         .pragma_update(None, "foreign_keys", "ON")
@@ -466,7 +466,10 @@ fn foreign_key_check_reports_actionable_table_rowid_parent_and_columns() {
     assert!(msg.contains("-> `entity`"), "{msg}");
     assert!(msg.contains("fk #"), "{msg}");
     assert!(msg.contains("id -> entity.id"), "{msg}");
-    assert!(!msg.contains("TOP-SECRET-BODY"), "must not leak row data: {msg}");
+    assert!(
+        !msg.contains("TOP-SECRET-BODY"),
+        "must not leak row data: {msg}"
+    );
 
     // 2. WITHOUT ROWID table (`revision_blob`) violation reports `without rowid` cleanly.
     let without_rowid_ladder = [
@@ -521,9 +524,18 @@ fn populated_sqlcipher_multi_rung_drill_handles_disk_full_rollback_index_parity_
     let exec = |cmd: &str, input: Value| -> Value {
         clock.advance_ms(1_000);
         let out = vault
-            .execute(&registry, &Principal::owner("phone"), &Command::new(cmd, input))
+            .execute(
+                &registry,
+                &Principal::owner("phone"),
+                &Command::new(cmd, input),
+            )
             .unwrap_or_else(|e| panic!("{cmd}: {e}"));
-        assert_eq!(out.status, CommandStatus::Executed, "{cmd}: {:?}", out.reason);
+        assert_eq!(
+            out.status,
+            CommandStatus::Executed,
+            "{cmd}: {:?}",
+            out.reason
+        );
         out.output
     };
 
@@ -610,7 +622,8 @@ fn populated_sqlcipher_multi_rung_drill_handles_disk_full_rollback_index_parity_
     }
 
     let conn = Connection::open(&db_path).expect("opens encrypted sqlite");
-    conn.pragma_update(None, "key", &hex_key).expect("applies key");
+    conn.pragma_update(None, "key", &hex_key)
+        .expect("applies key");
     conn.pragma_update(None, "foreign_keys", "OFF")
         .expect("fks off");
 
@@ -645,7 +658,8 @@ fn populated_sqlcipher_multi_rung_drill_handles_disk_full_rollback_index_parity_
         .expect("fks on");
     check_clean(&conn);
     assert_eq!(
-        conn.query_row("SELECT COUNT(*) FROM drill_cache", [], |r| r.get::<_, i64>(0))
+        conn.query_row("SELECT COUNT(*) FROM drill_cache", [], |r| r
+            .get::<_, i64>(0))
             .unwrap(),
         1
     );

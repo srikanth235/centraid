@@ -1122,15 +1122,14 @@ fn restoring_a_version_with_an_earlier_title_resolves_the_mentions_waiting_for_i
 #[test]
 fn note_properties_create_edit_and_restore_work_end_to_end() {
     let w = world("note_properties");
-    let id = w
-        .ok(
-            "note.create",
-            json!({
-                "title": "Reading list",
-                "body": "Book one",
-                "properties": { "status": "reading", "rating": 5 }
-            }),
-        )["id"]
+    let id = w.ok(
+        "note.create",
+        json!({
+            "title": "Reading list",
+            "body": "Book one",
+            "properties": { "status": "reading", "rating": 5 }
+        }),
+    )["id"]
         .as_str()
         .expect("id")
         .to_owned();

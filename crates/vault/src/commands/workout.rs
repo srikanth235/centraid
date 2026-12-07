@@ -601,7 +601,8 @@ pub const DAY_LIMIT: i64 = 200;
 /// The workouts that started in `[from, to)`, in the order they started: a walk of
 /// `workout_by_start` that stops at [`DAY_LIMIT`]. Calendar's day view calls it with the day's two
 /// instants (it owns the member's zone), and joins People's touches to the same day.
-pub const ON_DAY_SQL: &str = "SELECT w.id, e.title, k.title, w.starts, w.ends, w.offset_min, w.place_id,
+pub const ON_DAY_SQL: &str =
+    "SELECT w.id, e.title, k.title, w.starts, w.ends, w.offset_min, w.place_id,
             w.moving_s, w.distance_m, w.energy_kcal, w.heart_bpm, w.climb_m, w.recorded_by,
             w.notes
        FROM workout w

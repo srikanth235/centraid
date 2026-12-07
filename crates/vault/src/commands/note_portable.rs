@@ -709,7 +709,9 @@ mod tests {
         assert_eq!(parsed.notebook.as_deref(), Some("Travel"));
         assert_eq!(parsed.tags, ["trip", "france", "food"]);
         assert!(parsed.body.starts_with("# Paris"));
-        assert!(parsed.body.contains("[[Hotel|the hotel]]") && parsed.body.contains("[[Plan#Day 1]]"));
+        assert!(
+            parsed.body.contains("[[Hotel|the hotel]]") && parsed.body.contains("[[Plan#Day 1]]")
+        );
         assert!(!parsed.body.contains("---"));
     }
 
@@ -895,11 +897,17 @@ mod tests {
         assert_eq!(parsed_props["status"], "active");
         assert_eq!(parsed_props["rating"], 5);
         assert_eq!(parsed_props["published"], true);
-        assert_eq!(parsed_props["aliases"], serde_json::json!(["Alpha", "Beta"]));
+        assert_eq!(
+            parsed_props["aliases"],
+            serde_json::json!(["Alpha", "Beta"])
+        );
         assert_eq!(parsed_props["owners"], serde_json::json!(["Ada", "Lin"]));
         assert_eq!(
             referenced_assets(&parsed.body),
-            vec!["diagram.png".to_owned(), "Attachments/shot 1.png".to_owned()]
+            vec![
+                "diagram.png".to_owned(),
+                "Attachments/shot 1.png".to_owned()
+            ]
         );
     }
 }

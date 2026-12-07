@@ -94,7 +94,10 @@ fn plant(w: &common::world::World) -> Planted {
     let mut keys_seen = BTreeSet::new();
     for item_type in locker::ITEM_TYPES {
         let item = item_id(w);
-        let mut fields = vec![plain("url", &format!("https://plainmemo-{item_type}.example"))];
+        let mut fields = vec![plain(
+            "url",
+            &format!("https://plainmemo-{item_type}.example"),
+        )];
         for key in locker::secret_keys_of(item_type) {
             let plaintext = format!(
                 "PLANTED-{}-{}-zq7xk4w{}",
@@ -539,7 +542,12 @@ fn raw_sql_cannot_file_a_capture_into_a_locker_item() {
     let w = world("locker-capture-trigger");
     let item = item_id(&w);
     add(&w, &item, "login", "Bank", vec![]);
-    let hash = w.vault().blobs().expect("blobs").put(b"capture-bytes").expect("put");
+    let hash = w
+        .vault()
+        .blobs()
+        .expect("blobs")
+        .put(b"capture-bytes")
+        .expect("put");
     let hash_bytes = hex::decode(hash.strip_prefix("blob:blake3-").unwrap_or(&hash)).expect("hex");
 
     for (kind, id_seed) in [("photo", "cap-photo-1"), ("document", "cap-doc-1")] {

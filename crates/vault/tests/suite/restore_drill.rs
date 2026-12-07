@@ -1025,8 +1025,18 @@ fn restore_all_streaming_restores_records_thumbnails_and_originals_through_scrat
 
     assert_eq!(opened_rows.expect("opened callback ran"), before);
     assert!(records.ranges > 0);
-    assert_eq!((thumbnails.restored, thumbnails.missing, thumbnails.damaged), (4, 0, 0));
-    assert_eq!((originals_report.restored, originals_report.missing, originals_report.damaged), (4, 0, 0));
+    assert_eq!(
+        (thumbnails.restored, thumbnails.missing, thumbnails.damaged),
+        (4, 0, 0)
+    );
+    assert_eq!(
+        (
+            originals_report.restored,
+            originals_report.missing,
+            originals_report.damaged
+        ),
+        (4, 0, 0)
+    );
     for h in originals {
         assert!(landed.contains_key(&h), "missing streamed original {h:?}");
     }

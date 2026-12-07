@@ -309,7 +309,13 @@ fn lose_the_phone_restore_from_the_words_and_the_old_phone_freezes() {
 #[test]
 #[ignore = "full-volume multi-chunk film + 50-commit drill runs on Nightly"]
 fn lose_the_phone_full_volume_multi_chunk_restore_drill() {
-    run_restore_drill(LARGE_FILM_BYTES, 2 * 1024 * 1024, 50, 10 * 1024 * 1024, true);
+    run_restore_drill(
+        LARGE_FILM_BYTES,
+        2 * 1024 * 1024,
+        50,
+        10 * 1024 * 1024,
+        true,
+    );
 }
 
 fn run_restore_drill(
@@ -535,7 +541,8 @@ fn run_restore_drill(
         .with_vault(|vault| Ok(dump(vault)))
         .expect("the lost vault dumps");
     assert!(
-        lost.get("note").is_some_and(|rows| rows.len() >= extra_notes),
+        lost.get("note")
+            .is_some_and(|rows| rows.len() >= extra_notes),
         "the extra notes are in what was lost"
     );
 

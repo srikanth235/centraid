@@ -38,12 +38,10 @@ use crate::model::{Kind, fold_label};
 
 /// Every month a category has a budget for: a seek by the primary
 /// key `(category_id, month)`. `money_walks.rs` plans it.
-pub const PLANS_OF_CATEGORY: &str =
-    "SELECT month, currency, amount_minor, carry FROM budget WHERE category_id = ?1 ORDER BY month, currency";
+pub const PLANS_OF_CATEGORY: &str = "SELECT month, currency, amount_minor, carry FROM budget WHERE category_id = ?1 ORDER BY month, currency";
 
 /// A category's budgets of one month, across every category: a seek by `budget_by_month`.
-pub const BUDGETS_OF_MONTH: &str =
-    "SELECT category_id, currency, amount_minor, carry FROM budget WHERE month = ?1 ORDER BY category_id, currency";
+pub const BUDGETS_OF_MONTH: &str = "SELECT category_id, currency, amount_minor, carry FROM budget WHERE month = ?1 ORDER BY category_id, currency";
 
 pub(crate) fn unless(ok: bool, sentence: &str) -> Option<String> {
     (!ok).then(|| sentence.to_owned())

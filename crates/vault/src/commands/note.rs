@@ -1265,8 +1265,9 @@ pub(crate) fn markdown_entries(
         }
         folder_segments.reverse();
         let folder = (!folder_segments.is_empty()).then(|| folder_segments.join("/"));
-        let props_val: Option<serde_json::Value> =
-            props_json.as_deref().and_then(|s| serde_json::from_str(s).ok());
+        let props_val: Option<serde_json::Value> = props_json
+            .as_deref()
+            .and_then(|s| serde_json::from_str(s).ok());
         let stem = portable::file_stem(&title);
         let place = |name: &str| match &folder {
             Some(folder) => format!("{folder}/{name}"),

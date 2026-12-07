@@ -1,6 +1,5 @@
 #![allow(dead_code)]
 
-
 mod bundle_commit;
 mod catalog_recovery;
 mod check_name;

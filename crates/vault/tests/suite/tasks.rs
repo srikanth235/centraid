@@ -1522,11 +1522,8 @@ fn the_words_the_code_reads_are_the_checks_the_file_holds() {
 fn task_location_triggers_add_edit_complete_and_follow() {
     let w = World::new("task_location");
     assert!(
-        w.refused(
-            "task.add",
-            json!({ "title": "Bad", "location_lat": 37.7 })
-        )
-        .contains("latitude and longitude")
+        w.refused("task.add", json!({ "title": "Bad", "location_lat": 37.7 }))
+            .contains("latitude and longitude")
     );
     assert!(
         w.refused(
@@ -1643,10 +1640,7 @@ fn task_location_triggers_add_edit_complete_and_follow() {
     );
     assert_eq!(follow_out["added"], 1);
     assert_eq!(follow_out["refused"], 1);
-    let followed_id: String = w.one(
-        "SELECT entity_id FROM source WHERE external_id = 'r1'",
-        &[],
-    );
+    let followed_id: String = w.one("SELECT entity_id FROM source WHERE external_id = 'r1'", &[]);
     assert_eq!(
         w.one::<String>(
             "SELECT location_name || '|' || location_proximity FROM task WHERE id = ?1",

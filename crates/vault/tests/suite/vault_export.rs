@@ -716,7 +716,10 @@ fn lossless_export_all_preserves_money_ledger_photo_companions_people_events_and
     assert!(vcf.contains("NOTE:Works on lenses"), "{vcf}");
     assert!(vcf.contains("ORG:Photonics Guild;Standards;Chair"), "{vcf}");
     let csv = String::from_utf8(w.content("person.export_csv", json!({}))).expect("utf-8");
-    assert!(csv.contains("Department,Notes,Extra organizations"), "{csv}");
+    assert!(
+        csv.contains("Department,Notes,Extra organizations"),
+        "{csv}"
+    );
     assert!(csv.contains("Optics"), "{csv}");
     assert!(csv.contains("Works on lenses"), "{csv}");
     assert!(csv.contains("Photonics Guild; Standards; Chair"), "{csv}");

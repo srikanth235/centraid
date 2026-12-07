@@ -533,9 +533,15 @@ fn hand_typed_wikilink_is_pinned_when_target_is_renamed_without_touching_note() 
     assert_eq!(rows(&w, &note)[0].2.as_deref(), Some(alex.as_str()));
     assert_eq!(rows(&w, &note)[0].3, None);
 
-    w.ok("entity.retitle", json!({ "id": &alex, "title": "Alex Rivera" }));
+    w.ok(
+        "entity.retitle",
+        json!({ "id": &alex, "title": "Alex Rivera" }),
+    );
     let updated_after: i64 = w.one("SELECT updated_at FROM entity WHERE id = ?1", &[&note]);
-    assert_eq!(updated_before, updated_after, "rename must not rewrite note");
+    assert_eq!(
+        updated_before, updated_after,
+        "rename must not rewrite note"
+    );
     assert_eq!(rows(&w, &note)[0].2.as_deref(), Some(alex.as_str()));
     assert_eq!(rows(&w, &note)[0].3.as_deref(), Some(alex.as_str()));
 

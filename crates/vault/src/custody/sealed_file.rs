@@ -613,7 +613,13 @@ mod tests {
         assert!(chunk_size_of(b"lkf1\0\0\0\0").is_none());
         assert!(chunk_size_of(&[b'l', b'k', b'f', b'1', 0xFF, 0xFF, 0xFF, 0xFF]).is_none());
         assert!(!is_shaped_like_one(b"lkf1\0\0\0\x10", 8));
-        assert!(!is_shaped_like_one(b"lkf1\0\0\0\x10", 8 + CHUNK_OVERHEAD as u64 - 1));
-        assert!(is_shaped_like_one(b"lkf1\0\0\0\x10", 8 + CHUNK_OVERHEAD as u64));
+        assert!(!is_shaped_like_one(
+            b"lkf1\0\0\0\x10",
+            8 + CHUNK_OVERHEAD as u64 - 1
+        ));
+        assert!(is_shaped_like_one(
+            b"lkf1\0\0\0\x10",
+            8 + CHUNK_OVERHEAD as u64
+        ));
     }
 }

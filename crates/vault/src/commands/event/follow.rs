@@ -459,7 +459,7 @@ pub(crate) fn shape(
                 let raw_lon = obj.get("lon").filter(|v| !v.is_null());
                 if raw_lat.is_some() != raw_lon.is_some() {
                     return Err(
-                        "structured_location coordinates require both lat and lon".to_owned(),
+                        "structured_location coordinates require both lat and lon".to_owned()
                     );
                 }
                 if let (Some(lat_v), Some(lon_v)) = (raw_lat, raw_lon) {

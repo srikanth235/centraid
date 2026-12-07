@@ -444,15 +444,13 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
                 .is_none_or(|v| v.as_str() == rule.account.as_deref())
             && expected_category == Some(rule.category.as_deref())
             && expected_name.is_some_and(|expected| expected == rule.display_name.as_deref())
-            && expected
-                .get("action_json")
-                .is_none_or(|v| {
-                    if v.is_null() {
-                        rule.action_json.is_none()
-                    } else {
-                        rule.action_json.as_ref() == Some(v)
-                    }
-                })
+            && expected.get("action_json").is_none_or(|v| {
+                if v.is_null() {
+                    rule.action_json.is_none()
+                } else {
+                    rule.action_json.as_ref() == Some(v)
+                }
+            })
             && expected_position
                 .is_some_and(|expected| expected.to_bits() == rule.position.to_bits());
         if !matches {
@@ -841,7 +839,16 @@ fn apply(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         }));
     }
 
-    type History = (String, String, i64, Option<String>, i64, String, String, bool);
+    type History = (
+        String,
+        String,
+        i64,
+        Option<String>,
+        i64,
+        String,
+        String,
+        bool,
+    );
     let lines: Vec<History> = ctx
         .connection()
         .prepare(
@@ -867,7 +874,8 @@ fn apply(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             ))
         })?
         .collect::<rusqlite::Result<_>>()?;
-    let (mut matched, mut recategorised, mut renamed, mut updated) = (0usize, 0usize, 0usize, 0usize);
+    let (mut matched, mut recategorised, mut renamed, mut updated) =
+        (0usize, 0usize, 0usize, 0usize);
     for (id, account, magnitude, held, parts, words, title, starred) in lines {
         let text = normalise(&words);
         let mut decided: Option<&str> = None;

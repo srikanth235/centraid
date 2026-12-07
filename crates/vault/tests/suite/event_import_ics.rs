@@ -72,7 +72,10 @@ fn import_is_atomic_has_no_source_and_uid_retries_do_not_update_arrivals() {
     assert_eq!(first["created_items"].as_array().unwrap().len(), 2);
     let raw_rule_id = event_id(&w, "Custom Repeat");
     assert_eq!(
-        w.one::<i64>("SELECT rule_supported FROM event WHERE id = ?1", &[&raw_rule_id]),
+        w.one::<i64>(
+            "SELECT rule_supported FROM event WHERE id = ?1",
+            &[&raw_rule_id]
+        ),
         0
     );
     assert_eq!(

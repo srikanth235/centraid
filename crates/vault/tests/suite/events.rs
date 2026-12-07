@@ -729,10 +729,7 @@ fn this_and_following_splits_the_series_and_a_change_of_timing_to_the_future_is_
         json!({ "from": &id, "rel": "tagged", "to": &tag }),
     );
     let linked_note = w.note("Agenda");
-    w.ok(
-        "link.add",
-        json!({ "a": &id, "b": &linked_note }),
-    );
+    w.ok("link.add", json!({ "a": &id, "b": &linked_note }));
     // From the 16th the standup is at ten: a change of timing, to the future.
     let out = w.ok(
         "event.split",
@@ -1087,7 +1084,10 @@ fn repeat_rule_edit_or_removal_preserves_dropped_overrides_in_version_history() 
         text(&w, "SELECT rule FROM event WHERE id = ?1", &[&id]).as_deref(),
         Some("FREQ=WEEKLY")
     );
-    assert_eq!(days(&w, &id), vec![("2026-03-09T09:00:00".to_owned(), 0, None)]);
+    assert_eq!(
+        days(&w, &id),
+        vec![("2026-03-09T09:00:00".to_owned(), 0, None)]
+    );
     assert_eq!(
         text(
             &w,
@@ -1199,7 +1199,12 @@ fn event_coords_conference_url_and_attachments_propose_edit_occurrence_and_split
     );
     let new_id = split["new_id"].as_str().expect("new_id");
     assert_eq!(
-        text(&w, "SELECT conference_url FROM event WHERE id = ?1", &[new_id]).as_deref(),
+        text(
+            &w,
+            "SELECT conference_url FROM event WHERE id = ?1",
+            &[new_id]
+        )
+        .as_deref(),
         Some("https://meet.example/sync")
     );
     assert_eq!(

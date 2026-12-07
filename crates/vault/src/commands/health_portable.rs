@@ -610,10 +610,7 @@ struct ImportedReading<'a> {
     label: &'a str,
 }
 
-fn insert_imported_reading(
-    ctx: &CommandCtx<'_, '_>,
-    item: &ImportedReading<'_>,
-) -> Result<bool> {
+fn insert_imported_reading(ctx: &CommandCtx<'_, '_>, item: &ImportedReading<'_>) -> Result<bool> {
     if !item.value.is_finite() || item.value2.is_some_and(|v| !v.is_finite()) {
         return Ok(false);
     }
@@ -703,11 +700,12 @@ fn import_apple_xml(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         .unwrap_or_else(|| "export.xml".to_owned());
     let person_id = match input.person_id {
         Some(p) => p,
-        None => ctx
-            .connection()
-            .query_row("SELECT self_id FROM vault WHERE id = 1", [], |row| {
-                crate::id::get_id(row, 0)
-            })?,
+        None => {
+            ctx.connection()
+                .query_row("SELECT self_id FROM vault WHERE id = 1", [], |row| {
+                    crate::id::get_id(row, 0)
+                })?
+        }
     };
     let person_bytes = crate::id::parse_id_bytes(&person_id)?;
 
@@ -940,7 +938,9 @@ fn import_apple_xml(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
                             None
                         };
                         if val_str.contains("Asleep") {
-                            *daily_sums.entry((wake_day.clone(), "sleep_min")).or_default() += mins;
+                            *daily_sums
+                                .entry((wake_day.clone(), "sleep_min"))
+                                .or_default() += mins;
                         }
                         if let Some(metric) = stage {
                             *daily_sums.entry((wake_day, metric)).or_default() += mins;
@@ -951,7 +951,8 @@ fn import_apple_xml(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
                 | "HKQuantityTypeIdentifierBloodPressureDiastolic" => {
                     if let Ok(raw_val) = val_str.parse::<f64>() {
                         let sec_key = start_ms.div_euclid(1000);
-                        if pending_bp.len() >= MAX_PENDING_BP && !pending_bp.contains_key(&sec_key)
+                        if pending_bp.len() >= MAX_PENDING_BP
+                            && !pending_bp.contains_key(&sec_key)
                             && let Some(oldest) = pending_bp.keys().next().copied()
                         {
                             pending_bp.remove(&oldest);
@@ -1031,7 +1032,9 @@ fn import_apple_xml(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
                     if let Ok(v) = val_str.parse::<f64>()
                         && v >= 0.0
                     {
-                        *daily_sums.entry((start_day, "flights_climbed")).or_default() += v;
+                        *daily_sums
+                            .entry((start_day, "flights_climbed"))
+                            .or_default() += v;
                     }
                 }
                 "HKQuantityTypeIdentifierDistanceWalkingRunning" => {

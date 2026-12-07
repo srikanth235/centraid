@@ -556,9 +556,10 @@ fn write_event(ctx: &CommandCtx<'_, '_>, input: &EditInput, after: &Times) -> Re
             rusqlite::params![id_bytes, status],
         )?;
     }
-    if let Some(availability) = input.availability.as_deref().or(input
-        .busy
-        .map(|busy| if busy { "busy" } else { "free" }))
+    if let Some(availability) = input
+        .availability
+        .as_deref()
+        .or(input.busy.map(|busy| if busy { "busy" } else { "free" }))
     {
         connection.execute(
             "UPDATE event SET availability = ?2 WHERE id = ?1",

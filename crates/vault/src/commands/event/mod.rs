@@ -198,7 +198,11 @@ pub(crate) fn set_attachments(
         if url.is_empty() {
             continue;
         }
-        let clean = |s: Option<&str>| s.map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
+        let clean = |s: Option<&str>| {
+            s.map(str::trim)
+                .filter(|v| !v.is_empty())
+                .map(str::to_owned)
+        };
         let entry = AttachmentIn {
             url: url.to_owned(),
             title: clean(item.title.as_deref()),

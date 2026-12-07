@@ -859,10 +859,7 @@ impl crate::rooms::RoomCtx for HandleState {
                     }
                 }
             }
-            if let Some(passphrase) = input
-                .get("passphrase")
-                .and_then(serde_json::Value::as_str)
-            {
+            if let Some(passphrase) = input.get("passphrase").and_then(serde_json::Value::as_str) {
                 let inner = serde_json::json!({
                     "schema": centraid_vault::custody::locker_key::LOCKER_EXPORT_SCHEMA,
                     "version": centraid_vault::custody::locker_key::LOCKER_EXPORT_VERSION,
@@ -870,10 +867,11 @@ impl crate::rooms::RoomCtx for HandleState {
                     "item_count": outcome.output.get("item_count").cloned().unwrap_or(serde_json::Value::Null),
                     "items": outcome.output.get("items").cloned().unwrap_or_else(|| serde_json::Value::Array(Vec::new())),
                 });
-                let mut bytes =
-                    serde_json::to_vec(&inner).map_err(|error| crate::error::CoreError::InvalidRequest {
+                let mut bytes = serde_json::to_vec(&inner).map_err(|error| {
+                    crate::error::CoreError::InvalidRequest {
                         detail: error.to_string(),
-                    })?;
+                    }
+                })?;
                 let sealed =
                     centraid_vault::custody::locker_key::seal_locker_export(passphrase, &bytes)
                         .map_err(|error| crate::error::CoreError::InvalidRequest {

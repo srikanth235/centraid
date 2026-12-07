@@ -106,7 +106,11 @@ fn bitwarden_json_import_seals_all_types_stars_reprompts_and_reveals_password_an
         .expect("unlocked Locker imports Bitwarden JSON");
     assert_eq!(summary.format, ImportFormat::BitwardenJson);
     assert_eq!(summary.imported, 4);
-    assert!(summary.failed_items.is_empty(), "{:?}", summary.failed_items);
+    assert!(
+        summary.failed_items.is_empty(),
+        "{:?}",
+        summary.failed_items
+    );
     assert_eq!(summary.imported_item_ids.len(), 4);
 
     let reader = Reader::open(sample.vault_path()).expect("reader opens");
@@ -292,9 +296,8 @@ fn csv_imports_stamp_arrived_via_csv_and_seal_browser_secrets() {
     sample.handle.locker_unlock().expect("Locker unlocks");
 
     let chrome_csv = b"name,url,username,password,note\nGitLab,https://gitlab.com,ada,SECRET-CHROME-PW-x1y2,SECRET-CHROME-NOTE-z3w4\n";
-    let chrome_summary =
-        import_bytes(&sample.handle, chrome_csv, Some("/Downloads/chrome.csv"))
-            .expect("imports Chrome CSV");
+    let chrome_summary = import_bytes(&sample.handle, chrome_csv, Some("/Downloads/chrome.csv"))
+        .expect("imports Chrome CSV");
     assert_eq!(chrome_summary.format, ImportFormat::ChromeCsv);
     assert_eq!(chrome_summary.imported, 1);
 

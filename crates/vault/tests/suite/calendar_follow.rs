@@ -526,10 +526,7 @@ fn the_phone_does_not_undo_a_day_the_member_changed_and_a_slid_window_forgets_no
         json!({ "id": &id, "original_start": "2026-03-23T09:00:00", "action": "skip" }),
     );
     standup(&w, series_fields(window(&shown, json!([]))));
-    assert_eq!(
-        days(&w, &id),
-        [("2026-03-23T09:00:00".to_owned(), 1, None)]
-    );
+    assert_eq!(days(&w, &id), [("2026-03-23T09:00:00".to_owned(), 1, None)]);
     // The phone now drops the 30th over a window that slid past the 2nd.
     let shown_now = [
         "2026-03-09T09:00:00",
@@ -1038,7 +1035,11 @@ fn follow_calendar_tier2_structured_location_status_travel_conference_and_attach
         }
     });
     let bad_travel = with(meeting("uid:bad1", "Bad travel"), "travel_min", json!(-5));
-    let bad_status = with(meeting("uid:bad2", "Bad status"), "status", json!("unknown"));
+    let bad_status = with(
+        meeting("uid:bad2", "Bad status"),
+        "status",
+        json!("unknown"),
+    );
     let out = read(&w, vec![rec, bad_travel, bad_status]);
     assert_eq!(out["added"], 1);
     assert_eq!(out["refused"], 2);

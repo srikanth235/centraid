@@ -334,10 +334,7 @@ pub fn found(ctx: &CommandCtx<'_, '_>, task: &NewTask<'_>) -> Result<String> {
             })
         })
         .transpose()?;
-    let location_name = task
-        .location_name
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
+    let location_name = task.location_name.map(str::trim).filter(|s| !s.is_empty());
     ctx.connection().execute(
         "INSERT INTO task (id, due, due_timing, zone, scheduled_on, description, priority,
                            rule, anchor, series_id, position, url, status, done_at, section_id,
@@ -951,7 +948,11 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         sets.change("location_radius_m", &was.location_radius_m, radius);
     }
     if let Some(proximity) = &input.location_proximity {
-        sets.change("location_proximity", &was.location_proximity, proximity.clone());
+        sets.change(
+            "location_proximity",
+            &was.location_proximity,
+            proximity.clone(),
+        );
     }
     let mut changed = sets.apply(ctx, &input.id)?;
     if let Some(title) = input.title.as_deref() {
@@ -1251,11 +1252,7 @@ fn settle(ctx: &CommandCtx<'_, '_>, status: &str) -> Result<Json> {
     let changed = ctx.connection().execute(
         "UPDATE task SET status = ?2, cancelled_at = ?3
           WHERE id = ?1 AND status <> ?2",
-        rusqlite::params![
-            crate::id::parse_id_bytes(&input.id)?,
-            status,
-            cancelled_at,
-        ],
+        rusqlite::params![crate::id::parse_id_bytes(&input.id)?, status, cancelled_at,],
     )?;
     if changed > 0 {
         ctx.touch(&input.id)?;

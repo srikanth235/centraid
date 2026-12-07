@@ -202,9 +202,11 @@ fn pinnable(connection: &Connection, target: &[u8]) -> Result<bool> {
 /// before the first closes the second is the link. Titles are trimmed; `[[Plan]]` and `[[ plan ]]`
 /// are two occurrences of one title, and both are kept (a text may name a thing twice).
 fn parse_wikilink(inner: &str) -> (&str, Option<&str>) {
-    let (before_pipe, alias) = inner.split_once('|').map_or((inner, None), |(left, right)| {
-        (left, Some(right.trim()).filter(|s| !s.is_empty()))
-    });
+    let (before_pipe, alias) = inner
+        .split_once('|')
+        .map_or((inner, None), |(left, right)| {
+            (left, Some(right.trim()).filter(|s| !s.is_empty()))
+        });
     let target = before_pipe
         .split_once('#')
         .map_or(before_pipe, |(left, _)| left)

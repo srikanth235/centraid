@@ -418,7 +418,10 @@ fn export_json_full_ledger_exports_all_money_structures_to_staged_file() {
         "account.add",
         json!({ "title": "Old Card", "type": "credit_card", "currency": "USD" }),
     );
-    w.ok("flag.set", json!({ "id": archived_acct, "flag": "archived" }));
+    w.ok(
+        "flag.set",
+        json!({ "id": archived_acct, "flag": "archived" }),
+    );
 
     let travel_group = w.id("category.add", json!({ "title": "Travel" }));
     let flights_cat = w.id(
@@ -742,7 +745,10 @@ fn export_json_filters_by_account_includes_trashed_and_falls_back_to_base64() {
     assert_eq!(out["count"], 2);
     assert_eq!(doc["accounts"].as_array().expect("accounts").len(), 2);
     assert_eq!(doc["checkpoints"].as_array().expect("checkpoints").len(), 2);
-    assert_eq!(doc["transactions"].as_array().expect("transactions").len(), 2);
+    assert_eq!(
+        doc["transactions"].as_array().expect("transactions").len(),
+        2
+    );
     assert_eq!(doc["transfers"].as_array().expect("transfers").len(), 1);
 
     // Filtering by account_id scopes accounts, checkpoints, rules, transactions, and transfers.

@@ -141,11 +141,11 @@ fn stage_png(handle: &Handle) -> wire::StageHandle {
         seq: 0,
         payload: TINY_PNG.to_vec(),
     }));
-    let wire::stage_response::Kind::Handle(h) = frame(wire::stage_request::Kind::End(
-        wire::StageEnd {
+    let wire::stage_response::Kind::Handle(h) =
+        frame(wire::stage_request::Kind::End(wire::StageEnd {
             staging_id: begun.staging_id,
-        },
-    )) else {
+        }))
+    else {
         panic!("handle");
     };
     h
@@ -181,8 +181,11 @@ fn golden_home_and_all_nine_apps_render_ready_and_roundtrip_items() {
         .to_owned();
     assert!(assert_ready(&open_root(&handle, "calendar"), "calendar").contains("Design review"));
     assert!(
-        assert_ready(&open_detail(&handle, &format!("calendar/event/{event_id}"), "calendar"), "event detail")
-            .contains("Design review")
+        assert_ready(
+            &open_detail(&handle, &format!("calendar/event/{event_id}"), "calendar"),
+            "event detail"
+        )
+        .contains("Design review")
     );
 
     let task_id = cmd(
@@ -194,13 +197,19 @@ fn golden_home_and_all_nine_apps_render_ready_and_roundtrip_items() {
         .unwrap()
         .to_owned();
     assert!(
-        assert_ready(&open_detail(&handle, "reminders/smart/today", "reminders"), "reminders today")
-            .contains("Buy coffee beans")
+        assert_ready(
+            &open_detail(&handle, "reminders/smart/today", "reminders"),
+            "reminders today"
+        )
+        .contains("Buy coffee beans")
     );
     cmd(&handle, "entity.trash", json!({ "id": task_id }));
     assert!(
-        !assert_ready(&open_detail(&handle, "reminders/smart/today", "reminders"), "reminders today")
-            .contains("Buy coffee beans")
+        !assert_ready(
+            &open_detail(&handle, "reminders/smart/today", "reminders"),
+            "reminders today"
+        )
+        .contains("Buy coffee beans")
     );
 
     // 3. Notes & Docs: create note + folder + text doc, link note -> person.
@@ -214,8 +223,11 @@ fn golden_home_and_all_nine_apps_render_ready_and_roundtrip_items() {
         .to_owned();
     assert!(assert_ready(&open_root(&handle, "notes"), "notes").contains("Architecture memo"));
     assert!(
-        assert_ready(&open_detail(&handle, &format!("notes/note/{note_id}"), "notes"), "note detail")
-            .contains("Architecture memo")
+        assert_ready(
+            &open_detail(&handle, &format!("notes/note/{note_id}"), "notes"),
+            "note detail"
+        )
+        .contains("Architecture memo")
     );
 
     let staged = stage_png(&handle);
@@ -229,23 +241,25 @@ fn golden_home_and_all_nine_apps_render_ready_and_roundtrip_items() {
         .to_owned();
     assert!(assert_ready(&open_root(&handle, "docs"), "docs").contains("Receipt scan"));
     assert!(
-        assert_ready(&open_detail(&handle, &format!("docs/doc/{doc_id}"), "docs"), "doc detail")
-            .contains("Receipt scan")
+        assert_ready(
+            &open_detail(&handle, &format!("docs/doc/{doc_id}"), "docs"),
+            "doc detail"
+        )
+        .contains("Receipt scan")
     );
 
     // 4. People: create person and verify detail renders.
-    let person_id = cmd(
-        &handle,
-        "person.add",
-        json!({ "title": "Ada Lovelace" }),
-    )["id"]
+    let person_id = cmd(&handle, "person.add", json!({ "title": "Ada Lovelace" }))["id"]
         .as_str()
         .unwrap()
         .to_owned();
     assert!(assert_ready(&open_root(&handle, "people"), "people").contains("Ada Lovelace"));
     assert!(
-        assert_ready(&open_detail(&handle, &format!("person/{person_id}"), "people"), "person detail")
-            .contains("Ada Lovelace")
+        assert_ready(
+            &open_detail(&handle, &format!("person/{person_id}"), "people"),
+            "person detail"
+        )
+        .contains("Ada Lovelace")
     );
 
     // 5. Money: account + transaction.
@@ -277,7 +291,11 @@ fn golden_home_and_all_nine_apps_render_ready_and_roundtrip_items() {
         json!({ "type": "run", "starts": "2026-11-26T07:00:00.000Z", "ends": "2026-11-26T07:30:00.000Z", "title": "Morning loop" }),
     );
     let health_txt = assert_ready(&open_root(&handle, "health"), "health");
-    assert!(health_txt.contains("Morning loop") || health_txt.contains("8,500") || health_txt.contains("steps"));
+    assert!(
+        health_txt.contains("Morning loop")
+            || health_txt.contains("8,500")
+            || health_txt.contains("steps")
+    );
 
     // 7. Photos: stage & add photo.
     let photo_stage = stage_png(&handle);
@@ -290,11 +308,16 @@ fn golden_home_and_all_nine_apps_render_ready_and_roundtrip_items() {
         .unwrap()
         .to_owned();
     assert_ready(&open_root(&handle, "photos"), "photos");
-    assert_ready(&open_detail(&handle, &format!("photos/photo/{photo_id}"), "photos"), "photo detail");
+    assert_ready(
+        &open_detail(&handle, &format!("photos/photo/{photo_id}"), "photos"),
+        "photo detail",
+    );
 
     // 8. Locker: sealed behind wall until unlocked, then masks secret on item view.
     let locked = assert_ready(&open_root(&handle, "locker"), "locker locked");
-    assert!(locked.contains("Wall") || locked.contains("Locked") || locked.contains("locker:unlock"));
+    assert!(
+        locked.contains("Wall") || locked.contains("Locked") || locked.contains("locker:unlock")
+    );
 
     handle.locker_unlock().expect("unlock locker");
     let item_id = "019a7711-3333-7333-8333-000000000901";

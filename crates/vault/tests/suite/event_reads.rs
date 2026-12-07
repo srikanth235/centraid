@@ -141,10 +141,7 @@ fn a_series_shows_its_days_with_the_changes_to_them() {
         "the 9th is skipped, the 16th moved to the 17th at half past ten"
     );
     let moved = &march[1];
-    assert_eq!(
-        moved.original_start.as_deref(),
-        Some("2026-03-16T09:00:00")
-    );
+    assert_eq!(moved.original_start.as_deref(), Some("2026-03-16T09:00:00"));
     assert_eq!(moved.location.as_deref(), Some("Room 4"));
     assert_eq!(
         moved.ends.as_deref(),

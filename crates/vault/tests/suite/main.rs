@@ -1,9 +1,9 @@
 #![allow(dead_code)]
 
-#[path = "../common/mod.rs"]
-pub mod common;
 #[path = "../backup_support/mod.rs"]
 mod backup_support;
+#[path = "../common/mod.rs"]
+pub mod common;
 
 mod action_keys;
 mod alerts;

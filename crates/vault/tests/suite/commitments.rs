@@ -499,7 +499,10 @@ fn no_growable_string_in_check_remains() {
         for (table, sql) in tables {
             for clause in checks(&sql) {
                 let upper = clause.to_ascii_uppercase();
-                if upper.contains("IN (") && !literals(&clause).is_empty() && !allowed_tables.contains(table.as_str()) {
+                if upper.contains("IN (")
+                    && !literals(&clause).is_empty()
+                    && !allowed_tables.contains(table.as_str())
+                {
                     unexpected.push(format!("{table}: {clause}"));
                 }
             }

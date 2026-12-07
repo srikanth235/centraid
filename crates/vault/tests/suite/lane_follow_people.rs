@@ -823,7 +823,10 @@ fn follow_contacts_tier2_fields_avatar_orgs_lists_relationships_and_starred() {
         ),
         "mentee"
     );
-    assert!(diff(&w, &grace).is_empty(), "untouched contact has no diffs");
+    assert!(
+        diff(&w, &grace).is_empty(),
+        "untouched contact has no diffs"
+    );
 
     // Member edits orgs, unstars, removes a list, edits relationship; member edits stand.
     w.ok("flag.clear", json!({ "id": &grace, "flag": "starred" }));
@@ -841,5 +844,8 @@ fn follow_contacts_tier2_fields_avatar_orgs_lists_relationships_and_starred() {
 
     take(&w, &grace, "starred", None);
     take(&w, &grace, "lists", Some("navy"));
-    assert!(diff(&w, &grace).is_empty(), "after take_stated, diffs clear");
+    assert!(
+        diff(&w, &grace).is_empty(),
+        "after take_stated, diffs clear"
+    );
 }

@@ -49,7 +49,10 @@ fn parent_of(w: &World, id: &str) -> Option<String> {
 }
 
 fn is_library_hidden(w: &World, table: &str, id: &str) -> i64 {
-    w.one(&format!("SELECT library_hidden FROM {table} WHERE id = ?1"), &[id])
+    w.one(
+        &format!("SELECT library_hidden FROM {table} WHERE id = ?1"),
+        &[id],
+    )
 }
 
 fn trashed_kinds(w: &World, kind: &str, table: &str) -> i64 {
@@ -80,8 +83,14 @@ fn a_capture_is_homed_in_its_item_and_goes_to_the_trash_and_comes_back_with_it()
     assert_eq!(parent_of(&w, &scan), None);
     assert_eq!(is_library_hidden(&w, "photo", &photo), 1);
     assert_eq!(is_library_hidden(&w, "document", &scan), 1);
-    assert_eq!(capture_host_of(&w, &photo).as_deref(), Some(payment.as_str()));
-    assert_eq!(capture_host_of(&w, &scan).as_deref(), Some(payment.as_str()));
+    assert_eq!(
+        capture_host_of(&w, &photo).as_deref(),
+        Some(payment.as_str())
+    );
+    assert_eq!(
+        capture_host_of(&w, &scan).as_deref(),
+        Some(payment.as_str())
+    );
     assert_eq!(
         w.vault()
             .read(|c| centraid_vault::commands::entity::held_count(c, &payment))
@@ -181,7 +190,10 @@ fn a_capture_on_a_person_survives_merging_them_and_an_attached_library_photo_is_
     );
     w.ok("person.merge", json!({ "from": &duplicate, "into": &maya }));
     assert_eq!(parent_of(&w, &capture), None);
-    assert_eq!(capture_host_of(&w, &capture).as_deref(), Some(maya.as_str()));
+    assert_eq!(
+        capture_host_of(&w, &capture).as_deref(),
+        Some(maya.as_str())
+    );
     assert_eq!(
         w.one::<Option<String>>("SELECT deleted_at FROM entity WHERE id = ?1", &[&capture]),
         None

@@ -3373,14 +3373,8 @@ impl TaskForm {
         self.alert2 = leads.next().unwrap_or_else(|| "none".to_owned());
         self.loaded_alerts = alerts.iter().map(|a| a.offset_min.to_string()).collect();
         let loc_name = task.location_name.as_deref().unwrap_or("");
-        let loc_lat = task
-            .location_lat
-            .map(|v| v.to_string())
-            .unwrap_or_default();
-        let loc_lon = task
-            .location_lon
-            .map(|v| v.to_string())
-            .unwrap_or_default();
+        let loc_lat = task.location_lat.map(|v| v.to_string()).unwrap_or_default();
+        let loc_lon = task.location_lon.map(|v| v.to_string()).unwrap_or_default();
         let loc_radius = task
             .location_radius_m
             .map(|v| v.to_string())
@@ -3600,16 +3594,30 @@ impl TaskForm {
                 payload.insert(key.to_owned(), Value::Null);
             }
         }
-        let loc_name = e.ui.fields.value("location_name").unwrap_or("").trim().to_owned();
-        let loc_lat_s = e.ui.fields.value("location_lat").unwrap_or("").trim().to_owned();
-        let loc_lon_s = e.ui.fields.value("location_lon").unwrap_or("").trim().to_owned();
-        let loc_radius_s = e
-            .ui
-            .fields
-            .value("location_radius_m")
-            .unwrap_or("")
-            .trim()
-            .to_owned();
+        let loc_name =
+            e.ui.fields
+                .value("location_name")
+                .unwrap_or("")
+                .trim()
+                .to_owned();
+        let loc_lat_s =
+            e.ui.fields
+                .value("location_lat")
+                .unwrap_or("")
+                .trim()
+                .to_owned();
+        let loc_lon_s =
+            e.ui.fields
+                .value("location_lon")
+                .unwrap_or("")
+                .trim()
+                .to_owned();
+        let loc_radius_s =
+            e.ui.fields
+                .value("location_radius_m")
+                .unwrap_or("")
+                .trim()
+                .to_owned();
         let loc_state = (
             loc_name.clone(),
             loc_lat_s.clone(),
@@ -3663,8 +3671,14 @@ impl TaskForm {
                     Value::String(loc_name)
                 },
             );
-            payload.insert("location_lat".to_owned(), lat.map_or(Value::Null, |v| json!(v)));
-            payload.insert("location_lon".to_owned(), lon.map_or(Value::Null, |v| json!(v)));
+            payload.insert(
+                "location_lat".to_owned(),
+                lat.map_or(Value::Null, |v| json!(v)),
+            );
+            payload.insert(
+                "location_lon".to_owned(),
+                lon.map_or(Value::Null, |v| json!(v)),
+            );
             payload.insert(
                 "location_radius_m".to_owned(),
                 radius.map_or(Value::Null, |v| json!(v)),
