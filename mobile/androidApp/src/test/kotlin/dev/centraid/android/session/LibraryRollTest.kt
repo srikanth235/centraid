@@ -157,7 +157,14 @@ class LibraryRollTest {
         val parsed = LibraryRoll.parseMotionXmp(xmp)
         assertNotNull(parsed)
         assertEquals(12345L, parsed!!.lengthBytes)
-        assertEquals(1.5, parsed.durationSeconds ?: 0.0, 0.001)
+        assertEquals("the still's place in the clip, not its length", 1_500_000L, parsed.presentationTimestampUs)
+        assertEquals("no length is invented from the still's timestamp", null, parsed.durationSeconds)
+        val withDuration = LibraryRoll.parseMotionXmp(
+            String(xmp, Charsets.UTF_8)
+                .replace("/>", "GCamera:MotionDurationSeconds=\"1.5\" />")
+                .toByteArray(Charsets.UTF_8),
+        )
+        assertEquals(1.5, withDuration?.durationSeconds ?: 0.0, 0.001)
         val still = java.io.File.createTempFile("motion", ".jpg")
         try {
             still.writeBytes(xmp + ByteArray(20_000 - xmp.size))

@@ -9,6 +9,9 @@ name: android-photo-delete
 # positively lacks it, so `RollDeletions.absent` reports exactly that ref and not the kept one. What
 # it does not: the system's delete-confirmation dialog (a headless run cannot answer it) and the
 # core's `roll_refs` page, which the Rust and JVM tests cover.
+#
+# It also runs `ScanDocumentPdfEmulatorTest`: the scanner's multi-page PDF goes through the platform's
+# PdfDocument, which Robolectric does not have, so that check needs the emulator too.
 
 on:
   workflow_dispatch:
@@ -16,6 +19,7 @@ on:
     paths:
       - "mobile/androidApp/src/main/kotlin/dev/centraid/android/session/RollDeletions.kt"
       - "mobile/androidApp/src/main/kotlin/dev/centraid/android/session/CameraRollFollowReader.kt"
+      - "mobile/androidApp/src/main/kotlin/dev/centraid/android/kit/ScanDocumentCapture.kt"
       - "mobile/androidApp/src/androidTest/**"
       - ".github/workflows/android-photo-delete.yml"
 
@@ -68,7 +72,7 @@ jobs:
           echo "::error::the emulator did not finish booting"; exit 1
       - name: Run the instrumented photo-delete test
         working-directory: mobile
-        run: ./gradlew -Pcentraid.android=true :androidApp:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=dev.centraid.android.session.RollDeletionsEmulatorTest --no-daemon --stacktrace
+        run: ./gradlew -Pcentraid.android=true :androidApp:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=dev.centraid.android.session.RollDeletionsEmulatorTest,dev.centraid.android.kit.ScanDocumentPdfEmulatorTest --no-daemon --stacktrace
       - name: Keep the emulator log
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
