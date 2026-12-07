@@ -450,7 +450,7 @@ Requests, answered inside `centraid_call`; no symbol was added. `RoomRequest` (`
 | An action | The vault command ([vault-model](vault-model.md)); the catalogue row with `inverse`, `confirm`, `chat`; the census row; if the prompt moves, `cargo xtask model-pin` |
 | A screen | Its board in `design/mockups/` first ([design](../design/SKILL.md)); a builder that returns a `Room` of existing blocks; a room-tree snapshot test |
 | A block | A part board first; the `RoomBlock` arm and fields in `room.proto` with this page's row; both native blocks; a golden per state |
-| A string | A `strings/` row, as today ([wording](../design/wording.md)); `cargo xtask rules copy` |
+| A string | A `strings/` row, as today ([wording](../design/wording.md)); `cargo xtask design --check` verifies the shared words |
 | A kind | The `KINDS` row (section 8) and the vault steps in [vault-model](vault-model.md) |
 | A followed store | [following](following.md), section 16 |
 | The C ABI or a wire message | [ffi](ffi.md) |

@@ -18,7 +18,7 @@ A test says what must stay true, on counts and data, the same on every machine. 
 - `CENTRAID_UPDATE_FIXTURES=1 cargo test -p <crate>` regenerates the fixtures that have a generator, and the comparison still runs.
 - Examples:
   - `contracts/screens/money-render.json` is read by the Rust money formatter test and Android's `MoneyRenderTest`.
-  - `contracts/photos/editor-geometry.json` is read by Android's `PhotosEditGeometryTest` and iOS's `PhotoEditGeometryTests`.
+  - `contracts/photos/editor-geometry.json` has no reader today: neither shell's tests nor a Rust test open it (target: a Rust generator test and a test in each shell).
   - `contracts/backup/check-controls.json` is read by both shells' `BackupCheckControls` tests.
   - `contracts/notify/reconcile-cases.json` is read by `NotifyPlanTest` and `NotificationPlanTests`.
 - A rule that two shells must agree on gets a fixture here, not a copy in each.

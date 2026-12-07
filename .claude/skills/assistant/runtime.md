@@ -23,7 +23,7 @@
   - Change cards confirm, dismiss and undo by tap. Refusals keep their reason with Try again. Edit and Try again on an answered turn regenerate it.
   - The member renames a chat with `thread.rename`.
 - Without weights: a debug build run with `CENTRAID_MOCK_MODEL=1` (and every test that calls `Hub::use_mock_model`) answers through a deterministic stand-in ([`crates/core/src/assist/mock.rs`](../../../crates/core/src/assist/mock.rs)). It streams a reply, proposes a reminder for "remind me to …", finds nothing for "plumber", and refuses "weather". Release builds carry no mock.
-- Native shells (`mobile/iosApp`, `mobile/androidApp`): extract on-device Vision / ML Kit `ocr_lines` on image attach, send `AssistUnloadRequest` on OS background memory warning, and stay in parity via `cargo xtask rules` (`native-shell-parity`).
+- Native shells (`mobile/iosApp`, `mobile/androidApp`): extract on-device Vision / ML Kit `ocr_lines` on image attach, send `AssistUnloadRequest` on OS background memory warning.
 
 ## Query compiler
 
