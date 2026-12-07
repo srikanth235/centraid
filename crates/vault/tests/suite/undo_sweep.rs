@@ -25,16 +25,21 @@ fn state(world: &World, id: &str) -> (Value, i64, i64) {
     (rows, mark("starred_at"), mark("deleted_at"))
 }
 
-fn sweep(label: &str, apply: impl Fn(&World, &str) -> bool, undo: impl Fn(&World, &str)) {
-    let mut tried = 0;
+fn sweep(
+    label: &str,
+    refuses: &[&str],
+    apply: impl Fn(&World, &str) -> bool,
+    undo: impl Fn(&World, &str),
+) {
+    let mut skipped = Vec::new();
     for kind in Kind::ALL {
         let world = World::new(&format!("undo-sweep-{label}-{}", kind.as_str()));
         let id = world.made(kind, "Subject");
         let before = state(&world, &id);
         if !apply(&world, &id) {
+            skipped.push(kind.as_str());
             continue;
         }
-        tried += 1;
         let changed = state(&world, &id);
         assert_ne!(
             changed,
@@ -50,13 +55,17 @@ fn sweep(label: &str, apply: impl Fn(&World, &str) -> bool, undo: impl Fn(&World
             kind.as_str()
         );
     }
-    assert!(tried > 0, "{label} reached no kind");
+    assert_eq!(
+        skipped, refuses,
+        "{label}: exactly the kinds that legitimately refuse it are skipped"
+    );
 }
 
 #[test]
 fn undoing_a_star_puts_every_kind_back_exactly() {
     sweep(
         "star",
+        &[],
         |world, id| {
             world
                 .run("flag.set", json!({ "ids": [id], "flag": "starred" }))
@@ -73,6 +82,7 @@ fn undoing_a_star_puts_every_kind_back_exactly() {
 fn undoing_a_trashing_puts_every_kind_back_exactly() {
     sweep(
         "trash",
+        &["tag", "category", "workout_kind", "touch_kind", "relation"],
         |world, id| {
             world.run("entity.trash", json!({ "ids": [id] })).status
                 == centraid_vault::CommandStatus::Executed
@@ -87,6 +97,7 @@ fn undoing_a_trashing_puts_every_kind_back_exactly() {
 fn undoing_a_retitle_puts_every_named_kind_back_exactly() {
     sweep(
         "retitle",
+        &["reading"],
         |world, id| {
             world
                 .run("entity.retitle", json!({ "id": id, "title": "Renamed" }))
