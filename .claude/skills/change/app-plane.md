@@ -329,7 +329,7 @@ Each kind declares in `crates/domain` one `KINDS` row ([`kind.rs`](../../../crat
 | Footers it takes (`attachments`, `linked`, `mentioned_in`, `origin`; `says` where followed) | P8, P3 |
 | Trash read | P9 |
 
-The charter is [promises](../product/promises.md). The registry tests also fail: a read with a full scan or a temp B-tree outside the allowlist; a read touching a sealed column; a `PagedList` with no cursor; an action with no inverse and no `outlined`/`owner` class; an action neither `Direct` nor `Handoff`; a screen-only action; a room whose selectors repeat (held by `Sel::finish`, which refuses the room, exercised across the room snapshot suites in `crates/screens/tests/room_*.rs`).
+The charter is [promises](../product/promises.md); `crates/domain/tests/suite/kind_behaviour.rs` runs trash, restore, delete forever and empty-trash for every kind. The registry tests also fail: a read with a full scan or a temp B-tree outside the allowlist; a read touching a sealed column; a `PagedList` with no cursor; an action with no inverse and no `outlined`/`owner` class; an action neither `Direct` nor `Handoff`; a screen-only action; a room whose selectors repeat (held by `Sel::finish`, which refuses the room, exercised across the room snapshot suites in `crates/screens/tests/suite/`).
 
 ## 9. Notifications
 

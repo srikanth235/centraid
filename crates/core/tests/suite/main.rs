@@ -17,6 +17,7 @@ mod backup_v0;
 mod backup_volume;
 mod backup_work;
 mod device;
+mod drafts;
 mod follow;
 mod library_assets;
 mod locker_history_reveal;
