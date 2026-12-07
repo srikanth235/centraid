@@ -1,7 +1,7 @@
 //! Free up space gives back only what the phone confirmed deleting: a Live Photo's still released
 //! and its motion part kept, a cancel releases nothing, and an album marked "keep" is recorded.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_core::Handle;

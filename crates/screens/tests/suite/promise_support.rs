@@ -27,6 +27,15 @@ pub fn bare_phone(dir: &Path, ids: &str) -> Handle {
     .expect("the core opens")
 }
 
+pub fn phone_without_bytes(dir: &Path, ids: &str) -> Handle {
+    let handle = bare_phone(dir, ids);
+    handle
+        .with_vault(|vault| Ok(vault.found("Household", "Ada")?))
+        .expect("the vault is founded");
+    centraid_screens::attach(&handle);
+    handle
+}
+
 pub fn phone(dir: &Path, ids: &str) -> Handle {
     let handle = bare_phone(dir, ids);
     handle
