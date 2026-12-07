@@ -68,4 +68,4 @@ centraid-ontology = { path = "../ontology" }
 # libcrypto, but the Android NDK ships no OpenSSL, so Android builds compile one in. Kept
 # Android-only so the other targets keep their platform crypto.
 [target.'cfg(target_os = "android")'.dependencies]
-libsqlite3-sys = { version = "0.39", features = ["bundled-sqlcipher-vendored-openssl"] }
+libsqlite3-sys = { version = "0.40", features = ["bundled-sqlcipher-vendored-openssl"] }

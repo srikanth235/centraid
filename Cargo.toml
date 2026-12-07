@@ -43,7 +43,7 @@ proptest = "1"
 # `trace` provides SQLite's statement trace hook for bounded-cascade regressions.
 # `backup` is enabled only in `centraid-vault`'s `[dev-dependencies]` for
 # `tests/page_source.rs`'s comparison against SQLite's online-backup API.
-rusqlite = { version = "0.41", features = ["bundled-sqlcipher", "hooks", "functions", "trace"] }
+rusqlite = { version = "0.43", features = ["bundled-sqlcipher", "hooks", "functions", "trace"] }
 serde = { version = "1", features = ["derive"] }
 # `float_roundtrip` is NOT optional here (#1020, D-1020-D1-18). serde_json's
 # default float parser is fast and approximate: it can land one ULP away, and

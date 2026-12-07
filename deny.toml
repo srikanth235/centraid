@@ -69,6 +69,12 @@ exceptions = [
   { name = "webpki-root-certs", allow = [
     "CDLA-Permissive-2.0",
   ] },
+  # The SQLCipher amalgamation the vault is built on: SQLite's public-domain
+  # blessing and libtomcrypt's WTFPL, both permissive.
+  { name = "sqlcipher-src", allow = [
+    "blessing",
+    "WTFPL",
+  ] },
 ]
 
 [bans]
