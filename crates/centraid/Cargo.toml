@@ -38,6 +38,7 @@ base64.workspace = true
 blake3.workspace = true
 centraid-gateway = { path = "../gateway", features = ["test-harness"] }
 centraid-media = { path = "../media" }
+centraid-search = { path = "../search" }
 image.workspace = true
 centraid-ontology = { path = "../ontology" }
 hex.workspace = true

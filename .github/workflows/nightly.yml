@@ -3,7 +3,8 @@ name: nightly
 # Beat 3 nightly gate on `main`:
 #
 #   gate           `cargo xtask gate --profile nightly` (full suite + design-render +
-#                  backup-volume + full restore_drill + 24-seed backup_sim).
+#                  backup-volume + full restore_drill + the ignored backup_sim sweep: 24 seeds
+#                  clean, and every planted bug over 60 seeds; PRs run three fixed seeds).
 #   mobile-jvm     `cargo xtask gate --profile mobile-jvm`.
 #   engine         `centraid-assist-llama` + `centraid-core-ffi/llama` (llama.cpp build).
 #   ios            Swift 6 XCTest unit suite + unsigned generic-device build.

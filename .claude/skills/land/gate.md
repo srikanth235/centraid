@@ -5,8 +5,8 @@ Run `cargo xtask gate --profile <local|pr|nightly|mobile-jvm>` before calling a 
 ## The profiles
 
 - `local`: `fmt`, `clippy`, `test`, `rules`, `doc-links`. Runs the workspace test suite (`cargo nextest run --workspace --no-fail-fast` plus doctests when nextest is installed, else `cargo test --workspace`) and skips slow external tools.
-- `pr`: `local` steps plus `buf` (`buf lint`; `buf breaking` runs once a `v*` release tag exists), `deny`, `ci-policy`, `sites`, `design`, `fault-door`.
-- `nightly`: `pr` plus `release-build` (builds `centraid-core-ffi --release` and checks linked release outputs for debug-only loaders), `design-render` (Chrome light-board audit), `backup-volume` (ignored volume tests) and `nightly-drills` (full-scale restore drill, with `CENTRAID_SIM_SEEDS=24`).
+- `pr`: `local` steps plus `buf` (`buf lint`; `buf breaking` runs once a `v*` release tag exists), `deny`, `ci-policy`, `sites`, `design`, `fault-door`. A pull request runs `backup_sim` on three fixed seeds (0, 4, 8).
+- `nightly`: `pr` plus `release-build` (builds `centraid-core-ffi --release` and checks linked release outputs for debug-only loaders), `design-render` (Chrome light-board audit), `backup-volume` (ignored volume tests) and `nightly-drills` (full-scale restore drill, then the ignored `backup_sim` sweep: 24 seeds with `CENTRAID_SIM_SEEDS=24` and every planted bug over 60 seeds).
 - `mobile-jvm`: builds `centraid-core-ffi`, runs `./gradlew mobileJvm`, then checks design drift. It does not compile Compose or run on a device; see [mobile](mobile.md).
 - `--lane <name>` selects one step; an unknown name fails.
 

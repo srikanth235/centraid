@@ -549,6 +549,7 @@ dependencies = [
  "centraid-identity",
  "centraid-media",
  "centraid-ontology",
+ "centraid-search",
  "centraid-vault",
  "clap",
  "hex",
