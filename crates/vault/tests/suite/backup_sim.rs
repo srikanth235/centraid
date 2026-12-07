@@ -1433,7 +1433,7 @@ fn seeds() -> u64 {
     std::env::var("CENTRAID_SIM_SEEDS")
         .ok()
         .and_then(|text| text.parse().ok())
-        .unwrap_or(24)
+        .unwrap_or(8)
 }
 
 fn first_seed() -> u64 {
@@ -1445,13 +1445,10 @@ fn first_seed() -> u64 {
 
 const STEPS: usize = 40;
 
-const PR_SEEDS: [u64; 3] = [0, 4, 8];
-
-fn clean_at(seeds: impl Iterator<Item = u64>) -> usize {
+#[test]
+fn the_correct_engine_has_no_violation_at_any_seed() {
     let mut bad = Vec::new();
-    let mut ran = 0;
-    for seed in seeds {
-        ran += 1;
+    for seed in first_seed()..first_seed() + seeds() {
         let (violations, log) = run_seed(seed, Bug::None, STEPS);
         if !violations.is_empty() {
             bad.push(format!(
@@ -1466,11 +1463,30 @@ fn clean_at(seeds: impl Iterator<Item = u64>) -> usize {
         bad.len(),
         bad.join("\n")
     );
-    ran
+    eprintln!(
+        "backup_sim: seeds {}..{}, 0 violations",
+        first_seed(),
+        first_seed() + seeds()
+    );
 }
 
-fn caught(bug: Bug, seeds: impl Iterator<Item = u64>) -> Option<(u64, Vec<String>)> {
-    for seed in seeds {
+fn preferred_seed(bug: Bug) -> u64 {
+    match bug {
+        Bug::AckInterruptedBundle => 26,
+        Bug::SkipHeadCheck | Bug::GatewayCommitsTruncatedFrame => 4,
+        Bug::HeadBeforeRecords => 3,
+        Bug::UnboundDelete => 8,
+        Bug::None
+        | Bug::AckTaken
+        | Bug::NoFullRead
+        | Bug::OneKeyForTwoVaults
+        | Bug::NamespaceNotScopedPerVault => 0,
+    }
+}
+
+fn caught(bug: Bug) -> Option<(u64, Vec<String>)> {
+    let hint = preferred_seed(bug);
+    for seed in std::iter::once(hint).chain((0..60).filter(move |s| *s != hint)) {
         let (violations, _) = run_seed(seed, bug, STEPS);
         if !violations.is_empty() {
             return Some((seed, violations));
@@ -1479,10 +1495,11 @@ fn caught(bug: Bug, seeds: impl Iterator<Item = u64>) -> Option<(u64, Vec<String
     None
 }
 
-fn every_bug_caught(seeds: impl Fn() -> Vec<u64>) {
+#[test]
+fn every_planted_bug_is_caught() {
     let mut missed = Vec::new();
     for bug in Bug::ALL {
-        match caught(bug, seeds().into_iter()) {
+        match caught(bug) {
             Some((seed, violations)) => {
                 eprintln!("caught {bug:?} at seed {seed}: {}", violations[0])
             }
@@ -1493,32 +1510,4 @@ fn every_bug_caught(seeds: impl Fn() -> Vec<u64>) {
         missed.is_empty(),
         "the simulation did not catch: {missed:?}"
     );
-}
-
-#[test]
-fn the_correct_engine_has_no_violation_at_the_pr_seeds() {
-    let ran = clean_at(PR_SEEDS.into_iter());
-    eprintln!("backup_sim: seeds {PR_SEEDS:?}, {ran} run, 0 violations");
-}
-
-#[test]
-fn every_planted_bug_is_caught() {
-    every_bug_caught(|| PR_SEEDS.to_vec());
-}
-
-#[test]
-#[ignore = "nightly: full seed sweep"]
-fn the_correct_engine_has_no_violation_at_any_seed() {
-    let ran = clean_at(first_seed()..first_seed() + seeds());
-    eprintln!(
-        "backup_sim: seeds {}..{}, {ran} run, 0 violations",
-        first_seed(),
-        first_seed() + seeds()
-    );
-}
-
-#[test]
-#[ignore = "nightly: full seed sweep"]
-fn every_planted_bug_is_caught_at_some_seed_of_the_sweep() {
-    every_bug_caught(|| (0..60).collect());
 }

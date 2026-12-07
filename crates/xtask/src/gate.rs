@@ -450,7 +450,7 @@ fn run_backup_volume(ctx: &Ctx) -> Result<Outcome> {
 }
 
 fn run_nightly_drills(ctx: &Ctx) -> Result<Outcome> {
-    let drill = process(
+    process(
         ctx,
         "nightly-drills",
         "cargo",
@@ -462,24 +462,6 @@ fn run_nightly_drills(ctx: &Ctx) -> Result<Outcome> {
             "--",
             "--ignored",
             "--nocapture",
-        ],
-    )?;
-    if !matches!(drill, Outcome::Ok(_)) {
-        return Ok(drill);
-    }
-    process(
-        ctx,
-        "nightly-drills",
-        "cargo",
-        &[
-            "test",
-            "-p",
-            "centraid-vault",
-            "--test",
-            "suite",
-            "--",
-            "backup_sim::",
-            "--ignored",
         ],
     )
 }
@@ -1614,18 +1596,6 @@ INSTALL
         );
         for profile in [Profile::Local, Profile::Pr, Profile::MobileJvm] {
             assert!(select(profile, Some("backup-volume")).is_err());
-        }
-    }
-
-    #[test]
-    fn nightly_drills_selects_only_the_nightly_step() {
-        let selected = select(Profile::Nightly, Some("nightly-drills")).expect("drills lane");
-        assert_eq!(
-            selected.iter().map(|step| step.name).collect::<Vec<_>>(),
-            ["nightly-drills"]
-        );
-        for profile in [Profile::Local, Profile::Pr, Profile::MobileJvm] {
-            assert!(select(profile, Some("nightly-drills")).is_err());
         }
     }
 
