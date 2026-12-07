@@ -6,9 +6,12 @@ name: nightly
 #                  backup-volume + full restore_drill + 24-seed backup_sim).
 #   mobile-jvm     `cargo xtask gate --profile mobile-jvm`.
 #   engine         `centraid-assist-llama` + `centraid-core-ffi/llama` (llama.cpp build).
-#   ios            Full Swift 6 XCTest + 4-pass accessibility tour + unsigned device build.
+#   ios            Swift 6 XCTest unit suite + unsigned generic-device build.
+#   ios-a11y       The 4-pass accessibility tour on the seeded demo vault. Its findings are a
+#                  nightly backlog, not a v0 blocker (owner, 2026-12-06), so it does not hold
+#                  the candidate back.
 #   prebuilt-core  Release binaries for all six triples.
-#   promote-candidate  Moves `refs/candidates/latest` when every Beat 3 lane is green.
+#   promote-candidate  Moves `refs/candidates/latest` when every lane but `ios-a11y` is green.
 
 on:
   schedule:
@@ -106,7 +109,9 @@ jobs:
           IPHONEOS_DEPLOYMENT_TARGET="$(cat mobile/ios-deployment-target)"
           export IPHONEOS_DEPLOYMENT_TARGET
           mobile/scripts/ios-core.sh aarch64-apple-ios-sim aarch64-apple-ios 2>&1 | tee target/ios-verification/rust-core.log
-      - name: Run full iOS XCTest and 4-pass accessibility tour
+      - name: Run the iOS XCTest unit suite
+        env:
+          CENTRAID_IOS_UNIT_ONLY: "1"
         run: bash mobile/scripts/verify-ios.sh
       - name: Build unsigned iPhone app for a generic device
         if: ${{ !cancelled() && steps.ios_core.outcome == 'success' }}
@@ -126,6 +131,42 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ios-nightly-verification
+          path: |
+            target/ios-verification/*.log
+            target/ios-verification/*.xcresult
+            target/ios-verification/screenshots/**
+            mobile/iosApp/Sources/Generated
+          retention-days: 7
+          if-no-files-found: warn
+
+  ios-a11y:
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Select pinned Xcode (fail if unavailable)
+        run: bash mobile/scripts/select-xcode.sh
+      - uses: ./.github/actions/setup
+        with:
+          rust: "true"
+          rust-targets: aarch64-apple-ios-sim
+          cargo-cache: ios-simulator
+      - name: Install the native generators
+        run: brew install xcodegen protobuf swift-protobuf
+      - name: Build the simulator core with llama
+        run: |
+          set -euo pipefail
+          mkdir -p target/ios-verification
+          IPHONEOS_DEPLOYMENT_TARGET="$(cat mobile/ios-deployment-target)"
+          export IPHONEOS_DEPLOYMENT_TARGET
+          mobile/scripts/ios-core.sh aarch64-apple-ios-sim 2>&1 | tee target/ios-verification/rust-core.log
+      - name: Run the 4-pass accessibility tour
+        run: bash mobile/scripts/verify-ios.sh
+      - name: Upload iOS nightly logs and screenshots
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ios-a11y-nightly-verification
           path: |
             target/ios-verification/*.log
             target/ios-verification/*.xcresult
