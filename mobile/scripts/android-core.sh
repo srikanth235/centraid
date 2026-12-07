@@ -56,6 +56,7 @@ export "CARGO_TARGET_${upper}_LINKER=$toolchain/${cc_prefix}${api}-clang"
 export "CC_${triple//-/_}=$toolchain/${cc_prefix}${api}-clang"
 export "CXX_${triple//-/_}=$toolchain/${cc_prefix}${api}-clang++"
 export "AR_${triple//-/_}=$toolchain/llvm-ar"
+export "RANLIB_${triple//-/_}=$toolchain/llvm-ranlib"
 # llama.cpp (the on-device chat's engine, `--features llama` below) is built by
 # CMake against the NDK's own toolchain file, and its build script finds the NDK
 # and the API level from these two — the linker/CC variables above are not what
