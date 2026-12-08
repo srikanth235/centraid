@@ -692,7 +692,10 @@ impl ScreenCtx for HandleState {
         };
         let events = self.events();
         std::thread::spawn(move || {
-            let bytes = work(&handle);
+            // A job that panics still answers, with nothing: the screen waiting on it reads that as
+            // a failure instead of spinning for good.
+            let bytes = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&handle)))
+                .unwrap_or_default();
             events.push(wire::Event {
                 kind: Some(wire::event::Kind::JobDone(wire::ScreenJobDone {
                     job,
