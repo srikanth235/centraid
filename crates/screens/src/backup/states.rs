@@ -30,6 +30,7 @@ pub fn standing_words(locale: Locale, destination: &Destination) -> String {
         Footing::Moved => backup_home::row_moved(locale),
         Footing::PairAgain => String::new(),
         Footing::Behind => match destination.behind_files {
+            0 if destination.records_behind => backup_home::row_records_waiting(locale),
             0 => backup_home::row_catching_up(locale),
             1 => backup_home::row_behind_one(locale),
             n => fill(

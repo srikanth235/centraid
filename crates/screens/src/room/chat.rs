@@ -8,15 +8,18 @@ use zeroize::Zeroizing;
 
 use super::blocks::{self, Confirm, glyph};
 use super::chat_live::AssistChatState;
+use super::door::Door;
 use super::form::{self, Explicit, Save};
 use super::frame::room;
-use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
+use super::screen::{Build, Event, Input, Nav, Outcome, Registry, RoomScreen};
 use super::search_view;
 use super::selector::{Act, Handler, Sel};
+use crate::kit::civil;
 use crate::strings::{Locale, chat as words, fill, home as home_words, shared};
 
 pub const CHAT: &str = "chat";
 pub const THREADS: &str = "chat/threads";
+const DELETE_ALL: &str = "chat/threads/delete-all";
 pub const CONCEPTS: &str = "chat/concepts";
 
 const EN: Locale = Locale::En;
@@ -28,6 +31,7 @@ pub fn registry() -> Registry {
         .exact(CHAT, || Box::new(ChatRootRoom::default()))
         .exact(THREADS, || Box::new(ThreadsListRoom::default()))
         .exact(CONCEPTS, || Box::new(ConceptsRoom))
+        .exact(DELETE_ALL, || Box::new(DeleteAllConfirm::default()))
         .with(Box::new(|key| {
             if let Some(rest) = key.strip_prefix("chat/concept/") {
                 if let Some(id) = rest.strip_suffix("/rename") {
@@ -317,9 +321,9 @@ impl RoomScreen for ThreadsListRoom {
             let mut content = search_view::rows(&mut b.sel, b.ui, false);
             if content.is_empty() {
                 content.push(blocks::empty(
-                    glyph("MessageCircle", ""),
-                    &words::threads_empty_title(EN),
-                    &fill(&words::threads_empty_body(EN), &[("term", &query)]),
+                    glyph("History", ""),
+                    &fill(&words::threads_no_match(EN), &[("term", &query)]),
+                    "",
                     None,
                 ));
             }
@@ -344,24 +348,23 @@ impl RoomScreen for ThreadsListRoom {
 
         let blocks_out = if filtered.is_empty() {
             vec![blocks::empty(
-                glyph("MessageCircle", ""),
+                glyph("History", ""),
                 &words::threads_empty_title(EN),
-                &words::threads_empty_body(EN),
+                "",
                 None,
             )]
         } else {
             let rows: Vec<wire::RoomBlock> = filtered
                 .iter()
                 .map(|t| {
-                    let day = super::said::day(EN, b.door, &t.at);
-                    let meta = day.as_str();
+                    let ago = ago(b.door, &t.at);
                     blocks::row(
                         &mut b.sel,
                         &format!("thread/{}", t.id),
                         &t.title,
                         Handler::Open(format!("chat/{}", t.id)),
                     )
-                    .meta(meta)
+                    .meta(&ago)
                     .swipe(
                         &mut b.sel,
                         &format!("thread/{}/swipe", t.id),
@@ -378,25 +381,21 @@ impl RoomScreen for ThreadsListRoom {
             vec![section.into_block()]
         };
 
-        let all_ids = all_thread_ids(b, &page);
-        let mut frame = room(wire::RoomKind::PushedPage, THREADS)
+        let mut blocks_out = blocks_out;
+        if !filtered.is_empty() {
+            let mut delete = blocks::action(
+                &mut b.sel,
+                "threads/delete-all",
+                &words::clear_action(EN),
+                "",
+                Handler::Open(DELETE_ALL.to_owned()),
+            );
+            delete.destructive = true;
+            blocks_out.push(blocks::action_stack(vec![delete]));
+        }
+        let frame = room(wire::RoomKind::PushedPage, THREADS)
             .title(&words::threads_title(EN))
             .back(&mut b.sel, &words::title(EN));
-        if !all_ids.is_empty() {
-            let mut clear_item = blocks::menu_item(
-                &mut b.sel,
-                "menu/clear",
-                &words::clear_action(EN),
-                Handler::Act(Act::new("entity.trash", json!({ "ids": all_ids }))),
-            );
-            clear_item.destructive = true;
-            let menu = blocks::menu(
-                "threads/menu",
-                vec![blocks::menu_section("", vec![clear_item])],
-                &mut b.sel,
-            );
-            frame = frame.menu_key(&mut b.sel, "key/menu", &words::threads_title(EN), menu);
-        }
         frame
             .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
             .ready(blocks_out)
@@ -408,6 +407,83 @@ impl RoomScreen for ThreadsListRoom {
             self.loaded = self.page_size().saturating_add(50);
         }
         Outcome::default()
+    }
+}
+
+fn ago(door: &dyn Door, at: &str) -> String {
+    let local = door.wall_time(at).unwrap_or_else(|| at.to_owned());
+    let now = door.now_local();
+    let minute_of = |text: &str| -> Option<i64> {
+        let hour: i64 = text.get(11..13)?.parse().ok()?;
+        let minute: i64 = text.get(14..16)?.parse().ok()?;
+        Some(hour * 60 + minute)
+    };
+    let day = local.get(..10).and_then(civil::epoch_day_of);
+    let today = now.get(..10).and_then(civil::epoch_day_of);
+    let days = today.zip(day).map(|(today, day)| today - day);
+    match (days, minute_of(&now).zip(minute_of(&local))) {
+        (Some(0), Some((now, then))) if now - then < 1 => words::just_now(EN),
+        (Some(0), Some((now, then))) if now - then < 60 => {
+            fill(&words::minutes_ago(EN), &[("n", &(now - then).to_string())])
+        }
+        (Some(0), Some((now, then))) => fill(
+            &words::hours_ago(EN),
+            &[("n", &((now - then) / 60).to_string())],
+        ),
+        (Some(days @ 2..=6), _) => fill(&words::days_ago(EN), &[("n", &days.to_string())]),
+        _ => super::said::day(EN, door, at),
+    }
+}
+
+#[derive(Default)]
+struct DeleteAllConfirm {
+    ids: Vec<String>,
+}
+
+impl RoomScreen for DeleteAllConfirm {
+    fn key(&self) -> String {
+        DELETE_ALL.to_owned()
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        self.ids = b
+            .run(&reads::THREADS, &Args::new())
+            .map(|page| all_thread_ids(b, &page))
+            .unwrap_or_default();
+        let title = words::delete_all_title(EN);
+        let confirm = blocks::confirm(
+            &mut b.sel,
+            Confirm {
+                class: wire::RoomConfirmClass::Filled,
+                title: &title,
+                body: &words::delete_all_body(EN),
+                warning: "",
+                confirm_label: &words::clear_action(EN),
+                confirm: Handler::Tag("delete".to_owned()),
+                cancel_label: &shared::kit_cancel(EN),
+                cancel: Handler::Back,
+            },
+        );
+        room(wire::RoomKind::Sheet, DELETE_ALL)
+            .title(&title)
+            .ready(vec![confirm])
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+        if tag != "delete" {
+            return Outcome::default();
+        }
+        match e
+            .door
+            .act(&Act::new("entity.trash", json!({ "ids": self.ids })))
+        {
+            Ok(_) => Outcome {
+                nav: Nav::Pop,
+                ..Outcome::default()
+            },
+            Err(refused) => Outcome::refuse(&refused.0),
+        }
     }
 }
 

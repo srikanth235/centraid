@@ -1431,9 +1431,18 @@ impl crate::handle::HandleState {
                 ("readings", "follow.health_readings"),
                 ("totals", "measurement.record"),
             ] {
-                if let Some(input) = snapshot.get(part) {
-                    passes.push((command, input.clone()));
+                let Some(input) = snapshot.get(part) else {
+                    continue;
+                };
+                let mut input = input.clone();
+                // Day totals belong to the store the workouts pass follows, whatever the adapter named.
+                if part == "totals"
+                    && let Some(followed) = snapshot.pointer("/workouts/origin/ref")
+                    && let Some(origin) = input.get_mut("origin").and_then(Value::as_object_mut)
+                {
+                    origin.insert("ref".to_owned(), followed.clone());
                 }
+                passes.push((command, input));
             }
         } else if matches!(store, Store::Calendar | Store::Files | Store::Reminders) {
             if let Some(snapshots) = snapshot.get("snapshots").and_then(Value::as_array) {

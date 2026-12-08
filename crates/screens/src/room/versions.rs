@@ -224,6 +224,59 @@ fn current_state(b: &mut Build<'_>, id: &str, kind_of: &Value) -> Option<Value> 
     }))
 }
 
+/// What tells one version of a record from another, in its app's own terms.
+fn summary(b: &mut Build<'_>, key: &str, state: &Value) -> String {
+    let title = title_of(state);
+    let row = kind_row(state);
+    let number = |column: &str| row.and_then(|row| row.get(column)).and_then(Value::as_f64);
+    let parts: Vec<String> = if key.starts_with("photos/photo/") {
+        vec![if title.is_empty() {
+            shared::version_no_caption(EN)
+        } else {
+            fill(&shared::version_caption(EN), &[("caption", &title)])
+        }]
+    } else if key.starts_with("health/workout/") {
+        let distance =
+            number("distance_m").map(|metres| super::health::distance_words(b.door, metres));
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "whole seconds of one workout"
+        )]
+        let time = number("moving_s").map(|secs| crate::kit::quantity::stopwatch(secs as i64));
+        std::iter::once(Some(title))
+            .chain([distance, time])
+            .flatten()
+            .filter(|part| !part.is_empty())
+            .collect()
+    } else if key.starts_with("money/txn/") {
+        std::iter::once(Some(title))
+            .chain([category_of(b, state)])
+            .flatten()
+            .filter(|part| !part.is_empty())
+            .collect()
+    } else {
+        values(b.door, state)
+            .into_iter()
+            .take(SUMMARY_VALUES)
+            .collect()
+    };
+    parts.join(" · ")
+}
+
+/// The name of the first category a version of a transaction was filed under.
+fn category_of(b: &mut Build<'_>, state: &Value) -> Option<String> {
+    let id = state
+        .as_object()?
+        .values()
+        .filter_map(Value::as_array)
+        .flatten()
+        .find_map(|line| line.get("category_id").and_then(Value::as_str))?;
+    let read = b
+        .run(&entity_reads::META_BY_ID, &Args::new().text("id", id))
+        .ok()?;
+    read.rows.into_iter().next().map(|meta| meta.title)
+}
+
 fn title_of(state: &Value) -> String {
     state
         .pointer("/entity/title")
@@ -305,14 +358,8 @@ impl RoomScreen for VersionPage {
                 let state: Value = serde_json::from_str(&version.state).unwrap_or_default();
                 let since = began(&versions, at, created.as_deref())
                     .map_or_else(|| when(b.door, &version.at), |since| when(b.door, &since));
-                let summary =
-                    scheduled_summary(b.door, &state, &current_title).unwrap_or_else(|| {
-                        values(b.door, &state)
-                            .into_iter()
-                            .take(SUMMARY_VALUES)
-                            .collect::<Vec<_>>()
-                            .join(" · ")
-                    });
+                let summary = scheduled_summary(b.door, &state, &current_title)
+                    .unwrap_or_else(|| summary(b, &self.key, &state));
                 let seq = version.seq;
                 rows.push(
                     blocks::row(
