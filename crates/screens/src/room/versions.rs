@@ -333,23 +333,6 @@ impl RoomScreen for VersionPreview {
             Handler::Tag("restore".to_owned()),
         ));
         let mut content = vec![hero.block()];
-        if self.list_key.starts_with("docs/") {
-            // No thumb ref: the id would draw the current file as the old one.
-            let thumb = wire::RoomThumb {
-                r#ref: String::new(),
-                alt: title_of(&state),
-                hue_key: "docs".to_owned(),
-            };
-            let mut card = blocks::media(
-                &mut b.sel,
-                "version/file",
-                wire::RoomMediaKind::File,
-                thumb,
-                Handler::Tag("file".to_owned()),
-            );
-            card.caption = title_of(&state);
-            content.push(blocks::media_block(card));
-        }
         let facts: Vec<wire::RoomFact> = values(b.door, &state)
             .iter()
             .map(|value| blocks::fact("", value, wire::RoomFactKind::Text))

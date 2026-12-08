@@ -124,6 +124,7 @@ catalog! {
     plain trash_folder_confirm = ("Move to trash", "Move to trash");
 
     plain history_subtitle = ("One version for each time the file changes", "One version for each time the file changes");
+    plain versions_empty_body = ("Earlier versions appear after replacements or edits.", "Earlier versions appear after replacements or edits.");
     plain history_added = ("Added the file · {size}", "Added the file · {size}");
     plain history_replaced = ("Replaced the file · {from} → {to}", "Replaced the file · {from} → {to}");
     plain history_renamed = ("Renamed from “{title}”", "Renamed from “{title}”");
