@@ -301,6 +301,23 @@ fn share_doc(e: &mut Event<'_>, id: &str) -> Outcome {
 
 const PREVIEWED: &str = "previewed";
 
+fn not_on_this_phone(door: &dyn Door, id: &str, blob: &str) -> bool {
+    let located = door.call(&wire::Request {
+        kind: Some(wire::request::Kind::ContentUrls(wire::ContentUrlRequest {
+            refs: vec![wire::ContentRef {
+                content_id: blob.to_owned(),
+                owner_type: "document".to_owned(),
+                owner_id: id.to_owned(),
+            }],
+        })),
+    });
+    matches!(
+        located.map(|response| response.kind),
+        Ok(Some(wire::response::Kind::ContentUrls(urls)))
+            if urls.urls.first().is_some_and(|url| url.source == wire::ContentSource::None as i32)
+    )
+}
+
 /// The document itself in the phone's own viewer, from the path the vault keeps its bytes at.
 fn preview_doc(e: &mut Event<'_>, id: &str) -> Outcome {
     let Ok(reader) = e.door.reader() else {
@@ -2144,7 +2161,11 @@ impl RoomScreen for DocDetail {
 
         let mut content = Vec::new();
         let kind = super::doc_kind::kind_of(&doc.media_type, &doc.title);
-        if kind.drawn_whole() {
+        let missing = doc.body_text.as_deref().unwrap_or_default().is_empty()
+            && not_on_this_phone(b.door, &self.id, &doc.blob);
+        if missing {
+            content.push(blocks::prose(&words::missing(EN)));
+        } else if kind.drawn_whole() {
             let media_kind = if kind == super::doc_kind::Kind::Image {
                 wire::RoomMediaKind::Image
             } else {
@@ -2166,7 +2187,7 @@ impl RoomScreen for DocDetail {
         let text_doc = doc.media_type.to_ascii_lowercase().starts_with("text/");
         let markdown = is_markdown(&doc.media_type, &doc.title);
         let body = doc.body_text.as_deref().unwrap_or_default();
-        if text_doc || !body.is_empty() {
+        if !missing && (text_doc || !body.is_empty()) {
             let mut prose = if markdown && !body.is_empty() {
                 let mut check = |sel: &mut Sel, line: usize| -> String {
                     sel.on(
