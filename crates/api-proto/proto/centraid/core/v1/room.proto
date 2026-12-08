@@ -676,6 +676,14 @@ message RoomRow {
   bool destructive = 72;
   repeated RoomHighlight title_highlights = 70;
   repeated RoomHighlight snippet_highlights = 71;
+  // The meta line's tone (a past-due date is ALERT).
+  RoomTone meta_tone = 73;
+  // A child of the row above (a subtask), drawn indented.
+  bool indent = 74;
+  // Swipe actions drawn before `swipe`, which stays the outermost.
+  repeated RoomSwipe swipe_before = 75;
+  // When set, the row's switch fires this and the rest of the row keeps `selector_id`.
+  string toggle_selector_id = 76;
 }
 
 message RoomSection {
@@ -690,6 +698,8 @@ message RoomSection {
   string hue_key = 50;
   // The heading is an index letter: the page draws a trailing rail of the letters and a tap or drag on it scrolls to that section (People's A to Z).
   bool rail = 60;
+  // The heading's tone (Overdue is ALERT).
+  RoomTone tone = 61;
 }
 
 // How a section's heading reads. UNSPECIFIED: the small caps group label. TITLE: a page heading in
@@ -1355,6 +1365,9 @@ message RoomCalendarItem {
   string a11y_label = 12;
   // The finished second line: the place or the calendar ("Café Lume", "Errands"). `time_label` is the span.
   string detail = 13;
+  // A reminder's circle. Empty on `projected`, a repeating reminder's later occurrence.
+  string check_selector_id = 14;
+  bool projected = 15;
 }
 
 message RoomCalendarDay {

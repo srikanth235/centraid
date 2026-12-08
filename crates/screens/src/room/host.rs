@@ -358,6 +358,19 @@ impl CtxDoor<'_> {
 }
 
 impl Door for CtxDoor<'_> {
+    fn alert_facts(&self) -> crate::kit::permission::AlertFacts {
+        self.ctx
+            .notify_facts()
+            .map(|scheduled| crate::kit::permission::AlertFacts::of(&scheduled))
+            .unwrap_or_default()
+    }
+
+    fn want_alerts(&self) {
+        if self.alert_facts().permission != Some(wire::NotificationPermission::Granted) {
+            self.ctx.notify_ask_permission();
+        }
+    }
+
     fn undo_generation(&self) -> u64 {
         self.runtime.undo_generation.load(Ordering::Acquire)
     }

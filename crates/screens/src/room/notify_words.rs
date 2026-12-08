@@ -1,5 +1,6 @@
 //! Localized words used by the core notification scheduler.
 
+use centraid_api_proto::core_v1 as wire;
 use centraid_core::notify::Words;
 use centraid_vault::alerts::Notice;
 use centraid_vault::time::recurrence::parse_instant_ms;
@@ -288,4 +289,36 @@ mod tests {
             "Today at 10:00"
         );
     }
+}
+
+const ALERT_SETTINGS: &str = "alerts:settings";
+
+/// Under an editor with an alert set: why it may not sound, and the way to Settings.
+pub(super) fn alert_notice(b: &mut super::screen::Build<'_>) -> Vec<wire::RoomBlock> {
+    let facts = b.door.alert_facts();
+    if facts.permission == Some(wire::NotificationPermission::NotAsked) {
+        return Vec::new();
+    }
+    let Some(line) = facts.line(Locale::En) else {
+        return Vec::new();
+    };
+    let settings = super::blocks::row(
+        &mut b.sel,
+        "alerts/settings",
+        &facts.settings_label(Locale::En),
+        super::selector::Handler::Tag(ALERT_SETTINGS.to_owned()),
+    )
+    .into_block();
+    vec![super::blocks::prose(&line), settings]
+}
+
+pub(super) fn alert_settings(tag: &str) -> Option<super::screen::Outcome> {
+    (tag == ALERT_SETTINGS).then(|| {
+        super::screen::Outcome::effect(
+            "alerts:settled",
+            wire::shell_effect::Kind::OpenSettings(wire::ShellOpenSettings {
+                system: "notifications".to_owned(),
+            }),
+        )
+    })
 }

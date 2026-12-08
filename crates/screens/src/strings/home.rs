@@ -89,6 +89,7 @@ catalog! {
 
     // ---- first open and refused ----
     plain first_open_calendar = ("Your events and invitations, day by day.", "Your events and invitations, day by day.");
+    plain first_open_touch = ("Who to reconnect with, and what is coming up.", "Who to reconnect with, and what is coming up.");
     plain first_open_people = ("The people you know, and what you write about them.", "The people you know, and what you write about them.");
     plain first_open_reminders = ("Things to do, by day and by list.", "Things to do, by day and by list.");
     plain first_open_reminders_by_hand = ("Add the first thing you must not forget.", "Add the first thing you must not forget.");

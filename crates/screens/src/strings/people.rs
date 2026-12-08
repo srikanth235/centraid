@@ -115,7 +115,6 @@ catalog! {
 
     plain footer_add_link = ("Add link", "Add link");
     plain footer_versions = ("Earlier versions", "Earlier versions");
-    counted versions_summary = ("1 earlier version", "{n} earlier versions");
 
     plain field_name = ("Name", "Name");
     plain field_full_name = ("Full name", "Full name");
@@ -204,4 +203,9 @@ catalog! {
     counted import_truncated = ("1 contact was omitted by the import limit.", "{n} contacts were omitted by the import limit.");
     counted import_review_confirm = ("Import 1 person", "Import {n} people");
     plain import_choose_again = ("Choose again", "Choose again");
+    plain import_ready = ("Ready to import", "Ready to import");
+    plain import_new_only = ("Add new only", "Add new only");
+    plain reach_message = ("Message", "Message");
+    plain reach_call = ("Call", "Call");
+    plain reach_mail = ("Mail", "Mail");
 }
