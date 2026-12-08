@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -126,7 +127,9 @@ internal fun PhotoCropCanvas(crop: RoomPhotoCrop, onCanvas: (RoomCanvasEvent) ->
             val widthPx = constraints.maxWidth.toFloat()
             val inset = with(density) { KitGeometry.GUTTER.toPx() }
             val minHeight = with(density) { CROP_MIN_HEIGHT_DP.dp.toPx() }
-            val heightPx = max(minHeight, (widthPx - inset * 2) / aspect + inset * 2)
+            // The controls under the canvas stay on screen.
+            val tallest = with(density) { (LocalConfiguration.current.screenHeightDp * 0.45f).dp.toPx() }
+            val heightPx = max(minHeight, (widthPx - inset * 2) / aspect + inset * 2).coerceAtMost(max(minHeight, tallest))
             val room = Pair(max(widthPx - inset * 2, 1f), max(heightPx - inset * 2, 1f))
             var frameW = room.first
             var frameH = frameW / aspect

@@ -167,7 +167,8 @@ internal fun HostScreenEffects(
                     val requested = effect.owner_check!!
                     val check = ownerCheckRequest(requested)
                     val checked = OwnerPrompt.check(context, check)
-                    shellOwnerAnswer(requested.cancel, checked)
+                    val keyguard = context.getSystemService(android.app.KeyguardManager::class.java)
+                    shellOwnerAnswer(requested.cancel, checked, noPasscode = keyguard?.isDeviceSecure == false)
                 }
                 effect.preview_file != null -> previewDoor.show(effect.preview_file!!)
                 effect.save_file != null -> saveRoomFile(context, effect.save_file!!, saving.ask { saver.launch(effect.save_file!!.name) })
@@ -303,8 +304,13 @@ internal fun ownerCheckRequest(effect: centraid.core.v1.ShellOwnerCheck): OwnerC
     title = effect.reason,
 )
 
-internal fun shellOwnerAnswer(cancelRequested: Boolean, checked: EffectResult): ShellEffectResult {
+internal fun shellOwnerAnswer(
+    cancelRequested: Boolean,
+    checked: EffectResult,
+    noPasscode: Boolean = false,
+): ShellEffectResult {
     if (cancelRequested) return ShellEffectResult(done = ShellDone())
+    if (noPasscode) return ShellEffectResult(owner = centraid.core.v1.ShellOwner(no_passcode = true))
     val answer = checked.owner_checked ?: return ShellEffectResult(failed = ShellFailed(reason = EffectReason.FAILED))
     if (!answer.available || answer.outcome == OwnerChecked.Outcome.OUTCOME_UNAVAILABLE) {
         return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNAVAILABLE))

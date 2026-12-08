@@ -185,7 +185,13 @@ internal class RustRoot {
             }
         }
         val photoResolver = remember(roomClient, photoScopeKey) {
-            RoomPhotoContentResolver(photoScopeKey) { refs -> roomClient.resolvePhotoPaths(photoScopeKey, refs) }
+            RoomPhotoContentResolver(
+                scopeKey = photoScopeKey,
+                resolve = { refs -> roomClient.resolvePhotoPaths(photoScopeKey, refs) },
+                resolveVideo = { ref ->
+                    roomClient.resolvePhotoPaths(photoScopeKey, listOf(ref)) { it.startsWith("video/") }[ref]
+                },
+            )
         }
         DisposableEffect(roomClient, photoScopeKey) {
             roomClient.activatePhotoResolutionScope(photoScopeKey)
@@ -292,6 +298,7 @@ internal class RustRoot {
             view.words_enter != null -> WordsEnterPage(
                 state = view.words_enter!!,
                 onEvent = { send(ScreenEvent(words_enter = it)) },
+                onDone = back,
             )
             view.words_show != null -> WordsShowScreen(
                 state = view.words_show!!,

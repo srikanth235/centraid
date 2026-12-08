@@ -74,10 +74,12 @@ internal object FollowReaders {
         require(read.ask_permission || refs.isEmpty() || read.folder_cursors.isNotEmpty()) {
             "Core did not select a current-vault folder cursor"
         }
-        val cursors = when {
-            read.folder_cursors.isNotEmpty() -> read.folder_cursors
-            read.ask_permission -> refs.map { ShellFolderCursor(ref = it) }
-            else -> emptyList()
+        // While asking, `refs` is the folder just picked: it is read beside the one core selected.
+        val cursors = if (read.ask_permission) {
+            read.folder_cursors + refs.filterNot { picked -> read.folder_cursors.any { it.ref == picked } }
+                .map { ShellFolderCursor(ref = it) }
+        } else {
+            read.folder_cursors
         }
         val snapshots = JSONArray()
         for (cursor in cursors) {

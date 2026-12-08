@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -76,7 +77,8 @@ internal fun RoomIntroBlock(intro: RoomIntro, onTap: (String) -> Unit, modifier:
         ) {
             intro.points.forEach { IntroPoint(it) }
         }
-        Spacer(Modifier.weight(1f).heightIn(min = 32.dp))
+        Spacer(Modifier.height(32.dp))
+        Spacer(Modifier.weight(1f))
         intro.primary?.let { action ->
             InkButton(
                 label = action.label,

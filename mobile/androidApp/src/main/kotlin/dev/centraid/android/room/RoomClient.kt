@@ -214,7 +214,11 @@ internal class RoomClient internal constructor(
         send(instance, RoomEvent(canvas = event))
 
     /** Resolve photo owner refs to existing, explicitly embeddable Store image paths. */
-    suspend fun resolvePhotoPaths(scopeKey: String, refs: List<String>): Map<String, String> {
+    suspend fun resolvePhotoPaths(
+        scopeKey: String,
+        refs: List<String>,
+        accepts: (String) -> Boolean = ::drawsWhole,
+    ): Map<String, String> {
         val revision = synchronized(photoResolutionLock) {
             val state = activePhotoResolutionScopes[scopeKey] ?: return emptyMap()
             ++state.requestRevision
@@ -246,7 +250,7 @@ internal class RoomClient internal constructor(
             val asked = batch.toHashSet()
             response.urls.forEach { url ->
                 if (url.content_id !in asked || !url.embeddable ||
-                    url.source != ContentSource.CONTENT_SOURCE_STORE || !drawsWhole(url.media_type)
+                    url.source != ContentSource.CONTENT_SOURCE_STORE || !accepts(url.media_type)
                 ) {
                     return@forEach
                 }

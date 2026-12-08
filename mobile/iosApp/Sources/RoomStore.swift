@@ -2468,9 +2468,10 @@ final class RoomStore: ObservableObject {
                 self?.answer(effect, instance: instance, done: opened)
             }
         case .openURL(let open)?:
-            guard let url = URL(string: open.url),
+            let dials = open.url.hasPrefix("tel:") || open.url.hasPrefix("sms:")
+            guard let url = URL(string: dials ? open.url.replacingOccurrences(of: " ", with: "") : open.url),
                   let scheme = url.scheme?.lowercased(),
-                  ["https", "http", "mailto", "calshow"].contains(scheme)
+                  ["https", "http", "mailto", "calshow", "tel", "sms"].contains(scheme)
             else {
                 answer(effect, instance: instance, failed: EffectReason.unsupported)
                 return

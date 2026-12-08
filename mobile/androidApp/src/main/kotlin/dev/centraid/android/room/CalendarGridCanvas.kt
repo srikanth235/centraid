@@ -1,5 +1,10 @@
 package dev.centraid.android.room
 
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.draw.drawBehind
 import android.os.Build
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -935,7 +940,7 @@ private fun CalendarTimedBlock(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 if (isTask) {
-                    CalendarTaskCircle(done = item.done, color = if (item.overdue) StateColor.Red.fill else itemColor)
+                    CalendarTaskCircle(item, if (item.overdue) StateColor.Red.fill else itemColor, onTap)
                 } else if (item.kind == RoomCalendarItemKind.ROOM_CALENDAR_ITEM_KIND_PERSON_DATE) {
                     CentraidIcon("Gift", tint = itemColor, size = 11.dp)
                 }
@@ -997,7 +1002,7 @@ private fun CalendarAllDayChip(
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         if (isTask) {
-            CalendarTaskCircle(done = item.done, color = if (item.overdue) StateColor.Red.fill else itemColor)
+            CalendarTaskCircle(item, if (item.overdue) StateColor.Red.fill else itemColor, onTap)
         } else if (item.kind == RoomCalendarItemKind.ROOM_CALENDAR_ITEM_KIND_PERSON_DATE) {
             CentraidIcon("Gift", tint = itemColor, size = 12.dp)
         } else {
@@ -1065,8 +1070,9 @@ private fun CalendarItemRow(
     ) {
         when {
             isTask -> CalendarTaskCircle(
-                done = item.done,
-                color = if (item.overdue) StateColor.Red.fill else itemColor,
+                item,
+                if (item.overdue) StateColor.Red.fill else itemColor,
+                onTap,
                 size = 18.dp,
             )
             item.kind == RoomCalendarItemKind.ROOM_CALENDAR_ITEM_KIND_PERSON_DATE ->
@@ -1089,18 +1095,17 @@ private fun CalendarItemRow(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (item.time_label.isNotEmpty()) {
+            val under = listOf(item.time_label, item.detail).filter { it.isNotEmpty() }.joinToString(" · ")
+            if (under.isNotEmpty()) {
                 KitText(
-                    text = item.time_label,
+                    text = under,
                     rung = KitType.Meta,
                     color = if (item.overdue) StateColor.Red.text else Surface.meta,
                     maxLines = 1,
                 )
             }
         }
-        if (item.overdue && !item.done) {
-            KitBadge(label = KitWords.CALENDAR_STATE_OVERDUE, state = StateColor.Red)
-        } else if (item.tentative) {
+        if (item.tentative) {
             KitBadge(label = KitWords.CALENDAR_STATE_TENTATIVE, state = StateColor.Amber)
         }
     }
@@ -1108,19 +1113,42 @@ private fun CalendarItemRow(
 
 @Composable
 private fun CalendarTaskCircle(
-    done: Boolean,
+    item: RoomCalendarItem,
     color: Color,
+    onTap: (String) -> Unit,
     size: Dp = 14.dp,
 ) {
+    val done = item.done
+    val target = if (item.projected) item.selector_id else item.check_selector_id
     Box(
         Modifier
+            .then(
+                if (target.isEmpty()) {
+                    Modifier
+                } else {
+                    Modifier
+                        .clickable(role = Role.Checkbox) { onTap(target) }
+                        .testTag(item.check_selector_id.ifEmpty { "calendar-projected-${item.title}" })
+                        .semantics {
+                            contentDescription = item.title
+                            toggleableState = ToggleableState(done)
+                        }
+                },
+            )
             .size(size)
             .clip(CircleShape)
             .then(
-                if (done) {
-                    Modifier.background(color)
-                } else {
-                    Modifier.border(1.5.dp, color, CircleShape)
+                when {
+                    done -> Modifier.background(color)
+                    item.projected -> Modifier.drawBehind {
+                        val width = 1.5.dp.toPx()
+                        drawCircle(
+                            color,
+                            radius = (this.size.minDimension - width) / 2,
+                            style = Stroke(width, pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 2.dp.toPx()))),
+                        )
+                    }
+                    else -> Modifier.border(1.5.dp, color, CircleShape)
                 },
             ),
         contentAlignment = Alignment.Center,

@@ -135,11 +135,10 @@ internal fun RoomFieldView(
             onChange = onChange,
             modifier = modifier,
         )
-        field.choice != null -> RoomChoiceBlock(
-            choice = field.choice!!,
-            onChange = onChange,
-            modifier = modifier,
-        )
+        field.choice != null -> Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            RoomChoiceBlock(choice = field.choice!!, onChange = onChange)
+            if (field.hint.isNotEmpty()) KitText(field.hint, KitType.Meta, Surface.meta)
+        }
         field.toggle != null -> RoomToggleField(
             field = field,
             toggle = field.toggle!!,
@@ -176,9 +175,8 @@ private fun RoomMoneyField(
     modifier: Modifier = Modifier,
 ) {
     var seq by remember(field.selector_id) { mutableLongStateOf(0L) }
-    var rawDigits by remember(field.selector_id, money.minor) {
-        mutableStateOf(if (money.minor == 0L) "" else money.minor.toString())
-    }
+    var typed by remember(field.selector_id) { mutableStateOf(money.entry) }
+    val symbol = money.display.filterNot { it.isDigit() || it in ".,-−+ \u00a0\u202f" }.ifEmpty { money.currency }
     val shape = RoundedCornerShape(KitGeometry.RADIUS)
     Column(modifier.fillMaxWidth().testTag(field.selector_id), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (field.label.isNotEmpty()) {
@@ -195,23 +193,23 @@ private fun RoomMoneyField(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            KitText(money.display, KitType.Section, Surface.ink, Modifier.weight(1f))
+            KitText(symbol, KitType.Section, Surface.meta)
             BasicTextField(
-                value = rawDigits,
+                value = typed,
                 onValueChange = { next ->
-                    val filtered = next.filter { it.isDigit() || it == '-' }
-                    if (filtered != rawDigits) {
-                        rawDigits = filtered
-                        val parsed = filtered.toLongOrNull() ?: 0L
+                    val filtered = next.filterIndexed { i, c -> c.isDigit() || c == '.' || c == ',' || (c == '-' && i == 0) }
+                    if (filtered != typed) {
+                        typed = filtered
                         seq += 1L
-                        onChange(RoomChange(selector_id = field.selector_id, seq = seq, integer = parsed))
+                        onChange(RoomChange(selector_id = field.selector_id, seq = seq, text = filtered))
                     }
                 },
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                textStyle = kitTextStyle(KitType.Meta).copy(color = Surface.meta),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                textStyle = kitTextStyle(KitType.Section).copy(color = Surface.ink),
                 cursorBrush = SolidColor(Surface.ink),
                 modifier = Modifier
+                    .weight(1f)
                     .testTag("${field.selector_id}-keypad")
                     .semantics { contentDescription = field.label.ifEmpty { money.currency } },
             )
