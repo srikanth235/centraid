@@ -30,6 +30,9 @@ import centraid.core.v1.NavPopped
 import centraid.core.v1.NavPush
 import centraid.core.v1.NavSelectTab
 import centraid.core.v1.RoomKind
+import centraid.core.v1.RoomShown
+import centraid.core.v1.RoomEvent
+import centraid.core.v1.RoomDismissed
 import centraid.core.v1.Route
 import centraid.core.v1.ScreenEvent
 import dev.centraid.android.kit.BackupCheckScreen
@@ -159,7 +162,10 @@ internal class RustRoot {
     private fun RoomHost(roomClient: RoomClient) {
         val tabs by roomClient.tabs.collectAsState()
         val active by roomClient.activeTab.collectAsState()
-        val shown = tabs[active]
+        val unders by roomClient.underSheets.collectAsState()
+        val top = tabs[active]
+        val under = unders[active]?.takeIf { top?.room?.kind == RoomKind.ROOM_KIND_SHEET }
+        val shown = under ?: top
         val room = shown?.room
         if (shown == null || room == null) {
             Box(Modifier.fillMaxSize().background(Surface.page))
@@ -189,15 +195,25 @@ internal class RustRoot {
             LocalRoomPhotoContentResolver provides photoResolver,
             LocalRoomPhotoGridStateHolder provides photoGridStateHolder,
         ) {
-            key(shown.instance, room.key) {
-                RoomView(
-                    room = room,
-                    onTap = { selectorId -> scope?.launch { roomClient.tap(shown.instance, selectorId) } },
-                    onChange = { change -> scope?.launch { roomClient.change(shown.instance, change) } },
-                    onScrolled = { anchor, fraction -> scope?.launch { roomClient.scrolled(shown.instance, anchor, fraction) } },
-                    onCanvas = { event -> scope?.launch { roomClient.canvas(shown.instance, event) } },
-                )
-            }
+            RoomPresentation(roomClient, shown)
+            if (under != null && top != null) RoomPresentation(roomClient, top)
+        }
+    }
+
+    @Composable
+    private fun RoomPresentation(roomClient: RoomClient, shown: RoomShown) {
+        val room = shown.room ?: return
+        key(shown.instance, room.key) {
+            RoomView(
+                room = room,
+                onTap = { selectorId -> scope?.launch { roomClient.tap(shown.instance, selectorId) } },
+                onChange = { change -> scope?.launch { roomClient.change(shown.instance, change) } },
+                onScrolled = { anchor, fraction -> scope?.launch { roomClient.scrolled(shown.instance, anchor, fraction) } },
+                onCanvas = { event -> scope?.launch { roomClient.canvas(shown.instance, event) } },
+                onDismissed = {
+                    scope?.launch { roomClient.send(shown.instance, RoomEvent(dismissed = RoomDismissed())) }
+                },
+            )
         }
     }
 

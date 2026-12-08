@@ -210,11 +210,11 @@ internal fun createMultiPagePdf(photos: List<File>, pdf: File) {
     }
 }
 
-private fun renderOrientedPageBitmap(photo: File): Bitmap {
+internal fun renderOrientedPageBitmap(photo: File, maxPixels: Long = MAX_DECODE_PIXELS.toLong()): Bitmap {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(photo.absolutePath, bounds)
     require(bounds.outWidth > 0 && bounds.outHeight > 0) { "camera returned no image" }
-    val sample = boundedDecodeSampleSize(bounds.outWidth, bounds.outHeight)
+    val sample = boundedDecodeSampleSize(bounds.outWidth, bounds.outHeight, maxPixels)
     val decoded = BitmapFactory.decodeFile(
         photo.absolutePath,
         BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.ARGB_8888 },
@@ -256,10 +256,10 @@ private fun writeBitmapPage(document: PdfDocument, pageNumber: Int, oriented: Bi
     document.finishPage(page)
 }
 
-internal fun boundedDecodeSampleSize(width: Int, height: Int): Int {
+internal fun boundedDecodeSampleSize(width: Int, height: Int, maxPixels: Long = MAX_DECODE_PIXELS.toLong()): Int {
     require(width > 0 && height > 0)
     var sample = 1
-    while ((width.toLong() / sample) * (height.toLong() / sample) > MAX_DECODE_PIXELS) sample *= 2
+    while ((width.toLong() / sample) * (height.toLong() / sample) > maxPixels) sample *= 2
     return sample
 }
 

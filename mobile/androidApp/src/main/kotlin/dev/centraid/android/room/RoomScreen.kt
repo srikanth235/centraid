@@ -166,6 +166,7 @@ internal fun RoomView(
     onCanvas: (RoomCanvasEvent) -> Unit = {},
     modifier: Modifier = Modifier,
     inlineSheet: Boolean = false,
+    onDismissed: () -> Unit = {},
 ) {
     val canCaptureBackdrop = !room.secure && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !rememberHighTextContrast()
     val hazeState = remember(room.key, room.secure, canCaptureBackdrop) {
@@ -188,7 +189,7 @@ internal fun RoomView(
             RoomKind.ROOM_KIND_SHEET -> if (inlineSheet) {
                 RoomSheetBody(room, onTap, onChange, onCanvas, modifier)
             } else {
-                RoomSheetModal(room, onTap, onChange, onCanvas, modifier)
+                RoomSheetModal(room, onTap, onChange, onCanvas, modifier, onDismissed)
             }
             else -> CompositionLocalProvider(
                 LocalSaveInHeader provides (
@@ -477,10 +478,11 @@ internal fun RoomSheetModal(
     onChange: (RoomChange) -> Unit,
     onCanvas: (RoomCanvasEvent) -> Unit,
     modifier: Modifier,
+    onDismissed: () -> Unit = {},
 ) {
     val dismissSelector = room.header_?.back?.selector_id.orEmpty()
     ModalBottomSheet(
-        onDismissRequest = { if (dismissSelector.isNotEmpty()) onTap(dismissSelector) },
+        onDismissRequest = { if (dismissSelector.isNotEmpty()) onTap(dismissSelector) else onDismissed() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = Surface.sheet,
         properties = ModalBottomSheetProperties(
