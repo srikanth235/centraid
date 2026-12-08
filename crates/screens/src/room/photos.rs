@@ -2502,8 +2502,8 @@ impl RoomScreen for AlbumDetail {
                 &members.rows,
                 wire::RoomPhotoZoom::All,
                 false,
-                false,
-                |_| false,
+                b.ui.selecting(),
+                |id| b.ui.is_picked(id),
             );
             let next_page = if members.next.is_some() {
                 b.sel.on("grid/more", Handler::NextPage("grid".to_owned()))
@@ -2535,7 +2535,7 @@ impl RoomScreen for AlbumDetail {
                         &mut b.sel,
                         "header/menu/add",
                         &words::add_to_album(EN),
-                        Handler::Open(add_route),
+                        Handler::Open(add_route.clone()),
                     ),
                     trash,
                 ],
@@ -2543,11 +2543,31 @@ impl RoomScreen for AlbumDetail {
             &mut b.sel,
         );
 
+        let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
+        let actions = selection_actions(&mut b.sel, &picked);
+        let sel_label = words::selected_count(EN, picked.len() as u64);
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&album.title)
             .subtitle(&count_str)
             .back(&mut b.sel, &words::collections_title(EN))
+            .key(
+                &mut b.sel,
+                "header/add",
+                wire::RoomKeyRole::Add,
+                "Plus",
+                &words::add_to_album(EN),
+                Handler::Open(add_route),
+            )
             .menu_key(&mut b.sel, "header/more", &words::menu_more(EN), menu)
+            .key(
+                &mut b.sel,
+                "header/select",
+                wire::RoomKeyRole::Verb,
+                "",
+                &shared::menu_select(EN),
+                Handler::SelectMode(true),
+            )
+            .selection(&mut b.sel, b.ui, &sel_label, actions)
             .ready(content)
             .build()
     }
