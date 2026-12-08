@@ -106,6 +106,7 @@ private const val PHOTO_DISMISS_PULL_PX = 300f
 internal data class RoomPhotoContentResolver(
     val scopeKey: String,
     val resolve: suspend (List<String>) -> Map<String, String>,
+    val resolveVideo: suspend (String) -> String? = { null },
 )
 
 internal val LocalRoomPhotoContentResolver = staticCompositionLocalOf {
@@ -662,6 +663,13 @@ private fun PhotoViewerCanvas(
         ref.takeIf { it.isNotEmpty() && java.io.File(it).isAbsolute } ?: resolvedPaths[ref]
     }
     val mediaTint = resolveCanvasHueColor(current?.thumb?.hue_key.orEmpty(), Surface.fill)
+    val resolver = LocalRoomPhotoContentResolver.current
+    var videoPath by remember(resolver.scopeKey, ref) { mutableStateOf<String?>(null) }
+    LaunchedEffect(resolver.scopeKey, ref) {
+        if (current?.kind == RoomMediaKind.ROOM_MEDIA_KIND_VIDEO && ref.isNotEmpty() && resolver.scopeKey.isNotEmpty()) {
+            videoPath = resolver.resolveVideo(ref)
+        }
+    }
 
     Column(
         modifier
@@ -843,7 +851,9 @@ private fun PhotoViewerCanvas(
                     ),
                 contentAlignment = Alignment.Center,
             ) {
-                if (imagePath != null) {
+                if (videoPath != null) {
+                    PhotoVideoStage(videoPath!!, current?.thumb?.alt.orEmpty())
+                } else if (imagePath != null) {
                     ContentImage(imagePath)
                 } else {
                     val icon = when (current?.kind) {

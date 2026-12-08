@@ -1,5 +1,7 @@
 package dev.centraid.android.room
 
+import centraid.core.v1.RoomChip
+import centraid.core.v1.RoomActionBar
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -298,8 +300,10 @@ private fun RoomStandardLayout(
                             shown
                         },
                         onTap = onTap,
+                        search = room.search?.takeIf { !it.open_ && room.band == null && room.selection?.on != true },
                     )
                 }
+                header.filter?.chip?.let { chip -> RoomFilterChipBar(chip, onTap) }
             }
         }
         if (!photoLibrary) headerContent()
@@ -443,6 +447,7 @@ private fun RoomStandardLayout(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                         onPress = { onTap(room.foot!!.selector_id) },
                     )
+                    room.action_bar != null -> RoomActionBarSlot(room.action_bar!!, onTap)
                     showBand -> {
                         val zoom = room.ready?.blocks?.firstOrNull()?.photo_grid
                             ?.takeIf { it.viewer == null && it.zoom != RoomPhotoZoom.ROOM_PHOTO_ZOOM_UNSPECIFIED }?.zoom
@@ -578,6 +583,7 @@ internal fun RoomHeaderSlot(
     header: RoomHeader,
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
+    search: RoomSearch? = null,
 ) {
     val inline = kind == RoomKind.ROOM_KIND_PUSHED_PAGE ||
         kind == RoomKind.ROOM_KIND_EDITOR ||
@@ -642,11 +648,60 @@ internal fun RoomHeaderSlot(
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            search?.let {
+                IconKey("Search", it.placeholder, it.selector_id) { onTap(it.selector_id) }
+            }
             header.filter?.let { filter ->
                 RoomFilterSlot(filter, onTap)
             }
             header.keys.forEach { key ->
                 RoomKeyButton(key, onTap)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RoomFilterChipBar(chip: RoomChip, onTap: (String) -> Unit) {
+    val ink = appAccent("")
+    Row(Modifier.fillMaxWidth().readableColumn().padding(horizontal = KitGeometry.GUTTER, vertical = 2.dp)) {
+        Row(
+            Modifier
+                .clip(CircleShape)
+                .background(ink.fill)
+                .clickable(role = Role.Button) { onTap(chip.remove_selector_id) }
+                .heightIn(min = 36.dp)
+                .padding(horizontal = 14.dp)
+                .testTag(chip.remove_selector_id),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            KitText(chip.label, KitType.Meta, ink.onFill)
+            CentraidIcon("X", tint = ink.onFill, size = 12.dp)
+        }
+    }
+}
+
+@Composable
+private fun RoomActionBarSlot(bar: RoomActionBar, onTap: (String) -> Unit) {
+    Box(Modifier.fillMaxWidth().bandFloor(), contentAlignment = Alignment.Center) {
+        Row(
+            Modifier.bandGround(CircleShape).padding(horizontal = 8.dp, vertical = 4.dp).testTag("room-action-bar"),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            bar.keys.forEach { key ->
+                IconKey(
+                    iconKey = key.icon,
+                    label = key.label,
+                    testTag = key.selector_id,
+                    bordered = false,
+                    tint = when {
+                        key.destructive -> StateColor.Red.text
+                        key.on -> appAccent("").fill
+                        else -> Surface.ink
+                    },
+                    onPress = { onTap(key.selector_id) },
+                )
             }
         }
     }

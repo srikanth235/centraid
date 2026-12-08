@@ -404,6 +404,10 @@ internal fun RoomHeroBlock(
     }
 }
 
+@Composable
+private fun RoomSection.headingInk(ordinary: Color): Color =
+    if (tone == RoomTone.ROOM_TONE_ALERT) StateColor.Red.text else ordinary
+
 /** A section drew the card: a figure inside it keeps off its own card and margins. */
 internal val LocalBlockInCard = compositionLocalOf { false }
 
@@ -429,7 +433,7 @@ private fun RoomCardSectionBlock(
             Text(
                 section.heading,
                 style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.Bold),
-                color = Surface.ink,
+                color = section.headingInk(Surface.ink),
                 modifier = Modifier.weight(1f).semantics { heading() },
             )
             KitText(section.count_label, KitType.Meta, Surface.meta, Modifier.padding(start = 8.dp))
@@ -476,19 +480,19 @@ internal fun RoomSectionBlock(
                         RoomSectionStyle.ROOM_SECTION_STYLE_TITLE -> KitText(
                             section.heading,
                             KitType.Section,
-                            Surface.ink,
+                            section.headingInk(Surface.ink),
                             Modifier.weight(1f).padding(top = 12.dp).semantics { heading() },
                         )
                         RoomSectionStyle.ROOM_SECTION_STYLE_DAY -> Text(
                             section.heading,
                             style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.Bold),
-                            color = Surface.ink,
+                            color = section.headingInk(Surface.ink),
                             modifier = Modifier.weight(1f).semantics { heading() },
                         )
                         else -> Text(
                             text = section.heading,
                             style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
-                            color = Surface.meta,
+                            color = section.headingInk(Surface.meta),
                             modifier = Modifier.weight(1f).semantics { heading() },
                         )
                     }
@@ -560,6 +564,16 @@ internal fun RoomRowBlock(
     chevron: Boolean = false,
 ) {
     val swipeActions = buildList {
+        row.swipe_before.forEachIndexed { index, swipe ->
+            add(
+                KitRowAction(
+                    id = swipe.selector_id,
+                    label = swipe.label,
+                    tone = if (index == 0) KitRowAction.Tone.Neutral else KitRowAction.Tone.Amber,
+                    onPress = { onTap(swipe.selector_id) },
+                ),
+            )
+        }
         row.swipe?.let { swipe ->
             add(
                 KitRowAction(
@@ -571,7 +585,7 @@ internal fun RoomRowBlock(
             )
         }
         row.menu?.sections?.forEach { section ->
-            section.items.forEach { item ->
+            section.items.filterNot { item -> any { it.label == item.label } }.forEach { item ->
                 add(
                     KitRowAction(
                         id = item.selector_id,
@@ -589,7 +603,8 @@ internal fun RoomRowBlock(
         Row(
             Modifier
                 .fillMaxWidth()
-                .background(if (row.selected && !row.picking) Surface.fill else Color.Transparent),
+                .background(if (row.selected && !row.picking) Surface.fill else Color.Transparent)
+                .padding(start = if (row.indent) 28.dp else 0.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (row.picking) {
@@ -612,6 +627,7 @@ internal fun RoomRowBlock(
                 metaParts = if (row.meta_accent.isEmpty()) emptyList() else listOf(row.meta),
                 metaAccented = if (row.meta_accent.isEmpty()) emptyList() else listOf(row.meta_accent),
                 snippet = row.snippet,
+                metaTone = row.meta_tone,
                 trailing = row.trailing,
                 trailingFigure = row.trailing_figure,
                 trailingTone = row.trailing_tone,
@@ -628,7 +644,7 @@ internal fun RoomRowBlock(
                     {
                         Switch(
                             checked = toggle.on,
-                            onCheckedChange = { onTap(row.selector_id) },
+                            onCheckedChange = { onTap(row.toggle_selector_id.ifEmpty { row.selector_id }) },
                             colors = kitSwitchColors(),
                             modifier = Modifier.testTag("${row.selector_id}-toggle"),
                         )
@@ -642,6 +658,14 @@ internal fun RoomRowBlock(
                     size = 14.dp,
                     modifier = Modifier.padding(end = 12.dp),
                 )
+            }
+            if (row.menu_key) row.menu?.let { menu ->
+                var open by remember { mutableStateOf(false) }
+                Box {
+                    IconKey("MoreHoriz", KitWords.BAND_MORE, menu.selector_id) { open = true }
+                    RoomDropdownMenu(menu = menu, expanded = open, onDismiss = { open = false }, onTap = { id -> open = false; onTap(id) })
+                }
+                Spacer(Modifier.width(8.dp))
             }
             if (row.info_selector_id.isNotEmpty()) {
                 Box(

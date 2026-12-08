@@ -72,6 +72,7 @@ public fun CentraidRow(
     trailingTone: RoomTone = RoomTone.ROOM_TONE_UNSPECIFIED,
     chips: List<RoomChip> = emptyList(),
     hueKey: String = "",
+    metaTone: RoomTone = RoomTone.ROOM_TONE_UNSPECIFIED,
     dimmed: Boolean = false,
     pending: Boolean = false,
     pendingLabel: String = KitWords.PENDING,
@@ -94,6 +95,7 @@ public fun CentraidRow(
         else -> Surface.ink
     }
     val softInk = Surface.meta
+    val metaInk = if (metaTone == RoomTone.ROOM_TONE_ALERT) StateColor.Red.text else softInk
     val line = Surface.line
     // A CHIP ALONE goes under the title too (#1202): beside it the subtitle was left a sliver and cut.
     val stackTrailing = rememberLargestText() && (trailing.isNotEmpty() || pending || chips.isNotEmpty())
@@ -177,9 +179,9 @@ public fun CentraidRow(
                         overflow = TextOverflow.Ellipsis,
                     )
                 } else if (metaParts.any { it.isNotEmpty() } || metaAccented.isNotEmpty()) {
-                    MetaLine(metaParts, metaAccented)
+                    MetaLine(metaParts, metaAccented, ink = metaInk)
                 } else if (meta.isNotEmpty()) {
-                    KitText(meta, KitType.Meta, softInk, maxLines = if (rememberLargestText()) 4 else 2)
+                    KitText(meta, KitType.Meta, metaInk, maxLines = if (rememberLargestText()) 4 else 2)
                 }
                 if (stackTrailing) {
                     chips.forEach { chip -> StatusChipView(chip, Modifier.padding(top = 4.dp)) }
@@ -222,11 +224,12 @@ public fun MetaLine(
     accented: List<String> = emptyList(),
     modifier: Modifier = Modifier,
     lines: Int = 3,
+    ink: Color = Surface.meta,
 ) {
     val plain = parts.flatMap { it.split(" · ") }.filter { it.isNotEmpty() }
     val marked = accented.filter { it.isNotEmpty() }
     val accent = appAccent().text
-    val soft = Surface.meta
+    val soft = ink
     var stacked by remember(plain, marked) { mutableStateOf(false) }
     val style = kitTextStyle(KitType.Meta)
     if (!stacked) {
