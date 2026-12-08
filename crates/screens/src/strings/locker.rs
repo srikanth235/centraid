@@ -10,7 +10,7 @@ catalog! {
     plain export_warning = ("This file is not encrypted. Anything that opens it can read it.", "This file is not encrypted. Anything that opens it can read it.");
     plain export_leaves = ("What leaves", "What leaves");
     counted export_items = ("1 item", "{n} items");
-    plain export_what_note = ("Includes your passwords and other secrets.", "Includes your passwords and other secrets.");
+    plain export_what_note = ("Includes your passwords and other secrets. Passkey keys stay out.", "Includes your passwords and other secrets. Passkey keys stay out.");
     plain export_format = ("Format", "Format");
     plain export_format_json = ("JSON", "JSON");
     plain export_where = ("Where you choose", "Where you choose");
