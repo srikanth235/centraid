@@ -354,6 +354,9 @@ catalog! {
     plain category_merge_done = ("Categories merged", "Categories merged");
     plain category_merge_budget_scope = ("Monthly budgets · {currency}", "Monthly budgets · {currency}");
     plain category_merge_budget_title = ("Choose budget changes", "Choose budget changes");
+    plain category_merge_explain = ("{from} and {into} both have budgets in these months. Choose what to do for each month, even when the amounts match.", "{from} and {into} both have budgets in these months. Choose what to do for each month, even when the amounts match.");
+    plain category_merge_source = ("{name} · source", "{name} · source");
+    plain category_merge_destination = ("{name} · destination", "{name} · destination");
     plain category_merge_budget_choice = ("For {month}", "For {month}");
     plain category_merge_keep_source = ("Keep source · {amount}", "Keep source · {amount}");
     plain category_merge_keep_destination = ("Keep destination · {amount}", "Keep destination · {amount}");

@@ -7427,6 +7427,10 @@ impl RoomScreen for CategoryMergeConfirm {
                 &[("currency", &currency)],
             ))];
             let mut all_resolved = true;
+            blocks_out.push(blocks::prose(&fill(
+                &words::category_merge_explain(EN),
+                &[("from", &from_name), ("into", &into_name)],
+            )));
             for conflict in &conflicts {
                 let month = conflict.month.clone();
                 let row_currency = &conflict.currency;
@@ -7497,9 +7501,16 @@ impl RoomScreen for CategoryMergeConfirm {
                 let mut group =
                     blocks::section(&mut b.sel, &format!("budget/{state_key}"), &heading)
                         .block(blocks::facts(vec![
-                            blocks::fact(&from_name, &source_amount, wire::RoomFactKind::Money),
                             blocks::fact(
-                                &into_name,
+                                &fill(&words::category_merge_source(EN), &[("name", &from_name)]),
+                                &source_amount,
+                                wire::RoomFactKind::Money,
+                            ),
+                            blocks::fact(
+                                &fill(
+                                    &words::category_merge_destination(EN),
+                                    &[("name", &into_name)],
+                                ),
                                 &destination_amount,
                                 wire::RoomFactKind::Money,
                             ),
@@ -7511,7 +7522,7 @@ impl RoomScreen for CategoryMergeConfirm {
                                 &words::category_merge_budget_choice(EN),
                                 &[("month", &heading)],
                             ),
-                            wire::RoomChoiceStyle::Menu,
+                            wire::RoomChoiceStyle::List,
                             false,
                             options,
                             &format!("budget-choice:{state_key}"),
