@@ -34,6 +34,7 @@ catalog! {
         "What’s here stays. New changes won’t come in.",
         "What’s here stays. New changes won’t come in."
     );
+    plain stop_folder_body = ("Docs stops reading {store} on this phone. The documents already here stay.", "Docs stops reading {store} on this phone. The documents already here stay.");
     plain stop_confirm = ("Disconnect", "Disconnect");
     plain off_row = ("{store} is off", "{store} is off");
     plain open_settings_row = ("Open Settings", "Open Settings");
