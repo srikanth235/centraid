@@ -807,6 +807,9 @@ message RoomMoney {
   string currency = 2;
   uint32 exponent = 3;
   string display = 4;
+  // The amount as typed, in major units ("250", "250.50"); empty at zero. The field edits this
+  // and sends it back as `text`.
+  string entry = 5;
 }
 
 enum RoomMomentKind {
