@@ -1007,6 +1007,14 @@ internal fun RoomSearchSlot(
                             .testTag(search.selector_id.ifEmpty { "room-search-field" }),
                     )
                 }
+                if (term.isNotEmpty()) {
+                    IconKey("X", KitWords.CLEAR_SEARCH, "search-clear", bordered = false) {
+                        term = ""
+                        textState.onEdit("")?.let { (text, seq) ->
+                            onChange(RoomChange(selector_id = search.selector_id, seq = seq, text = text))
+                        }
+                    }
+                }
             }
             if (search.close_selector_id.isNotEmpty()) {
                 IconKey(

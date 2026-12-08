@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.RoomBlock
 import centraid.core.v1.RoomExplicitSave
+import dev.centraid.android.kit.rememberLargestText
 import dev.centraid.android.kit.IconKey
 import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.kit.KitText
@@ -59,6 +60,11 @@ internal fun RoomSheetHeader(
 ) {
     val cancel = save.cancel_selector_id.ifEmpty { cancelFallback }
     val ink = appAccent("")
+    // At the largest text sizes the title takes its own line above the keys.
+    val largest = rememberLargestText()
+    if (largest) {
+        KitText(title, KitType.Row, Surface.ink, Modifier.padding(horizontal = KitGeometry.GUTTER).semantics { heading() })
+    }
     Row(
         Modifier
             .fillMaxWidth()
@@ -77,13 +83,17 @@ internal fun RoomSheetHeader(
                 )
             }
         }
-        KitText(
-            title,
-            KitType.Row,
-            Surface.ink,
-            Modifier.weight(1f).semantics { heading() },
-            maxLines = 1,
-        )
+        if (largest) {
+            Spacer(Modifier.weight(1f))
+        } else {
+            KitText(
+                title,
+                KitType.Row,
+                Surface.ink,
+                Modifier.weight(1f).semantics { heading() },
+                maxLines = 1,
+            )
+        }
         Box(Modifier.widthIn(min = 76.dp), contentAlignment = Alignment.CenterEnd) {
             if (save.save_label.isNotEmpty()) {
                 val shape = RoundedCornerShape(percent = 50)
