@@ -956,7 +956,11 @@ fn task_projections(
             continue;
         };
         let detail = b.run(&task_reads::BY_ID, &Args::new().text("id", &task.id))?;
-        if detail.rows.first().is_none_or(|row| row.anchor == "completion") {
+        if detail
+            .rows
+            .first()
+            .is_none_or(|row| row.anchor == "completion")
+        {
             continue;
         }
         let series = reads::EventSummary {
@@ -2115,10 +2119,14 @@ impl RoomScreen for CalendarsPage {
                 Handler::Tag(all_tag.to_owned()),
             );
             vec![
-                blocks::section(&mut b.sel, "section/calendars", &words::calendars_on_phone(EN))
-                    .trailing(all)
-                    .blocks(rows)
-                    .into_block(),
+                blocks::section(
+                    &mut b.sel,
+                    "section/calendars",
+                    &words::calendars_on_phone(EN),
+                )
+                .trailing(all)
+                .blocks(rows)
+                .into_block(),
                 blocks::prose(&words::calendars_hidden_note(EN)),
             ]
         };
