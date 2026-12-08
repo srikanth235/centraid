@@ -53,6 +53,8 @@ import dev.centraid.android.kit.StateColor
 import dev.centraid.android.kit.Surface
 import dev.centraid.android.kit.appAccent
 import dev.centraid.android.kit.kitTextStyle
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 
 internal class RoomTextState(initial: String, initialRev: Long = 0L) {
     var value: String = initial
@@ -230,9 +232,12 @@ internal fun RoomTextField(
         }
         val suggest = text.suggest
         if (suggest != null && (suggest.candidates.isNotEmpty() || suggest.unavailable.isNotEmpty())) {
+            val reveal = remember { BringIntoViewRequester() }
+            LaunchedEffect(suggest.candidates.size) { reveal.bringIntoView() }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .bringIntoViewRequester(reveal)
                     .clip(shape)
                     .background(Surface.card)
                     .border(KitGeometry.HAIRLINE, Surface.border, shape),

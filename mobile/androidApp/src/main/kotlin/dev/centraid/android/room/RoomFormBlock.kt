@@ -233,6 +233,7 @@ private fun RoomMomentField(
     var seq by remember(field.selector_id) { mutableLongStateOf(0L) }
     var showDate by remember { mutableStateOf(false) }
     var showTime by remember { mutableStateOf(false) }
+    var pickedDay by remember(field.selector_id) { mutableStateOf<String?>(null) }
     val shape = RoundedCornerShape(KitGeometry.RADIUS)
 
     Column(modifier.fillMaxWidth().testTag(field.selector_id), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -271,21 +272,29 @@ private fun RoomMomentField(
         }
     }
 
+    val dayTime = moment.kind == RoomMomentKind.ROOM_MOMENT_KIND_DAY_TIME
+    val valueDay = moment.value_.take(10).takeIf { it.length == 10 && it[4] == '-' }
+    val valueTime = moment.value_.substringAfter('T', moment.value_)
+    fun send(value: String) {
+        seq += 1L
+        onChange(RoomChange(selector_id = field.selector_id, seq = seq, moment = value))
+    }
+
     if (showDate) {
-        val state = rememberDatePickerState()
+        val state = rememberDatePickerState(initialSelectedDateMillis = valueDay?.let { dayFormat().parse(it)?.time })
         DatePickerDialog(
             onDismissRequest = { showDate = false },
             confirmButton = {
                 KitLink(KitWords.DONE, onClick = {
                     showDate = false
-                    state.selectedDateMillis?.let { millis ->
-                        val formatted = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).apply {
-                            timeZone = TimeZone.getTimeZone("UTC")
-                        }.format(Date(millis))
-                        seq += 1L
-                        onChange(RoomChange(selector_id = field.selector_id, seq = seq, moment = formatted))
+                    val day = state.selectedDateMillis?.let { dayFormat().format(Date(it)) }
+                    if (dayTime) {
+                        // The core refuses a day without a time, so both are sent together.
+                        pickedDay = day ?: valueDay
+                        showTime = pickedDay != null
+                    } else if (day != null) {
+                        send(day)
                     }
-                    if (moment.kind == RoomMomentKind.ROOM_MOMENT_KIND_DAY_TIME) showTime = true
                 })
             },
             dismissButton = {
@@ -297,25 +306,25 @@ private fun RoomMomentField(
     }
 
     if (showTime) {
-        val timeState = rememberTimePickerState()
+        val timeState = rememberTimePickerState(
+            initialHour = valueTime.take(2).toIntOrNull()?.coerceIn(0, 23) ?: 9,
+            initialMinute = valueTime.drop(3).take(2).toIntOrNull()?.coerceIn(0, 59) ?: 0,
+        )
         SheetRoom(title = field.label, onDismiss = { showTime = false }) {
             Column(Modifier.fillMaxWidth().padding(KitGeometry.GUTTER), horizontalAlignment = Alignment.CenterHorizontally) {
                 TimePicker(state = timeState)
                 InkButton(KitWords.DONE, modifier = Modifier.padding(top = 12.dp)) {
                     showTime = false
                     val hm = "%02d:%02d".format(Locale.ROOT, timeState.hour, timeState.minute)
-                    val combined = if (moment.kind == RoomMomentKind.ROOM_MOMENT_KIND_DAY_TIME && moment.value_.length >= 10) {
-                        "${moment.value_.take(10)}T$hm"
-                    } else {
-                        hm
-                    }
-                    seq += 1L
-                    onChange(RoomChange(selector_id = field.selector_id, seq = seq, moment = combined))
+                    val day = pickedDay ?: valueDay
+                    send(if (dayTime && day != null) "${day}T$hm" else hm)
                 }
             }
         }
     }
 }
+
+private fun dayFormat() = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).apply { timeZone = TimeZone.getTimeZone("UTC") }
 
 @Composable
 private fun RoomToggleField(

@@ -200,6 +200,7 @@ internal fun HostScreenEffects(
                     scanCamera::launch,
                     scanNextPageDoor::ask,
                 )
+                effect.render_edit != null -> renderPhotoEdit(context, session.core, effect.render_edit!!)
                 effect.photo_delete != null -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     deletePhotos(context, session.core, effect.photo_delete!!, deleting, deleteLauncher::launch)
                 } else {

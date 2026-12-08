@@ -88,6 +88,8 @@ import dev.centraid.android.kit.Surface
 import dev.centraid.android.kit.appAccent
 import dev.centraid.android.theme.centraidDark
 import dev.centraid.android.kit.kitTextStyle
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.ui.platform.LocalView
 
 internal class NoteEditorState(
     initialTitle: String,
@@ -436,15 +438,18 @@ private fun NoteMentionDock(
     suggest: RoomNoteMentionSuggest,
     onTap: (String) -> Unit,
 ) {
-    val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
-    val position = remember(imeBottom) {
+    val density = LocalDensity.current
+    val bottomInset = maxOf(WindowInsets.ime.getBottom(density), WindowInsets.navigationBars.getBottom(density))
+    // The popup's own `windowSize` may or may not already exclude the keyboard; the root view never does.
+    val root = LocalView.current.rootView
+    val position = remember(bottomInset, root) {
         object : PopupPositionProvider {
             override fun calculatePosition(
                 anchorBounds: IntRect,
                 windowSize: IntSize,
                 layoutDirection: LayoutDirection,
                 popupContentSize: IntSize,
-            ): IntOffset = IntOffset(0, windowSize.height - imeBottom - popupContentSize.height)
+            ): IntOffset = IntOffset(0, root.height - bottomInset - popupContentSize.height)
         }
     }
     Popup(popupPositionProvider = position, properties = PopupProperties(focusable = false)) {

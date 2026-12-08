@@ -891,13 +891,14 @@ public fun IconKey(
     modifier: Modifier = Modifier,
     bordered: Boolean = true,
     enabled: Boolean = true,
+    tint: Color? = null,
     onPress: () -> Unit,
 ) {
     // A KEY IS A TONAL CIRCLE (#1173): Material 3 Expressive draws elevation as tone, so the key
     // is the card colour on a hairline, never a shadow.
     val card = Surface.card
     val border = Surface.border
-    val ink = if (enabled) Surface.ink else Surface.meta
+    val ink = if (enabled) tint ?: Surface.ink else Surface.meta
     Box(
         modifier
             .size(KitGeometry.ROW_MIN)

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -129,6 +130,11 @@ import dev.centraid.android.kit.menuTestIds
 import dev.centraid.android.theme.centraidColor
 import dev.centraid.android.theme.centraidDark
 import dev.centraid.design.CentraidScale
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.TextUnit
 
 @Composable
 internal fun RoomBlockView(
@@ -144,7 +150,11 @@ internal fun RoomBlockView(
         block.row != null -> RoomRowBlock(block.row!!, onTap, modifier = modifier)
         block.facts != null -> RoomFactsBlock(block.facts!!, onTap, modifier)
         block.form != null -> RoomFormBlock(block.form!!, onTap, onChange, modifier)
-        block.choice != null -> RoomChoiceBlock(block.choice!!, onChange, modifier)
+        block.choice != null -> RoomChoiceBlock(
+            block.choice!!,
+            onChange,
+            modifier.padding(horizontal = if (LocalBlockInCard.current) 14.dp else KitGeometry.GUTTER),
+        )
         block.figure != null -> RoomFigureBlock(block.figure!!, onTap, modifier)
         block.prose != null -> RoomProseBlock(block.prose!!, onTap, modifier)
         block.media != null -> RoomMediaBlock(block.media!!, onTap, modifier)
@@ -261,7 +271,9 @@ internal fun RoomMarkView(
                 Text(
                     initials.text,
                     color = letter,
-                    fontSize = (size.value * 0.42f).sp,
+                    // The tile is fixed, so its letter does not follow the font scale.
+                    fontSize = with(LocalDensity.current) { (size * 0.42f).toSp() },
+                    lineHeight = with(LocalDensity.current) { (size * 0.5f).toSp() },
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                 )
@@ -816,6 +828,40 @@ internal fun RoomFactsBlock(
     }
 }
 
+/** A colour's or icon's option id is its key; the label is what a screen reader says. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RoomPaletteChoice(choice: RoomChoice, pick: (String) -> Unit) {
+    FlowRow(
+        Modifier.fillMaxWidth().kitCard().padding(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        choice.options.forEach { option ->
+            val swatch = choice.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_SWATCHES
+            val shape = if (swatch) CircleShape else RoundedCornerShape(10.dp)
+            val hue = if (swatch) resolveCanvasHueColor(option.id, Surface.border) else Surface.ink
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .clip(shape)
+                    .then(if (swatch) Modifier else Modifier.background(Surface.fill))
+                    .then(if (option.selected) Modifier.border(2.dp, hue, shape) else Modifier)
+                    .selectable(selected = option.selected, role = Role.RadioButton) { pick(option.id) }
+                    .semantics { contentDescription = option.label }
+                    .testTag("${choice.selector_id}-${option.id.ifEmpty { "none" }}"),
+                contentAlignment = Alignment.Center,
+            ) {
+                when {
+                    swatch -> Box(Modifier.size(30.dp).clip(CircleShape).background(hue))
+                    option.id.isEmpty() -> KitText(option.label, KitType.Meta, Surface.meta, maxLines = 1)
+                    else -> CentraidIcon(iconKey = option.id, tint = Surface.ink, size = 20.dp)
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun RoomChoiceBlock(
@@ -887,6 +933,9 @@ internal fun RoomChoiceBlock(
                     }
                 }
             }
+            RoomChoiceStyle.ROOM_CHOICE_STYLE_SWATCHES,
+            RoomChoiceStyle.ROOM_CHOICE_STYLE_GLYPHS,
+            -> RoomPaletteChoice(choice, pick)
             RoomChoiceStyle.ROOM_CHOICE_STYLE_LINK -> {
                 var expanded by remember { mutableStateOf(false) }
                 val current = choice.options.firstOrNull { it.selected }?.label.orEmpty()
@@ -1050,12 +1099,10 @@ internal fun RoomFigureBlock(
                 }
             }
         } else {
-            Text(
+            FigureText(
                 figure.value_,
-                style = kitTextStyle(KitType.Title).let {
-                    if (figure.mono) it.copy(fontFamily = FontFamily.Monospace) else it
-                },
-                color = roomToneColor(figure.tone),
+                kitTextStyle(KitType.Title).let { if (figure.mono) it.copy(fontFamily = FontFamily.Monospace) else it },
+                roomToneColor(figure.tone),
             )
         }
         if (figure.chips.isNotEmpty()) {
@@ -1080,16 +1127,28 @@ internal fun RoomFigureBlock(
                 figure.columns.forEach { column ->
                     Column(Modifier.weight(1f)) {
                         KitText(column.label, KitType.Meta, Surface.meta)
-                        Text(
+                        FigureText(
                             column.value_,
-                            style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
-                            color = roomToneColor(column.tone),
+                            kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                            roomToneColor(column.tone),
                         )
                     }
                 }
             }
         }
     }
+}
+
+/** A figure never breaks across lines: it shrinks to fit instead. */
+@Composable
+private fun FigureText(text: String, style: TextStyle, color: Color) {
+    BasicText(
+        text,
+        style = style.copy(color = color, lineHeight = TextUnit.Unspecified),
+        softWrap = false,
+        maxLines = 1,
+        autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = style.fontSize),
+    )
 }
 
 /** A stacked bar of shares, each in its hue; a share with no hue is the warm tint (what has no category yet). */
@@ -1404,7 +1463,9 @@ internal fun RoomEmptyBlock(
     Column(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = 32.dp, vertical = 36.dp)
+            .padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)
+            .kitCard()
+            .padding(horizontal = 20.dp, vertical = 28.dp)
             .testTag("block-empty"),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1614,6 +1675,7 @@ internal fun RoomTrashBlock(
                                 KitWords.deleteItem(row.title),
                                 row.purge_selector_id,
                                 bordered = false,
+                                tint = StateColor.Red.text,
                             ) {
                                 onTap(row.purge_selector_id)
                             }
@@ -1624,12 +1686,16 @@ internal fun RoomTrashBlock(
             }
         }
         trash.empty_trash?.let { emptyAction ->
-            InkButton(
-                label = emptyAction.label,
-                destructive = true,
-                enabled = emptyAction.enabled,
-                testTag = emptyAction.selector_id.ifEmpty { "trash-empty" },
-                onPress = { onTap(emptyAction.selector_id) },
+            KitText(
+                emptyAction.label,
+                KitType.Row,
+                if (emptyAction.enabled) StateColor.Red.text else Surface.meta,
+                Modifier
+                    .clickable(enabled = emptyAction.enabled, role = Role.Button) { onTap(emptyAction.selector_id) }
+                    .heightIn(min = KitGeometry.ROW_MIN)
+                    .wrapContentHeight()
+                    .padding(horizontal = 12.dp)
+                    .testTag(emptyAction.selector_id.ifEmpty { "trash-empty" }),
             )
         }
         if (trash.next_page_selector_id.isNotEmpty()) {

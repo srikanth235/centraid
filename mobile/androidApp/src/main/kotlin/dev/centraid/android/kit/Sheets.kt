@@ -30,6 +30,8 @@ import androidx.compose.ui.unit.dp
 import centraid.core.v1.Confirm
 import centraid.core.v1.RoomConfirm
 import centraid.core.v1.RoomConfirmClass
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
 
 /**
  * THE CONFIRM (K5): a [SheetRoom] carrying the machine's finished `Confirm` —
@@ -103,27 +105,51 @@ internal fun ConfirmSheet(
             KitText(confirm.warning, KitType.Row, StateColor.Amber.text, Modifier.testTag("confirm-warning"))
         }
         if (confirm.body.isNotEmpty()) KitText(confirm.body, KitType.Row, Surface.body)
-        ChoiceStack(Modifier.padding(top = 6.dp)) {
-            InkButton(
-                label = confirm.confirm_label,
-                destructive = confirm.class_ == RoomConfirmClass.ROOM_CONFIRM_CLASS_OUTLINED,
-                testTag = confirm.confirm_selector_id.ifEmpty { "confirm-primary" },
-                onPress = { onTap(confirm.confirm_selector_id) },
-            )
-            if (confirm.cancel_label.isNotEmpty()) {
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = KitGeometry.ROW_MIN)
-                        .clickable { onTap(confirm.cancel_selector_id) }
-                        .testTag(confirm.cancel_selector_id.ifEmpty { "confirm-cancel" })
-                        .semantics { role = Role.Button },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    KitText(confirm.cancel_label, KitType.Row, Surface.ink)
+        if (confirm.class_ == RoomConfirmClass.ROOM_CONFIRM_CLASS_FILLED) {
+            Row(
+                Modifier.fillMaxWidth().padding(top = 6.dp),
+                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
+            ) {
+                ConfirmKey(confirm.cancel_label, confirm.cancel_selector_id, "confirm-cancel", Surface.fill, Surface.ink, Modifier.weight(1f), onTap)
+                ConfirmKey(confirm.confirm_label, confirm.confirm_selector_id, "confirm-primary", StateColor.Red.text, Surface.page, Modifier.weight(1f), onTap)
+            }
+        } else {
+            ChoiceStack(Modifier.padding(top = 6.dp)) {
+                InkButton(
+                    label = confirm.confirm_label,
+                    destructive = confirm.class_ != RoomConfirmClass.ROOM_CONFIRM_CLASS_UNSPECIFIED,
+                    testTag = confirm.confirm_selector_id.ifEmpty { "confirm-primary" },
+                    onPress = { onTap(confirm.confirm_selector_id) },
+                )
+                if (confirm.cancel_label.isNotEmpty()) {
+                    ConfirmKey(confirm.cancel_label, confirm.cancel_selector_id, "confirm-cancel", Color.Transparent, Surface.ink, Modifier.fillMaxWidth(), onTap)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ConfirmKey(
+    label: String,
+    selectorId: String,
+    fallbackTag: String,
+    fill: Color,
+    ink: Color,
+    modifier: Modifier,
+    onTap: (String) -> Unit,
+) {
+    Box(
+        modifier
+            .heightIn(min = KitGeometry.ROW_MIN)
+            .clip(RoundedCornerShape(percent = 50))
+            .background(fill)
+            .clickable { onTap(selectorId) }
+            .testTag(selectorId.ifEmpty { fallbackTag })
+            .semantics { role = Role.Button },
+        contentAlignment = Alignment.Center,
+    ) {
+        KitText(label, KitType.Row, ink)
     }
 }
 
