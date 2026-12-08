@@ -616,7 +616,10 @@ fn printed_account(index: usize, printed: &statement_ofx::OfxStatement) -> Strin
     let name = if id.is_empty() {
         (index + 1).to_string()
     } else {
-        format!("····{}", id[id.len().saturating_sub(4)..].iter().collect::<String>())
+        format!(
+            "····{}",
+            id[id.len().saturating_sub(4)..].iter().collect::<String>()
+        )
     };
     match &printed.currency {
         Some(currency) => format!("{name} · {currency}"),
@@ -4158,7 +4161,9 @@ impl RoomScreen for CsvImportRoom {
                                 .map(|(index, printed)| (index, printed_account(index, printed)))
                                 .collect();
                         }
-                        let chosen = self.ofx_statement.and_then(|index| file.statements.get(index));
+                        let chosen = self
+                            .ofx_statement
+                            .and_then(|index| file.statements.get(index));
                         let account = accounts
                             .iter()
                             .find(|account| self.account_picked && account.id == self.account_id);
@@ -4236,7 +4241,11 @@ impl RoomScreen for CsvImportRoom {
             let options = unmatched
                 .iter()
                 .map(|(index, label)| {
-                    blocks::option(&index.to_string(), label, self.ofx_statement == Some(*index))
+                    blocks::option(
+                        &index.to_string(),
+                        label,
+                        self.ofx_statement == Some(*index),
+                    )
                 })
                 .collect();
             blocks_out.push(blocks::choice_block(blocks::choice(
@@ -4669,17 +4678,16 @@ impl ImportDone {
     }
 
     fn added(&self, b: &mut Build<'_>) -> Vec<wire::RoomBlock> {
-        let (inflow, outflow) = self
-            .rows
-            .iter()
-            .map(ImportRow::signed_minor)
-            .fold((0_i64, 0_i64), |(inflow, outflow), signed| {
+        let (inflow, outflow) = self.rows.iter().map(ImportRow::signed_minor).fold(
+            (0_i64, 0_i64),
+            |(inflow, outflow), signed| {
                 if signed > 0 {
                     (inflow.saturating_add(signed), outflow)
                 } else {
                     (inflow, outflow.saturating_add(signed.saturating_neg()))
                 }
-            });
+            },
+        );
         let day = |day: Option<&str>| {
             day.map_or_else(String::new, |day| crate::kit::civil::short_date(EN, day))
         };
@@ -4695,8 +4703,14 @@ impl ImportDone {
                 trailing: fill(
                     &words::csv_range(EN),
                     &[
-                        ("from", &day(self.rows.iter().map(|r| r.posted_on.as_str()).min())),
-                        ("to", &day(self.rows.iter().map(|r| r.posted_on.as_str()).max())),
+                        (
+                            "from",
+                            &day(self.rows.iter().map(|r| r.posted_on.as_str()).min()),
+                        ),
+                        (
+                            "to",
+                            &day(self.rows.iter().map(|r| r.posted_on.as_str()).max()),
+                        ),
                     ],
                 ),
                 columns: vec![

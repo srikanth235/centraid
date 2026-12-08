@@ -1997,18 +1997,18 @@ impl RoomScreen for WorkoutsRoom {
                     home_words::first_open_health_workouts_connect(EN),
                 )]
             } else {
-            vec![blocks::empty(
-                glyph("Activity", "app.health"),
-                &words::workouts_empty_title(EN),
-                &words::workouts_empty_body(EN),
-                Some(blocks::action(
-                    &mut b.sel,
-                    "empty/log",
-                    &words::workout_add(EN),
-                    "Plus",
-                    Handler::Open(NEW_WORKOUT.to_owned()),
-                )),
-            )]
+                vec![blocks::empty(
+                    glyph("Activity", "app.health"),
+                    &words::workouts_empty_title(EN),
+                    &words::workouts_empty_body(EN),
+                    Some(blocks::action(
+                        &mut b.sel,
+                        "empty/log",
+                        &words::workout_add(EN),
+                        "Plus",
+                        Handler::Open(NEW_WORKOUT.to_owned()),
+                    )),
+                )]
             }
         } else {
             let rows: Vec<wire::RoomBlock> = page

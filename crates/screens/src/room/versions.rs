@@ -141,7 +141,10 @@ fn summary(b: &mut Build<'_>, key: &str, state: &Value) -> String {
     } else if key.starts_with("health/workout/") {
         let distance =
             number("distance_m").map(|metres| super::health::distance_words(b.door, metres));
-        #[expect(clippy::cast_possible_truncation, reason = "whole seconds of one workout")]
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "whole seconds of one workout"
+        )]
         let time = number("moving_s").map(|secs| crate::kit::quantity::stopwatch(secs as i64));
         std::iter::once(Some(title))
             .chain([distance, time])

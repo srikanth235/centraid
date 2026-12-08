@@ -271,11 +271,13 @@ pub(super) fn result_row(
                 .filter(|s| !s.is_empty())
                 && (target.entity != "txn" || key != "category")
             {
-                meta.push(if key == "date" && matches!(target.entity.as_str(), "txn" | "workout") {
-                    crate::kit::civil::short_date(EN, text.get(..10).unwrap_or(text))
-                } else {
-                    text.to_owned()
-                });
+                meta.push(
+                    if key == "date" && matches!(target.entity.as_str(), "txn" | "workout") {
+                        crate::kit::civil::short_date(EN, text.get(..10).unwrap_or(text))
+                    } else {
+                        text.to_owned()
+                    },
+                );
             }
         }
         if target.entity == "txn"
