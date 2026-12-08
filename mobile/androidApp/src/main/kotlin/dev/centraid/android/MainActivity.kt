@@ -1,5 +1,6 @@
 package dev.centraid.android
 
+import dev.centraid.android.kit.Surface
 import android.content.Intent
 import android.os.Bundle
 import android.util.Log
@@ -101,9 +102,10 @@ public class MainActivity : FragmentActivity() {
         ClipboardDeadline.sweep(applicationContext)
         // A TAP ON A NOTIFICATION launched this: reported once the session is up (below).
         NotifyTaps.note(intent)
-        // EDGE TO EDGE: the page ground is the emitted `bg` and reaches the notch; the insets are paid
-        // back by `safeDrawingPadding` below, the only place this shell knows a system bar exists.
         enableEdgeToEdge()
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
         RoomClient.biometry = OwnerPrompt.biometryWord(this)
         // Demo databases are developer fixtures, never content in a member's vault. Release may
         // have been built from a checkout that contains ignored local fixture assets.
@@ -166,7 +168,7 @@ public class MainActivity : FragmentActivity() {
                         // EVERY TEST TAG IS A RESOURCE ID (#1128, Q-1128-2), so Maestro's `id:`
                         // selectors see the Compose `testTag`s as they see iOS identifiers.
                         .semantics { testTagsAsResourceId = true }
-                        .background(centraidColor(if (onStage) "stage" else "bg"))
+                        .background(if (onStage) centraidColor("stage") else Surface.page)
                         .safeDrawingPadding(),
                 ) {
                     val damaged by AppSession.damaged.collectAsState()

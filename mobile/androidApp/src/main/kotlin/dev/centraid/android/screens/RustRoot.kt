@@ -203,7 +203,8 @@ internal class RustRoot {
     @Composable
     private fun RoomPresentation(roomClient: RoomClient, shown: RoomShown) {
         val room = shown.room ?: return
-        key(shown.instance, room.key) {
+        // A new note's key changes at its first autosave; remounting would drop the keyboard.
+        key(shown.instance, if (room.kind == RoomKind.ROOM_KIND_EDITOR) "editor" else room.key) {
             RoomView(
                 room = room,
                 onTap = { selectorId -> scope?.launch { roomClient.tap(shown.instance, selectorId) } },

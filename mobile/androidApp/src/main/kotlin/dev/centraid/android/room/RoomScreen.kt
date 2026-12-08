@@ -126,6 +126,7 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
+import dev.centraid.design.CentraidScale
 
 internal val LocalSearchPhotoPaths = compositionLocalOf { emptyMap<String, String>() }
 
@@ -327,7 +328,6 @@ private fun RoomStandardLayout(
                             top = 6.dp,
                             bottom = with(density) { footerHeightPx.toDp() } + 24.dp,
                         ),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
                             .fillMaxSize()
                             .testTag("room-scroll-content")
@@ -337,35 +337,56 @@ private fun RoomStandardLayout(
                             recents,
                             key = { idx, row -> row.selector_id.ifEmpty { "search-recent-$idx" } },
                         ) { _, row ->
-                            RoomRowBlock(row, onTap, hairline = false)
+                            Box(Modifier.padding(bottom = 8.dp)) { RoomRowBlock(row, onTap, hairline = false) }
                         }
                         itemsIndexed(
                             containers,
                             key = { idx, row -> row.selector_id.ifEmpty { "search-container-$idx" } },
                         ) { _, row ->
-                            Box(Modifier.padding(horizontal = KitGeometry.GUTTER).kitCard()) {
+                            Box(Modifier.padding(horizontal = KitGeometry.GUTTER).padding(bottom = 8.dp).kitCard()) {
                                 RoomRowBlock(row, onTap, hairline = false)
                             }
                         }
                         itemsIndexed(
                             readyBlocks,
                             key = { idx, block -> block.selectorIdOf().ifEmpty { "block-$idx" } },
-                        ) { _, block ->
+                        ) { index, block ->
                             val prose = block.prose
-                            if (prose != null && readyBlocks.any { it.widgets != null }) {
-                                RoomProseBlock(prose, onTap, card = true)
+                            val row = block.row
+                            if (row != null) {
+                                // Neighbouring loose rows read as one grouped card.
+                                val first = readyBlocks.getOrNull(index - 1)?.row == null
+                                val last = readyBlocks.getOrNull(index + 1)?.row == null
+                                val top = if (first) CentraidScale.cardRadius.dp else 0.dp
+                                val bottom = if (last) CentraidScale.cardRadius.dp else 0.dp
+                                Box(
+                                    Modifier
+                                        .padding(horizontal = KitGeometry.GUTTER)
+                                        .padding(bottom = if (last) 8.dp else 0.dp)
+                                        .clip(RoundedCornerShape(top, top, bottom, bottom))
+                                        .background(Surface.card),
+                                ) {
+                                    RoomRowBlock(row, onTap, hairline = !last)
+                                }
+                            } else if (prose != null && readyBlocks.any { it.widgets != null }) {
+                                RoomProseBlock(prose, onTap, modifier = Modifier.padding(bottom = 8.dp), card = true)
                             } else {
                                 RoomBlockView(
                                     block,
                                     onTap = onTap,
                                     onChange = onChange,
-                                    modifier = if (block.intro != null || block.chat_thread != null) Modifier.fillParentMaxHeight() else Modifier,
+                                    modifier = if (block.intro != null || block.chat_thread != null) {
+                                        Modifier.fillParentMaxHeight()
+                                    } else {
+                                        Modifier.padding(bottom = 8.dp)
+                                    },
                                     onCanvas = onCanvas,
                                 )
                             }
                         }
                         if (ask != null) {
-                            item(key = ask.selector_id.ifEmpty { "search-ask" }) {
+                            // A key that follows the results: a stable one would hold the list at this last row as they arrive.
+                            item(key = "search-ask-${readyBlocks.size}-${ask.selector_id}") {
                                 Box(Modifier.padding(horizontal = KitGeometry.GUTTER).kitCard()) {
                                     RoomRowBlock(ask, onTap, hairline = false)
                                 }
@@ -386,6 +407,20 @@ private fun RoomStandardLayout(
                         ),
                 ) { headerContent() }
             }
+            // Over the page rather than in the canvas, so the band can never cover it.
+            readyBlocks.firstNotNullOfOrNull { it.calendar_grid }
+                ?.takeIf { it.view_label.isEmpty() && it.today_selector_id.isNotEmpty() }
+                ?.let { grid ->
+                    CalendarRoundKey(
+                        label = grid.today_label.ifEmpty { KitWords.TODAY },
+                        icon = "",
+                        selectorId = grid.today_selector_id,
+                        onTap = onTap,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(start = KitGeometry.GUTTER, bottom = with(density) { footerHeightPx.toDp() } + 12.dp),
+                    )
+                }
             Column(
                 Modifier
                     .align(Alignment.BottomCenter)
@@ -511,7 +546,9 @@ internal fun RoomSheetBody(
             .testTag("room-sheet"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        val title = room.header_?.title.orEmpty()
+        // A confirm block draws its own title.
+        val confirmTitled = room.ready?.blocks.orEmpty().any { it.confirm?.title?.isNotEmpty() == true }
+        val title = if (confirmTitled) "" else room.header_?.title.orEmpty()
         val sheetSave = explicitSaveOf(room.ready?.blocks.orEmpty())
         if (sheetSave != null) {
             RoomSheetHeader(title, sheetSave, room.header_?.back?.selector_id.orEmpty(), onTap)

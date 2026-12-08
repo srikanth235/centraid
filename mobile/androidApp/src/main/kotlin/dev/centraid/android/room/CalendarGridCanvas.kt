@@ -164,17 +164,6 @@ internal fun CalendarGridCanvas(
             )
         }
     }
-    if (grid.view_label.isEmpty() && grid.today_selector_id.isNotEmpty()) {
-        CalendarRoundKey(
-            label = grid.today_label.ifEmpty { KitWords.TODAY },
-            icon = "",
-            selectorId = grid.today_selector_id,
-            onTap = onTap,
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(start = KitGeometry.GUTTER, bottom = 12.dp),
-        )
-    }
     }
 }
 
@@ -247,7 +236,7 @@ private fun CalendarControlStrip(
 }
 
 @Composable
-private fun CalendarRoundKey(
+internal fun CalendarRoundKey(
     label: String,
     icon: String,
     selectorId: String,

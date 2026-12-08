@@ -129,6 +129,7 @@ import dev.centraid.android.kit.menuTestIds
 import dev.centraid.android.theme.centraidColor
 import dev.centraid.android.theme.centraidDark
 import dev.centraid.design.CentraidScale
+import androidx.compose.foundation.selection.selectable
 
 @Composable
 internal fun RoomBlockView(
@@ -144,7 +145,11 @@ internal fun RoomBlockView(
         block.row != null -> RoomRowBlock(block.row!!, onTap, modifier = modifier)
         block.facts != null -> RoomFactsBlock(block.facts!!, onTap, modifier)
         block.form != null -> RoomFormBlock(block.form!!, onTap, onChange, modifier)
-        block.choice != null -> RoomChoiceBlock(block.choice!!, onChange, modifier)
+        block.choice != null -> RoomChoiceBlock(
+            block.choice!!,
+            onChange,
+            modifier.padding(horizontal = if (LocalBlockInCard.current) 14.dp else KitGeometry.GUTTER),
+        )
         block.figure != null -> RoomFigureBlock(block.figure!!, onTap, modifier)
         block.prose != null -> RoomProseBlock(block.prose!!, onTap, modifier)
         block.media != null -> RoomMediaBlock(block.media!!, onTap, modifier)
@@ -816,6 +821,40 @@ internal fun RoomFactsBlock(
     }
 }
 
+/** A colour's or icon's option id is its key; the label is what a screen reader says. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RoomPaletteChoice(choice: RoomChoice, pick: (String) -> Unit) {
+    FlowRow(
+        Modifier.fillMaxWidth().kitCard().padding(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        choice.options.forEach { option ->
+            val swatch = choice.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_SWATCHES
+            val shape = if (swatch) CircleShape else RoundedCornerShape(10.dp)
+            val hue = if (swatch) resolveCanvasHueColor(option.id, Surface.border) else Surface.ink
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .clip(shape)
+                    .then(if (swatch) Modifier else Modifier.background(Surface.fill))
+                    .then(if (option.selected) Modifier.border(2.dp, hue, shape) else Modifier)
+                    .selectable(selected = option.selected, role = Role.RadioButton) { pick(option.id) }
+                    .semantics { contentDescription = option.label }
+                    .testTag("${choice.selector_id}-${option.id.ifEmpty { "none" }}"),
+                contentAlignment = Alignment.Center,
+            ) {
+                when {
+                    swatch -> Box(Modifier.size(30.dp).clip(CircleShape).background(hue))
+                    option.id.isEmpty() -> KitText(option.label, KitType.Meta, Surface.meta, maxLines = 1)
+                    else -> CentraidIcon(iconKey = option.id, tint = Surface.ink, size = 20.dp)
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun RoomChoiceBlock(
@@ -887,6 +926,9 @@ internal fun RoomChoiceBlock(
                     }
                 }
             }
+            RoomChoiceStyle.ROOM_CHOICE_STYLE_SWATCHES,
+            RoomChoiceStyle.ROOM_CHOICE_STYLE_GLYPHS,
+            -> RoomPaletteChoice(choice, pick)
             RoomChoiceStyle.ROOM_CHOICE_STYLE_LINK -> {
                 var expanded by remember { mutableStateOf(false) }
                 val current = choice.options.firstOrNull { it.selected }?.label.orEmpty()
@@ -1404,7 +1446,9 @@ internal fun RoomEmptyBlock(
     Column(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = 32.dp, vertical = 36.dp)
+            .padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)
+            .kitCard()
+            .padding(horizontal = 20.dp, vertical = 28.dp)
             .testTag("block-empty"),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp),
