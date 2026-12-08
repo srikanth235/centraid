@@ -63,7 +63,32 @@ pub enum PkarrError {
 ///
 /// [`PkarrError::Build`] if the client cannot be constructed.
 pub fn default_pkarr_client() -> Result<PkarrClient, PkarrError> {
+    let mut builder = PkarrClient::builder();
+    builder.reqwest_client(embedded_roots_http_client()?);
+    builder
+        .build()
+        .map_err(|error| PkarrError::Build(error.to_string()))
+}
+
+/// The gateway's own Pkarr client, which verifies relays against its machine's trust store.
+///
+/// # Errors
+///
+/// [`PkarrError::Build`] if the client cannot be constructed.
+pub fn gateway_pkarr_client() -> Result<PkarrClient, PkarrError> {
     PkarrClient::builder()
+        .build()
+        .map_err(|error| PkarrError::Build(error.to_string()))
+}
+
+// reqwest's default verifier is the platform's, which panics on Android unless Java
+// initialises it; the phone therefore carries its own roots.
+fn embedded_roots_http_client() -> Result<reqwest::Client, PkarrError> {
+    let tls = iroh::tls::CaTlsConfig::embedded()
+        .client_config(crate::pq_crypto_provider())
+        .map_err(|error| PkarrError::Build(error.to_string()))?;
+    reqwest::Client::builder()
+        .tls_backend_preconfigured(tls)
         .build()
         .map_err(|error| PkarrError::Build(error.to_string()))
 }
@@ -78,6 +103,7 @@ pub fn default_pkarr_client() -> Result<PkarrClient, PkarrError> {
 pub fn pkarr_client_with_relays(relays: &[&str]) -> Result<PkarrClient, PkarrError> {
     let mut builder = PkarrClient::builder();
     builder.no_dht();
+    builder.reqwest_client(embedded_roots_http_client()?);
     builder
         .relays(relays)
         .map_err(|error| PkarrError::Build(error.to_string()))?;
