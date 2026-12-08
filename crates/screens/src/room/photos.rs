@@ -1215,7 +1215,7 @@ impl RoomScreen for LibraryPage {
                             first::import("photos"),
                             home_words::first_open_import_photos(EN),
                         )),
-                        tail: first::Tail::OrAdd,
+                        tail: first::Tail::None,
                         refused,
                     },
                 ));
@@ -4632,32 +4632,21 @@ impl RoomScreen for EmptyTrashConfirm {
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         let photos = reload_pages(b, &reads::TRASH_PHOTOS, Args::new(), EMPTY_TRASH_COUNTED);
         let (title, body, confirm_label, warning) = match photos {
-            Ok(answer) if !answer.rows.is_empty() && answer.next.is_none() => {
-                let photos: Vec<_> = answer
-                    .rows
-                    .into_iter()
-                    .map(|row| Originals {
-                        still: row.blob,
-                        motion: row.motion_blob,
-                    })
-                    .collect();
-                let warning = unbacked_warning(b.door, &photos);
-                (
-                    words::purge_photos_title(EN, photos.len() as u64),
-                    format!(
-                        "{} {}",
-                        words::purge_goes_too(EN),
-                        shared::trash_cannot_undo(EN)
-                    ),
-                    shared::trash_purge(EN),
-                    warning,
-                )
-            }
             Ok(answer) => {
-                let warning = if answer.rows.is_empty() {
+                let warning = if answer.next.is_some() {
+                    words::unbacked_up_empty_warning(EN)
+                } else if answer.rows.is_empty() {
                     String::new()
                 } else {
-                    words::unbacked_up_empty_warning(EN)
+                    let photos: Vec<_> = answer
+                        .rows
+                        .into_iter()
+                        .map(|row| Originals {
+                            still: row.blob,
+                            motion: row.motion_blob,
+                        })
+                        .collect();
+                    unbacked_warning(b.door, &photos)
                 };
                 (
                     shared::trash_empty_title(EN),
