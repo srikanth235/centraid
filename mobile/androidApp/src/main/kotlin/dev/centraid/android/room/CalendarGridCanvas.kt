@@ -1105,9 +1105,7 @@ private fun CalendarItemRow(
                 )
             }
         }
-        if (item.overdue && !item.done) {
-            KitBadge(label = KitWords.CALENDAR_STATE_OVERDUE, state = StateColor.Red)
-        } else if (item.tentative) {
+        if (item.tentative) {
             KitBadge(label = KitWords.CALENDAR_STATE_TENTATIVE, state = StateColor.Amber)
         }
     }

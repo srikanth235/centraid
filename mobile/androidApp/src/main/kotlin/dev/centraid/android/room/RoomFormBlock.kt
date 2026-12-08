@@ -135,11 +135,10 @@ internal fun RoomFieldView(
             onChange = onChange,
             modifier = modifier,
         )
-        field.choice != null -> RoomChoiceBlock(
-            choice = field.choice!!,
-            onChange = onChange,
-            modifier = modifier,
-        )
+        field.choice != null -> Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            RoomChoiceBlock(choice = field.choice!!, onChange = onChange)
+            if (field.hint.isNotEmpty()) KitText(field.hint, KitType.Meta, Surface.meta)
+        }
         field.toggle != null -> RoomToggleField(
             field = field,
             toggle = field.toggle!!,

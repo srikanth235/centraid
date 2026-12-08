@@ -248,6 +248,9 @@ internal fun RoomTextField(
                 }
             }
         }
+        if (field.note.isNotEmpty() && fieldValue.text.isNotEmpty()) {
+            KitText(field.note, KitType.Meta, Surface.meta, Modifier.testTag("${field.selector_id}-note"))
+        }
         if (field.error.isNotEmpty()) {
             Text(
                 field.error,

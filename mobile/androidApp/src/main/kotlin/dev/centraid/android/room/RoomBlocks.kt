@@ -223,17 +223,18 @@ internal fun RoomMarkView(
         mark.glyph != null -> {
             val glyph = mark.glyph!!
             val accent = appAccent()
+            val hue = glyph.hue_key.takeIf { it.isNotEmpty() }?.let { hueColor(it) }
             Box(
                 modifier
                     .size(size)
                     .clip(RoundedCornerShape((size.value * 0.28f).dp))
-                    .background(accent.wash(centraidDark()))
+                    .background(hue?.copy(alpha = 0.14f) ?: accent.wash(centraidDark()))
                     .clearAndSetSemantics { },
                 contentAlignment = Alignment.Center,
             ) {
                 CentraidIcon(
                     iconKey = glyph.icon.ifEmpty { "CheckCircle" },
-                    tint = accent.text,
+                    tint = hue ?: accent.text,
                     size = (size.value * 0.52f).dp,
                 )
             }
@@ -628,6 +629,7 @@ internal fun RoomRowBlock(
                 metaAccented = if (row.meta_accent.isEmpty()) emptyList() else listOf(row.meta_accent),
                 snippet = row.snippet,
                 metaTone = row.meta_tone,
+                starred = row.starred,
                 trailing = row.trailing,
                 trailingFigure = row.trailing_figure,
                 trailingTone = row.trailing_tone,
@@ -1503,14 +1505,19 @@ internal fun RoomEmptyBlock(
                 textAlign = TextAlign.Center,
             )
         }
-        if (empty.body.isNotEmpty()) {
-            Text(
-                empty.body,
-                style = kitTextStyle(KitType.Row),
-                color = Surface.meta,
-                textAlign = TextAlign.Center,
-            )
+        // With a headline and a verb, the body is the hint under the button.
+        val hintBelow = empty.title.isNotEmpty() && empty.action != null
+        val body: @Composable () -> Unit = {
+            if (empty.body.isNotEmpty()) {
+                Text(
+                    empty.body,
+                    style = kitTextStyle(if (hintBelow) KitType.Meta else KitType.Row),
+                    color = Surface.meta,
+                    textAlign = TextAlign.Center,
+                )
+            }
         }
+        if (!hintBelow) body()
         empty.action?.let { action ->
             KitPillButton(
                 label = action.label,
@@ -1520,6 +1527,7 @@ internal fun RoomEmptyBlock(
                 onPress = { onTap(action.selector_id) },
             )
         }
+        if (hintBelow) body()
     }
 }
 

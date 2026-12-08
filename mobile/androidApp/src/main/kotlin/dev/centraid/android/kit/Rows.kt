@@ -73,6 +73,7 @@ public fun CentraidRow(
     chips: List<RoomChip> = emptyList(),
     hueKey: String = "",
     metaTone: RoomTone = RoomTone.ROOM_TONE_UNSPECIFIED,
+    starred: Boolean = false,
     dimmed: Boolean = false,
     pending: Boolean = false,
     pendingLabel: String = KitWords.PENDING,
@@ -156,10 +157,13 @@ public fun CentraidRow(
                 )
             }
             Column(Modifier.weight(1f)) {
-                if (titleRuns != null) {
-                    Text(titleRuns, style = kitTextStyle(KitType.Row), color = titleInk, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                } else {
-                    KitText(title, KitType.Row, titleInk, maxLines = 2)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (titleRuns != null) {
+                        Text(titleRuns, style = kitTextStyle(KitType.Row), color = titleInk, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    } else {
+                        KitText(title, KitType.Row, titleInk, Modifier.weight(1f, fill = false), maxLines = 2)
+                    }
+                    if (starred) CentraidIcon("Star", tint = appAccent().text, size = 14.dp)
                 }
                 if (snippet.isNotEmpty()) {
                     if (snippetRuns != null) {
