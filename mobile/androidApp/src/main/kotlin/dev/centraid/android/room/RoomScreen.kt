@@ -379,7 +379,7 @@ private fun RoomStandardLayout(
                                     block,
                                     onTap = onTap,
                                     onChange = onChange,
-                                    modifier = if (block.intro != null || block.chat_thread != null) {
+                                    modifier = if ((block.intro != null && readyBlocks.size == 1) || block.chat_thread != null) {
                                         Modifier.fillParentMaxHeight()
                                     } else {
                                         Modifier.padding(bottom = 8.dp)
@@ -935,7 +935,7 @@ internal fun RoomBandSlot(
         )
     }
     if (moreOpen && band.more != null) {
-        SheetRoom(title = KitWords.BAND_MORE, onDismiss = { moreOpen = false }, expanded = true) {
+        SheetRoom(title = band.more!!.title.ifEmpty { KitWords.BAND_MORE }, onDismiss = { moreOpen = false }, expanded = true) {
             RoomMenuBlock(
                 menu = band.more!!,
                 onTap = { id ->

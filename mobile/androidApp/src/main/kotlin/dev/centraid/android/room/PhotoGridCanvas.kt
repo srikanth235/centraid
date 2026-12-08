@@ -105,12 +105,12 @@ private const val PHOTO_DISMISS_PULL_PX = 300f
 
 internal data class RoomPhotoContentResolver(
     val scopeKey: String,
-    val resolve: suspend (List<String>) -> Map<String, String>,
     val resolveVideo: suspend (String) -> String? = { null },
+    val resolve: suspend (List<String>) -> Map<String, String>,
 )
 
 internal val LocalRoomPhotoContentResolver = staticCompositionLocalOf {
-    RoomPhotoContentResolver("", { emptyMap() })
+    RoomPhotoContentResolver("") { emptyMap() }
 }
 
 /** The file a room's thumb names, resolved through the room's content door; null until it comes. */

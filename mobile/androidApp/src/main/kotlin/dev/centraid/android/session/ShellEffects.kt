@@ -232,7 +232,8 @@ internal class ShellEffects(
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            android.util.Log.w("Centraid", "follow read failed: ${read.system}", failure)
             // A provider failure is not an empty snapshot. Tell core this pass
             // could not be read so it cannot retire rows based on missing data.
             answerGrant = FollowGrant.FOLLOW_GRANT_UNAVAILABLE
