@@ -183,6 +183,10 @@ fn fmt_distance(units: Units, metres: f64) -> String {
     crate::kit::quantity::Quantity::distance_m(metres).words(EN, quantity_pref(units))
 }
 
+pub(super) fn distance_words(door: &dyn Door, metres: f64) -> String {
+    fmt_distance(member_units(door), metres)
+}
+
 fn quantity_pref(units: Units) -> crate::kit::quantity::UnitsPref {
     match units {
         Units::Metric => crate::kit::quantity::UnitsPref::Metric,
