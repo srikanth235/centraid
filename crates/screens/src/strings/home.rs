@@ -98,6 +98,10 @@ catalog! {
     plain first_open_money = ("Your statements, sorted and searchable.", "Your statements, sorted and searchable.");
     plain first_open_health = ("Steps, sleep and workouts, read from Apple Health.", "Steps, sleep and workouts, read from Apple Health.");
     plain first_open_health_connect = ("Steps, sleep and workouts, read from Health Connect.", "Steps, sleep and workouts, read from Health Connect.");
+    plain first_open_health_trends = ("Your week and month, read from Apple Health.", "Your week and month, read from Apple Health.");
+    plain first_open_health_trends_connect = ("Your week and month, read from Health Connect.", "Your week and month, read from Health Connect.");
+    plain first_open_health_workouts = ("Your workouts, read from Apple Health.", "Your workouts, read from Apple Health.");
+    plain first_open_health_workouts_connect = ("Your workouts, read from Health Connect.", "Your workouts, read from Health Connect.");
     plain health_connect_rationale_title = ("Health Connect", "Health Connect");
     plain health_connect_rationale_continue = ("Continue", "Continue");
     plain first_open_or_write = ("Or tap + to write one.", "Or tap + to write one.");
