@@ -695,7 +695,7 @@ fn health_pass_merges_workouts_readings_and_daily_totals_together() {
                 "complete": false
             },
             "totals": {
-                "origin": { "system": "health", "ref": "health:primary", "cursor": "hk-1" },
+                "origin": { "system": "health", "ref": "health:totals" },
                 "days": [{ "day": "2026-03-04", "metric": "steps", "value": 1042 }]
             }
         }),
