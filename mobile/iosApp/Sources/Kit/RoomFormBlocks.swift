@@ -76,8 +76,8 @@ struct RoomFieldView: View {
                     error: field.error,
                     focusedOnAppear: field.focused,
                     money: money,
-                    onMinor: { nextSeq, minor in
-                        callbacks.change(field.selectorID, nextSeq, .integer(minor))
+                    onEntry: { nextSeq, entry in
+                        callbacks.change(field.selectorID, nextSeq, .text(entry))
                     }
                 )
                 .padding(.horizontal, CentraidGeometry.pageMargin)

@@ -261,9 +261,10 @@ struct RoomMoneyField: View {
     let error: String
     let focusedOnAppear: Bool
     let money: Centraid_Core_V1_RoomMoney
-    let onMinor: (UInt64, Int64) -> Void
+    let onEntry: (UInt64, String) -> Void
 
-    @State private var digits = ""
+    @State private var typed = ""
+    @State private var lastSent = ""
     @State private var sync = RoomTextSync()
     @FocusState private var isFocused: Bool
 
@@ -274,18 +275,18 @@ struct RoomMoneyField: View {
                     .kitType(.meta)
                     .foregroundStyle(Surface.body)
             }
-            ZStack(alignment: .leading) {
-                Text(money.display)
+            HStack(spacing: 8) {
+                Text(symbol)
+                    .kitType(.section)
+                    .foregroundStyle(Surface.meta)
+                    .accessibilityHidden(true)
+                TextField("", text: $typed)
+                    .keyboardType(.decimalPad)
+                    .focused($isFocused)
                     .kitType(.section)
                     .monospacedDigit()
                     .foregroundStyle(Surface.ink)
-                    .accessibilityHidden(true)
-                TextField("", text: $digits)
-                    .keyboardType(.numberPad)
-                    .focused($isFocused)
-                    .opacity(0.02)
                     .accessibilityLabel(label.isEmpty ? money.currency : label)
-                    .accessibilityValue(money.display)
                     .accessibilityIdentifier(selectorID)
             }
             .padding(.horizontal, 12)
@@ -306,18 +307,26 @@ struct RoomMoneyField: View {
             }
         }
         .onAppear {
-            digits = money.minor == 0 ? "" : String(abs(money.minor))
+            typed = money.entry
+            lastSent = money.entry
             if focusedOnAppear { isFocused = true }
         }
-        .onChange(of: digits) { _, next in
-            let cleaned = next.filter(\.isNumber)
+        .onChange(of: typed) { _, next in
+            let cleaned = String(next.enumerated().filter { index, character in
+                character.isNumber || character == "." || character == "," || (character == "-" && index == 0)
+            }.map(\.element))
             if cleaned != next {
-                digits = cleaned
+                typed = cleaned
                 return
             }
-            let signed: Int64 = (money.minor < 0 ? -1 : 1) * (Int64(cleaned) ?? 0)
-            let seq = sync.nextSeq()
-            onMinor(seq, signed)
+            guard cleaned != lastSent else { return }
+            lastSent = cleaned
+            onEntry(sync.nextSeq(), cleaned)
         }
+    }
+
+    private var symbol: String {
+        let found = money.display.filter { !$0.isNumber && !".,-−+ \u{00a0}\u{202f}".contains($0) }
+        return found.isEmpty ? money.currency : found
     }
 }

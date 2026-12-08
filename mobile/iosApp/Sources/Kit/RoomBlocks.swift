@@ -480,6 +480,10 @@ struct RoomSectionBlock: View {
     let section: Centraid_Core_V1_RoomSection
     let callbacks: RoomCallbacks
 
+    private func headingInk(_ ordinary: Color) -> Color {
+        section.tone == .alert ? StateColor.red.text : ordinary
+    }
+
     /// The heading in title case: a semibold meta label by default, a page title in ink (TITLE), or a
     /// bold day (DAY).
     @ViewBuilder private var heading: some View {
@@ -487,24 +491,24 @@ struct RoomSectionBlock: View {
         case .title:
             Text(section.heading)
                 .kitType(.section)
-                .foregroundStyle(Surface.ink)
+                .foregroundStyle(headingInk(Surface.ink))
                 .accessibilityAddTraits(.isHeader)
         case .day:
             Text(section.heading)
                 .kitType(.row)
                 .fontWeight(.bold)
-                .foregroundStyle(Surface.ink)
+                .foregroundStyle(headingInk(Surface.ink))
                 .accessibilityAddTraits(.isHeader)
         case .eyebrow:
             Text(section.heading)
                 .kitType(.group)
-                .foregroundStyle(Surface.meta)
+                .foregroundStyle(headingInk(Surface.meta))
                 .accessibilityAddTraits(.isHeader)
         default:
             Text(section.heading)
                 .kitType(.row)
                 .fontWeight(.semibold)
-                .foregroundStyle(KitHue.appId(section.hueKey).map { AppAccent($0).text } ?? Surface.meta)
+                .foregroundStyle(headingInk(KitHue.appId(section.hueKey).map { AppAccent($0).text } ?? Surface.meta))
                 .accessibilityAddTraits(.isHeader)
         }
     }
@@ -542,7 +546,7 @@ struct RoomSectionBlock: View {
                 Text(section.heading)
                     .kitType(.row)
                     .fontWeight(.bold)
-                    .foregroundStyle(Surface.ink)
+                    .foregroundStyle(headingInk(Surface.ink))
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
                 Text(section.countLabel)
@@ -657,24 +661,31 @@ struct RoomRowBlock: View {
 
     var body: some View {
         let content = Group {
-            if !row.selectorID.isEmpty {
+            if row.selectorID.isEmpty {
+                rowBody
+            } else if row.toggleSelectorID.isEmpty {
                 Button {
                     if !swiping { onTap(row.selectorID) }
                 } label: { rowBody }
                     .buttonStyle(KitRowPress())
             } else {
-                rowBody
+                // A switch inside a button's label is not pressable on its own.
+                rowBody.onTapGesture { if !swiping { onTap(row.selectorID) } }
             }
         }
         .padding(
             .trailing,
             row.removeSelectorID.isEmpty && row.infoSelectorID.isEmpty ? 0 : CentraidGeometry.targetMinCoarse
         )
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: row.toggleSelectorID.isEmpty ? .combine : .contain)
         .modifier(RoomOptionalA11y(label: row.a11YLabel))
         .modifier(OptionalIdentifier(identifier: row.selectorID))
         .modifier(RoomContextMenuModifier(menu: row.hasMenu ? row.menu : nil, onTap: onTap))
-        .modifier(RoomSwipeModifier(swipe: row.hasSwipe ? row.swipe : nil, swiping: $swiping, onTap: onTap))
+        .modifier(RoomSwipeModifier(
+            swipes: row.swipeBefore + (row.hasSwipe ? [row.swipe] : []),
+            swiping: $swiping,
+            onTap: onTap
+        ))
         .overlay(alignment: .trailing) {
             // A TRAILING ✕ THAT TAKES THE ROW OFF ITS LIST (a hand-made link, a mention): visible, so no
             // verb lives only on a long-press, and its own element, so it is read as "Remove link to X".
@@ -783,7 +794,7 @@ struct RoomRowBlock: View {
                     HStack(spacing: 6) {
                         if !metaText.isEmpty || !row.metaAccent.isEmpty {
                             (Text(metaText.replacingOccurrences(of: " · ", with: "\u{00A0}· "))
-                                .foregroundColor(Surface.meta)
+                                .foregroundColor(row.metaTone == .alert ? StateColor.red.text : Surface.meta)
                                 + Text(row.metaAccent.isEmpty ? "" : (metaText.isEmpty ? "" : "\u{00A0}· ") + row.metaAccent)
                                 .foregroundColor(accent.text))
                                 .kitType(.meta)
@@ -829,7 +840,9 @@ struct RoomRowBlock: View {
             if row.hasToggle {
                 Toggle(
                     row.title,
-                    isOn: Binding(get: { row.toggle.on }, set: { _ in onTap(row.selectorID) })
+                    isOn: Binding(get: { row.toggle.on }, set: { _ in
+                        onTap(row.toggleSelectorID.isEmpty ? row.selectorID : row.toggleSelectorID)
+                    })
                 )
                 .labelsHidden()
                 .tint(AppAccent.shell.fill)
@@ -844,6 +857,7 @@ struct RoomRowBlock: View {
             }
         }
         .padding(.horizontal, inset)
+        .padding(.leading, row.indent ? 28 : 0)
         .padding(.vertical, 8)
         .frame(minHeight: CentraidGeometry.targetMinCoarse)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -951,21 +965,23 @@ enum RoomSwipeMath {
 /// A TRAILING SWIPE DRAWN BY HAND: `.swipeActions` acts only inside a `List`, and a room lays its
 /// rows in a lazy stack, so there the system swipe was silently dropped.
 private struct RoomSwipeModifier: ViewModifier {
-    let swipe: Centraid_Core_V1_RoomSwipe?
+    let swipes: [Centraid_Core_V1_RoomSwipe]
     @Binding var swiping: Bool
     let onTap: (String) -> Void
 
     func body(content: Content) -> some View {
-        if let swipe, !swipe.selectorID.isEmpty {
-            content.modifier(RoomTrailingSwipe(swipe: swipe, swiping: $swiping, onTap: onTap))
-        } else {
+        let live = swipes.filter { !$0.selectorID.isEmpty }
+        if live.isEmpty {
             content
+        } else {
+            content.modifier(RoomTrailingSwipe(swipes: live, swiping: $swiping, onTap: onTap))
         }
     }
 }
 
 private struct RoomTrailingSwipe: ViewModifier {
-    let swipe: Centraid_Core_V1_RoomSwipe
+    /// In drawing order; the last is the outermost, destructive key.
+    let swipes: [Centraid_Core_V1_RoomSwipe]
     /// Raised while a horizontal drag runs: a drag inside the row ends as a press on its button too,
     /// which would open the row under the finger that meant to swipe it.
     @Binding var swiping: Bool
@@ -975,9 +991,21 @@ private struct RoomTrailingSwipe: ViewModifier {
     @Environment(\.rowInCard) private var inCard
     @State private var reach: CGFloat = 0
     @State private var isOpen = false
-    @State private var key = RoomSwipeMath.minKeyWidth
+    @State private var widths: [String: CGFloat] = [:]
 
-    private var label: String { swipe.label.isEmpty ? KitWords.DELETE : swipe.label }
+    private var key: CGFloat {
+        swipes.reduce(0) { $0 + (widths[$1.selectorID] ?? RoomSwipeMath.minKeyWidth) }
+    }
+
+    private func label(_ swipe: Centraid_Core_V1_RoomSwipe) -> String {
+        swipe.label.isEmpty ? KitWords.DELETE : swipe.label
+    }
+
+    private func fill(_ index: Int) -> Color {
+        if index == swipes.count - 1 { return StateColor.red.fill }
+        return index == 0 ? AppAccent("locker").fill : StateColor.amber.fill
+    }
+
     /// A trailing swipe runs toward the leading edge, which is the right in right-to-left.
     private var toward: CGFloat { direction == .rightToLeft ? -1 : 1 }
 
@@ -992,32 +1020,38 @@ private struct RoomTrailingSwipe: ViewModifier {
             .offset(x: -reach * toward)
             .background(alignment: .trailing) {
                 if reach > 0 {
-                    Button(action: commit) {
-                        Text(label)
-                            .kitType(.meta)
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                            .fixedSize()
-                            .padding(.horizontal, 12)
-                            .frame(width: reach)
-                            .frame(maxHeight: .infinity)
-                            .clipped()
+                    HStack(spacing: 0) {
+                        ForEach(Array(swipes.enumerated()), id: \.element.selectorID) { index, swipe in
+                            Button { commit(swipe) } label: {
+                                Text(label(swipe))
+                                    .kitType(.meta)
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1)
+                                    .fixedSize()
+                                    .padding(.horizontal, 12)
+                                    .frame(width: reach * (widths[swipe.selectorID] ?? RoomSwipeMath.minKeyWidth) / key)
+                                    .frame(maxHeight: .infinity)
+                                    .clipped()
+                            }
+                            .buttonStyle(.plain)
+                            .background(fill(index))
+                            .accessibilityIdentifier(swipe.selectorID)
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .background(StateColor.red.fill)
-                    .accessibilityIdentifier(swipe.selectorID)
                 }
             }
             .background {
-                Text(label)
-                    .kitType(.meta)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.horizontal, 12)
-                    .hidden()
-                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
-                        key = RoomSwipeMath.keyWidth(label: $0)
-                    }
+                ForEach(swipes, id: \.selectorID) { swipe in
+                    Text(label(swipe))
+                        .kitType(.meta)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 12)
+                        .hidden()
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
+                            widths[swipe.selectorID] = RoomSwipeMath.keyWidth(label: $0)
+                        }
+                }
             }
             .simultaneousGesture(
                 DragGesture(minimumDistance: 16)
@@ -1032,7 +1066,11 @@ private struct RoomTrailingSwipe: ViewModifier {
                         setOpen(RoomSwipeMath.restsOpen(translation: value.translation.width * toward, wasOpen: isOpen, key: key))
                     }
             )
-            .accessibilityAction(named: Text(label)) { onTap(swipe.selectorID) }
+            .accessibilityActions {
+                ForEach(swipes, id: \.selectorID) { swipe in
+                    Button(label(swipe)) { onTap(swipe.selectorID) }
+                }
+            }
     }
 
     private func setOpen(_ open: Bool) {
@@ -1042,7 +1080,7 @@ private struct RoomTrailingSwipe: ViewModifier {
         }
     }
 
-    private func commit() {
+    private func commit(_ swipe: Centraid_Core_V1_RoomSwipe) {
         setOpen(false)
         onTap(swipe.selectorID)
     }
