@@ -199,7 +199,11 @@ fn list_draft_key(door: &dyn Door) -> Option<String> {
 }
 
 fn reminders_band(b: &mut Build<'_>) -> wire::RoomBand {
-    let follow_rows = super::follow::items(b, "reminders");
+    let follow_rows = if b.door.reminders_source() {
+        super::follow::items(b, "reminders")
+    } else {
+        Vec::new()
+    };
     let sel = &mut b.sel;
     let tabs = vec![frame::tab(
         sel,
@@ -280,6 +284,7 @@ pub(super) struct RowExtra<'a> {
     pub list: Option<&'a str>,
     pub marks: &'a [reads::TaskMark],
     pub subtasks: usize,
+    pub indent: bool,
     pub sections: &'a [reads::SectionRow],
 }
 
@@ -345,7 +350,7 @@ pub(super) fn task_row_full(
             sel,
             &format!("{prefix}/{id}/menu/star"),
             &star_label,
-            Handler::Act(star_act),
+            Handler::Act(star_act.clone()),
         ),
     ];
     if !is_done && task.due.is_some() {
@@ -473,6 +478,18 @@ pub(super) fn task_row_full(
                 Handler::Act(check_act),
             ))
             .menu(menu)
+            .swipe_before(
+                sel,
+                &format!("{prefix}/{id}/swipe/details"),
+                &shared::kit_details(EN),
+                Handler::Open(format!("reminders/task/{id}")),
+            )
+            .swipe_before(
+                sel,
+                &format!("{prefix}/{id}/swipe/star"),
+                &star_label,
+                Handler::Act(star_act),
+            )
             .swipe(
                 sel,
                 &format!("{prefix}/{id}/swipe"),
@@ -480,17 +497,20 @@ pub(super) fn task_row_full(
                 Handler::Act(Act::new("entity.trash", json!({ "ids": [id] }))),
             );
     }
-    if overdue && !in_day_group {
-        row = row.chip(blocks::chip(
-            &words::chip_overdue(EN),
-            wire::RoomTone::Warning,
-        ));
+    if overdue {
+        row = row.meta_tone(wire::RoomTone::Alert);
+        if !in_day_group {
+            row = row.chip(blocks::chip(
+                &words::chip_overdue(EN),
+                wire::RoomTone::Alert,
+            ));
+        }
     }
     if starred {
-        row = row.chip(blocks::chip(
-            &words::chip_starred(EN),
-            wire::RoomTone::Accent,
-        ));
+        row = row.starred();
+    }
+    if extra.indent {
+        row = row.indent();
     }
     if is_done {
         row = row.dimmed();
@@ -968,6 +988,7 @@ impl RoomScreen for SmartListPage {
                 content.push(
                     blocks::section(&mut b.sel, "section/overdue", &words::section_overdue(EN))
                         .count_label(&count)
+                        .tone(wire::RoomTone::Alert)
                         .trailing(catch_up)
                         .blocks(overdue)
                         .into_block(),
@@ -1342,6 +1363,9 @@ fn capture_add(e: &mut Event<'_>, landing: Landing<'_>) -> Result<Option<(String
     if let Landing::Under(parent) = landing {
         input["parent_id"] = json!(parent);
     }
+    if input.get("due").is_some() {
+        e.door.want_alerts();
+    }
     let done = e.door.act(&Act::new("task.add", input)).map_err(|r| r.0)?;
     let id = done
         .output
@@ -1482,13 +1506,17 @@ impl RoomScreen for TaskListDetail {
                 if sub.status == "done" && !shown.completed {
                     continue;
                 }
-                rows.push(task_row(
+                rows.push(task_row_full(
                     sel,
                     sub,
                     &today,
                     "list-sub",
-                    selecting,
-                    ui.is_picked(&sub.id),
+                    (selecting, ui.is_picked(&sub.id)),
+                    false,
+                    RowExtra {
+                        indent: true,
+                        ..RowExtra::default()
+                    },
                 ));
             }
             rows
@@ -2108,7 +2136,11 @@ impl RoomScreen for ListStyleForm {
                 save: Handler::Tag("form:save".to_owned()),
                 cancel_label: &shared::kit_cancel(EN),
                 cancel: Handler::Tag("form:cancel".to_owned()),
-                save_enabled: true,
+                save_enabled: b
+                    .ui
+                    .fields
+                    .value("title")
+                    .is_some_and(|title| !title.trim().is_empty()),
                 dirty: self.dirty(&b.ui.fields),
                 drafted: self.drafted,
             },
@@ -2475,30 +2507,59 @@ impl RoomScreen for TaskDetailRoom {
             ),
             Some(day) => civil::long_day(EN, day),
         };
+        let mut date_row = blocks::row(
+            &mut b.sel,
+            "when/date",
+            &words::row_date(EN),
+            Handler::Open(edit.clone()),
+        )
+        .meta(&date_meta)
+        .toggle_key(
+            &mut b.sel,
+            "when/date/switch",
+            due_day.is_some(),
+            Handler::Act(Act::new(
+                "task.edit",
+                json!({
+                    "id": self.id,
+                    "due": due_day.is_none().then_some(&today),
+                    "zone": null,
+                }),
+            )),
+        )
+        .mark(blocks::glyph_mark("Calendar", "rose"));
+        if !is_done && due_day.as_deref().is_some_and(|day| day < today.as_str()) {
+            date_row = date_row.meta_tone(wire::RoomTone::Alert);
+        }
+        when.push(date_row.into_block());
         when.push(
             blocks::row(
                 &mut b.sel,
-                "when/date",
-                &words::row_date(EN),
+                "when/time",
+                &words::row_time(EN),
                 Handler::Open(edit.clone()),
             )
-            .meta(&date_meta)
-            .mark(blocks::glyph_mark("Calendar", "rose"))
+            .meta(&time)
+            .toggle_key(
+                &mut b.sel,
+                "when/time/switch",
+                !time.is_empty(),
+                Handler::Act(Act::new(
+                    "task.edit",
+                    json!({
+                        "id": self.id,
+                        "due": if time.is_empty() {
+                            format!("{}T09:00", due_day.as_deref().unwrap_or(&today))
+                        } else {
+                            due_day.clone().unwrap_or_else(|| today.clone())
+                        },
+                        "zone": null,
+                    }),
+                )),
+            )
+            .mark(blocks::glyph_mark("Clock", "indigo"))
             .into_block(),
         );
-        if !time.is_empty() {
-            when.push(
-                blocks::row(
-                    &mut b.sel,
-                    "when/time",
-                    &words::row_time(EN),
-                    Handler::Open(edit.clone()),
-                )
-                .meta(&time)
-                .mark(blocks::glyph_mark("Clock", "indigo"))
-                .into_block(),
-            );
-        }
         if task.due.is_some() {
             let early = if alerts.is_empty() {
                 words::alert_none(EN)
@@ -2631,14 +2692,17 @@ impl RoomScreen for TaskDetailRoom {
             .filter(|mark| mark.kind == "tag")
             .map(|mark| format!("#{}", mark.title))
             .collect();
-        if !tags.is_empty() {
-            organise.push(
-                blocks::still_row(&mut b.sel, "organise/tags", &words::row_tags(EN))
-                    .trailing(&tags.join(" "), wire::RoomTone::Neutral)
-                    .mark(blocks::glyph_mark("Hash", "slate"))
-                    .into_block(),
-            );
-        }
+        organise.push(
+            blocks::row(
+                &mut b.sel,
+                "organise/tags",
+                &words::row_tags(EN),
+                Handler::Open(super::organize::route(std::slice::from_ref(&self.id))),
+            )
+            .trailing(&tags.join(" "), wire::RoomTone::Neutral)
+            .mark(blocks::glyph_mark("Hash", "slate"))
+            .into_block(),
+        );
         content.push(
             blocks::section(
                 &mut b.sel,
@@ -3968,6 +4032,9 @@ impl RoomScreen for TaskForm {
         );
         let form_block = form::form(fields, Vec::new(), Save::Explicit(save_spec));
         let mut room_blocks = vec![form_block];
+        if self.alert != "none" && !b.ui.fields.value("due").unwrap_or("").is_empty() {
+            room_blocks.extend(super::notify_words::alert_notice(b));
+        }
         if !self.is_subtask {
             if self.parent_lists_next.is_some() {
                 room_blocks.push(
@@ -4005,6 +4072,9 @@ impl RoomScreen for TaskForm {
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         if super::mention::pick(&mut e.ui.fields, "notes", tag).is_some() {
             return Outcome::default();
+        }
+        if let Some(outcome) = super::notify_words::alert_settings(tag) {
+            return outcome;
         }
         match tag {
             "parent-lists:next" => {
@@ -4164,6 +4234,9 @@ impl RoomScreen for TaskForm {
                     return Outcome::refuse(&words::error_not_found(EN));
                 };
                 payload.insert("expected_rev".to_owned(), json!(expected_rev));
+                if self.alert != "none" && !e.ui.fields.value("due").unwrap_or("").is_empty() {
+                    e.door.want_alerts();
+                }
                 let mut done = match e.door.act(&Act::new("task.edit", Value::Object(payload))) {
                     Ok(done) => done,
                     Err(refused) => return Outcome::refuse(&refused.0),

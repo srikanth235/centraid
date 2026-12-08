@@ -313,6 +313,12 @@ impl Section {
     }
 
     #[must_use]
+    pub fn tone(mut self, tone: wire::RoomTone) -> Self {
+        self.0.tone = tone as i32;
+        self
+    }
+
+    #[must_use]
     pub fn style(mut self, style: wire::RoomSectionStyle) -> Self {
         self.0.style = style as i32;
         self
@@ -413,6 +419,34 @@ impl Row {
     }
 
     /// A star after the title.
+    #[must_use]
+    pub fn meta_tone(mut self, tone: wire::RoomTone) -> Self {
+        self.0.meta_tone = tone as i32;
+        self
+    }
+
+    #[must_use]
+    pub fn indent(mut self) -> Self {
+        self.0.indent = true;
+        self
+    }
+
+    #[must_use]
+    pub fn swipe_before(mut self, sel: &mut Sel, id: &str, label: &str, handler: Handler) -> Self {
+        self.0.swipe_before.push(wire::RoomSwipe {
+            selector_id: sel.on(id, handler),
+            label: label.to_owned(),
+        });
+        self
+    }
+
+    #[must_use]
+    pub fn toggle_key(mut self, sel: &mut Sel, id: &str, on: bool, handler: Handler) -> Self {
+        self.0.toggle = Some(wire::RoomToggle { on });
+        self.0.toggle_selector_id = sel.on(id, handler);
+        self
+    }
+
     #[must_use]
     pub fn starred(mut self) -> Self {
         self.0.starred = true;

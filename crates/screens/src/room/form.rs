@@ -101,7 +101,17 @@ pub fn money(
     )
 }
 
-pub fn moment(sel: &mut Sel, name: &str, label: &str, moment: wire::RoomMoment) -> Field {
+pub fn moment(sel: &mut Sel, name: &str, label: &str, mut moment: wire::RoomMoment) -> Field {
+    if moment.kind == wire::RoomMomentKind::DayTime as i32
+        && moment.display == moment.value
+        && let Some((day, time)) = moment.value.split_once('T')
+        && let Some(time) = time.get(..5)
+    {
+        moment.display = format!(
+            "{} · {time}",
+            crate::kit::civil::short_day(crate::strings::Locale::En, day)
+        );
+    }
     field(sel, name, label, I::Moment(moment))
 }
 

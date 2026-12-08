@@ -4,6 +4,10 @@ catalog! {
     plain calendar_day_summary = ("{day}. {items}{more}", "{day}. {items}{more}");
     counted calendar_more_items = (" and 1 more", " and {n} more");
     plain month_more = ("+{n}", "+{n}");
+    counted calendars_count = ("1 calendar", "{n} calendars");
+    plain calendars_hidden = ("{n} hidden", "{n} hidden");
+    plain calendars_on_phone = ("On this phone", "On this phone");
+    plain calendars_hidden_note = ("A calendar ticked off is hidden in Day, Week, Month, List and Year until you tick it again.", "A calendar ticked off is hidden in Day, Week, Month, List and Year until you tick it again.");
     plain calendars_show_all = ("Show all", "Show all");
     plain calendars_hide_all = ("Hide all", "Hide all");
     plain calendar_info = ("{name} details", "{name} details");

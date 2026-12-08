@@ -730,6 +730,16 @@ impl crate::rooms::RoomCtx for HandleState {
         ScreenCtx::now_ms(self).unwrap_or_default()
     }
 
+    fn notify_facts(&self) -> Option<wire::NotificationsScheduled> {
+        ScreenCtx::notify_facts(self)
+    }
+
+    fn notify_ask_permission(&self) {
+        if let Err(error) = ScreenCtx::notify_ask_permission(self) {
+            tracing::warn!(%error, "notification permission request could not reach Core scheduler");
+        }
+    }
+
     fn command(
         &self,
         name: &str,

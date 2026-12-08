@@ -2276,6 +2276,11 @@ impl RoomScreen for DocDetail {
             content.push(blocks::attachments(items, None));
         }
 
+        content.push(super::person_links::section(
+            b,
+            &self.id,
+            super::person_links::Tie::About,
+        ));
         if let Ok(connected) = super::link_picker::connected(b, &self.id) {
             content.extend(connected.linked);
             content.extend(connected.mentioned);

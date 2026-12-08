@@ -425,6 +425,9 @@ fn build_note_row(
             wire::RoomTone::Accent,
         );
     }
+    if selecting {
+        row = row.picking(selected);
+    }
     if !selecting {
         let menu = note_row_menu(sel, prefix, note);
         row = row.menu(menu).swipe(
@@ -514,6 +517,27 @@ fn rich_lines(b: &mut Build<'_>, id: Option<&str>, body: &str) -> Vec<wire::Room
         },
         Some(&mut check),
     )
+}
+
+/// What the saved words link to: `(id, kind, title)`, each item once.
+fn outgoing_links(b: &mut Build<'_>, id: &str) -> Vec<(String, String, String)> {
+    let mut seen = std::collections::BTreeSet::new();
+    b.run(&reads::MENTIONS, &Args::new().text("id", id))
+        .map(|answer| answer.rows)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|row| Some((row.to_id?, row.target_kind?, row.target_title?)))
+        .filter(|(to_id, ..)| seen.insert(to_id.clone()))
+        .collect()
+}
+
+fn first_missing_link(b: &mut Build<'_>, id: Option<&str>) -> Option<String> {
+    b.run(&reads::MENTIONS, &Args::new().text("id", id?))
+        .ok()?
+        .rows
+        .into_iter()
+        .find(|row| row.to_id.is_none())
+        .map(|row| row.wikilink)
 }
 
 /// The first line of the body that is not the title, as plain words: list, checklist, quote
@@ -654,6 +678,61 @@ struct NotesList {
     loaded: usize,
     sort: &'static str,
     select_on_open: bool,
+    pending_import: Option<PendingNotesImport>,
+}
+
+struct PendingNotesImport {
+    input: serde_json::Value,
+    /// The vault's dry run: what importing would do.
+    report: serde_json::Value,
+}
+
+fn import_page(b: &mut Build<'_>, pending: &PendingNotesImport) -> wire::Room {
+    let count = |key: &str| pending.report[key].as_u64().unwrap_or_default();
+    let rows: Vec<wire::RoomBlock> = [
+        ("notes", words::import_count_notes(EN)),
+        ("links", words::import_count_links(EN)),
+        ("tags", words::import_count_tags(EN)),
+        ("notebooks", words::import_count_notebooks(EN)),
+        ("unresolved", words::import_count_unresolved(EN)),
+        ("skipped", words::import_count_skipped(EN)),
+    ]
+    .into_iter()
+    .map(|(key, label)| {
+        blocks::still_row(&mut b.sel, &format!("import/count/{key}"), &label)
+            .trailing(&count(key).to_string(), wire::RoomTone::Neutral)
+            .into_block()
+    })
+    .collect();
+    let mut confirm = blocks::action(
+        &mut b.sel,
+        "import/confirm",
+        &words::import_confirm(EN, count("notes")),
+        "",
+        Handler::Tag("import:confirm".to_owned()),
+    );
+    confirm.primary = true;
+    confirm.enabled = count("notes") > 0;
+    let again = blocks::action(
+        &mut b.sel,
+        "import/again",
+        &words::import_again(EN),
+        "",
+        Handler::Tag("more:import".to_owned()),
+    );
+    let content = vec![
+        blocks::prose(&words::import_intro(EN)),
+        blocks::section(&mut b.sel, "section/import", &words::import_ready(EN))
+            .blocks(rows)
+            .into_block(),
+        blocks::action_stack(vec![confirm, again]),
+    ];
+    let band = notes_band(&mut b.sel, NOTES);
+    room(wire::RoomKind::AppPlace, NOTES)
+        .title(&words::import_title(EN))
+        .band(band)
+        .ready(content)
+        .build()
 }
 
 impl Default for NotesList {
@@ -662,6 +741,7 @@ impl Default for NotesList {
             loaded: 50,
             sort: SORT_UPDATED,
             select_on_open: false,
+            pending_import: None,
         }
     }
 }
@@ -672,6 +752,9 @@ impl RoomScreen for NotesList {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        if let Some(pending) = &self.pending_import {
+            return import_page(b, pending);
+        }
         if std::mem::take(&mut self.select_on_open) {
             b.ui.select_mode(true);
         }
@@ -934,6 +1017,27 @@ impl RoomScreen for NotesList {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if tag == "more:import" {
+            self.pending_import = None;
+        }
+        if tag == "import:confirm"
+            && let Some(pending) = self.pending_import.take()
+        {
+            return match e.door.act(&Act::new("note.import", pending.input.clone())) {
+                Ok(done) => {
+                    let notes = done
+                        .output
+                        .as_ref()
+                        .and_then(|output| output["notes"].as_u64())
+                        .unwrap_or_default();
+                    Outcome::done(&words::import_done(EN, notes), done.undo)
+                }
+                Err(_) => {
+                    self.pending_import = Some(pending);
+                    Outcome::refuse(&words::import_failed(EN))
+                }
+            };
+        }
         if tag == "import:notes:result" {
             return match input {
                 Input::Effect(result) => match result.outcome.as_ref() {
@@ -961,34 +1065,17 @@ impl RoomScreen for NotesList {
                             return Outcome::refuse(&words::import_failed(EN));
                         }
                         let name = picked_name(&file.name);
-                        let done = e.door.act(&Act::new(
-                            "note.import",
-                            json!({
-                                "arrived_via": "markdown",
-                                "arrived_label": name,
-                                "files": [{"path": name, "text": text}],
-                            }),
-                        ));
-                        match done {
-                            Ok(done) => {
-                                let Some(output) = done.output.as_ref() else {
-                                    return Outcome::refuse(&words::import_failed(EN));
-                                };
-                                let notes =
-                                    output["notes"].as_u64().unwrap_or_default().to_string();
-                                let skipped =
-                                    output["skipped"].as_u64().unwrap_or_default().to_string();
-                                let ignored =
-                                    output["ignored"].as_u64().unwrap_or_default().to_string();
-                                let sentence = fill(
-                                    &words::import_summary(EN),
-                                    &[
-                                        ("notes", &notes),
-                                        ("skipped", &skipped),
-                                        ("ignored", &ignored),
-                                    ],
-                                );
-                                Outcome::done(&sentence, done.undo)
+                        let mut input = json!({
+                            "arrived_via": "markdown",
+                            "arrived_label": name,
+                            "files": [{"path": name, "text": text}],
+                            "dry_run": true,
+                        });
+                        match e.door.command_result("note.import", &input) {
+                            Ok(report) => {
+                                input["dry_run"] = json!(false);
+                                self.pending_import = Some(PendingNotesImport { input, report });
+                                Outcome::default()
                             }
                             Err(_) => Outcome::refuse(&words::import_failed(EN)),
                         }
@@ -1749,6 +1836,8 @@ struct NoteEditor {
     loaded: bool,
     autosave_phase: wire::RoomAutosavePhase,
     autosave_label: String,
+    /// The vault moved past `expected_rev`: nothing saves until the member reloads.
+    conflict: bool,
     trigger: Option<(String, String)>,
     pins: Vec<(String, String)>,
 }
@@ -1767,6 +1856,7 @@ impl NoteEditor {
             loaded: true,
             autosave_phase: wire::RoomAutosavePhase::Clean,
             autosave_label: String::new(),
+            conflict: false,
             trigger: None,
             pins: Vec::new(),
         }
@@ -1784,6 +1874,7 @@ impl NoteEditor {
             loaded: false,
             autosave_phase: wire::RoomAutosavePhase::Clean,
             autosave_label: String::new(),
+            conflict: false,
             trigger: None,
             pins: Vec::new(),
         }
@@ -1884,7 +1975,8 @@ impl RoomScreen for NoteEditor {
                 + assets_blocks.len() as u64;
             counts.linked = b
                 .run(&entity_reads::LINKED, &Args::new().text("id", &id))
-                .map_or(0, |links| links.rows.len() as u64);
+                .map_or(0, |links| links.rows.len() as u64)
+                + outgoing_links(b, &id).len() as u64;
             counts.tags = b
                 .run(&reads::NOTE_TAGS, &Args::new().text("id", &id))
                 .map_or(0, |tags| tags.rows.len() as u64);
@@ -1944,8 +2036,16 @@ impl RoomScreen for NoteEditor {
                     _ => self.autosave_label.clone(),
                 },
                 refused: self.autosave_phase == wire::RoomAutosavePhase::Refused,
-                reload_label: String::new(),
-                reload_selector_id: String::new(),
+                reload_label: if self.conflict {
+                    shared::stale_reload_label(EN)
+                } else {
+                    String::new()
+                },
+                reload_selector_id: if self.conflict {
+                    b.sel.on("editor/reload", Handler::Tag("reload".to_owned()))
+                } else {
+                    String::new()
+                },
             }),
             suggest,
             assets: assets_blocks,
@@ -1954,6 +2054,18 @@ impl RoomScreen for NoteEditor {
         });
 
         let mut blocks_out = vec![editor_block];
+        if let Some(title) = first_missing_link(b, self.id.as_deref()) {
+            blocks_out.push(
+                blocks::row(
+                    &mut b.sel,
+                    "editor/missing",
+                    &fill(&words::missing_title(EN), &[("title", &title)]),
+                    Handler::Open(format!("notes/missing/{title}")),
+                )
+                .trailing(&words::missing_create(EN), wire::RoomTone::Accent)
+                .into_block(),
+            );
+        }
         blocks_out.extend(footer_blocks);
 
         let page_title = note_display_title(&self.title, &self.body);
@@ -2125,6 +2237,14 @@ impl RoomScreen for NoteEditor {
                 _ => {}
             }
         }
+        if tag == "reload" {
+            self.conflict = false;
+            self.loaded = false;
+            self.rev += 1;
+            self.autosave_phase = wire::RoomAutosavePhase::Clean;
+            self.autosave_label.clear();
+            return Outcome::default();
+        }
         if let Some(line) = tag.strip_prefix("check:") {
             let flipped = line
                 .parse()
@@ -2184,7 +2304,22 @@ impl NoteEditor {
             .collect()
     }
 
+    fn changed_elsewhere(&self, door: &dyn Door, id: &str) -> bool {
+        door.reader()
+            .ok()
+            .and_then(|reader| {
+                reader
+                    .run(&entity_reads::REVISION_HEAD, &Args::new().text("id", id))
+                    .ok()
+            })
+            .and_then(|answer| answer.rows.first().map(|row| row.seq))
+            .is_some_and(|head| Some(head) != self.expected_rev)
+    }
+
     fn autosave(&mut self, e: &mut Event<'_>) -> Outcome {
+        if self.conflict {
+            return Outcome::default();
+        }
         // Empty titles are intentional: the visible title is derived from the current body at
         // render time, so editing its first line never freezes stale derived text in storage.
         let title = self.title.trim();
@@ -2216,7 +2351,15 @@ impl NoteEditor {
                 }
                 Err(refused) => {
                     self.autosave_phase = wire::RoomAutosavePhase::Refused;
-                    self.autosave_label = shared::autosave_not_saved(EN);
+                    if self.changed_elsewhere(e.door, id) {
+                        self.conflict = true;
+                        self.autosave_label = fill(
+                            &shared::stale_changed_note(EN),
+                            &[("noun", &words::note_noun(EN))],
+                        );
+                    } else {
+                        self.autosave_label = shared::autosave_not_saved(EN);
+                    }
                     Outcome::refuse(&refused.0)
                 }
             }
@@ -2363,7 +2506,35 @@ impl RoomScreen for NoteLinkedSheet {
         let title = stored_title(b, &self.id);
         let mut content = Vec::new();
         if let Ok(connected) = super::link_picker::connected(b, &self.id) {
-            content.extend(connected.linked);
+            let mut outgoing: Vec<wire::RoomRow> = outgoing_links(b, &self.id)
+                .into_iter()
+                .map(|(to_id, kind, label)| {
+                    blocks::row(
+                        &mut b.sel,
+                        &format!("linked/{to_id}"),
+                        &label,
+                        Handler::Open(super::home::route_for_entity(&kind, &to_id)),
+                    )
+                    .meta(&super::link_picker::kind_word(&kind))
+                    .remove_key(
+                        &mut b.sel,
+                        &format!("linked/{to_id}/remove"),
+                        &fill(&shared::mention_remove_named(EN), &[("title", &label)]),
+                        Handler::Tag(format!("outgoing:remove:{to_id}")),
+                    )
+                    .build()
+                })
+                .collect();
+            let mut linked = connected.linked;
+            if let Some(wire::room_block::Kind::Linked(block)) =
+                linked.as_mut().and_then(|block| block.kind.as_mut())
+            {
+                block.items.append(&mut outgoing);
+            }
+            if !outgoing.is_empty() {
+                content.push(blocks::linked(outgoing));
+            }
+            content.extend(linked);
             content.extend(connected.mentioned);
             content.extend(connected.unlinked);
             content.extend(connected.around);
@@ -2375,6 +2546,16 @@ impl RoomScreen for NoteLinkedSheet {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+        if let Some(target) = tag.strip_prefix("outgoing:remove:") {
+            let act = Act::new(
+                "link.remove_mention",
+                json!({ "source": self.id, "target": target }),
+            );
+            return match e.door.act(&act) {
+                Ok(done) => Outcome::done(&done.sentence, done.undo),
+                Err(_) => Outcome::refuse(&shared::link_unavailable(EN)),
+            };
+        }
         super::link_picker::handle_unlink(e, tag, &self.id).unwrap_or_default()
     }
 }

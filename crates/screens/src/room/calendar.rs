@@ -926,6 +926,72 @@ fn recurrence_span(
     Ok(result)
 }
 
+fn task_check(
+    sel: &mut super::selector::Sel,
+    scope: &str,
+    task: &task_reads::TaskSummary,
+) -> String {
+    let command = if task.status == "done" {
+        "task.reopen"
+    } else {
+        "task.complete"
+    };
+    sel.on(
+        format!("{scope}/task/{}/check", task.id),
+        Handler::Act(Act::new(command, json!({ "id": task.id }))),
+    )
+}
+
+/// Later occurrences of the open, schedule-anchored repeating reminders; they have no row to tick.
+fn task_projections(
+    b: &mut Build<'_>,
+    tasks: &[task_reads::TaskSummary],
+    visible_start: &str,
+    visible_end: &str,
+) -> Result<Vec<task_reads::TaskSummary>, Refused> {
+    let mut projected = Vec::new();
+    for task in tasks {
+        let (Some(rule), Some(due), Some(timing)) = (&task.rule, &task.due, &task.due_timing)
+        else {
+            continue;
+        };
+        let detail = b.run(&task_reads::BY_ID, &Args::new().text("id", &task.id))?;
+        if detail
+            .rows
+            .first()
+            .is_none_or(|row| row.anchor == "completion")
+        {
+            continue;
+        }
+        let series = reads::EventSummary {
+            id: task.id.clone(),
+            title: task.title.clone(),
+            calendar_id: None,
+            starts: due.clone(),
+            ends: None,
+            timing: timing.clone(),
+            zone: task.zone.clone(),
+            rule: Some(rule.clone()),
+            status: String::new(),
+            busy: false,
+            location: None,
+            starred_at: None,
+        };
+        let current = task_local_due(task, b.door);
+        for (occurrence, _) in recurrence_span(b, &series, visible_start, visible_end)? {
+            let mut later = task.clone();
+            later.due = Some(occurrence.starts);
+            let day = task_local_due(&later, b.door);
+            if day.as_deref().and_then(|d| d.get(..10))
+                > current.as_deref().and_then(|d| d.get(..10))
+            {
+                projected.push(later);
+            }
+        }
+    }
+    Ok(projected)
+}
+
 struct SelectionRow<'a> {
     id: &'a str,
     title: &'a str,
@@ -933,6 +999,7 @@ struct SelectionRow<'a> {
     open: String,
     selected: bool,
     selecting: bool,
+    hue: &'a str,
 }
 
 fn selection_row(sel: &mut super::selector::Sel, row: SelectionRow<'_>) -> wire::RoomBlock {
@@ -943,6 +1010,7 @@ fn selection_row(sel: &mut super::selector::Sel, row: SelectionRow<'_>) -> wire:
         open,
         selected,
         selecting,
+        hue,
     } = row;
     let mut menu_items = vec![blocks::menu_item(
         sel,
@@ -982,8 +1050,11 @@ fn selection_row(sel: &mut super::selector::Sel, row: SelectionRow<'_>) -> wire:
         },
     )
     .meta(meta)
-    .selected(selected);
-    if !selecting {
+    .selected(selected)
+    .mark(blocks::dot_mark(hue));
+    if selecting {
+        row = row.picking(selected);
+    } else {
         row = row.menu(menu).swipe(
             sel,
             &format!("row/{id}/swipe"),
@@ -1211,6 +1282,36 @@ impl RoomScreen for CalendarRoot {
             calendar_hues.insert(calendar_id.to_owned(), hue);
         }
 
+        let completed = match b.run(&task_reads::COMPLETED, &Args::new()) {
+            Ok(answer) => answer.rows,
+            Err(error) => return calendar_failed(b, &error.0),
+        };
+        let projections = match task_projections(b, &tasks, &visible_start, &visible_end) {
+            Ok(projections) => projections,
+            Err(error) => return calendar_failed(b, &error.0),
+        };
+        let mut list_hues = std::collections::BTreeMap::new();
+        for task in tasks.iter().chain(&completed) {
+            let Some(list) = task.parent_id.as_deref() else {
+                continue;
+            };
+            if task_local_due(task, b.door).is_none() || list_hues.contains_key(list) {
+                continue;
+            }
+            let hue = match b.run(&task_reads::LIST_BY_ID, &Args::new().text("id", list)) {
+                Ok(answer) => answer.rows.into_iter().next().and_then(|row| row.color),
+                Err(error) => return calendar_failed(b, &error.0),
+            };
+            list_hues.insert(list.to_owned(), hue.unwrap_or_default());
+        }
+        let task_hue = |task: &task_reads::TaskSummary| {
+            task.parent_id
+                .as_deref()
+                .and_then(|list| list_hues.get(list))
+                .cloned()
+                .unwrap_or_default()
+        };
+
         let view_menu =
             |sel: &mut super::selector::Sel, id: &str| chrome::view_menu(sel, EN, id, &lens);
 
@@ -1241,6 +1342,8 @@ impl RoomScreen for CalendarRoot {
                         all_day: true,
                         overdue: true,
                         a11y_label,
+                        hue_key: task_hue(task),
+                        check_selector_id: task_check(&mut b.sel, "overdue", task),
                         ..wire::RoomCalendarItem::default()
                     },
                 ));
@@ -1310,10 +1413,16 @@ impl RoomScreen for CalendarRoot {
                     tentative,
                     a11y_label,
                     detail: ev.location.clone().unwrap_or_default(),
+                    ..wire::RoomCalendarItem::default()
                 });
             }
 
-            for task in &tasks {
+            let due_tasks = tasks
+                .iter()
+                .chain(&completed)
+                .map(|task| (task, false))
+                .chain(projections.iter().map(|task| (task, true)));
+            for (task, projected) in due_tasks {
                 let due = task_local_due(task, b.door);
                 let due_day = due.as_deref().and_then(|d| d.get(..10));
                 if due_day != Some(day.as_str()) {
@@ -1328,7 +1437,7 @@ impl RoomScreen for CalendarRoot {
                         .unwrap_or((0, String::new()))
                 };
                 let done = task.status == "done";
-                let overdue = day.as_str() < today.as_str();
+                let overdue = !done && !projected && day.as_str() < today.as_str();
                 let a11y_label = words::calendar_item_a11y(
                     EN,
                     &task.title,
@@ -1338,6 +1447,17 @@ impl RoomScreen for CalendarRoot {
                     done,
                     overdue,
                 );
+                let check_selector_id = if projected {
+                    String::new()
+                } else {
+                    task_check(&mut b.sel, &format!("cal/{day}"), task)
+                };
+                let repeats = task
+                    .rule
+                    .as_deref()
+                    .filter(|_| projected)
+                    .map(|rule| super::schedule_words::repeat(EN, rule))
+                    .unwrap_or_default();
                 let sel_id = b.sel.on(
                     format!("cal/{day}/task/{}", task.id),
                     Handler::Open(format!("reminders/task/{}", task.id)),
@@ -1350,12 +1470,14 @@ impl RoomScreen for CalendarRoot {
                     all_day,
                     start_minute,
                     end_minute: start_minute.saturating_add(30).min(1440),
-                    hue_key: String::new(),
+                    hue_key: task_hue(task),
                     done,
                     overdue,
                     tentative: false,
                     a11y_label,
-                    detail: String::new(),
+                    detail: repeats,
+                    check_selector_id,
+                    projected,
                 });
             }
 
@@ -1422,7 +1544,7 @@ impl RoomScreen for CalendarRoot {
                         overdue: false,
                         tentative: false,
                         a11y_label,
-                        detail: String::new(),
+                        ..wire::RoomCalendarItem::default()
                     });
                 }
             }
@@ -1613,6 +1735,15 @@ impl RoomScreen for CalendarRoot {
                         || format!("calendar/event/{id}"),
                         |key| format!("calendar/event/{id}/occurrence/{key}"),
                     ),
+                    event.calendar_id.as_deref().map_or_else(
+                        || centraid_design::identity_hue_key(&id).to_owned(),
+                        |calendar_id| {
+                            calendar_hues
+                                .get(calendar_id)
+                                .cloned()
+                                .unwrap_or_else(|| calendar_hue_key(calendar_id, None))
+                        },
+                    ),
                 ));
                 list_ids.push(selector_id);
             }
@@ -1643,6 +1774,7 @@ impl RoomScreen for CalendarRoot {
                     task.title.clone(),
                     label,
                     format!("reminders/task/{id}"),
+                    task_hue(task),
                 ));
                 list_ids.push(id);
             }
@@ -1658,22 +1790,14 @@ impl RoomScreen for CalendarRoot {
                 Handler::Act(Act::new("entity.trash", json!({ "ids": &picked }))),
             );
             trash.destructive = true;
-            vec![
-                blocks::menu_item(
-                    &mut b.sel,
-                    "selection/organize",
-                    &shared::organize(EN),
-                    Handler::Open(super::organize::route(&picked)),
-                ),
-                trash,
-            ]
+            vec![trash]
         } else {
             Vec::new()
         };
         let selected_count = shared::selected_count(EN, picked.len() as u64);
         list_rows.sort_by(|a, b| (&a.0, &a.3).cmp(&(&b.0, &b.3)));
         let mut day_sections: Vec<(String, Vec<wire::RoomBlock>)> = Vec::new();
-        for ((date, _), id, _kind, title, meta, open) in list_rows {
+        for ((date, _), id, _kind, title, meta, open, hue) in list_rows {
             if day_sections.last().is_none_or(|(day, _)| *day != date) {
                 day_sections.push((date.clone(), Vec::new()));
             }
@@ -1689,6 +1813,7 @@ impl RoomScreen for CalendarRoot {
                     open,
                     selected: b.ui.is_picked(&id),
                     selecting,
+                    hue: &hue,
                 },
             ));
         }
@@ -1748,7 +1873,7 @@ impl RoomScreen for CalendarRoot {
         } else {
             words::app_title(EN)
         });
-        if holds && chrome::has_calendar_header(&lens) {
+        if chrome::has_calendar_header(&lens) {
             let lead = chrome::month_chip(&mut b.sel, EN, &anchor);
             let layout = view_menu(&mut b.sel, "key/view/menu");
             frame = frame.lead(lead).menu_key_icon(
@@ -1898,6 +2023,24 @@ impl RoomScreen for CalendarsPage {
             }
         };
         self.ids = calendars.iter().map(|cal| cal.id.clone()).collect();
+        let hidden = hidden_calendars(b.door);
+        let hidden_count = calendars
+            .iter()
+            .filter(|cal| hidden.contains(&cal.id))
+            .count();
+        let mut subtitle = words::calendars_count(EN, calendars.len() as u64);
+        if hidden_count > 0 {
+            subtitle = format!(
+                "{subtitle} · {}",
+                fill(
+                    &words::calendars_hidden(EN),
+                    &[("n", &hidden_count.to_string())]
+                )
+            );
+        }
+        if calendars.is_empty() {
+            subtitle = String::new();
+        }
         let content = if calendars.is_empty() {
             vec![blocks::empty(
                 glyph("Calendar", ""),
@@ -1912,7 +2055,6 @@ impl RoomScreen for CalendarsPage {
                 )),
             )]
         } else {
-            let hidden = hidden_calendars(b.door);
             let rows: Vec<wire::RoomBlock> = calendars
                 .iter()
                 .map(|cal| {
@@ -1977,15 +2119,21 @@ impl RoomScreen for CalendarsPage {
                 Handler::Tag(all_tag.to_owned()),
             );
             vec![
-                blocks::section(&mut b.sel, "section/calendars", &words::tab_calendars(EN))
-                    .trailing(all)
-                    .blocks(rows)
-                    .into_block(),
+                blocks::section(
+                    &mut b.sel,
+                    "section/calendars",
+                    &words::calendars_on_phone(EN),
+                )
+                .trailing(all)
+                .blocks(rows)
+                .into_block(),
+                blocks::prose(&words::calendars_hidden_note(EN)),
             ]
         };
 
         room(wire::RoomKind::AppPlace, CALENDARS)
             .title(&words::tab_calendars(EN))
+            .subtitle(&subtitle)
             .key(
                 &mut b.sel,
                 "key/add",
@@ -2228,7 +2376,7 @@ impl RoomScreen for NewCalendarForm {
                 save: Handler::Tag("form:save".to_owned()),
                 cancel_label: &shared::kit_cancel(EN),
                 cancel: Handler::Tag("form:cancel".to_owned()),
-                save_enabled: true,
+                save_enabled: !typed.is_empty(),
                 dirty,
                 drafted: self.drafted,
             },
@@ -5240,6 +5388,9 @@ impl RoomScreen for EventForm {
             None => words::add_event(EN),
         };
         additional_blocks.insert(0, form_block);
+        if !self.reminder_leads().is_empty() {
+            additional_blocks.splice(1..1, super::notify_words::alert_notice(b));
+        }
         room(wire::RoomKind::Editor, &self.key())
             .title(&title_str)
             .ready(additional_blocks)
@@ -5260,6 +5411,9 @@ impl RoomScreen for EventForm {
                 self.save_draft(e);
             }
             return Outcome::default();
+        }
+        if let Some(outcome) = super::notify_words::alert_settings(tag) {
+            return outcome;
         }
         if self.recurring_edit && matches!(tag, "all_day" | "starts" | "ends") {
             return Outcome::refuse(&words::recurring_time_edit_blocked(EN));
@@ -5814,6 +5968,9 @@ impl RoomScreen for EventForm {
                     ("event.propose", words::status_event_created(EN))
                 };
 
+                if !self.reminder_leads().is_empty() {
+                    e.door.want_alerts();
+                }
                 match e.door.act(&Act::new(action_name, Value::Object(payload))) {
                     Ok(done) if done.supersedes_undo => {
                         self.clear_draft(e.door);
