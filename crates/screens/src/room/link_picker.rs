@@ -208,7 +208,7 @@ fn around(b: &mut Build<'_>, id: &str) -> Result<Option<wire::RoomBlock>, String
     Ok((!rows.is_empty()).then(|| blocks::mentioned_in(&shared::around_heading(EN), rows)))
 }
 
-fn kind_word(kind: &str) -> String {
+pub(super) fn kind_word(kind: &str) -> String {
     match kind {
         "document" => shared::link_kind_document(EN),
         "note" => shared::link_kind_note(EN),

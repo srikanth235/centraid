@@ -1450,6 +1450,10 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
     match handler {
         Handler::Act(act) => match door.act(&act) {
             Ok(done) => {
+                // The picked records have left the list.
+                if act.name == "entity.trash" {
+                    entry.ui.select_mode(false);
+                }
                 let supersedes_undo = done.supersedes_undo;
                 if supersedes_undo {
                     entry.status = Some(Status {

@@ -692,7 +692,10 @@ impl ScreenCtx for HandleState {
         };
         let events = self.events();
         std::thread::spawn(move || {
-            let bytes = work(&handle);
+            // A job that panics still answers, with nothing: the screen waiting on it reads that as
+            // a failure instead of spinning for good.
+            let bytes = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&handle)))
+                .unwrap_or_default();
             events.push(wire::Event {
                 kind: Some(wire::event::Kind::JobDone(wire::ScreenJobDone {
                     job,
@@ -728,6 +731,16 @@ impl ScreenCtx for HandleState {
 impl crate::rooms::RoomCtx for HandleState {
     fn now_ms(&self) -> i64 {
         ScreenCtx::now_ms(self).unwrap_or_default()
+    }
+
+    fn notify_facts(&self) -> Option<wire::NotificationsScheduled> {
+        ScreenCtx::notify_facts(self)
+    }
+
+    fn notify_ask_permission(&self) {
+        if let Err(error) = ScreenCtx::notify_ask_permission(self) {
+            tracing::warn!(%error, "notification permission request could not reach Core scheduler");
+        }
     }
 
     fn command(

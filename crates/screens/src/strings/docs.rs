@@ -66,6 +66,7 @@ catalog! {
     plain empty_search_body = ("No document matches “{term}”.", "No document matches “{term}”.");
 
     plain not_found = ("This document isn't here.", "This document isn't here.");
+    plain missing = ("This document isn't on this phone yet.", "This document isn't on this phone yet.");
     plain folder_not_found = ("This folder isn't here.", "This folder isn't here.");
 
     counted docs_count = ("1 document", "{n} documents");
@@ -123,6 +124,7 @@ catalog! {
     plain trash_folder_confirm = ("Move to trash", "Move to trash");
 
     plain history_subtitle = ("One version for each time the file changes", "One version for each time the file changes");
+    plain versions_empty_body = ("Earlier versions appear after replacements or edits.", "Earlier versions appear after replacements or edits.");
     plain history_added = ("Added the file · {size}", "Added the file · {size}");
     plain history_replaced = ("Replaced the file · {from} → {to}", "Replaced the file · {from} → {to}");
     plain history_renamed = ("Renamed from “{title}”", "Renamed from “{title}”");

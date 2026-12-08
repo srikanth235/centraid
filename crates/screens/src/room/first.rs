@@ -205,11 +205,6 @@ pub fn first_open(b: &mut Build<'_>, card: FirstOpen<'_>) -> wire::RoomBlock {
         Tail::OrAdd => words::first_open_or_add(EN),
         Tail::Write => words::first_open_write(EN),
     };
-    let body = if tail.is_empty() {
-        card.sentence.clone()
-    } else {
-        format!("{} {tail}", card.sentence)
-    };
     let action = card.action.map(|(handler, label)| {
         blocks::action(
             &mut b.sel,
@@ -219,7 +214,7 @@ pub fn first_open(b: &mut Build<'_>, card: FirstOpen<'_>) -> wire::RoomBlock {
             handler,
         )
     });
-    blocks::empty(glyph(card.icon, card.hue), "", &body, action)
+    blocks::empty(glyph(card.icon, card.hue), &card.sentence, &tail, action)
 }
 
 /// The core's system for one of the stores a day-one widget or card names.

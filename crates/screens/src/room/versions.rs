@@ -1,5 +1,6 @@
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::entity::{self as entity_reads, EarlierVersionRow};
+use centraid_domain::apps::{calendar as calendar_reads, reminders as task_reads};
 use centraid_domain::read::Args;
 use serde_json::{Value, json};
 
@@ -127,6 +128,155 @@ fn values(door: &dyn Door, state: &Value) -> Vec<String> {
         .collect()
 }
 
+/// `Wed 4 Nov, 14:00 – 15:00` from a stored start, its end and its timing.
+fn span(door: &dyn Door, starts: &str, ends: &str, timing: &str) -> String {
+    let local = |value: &str| {
+        if timing == "zoned" {
+            door.wall_time(value).unwrap_or_else(|| value.to_owned())
+        } else {
+            value.to_owned()
+        }
+    };
+    let from = local(starts);
+    let Some(day) = from.get(..10) else {
+        return String::new();
+    };
+    let day = civil::short_day(EN, day);
+    let Some(time) = from.get(11..16) else {
+        return day;
+    };
+    match local(ends).get(11..16) {
+        Some(until) => format!("{day}, {time} – {until}"),
+        None => format!("{day}, {time}"),
+    }
+}
+
+/// An event or a reminder says when it was, not its columns; the title shows only where it
+/// differs from today's.
+fn scheduled_summary(door: &dyn Door, state: &Value, current_title: &str) -> Option<String> {
+    let text = |row: &serde_json::Map<String, Value>, column: &str| {
+        row.get(column)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let title = title_of(state);
+    let title = (title != current_title).then_some(title);
+    let parts = if let Some(row) = state.get("event").and_then(Value::as_object) {
+        [
+            span(
+                door,
+                &text(row, "starts"),
+                &text(row, "ends"),
+                &text(row, "timing"),
+            ),
+            text(row, "location"),
+        ]
+    } else if let Some(row) = state.get("task").and_then(Value::as_object) {
+        let rule = text(row, "rule");
+        [
+            span(door, &text(row, "due"), "", &text(row, "due_timing")),
+            if rule.is_empty() {
+                String::new()
+            } else {
+                super::schedule_words::repeat(EN, &rule)
+            },
+        ]
+    } else {
+        return None;
+    };
+    Some(
+        title
+            .into_iter()
+            .chain(parts)
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · "),
+    )
+}
+
+/// The live record in a version's shape, so Current reads like the rows under it.
+fn current_state(b: &mut Build<'_>, id: &str, kind_of: &Value) -> Option<Value> {
+    let args = Args::new().text("id", id);
+    if kind_of.get("event").is_some() {
+        let row = b
+            .run(&calendar_reads::BY_ID, &args)
+            .ok()?
+            .rows
+            .into_iter()
+            .next()?;
+        return Some(json!({
+            "entity": { "title": row.title },
+            "event": { "starts": row.starts, "ends": row.ends, "timing": row.timing,
+                       "location": row.location },
+        }));
+    }
+    kind_of.get("task")?;
+    let row = b
+        .run(&task_reads::BY_ID, &args)
+        .ok()?
+        .rows
+        .into_iter()
+        .next()?;
+    Some(json!({
+        "entity": { "title": row.title },
+        "task": { "due": row.due, "due_timing": row.due_timing, "rule": row.rule },
+    }))
+}
+
+/// What tells one version of a record from another, in its app's own terms.
+fn summary(b: &mut Build<'_>, key: &str, state: &Value) -> String {
+    let title = title_of(state);
+    let row = kind_row(state);
+    let number = |column: &str| row.and_then(|row| row.get(column)).and_then(Value::as_f64);
+    let parts: Vec<String> = if key.starts_with("photos/photo/") {
+        vec![if title.is_empty() {
+            shared::version_no_caption(EN)
+        } else {
+            fill(&shared::version_caption(EN), &[("caption", &title)])
+        }]
+    } else if key.starts_with("health/workout/") {
+        let distance =
+            number("distance_m").map(|metres| super::health::distance_words(b.door, metres));
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "whole seconds of one workout"
+        )]
+        let time = number("moving_s").map(|secs| crate::kit::quantity::stopwatch(secs as i64));
+        std::iter::once(Some(title))
+            .chain([distance, time])
+            .flatten()
+            .filter(|part| !part.is_empty())
+            .collect()
+    } else if key.starts_with("money/txn/") {
+        std::iter::once(Some(title))
+            .chain([category_of(b, state)])
+            .flatten()
+            .filter(|part| !part.is_empty())
+            .collect()
+    } else {
+        values(b.door, state)
+            .into_iter()
+            .take(SUMMARY_VALUES)
+            .collect()
+    };
+    parts.join(" · ")
+}
+
+/// The name of the first category a version of a transaction was filed under.
+fn category_of(b: &mut Build<'_>, state: &Value) -> Option<String> {
+    let id = state
+        .as_object()?
+        .values()
+        .filter_map(Value::as_array)
+        .flatten()
+        .find_map(|line| line.get("category_id").and_then(Value::as_str))?;
+    let read = b
+        .run(&entity_reads::META_BY_ID, &Args::new().text("id", id))
+        .ok()?;
+    read.rows.into_iter().next().map(|meta| meta.title)
+}
+
 fn title_of(state: &Value) -> String {
     state
         .pointer("/entity/title")
@@ -191,8 +341,16 @@ impl RoomScreen for VersionPage {
             )]
         } else {
             let current_since = versions[0].at.clone();
+            let newest: Value = serde_json::from_str(&versions[0].state).unwrap_or_default();
+            let current = current_state(b, &self.id, &newest);
+            let current_title = current.as_ref().map(title_of).unwrap_or_default();
+            let current_line = current
+                .as_ref()
+                .and_then(|state| scheduled_summary(b.door, state, &current_title))
+                .unwrap_or_default();
             let mut rows = vec![
                 blocks::still_row(&mut b.sel, "version/current", &when(b.door, &current_since))
+                    .meta(&current_line)
                     .trailing(&shared::version_current(EN), wire::RoomTone::Neutral)
                     .into_block(),
             ];
@@ -200,11 +358,8 @@ impl RoomScreen for VersionPage {
                 let state: Value = serde_json::from_str(&version.state).unwrap_or_default();
                 let since = began(&versions, at, created.as_deref())
                     .map_or_else(|| when(b.door, &version.at), |since| when(b.door, &since));
-                let summary = values(b.door, &state)
-                    .into_iter()
-                    .take(SUMMARY_VALUES)
-                    .collect::<Vec<_>>()
-                    .join(" · ");
+                let summary = scheduled_summary(b.door, &state, &current_title)
+                    .unwrap_or_else(|| summary(b, &self.key, &state));
                 let seq = version.seq;
                 rows.push(
                     blocks::row(

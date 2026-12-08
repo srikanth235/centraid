@@ -506,6 +506,18 @@ impl RoomScreen for HistoryPage {
                     .build();
             }
         };
+        if self.kind == Kind::Doc && loaded.entries.iter().all(|entry| entry.seq.is_none()) {
+            return room(wire::RoomKind::PushedPage, &self.key)
+                .title(&shared::versions_title(EN))
+                .back_from(b, &self.parent_title)
+                .ready(vec![blocks::empty(
+                    super::blocks::glyph("History", ""),
+                    &shared::empty_versions_title(EN),
+                    &doc_words::versions_empty_body(EN),
+                    None,
+                )])
+                .build();
+        }
         let mut groups: Vec<(String, Vec<wire::RoomBlock>)> = Vec::new();
         for at in 0..loaded.shown {
             let entry = &loaded.entries[at];
@@ -768,6 +780,21 @@ impl RoomScreen for VersionPage {
                     ));
                 }
                 content.push(hero.block());
+                // No thumb ref: the id would draw the current file as this one.
+                let thumb = wire::RoomThumb {
+                    r#ref: String::new(),
+                    alt: entry.title.clone(),
+                    hue_key: "docs".to_owned(),
+                };
+                let mut card = blocks::media(
+                    &mut b.sel,
+                    "version/file",
+                    wire::RoomMediaKind::File,
+                    thumb,
+                    Handler::Tag("file".to_owned()),
+                );
+                card.caption.clone_from(&entry.title);
+                content.push(blocks::media_block(card));
             }
         }
         if entry.seq.is_some() {

@@ -1215,7 +1215,7 @@ impl RoomScreen for LibraryPage {
                             first::import("photos"),
                             home_words::first_open_import_photos(EN),
                         )),
-                        tail: first::Tail::OrAdd,
+                        tail: first::Tail::None,
                         refused,
                     },
                 ));
@@ -1745,6 +1745,11 @@ impl RoomScreen for PhotoViewer {
             details_blocks.push(blocks::attachments(items, Some(add_menu)));
         }
 
+        details_blocks.push(super::person_links::section(
+            b,
+            &self.id,
+            super::person_links::Tie::Depicts,
+        ));
         if let Ok(connected) = super::link_picker::connected(b, &self.id) {
             details_blocks.extend(connected.linked);
             details_blocks.extend(connected.mentioned);
@@ -2502,8 +2507,8 @@ impl RoomScreen for AlbumDetail {
                 &members.rows,
                 wire::RoomPhotoZoom::All,
                 false,
-                false,
-                |_| false,
+                b.ui.selecting(),
+                |id| b.ui.is_picked(id),
             );
             let next_page = if members.next.is_some() {
                 b.sel.on("grid/more", Handler::NextPage("grid".to_owned()))
@@ -2535,7 +2540,7 @@ impl RoomScreen for AlbumDetail {
                         &mut b.sel,
                         "header/menu/add",
                         &words::add_to_album(EN),
-                        Handler::Open(add_route),
+                        Handler::Open(add_route.clone()),
                     ),
                     trash,
                 ],
@@ -2543,11 +2548,31 @@ impl RoomScreen for AlbumDetail {
             &mut b.sel,
         );
 
+        let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
+        let actions = selection_actions(&mut b.sel, &picked);
+        let sel_label = words::selected_count(EN, picked.len() as u64);
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&album.title)
             .subtitle(&count_str)
             .back(&mut b.sel, &words::collections_title(EN))
+            .key(
+                &mut b.sel,
+                "header/add",
+                wire::RoomKeyRole::Add,
+                "Plus",
+                &words::add_to_album(EN),
+                Handler::Open(add_route),
+            )
             .menu_key(&mut b.sel, "header/more", &words::menu_more(EN), menu)
+            .key(
+                &mut b.sel,
+                "header/select",
+                wire::RoomKeyRole::Verb,
+                "",
+                &shared::menu_select(EN),
+                Handler::SelectMode(true),
+            )
+            .selection(&mut b.sel, b.ui, &sel_label, actions)
             .ready(content)
             .build()
     }
@@ -4632,32 +4657,21 @@ impl RoomScreen for EmptyTrashConfirm {
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         let photos = reload_pages(b, &reads::TRASH_PHOTOS, Args::new(), EMPTY_TRASH_COUNTED);
         let (title, body, confirm_label, warning) = match photos {
-            Ok(answer) if !answer.rows.is_empty() && answer.next.is_none() => {
-                let photos: Vec<_> = answer
-                    .rows
-                    .into_iter()
-                    .map(|row| Originals {
-                        still: row.blob,
-                        motion: row.motion_blob,
-                    })
-                    .collect();
-                let warning = unbacked_warning(b.door, &photos);
-                (
-                    words::purge_photos_title(EN, photos.len() as u64),
-                    format!(
-                        "{} {}",
-                        words::purge_goes_too(EN),
-                        shared::trash_cannot_undo(EN)
-                    ),
-                    shared::trash_purge(EN),
-                    warning,
-                )
-            }
             Ok(answer) => {
-                let warning = if answer.rows.is_empty() {
+                let warning = if answer.next.is_some() {
+                    words::unbacked_up_empty_warning(EN)
+                } else if answer.rows.is_empty() {
                     String::new()
                 } else {
-                    words::unbacked_up_empty_warning(EN)
+                    let photos: Vec<_> = answer
+                        .rows
+                        .into_iter()
+                        .map(|row| Originals {
+                            still: row.blob,
+                            motion: row.motion_blob,
+                        })
+                        .collect();
+                    unbacked_warning(b.door, &photos)
                 };
                 (
                     shared::trash_empty_title(EN),

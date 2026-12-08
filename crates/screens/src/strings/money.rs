@@ -198,6 +198,8 @@ catalog! {
     plain csv_title = ("Import statement", "Import statement");
     plain csv_choose_file = ("Choose statement file", "Choose statement file");
     plain csv_ofx_account = ("Choose an account", "Choose an account");
+    plain csv_ofx_no_match = ("No account matches this statement. Choose where it goes.", "No account matches this statement. Choose where it goes.");
+    plain csv_ofx_statement = ("Statement", "Statement");
     plain csv_start_title = ("Choose a statement file", "Choose a statement file");
     plain csv_start_heading = ("Import from a file", "Import from a file");
     plain csv_start_body = ("Choose a statement saved on this phone. CSV, OFX and QFX files are supported.", "Choose a statement saved on this phone. CSV, OFX and QFX files are supported.");
@@ -247,6 +249,14 @@ catalog! {
     counted csv_imported = ("1 transaction imported", "{n} transactions imported");
     plain csv_import_no_changes = ("No transactions changed", "No transactions changed");
     plain csv_import_up_to_date = ("This statement is already up to date.", "This statement is already up to date.");
+    plain csv_rows_in = ("Your rows are in.", "Your rows are in.");
+    plain csv_done = ("Done", "Done");
+    counted csv_imported_rows = ("Imported 1 row", "Imported {n} rows");
+    counted csv_new_rows = ("1 new row", "{n} new rows");
+    plain csv_added = ("Added", "Added");
+    plain csv_matched = ("Matched", "Matched");
+    plain csv_updated = ("Updated", "Updated");
+    plain csv_unchanged = ("Unchanged", "Unchanged");
     plain csv_import_summary = (
         "{added} added, {matched} matched, {updated} updated, {unchanged} unchanged",
         "{added} added, {matched} matched, {updated} updated, {unchanged} unchanged"
@@ -344,6 +354,9 @@ catalog! {
     plain category_merge_done = ("Categories merged", "Categories merged");
     plain category_merge_budget_scope = ("Monthly budgets · {currency}", "Monthly budgets · {currency}");
     plain category_merge_budget_title = ("Choose budget changes", "Choose budget changes");
+    plain category_merge_explain = ("{from} and {into} both have budgets in these months. Choose what to do for each month, even when the amounts match.", "{from} and {into} both have budgets in these months. Choose what to do for each month, even when the amounts match.");
+    plain category_merge_source = ("{name} · source", "{name} · source");
+    plain category_merge_destination = ("{name} · destination", "{name} · destination");
     plain category_merge_budget_choice = ("For {month}", "For {month}");
     plain category_merge_keep_source = ("Keep source · {amount}", "Keep source · {amount}");
     plain category_merge_keep_destination = ("Keep destination · {amount}", "Keep destination · {amount}");

@@ -217,8 +217,8 @@
           }
         ]
       },
-      "sentence": "Your backup device doesn't know this phone. Pair it again.",
-      "reason": "",
+      "sentence": "Office Mac doesn't know this phone",
+      "reason": "Your backup device doesn't know this phone. Pair it again.",
       "tone": "attention"
     },
     {

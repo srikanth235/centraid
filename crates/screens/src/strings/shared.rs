@@ -221,6 +221,10 @@ catalog! {
     plain export_entry = ("Export", "Export");
     plain export_failed = ("Could not export", "Could not export");
     counted footer_attachments_count = ("Attachments · 1", "Attachments · {n}");
+    plain people_about = ("About", "About");
+    plain people_in_photo = ("People in this photo", "People in this photo");
+    plain people_add = ("Add person", "Add person");
+    plain people_none = ("No people yet.", "No people yet.");
     plain footer_linked_to = ("Linked to", "Linked to");
     plain footer_add_photo = ("Add photo", "Add photo");
     plain footer_add_file = ("Add file", "Add file");
@@ -261,6 +265,8 @@ catalog! {
     plain history_restore_line = ("Restoring saves a new version, so it can be undone.", "Restoring saves a new version, so it can be undone.");
     plain restore_version = ("Restore", "Restore");
     plain version_current = ("Current", "Current");
+    plain version_caption = ("Caption: {caption}", "Caption: {caption}");
+    plain version_no_caption = ("No caption", "No caption");
     plain version_title = ("Earlier version", "Earlier version");
     plain version_when = ("{day} · {time}", "{day} · {time}");
     plain version_as_it_was = ("As it was on {when}", "As it was on {when}");

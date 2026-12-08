@@ -79,6 +79,17 @@ pub fn text_with_selector(sel: &mut Sel, fields: &mut Fields, entry: TextEntry<'
     )
 }
 
+fn amount_entry(minor: i64, exponent: u32) -> String {
+    if minor == 0 {
+        return String::new();
+    }
+    let text = crate::kit::money::amount_text(minor, exponent);
+    match text.split_once('.') {
+        Some((whole, fraction)) if fraction.bytes().all(|b| b == b'0') => whole.to_owned(),
+        _ => text,
+    }
+}
+
 pub fn money(
     sel: &mut Sel,
     name: &str,
@@ -97,11 +108,22 @@ pub fn money(
             currency: currency.to_owned(),
             exponent,
             display: display.to_owned(),
+            entry: amount_entry(minor, exponent),
         }),
     )
 }
 
-pub fn moment(sel: &mut Sel, name: &str, label: &str, moment: wire::RoomMoment) -> Field {
+pub fn moment(sel: &mut Sel, name: &str, label: &str, mut moment: wire::RoomMoment) -> Field {
+    if moment.kind == wire::RoomMomentKind::DayTime as i32
+        && moment.display == moment.value
+        && let Some((day, time)) = moment.value.split_once('T')
+        && let Some(time) = time.get(..5)
+    {
+        moment.display = format!(
+            "{} · {time}",
+            crate::kit::civil::short_day(crate::strings::Locale::En, day)
+        );
+    }
     field(sel, name, label, I::Moment(moment))
 }
 
