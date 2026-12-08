@@ -246,6 +246,10 @@ pub(super) fn result_row(
 ) -> wire::RoomRow {
     let summary: serde_json::Value = serde_json::from_str(&target.summary).unwrap_or_default();
     let mut meta = Vec::new();
+    // A workout is titled by its kind as often as by a name, so the row says what it is.
+    if target.entity == "workout" {
+        meta.push(home::kind_label(&target.entity));
+    }
     if target.in_earlier_version {
         meta.push(shared::search_in_earlier_version(EN));
     }
@@ -267,8 +271,8 @@ pub(super) fn result_row(
                 .filter(|s| !s.is_empty())
                 && (target.entity != "txn" || key != "category")
             {
-                meta.push(if target.entity == "txn" && key == "date" {
-                    crate::kit::civil::short_date(EN, text)
+                meta.push(if key == "date" && matches!(target.entity.as_str(), "txn" | "workout") {
+                    crate::kit::civil::short_date(EN, text.get(..10).unwrap_or(text))
                 } else {
                     text.to_owned()
                 });
