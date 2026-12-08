@@ -1201,11 +1201,18 @@ impl RoomScreen for ActivityRoom {
                 section = section.next_page(&mut b.sel, "section/activity/next");
                 vec![section.into_block()]
             } else if has_filters {
+                let clear = blocks::action(
+                    &mut b.sel,
+                    "filters/clear",
+                    &shared::kit_clear_filters(EN),
+                    "Filter",
+                    Handler::Tag("filters:clear".to_owned()),
+                );
                 vec![blocks::empty(
-                    glyph("Coin", "app.money"),
+                    glyph("Search", "app.money"),
                     &words::empty_filtered(EN),
                     "",
-                    None,
+                    Some(clear),
                 )]
             } else if first::holds(b, "txn") {
                 vec![blocks::empty(
@@ -1312,7 +1319,10 @@ impl RoomScreen for ActivityRoom {
             self.loaded = 0;
             return Outcome::default();
         }
-        if tag == "scope:clear" {
+        if tag == "filters:clear" {
+            e.ui.clear_filters();
+        }
+        if tag == "scope:clear" || tag == "filters:clear" {
             self.account_filter = None;
             self.category_filter = None;
             return Outcome::default();
