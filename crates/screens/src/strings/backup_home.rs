@@ -66,6 +66,7 @@ catalog! {
     plain row_behind_many = ("{n} files behind", "{n} files behind");
     plain device_waiting = ("{count} waiting for {name}", "{count} waiting for {name}");
     plain row_catching_up = ("Catching up", "Catching up");
+    plain row_records_waiting = ("Records waiting", "Records waiting");
     plain row_full = ("Full", "Full");
     plain row_too_large = ("Refused a file as too large", "Refused a file as too large");
     plain row_refusing = ("Refusing the backup", "Refusing the backup");

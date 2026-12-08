@@ -534,18 +534,18 @@ fn every_gateway_refusing_this_phones_token_reads_pair_again_never_all_backed_up
     let mut refused = steady();
     refused.destinations[0].pair_again = true;
     let line = lined(&refused, false);
-    assert_eq!(line.sentence, words::backup_line_pair_again(EN));
+    assert_eq!(line.sentence, "Home laptop doesn't know this phone");
     assert_eq!(line.status, words::backup_status_pair_again(EN));
     assert!(!line.sentence.starts_with("Backed up"));
     assert!(!line.status.starts_with("Backed up"));
     assert_eq!(line.tone, Tone::Attention as i32);
     // A DEVICE THAT DOES NOT KNOW THIS PHONE CONFIRMS NOTHING: no "All ... is backed up" beside it,
-    // and the reason under the card is not the headline said again.
-    assert_eq!(line.detail, "");
+    // only when it last did.
+    assert!(line.detail.starts_with("Last backup "), "{}", line.detail);
     assert!(!line.accessibility_label.contains("backed up"));
     assert_eq!(
         line::behind_reason(EN, "UTC", &reading(&refused), NOW),
-        None
+        Some(words::backup_line_pair_again(EN))
     );
 
     // A MOVED VAULT STILL SAYS SO ABOVE EVERYTHING.
@@ -861,11 +861,11 @@ fn a_gateway_that_refused_this_phones_token_says_to_pair_it_again_where_it_says_
     );
     assert_eq!(
         data.line.as_ref().expect("line").sentence,
-        words::backup_line_pair_again(EN)
+        "Home laptop doesn't know this phone"
     );
     let all = Page::open(status(vec![refused])).data();
     let all_line = all.line.expect("line");
-    assert_eq!(all_line.sentence, words::backup_line_pair_again(EN));
+    assert_eq!(all_line.sentence, "Home laptop doesn't know this phone");
 }
 
 #[test]
@@ -2409,7 +2409,7 @@ mod one_device_behind {
                     "{behind}"
                 );
             } else {
-                assert!(behind.ends_with("Catching up"), "{behind}");
+                assert!(behind.ends_with("Records waiting"), "{behind}");
             }
         }
     }
@@ -3488,9 +3488,9 @@ mod one_state_one_sentence {
         }));
         let data = Page::open(revoked.clone()).data();
         let (sentence, last_good, reason) = reason_of(&data);
-        assert_eq!(sentence, words::backup_line_pair_again(EN));
+        assert_eq!(sentence, "Office Mac doesn't know this phone");
         assert!(last_good.is_empty());
-        assert!(reason.is_empty());
+        assert_eq!(reason, words::backup_line_pair_again(EN));
         for class in &data.apps {
             assert_eq!(class.status, "Waiting", "{}", class.app_id);
             assert!(!class.note.contains("Office Mac"), "{}", class.note);

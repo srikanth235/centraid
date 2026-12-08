@@ -231,7 +231,8 @@ impl AlertFacts {
                 &[("channel", &shown)],
             ));
         }
-        self.exact_denied
+        // Backup notices are days apart, so exact timing says nothing about them.
+        (channel != Channel::Backup && self.exact_denied)
             .then(|| words::notifications_inexact(locale))
     }
 }
