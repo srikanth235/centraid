@@ -6,6 +6,17 @@ catalog! {
     plain more_alerts_meta = ("Before a card or document expires", "Before a card or document expires");
     plain more_lock_meta = ("Cover every item now", "Cover every item now");
     plain more_export_meta = ("Unencrypted file", "Unencrypted file");
+    plain export_title = ("Export everything", "Export everything");
+    plain export_warning = ("This file is not encrypted. Anything that opens it can read it.", "This file is not encrypted. Anything that opens it can read it.");
+    plain export_leaves = ("What leaves", "What leaves");
+    counted export_items = ("1 item", "{n} items");
+    plain export_what_note = ("Includes your passwords and other secrets.", "Includes your passwords and other secrets.");
+    plain export_format = ("Format", "Format");
+    plain export_format_json = ("JSON", "JSON");
+    plain export_where = ("Where you choose", "Where you choose");
+    plain export_where_note = ("Locker keeps no copy. Protect the file yourself.", "Locker keeps no copy. Protect the file yourself.");
+    plain export_confirm_note = ("Confirm it’s you, then choose where to save.", "Confirm it’s you, then choose where to save.");
+    plain export_write = ("Write the file", "Write the file");
     counted selected_count = ("1 selected", "{n} selected");
     plain menu_select = ("Select", "Select");
 

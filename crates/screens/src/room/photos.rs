@@ -1745,6 +1745,11 @@ impl RoomScreen for PhotoViewer {
             details_blocks.push(blocks::attachments(items, Some(add_menu)));
         }
 
+        details_blocks.push(super::person_links::section(
+            b,
+            &self.id,
+            super::person_links::Tie::Depicts,
+        ));
         if let Ok(connected) = super::link_picker::connected(b, &self.id) {
             details_blocks.extend(connected.linked);
             details_blocks.extend(connected.mentioned);

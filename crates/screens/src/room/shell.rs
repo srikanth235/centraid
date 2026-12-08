@@ -57,6 +57,7 @@ pub fn registry() -> Registry {
         .merge(super::health::registry())
         .merge(super::locker::registry())
         .merge(super::organize::registry())
+        .merge(super::person_links::registry())
         .merge(super::chat::registry())
         .merge(super::home::registry())
 }

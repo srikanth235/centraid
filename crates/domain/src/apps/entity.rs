@@ -396,6 +396,23 @@ pub const ATTACHMENTS: Read<AttachmentRow> = read(
     AttachmentRow::of,
 );
 
+/// The people one item names by `rel`: who a document is about, who a photograph shows.
+pub const PEOPLE_ON: Read<(String, String)> = read(
+    ReadDecl {
+        name: "entity.people_on",
+        shape: Shape::BoundedChild,
+        sql: "SELECT e.id AS id, e.title AS title FROM edge x JOIN entity e ON e.id = x.to_id \
+              WHERE x.from_id = :id AND x.rel = :rel AND e.kind = 'person' AND e.deleted_at IS NULL \
+              ORDER BY x.to_id LIMIT 51",
+        params: &[param("id", ParamTy::Id), param("rel", ParamTy::Text)],
+        reads: &["edge"],
+        across: &["entity"],
+        bound: 50,
+        cursor: &[],
+    },
+    |row| Ok((id(row, "id")?, row.get("title")?)),
+);
+
 pub const LINKED: Read<String> = read(
     ReadDecl {
         name: "entity.linked",
@@ -1000,6 +1017,7 @@ pub const READS: &[ReadDecl] = &[
     META_BY_ID.decl,
     ATTACHMENTS.decl,
     LINKED.decl,
+    PEOPLE_ON.decl,
     MENTIONED_IN.decl,
     NAMES_PLAINLY.decl,
     AROUND_ANCHOR.decl,

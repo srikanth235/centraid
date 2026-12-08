@@ -34,6 +34,7 @@ pub(crate) mod more;
 pub mod notes;
 pub mod notify_words;
 pub(crate) mod organize;
+mod person_links;
 pub mod people;
 pub mod photos;
 pub mod reminders;
