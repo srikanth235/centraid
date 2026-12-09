@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  THE ANIMATED SPLASH (#1273, `Main`/`LaunchDark` boards): on the page colour of the current theme
+  (`centraid_surface_page` has its night value in `values-night`, so light and dark need no second
+  copy here) the four rooms slide in clockwise in 600 ms, and the wordmark sits under them.
+-->
+<resources>
+    <style name="Theme.Centraid.Starting" parent="Theme.Centraid">
+        <item name="android:windowSplashScreenBackground">@color/centraid_surface_page</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/courtyard_splash</item>
+        <item name="android:windowSplashScreenAnimationDuration">600</item>
+        <item name="android:windowSplashScreenBrandingImage">@drawable/launch_wordmark</item>
+    </style>
+</resources>

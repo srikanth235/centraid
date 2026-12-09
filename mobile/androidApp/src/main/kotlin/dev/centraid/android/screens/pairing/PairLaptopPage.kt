@@ -2,7 +2,18 @@ package dev.centraid.android.screens.pairing
 
 import androidx.compose.ui.graphics.Color
 import dev.centraid.android.kit.CentraidIcon
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import centraid.core.v1.CourtyardMark
+import dev.centraid.android.kit.CourtyardMarkView
+import dev.centraid.android.kit.Surface
+import dev.centraid.android.kit.kitBorderedCard
+import dev.centraid.android.kit.motion
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -84,7 +95,12 @@ internal fun PairLaptopPage(
     LaunchedEffect(state.finished) { if (state.finished) onDone() }
     NoAutofill()
     WordsPage(testTag = "pair-laptop", description = state.accessibility_label) {
-        CentraidIcon("Monitor", centraidColor("text"), size = 32.dp)
+        val joined = state.joined
+        if (joined != null) {
+            PairJoin(joined, state.joined_device)
+        } else {
+            CentraidIcon("Monitor", centraidColor("text"), size = 32.dp)
+        }
         WordsHead(state.title, state.body)
         // THE COMMAND TO RUN, drawn as the terminal line it is (PairDevice).
         if (state.command.isNotEmpty()) {
@@ -147,7 +163,7 @@ internal fun PairLaptopPage(
         if (state.safety_groups.isNotEmpty()) {
             // EVERY DIGIT, IN THE GATEWAY'S OWN GROUPS: the comparison is the
             // member's, so it is drawn to be read, and never shortened. Four
-            // groups to a row (PairCheck); the whole number is what a screen
+            // groups to a row (PairDevicePaired); the whole number is what a screen
             // reader says.
             Column(
                 Modifier
@@ -166,7 +182,7 @@ internal fun PairLaptopPage(
                         modifier = Modifier.clearAndSetSemantics { },
                     )
                 }
-                // WRAPS, NEVER SHORTENS (#1202): up to four groups to a row (PairCheck), and a flow
+                // WRAPS, NEVER SHORTENS (#1202): up to four groups to a row (PairDevicePaired), and a flow
                 // that moves whole groups to the next row when the width runs out, so at the largest
                 // text every group is whole and the number can be compared digit by digit.
                 FlowRow(
@@ -212,6 +228,47 @@ internal fun PairLaptopPage(
         }
     }
 }
+
+/**
+ * PAIRED (`PairDevicePaired`): this phone's mark and the backup device's tile, joined by one line that draws
+ * across while room B of the mark lights. Rust sends the mark and the device's name.
+ */
+@Composable
+private fun PairJoin(mark: CourtyardMark, device: String) {
+    val reach = remember { Animatable(0f) }
+    val draw = motion(tween<Float>(JOIN_LINE_MS, easing = FastOutSlowInEasing))
+    LaunchedEffect(Unit) { reach.animateTo(1f, draw) }
+    val line = Surface.ink
+    Row(
+        Modifier.fillMaxWidth().testTag("pair-joined").semantics(mergeDescendants = true) { },
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(JOIN_TILE).kitBorderedCard(), contentAlignment = Alignment.Center) {
+            CourtyardMarkView(mark, size = 40.dp, appear = true)
+        }
+        Box(Modifier.width(JOIN_LINE).height(2.dp)) {
+            Box(
+                Modifier
+                    .fillMaxWidth(reach.value)
+                    .height(2.dp)
+                    .background(line, RoundedCornerShape(1.dp)),
+            )
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(Modifier.size(JOIN_TILE).kitBorderedCard(), contentAlignment = Alignment.Center) {
+                CentraidIcon("Monitor", Surface.ink, size = 28.dp)
+            }
+            if (device.isNotEmpty()) {
+                Text(device, style = centraidType("small"), color = Surface.meta, maxLines = 1)
+            }
+        }
+    }
+}
+
+private val JOIN_TILE = 72.dp
+private val JOIN_LINE = 40.dp
+private const val JOIN_LINE_MS = 360
 
 /**
  * ONE OF THE TWO PAIRING FIELDS, no autocorrect and no autofill. The code is a

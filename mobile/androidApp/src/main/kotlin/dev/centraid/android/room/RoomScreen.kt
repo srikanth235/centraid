@@ -61,7 +61,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import dev.centraid.android.kit.rememberReducedMotion
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.onSizeChanged
@@ -283,10 +285,16 @@ private fun RoomStandardLayout(
             .collect { (selector, fraction) -> onScrolled(selector, fraction) }
     }
 
+    val pullPx = with(density) { PULL_TURN_FULL.toPx() }
+    val reduced = rememberReducedMotion()
+    val pull = remember(room.key, pullPx, reduced) {
+        LockupPull(pullPx, enabled = !reduced && room.header_?.lockup != null) { !listState.canScrollBackward }
+    }
     CompositionLocalProvider(
         LocalPhotoScrollAway provides photoAway,
         LocalPhotoScrollDate provides photoDate,
         LocalOverMedia provides photoLibrary,
+        LocalLockupTurn provides { pull.degrees },
     ) {
     Column(
         modifier
@@ -330,6 +338,7 @@ private fun RoomStandardLayout(
             Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                .nestedScroll(pull)
                 .then(if (fullWidthCanvas) Modifier else Modifier.readableColumn()),
         ) {
             when {
@@ -1451,3 +1460,6 @@ private fun RoomCrumbs(crumbs: List<RoomCrumb>, onTap: (String) -> Unit) {
         }
     }
 }
+
+/** How far a pull on Home goes for the lockup mark's full quarter turn. */
+private val PULL_TURN_FULL = 120.dp

@@ -154,6 +154,7 @@
             android:name="dev.centraid.android.MainActivity"
             android:configChanges="uiMode"
             android:exported="true"
+            android:theme="@style/Theme.Centraid.Starting"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

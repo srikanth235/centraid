@@ -26,7 +26,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.core.view.WindowCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import dev.centraid.android.kit.ClipboardDeadline
+import dev.centraid.android.kit.LaunchHandoff
+import dev.centraid.android.kit.LaunchOverlay
+import dev.centraid.android.kit.LaunchTick
+import dev.centraid.android.kit.LocalLaunchHandoff
 import dev.centraid.android.kit.KitWords
 import dev.centraid.android.kit.OwnerPrompt
 import dev.centraid.android.notify.Notify
@@ -101,7 +107,10 @@ public class MainActivity : FragmentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        setTheme(R.style.Theme_Centraid)
         super.onCreate(savedInstanceState)
+        val coldOpen = savedInstanceState == null && AppSession.current.value == null
+        LaunchTick.arm(this, coldOpen)
         // A secret copied before the app was killed is cleared once its deadline has passed.
         ClipboardDeadline.sweep(applicationContext)
         // A TAP ON A NOTIFICATION launched this: reported once the session is up (below).
@@ -167,6 +176,9 @@ public class MainActivity : FragmentActivity() {
                         isAppearanceLightNavigationBars = light
                     }
                 }
+                val handoff = remember { LaunchHandoff(playing = coldOpen) }
+                CompositionLocalProvider(LocalLaunchHandoff provides handoff) {
+                Box(Modifier.fillMaxSize()) {
                 Box(
                     Modifier
                         .fillMaxSize()
@@ -188,6 +200,10 @@ public class MainActivity : FragmentActivity() {
                     } else if (damaged) {
                         VaultDamagedScreen(onRestore = AppSession::reopenForRestore)
                     }
+                }
+                val opened by AppSession.damaged.collectAsState()
+                LaunchOverlay(handoff, ready = session != null || opened)
+                }
                 }
             }
         }

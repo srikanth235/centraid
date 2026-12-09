@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The splash icon's frame: the mark 128dp in the middle of the 288dp icon area (the system shows the middle 192dp),
+     every room hidden until `courtyard_splash` lands it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="288dp"
+    android:height="288dp"
+    android:viewportWidth="288"
+    android:viewportHeight="288">
+    <group
+        android:scaleX="1.3913"
+        android:scaleY="1.3913"
+        android:translateX="60.522"
+        android:translateY="60.522">
+        <group android:name="room_a">
+            <path
+                android:name="room_a_fill"
+                android:fillAlpha="0"
+                android:fillColor="@color/centraid_brand_teal"
+                android:pathData="M26 18 H64 A8 8 0 0 1 72 26 V34 A8 8 0 0 1 64 42 H26 A8 8 0 0 1 18 34 V26 A8 8 0 0 1 26 18 Z" />
+        </group>
+        <group android:name="room_b">
+            <path
+                android:name="room_b_fill"
+                android:fillAlpha="0"
+                android:fillColor="@color/centraid_brand_violet"
+                android:pathData="M86 18 H94 A8 8 0 0 1 102 26 V64 A8 8 0 0 1 94 72 H86 A8 8 0 0 1 78 64 V26 A8 8 0 0 1 86 18 Z" />
+        </group>
+        <group android:name="room_c">
+            <path
+                android:name="room_c_fill"
+                android:fillAlpha="0"
+                android:fillColor="@color/centraid_brand_gold"
+                android:pathData="M56 78 H94 A8 8 0 0 1 102 86 V94 A8 8 0 0 1 94 102 H56 A8 8 0 0 1 48 94 V86 A8 8 0 0 1 56 78 Z" />
+        </group>
+        <group android:name="room_d">
+            <path
+                android:name="room_d_fill"
+                android:fillAlpha="0"
+                android:fillColor="@color/centraid_brand_rose"
+                android:pathData="M26 48 H34 A8 8 0 0 1 42 56 V94 A8 8 0 0 1 34 102 H26 A8 8 0 0 1 18 94 V56 A8 8 0 0 1 26 48 Z" />
+        </group>
+    </group>
+</vector>

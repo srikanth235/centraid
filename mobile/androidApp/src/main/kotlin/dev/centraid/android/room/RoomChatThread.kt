@@ -75,6 +75,8 @@ import centraid.core.v1.RoomChatSetup
 import centraid.core.v1.RoomChatThread
 import centraid.core.v1.RoomFacts
 import dev.centraid.android.kit.CentraidIcon
+import dev.centraid.android.kit.CourtyardLoader
+import dev.centraid.android.kit.ThinkingMark
 import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.kit.StateColor
 import dev.centraid.android.kit.StatusChipView
@@ -150,8 +152,15 @@ internal fun RoomChatThreadBlock(
             Modifier.padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            thread.messages.lastOrNull { it.streaming }?.activity?.takeIf { it.isNotEmpty() }?.let {
-                Text(it, color = Surface.meta, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 4.dp))
+            thread.messages.lastOrNull { it.streaming }?.let { thinking ->
+                Row(
+                    Modifier.padding(horizontal = 4.dp).testTag("chat-thinking"),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ThinkingMark(thinking = true, size = 20.dp)
+                    if (thinking.activity.isNotEmpty()) Text(thinking.activity, color = Surface.meta, fontSize = 13.sp)
+                }
             }
             thread.banner?.let { ChatBanner(it, onTap) }
             thread.composer?.let { ChatComposerArea(it, dictation, onTap, onChange) }
@@ -680,13 +689,19 @@ private fun ChatSetup(setup: RoomChatSetup, onTap: (String) -> Unit) {
         Text(setup.title, color = Surface.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
         setup.progress?.let { progress ->
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Surface.line)) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth(progress.fraction_milli.coerceIn(0, 1000) / 1000f)
-                            .fillMaxHeight()
-                            .background(Surface.ink),
-                    )
+                if (progress.courtyard) {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        CourtyardLoader(size = 48.dp, description = progress.label)
+                    }
+                } else {
+                    Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Surface.line)) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth(progress.fraction_milli.coerceIn(0, 1000) / 1000f)
+                                .fillMaxHeight()
+                                .background(Surface.ink),
+                        )
+                    }
                 }
                 Row(Modifier.fillMaxWidth()) {
                     Text(progress.label, color = Surface.meta, fontSize = 13.sp, modifier = Modifier.weight(1f))

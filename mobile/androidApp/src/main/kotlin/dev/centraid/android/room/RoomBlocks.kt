@@ -102,6 +102,10 @@ import dev.centraid.android.kit.CentraidIcon
 import dev.centraid.android.kit.CentraidRow
 import dev.centraid.android.kit.ConfirmSheet
 import dev.centraid.android.kit.ContentImage
+import dev.centraid.android.kit.CourtyardLoader
+import dev.centraid.android.kit.CourtyardMarkView
+import dev.centraid.android.kit.CourtyardMoments
+import dev.centraid.android.kit.DoorsOpenMark
 import dev.centraid.android.kit.IconKey
 import dev.centraid.android.kit.InkButton
 import dev.centraid.android.kit.KitChip
@@ -171,6 +175,7 @@ internal fun RoomBlockView(
         block.widgets != null -> RoomWidgetsBlock(block.widgets!!, onTap, modifier)
         block.category_grid != null -> RoomCategoryGridBlock(block.category_grid!!, onTap, modifier)
         block.intro != null -> RoomIntroBlock(block.intro!!, onTap, modifier)
+        block.setup != null -> RoomSetupBlock(block.setup!!, onTap, modifier)
         block.photo_shelves != null -> RoomPhotoShelvesBlock(block.photo_shelves!!, onTap, modifier)
         block.health_metrics != null -> RoomHealthMetricsBlock(block.health_metrics!!, onTap, modifier)
         block.trash != null -> RoomTrashBlock(block.trash!!, onTap, modifier)
@@ -226,6 +231,9 @@ internal fun RoomMarkView(
     modifier: Modifier = Modifier,
 ) {
     when {
+        mark.glyph?.mark != null -> {
+            CourtyardMarkView(mark.glyph!!.mark, modifier, size = size, description = "")
+        }
         mark.glyph != null -> {
             val glyph = mark.glyph!!
             val accent = appAccent()
@@ -1761,7 +1769,13 @@ internal fun RoomProgressBlock(
                 )
             }
         }
-        KitProgressBar(fraction = fraction, height = 6.dp)
+        if (progress.courtyard) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                CourtyardLoader(size = 40.dp, description = progress.label)
+            }
+        } else {
+            KitProgressBar(fraction = fraction, height = 6.dp)
+        }
     }
 }
 
@@ -1839,7 +1853,12 @@ private fun RoomGlyphWash(glyph: RoomGlyph) {
             .clearAndSetSemantics { },
         contentAlignment = Alignment.Center,
     ) {
-        CentraidIcon(iconKey = glyph.icon.ifEmpty { "CheckCircle" }, tint = accent.text, size = 26.dp)
+        val mark = glyph.mark
+        if (mark != null) {
+            CourtyardMarkView(mark, size = 30.dp)
+        } else {
+            CentraidIcon(iconKey = glyph.icon.ifEmpty { "CheckCircle" }, tint = accent.text, size = 26.dp)
+        }
     }
 }
 
@@ -1849,7 +1868,6 @@ internal fun RoomWallBlock(
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val accent = appAccent()
     Column(
         modifier
             .fillMaxWidth()
@@ -1857,12 +1875,7 @@ internal fun RoomWallBlock(
             .testTag("block-wall"),
         horizontalAlignment = Alignment.Start,
     ) {
-        Box(
-            Modifier.size(64.dp).clip(CircleShape).background(accent.wash(centraidDark())).clearAndSetSemantics { },
-            contentAlignment = Alignment.Center,
-        ) {
-            CentraidIcon(iconKey = "Lock", tint = accent.text, size = 30.dp)
-        }
+        DoorsOpenMark(opens = CourtyardMoments.doors.intValue, size = 64.dp)
         if (wall.title.isNotEmpty()) {
             Text(
                 wall.title,
@@ -1936,11 +1949,16 @@ internal fun RoomTilesBlock(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         tile.glyph?.takeIf { !tiles.compact }?.let { glyph ->
-                            CentraidIcon(
-                                iconKey = glyph.icon.ifEmpty { "CheckCircle" },
-                                tint = appAccent().text,
-                                size = 22.dp,
-                            )
+                            val mark = glyph.mark
+                            if (mark != null) {
+                                CourtyardMarkView(mark, size = 22.dp)
+                            } else {
+                                CentraidIcon(
+                                    iconKey = glyph.icon.ifEmpty { "CheckCircle" },
+                                    tint = appAccent().text,
+                                    size = 22.dp,
+                                )
+                            }
                         }
                         KitText(tile.label, KitType.Row, Surface.ink, maxLines = 1)
                         if (tile.subtitle.isNotEmpty()) {
