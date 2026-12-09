@@ -213,11 +213,12 @@ struct KitPillButton: View {
 
     private let accent = AppAccent.shell
     @Environment(\.isEnabled) private var enabled
+    @ScaledMetric private var iconSide: CGFloat = 16
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                if !iconKey.isEmpty { CentraidIconView(iconKey: iconKey, tint: accent.onFill, size: 16) }
+                if !iconKey.isEmpty { CentraidIconView(iconKey: iconKey, tint: accent.onFill, size: min(iconSide, 32).rounded()) }
                 Text(label)
                     .kitType(.row)
                     .kitStrong()

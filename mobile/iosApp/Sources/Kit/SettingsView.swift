@@ -178,6 +178,7 @@ private struct SettingsRowView: View {
     let press: () -> Void
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric private var addSide: CGFloat = 32
 
     /// THE ROW'S TILE, as Rust names it: the vault's round initial, the state-amber fill (the
     /// recovery key), or the shell's ink.
@@ -198,9 +199,9 @@ private struct SettingsRowView: View {
             KitTile(iconKey: row.iconKey, size: 32, fill: Surface.meta)
         case "add":
             // A ROW THAT MAKES SOMETHING: the shell's tint under the shell's glyph.
-            CentraidIconView(iconKey: row.iconKey, tint: AppAccent.shell.text, size: 16)
-                .frame(width: 32, height: 32)
-                .background(AppAccent.shell.wash(dark: scheme == .dark), in: RoundedRectangle(cornerRadius: 32 * CentraidGeometry.iconChipRadiusRatio, style: .continuous))
+            CentraidIconView(iconKey: row.iconKey, tint: AppAccent.shell.text, size: (min(addSide, 64) / 2).rounded())
+                .frame(width: min(addSide, 64), height: min(addSide, 64))
+                .background(AppAccent.shell.wash(dark: scheme == .dark), in: RoundedRectangle(cornerRadius: min(addSide, 64) * CentraidGeometry.iconChipRadiusRatio, style: .continuous))
                 .accessibilityHidden(true)
         default:
             if !row.iconKey.isEmpty { KitTile(iconKey: row.iconKey, size: 32) }

@@ -533,6 +533,7 @@ struct ChartCanvasView: View {
                     let y = verticalPadding + (1 - layout.domain.yFraction(rule.at)) * usableH
                     Text(rule.label)
                         .kitType(.meta)
+                        .kitHeld()
                         .foregroundStyle(ruleColors[idx])
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)

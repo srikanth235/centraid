@@ -93,6 +93,7 @@ struct RoomIntroBlock: View {
                 Text(point.title)
                     .centraidType("sheetKey")
                     .foregroundStyle(Surface.ink)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(point.body)
                     .kitType(.meta)
                     .foregroundStyle(Surface.meta)
