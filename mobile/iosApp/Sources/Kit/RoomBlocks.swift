@@ -201,8 +201,8 @@ private struct RoomInitialsMark: View {
 
     var body: some View {
         let hue: Color? = KitHue.color(initials.hueKey, scheme: scheme)
-        let ground: Color = hue.map { $0.opacity(0.16) } ?? Surface.tile
-        let letter: Color = hue == nil ? .white : Surface.ink
+        let ground: Color = hue.map { $0.opacity(0.16) } ?? Surface.fill
+        let letter: Color = hue == nil ? Surface.meta : Surface.ink
         Group {
             if initials.round {
                 Circle().fill(ground)
@@ -299,7 +299,7 @@ struct RoomThumbMark: View {
                 } else {
                     CentraidIconView(iconKey: thumb.contentHash.isEmpty ? "Image" : "File", tint: Surface.meta, size: size * 0.5)
                 }
-                if !thumb.contentHash.isEmpty { DocPreviewView(thumb: thumb) }
+                if !thumb.contentHash.isEmpty { DocPreviewView(thumb: thumb, picturesOnly: true) }
             }
             .clipShape(shape)
             .accessibilityLabel(thumb.alt)

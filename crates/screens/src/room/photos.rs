@@ -557,7 +557,7 @@ fn delete_entry(e: &mut Event<'_>, ids: &[String], replace: bool) -> Outcome {
     {
         let key = format!("{DELETE_CHOICE}{}", ids.join(","));
         return if replace {
-            Outcome::replace(&key)
+            Outcome::swap(&key)
         } else {
             Outcome::push(&key)
         };

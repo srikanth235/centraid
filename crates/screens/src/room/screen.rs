@@ -34,6 +34,8 @@ pub enum Nav {
     Ask(String),
     Pop,
     Replace(String),
+    /// The room on top is replaced by this one and nothing else changes: the rooms under it stay.
+    Swap(String),
 }
 
 /// What the status line says after an event.
@@ -84,6 +86,15 @@ impl Outcome {
     pub fn replace(key: &str) -> Self {
         Self {
             nav: Nav::Replace(key.to_owned()),
+            status: None,
+            effect: None,
+        }
+    }
+
+    #[must_use]
+    pub fn swap(key: &str) -> Self {
+        Self {
+            nav: Nav::Swap(key.to_owned()),
             status: None,
             effect: None,
         }

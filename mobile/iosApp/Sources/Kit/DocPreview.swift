@@ -4,6 +4,7 @@ import SwiftUI
 /// Nothing draws while it loads or when it cannot be read, so the glyph underneath stays.
 struct DocPreviewView: View {
     let thumb: Centraid_Core_V1_RoomThumb
+    var picturesOnly = false
 
     @Environment(\.roomDocumentFile) private var documentFile
     @State private var picture: String?
@@ -13,7 +14,7 @@ struct DocPreviewView: View {
         Group {
             if let picture {
                 ContentImage(path: picture)
-            } else if let lines = lines ?? (thumb.text.isEmpty ? nil : thumb.text) {
+            } else if !picturesOnly, let lines = lines ?? (thumb.text.isEmpty ? nil : thumb.text) {
                 Text(lines)
                     .kitType(.badge)
                     .foregroundStyle(Surface.body)
@@ -25,6 +26,7 @@ struct DocPreviewView: View {
         }
         .task(id: thumb.contentHash) {
             guard thumb.text.isEmpty, !thumb.contentHash.isEmpty, let documentFile else { return }
+            guard !picturesOnly || thumb.mediaType.hasPrefix("image/") else { return }
             guard let path = await documentFile(thumb.contentHash), !Task.isCancelled else { return }
             let type = thumb.mediaType
             if type.hasPrefix("image/") || type == "application/pdf" {

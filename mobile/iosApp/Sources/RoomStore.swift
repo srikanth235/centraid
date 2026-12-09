@@ -100,6 +100,9 @@ final class RoomStore: ObservableObject {
     @Published private(set) var activeTab: String = RustScreens.homeTab
     @Published private(set) var stacks: [String: [Centraid_Core_V1_RoomShown]] = [:]
     @Published private(set) var sheet: Centraid_Core_V1_RoomShown?
+    /// A CONFIRM A ROOM ASKS OVER ITSELF (discard this form, delete this photo): the room stays
+    /// drawn and the confirm is a sheet over it, not the room's body.
+    @Published private(set) var overlays: [UInt64: Centraid_Core_V1_RoomShown] = [:]
     @Published private(set) var stage: Centraid_Core_V1_RoomShown?
     @Published private(set) var lastTransition: Centraid_Core_V1_RoomTransition = .unspecified
     @Published private(set) var errorSentence: String? {
@@ -433,6 +436,26 @@ final class RoomStore: ObservableObject {
         canvasEvent.selectorID = selectorID
         canvasEvent.kind = kind
         sendCanvas(instance: instance, event: canvasEvent)
+    }
+
+    private func displayedRoom(_ instance: UInt64, tab: String) -> Centraid_Core_V1_RoomShown? {
+        if let open = sheet, open.instance == instance { return open }
+        if let open = stage, open.instance == instance { return open }
+        return stacks[tab]?.last(where: { $0.instance == instance })
+    }
+
+    /// A confirm swiped away is the member keeping the room as it was: its cancel answers.
+    func dismissOverlay(_ instance: UInt64) {
+        guard let over = overlays.removeValue(forKey: instance) else { return }
+        if case .ready(let ready)? = over.room.state {
+            for block in ready.blocks {
+                if case .confirm(let confirm)? = block.kind, !confirm.cancelSelectorID.isEmpty {
+                    tap(instance: instance, selectorID: confirm.cancelSelectorID)
+                    return
+                }
+            }
+        }
+        closeInCore(over)
     }
 
     func dismissSheet() {
@@ -3707,6 +3730,17 @@ final class RoomStore: ObservableObject {
             && shown.transition == .reload
             && !isVisiblePresentation(instance: shown.instance, tab: tab)
         lastTransition = shown.transition
+
+        if shown.transition == .reload {
+            if let held = displayedRoom(shown.instance, tab: tab), shown.room.kind == .sheet,
+               held.room.kind != .sheet || overlays[shown.instance] != nil {
+                overlays[shown.instance] = shown
+                return
+            }
+            overlays[shown.instance] = nil
+        } else {
+            overlays.removeAll()
+        }
 
         if shown.transition != .reload {
             cancelOwnerCheck()
