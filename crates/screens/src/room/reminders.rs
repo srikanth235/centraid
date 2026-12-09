@@ -2188,7 +2188,7 @@ impl RoomScreen for ListStyleForm {
         }
         if !self.loaded {
             if let Err(sentence) = self.load(b) {
-                return room(wire::RoomKind::Editor, &self.key())
+                return room(wire::RoomKind::Sheet, &self.key())
                     .title(&self.title())
                     .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
                     .build();
@@ -2264,7 +2264,7 @@ impl RoomScreen for ListStyleForm {
             Vec::new(),
             Save::Explicit(save_spec),
         );
-        room(wire::RoomKind::Editor, &self.key())
+        room(wire::RoomKind::Sheet, &self.key())
             .title(&self.title())
             .ready(vec![form_block])
             .build()
@@ -4064,6 +4064,11 @@ impl RoomScreen for TaskForm {
                     &[("time", centraid_vault::alerts::DAY_ALERT_TIME)],
                 ));
             }
+            if self.alert != "none"
+                && let Some((line, open)) = super::notify_words::alert_note(b)
+            {
+                alert = alert.note(&line).accessory(open);
+            }
             fields.push(alert.build());
             if self.alert != "none" {
                 fields.push(
@@ -4244,9 +4249,6 @@ impl RoomScreen for TaskForm {
         );
         let form_block = form::form(fields, Vec::new(), Save::Explicit(save_spec));
         let mut room_blocks = vec![form_block];
-        if self.alert != "none" && !b.ui.fields.value("due").unwrap_or("").is_empty() {
-            room_blocks.extend(super::notify_words::alert_notice(b));
-        }
         if !self.is_subtask {
             if self.parent_lists_next.is_some() {
                 room_blocks.push(

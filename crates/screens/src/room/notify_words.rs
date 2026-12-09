@@ -203,23 +203,21 @@ impl Words for Catalogue {
 
 const ALERT_SETTINGS: &str = "alerts:settings";
 
-/// Under an editor with an alert set: why it may not sound, and the way to Settings.
-pub(super) fn alert_notice(b: &mut super::screen::Build<'_>) -> Vec<wire::RoomBlock> {
+/// The sentence and the Settings key the Alert field carries inside its own card.
+pub(super) fn alert_note(b: &mut super::screen::Build<'_>) -> Option<(String, wire::RoomAction)> {
     let facts = b.door.alert_facts();
     if facts.permission == Some(wire::NotificationPermission::NotAsked) {
-        return Vec::new();
+        return None;
     }
-    let Some(line) = facts.line(Locale::En) else {
-        return Vec::new();
-    };
-    let settings = super::blocks::row(
+    let line = facts.line(Locale::En)?;
+    let open = super::blocks::action(
         &mut b.sel,
         "alerts/settings",
         &facts.settings_label(Locale::En),
+        "",
         super::selector::Handler::Tag(ALERT_SETTINGS.to_owned()),
-    )
-    .into_block();
-    vec![super::blocks::prose(&line), settings]
+    );
+    Some((line, open))
 }
 
 pub(super) fn alert_settings(tag: &str) -> Option<super::screen::Outcome> {

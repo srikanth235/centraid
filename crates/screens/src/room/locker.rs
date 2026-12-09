@@ -2042,7 +2042,7 @@ impl RoomScreen for LockerItemForm {
         } else {
             words::item_add(EN)
         };
-        room(wire::RoomKind::Editor, &self.key())
+        room(wire::RoomKind::Sheet, &self.key())
             .title(&title)
             .secure()
             .ready(blocks_out)
@@ -3106,10 +3106,11 @@ impl RoomScreen for LockerExport {
             blocks::section(&mut b.sel, "section/export", &words::export_leaves(EN))
                 .blocks(rows)
                 .into_block(),
-            blocks::prose(&words::export_confirm_note(EN)),
-            blocks::action_stack(vec![write]),
         ];
-        page.ready(content).build()
+        page.foot(write)
+            .foot_text(&words::export_confirm_note(EN), "")
+            .ready(content)
+            .build()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {

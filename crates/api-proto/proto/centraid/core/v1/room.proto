@@ -150,6 +150,8 @@ message RoomKey {
   string label = 4;
   bool enabled = 5;
   RoomMenu menu = 6;
+  // Drawn as an outlined round button, not the solid ink key (People's add key).
+  bool outlined = 7;
 }
 
 message RoomBand {
@@ -194,6 +196,8 @@ message RoomSearch {
   string feedback = 10;
   string scope_label = 11;
   repeated RoomRow recent = 12;
+  // Keep the text as typed: no automatic capital on its first letter.
+  bool verbatim = 13;
 }
 
 message RoomSelection {
