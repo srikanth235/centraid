@@ -1,5 +1,6 @@
 package dev.centraid.android.room
 
+import dev.centraid.android.kit.RowLift
 import dev.centraid.android.kit.LocalRowGround
 import dev.centraid.android.kit.LocalAppAccentId
 import dev.centraid.android.kit.SheetRoom
@@ -293,9 +294,9 @@ private fun RoomCheckView(
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val ink = appAccent("")
+    val ink = appAccent()
     val accent = if (check.hue_key.isEmpty()) ink.fill else hueColor(check.hue_key)
-    val shape = CircleShape
+    val shape = if (check.square) RoundedCornerShape(6.dp) else CircleShape
     Box(
         modifier
             .size(KitGeometry.ROW_MIN)
@@ -324,7 +325,7 @@ private fun RoomCheckView(
             ) {
                 Box(Modifier.size(10.dp).clip(shape).background(accent))
             }
-            else -> Box(Modifier.size(22.dp).clip(shape).border(1.5.dp, Surface.border, shape))
+            else -> Box(Modifier.size(22.dp).clip(shape).border(1.5.dp, if (check.hue_key.isEmpty()) Surface.meta else accent, shape))
         }
     }
 }
@@ -342,10 +343,11 @@ internal fun RoomHeroBlock(
             .fillMaxWidth()
             .padding(horizontal = KitGeometry.GUTTER, vertical = 12.dp)
             .testTag("block-hero"),
-        horizontalAlignment = if (hero.leading) Alignment.Start else Alignment.CenterHorizontally,
+        horizontalAlignment = if (hero.leading || hero.carded) Alignment.Start else Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         hero.mark?.let { RoomMarkView(it, onTap, size = 72.dp) }
+        if (hero.carded && hero.noun.isNotEmpty()) KitText(hero.noun, KitType.Badge, appAccent().text)
         if (hero.leading && hero.chips.isNotEmpty()) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 hero.chips.forEach { chip -> dev.centraid.android.kit.StatusChipView(chip) }
@@ -353,7 +355,7 @@ internal fun RoomHeroBlock(
         }
         KitText(hero.title, KitType.Hero, Surface.ink, Modifier.semantics { heading() })
         val heroLines = when {
-            hero.noun.isEmpty() -> hero.lines
+            hero.noun.isEmpty() || hero.carded -> hero.lines
             hero.lines.isEmpty() -> listOf(hero.noun)
             else -> listOf("${hero.noun} · ${hero.lines.first()}") + hero.lines.drop(1)
         }
@@ -474,7 +476,7 @@ internal fun RoomSectionBlock(
             .padding(horizontal = KitGeometry.GUTTER, vertical = 6.dp)
             .testTag(section.selector_id.ifEmpty { "block-section" }),
     ) {
-        if (section.heading.isNotEmpty() || section.trailing != null) {
+        if (section.heading.isNotEmpty() || section.trailing != null || section.trailing_after != null) {
             Row(
                 Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -507,7 +509,7 @@ internal fun RoomSectionBlock(
                     val rung = if (section.style == RoomSectionStyle.ROOM_SECTION_STYLE_DAY) KitType.Row else KitType.Meta
                     KitText(section.count_label, rung, Surface.meta, Modifier.padding(start = 8.dp))
                 }
-                section.trailing?.let { trailing ->
+                listOfNotNull(section.trailing, section.trailing_after).forEach { trailing ->
                     KitLink(
                         label = trailing.label,
                         onClick = { onTap(trailing.selector_id) },
@@ -520,11 +522,10 @@ internal fun RoomSectionBlock(
         }
         val allRows = section.blocks.isNotEmpty() && section.blocks.all { it.row != null }
         if (allRows) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(GROUP_GAP)) {
-                section.blocks.forEachIndexed { index, child ->
-                    GroupedRow(first = index == 0, last = index == section.blocks.lastIndex) {
-                        RoomRowBlock(row = child.row!!, onTap = onTap, hairline = false)
-                    }
+            val rows = section.blocks.mapNotNull { it.row }
+            ReorderRows(rows, onChange) { index, lift ->
+                GroupedRow(first = index == 0, last = index == rows.lastIndex) {
+                    RoomRowBlock(row = rows[index], onTap = onTap, hairline = false, lift = lift)
                 }
             }
         } else {
@@ -558,6 +559,12 @@ internal fun GroupedRow(first: Boolean, last: Boolean, modifier: Modifier = Modi
     }
 }
 
+private fun tinted(text: String, run: String, ink: Color) = buildAnnotatedString {
+    append(text)
+    val start = text.indexOf(run)
+    if (start >= 0) addStyle(SpanStyle(color = ink), start, start + run.length)
+}
+
 private fun searchHighlighted(text: String, spans: List<centraid.core.v1.RoomHighlight>) = buildAnnotatedString {
     append(text)
     spans.forEach { span ->
@@ -576,6 +583,7 @@ internal fun RoomRowBlock(
     modifier: Modifier = Modifier,
     hairline: Boolean = true,
     chevron: Boolean = false,
+    lift: RowLift? = null,
 ) {
     val swipeActions = buildList {
         row.swipe_before.forEachIndexed { index, swipe ->
@@ -636,7 +644,12 @@ internal fun RoomRowBlock(
             }
             CentraidRow(
                 title = row.title,
-                titleRuns = if (row.title_highlights.isEmpty()) null else searchHighlighted(row.title, row.title_highlights),
+                titleRuns = when {
+                    row.title_highlights.isNotEmpty() -> searchHighlighted(row.title, row.title_highlights)
+                    row.title_alert_chars > 0 -> tinted(row.title, row.title.take(row.title_alert_chars), StateColor.Red.text)
+                    else -> null
+                },
+                metaRuns = row.meta_person.takeIf(String::isNotEmpty)?.let { tinted(row.meta, it, appAccent("people").text) },
                 snippetRuns = if (row.snippet_highlights.isEmpty()) null else searchHighlighted(row.snippet, row.snippet_highlights),
                 meta = if (row.meta_accent.isEmpty()) row.meta else "",
                 metaParts = if (row.meta_accent.isEmpty()) emptyList() else listOf(row.meta),
@@ -714,6 +727,7 @@ internal fun RoomRowBlock(
             actions = swipeActions,
             onTap = tap,
             modifier = modifier.fillMaxWidth(),
+            lift = lift,
             content = content,
         )
     } else {
@@ -1095,6 +1109,7 @@ internal fun RoomChoiceBlock(
                 }
             }
             else -> {
+                val inside = LocalChoiceInline.current
                 Column(Modifier.fillMaxWidth().kitCard()) {
                     choice.options.forEachIndexed { index, option ->
                         SheetRow(
@@ -1104,6 +1119,9 @@ internal fun RoomChoiceBlock(
                             testTag = "${choice.selector_id}-${option.id}",
                             onTap = { pick(option.id) },
                         )
+                        if (option.selected && inside != null) {
+                            Box(Modifier.padding(start = 28.dp, end = 12.dp, bottom = 10.dp)) { inside() }
+                        }
                     }
                 }
             }

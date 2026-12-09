@@ -368,7 +368,17 @@ private fun RoomStandardLayout(
                         ) { index, block ->
                             val prose = block.prose
                             val row = block.row
-                            if (row != null) {
+                            val after = readyBlocks.getOrNull(index + 1)?.facts
+                            if (block.section?.pinned == true || (block.facts != null && readyBlocks.getOrNull(index - 1)?.hero?.carded == true)) {
+                                // Drawn at the foot, or inside the card of the head above it.
+                            } else if (block.hero?.carded == true) {
+                                Column(Modifier.padding(horizontal = KitGeometry.GUTTER).padding(bottom = 8.dp).kitCard()) {
+                                    CompositionLocalProvider(LocalBlockInCard provides true) {
+                                        RoomHeroBlock(block.hero!!, onTap)
+                                        after?.let { RoomFactsBlock(it, onTap) }
+                                    }
+                                }
+                            } else if (row != null) {
                                 // Neighbouring loose rows read as one grouped card.
                                 val first = readyBlocks.getOrNull(index - 1)?.row == null
                                 val last = readyBlocks.getOrNull(index + 1)?.row == null
@@ -450,6 +460,9 @@ private fun RoomStandardLayout(
                     .onSizeChanged { footerHeightPx = it.height }
                     .testTag("room-glass-footer"),
             ) {
+                readyBlocks.filter { it.section?.pinned == true }.forEach { pinned ->
+                    RoomBlockView(pinned, onTap = onTap, onChange = onChange, onCanvas = onCanvas)
+                }
                 room.status_line?.let { statusLine ->
                     RoomStatusLineSlot(statusLine, onTap)
                 }

@@ -1,5 +1,7 @@
 package dev.centraid.android.room
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -79,6 +81,9 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
+/** A field drawn inside the selected row of the list above it ("On a date  Thursday 31 December"). */
+internal val LocalChoiceInline = compositionLocalOf<(@Composable () -> Unit)?> { null }
+
 @Composable
 internal fun RoomFormBlock(
     form: RoomForm,
@@ -93,8 +98,14 @@ internal fun RoomFormBlock(
             .testTag("block-form"),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        form.fields.forEach { field ->
-            RoomFieldView(field = field, onTap = onTap, onChange = onChange)
+        form.fields.forEachIndexed { index, field ->
+            if (field.inline_with_previous && index > 0) return@forEachIndexed
+            val inside = form.fields.getOrNull(index + 1)?.takeIf { it.inline_with_previous }
+            CompositionLocalProvider(
+                LocalChoiceInline provides inside?.let { { RoomFieldView(field = it, onTap = onTap, onChange = onChange) } },
+            ) {
+                RoomFieldView(field = field, onTap = onTap, onChange = onChange)
+            }
         }
         form.repeats.forEach { repeat ->
             RoomRepeatView(repeat = repeat, onTap = onTap, onChange = onChange)

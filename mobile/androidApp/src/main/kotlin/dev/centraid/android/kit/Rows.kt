@@ -107,12 +107,14 @@ public fun CentraidRow(
     @Composable
     fun ColumnScope.TrailingFigure(align: Alignment.Horizontal) {
         if (trailing.isNotEmpty()) {
-            val figureInk = if (dimmed) titleInk else toneInk(trailingTone, neutral = "text")
+            // A trailing WORD with no tone ("Current", "Yesterday") is meta, not a figure.
+            val word = !trailingFigure && trailingTone == RoomTone.ROOM_TONE_UNSPECIFIED
+            val figureInk = if (dimmed) titleInk else if (word) softInk else toneInk(trailingTone, neutral = "text")
             Text(
                 trailing,
                 // A tally in the app's colour ("2 of 5 done") is a note beside the title, not its rival.
-                style = kitTextStyle(if (trailingTone == RoomTone.ROOM_TONE_ACCENT && !trailingFigure) KitType.Meta else KitType.Row)
-                    .copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = if (trailingFigure) "tnum" else null),
+                style = kitTextStyle(if (word || (trailingTone == RoomTone.ROOM_TONE_ACCENT && !trailingFigure)) KitType.Meta else KitType.Row)
+                    .copy(fontWeight = if (word) FontWeight.Normal else FontWeight.SemiBold, fontFeatureSettings = if (trailingFigure) "tnum" else null),
                 color = figureInk,
                 modifier = if (trailingTone == RoomTone.ROOM_TONE_ACCENT && !trailingFigure) {
                     Modifier.background(Surface.card, RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 3.dp)
@@ -187,8 +189,8 @@ public fun CentraidRow(
                     Text(
                         metaRuns,
                         style = kitTextStyle(KitType.Meta),
-                        color = softInk,
-                        maxLines = 1,
+                        color = metaInk,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 } else if (metaParts.any { it.isNotEmpty() } || metaAccented.isNotEmpty()) {
@@ -243,7 +245,8 @@ public fun MetaLine(
     val marked = accented.filter { it.isNotEmpty() }
     val accent = appAccent().text
     val soft = ink
-    var stacked by remember(plain, marked) { mutableStateOf(false) }
+    val largest = rememberLargestText()
+    var stacked by remember(plain, marked, largest) { mutableStateOf(false) }
     val style = kitTextStyle(KitType.Meta)
     if (!stacked) {
         val joined = buildAnnotatedString {
@@ -256,10 +259,10 @@ public fun MetaLine(
         Text(
             joined,
             style = style,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Clip,
-            onTextLayout = { if (it.hasVisualOverflow) stacked = true },
+            maxLines = if (largest) 1 else lines,
+            softWrap = !largest,
+            overflow = if (largest) TextOverflow.Clip else TextOverflow.Ellipsis,
+            onTextLayout = { if (largest && it.hasVisualOverflow) stacked = true },
             modifier = modifier,
         )
     } else {

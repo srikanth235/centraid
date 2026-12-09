@@ -292,6 +292,7 @@ internal fun NoteEditorCanvas(
                 .padding(horizontal = KitGeometry.GUTTER),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            editor.chips.forEach { chip -> dev.centraid.android.kit.StatusChipView(chip) }
             if (editor.read_only) {
                 if (!bodyOnly && editor.title.isNotEmpty()) {
                     KitText(
