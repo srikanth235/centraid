@@ -559,6 +559,11 @@ private fun conditionTint(model: BackupHomeData) = when (model.condition) {
 private fun conditionMark(model: BackupHomeData): String = when (model.condition) {
     BackupCondition.BACKUP_CONDITION_UP_TO_DATE -> "Check"
     BackupCondition.BACKUP_CONDITION_RUNNING, BackupCondition.BACKUP_CONDITION_CATCHING_UP -> "Refresh"
+    // A device that has not answered, or photos that have waited: time is the matter (BackupBehind,
+    // BackupBacklog). A refusal, an old backup or a damaged piece is the exclamation mark.
+    BackupCondition.BACKUP_CONDITION_NOT_REACHED -> "Clock"
+    BackupCondition.BACKUP_CONDITION_ATTENTION ->
+        if (model.reason.isEmpty() && model.line?.waiting.orEmpty().isNotEmpty()) "Clock" else "AlertCircle"
     else -> "AlertCircle"
 }
 
