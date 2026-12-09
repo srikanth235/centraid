@@ -1742,7 +1742,19 @@ impl RoomScreen for CalendarRoot {
                 let selector_id = occurrence_key
                     .as_ref()
                     .map_or_else(|| id.clone(), |key| format!("{id}/{key}"));
-                let meta = match event.location.as_deref().filter(|place| !place.is_empty()) {
+                let place = event
+                    .location
+                    .as_deref()
+                    .filter(|place| !place.is_empty())
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        let calendar = event.calendar_id.as_deref()?;
+                        b.run(&entity_reads::META_BY_ID, &Args::new().text("id", calendar))
+                            .ok()
+                            .and_then(|answer| answer.rows.into_iter().next())
+                            .map(|meta| meta.title)
+                    });
+                let meta = match place {
                     Some(place) => format!("{time} · {place}"),
                     None => time,
                 };
@@ -3978,12 +3990,17 @@ impl RoomScreen for OccurrenceTimeForm {
             .get(..10)
             .map(day_label)
             .unwrap_or_else(|| self.original_start.clone());
-        let context = format!("{} · {selected_day}", self.event_title);
+        let note = blocks::section(&mut b.sel, "section/scope", "")
+            .block(blocks::prose(&words::occurrence_timing_scope(EN)))
+            .into_block();
         room(wire::RoomKind::Editor, &self.key())
-            .title(&words::edit_occurrence_day(EN))
+            .title(&self.event_title)
             .ready(vec![
-                blocks::prose(&context),
-                blocks::prose(&words::occurrence_timing_scope(EN)),
+                blocks::hero(&words::edit_occurrence_day(EN))
+                    .leading()
+                    .line(&selected_day)
+                    .block(),
+                note,
                 block,
             ])
             .build()
