@@ -1821,6 +1821,12 @@ impl RoomScreen for PhotoViewer {
         }
         menu_items.push(blocks::menu_item(
             &mut b.sel,
+            "viewer/menu/slideshow",
+            &words::menu_slideshow(EN),
+            Handler::Open(format!("photos/slideshow/{}", self.id)),
+        ));
+        menu_items.push(blocks::menu_item(
+            &mut b.sel,
             "viewer/menu/download",
             &words::menu_download(EN),
             Handler::Tag("download".to_owned()),
@@ -2122,7 +2128,7 @@ impl RoomScreen for EditedCopyPage {
         let photo = match b.run(&reads::BY_ID, &Args::new().text("id", &self.source_id)) {
             Ok(answer) => answer.rows.into_iter().next(),
             Err(refused) => {
-                return room(wire::RoomKind::Sheet, &self.key())
+                return room(wire::RoomKind::PushedPage, &self.key())
                     .title(&words::edited_copy_title(EN))
                     .back(&mut b.sel, &words::title(EN))
                     .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
@@ -2130,14 +2136,14 @@ impl RoomScreen for EditedCopyPage {
             }
         };
         let Some(photo) = photo else {
-            return room(wire::RoomKind::Sheet, &self.key())
+            return room(wire::RoomKind::PushedPage, &self.key())
                 .title(&words::edited_copy_title(EN))
                 .back(&mut b.sel, &words::title(EN))
                 .failed(&mut b.sel, &words::not_found(EN), &shared::kit_done(EN))
                 .build();
         };
         if photo.form != "photo" {
-            return room(wire::RoomKind::Sheet, &self.key())
+            return room(wire::RoomKind::PushedPage, &self.key())
                 .title(&words::edited_copy_title(EN))
                 .back(&mut b.sel, &words::title(EN))
                 .ready(vec![blocks::prose(&words::edited_copy_source_invalid(EN))])
@@ -2150,7 +2156,7 @@ impl RoomScreen for EditedCopyPage {
             Handler::Tag("choose".to_owned()),
         )
         .into_block();
-        room(wire::RoomKind::Sheet, &self.key())
+        room(wire::RoomKind::PushedPage, &self.key())
             .title(&words::edited_copy_title(EN))
             .subtitle(&photo.title)
             .back(&mut b.sel, &words::title(EN))
