@@ -1,11 +1,14 @@
-//! The people on a document or a photograph: the section on its page, and the sheet that adds one.
+//! The people on a document or a photograph (the section on its page and the sheet that adds
+//! one), and the sheet that links a note, a person, a document or a photo to an item.
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::{entity as entity_reads, people as people_reads};
 use centraid_domain::read::Args;
+use centraid_search::{Answer as SearchAnswer, SearchRequest};
 use serde_json::json;
 
 use super::blocks::{self, glyph};
+use super::form::{self, Save};
 use super::frame::room;
 use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::selector::{Act, Handler};
@@ -13,6 +16,14 @@ use crate::strings::{Locale, fill, shared};
 
 const EN: Locale = Locale::En;
 const PREFIX: &str = "person-link/";
+const LINK_PREFIX: &str = "link-add/";
+const QUERY: &str = "link_query";
+const MATCHES: usize = 20;
+
+#[must_use]
+pub fn add_route(id: &str) -> String {
+    format!("{LINK_PREFIX}{id}")
+}
 
 #[derive(Clone, Copy)]
 pub enum Tie {
@@ -81,16 +92,90 @@ pub fn section(b: &mut Build<'_>, id: &str, tie: Tie) -> wire::RoomBlock {
 }
 
 pub fn registry() -> Registry {
-    Registry::new().with(Box::new(|key| {
-        let (rel, id) = key.strip_prefix(PREFIX)?.split_once('/')?;
-        let tie = [Tie::About, Tie::Depicts]
-            .into_iter()
-            .find(|tie| tie.rel() == rel)?;
-        Some(Box::new(Picker {
-            tie,
-            id: id.to_owned(),
+    Registry::new()
+        .with(Box::new(|key| {
+            let id = key.strip_prefix(LINK_PREFIX)?.to_owned();
+            Some(Box::new(LinkAdd { id }))
         }))
-    }))
+        .with(Box::new(|key| {
+            let (rel, id) = key.strip_prefix(PREFIX)?.split_once('/')?;
+            let tie = [Tie::About, Tie::Depicts]
+                .into_iter()
+                .find(|tie| tie.rel() == rel)?;
+            Some(Box::new(Picker {
+                tie,
+                id: id.to_owned(),
+            }))
+        }))
+}
+
+struct LinkAdd {
+    id: String,
+}
+
+impl RoomScreen for LinkAdd {
+    fn key(&self) -> String {
+        add_route(&self.id)
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let query = form::text(
+            &mut b.sel,
+            &mut b.ui.fields,
+            QUERY,
+            &shared::link_find(EN),
+            wire::RoomTextKind::Line,
+            "",
+            200,
+        )
+        .focused()
+        .build();
+        let mut content = vec![form::form(
+            vec![query],
+            Vec::new(),
+            Save::Autosave(form::autosave(wire::RoomAutosavePhase::Clean, "")),
+        )];
+        let term = b.ui.fields.value(QUERY).unwrap_or("").trim().to_owned();
+        if !term.is_empty() {
+            let kinds = ["note", "person", "document", "photo"]
+                .map(str::to_owned)
+                .to_vec();
+            let request =
+                SearchRequest::across(kinds, term, MATCHES).excluding(vec![self.id.clone()]);
+            if let Ok(SearchAnswer::Data { page, .. }) = b.door.search_page(&request) {
+                for hit in page.rows {
+                    content.push(
+                        blocks::row(
+                            &mut b.sel,
+                            &format!("pick/{}", hit.id),
+                            &hit.title,
+                            Handler::Tag(format!("pick:{}", hit.id)),
+                        )
+                        .meta(&super::link_picker::kind_word(&hit.entity))
+                        .into_block(),
+                    );
+                }
+            }
+        }
+        room(wire::RoomKind::Sheet, &self.key())
+            .title(&shared::link_add_title(EN))
+            .ready(content)
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+        let Some(target) = tag.strip_prefix("pick:") else {
+            return Outcome::default();
+        };
+        let act = Act::new("link.add", json!({ "a": self.id, "b": target }));
+        match e.door.act(&act) {
+            Ok(done) => Outcome {
+                nav: super::screen::Nav::Pop,
+                ..Outcome::done(&done.sentence, done.undo)
+            },
+            Err(refused) => Outcome::refuse(&refused.0),
+        }
+    }
 }
 
 struct Picker {

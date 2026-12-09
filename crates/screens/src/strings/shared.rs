@@ -225,6 +225,8 @@ catalog! {
     plain people_in_photo = ("People in this photo", "People in this photo");
     plain people_add = ("Add person", "Add person");
     plain people_none = ("No people yet.", "No people yet.");
+    plain link_find = ("Search your vault", "Search your vault");
+    plain link_add_title = ("Link something", "Link something");
     plain footer_linked_to = ("Linked to", "Linked to");
     plain footer_add_photo = ("Add photo", "Add photo");
     plain footer_add_file = ("Add file", "Add file");

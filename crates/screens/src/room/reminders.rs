@@ -2866,7 +2866,23 @@ impl RoomScreen for TaskDetailRoom {
         }
 
         if let Ok(connected) = super::link_picker::connected(b, &self.id) {
-            content.extend(connected.linked);
+            let mut linked = connected
+                .linked
+                .unwrap_or_else(|| blocks::linked(Vec::new()));
+            if let Some(wire::room_block::Kind::Linked(held)) = linked.kind.as_mut() {
+                held.heading = words::section_linked(EN);
+            }
+            content.push(linked);
+            content.push(
+                blocks::row(
+                    &mut b.sel,
+                    "linked/add",
+                    &words::link_add_row(EN),
+                    Handler::Open(super::person_links::add_route(&self.id)),
+                )
+                .mark(blocks::glyph_mark("Plus", ""))
+                .into_block(),
+            );
             content.extend(connected.mentioned);
             content.extend(connected.unlinked);
             content.extend(connected.around);
