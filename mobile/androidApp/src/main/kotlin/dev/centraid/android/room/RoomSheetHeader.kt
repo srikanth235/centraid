@@ -58,7 +58,7 @@ internal fun RoomSheetHeader(
     cancelFallback: String,
     onTap: (String) -> Unit,
 ) {
-    val cancel = save.cancel_selector_id.ifEmpty { cancelFallback }
+    val cancel = if (save.saved_label.isNotEmpty()) "" else save.cancel_selector_id.ifEmpty { cancelFallback }
     val ink = appAccent("")
     // At the largest text sizes the title takes its own line above the keys.
     val largest = rememberLargestText()
@@ -74,7 +74,9 @@ internal fun RoomSheetHeader(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Box(Modifier.widthIn(min = 76.dp)) {
-            if (cancel.isNotEmpty()) {
+            if (save.saved_label.isNotEmpty()) {
+                KitText(save.saved_label, KitType.Meta, Surface.meta, Modifier.testTag("form-saved"), maxLines = 1)
+            } else if (cancel.isNotEmpty()) {
                 IconKey(
                     iconKey = "X",
                     label = save.cancel_label.ifEmpty { KitWords.DISMISS },
