@@ -1732,7 +1732,7 @@ impl RoomScreen for PhotoViewer {
             ));
         }
         if !kept_in.is_empty() {
-            details_blocks.push(blocks::facts(kept_in));
+            details_blocks.push(blocks::inline_facts(kept_in));
         }
         if let Ok(labels) = b.run(
             &centraid_domain::apps::notes::NOTE_TAGS,

@@ -1850,7 +1850,14 @@ impl RoomScreen for TargetSheet {
             &currency,
             exponent,
             &fmt_minor(amount, &currency),
-        );
+        )
+        .accessory(blocks::action(
+            &mut b.sel,
+            "target/average",
+            &words::target_use_average(EN),
+            "",
+            Handler::Tag("target:average".to_owned()),
+        ));
         let carry_field = form::toggle(&mut b.sel, "carry", &words::target_carry(EN), carry)
             .hint(&words::target_carry_hint(EN));
         let save = Save::Explicit(form::explicit(
@@ -1865,13 +1872,7 @@ impl RoomScreen for TargetSheet {
                 drafted: false,
             },
         ));
-        let mut entry = blocks::section(&mut b.sel, "section/target", "").trailing(blocks::action(
-            &mut b.sel,
-            "target/average",
-            &words::target_use_average(EN),
-            "",
-            Handler::Tag("target:average".to_owned()),
-        ));
+        let mut entry = blocks::section(&mut b.sel, "section/target", "");
         entry = entry.block(form::form(
             vec![amount_field.build(), carry_field.build()],
             Vec::new(),
@@ -1892,17 +1893,13 @@ impl RoomScreen for TargetSheet {
         );
         let mut content = vec![facts, entry.into_block(), preview];
         if self.had_target {
-            content.push(
-                blocks::section(&mut b.sel, "section/remove", "")
-                    .trailing(blocks::destructive(
-                        &mut b.sel,
-                        "target/remove",
-                        &words::target_remove(EN),
-                        "",
-                        Handler::Tag("target:remove".to_owned()),
-                    ))
-                    .into_block(),
-            );
+            content.push(blocks::action_stack(vec![blocks::destructive(
+                &mut b.sel,
+                "target/remove",
+                &words::target_remove(EN),
+                "",
+                Handler::Tag("target:remove".to_owned()),
+            )]));
         }
         room(wire::RoomKind::Sheet, &self.key())
             .title(&fill(
@@ -2166,7 +2163,12 @@ impl RoomScreen for CashflowRoom {
                     &words::cashflow_net_caption(EN),
                     &[("amount", &fmt_minor(net, &currency))],
                 ))
-                .blocks(vec![chart, month])
+                .style(wire::RoomSectionStyle::Card)
+                .blocks(vec![
+                    blocks::prose(&words::cashflow_chart_summary(EN)),
+                    chart,
+                    month,
+                ])
                 .into_block(),
             );
         }
@@ -3984,14 +3986,20 @@ impl CsvImportRoom {
             .title(&words::csv_start_title(EN))
             .back(&mut b.sel, &words::title(EN))
             .ready(vec![
-                blocks::empty(
-                    glyph("Upload", "app.money"),
-                    &words::csv_start_heading(EN),
-                    &words::csv_start_body(EN),
-                    Some(pick),
-                ),
-                blocks::prose(&words::csv_start_privacy(EN)),
+                blocks::section(&mut b.sel, "section/invite", "")
+                    .style(wire::RoomSectionStyle::Card)
+                    .blocks(vec![
+                        blocks::empty(
+                            glyph("Upload", "app.money"),
+                            &words::csv_start_heading(EN),
+                            &words::csv_start_body(EN),
+                            Some(pick),
+                        ),
+                        blocks::prose(&words::csv_start_privacy(EN)),
+                    ])
+                    .into_block(),
                 blocks::section(&mut b.sel, "section/next", &words::csv_next_heading(EN))
+                    .style(wire::RoomSectionStyle::Card)
                     .block(blocks::prose(&words::csv_next_body(EN)))
                     .into_block(),
             ])
@@ -4061,6 +4069,7 @@ impl CsvImportRoom {
         };
         vec![
             blocks::figure_block(wire::RoomFigure {
+                compact: true,
                 label: account.to_owned(),
                 trailing: match (first, last) {
                     (Some(first), Some(last)) => fill(
@@ -4296,17 +4305,10 @@ impl RoomScreen for CsvImportRoom {
             "",
             Handler::Tag("csv:pick".to_owned()),
         );
-        blocks_out.push(
-            blocks::section(&mut b.sel, "section/file", &words::csv_file_heading(EN))
-                .trailing(choose_another)
-                .block(
-                    blocks::still_row(&mut b.sel, "csv/file", &self.file_label)
-                        .meta(&words::csv_file_kinds(EN))
-                        .into_block(),
-                )
-                .into_block(),
-        );
-
+        let file_row = blocks::still_row(&mut b.sel, "csv/file", &self.file_label)
+            .meta(&words::csv_file_kinds(EN))
+            .into_block();
+        let mut file_blocks = vec![file_row];
         let show_account = !is_ofx || ofx_choices.len() <= 1;
         if show_account {
             let options = accounts
@@ -4315,7 +4317,7 @@ impl RoomScreen for CsvImportRoom {
                     blocks::option(&account.id, &account.title, account.id == self.account_id)
                 })
                 .collect();
-            blocks_out.push(blocks::choice_block(blocks::choice(
+            file_blocks.push(blocks::choice_block(blocks::choice(
                 &mut b.sel,
                 "csv/account",
                 &words::csv_into(EN),
@@ -4336,7 +4338,7 @@ impl RoomScreen for CsvImportRoom {
                     )
                 })
                 .collect();
-            blocks_out.push(blocks::choice_block(blocks::choice(
+            file_blocks.push(blocks::choice_block(blocks::choice(
                 &mut b.sel,
                 "csv/ofx_statement",
                 &words::csv_ofx_statement(EN),
@@ -4364,7 +4366,7 @@ impl RoomScreen for CsvImportRoom {
                     )
                 })
                 .collect();
-            blocks_out.push(blocks::choice_block(blocks::choice(
+            file_blocks.push(blocks::choice_block(blocks::choice(
                 &mut b.sel,
                 "csv/ofx_statement",
                 &words::csv_ofx_account(EN),
@@ -4374,6 +4376,14 @@ impl RoomScreen for CsvImportRoom {
                 "csv:ofx_statement",
             )));
         }
+
+        blocks_out.push(
+            blocks::section(&mut b.sel, "section/file", &words::csv_file_heading(EN))
+                .trailing(choose_another)
+                .blocks(file_blocks)
+                .style(wire::RoomSectionStyle::Card)
+                .into_block(),
+        );
 
         let mut form_fields = Vec::new();
         let mut show_remember_layout = false;
@@ -4510,6 +4520,7 @@ impl RoomScreen for CsvImportRoom {
                     &words::csv_remember_layout(EN),
                     self.remember_layout,
                 )
+                .hint(&words::csv_remember_note(EN))
                 .build(),
             );
         }
@@ -4804,6 +4815,7 @@ impl ImportDone {
         let mut out = vec![
             blocks::prose(&words::csv_rows_in(EN)),
             blocks::figure_block(wire::RoomFigure {
+                compact: true,
                 label: self.account.clone(),
                 trailing: fill(
                     &words::csv_range(EN),
@@ -4877,19 +4889,25 @@ impl ImportDone {
         })
         .collect();
         vec![
-            blocks::still_row(&mut b.sel, "csv/file", file)
-                .meta(&self.account)
+            blocks::section(&mut b.sel, "section/result", "")
+                .style(wire::RoomSectionStyle::Card)
+                .blocks(vec![
+                    blocks::still_row(&mut b.sel, "csv/file", file)
+                        .meta(&self.account)
+                        .into_block(),
+                    blocks::empty(
+                        glyph("Check", "app.money"),
+                        &words::csv_import_no_changes(EN),
+                        &words::csv_import_up_to_date(EN),
+                        None,
+                    ),
+                    blocks::figure_block(wire::RoomFigure {
+                        columns,
+                        grid: true,
+                        ..Default::default()
+                    }),
+                ])
                 .into_block(),
-            blocks::empty(
-                glyph("Check", "app.money"),
-                &words::csv_import_no_changes(EN),
-                &words::csv_import_up_to_date(EN),
-                None,
-            ),
-            blocks::figure_block(wire::RoomFigure {
-                columns,
-                ..Default::default()
-            }),
             blocks::prose(&self.summary()),
         ]
     }

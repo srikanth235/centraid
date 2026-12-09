@@ -220,6 +220,7 @@ catalog! {
     plain csv_nothing_saved = ("Nothing is saved until you import.", "Nothing is saved until you import.");
     plain csv_start_over = ("Start over", "Start over");
     plain csv_sign_question = ("Which direction means money out?", "Which direction means money out?");
+    plain csv_remember_note = ("Saved only if you turn this on and import.", "Saved only if you turn this on and import.");
     plain csv_remember_layout = ("Remember this CSV layout", "Remember this CSV layout");
     plain csv_date_col = ("Date column", "Date column");
     plain csv_desc_col = ("Description column", "Description column");
