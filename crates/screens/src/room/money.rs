@@ -1288,6 +1288,7 @@ impl RoomScreen for ActivityRoom {
                     &crate::kit::civil::relative_day(EN, &day, &today),
                 )
                 .style(wire::RoomSectionStyle::Day)
+                .tone(wire::RoomTone::Accent)
                 .count_label(&total)
                 .blocks(rows);
                 if index == last && answer.next.is_some() {

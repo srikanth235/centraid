@@ -1570,7 +1570,7 @@ impl RoomScreen for MetricRoom {
             figure_block.note_tone = if *good {
                 wire::RoomTone::Net as i32
             } else {
-                wire::RoomTone::Neutral as i32
+                wire::RoomTone::Accent as i32
             };
         }
         content.push(blocks::figure_block(figure_block));
@@ -1638,7 +1638,7 @@ impl RoomScreen for MetricRoom {
                     vec![wire::RoomChartRule {
                         at: range.median,
                         label: words::chart_typical(EN),
-                        tone: wire::RoomTone::Neutral as i32,
+                        tone: wire::RoomTone::Accent as i32,
                     }]
                 })
                 .unwrap_or_default(),
