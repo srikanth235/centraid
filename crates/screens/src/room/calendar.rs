@@ -2987,6 +2987,7 @@ impl RoomScreen for EventDetailRoom {
         );
         let mut hero = blocks::hero(&event.title)
             .leading()
+            .carded()
             .noun(&words::event_noun(EN))
             .line(&when_text);
         let rule = event.rule.as_deref().filter(|s| !s.is_empty());
@@ -3107,12 +3108,7 @@ impl RoomScreen for EventDetailRoom {
                         .or(g.address.as_deref())
                         .or(g.person_id.as_deref())
                         .unwrap_or(&guest_fallback);
-                    let meta = match g.address.as_deref() {
-                        Some(addr) if g.name.is_some() => {
-                            format!("{addr} · {}", guest_status(&g.status))
-                        }
-                        _ => guest_status(&g.status),
-                    };
+                    let status = guest_status(&g.status);
                     if let Some(pid) = &g.person_id {
                         blocks::row(
                             &mut b.sel,
@@ -3120,11 +3116,11 @@ impl RoomScreen for EventDetailRoom {
                             label,
                             Handler::Open(format!("person/{pid}")),
                         )
-                        .meta(&meta)
+                        .trailing(&status, wire::RoomTone::Neutral)
                         .into_block()
                     } else {
                         blocks::still_row(&mut b.sel, &format!("guest/{}", g.id), label)
-                            .meta(&meta)
+                            .trailing(&status, wire::RoomTone::Neutral)
                             .into_block()
                     }
                 })

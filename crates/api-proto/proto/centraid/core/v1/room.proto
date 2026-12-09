@@ -738,6 +738,8 @@ message RoomHero {
   repeated RoomChip chips = 5;
   RoomAction primary = 6;
   RoomMenu menu = 7;
+  // The head and the facts block after it are one card; `noun` is its eyebrow in the app's colour.
+  bool carded = 9;
 }
 
 enum RoomFactKind {

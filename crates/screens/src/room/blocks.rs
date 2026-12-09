@@ -262,6 +262,12 @@ impl Hero {
     }
 
     #[must_use]
+    pub fn carded(mut self) -> Self {
+        self.0.carded = true;
+        self
+    }
+
+    #[must_use]
     pub fn primary(mut self, action: wire::RoomAction) -> Self {
         self.0.primary = Some(action);
         self
