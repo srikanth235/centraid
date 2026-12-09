@@ -362,25 +362,27 @@ public fun PushedPage(
                 "room-back",
                 onPress = onBack,
             )
-            Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (titleIcon.isNotEmpty() && titleColor != null) {
-                        CentraidIcon(titleIcon, tint = titleColor, size = 20.dp, modifier = Modifier.padding(end = 6.dp))
-                    }
-                    KitText(
-                        title,
-                        KitType.Section,
-                        titleColor ?: Surface.ink,
-                        modifier = Modifier.semantics { heading() }.let { if (titleTag != null) it.testTag(titleTag) else it },
-                        maxLines = 1,
-                    )
-                }
-                if (meta.isNotEmpty()) {
-                    KitText(meta, KitType.Meta, Surface.meta, Modifier.testTag("page-meta"))
-                }
-            }
+            Spacer(Modifier.weight(1f))
             if (more != null) HeaderVerb(more)
             if (trailing != null) HeaderVerb(trailing)
+        }
+        // A pushed page's title is large, under the back key (behaviour.md).
+        Column(Modifier.readableColumn(readable).padding(horizontal = KitGeometry.GUTTER)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (titleIcon.isNotEmpty() && titleColor != null) {
+                    CentraidIcon(titleIcon, tint = titleColor, size = 24.dp, modifier = Modifier.padding(end = 8.dp))
+                }
+                KitText(
+                    title,
+                    KitType.Title,
+                    titleColor ?: Surface.ink,
+                    modifier = Modifier.semantics { heading() }.let { if (titleTag != null) it.testTag(titleTag) else it },
+                    maxLines = 2,
+                )
+            }
+            if (meta.isNotEmpty()) {
+                KitText(meta, KitType.Meta, Surface.meta, Modifier.testTag("page-meta"))
+            }
         }
         Box(Modifier.weight(1f).readableColumn(readable)) { content() }
         Column(Modifier.readableColumn()) {

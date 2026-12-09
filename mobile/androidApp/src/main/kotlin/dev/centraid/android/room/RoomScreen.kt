@@ -605,12 +605,15 @@ internal fun RoomSheetBody(
         if (sheetSave != null) {
             RoomSheetHeader(title, sheetSave, room.header_?.back?.selector_id.orEmpty(), onTap)
         } else if (title.isNotEmpty()) {
-            KitText(
-                title,
-                KitType.Section,
-                Surface.ink,
-                Modifier.padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp).semantics { heading() },
-            )
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                KitText(title, KitType.Section, Surface.ink, Modifier.weight(1f).padding(vertical = 8.dp).semantics { heading() })
+                room.header_?.back?.selector_id?.takeIf(String::isNotEmpty)?.let { close ->
+                    IconKey("X", KitWords.DISMISS, close) { onTap(close) }
+                }
+            }
         }
         CompositionLocalProvider(LocalSaveInHeader provides (sheetSave != null)) {
             room.ready?.blocks?.forEach { block ->
