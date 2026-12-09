@@ -4351,7 +4351,6 @@ impl RoomScreen for DeleteChoice {
             ),
         ]));
         room(wire::RoomKind::Sheet, &self.key())
-            .title(&title)
             .ready(content)
             .build()
     }

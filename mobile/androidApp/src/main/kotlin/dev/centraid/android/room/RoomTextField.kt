@@ -123,6 +123,7 @@ internal fun RoomTextField(
     }
 
     val multiline = text.kind == RoomTextKind.ROOM_TEXT_KIND_PARAGRAPH
+    val search = text.kind == RoomTextKind.ROOM_TEXT_KIND_SEARCH
     val keyboardOptions = when (text.kind) {
         RoomTextKind.ROOM_TEXT_KIND_EMAIL -> KeyboardOptions(
             keyboardType = KeyboardType.Email,
@@ -137,6 +138,11 @@ internal fun RoomTextField(
         )
         RoomTextKind.ROOM_TEXT_KIND_NUMBER -> KeyboardOptions(keyboardType = KeyboardType.Number)
         RoomTextKind.ROOM_TEXT_KIND_PARAGRAPH -> KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
+        RoomTextKind.ROOM_TEXT_KIND_SEARCH -> KeyboardOptions(
+            capitalization = KeyboardCapitalization.None,
+            autoCorrectEnabled = false,
+            imeAction = ImeAction.Search,
+        )
         else -> KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
     }.let { options ->
         if (text.submit_selector_id.isEmpty()) options else options.copy(imeAction = ImeAction.Done)
@@ -173,8 +179,17 @@ internal fun RoomTextField(
                 .border(KitGeometry.HAIRLINE, borderColor, shape)
                 .padding(horizontal = 12.dp, vertical = 10.dp),
         ) {
+            val inset = if (search) 26.dp else 0.dp
+            if (search) {
+                CentraidIcon(
+                    "Search",
+                    tint = Surface.meta,
+                    size = 18.dp,
+                    modifier = Modifier.align(Alignment.CenterStart),
+                )
+            }
             if (fieldValue.text.isEmpty() && field.hint.isNotEmpty()) {
-                KitText(field.hint, KitType.Row, Surface.meta)
+                KitText(field.hint, KitType.Row, Surface.meta, Modifier.padding(start = inset))
             }
             BasicTextField(
                 value = fieldValue,
@@ -210,7 +225,7 @@ internal fun RoomTextField(
                 }),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(end = if (field.info_selector_id.isEmpty()) 0.dp else 32.dp)
+                    .padding(start = inset, end = if (field.info_selector_id.isEmpty()) 0.dp else 32.dp)
                     .focusRequester(focusRequester)
                     .testTag("${field.selector_id}-input")
                     .semantics {

@@ -100,11 +100,15 @@ struct RoomTextField: View {
                     .accessibilityHidden(true)
             }
             HStack(spacing: 8) {
+                if text.kind == .search {
+                    CentraidIconView(iconKey: "Search", tint: Surface.meta, size: 18)
+                        .accessibilityHidden(true)
+                }
                 inputControl
                     .accessibilityIdentifier(selectorID)
                     .accessibilityLabel(spokenLabel)
                     .focused($isFocused)
-                    .submitLabel(text.submitSelectorID.isEmpty ? .return : .next)
+                    .submitLabel(text.kind == .search ? .search : text.submitSelectorID.isEmpty ? .return : .next)
                     .onSubmit(submit)
                 if !infoSelectorID.isEmpty {
                     Button {
@@ -281,6 +285,10 @@ struct RoomTextField: View {
         case .number:
             TextField("", text: $typed, prompt: accessiblePrompt)
                 .keyboardType(.decimalPad)
+        case .search:
+            TextField("", text: $typed, prompt: accessiblePrompt)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled(true)
         case .line, .unspecified, .UNRECOGNIZED:
             if wrapsLine {
                 TextField("", text: $typed, prompt: accessiblePrompt, axis: .vertical)
