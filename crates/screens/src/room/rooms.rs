@@ -780,6 +780,17 @@ impl Rooms {
                 Some(tab),
             )?,
             Nav::Replace(key) => self.open(door, &key, tab, true)?,
+            Nav::Swap(key) => {
+                let opened = self.open(door, &key, tab, false)?;
+                if let Some(stack) = self.stacks.get_mut(tab)
+                    && from + 2 == stack.len()
+                {
+                    stack.remove(from);
+                    self.shown(tab, Move::Push)
+                } else {
+                    opened
+                }
+            }
             Nav::Pop => self.pop(door, tab)?,
             Nav::Stay => self
                 .top(tab)
@@ -1880,6 +1891,27 @@ mod hue_tests {
         }
     }
 
+    struct SwapRoom;
+
+    impl RoomScreen for SwapRoom {
+        fn key(&self) -> String {
+            "swapper".to_owned()
+        }
+
+        fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+            b.sel.on("swap", Handler::Tag("swap".to_owned()));
+            wire::Room::default()
+        }
+
+        fn on(&mut self, _: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+            if tag == "swap" {
+                Outcome::swap("child")
+            } else {
+                Outcome::default()
+            }
+        }
+    }
+
     #[derive(Default)]
     struct TestDoor {
         ready: Vec<u64>,
@@ -2123,6 +2155,57 @@ mod hue_tests {
         );
         assert!(rooms.stacks["main"][0].pending.is_empty());
         assert!(rooms.stacks["main"][0].deferred_effect_results.is_empty());
+    }
+
+    #[test]
+    fn a_swap_replaces_only_the_room_on_top_and_back_reveals_the_one_below() {
+        let registry = Registry::new()
+            .exact("effect", || {
+                Box::new(EffectRoom {
+                    child: false,
+                    push_after_result: false,
+                })
+            })
+            .exact("child", || {
+                Box::new(EffectRoom {
+                    child: true,
+                    push_after_result: false,
+                })
+            })
+            .exact("swapper", || Box::new(SwapRoom));
+        let door = TestDoor::default();
+        let mut rooms = Rooms::new(registry);
+        let root = rooms.open(&door, "effect", "main", true).unwrap();
+        let swapper = rooms.open(&door, "swapper", "main", false).unwrap();
+        let swapped = rooms
+            .event(
+                &door,
+                swapper.instance,
+                &wire::RoomEvent {
+                    kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
+                        selector_id: "swap".to_owned(),
+                    })),
+                },
+            )
+            .unwrap()
+            .expect("the swap shows the new room");
+        assert_eq!(swapped.movement, super::Move::Push);
+        assert_eq!(swapped.depth, 2);
+        assert_eq!(rooms.stacks["main"].len(), 2);
+        let back = rooms
+            .event(
+                &door,
+                swapped.instance,
+                &wire::RoomEvent {
+                    kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
+                        selector_id: "back".to_owned(),
+                    })),
+                },
+            )
+            .unwrap()
+            .expect("back shows the room below");
+        assert_eq!(back.instance, root.instance);
+        assert_eq!(back.movement, super::Move::Pop);
     }
 
     #[test]
