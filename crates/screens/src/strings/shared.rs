@@ -225,6 +225,12 @@ catalog! {
     plain people_in_photo = ("People in this photo", "People in this photo");
     plain people_add = ("Add person", "Add person");
     plain people_none = ("No people yet.", "No people yet.");
+    plain with_label = ("With", "With");
+    plain with_no_one = ("No one", "No one");
+    plain with_question = ("With {name}?", "With {name}?");
+    plain with_in_people = ("{name} is in your people.", "{name} is in your people.");
+    plain with_confirm = ("Confirm", "Confirm");
+    plain with_not_them = ("Not them", "Not them");
     plain link_find = ("Search your vault", "Search your vault");
     plain link_add_title = ("Link something", "Link something");
     plain footer_linked_to = ("Linked to", "Linked to");

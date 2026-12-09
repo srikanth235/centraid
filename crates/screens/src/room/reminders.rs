@@ -3290,6 +3290,25 @@ mod quick_add_tests {
     use super::{contains_date_word, contains_invalid_explicit_date, extract_typed_date};
 
     #[test]
+    fn quick_add_reads_a_trailing_time_and_never_a_bare_number() {
+        let read = |text| extract_typed_date(text, "2026-11-27", "2026-11-28");
+        assert_eq!(
+            read("Get passport photos tomorrow 10am"),
+            Some((
+                "Get passport photos".to_owned(),
+                "Tomorrow, 10:00".to_owned(),
+                "2026-11-28T10:00".to_owned(),
+            ))
+        );
+        assert_eq!(
+            read("Call the bank at 18:30").map(|(_, _, due)| due),
+            Some("2026-11-27T18:30".to_owned())
+        );
+        assert_eq!(read("Buy eggs 12"), None);
+        assert_eq!(read("Meet at 13pm"), None);
+    }
+
+    #[test]
     fn quick_add_parses_only_a_clear_trailing_date_and_validates_it() {
         assert_eq!(
             extract_typed_date("Pick up library books tomorrow", "2026-11-27", "2026-11-28"),
