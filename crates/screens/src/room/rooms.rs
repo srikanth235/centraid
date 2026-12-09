@@ -1439,6 +1439,16 @@ fn scrub_secret_block(block: &mut wire::RoomBlock) {
     }
 }
 
+fn status_icon(sentence: &str) -> &'static str {
+    if sentence == crate::strings::shared::version_restored(crate::strings::Locale::En) {
+        "History"
+    } else if sentence.to_lowercase().contains("to trash") {
+        "Trash"
+    } else {
+        ""
+    }
+}
+
 fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -> Then {
     let Some(handler) = entry.handlers.get(selector).cloned() else {
         return Then::Nothing;
@@ -1676,16 +1686,6 @@ fn take_outcome(entry: &mut Entry, outcome: Outcome) -> Nav {
     outcome.nav
 }
 
-fn status_icon(status: &Status) -> String {
-    let trashed = crate::strings::shared::trash_moved(crate::strings::Locale::En);
-    let trashed = trashed.trim_start_matches("{title}");
-    if !status.refused && status.sentence.ends_with(trashed) {
-        "Trash".to_owned()
-    } else {
-        String::new()
-    }
-}
-
 fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
     if entry.status.as_ref().is_some_and(|status| status.undo)
         && entry.status_undo_generation != Some(door.undo_generation())
@@ -1752,7 +1752,7 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
             action_selector_id: String::new(),
             refused: status.refused,
             kind: wire::StatusKind::Unspecified.into(),
-            icon: status_icon(status),
+            icon: status_icon(&status.sentence).to_owned(),
         });
         if status.undo {
             let id = sel.on("status/undo", Handler::Undo);

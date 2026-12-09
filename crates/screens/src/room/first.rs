@@ -206,13 +206,17 @@ pub fn first_open(b: &mut Build<'_>, card: FirstOpen<'_>) -> wire::RoomBlock {
         Tail::Write => words::first_open_write(EN),
     };
     let action = card.action.map(|(handler, label)| {
-        blocks::action(
+        let mut action = blocks::action(
             &mut b.sel,
             &format!("first/{}/action", card.app),
             &label,
             "Download",
             handler,
-        )
+        );
+        if matches!(card.app, "docs" | "money" | "health") {
+            action.icon = "Download".to_owned();
+        }
+        action
     });
     blocks::empty(glyph(card.icon, card.hue), &card.sentence, &tail, action)
 }

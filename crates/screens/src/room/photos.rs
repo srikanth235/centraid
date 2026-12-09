@@ -1224,13 +1224,14 @@ impl RoomScreen for LibraryPage {
             }
         } else if rows.is_empty() {
             if only_starred {
-                let clear_filters = blocks::action(
+                let mut clear_filters = blocks::action(
                     &mut b.sel,
                     "filters/clear",
                     &shared::kit_clear_filters(EN),
                     "Filter",
                     Handler::FilterClear,
                 );
+                clear_filters.quiet = true;
                 content.push(blocks::empty(
                     glyph("Image", "photos"),
                     &words::empty_filtered_photos(EN),
@@ -2201,6 +2202,7 @@ impl RoomScreen for EditedCopyPage {
             &words::edited_copy_choose(EN),
             Handler::Tag("choose".to_owned()),
         )
+        .chevron()
         .into_block();
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&words::edited_copy_title(EN))

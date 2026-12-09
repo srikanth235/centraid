@@ -240,6 +240,11 @@ pub(crate) fn kind_icon(kind: &str) -> &'static str {
         "locker_item" => "Key",
         "txn" | "account" => "Coin",
         "workout" => "Gym",
+        "folder" => "Folder",
+        "album" => "Image",
+        "notebook" => "FileText",
+        "calendar" => "CalendarBlank",
+        "task_list" | "list" => "CheckCircle",
         "thread" => "MessageCircle",
         _ => "Search",
     }
@@ -253,8 +258,8 @@ pub(super) fn result_row(
 ) -> wire::RoomRow {
     let summary: serde_json::Value = serde_json::from_str(&target.summary).unwrap_or_default();
     let mut meta = Vec::new();
-    // A workout is titled by its kind as often as by a name, so the row says what it is.
-    if target.entity == "workout" {
+    // A payment's row says what it is by its amount and category.
+    if target.entity != "txn" {
         meta.push(home::kind_label(&target.entity));
     }
     if target.in_earlier_version {
@@ -278,13 +283,13 @@ pub(super) fn result_row(
                 .filter(|s| !s.is_empty())
                 && (target.entity != "txn" || key != "category")
             {
-                meta.push(
-                    if key == "date" && matches!(target.entity.as_str(), "txn" | "workout") {
-                        crate::kit::civil::short_date(EN, text.get(..10).unwrap_or(text))
-                    } else {
-                        text.to_owned()
-                    },
-                );
+                let day = text
+                    .get(..10)
+                    .filter(|day| key == "date" && crate::kit::civil::epoch_day_of(day).is_some());
+                meta.push(day.map_or_else(
+                    || text.to_owned(),
+                    |day| crate::kit::civil::short_date(EN, day),
+                ));
             }
         }
         if target.entity == "txn"
@@ -311,9 +316,6 @@ pub(super) fn result_row(
             ));
         }
     }
-    if meta.is_empty() {
-        meta.push(home::kind_label(&target.entity));
-    }
     let app = app_of(&target.entity);
     let mark = if target.entity == "photo" {
         blocks::thumb_mark(&target.id, &target.title, app)
@@ -327,6 +329,7 @@ pub(super) fn result_row(
         .snippet(&target.snippet)
         .mark(mark)
         .build();
+    row.chevron = target.entity == "workout";
     if target.entity == "txn"
         && let (Some(minor), Some(currency)) = (
             summary
@@ -420,7 +423,7 @@ pub fn everywhere(sel: &mut Sel, ui: &Ui) -> Vec<wire::RoomBlock> {
         if hits.is_empty() {
             continue;
         }
-        let mut rows = hits
+        let rows = hits
             .into_iter()
             .map(|t| {
                 blocks::block(wire::room_block::Kind::Row(result_row(
@@ -431,18 +434,17 @@ pub fn everywhere(sel: &mut Sel, ui: &Ui) -> Vec<wire::RoomBlock> {
                 )))
             })
             .collect::<Vec<_>>();
-        rows.push(
-            blocks::row(
-                sel,
-                &format!("search/all/{app}"),
-                &shared::search_see_all(EN),
-                Handler::SearchApp(app.to_owned()),
-            )
-            .into_block(),
+        let see_all = blocks::action(
+            sel,
+            &format!("search/all/{app}"),
+            &shared::search_see_all(EN),
+            "",
+            Handler::SearchApp(app.to_owned()),
         );
         out.push(
             blocks::section(sel, &format!("search/section/{app}"), &app_label(app))
                 .hue(app)
+                .trailing(see_all)
                 .blocks(rows)
                 .into_block(),
         );
@@ -523,6 +525,10 @@ pub(super) fn decorate(
                 Handler::OpenSearchResult(target_route(target)),
             )
             .meta(&home::kind_label(&target.entity))
+            .mark(blocks::glyph_mark(
+                kind_icon(&target.entity),
+                app_of(&target.entity),
+            ))
             .build();
             row.title_highlights = target
                 .title_highlights

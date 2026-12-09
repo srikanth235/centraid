@@ -47,6 +47,7 @@ catalog! {
     plain app_reminders = ("Reminders", "Reminders");
 
     // ---- the tiles ----
+    plain tile_docs_added = ("Added {date}", "Added {date}");
     plain tile_docs_count_one = ("document", "document");
     plain tile_docs_count_many = ("documents", "documents");
     plain tile_notes_count_one = ("note", "note");
@@ -57,7 +58,7 @@ catalog! {
     plain tile_empty_calendar = ("Connect your calendar", "Connect your calendar");
     plain tile_empty_docs = ("Add a document", "Add a document");
     plain tile_empty_health = ("Connect Apple Health", "Connect Apple Health");
-    plain tile_empty_health_connect = ("Connect health data", "Connect health data");
+    plain tile_empty_health_connect = ("Connect Health", "Connect Health");
     plain tile_empty_locker = ("Set up Locker", "Set up Locker");
     plain tile_empty_money = ("Import a statement", "Import a statement");
     plain tile_empty_notes = ("Write your first note", "Write your first note");

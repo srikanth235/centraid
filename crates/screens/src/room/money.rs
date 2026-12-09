@@ -1210,13 +1210,14 @@ impl RoomScreen for ActivityRoom {
                 section = section.next_page(&mut b.sel, "section/activity/next");
                 vec![section.into_block()]
             } else if has_filters {
-                let clear = blocks::action(
+                let mut clear = blocks::action(
                     &mut b.sel,
                     "filters/clear",
                     &shared::kit_clear_filters(EN),
                     "Filter",
                     Handler::Tag("filters:clear".to_owned()),
                 );
+                clear.quiet = true;
                 vec![blocks::empty(
                     glyph("Search", "app.money"),
                     &words::empty_filtered(EN),
@@ -3526,21 +3527,21 @@ impl RoomScreen for TxnForm {
             },
         ));
 
-        let form_block = form::form(
-            vec![
-                amount_field.build(),
-                direction_field.build(),
-                account_field.build(),
-                title_field.build(),
-                date_field.build(),
-                memo_field.build(),
-                check_field.build(),
-                value_date_field.build(),
-                status_field.build(),
-            ],
-            vec![splits_repeat],
-            save,
-        );
+        let mut fields = vec![
+            amount_field.build(),
+            direction_field.build(),
+            account_field.build(),
+            title_field.build(),
+            date_field.build(),
+            memo_field.build(),
+        ];
+        // A line typed by hand has no bank-side facts to copy; they are corrected on edit.
+        if self.editing_id.is_some() {
+            fields.push(check_field.build());
+            fields.push(value_date_field.build());
+        }
+        fields.push(status_field.build());
+        let form_block = form::form(fields, vec![splits_repeat], save);
 
         let mut content = Vec::new();
         if self.editing_id.is_none() {
@@ -3552,6 +3553,8 @@ impl RoomScreen for TxnForm {
                     Handler::Open(IMPORT_CSV.to_owned()),
                 )
                 .meta(&words::more_import_meta(EN))
+                .mark(blocks::glyph_mark("Download", "app.money"))
+                .chevron()
                 .into_block(),
             );
         }
@@ -6439,7 +6442,7 @@ impl RulesRoom {
             &mut b.sel,
             "match",
             &words::field_rule_match(EN),
-            wire::RoomChoiceStyle::Segmented,
+            wire::RoomChoiceStyle::Menu,
             vec![
                 blocks::option(
                     "contains",
@@ -7222,7 +7225,7 @@ impl RoomScreen for RuleEditForm {
             &mut b.sel,
             "rule-match",
             &words::field_rule_match(EN),
-            wire::RoomChoiceStyle::Segmented,
+            wire::RoomChoiceStyle::Menu,
             vec![
                 blocks::option(
                     "contains",

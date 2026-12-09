@@ -589,6 +589,7 @@ fn fits(ty: ParamTy, value: &Bound) -> bool {
         (ParamTy::OptId, Bound::Blob(bytes)) => bytes.is_empty() || bytes.len() == 16,
         (ParamTy::Text, Bound::Text(_)) | (ParamTy::Int, Bound::Int(_)) => true,
         (ParamTy::Day, Bound::Text(text)) => is_day(text),
+        (ParamTy::Hash, Bound::Blob(bytes)) => bytes.len() == 32,
         _ => false,
     }
 }
@@ -635,6 +636,7 @@ fn placeholder(read: &ReadDecl, name: &str) -> Bound {
         Some(ParamTy::Day) => Bound::Text("2026-01-01".to_owned()),
         Some(ParamTy::Id) => Bound::Blob(vec![0u8; 16]),
         Some(ParamTy::OptId) => Bound::Blob(Vec::new()),
+        Some(ParamTy::Hash) => Bound::Blob(vec![0u8; 32]),
         _ => Bound::Text("x".to_owned()),
     }
 }

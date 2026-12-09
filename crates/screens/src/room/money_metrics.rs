@@ -639,7 +639,7 @@ impl RoomScreen for MatchConfirmRoom {
             Err(()) => {
                 return failed(
                     b,
-                    wire::RoomKind::Sheet,
+                    wire::RoomKind::PushedPage,
                     &self.key(),
                     &words::match_review_title(EN),
                     &words::match_candidates_title(EN),
@@ -686,7 +686,7 @@ impl RoomScreen for MatchConfirmRoom {
                 cancel: Handler::Tag("match:dismiss".to_owned()),
             },
         );
-        room(wire::RoomKind::Sheet, &self.key())
+        room(wire::RoomKind::PushedPage, &self.key())
             .title(&words::match_review_title(EN))
             .ready(vec![
                 blocks::section(&mut b.sel, "section/pair", "")

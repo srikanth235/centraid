@@ -173,7 +173,7 @@ message RoomStatusLine {
   StatusKind kind = 5;
   // As `StatusLine.seq`.
   uint64 seq = 6;
-  // A leading glyph; empty draws none.
+  // The glyph before the sentence (Trash, History); empty for none.
   string icon = 7;
 }
 
@@ -534,6 +534,8 @@ message RoomAction {
   bool destructive = 5;
   // The one filled key among a block of pills (a version's Restore).
   bool primary = 6;
+  // Drawn as an outline button, not the filled one (Clear filters on an empty list).
+  bool quiet = 7;
 }
 
 message RoomChip {

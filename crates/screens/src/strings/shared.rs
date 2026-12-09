@@ -65,6 +65,7 @@ catalog! {
     plain kit_band_home = ("Home", "Home");
     plain kit_band_more = ("More", "More");
     plain kit_cancel = ("Cancel", "Cancel");
+    plain field_required = ("Required", "Required");
     plain kit_clear_filters = ("Clear filters", "Clear filters");
     plain kit_clear_search = ("Clear search", "Clear search");
     plain kit_close_search = ("Close search", "Close search");
