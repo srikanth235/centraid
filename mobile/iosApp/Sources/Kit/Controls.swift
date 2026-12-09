@@ -486,6 +486,7 @@ struct ToolbarIconFace: View {
 /// a bare ring says nothing to VoiceOver, so it is named.
 struct KitSpinner: View {
     var label: String = ""
+    var size: CGFloat = 20
 
     @Environment(\.colorScheme) private var scheme
 
@@ -506,7 +507,7 @@ struct KitSpinner: View {
                         value: turning
                     )
             }
-            .frame(width: 20, height: 20)
+            .frame(width: size, height: size)
             .onAppear { turning = true }
             if !label.isEmpty {
                 Text(label)
