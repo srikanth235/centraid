@@ -9,7 +9,6 @@ use centraid_domain::read::Args;
 
 use super::blocks::{self, glyph};
 use super::calendar::{self, now_minute_of};
-use super::docs;
 use super::first;
 use super::frame::{self, room};
 use super::health;

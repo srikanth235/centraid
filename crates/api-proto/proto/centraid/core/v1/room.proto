@@ -173,6 +173,8 @@ message RoomStatusLine {
   StatusKind kind = 5;
   // As `StatusLine.seq`.
   uint64 seq = 6;
+  // The glyph before the sentence (Trash, History); empty for none.
+  string icon = 7;
 }
 
 message RoomSearch {

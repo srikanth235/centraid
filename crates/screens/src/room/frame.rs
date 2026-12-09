@@ -243,6 +243,7 @@ impl Frame {
         refused: bool,
     ) -> Self {
         self.0.status_line = Some(wire::RoomStatusLine {
+            icon: String::new(),
             sentence: sentence.to_owned(),
             action_label: undo_label.to_owned(),
             action_selector_id: if undo_label.is_empty() {
