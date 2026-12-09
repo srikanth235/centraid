@@ -833,6 +833,8 @@ enum RoomChoiceStyle {
   ROOM_CHOICE_STYLE_GLYPHS = 61;
   // The current option as a link in the app's colour with a chevron, left-aligned under the title; a tap opens the options as a menu (Money's month).
   ROOM_CHOICE_STYLE_LINK = 62;
+  // Rows with a radio circle leading each option, the chosen one filled (the custom repeat's end).
+  ROOM_CHOICE_STYLE_RADIO = 63;
 }
 
 message RoomChoice {
