@@ -118,25 +118,30 @@ pub fn welcome_on(door: &dyn Door, tag: &str) -> Option<Outcome> {
 pub fn welcome(b: &mut Build<'_>) -> wire::Room {
     let facts = [
         (
-            words::first_launch_house_title(EN),
-            words::first_launch_house_body(EN),
-            "Grid",
+            blocks::ROOM_A,
+            words::first_launch_apps_title(EN),
+            words::first_launch_apps_body(EN),
         ),
         (
-            words::first_launch_assistant_title(EN),
-            words::first_launch_assistant_body(EN),
-            "Sparkle",
+            blocks::ROOM_B,
+            words::first_launch_backups_title(EN),
+            words::first_launch_backups_body(EN),
         ),
         (
-            words::first_launch_backup_title(EN),
-            words::first_launch_backup_body(EN),
-            "Lock",
+            blocks::ROOM_C,
+            words::first_launch_chat_title(EN),
+            words::first_launch_chat_body(EN),
+        ),
+        (
+            blocks::ROOM_D,
+            words::first_launch_data_title(EN),
+            words::first_launch_data_body(EN),
         ),
     ];
     let points = facts
         .iter()
-        .map(|(title, body, icon)| wire::RoomIntroPoint {
-            glyph: Some(glyph(icon, "")),
+        .map(|(room, title, body)| wire::RoomIntroPoint {
+            glyph: Some(blocks::mark_glyph(*room)),
             title: title.clone(),
             body: body.clone(),
         })

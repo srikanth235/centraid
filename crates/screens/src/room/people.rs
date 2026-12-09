@@ -879,7 +879,7 @@ impl RoomScreen for TouchPage {
                 &words::add_person(EN),
                 Handler::Open(NEW_PERSON.to_owned()),
             );
-        frame = frame.band(people_band(b, TOUCH)).outline_add_keys();
+        frame = frame.band(people_band(b, TOUCH));
         let read = read_person_pages_up_to(b, &reads::ROSTER, Args::new(), MAX_ROSTER_PEOPLE)
             .and_then(|roster| {
                 let recent = b.run(&reads::RECENT_TOUCHES, &Args::new())?;
@@ -893,10 +893,6 @@ impl RoomScreen for TouchPage {
                     .build();
             }
         };
-        if window.is_empty() || !first::holds(b, "person") {
-            let card = people_card(b, home_words::first_open_touch(EN));
-            return frame.ready(vec![card]).build();
-        }
         let starred_only = b.ui.is_filtered(FILTER_STARRED);
         let mut item = blocks::menu_item(
             &mut b.sel,
@@ -908,6 +904,10 @@ impl RoomScreen for TouchPage {
         let shows = blocks::menu_section(&words::filter_section_show(EN), vec![item]);
         let funnel = blocks::menu("filter", vec![shows], &mut b.sel);
         frame = frame.filter(&mut b.sel, funnel, b.ui);
+        if window.is_empty() || !first::holds(b, "person") {
+            let card = people_card(b, home_words::first_open_touch(EN));
+            return frame.ready(vec![card]).build();
+        }
         window.retain(|person| !starred_only || person.starred_at.is_some());
         with_derived_contacts(b, &mut window);
         let today = b.door.today();
@@ -1353,8 +1353,7 @@ impl RoomScreen for PeopleList {
                 &words::add_person(EN),
                 Handler::Open(NEW_PERSON.to_owned()),
             )
-            .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
-            .outline_add_keys();
+            .search(&mut b.sel, b.ui, &words::search_placeholder(EN));
 
         if !b.ui.selecting() {
             frame = frame.band(people_band(b, PEOPLE));
@@ -4599,7 +4598,7 @@ fn short_day(iso: &str) -> &str {
 }
 
 /// A person's avatar: their initials on the identity hue of their id, so a person keeps one colour.
-fn avatar(name: &str, id: &str) -> wire::RoomMark {
+pub(super) fn avatar(name: &str, id: &str) -> wire::RoomMark {
     blocks::initials_mark(&initials(name), centraid_design::identity_hue_key(id), true)
 }
 

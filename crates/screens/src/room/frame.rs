@@ -100,7 +100,6 @@ impl Frame {
             label: label.to_owned(),
             enabled: true,
             menu: None,
-            outlined: false,
         });
         self
     }
@@ -126,17 +125,6 @@ impl Frame {
                 )
                 .collect(),
         });
-        self
-    }
-
-    /// Draw the add keys outlined (People).
-    #[must_use]
-    pub fn outline_add_keys(mut self) -> Self {
-        for key in &mut self.header().keys {
-            if key.role == wire::RoomKeyRole::Add as i32 {
-                key.outlined = true;
-            }
-        }
         self
     }
 
@@ -179,7 +167,6 @@ impl Frame {
             label: label.to_owned(),
             enabled: true,
             menu: Some(menu),
-            outlined: false,
         });
         self
     }
@@ -194,7 +181,6 @@ impl Frame {
             label: label.to_owned(),
             enabled: true,
             menu: Some(menu),
-            outlined: false,
         });
         self
     }

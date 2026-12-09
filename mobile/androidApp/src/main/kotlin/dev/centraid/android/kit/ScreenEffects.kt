@@ -512,7 +512,7 @@ private tailrec fun Context.activity(): Activity? = when (this) {
     else -> null
 }
 
-private fun hapticOf(kind: HapticKind): Int = when (kind) {
+internal fun hapticOf(kind: HapticKind): Int = when (kind) {
     HapticKind.HAPTIC_KIND_SELECTION -> HapticFeedbackConstants.CLOCK_TICK
     HapticKind.HAPTIC_KIND_SUCCESS ->
         if (android.os.Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.LONG_PRESS

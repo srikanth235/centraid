@@ -55,6 +55,7 @@ fn tile(
             hue_key: hue.to_owned(),
             tinted: false,
             filled: false,
+            mark: None,
         }),
         a11y_label,
         trailing: String::new(),

@@ -9,6 +9,13 @@ struct BarePaper: View {
     }
 }
 
+private extension Centraid_Core_V1_Room {
+    var isLoading: Bool {
+        if case .loading? = state { return true }
+        return false
+    }
+}
+
 struct RoomHostView: View {
     @ObservedObject var store: RoomStore
 
@@ -19,6 +26,9 @@ struct RoomHostView: View {
             if let shown = store.topRoom {
                 RoomView(shown: shown, store: store)
                     .id(shown.instance)
+                    .onChange(of: shown.room.isLoading, initial: true) { _, loading in
+                        if !loading { LaunchHandoff.shared.firstScreenDrawn() }
+                    }
             } else {
                 BarePaper()
             }
@@ -88,6 +98,11 @@ struct RoomView: View {
     private var room: Centraid_Core_V1_Room { shown.room }
 
     private var lockedUp: Bool { room.hasHeader && room.header.hasLockup }
+
+    private var hasSetupCard: Bool {
+        guard case .ready(let ready)? = room.state else { return false }
+        return ready.blocks.contains { if case .setup? = $0.kind { true } else { false } }
+    }
 
     /// A pushed page draws its title large at the top of its content, under the round back key, and
     /// scrolls it away with the content; a hero first (a person, a workout) is the title itself.
@@ -215,6 +230,7 @@ struct RoomView: View {
                 store.sendCanvas(instance: shown.instance, event: event)
             },
             photoPaths: { refs in await store.photoContentPaths(refs, instance: shown.instance) },
+            videoPath: { ref in await store.photoVideoPath(ref, instance: shown.instance) },
             documentFile: { hash in await store.documentFile(hash) },
             photoScope: "\(store.photoContentScope.uuidString):\(shown.instance)"
         )
@@ -288,6 +304,7 @@ struct RoomView: View {
             }
         }
         .environment(\.proseCard, room.kind == .home)
+        .modifier(CourtyardLanding(selector: room.hasHeader && room.header.hasLockup ? room.header.lockup.landedSelectorID : "", hasCard: hasSetupCard, onTap: callbacks.tap))
         .background((room.kind == .systemPlace || room.plainPage ? Surface.plainPage : Surface.page).ignoresSafeArea())
         .navigationTitle(room.header.title)
         .navigationBarTitleDisplayMode(.inline)
@@ -416,6 +433,9 @@ struct RoomView: View {
                     .environment(\.saveInHeader, headerSave != nil)
             }
 
+            if room.hasFoot {
+                roomFoot
+            }
             if room.hasStatusLine, !room.statusLine.sentence.isEmpty {
                 RoomStatusLineView(status: room.statusLine, onTap: callbacks.tap)
                     .padding(.bottom, 12)
@@ -540,7 +560,8 @@ struct RoomView: View {
                 restore: room.hasRestore ? room.restore : nil,
                 restoredAnchor: $restoredAnchor,
                 readable: readable,
-                callbacks: callbacks
+                callbacks: callbacks,
+                pullsMark: lockedUp
             )
         } else if let search {
             ScrollView {
@@ -580,6 +601,30 @@ struct RoomView: View {
     }
 
     @ViewBuilder
+    private var roomFoot: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !room.footCaption.isEmpty {
+                Text(room.footCaption)
+                    .kitType(.meta)
+                    .foregroundStyle(Surface.meta)
+                    .accessibilityIdentifier("room-foot-caption")
+            }
+            KitInkButton(label: room.foot.label, identifier: room.foot.selectorID) {
+                callbacks.tap(room.foot.selectorID)
+            }
+            .disabled(!room.foot.enabled)
+            if !room.footNote.isEmpty {
+                Text(room.footNote)
+                    .kitType(.meta)
+                    .foregroundStyle(Surface.meta)
+                    .accessibilityIdentifier("room-foot-note")
+            }
+        }
+        .padding(.horizontal, CentraidGeometry.pageMargin)
+        .padding(.vertical, 12)
+    }
+
+    @ViewBuilder
     private var roomBottomChrome: some View {
         VStack(spacing: 0) {
             if case .ready(let ready)? = room.state {
@@ -605,26 +650,7 @@ struct RoomView: View {
             } else if room.hasActionBar {
                 RoomActionBarView(bar: room.actionBar, onTap: callbacks.tap)
             } else if room.hasFoot {
-                VStack(alignment: .leading, spacing: 8) {
-                    if !room.footCaption.isEmpty {
-                        Text(room.footCaption)
-                            .kitType(.meta)
-                            .foregroundStyle(Surface.meta)
-                            .accessibilityIdentifier("room-foot-caption")
-                    }
-                    KitInkButton(label: room.foot.label, identifier: room.foot.selectorID) {
-                        callbacks.tap(room.foot.selectorID)
-                    }
-                    .disabled(!room.foot.enabled)
-                    if !room.footNote.isEmpty {
-                        Text(room.footNote)
-                            .kitType(.meta)
-                            .foregroundStyle(Surface.meta)
-                            .accessibilityIdentifier("room-foot-note")
-                    }
-                }
-                .padding(.horizontal, CentraidGeometry.pageMargin)
-                .padding(.vertical, 12)
+                roomFoot
             } else if room.hasSearch, room.search.open {
                 RoomSearchBar(search: room.search, callbacks: callbacks)
                     .id(room.search.selectorID)
@@ -689,6 +715,7 @@ private struct RoomReadyContent: View {
     @Binding var restoredAnchor: String
     let readable: Bool
     let callbacks: RoomCallbacks
+    var pullsMark = false
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -741,6 +768,7 @@ private struct RoomReadyContent: View {
                     }
                     .readableColumn(readable)
                     .padding(.bottom, 16)
+                    .modifier(PullToTurn(on: pullsMark))
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .contentMargins(.bottom, 12, for: .scrollContent)
@@ -878,6 +906,7 @@ private struct RoomReadyContent: View {
     private func blockAnchor(_ block: Centraid_Core_V1_RoomBlock) -> String {
         switch block.kind {
         case .row(let row)?: return row.selectorID
+        case .setup?: return "room-setup"
         case .section(let section)?: return section.selectorID
         case .figure(let figure)?: return figure.selectorID
         case .choice(let choice)?: return choice.selectorID

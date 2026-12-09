@@ -10,7 +10,7 @@ use super::blocks;
 use super::form;
 use super::screen::{Build, Event, Input, Outcome};
 use super::selector::{Act, Handler};
-use crate::strings::{Locale, fill, reminders as words, shared};
+use crate::strings::{Locale, fill, photos, reminders as words, shared};
 
 const EN: Locale = Locale::En;
 const PREFIX: &str = "capture:staged:";
@@ -93,8 +93,8 @@ pub(super) fn fields(b: &mut Build<'_>) -> Vec<wire::RoomField> {
     fields
 }
 
-/// The rows under the form: link matches, what is staged, and the bar of keys.
-pub(super) fn blocks_under(b: &mut Build<'_>) -> Vec<wire::RoomBlock> {
+/// The link matches under the title, which scroll with the page.
+pub(super) fn matches(b: &mut Build<'_>) -> Vec<wire::RoomBlock> {
     let staged = load(&mut b.ui.fields);
     let mut out = Vec::new();
     if staged.panel == "link" {
@@ -126,6 +126,14 @@ pub(super) fn blocks_under(b: &mut Build<'_>) -> Vec<wire::RoomBlock> {
             }
         }
     }
+    out
+}
+
+/// What is staged and the bar of keys, as the page's own pinned section so both shells float it
+/// above the keyboard; `understood` lights the Date key for a date read from the typed title.
+pub(super) fn keys(b: &mut Build<'_>, understood: bool) -> wire::RoomBlock {
+    let staged = load(&mut b.ui.fields);
+    let mut out = Vec::new();
     for (id, title, kind) in &staged.links {
         out.push(
             blocks::still_row(&mut b.sel, &format!("capture/link/{id}"), title)
@@ -142,14 +150,17 @@ pub(super) fn blocks_under(b: &mut Build<'_>) -> Vec<wire::RoomBlock> {
                 .into_block(),
         );
     }
-    if let Some(photo) = &staged.photo {
+    if staged.photo.is_some() {
         out.push(
-            blocks::still_row(&mut b.sel, "capture/photo", &photo.name)
+            blocks::still_row(&mut b.sel, "capture/photo", &photos::photos_count(EN, 1))
                 .meta(&shared::footer_photo(EN))
                 .remove_key(
                     &mut b.sel,
                     "capture/photo/remove",
-                    &fill(&shared::link_remove_named(EN), &[("title", &photo.name)]),
+                    &fill(
+                        &shared::link_remove_named(EN),
+                        &[("title", &photos::photos_count(EN, 1))],
+                    ),
                     Handler::Tag(format!("{PREFIX}nophoto")),
                 )
                 .into_block(),
@@ -184,7 +195,7 @@ pub(super) fn blocks_under(b: &mut Build<'_>) -> Vec<wire::RoomBlock> {
             "date",
             words::capture_date(EN),
             "Calendar",
-            !staged.due.is_empty(),
+            understood || !staged.due.is_empty(),
         ),
         key(
             b,
@@ -209,13 +220,11 @@ pub(super) fn blocks_under(b: &mut Build<'_>) -> Vec<wire::RoomBlock> {
             staged.photo.is_some(),
         ),
     ];
-    out.push(
-        blocks::section(&mut b.sel, "section/capture-keys", "")
-            .pinned()
-            .block(blocks::action_pills(keys))
-            .into_block(),
-    );
-    out
+    out.push(blocks::action_pills(keys));
+    blocks::section(&mut b.sel, "section/capture-keys", "")
+        .pinned()
+        .blocks(out)
+        .into_block()
 }
 
 /// Answers the bar's own tags; `None` for any other tag.

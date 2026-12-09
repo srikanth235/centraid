@@ -236,6 +236,7 @@ pub fn line(
     let when = ago(locale, acked, now_ms);
     let count = grouped(reading.unconfirmed());
     let stood = backlog_old(reading, now_ms, running);
+    let mut backlog = false;
     let sentence = if whole {
         fill(&words::backup_line_done(locale), &[("when", &when)])
     } else if let Some(oldest) = reading
@@ -243,6 +244,7 @@ pub fn line(
         .filter(|at| stood && now_ms - *at > STALE_MS)
         .map(|at| ago(locale, at, now_ms))
     {
+        backlog = true;
         fill(
             &words::backup_line_backlog(locale, reading.unconfirmed()),
             &[("count", &count), ("when", &oldest)],
@@ -285,6 +287,11 @@ pub fn line(
                 ("waiting", &reasons),
             ],
         )
+    };
+    let detail = if backlog && reading.records_held() {
+        fill(&words::backup_detail_records(locale), &[("when", &when)])
+    } else {
+        detail
     };
     let built = wire::BackupLine {
         waiting,

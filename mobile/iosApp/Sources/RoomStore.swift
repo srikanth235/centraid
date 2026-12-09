@@ -525,7 +525,11 @@ final class RoomStore: ObservableObject {
         HealthGlanceWriter.clear()
     }
 
-    func photoContentPaths(_ references: [String], instance: UInt64) async -> [String: String] {
+    func photoContentPaths(
+        _ references: [String],
+        instance: UInt64,
+        accepts: @Sendable (String) -> Bool = RoomStore.drawsWhole
+    ) async -> [String: String] {
         let refs = Array(Set(references.filter(Self.isOpaquePhotoReference))).sorted()
         guard !refs.isEmpty else { return [:] }
         guard isActivePhotoRoom(instance) else { return [:] }
@@ -549,7 +553,7 @@ final class RoomStore: ObservableObject {
                 case .contentUrls(let answer)? = response.kind
             else { continue }
             guard !Task.isCancelled, isActivePhotoRoom(instance) else { return [:] }
-            for url in answer.urls where url.source == .store && url.embeddable && Self.drawsWhole(url.mediaType) {
+            for url in answer.urls where url.source == .store && url.embeddable && accepts(url.mediaType) {
                 guard slice.contains(url.contentID), url.hasPath, !url.path.isEmpty,
                       FileManager.default.fileExists(atPath: url.path)
                 else { continue }
@@ -557,6 +561,10 @@ final class RoomStore: ObservableObject {
             }
         }
         return Task.isCancelled || !isActivePhotoRoom(instance) ? [:] : paths
+    }
+
+    func photoVideoPath(_ reference: String, instance: UInt64) async -> String? {
+        await photoContentPaths([reference], instance: instance, accepts: { $0.hasPrefix("video/") })[reference]
     }
 
     /// The file a document preview draws from: the blob named by its hex hash, fetched into the Store when it is not there.
@@ -2513,6 +2521,12 @@ final class RoomStore: ObservableObject {
             UIApplication.shared.open(url, options: [:]) { [weak self] opened in
                 self?.answer(effect, instance: instance, done: opened)
             }
+        case .setAppIcon(let icon)?:
+            switch await AppIconPerformer.set(icon.name) {
+            case .done: answer(effect, instance: instance, done: true)
+            case .unsupported: answer(effect, instance: instance, failed: EffectReason.unsupported)
+            case .failed: answer(effect, instance: instance, failed: EffectReason.failed)
+            }
         case .openURL(let open)?:
             let dials = open.url.hasPrefix("tel:") || open.url.hasPrefix("sms:")
             guard let url = URL(string: dials ? open.url.replacingOccurrences(of: " ", with: "") : open.url),
@@ -2628,6 +2642,7 @@ final class RoomStore: ObservableObject {
                     else { return }
                     self.ownerContext = nil
                     self.activeOwnerCheck = nil
+                    if passed { CourtyardMoments.shared.doorsOpened() }
                     self.answer(effect, instance: instance, outcome: Self.ownerCheckOutcome(
                         available: true, errorCode: (error as? LAError)?.code.rawValue, passed: passed
                     ))

@@ -259,14 +259,22 @@ struct RoomChatThreadBlock: View {
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.leading, 64)
                 .contextMenu { holdMenu(message) }
-        } else if !message.text.isEmpty {
-            Text(message.text)
-                .kitScaledFont(16)
-                .lineSpacing(6)
-                .foregroundStyle(Surface.ink)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.trailing, 24)
-                .textSelection(.enabled)
+        } else if !message.text.isEmpty || message.streaming {
+            if message.streaming {
+                ThinkingMark(size: 22, thinking: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .transition(.opacity)
+                    .accessibilityHidden(true)
+            }
+            if !message.text.isEmpty {
+                Text(message.text)
+                    .kitScaledFont(16)
+                    .lineSpacing(6)
+                    .foregroundStyle(Surface.ink)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.trailing, 24)
+                    .textSelection(.enabled)
+            }
         }
         if !message.chips.isEmpty {
             HStack(spacing: 6) {
@@ -651,14 +659,21 @@ struct ChatSetupView: View {
 
     private func progress(_ progress: Centraid_Core_V1_RoomChatProgress) -> some View {
         VStack(spacing: 6) {
-            GeometryReader { geometry in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Surface.line)
-                    Capsule().fill(Surface.ink)
-                        .frame(width: geometry.size.width * CGFloat(min(progress.fractionMilli, 1000)) / 1000)
+            if progress.courtyard {
+                CourtyardLoader(size: 56)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .accessibilityHidden(true)
+            } else {
+                GeometryReader { geometry in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Surface.line)
+                        Capsule().fill(Surface.ink)
+                            .frame(width: geometry.size.width * CGFloat(min(progress.fractionMilli, 1000)) / 1000)
+                    }
                 }
+                .frame(height: 4)
             }
-            .frame(height: 4)
             HStack {
                 Text(progress.label)
                 Spacer()

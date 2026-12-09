@@ -1,5 +1,6 @@
 //! What a page is connected to, and how a connection comes off. A connection is made by `@` in
-//! a text field (`room::mention`); there is no other way to add one.
+//! a text field (`room::mention`); a page has no Add link. The one other way is the quick-add
+//! row's Link key (`reminders_staged`), which stages a link before the reminder exists.
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::entity as entity_reads;
@@ -217,6 +218,8 @@ pub(super) fn kind_word(kind: &str) -> String {
         "document" => shared::link_kind_document(EN),
         "note" => shared::link_kind_note(EN),
         "person" => shared::link_kind_person(EN),
+        "account" => shared::link_kind_account(EN),
+        "place" => shared::link_kind_place(EN),
         "event" => shared::link_kind_event(EN),
         "photo" => shared::link_kind_photo(EN),
         "task" => shared::link_kind_task(EN),

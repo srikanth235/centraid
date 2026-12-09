@@ -61,7 +61,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import dev.centraid.android.kit.rememberReducedMotion
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.onSizeChanged
@@ -283,10 +285,16 @@ private fun RoomStandardLayout(
             .collect { (selector, fraction) -> onScrolled(selector, fraction) }
     }
 
+    val pullPx = with(density) { PULL_TURN_FULL.toPx() }
+    val reduced = rememberReducedMotion()
+    val pull = remember(room.key, pullPx, reduced) {
+        LockupPull(pullPx, enabled = !reduced && room.header_?.lockup != null) { !listState.canScrollBackward }
+    }
     CompositionLocalProvider(
         LocalPhotoScrollAway provides photoAway,
         LocalPhotoScrollDate provides photoDate,
         LocalOverMedia provides photoLibrary,
+        LocalLockupTurn provides { pull.degrees },
     ) {
     Column(
         modifier
@@ -330,6 +338,7 @@ private fun RoomStandardLayout(
             Modifier
                 .weight(1f)
                 .fillMaxWidth()
+                .nestedScroll(pull)
                 .then(if (fullWidthCanvas) Modifier else Modifier.readableColumn()),
         ) {
             when {
@@ -409,7 +418,9 @@ private fun RoomStandardLayout(
                                     block,
                                     onTap = onTap,
                                     onChange = onChange,
-                                    modifier = if ((block.intro != null && readyBlocks.size == 1) || block.chat_thread != null) {
+                                    modifier = if (block.intro != null && readyBlocks.size == 1) {
+                                        Modifier.heightIn(min = with(density) { listState.layoutInfo.viewportSize.height.toDp() })
+                                    } else if (block.chat_thread != null) {
                                         Modifier.fillParentMaxHeight()
                                     } else {
                                         Modifier.padding(bottom = 8.dp)
@@ -480,30 +491,7 @@ private fun RoomStandardLayout(
                 when {
                     room.selection?.on == true -> RoomSelectionSlot(room.selection!!, onTap)
                     room.search?.open_ == true -> RoomSearchSlot(room.search!!, onTap, onChange)
-                    room.foot != null -> Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                        if (room.foot_caption.isNotEmpty()) {
-                            KitText(
-                                room.foot_caption,
-                                KitType.Meta,
-                                Surface.meta,
-                                Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("room-foot-caption"),
-                            )
-                        }
-                        InkButton(
-                            label = room.foot!!.label,
-                            enabled = room.foot!!.enabled,
-                            testTag = room.foot!!.selector_id,
-                            onPress = { onTap(room.foot!!.selector_id) },
-                        )
-                        if (room.foot_note.isNotEmpty()) {
-                            KitText(
-                                room.foot_note,
-                                KitType.Meta,
-                                Surface.meta,
-                                Modifier.fillMaxWidth().padding(top = 8.dp).testTag("room-foot-note"),
-                            )
-                        }
-                    }
+                    room.foot != null -> RoomFoot(room, onTap)
                     room.action_bar != null -> RoomActionBarSlot(room.action_bar!!, onTap)
                     showBand -> {
                         val zoom = room.ready?.blocks?.firstOrNull()?.photo_grid
@@ -599,6 +587,35 @@ internal fun RoomSheetModal(
 }
 
 @Composable
+internal fun RoomFoot(room: Room, onTap: (String) -> Unit) {
+    val foot = room.foot ?: return
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        if (room.foot_caption.isNotEmpty()) {
+            KitText(
+                room.foot_caption,
+                KitType.Meta,
+                Surface.meta,
+                Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("room-foot-caption"),
+            )
+        }
+        InkButton(
+            label = foot.label,
+            enabled = foot.enabled,
+            testTag = foot.selector_id,
+            onPress = { onTap(foot.selector_id) },
+        )
+        if (room.foot_note.isNotEmpty()) {
+            KitText(
+                room.foot_note,
+                KitType.Meta,
+                Surface.meta,
+                Modifier.fillMaxWidth().padding(top = 8.dp).testTag("room-foot-note"),
+            )
+        }
+    }
+}
+
+@Composable
 internal fun RoomSheetBody(
     room: Room,
     onTap: (String) -> Unit,
@@ -638,6 +655,7 @@ internal fun RoomSheetBody(
                 RoomBlockView(block, onTap = onTap, onChange = onChange, onCanvas = onCanvas)
             }
         }
+        RoomFoot(room, onTap)
         room.status_line?.let { RoomStatusLineSlot(it, onTap) }
     }
 }
@@ -852,17 +870,8 @@ private fun RoomKeyButton(key: RoomKey, onTap: (String) -> Unit) {
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                if (key.outlined) {
-                    Box(
-                        Modifier.size(38.dp).clip(CircleShape).border(1.5.dp, Surface.ink, CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CentraidIcon(key.icon.ifEmpty { "Plus" }, tint = Surface.ink, size = 18.dp)
-                    }
-                } else {
-                    Box(Modifier.size(38.dp).clip(CircleShape).background(ink.fill), contentAlignment = Alignment.Center) {
-                        CentraidIcon(key.icon.ifEmpty { "Plus" }, tint = ink.onFill, size = 18.dp)
-                    }
+                Box(Modifier.size(38.dp).clip(CircleShape).background(ink.fill), contentAlignment = Alignment.Center) {
+                    CentraidIcon(key.icon.ifEmpty { "Plus" }, tint = ink.onFill, size = 18.dp)
                 }
             }
             RoomKeyRole.ROOM_KEY_ROLE_VERB -> KitPillButton(
@@ -1453,3 +1462,6 @@ private fun RoomCrumbs(crumbs: List<RoomCrumb>, onTap: (String) -> Unit) {
         }
     }
 }
+
+/** How far a pull on Home goes for the lockup mark's full quarter turn. */
+private val PULL_TURN_FULL = 120.dp

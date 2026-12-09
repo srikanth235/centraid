@@ -169,6 +169,16 @@ internal class RustRoot {
         return grid.library && grid.viewer == null
     }
 
+    /** Whether the active tab shows a room that is past loading: the launch mark glides into it. */
+    @Composable
+    fun firstRoomDrawn(): Boolean {
+        val roomClient = rooms ?: return false
+        val tab by roomClient.activeTab.collectAsState()
+        val shown by roomClient.tabs.collectAsState()
+        val room = shown[tab]?.room ?: return false
+        return room.loading == null
+    }
+
     @Composable
     fun onStage(): Boolean {
         val roomClient = rooms ?: return false

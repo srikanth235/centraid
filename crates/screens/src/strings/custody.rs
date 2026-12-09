@@ -71,10 +71,22 @@ catalog! {
     plain restore_primary = ("Restore", "Restore");
     plain restore_title = ("Restore with your recovery key", "Restore with your recovery key");
     plain restore_unreachable = ("Couldn’t reach your backup device. Check it is on and connected, or paste a new pairing code.", "Couldn’t reach your backup device. Check it is on and connected, or paste a new pairing code.");
-    // THE RESTORE IS RUNNING (BA-9): the form is gone, and nothing changes before the key is checked.
+    // THE RESTORE IS RUNNING: first the key is checked (RestoreWorking), then the records come back (RestoreRecords).
+    plain restoring_body = ("Your recovery key is checked before anything on this phone changes.", "Your recovery key is checked before anything on this phone changes.");
+    plain restoring_records_title = ("Restoring your vault", "Restoring your vault");
+    plain restoring_records_body = ("Your courtyard is coming back, room by room. Keep the app open.", "Your courtyard is coming back, room by room. Keep the app open.");
+    plain restoring_records_footer = ("Your vault opens when your records are back. Photos come after.", "Your vault opens when your records are back. Photos come after.");
+    plain restore_key_label = ("Recovery key", "Recovery key");
+    plain restore_key_opened = ("Opened", "Opened");
     plain restore_records_label = ("Records", "Records");
     plain restore_records_value = ("{done} of {total} MB", "{done} of {total} MB");
-    plain restoring_body = ("Your recovery key is checked before anything on this phone changes.", "Your recovery key is checked before anything on this phone changes.");
+    plain restore_previews_label = ("Photo previews", "Photo previews");
+    plain restore_previews_detail = ("Small versions, for browsing.", "Small versions, for browsing.");
+    plain restore_originals_label = ("Photos and files", "Photos and files");
+    plain restore_originals_detail = ("Newest first, in the background.", "Newest first, in the background.");
+    plain restore_step_now = ("Restoring", "Restoring");
+    plain restore_step_next = ("Next", "Next");
+    plain restore_step_then = ("Then", "Then");
     // A RESTORE THAT STOPPED WITH NOTHING TO TAKE (RestoreNone, RestoreNewer, RestoreUnfinished).
     plain stopped_none_title = ("No backup here will open", "No backup here will open");
     plain stopped_none_body = ("This version of Centraid can’t open this backup. Another backup device may hold one that opens.", "This version of Centraid can’t open this backup. Another backup device may hold one that opens.");
@@ -89,7 +101,7 @@ catalog! {
     plain save_subject = ("Centraid recovery key", "Centraid recovery key");
     plain show_a11y = ("Your recovery key, 24 words. Save it or write it down.", "Your recovery key, 24 words. Save it or write it down.");
     plain show_again_ask_body = ("Your phone checks it’s you before it shows your recovery key. Make sure nobody can see your screen.", "Your phone checks it’s you before it shows your recovery key. Make sure nobody can see your screen.");
-    plain show_again_body = ("Save it in a password manager or write it down. Anyone with it can open your vault.", "Save it in a password manager or write it down. Anyone with it can open your vault.");
+    plain show_again_body = ("Write these words down, in order. Each room of the mark holds six. Anyone with them can open your vault.", "Write these words down, in order. Each room of the mark holds six. Anyone with them can open your vault.");
     plain show_again_no_passcode = ("Set a passcode on this phone to see your recovery key.", "Set a passcode on this phone to see your recovery key.");
     plain show_again_none = ("This phone has no recovery key yet. Make a vault or restore one first.", "This phone has no recovery key yet. Make a vault or restore one first.");
     plain show_again_none_synced = ("Your keychain gave this phone the key without its words. They’re on the phone that made it, or wherever you saved them.", "Your keychain gave this phone the key without its words. They’re on the phone that made it, or wherever you saved them.");
@@ -100,7 +112,7 @@ catalog! {
     plain show_again_saved = ("I’ve saved it", "I’ve saved it");
     plain show_again_title = ("Your recovery key", "Your recovery key");
     plain show_again_verify_failed = ("Couldn’t confirm it’s you, so your recovery key stays hidden.", "Couldn’t confirm it’s you, so your recovery key stays hidden.");
-    plain show_body = ("Save it in a password manager or write it down. Anyone with it can open your vault.", "Save it in a password manager or write it down. Anyone with it can open your vault.");
+    plain show_body = ("Write these words down, in order. Each room of the mark holds six. Anyone with them can open your vault.", "Write these words down, in order. Each room of the mark holds six. Anyone with them can open your vault.");
     plain show_own_body = ("This key opens {name} only. Your main vault’s Locker keeps a copy after you next unlock it. Anyone with it can open {name}.", "This key opens {name} only. Your main vault’s Locker keeps a copy after you next unlock it. Anyone with it can open {name}.");
     plain show_own_title = ("Recovery key for {name}", "Recovery key for {name}");
     plain show_primary = ("I’ve saved it", "I’ve saved it");
@@ -109,6 +121,7 @@ catalog! {
     plain try_again = ("Try again", "Try again");
     plain unknown_word = ("Word {n} isn’t a recovery key word. Check the spelling.", "Word {n} isn’t a recovery key word. Check the spelling.");
     plain word_prompt = ("Word {n}", "Word {n}");
+    plain words_group = ("Words {from}–{to}", "Words {from}–{to}");
     plain word_spoken = ("Word {n}, {word}", "Word {n}, {word}");
     plain default_vault_name = ("My vault", "My vault");
     plain found_no_core = ("Couldn’t make a vault on this phone.", "Couldn’t make a vault on this phone.");

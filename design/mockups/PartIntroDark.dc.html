@@ -13,36 +13,46 @@
 <style>
 body{margin:0}
 button{font:inherit;color:inherit}
+.row{animation:rise 600ms ease-out both}
+.row2{animation-delay:60ms}.row3{animation-delay:120ms}.row4{animation-delay:180ms}
+@keyframes rise{0%{opacity:0;transform:translateY(10px)}100%{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.row{animation:none}}
 </style>
 </helmet>
 <div data-theme="dark" style="width: 390px; box-sizing: border-box; position: relative; background: var(--surface-page); font-family: Geist, system-ui, sans-serif; color: var(--text-ink); padding: 56px 0 0;">
   <div style="padding: 0 16px 4px; font-size: 20px; font-weight: 600;">Intro</div>
-  <div style="padding: 0 16px 14px; font-size: 13px; color: var(--text-meta); line-height: 1.4;">A whole first page: the mark, a title, a sentence, three points, and a primary pill with a quiet verb pinned to the foot.</div>
+  <div style="padding: 0 16px 14px; font-size: 13px; color: var(--text-meta); line-height: 1.4;">A whole first page: the mark, a title, a sentence, four points each marked by its room of the courtyard, and a primary pill with a quiet verb pinned to the foot.</div>
   <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">WELCOME, BEFORE ANY VAULT</div>
   <div>
     <!-- variant:welcome -->
-    <div style="height: 844px; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; padding: 96px 32px 40px; background: var(--surface-plain-page);">
-      <svg width="104" height="104" viewBox="0 0 120 120" role="img" aria-label="Centraid" data-centraid-icon="1"><rect width="120" height="120" rx="27" fill="var(--icon-ground)"></rect><rect x=".75" y=".75" width="118.5" height="118.5" rx="26.5" fill="none" stroke="var(--icon-hairline)" stroke-width="1.5"></rect><rect x="18" y="18" width="54" height="24" rx="8" fill="var(--brand-teal)"></rect><rect x="78" y="18" width="24" height="54" rx="8" fill="var(--brand-violet)"></rect><rect x="48" y="78" width="54" height="24" rx="8" fill="var(--brand-gold)"></rect><rect x="18" y="48" width="24" height="54" rx="8" fill="var(--brand-rose)"></rect></svg>
-      <h1 data-slot="t0" style="margin: 28px 0 8px; font-size: 30px; font-weight: 600; letter-spacing: -0.5px; text-align: center;">Welcome to Centraid</h1>
-      <p data-slot="t1" style="margin: 0; font-size: 16px; color: var(--text-meta); text-align: center; line-height: 1.4;">Apps and an assistant on this phone, backed up to your own devices.</p>
-      <div style="margin-top: 36px; display: flex; flex-direction: column; gap: 22px; width: 100%;">
-          <div style="display: flex; gap: 16px; align-items: flex-start;">
-            <span style="width: 40px; height: 40px; flex-shrink: 0; border-radius: 12px; background: var(--surface-fill); display: flex; align-items: center; justify-content: center;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="2"></rect><rect x="13" y="4" width="7" height="7" rx="2"></rect><rect x="4" y="13" width="7" height="7" rx="2"></rect><rect x="13" y="13" width="7" height="7" rx="2"></rect></svg></span>
-            <div><div data-slot="t2" style="font-size: 16px; font-weight: 600;">Apps on this phone</div><div data-slot="t3" style="font-size: 15px; color: var(--text-meta); line-height: 1.4; margin-top: 2px;">Photos, notes, documents, money and more, with no account to make.</div></div>
-          </div>
-          <div style="display: flex; gap: 16px; align-items: flex-start;">
-            <span style="width: 40px; height: 40px; flex-shrink: 0; border-radius: 12px; background: var(--surface-fill); display: flex; align-items: center; justify-content: center;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"></path></svg></span>
-            <div><div data-slot="t4" style="font-size: 16px; font-weight: 600;">An assistant on this phone</div><div data-slot="t5" style="font-size: 15px; color: var(--text-meta); line-height: 1.4; margin-top: 2px;">Ask about your own things. It runs on this phone.</div></div>
-          </div>
-          <div style="display: flex; gap: 16px; align-items: flex-start;">
-            <span style="width: 40px; height: 40px; flex-shrink: 0; border-radius: 12px; background: var(--surface-fill); display: flex; align-items: center; justify-content: center;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"></rect><path d="M8 11V8a4 4 0 018 0v3"></path></svg></span>
-            <div><div data-slot="t6" style="font-size: 16px; font-weight: 600;">Encrypted backups</div><div data-slot="t7" style="font-size: 15px; color: var(--text-meta); line-height: 1.4; margin-top: 2px;">Pair a backup device. It keeps a copy it can&#39;t open.</div></div>
-          </div>
+    <div style="height: 844px; box-sizing: border-box; display: flex; flex-direction: column; padding: 56px 24px 28px; background: var(--surface-page);">
+      <svg width="72" height="72" viewBox="14 14 92 92" role="img" aria-label="Centraid"><rect x="18" y="18" width="54" height="24" rx="8" fill="var(--brand-teal)"></rect><rect x="78" y="18" width="24" height="54" rx="8" fill="var(--brand-violet)"></rect><rect x="48" y="78" width="54" height="24" rx="8" fill="var(--brand-gold)"></rect><rect x="18" y="48" width="24" height="54" rx="8" fill="var(--brand-rose)"></rect></svg>
+      <h1 data-slot="t0" style="margin: 22px 0 0; font-size: 34px; line-height: 40px; font-weight: 600; letter-spacing: -0.6px;">Welcome to Centraid</h1>
+      <p data-slot="t1" style="margin: 10px 0 0; font-size: 17px; line-height: 24px; color: var(--text-body);">Apps, Backups, Chat and your Data: four rooms of one courtyard, all yours.</p>
+      <div style="margin-top: 30px; background: var(--surface-card); border: 1px solid var(--surface-border); border-radius: 20px; display: flex; flex-direction: column;">
+        <div class="row" style="display: flex; gap: 14px; padding: 13px 16px; align-items: center;">
+          <svg style="flex: none;" width="30" height="30" viewBox="14 14 92 92" aria-hidden="true"><rect x="18" y="18" width="54" height="24" rx="8" fill="var(--brand-teal)"></rect><rect x="78" y="18" width="24" height="54" rx="8" fill="var(--surface-fill)"></rect><rect x="48" y="78" width="54" height="24" rx="8" fill="var(--surface-fill)"></rect><rect x="18" y="48" width="24" height="54" rx="8" fill="var(--surface-fill)"></rect></svg>
+          <div><div data-slot="t2" style="font-size: 16px; font-weight: 600; line-height: 21px;">Apps, on this phone</div><div data-slot="t3" style="font-size: 14px; line-height: 19px; color: var(--text-meta); margin-top: 2px;">Photos, notes, documents, money and more, with no account to make.</div></div>
+        </div>
+        <div style="height: 1px; background: var(--surface-line); margin-left: 60px;"></div>
+        <div class="row row2" style="display: flex; gap: 14px; padding: 13px 16px; align-items: center;">
+          <svg style="flex: none;" width="30" height="30" viewBox="14 14 92 92" aria-hidden="true"><rect x="18" y="18" width="54" height="24" rx="8" fill="var(--surface-fill)"></rect><rect x="78" y="18" width="24" height="54" rx="8" fill="var(--brand-violet)"></rect><rect x="48" y="78" width="54" height="24" rx="8" fill="var(--surface-fill)"></rect><rect x="18" y="48" width="24" height="54" rx="8" fill="var(--surface-fill)"></rect></svg>
+          <div><div data-slot="t4" style="font-size: 16px; font-weight: 600; line-height: 21px;">Backups, encrypted</div><div data-slot="t5" style="font-size: 14px; line-height: 19px; color: var(--text-meta); margin-top: 2px;">Pair a backup device. It keeps a copy it can&#39;t open.</div></div>
+        </div>
+        <div style="height: 1px; background: var(--surface-line); margin-left: 60px;"></div>
+        <div class="row row3" style="display: flex; gap: 14px; padding: 13px 16px; align-items: center;">
+          <svg style="flex: none;" width="30" height="30" viewBox="14 14 92 92" aria-hidden="true"><rect x="18" y="18" width="54" height="24" rx="8" fill="var(--surface-fill)"></rect><rect x="78" y="18" width="24" height="54" rx="8" fill="var(--surface-fill)"></rect><rect x="48" y="78" width="54" height="24" rx="8" fill="var(--brand-gold)"></rect><rect x="18" y="48" width="24" height="54" rx="8" fill="var(--surface-fill)"></rect></svg>
+          <div><div data-slot="t6" style="font-size: 16px; font-weight: 600; line-height: 21px;">Chat, kept private</div><div data-slot="t7" style="font-size: 14px; line-height: 19px; color: var(--text-meta); margin-top: 2px;">Ask about your own things. It never leaves this phone.</div></div>
+        </div>
+        <div style="height: 1px; background: var(--surface-line); margin-left: 60px;"></div>
+        <div class="row row4" style="display: flex; gap: 14px; padding: 13px 16px; align-items: center;">
+          <svg style="flex: none;" width="30" height="30" viewBox="14 14 92 92" aria-hidden="true"><rect x="18" y="18" width="54" height="24" rx="8" fill="var(--surface-fill)"></rect><rect x="78" y="18" width="24" height="54" rx="8" fill="var(--surface-fill)"></rect><rect x="48" y="78" width="54" height="24" rx="8" fill="var(--surface-fill)"></rect><rect x="18" y="48" width="24" height="54" rx="8" fill="var(--brand-rose)"></rect></svg>
+          <div><div data-slot="t8" style="font-size: 16px; font-weight: 600; line-height: 21px;">Data, always yours</div><div data-slot="t9" style="font-size: 14px; line-height: 19px; color: var(--text-meta); margin-top: 2px;">Import and export all of it, in open formats, any time.</div></div>
+        </div>
       </div>
-      <div style="margin-top: auto; width: 100%; display: flex; flex-direction: column; gap: 10px;">
-        <a href="HomeWidgetsDark.dc.html" data-slot="t8" style="text-decoration: none; height: 52px; border-radius: 26px; background: var(--accent); color: var(--on-accent); font-size: 17px; font-weight: 600; display: flex; align-items: center; justify-content: center;">Get started</a>
-        <span data-slot="t9" style="height: 44px; font-size: 16px; font-weight: 600; color: var(--text-ink); display: flex; align-items: center; justify-content: center;">Restore backup</span>
-      </div>
+      <div style="flex: 1;"></div>
+      <a href="HomeWidgetsDark.dc.html" data-slot="t10" style="text-decoration: none; height: 54px; border-radius: 27px; background: var(--accent); color: var(--on-accent); font-size: 17px; font-weight: 600; display: flex; align-items: center; justify-content: center;">Get started</a>
+      <span data-slot="t11" style="height: 48px; margin-top: 8px; font-size: 16px; font-weight: 600; color: var(--text-ink); display: flex; align-items: center; justify-content: center;">Restore backup</span>
     </div>
     <!-- /variant -->
   </div>

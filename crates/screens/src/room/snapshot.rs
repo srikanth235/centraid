@@ -293,6 +293,7 @@ fn header_of(out: &mut Out, header: &wire::RoomHeader) {
                 ("tone", tone),
                 ("verb", q(&lockup.status_verb)),
                 ("", sel(&lockup.status_selector_id)),
+                ("landed", sel(&lockup.landed_selector_id)),
             ],
         );
     }
@@ -410,6 +411,42 @@ fn action_of(out: &mut Out, depth: usize, name: &str, action: &wire::RoomAction)
             ("", sel(&action.selector_id)),
         ],
     );
+}
+
+fn rooms_of(mask: u32) -> String {
+    ['A', 'B', 'C', 'D']
+        .iter()
+        .enumerate()
+        .filter(|(bit, _)| mask & (1 << bit) != 0)
+        .map(|(_, letter)| *letter)
+        .collect()
+}
+
+fn courtyard_of(mark: Option<&wire::CourtyardMark>) -> String {
+    let Some(mark) = mark else {
+        return String::new();
+    };
+    let mut parts = Vec::new();
+    if mark.lit != 0 {
+        parts.push(format!("lit:{}", rooms_of(mark.lit)));
+    }
+    if mark.coming != 0 {
+        parts.push(format!("coming:{}", rooms_of(mark.coming)));
+    }
+    if mark.bar {
+        parts.push(format!(
+            "bar:{}",
+            rooms_of(mark.room | mark.lit | mark.coming)
+        ));
+    }
+    if mark.outline {
+        parts.push("outline".to_owned());
+    }
+    if parts.is_empty() {
+        "neutral".to_owned()
+    } else {
+        parts.join("/")
+    }
 }
 
 fn chips_of(chips: &[wire::RoomChip]) -> String {
@@ -624,6 +661,34 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
         return;
     };
     match kind {
+        B::Setup(setup) => {
+            out.line(
+                depth,
+                "setup",
+                &[
+                    ("", q(&setup.title)),
+                    ("body", q(&setup.body)),
+                    ("mark", courtyard_of(setup.mark.as_ref())),
+                    ("label", q(&setup.mark_label)),
+                    ("settle", sel(&setup.settle_selector_id)),
+                ],
+            );
+            for step in &setup.steps {
+                out.line(
+                    depth + 1,
+                    "step",
+                    &[
+                        ("", q(&step.title)),
+                        ("room", courtyard_of(step.room.as_ref())),
+                        ("detail", q(&step.detail)),
+                        ("done", set(step.done)),
+                    ],
+                );
+                if let Some(action) = &step.action {
+                    action_of(out, depth + 2, "action", action);
+                }
+            }
+        }
         B::Hero(hero) => {
             out.line(
                 depth,
@@ -806,6 +871,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     ("done", num(progress.done)),
                     ("total", num(progress.total)),
                     ("count", q(&progress.count_label)),
+                    ("courtyard", set(progress.courtyard)),
                 ],
             );
             if let Some(cancel) = &progress.cancel {
@@ -1005,18 +1071,15 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 &[("", q(&intro.title)), ("body", q(&intro.body))],
             );
             for point in &intro.points {
-                let mark = point
-                    .glyph
-                    .as_ref()
-                    .map(|g| g.icon.clone())
-                    .unwrap_or_default();
+                let glyph = point.glyph.clone().unwrap_or_default();
                 out.line(
                     depth + 1,
                     "point",
                     &[
                         ("", q(&point.title)),
                         ("body", q(&point.body)),
-                        ("sym", q(&mark)),
+                        ("sym", q(&glyph.symbol())),
+                        ("mark", courtyard_of(glyph.mark.as_ref())),
                     ],
                 );
             }

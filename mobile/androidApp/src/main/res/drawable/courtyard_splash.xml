@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- THE LAUNCH (#1273): the rooms slide in clockwise, teal, violet, gold, rose, 60 ms apart, each in 420 ms, so the last lands at
+     600 ms (`windowSplashScreenAnimationDuration`). Nothing appears in the heart. -->
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:drawable="@drawable/courtyard_splash_vector">
+    <target
+        android:name="room_a"
+        android:animation="@animator/courtyard_a_slide" />
+    <target
+        android:name="room_a_fill"
+        android:animation="@animator/courtyard_a_fade" />
+    <target
+        android:name="room_b"
+        android:animation="@animator/courtyard_b_slide" />
+    <target
+        android:name="room_b_fill"
+        android:animation="@animator/courtyard_b_fade" />
+    <target
+        android:name="room_c"
+        android:animation="@animator/courtyard_c_slide" />
+    <target
+        android:name="room_c_fill"
+        android:animation="@animator/courtyard_c_fade" />
+    <target
+        android:name="room_d"
+        android:animation="@animator/courtyard_d_slide" />
+    <target
+        android:name="room_d_fill"
+        android:animation="@animator/courtyard_d_fade" />
+</animated-vector>

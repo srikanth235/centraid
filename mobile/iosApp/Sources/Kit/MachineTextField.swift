@@ -42,3 +42,31 @@ struct MachineTextEditor: View {
             }
     }
 }
+
+struct MachineTextField: View {
+    let value: String
+    var placeholder: String = ""
+    let onEdit: (String) -> Void
+
+    @State private var typed = ""
+    @State private var echoes = TypedText(initial: "")
+    @FocusState private var focused: Bool
+    @Environment(\.wordsReveal) private var reveal
+
+    var body: some View {
+        TextField("", text: $typed, prompt: Text(placeholder).foregroundStyle(Surface.meta))
+            .focused($focused)
+            .onChange(of: focused) { _, now in if now { reveal() } }
+            .onAppear {
+                echoes = TypedText(initial: value)
+                typed = value
+            }
+            .onChange(of: typed) { _, text in
+                if echoes.edited(next: text) { onEdit(text) }
+            }
+            .onChange(of: value) { _, text in
+                let open = text.isEmpty || !focused
+                if let adopted = echoes.answer(value: text, shown: typed, open: open) { typed = adopted }
+            }
+    }
+}

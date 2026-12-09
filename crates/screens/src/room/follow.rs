@@ -512,25 +512,7 @@ fn held(b: &mut Build<'_>, system: &str) -> Result<Vec<wire::RoomFact>, String> 
             );
             facts
         }
-        _ => {
-            let forms = held_parts(b, origin, &reads::STORE_PHOTO_FORMS)?;
-            let of = |form: &str| {
-                forms
-                    .iter()
-                    .find(|(part, _)| part == form)
-                    .map_or(0, |(_, n)| *n)
-            };
-            let mut facts = vec![figure(&words::held_photos(EN), of("photo"))];
-            for (form, label) in [
-                ("video", words::held_videos(EN)),
-                ("scan", words::held_scans(EN)),
-            ] {
-                if of(form) > 0 {
-                    facts.push(figure(&label, of(form)));
-                }
-            }
-            facts
-        }
+        _ => photo_facts(&held_parts(b, origin, &reads::STORE_PHOTO_FORMS)?),
     };
     if let Some(read_at) = live.iter().filter_map(|row| row.read_at.as_deref()).max() {
         facts.push(blocks::fact(
@@ -540,6 +522,25 @@ fn held(b: &mut Build<'_>, system: &str) -> Result<Vec<wire::RoomFact>, String> 
         ));
     }
     Ok(facts)
+}
+
+/// Photos and Videos are always said, with their zero (a library with no videos says so); Scans
+/// only where there are some.
+fn photo_facts(forms: &[(String, i64)]) -> Vec<wire::RoomFact> {
+    let of = |form: &str| {
+        forms
+            .iter()
+            .find(|(part, _)| part == form)
+            .map_or(0, |(_, n)| *n)
+    };
+    let mut facts = vec![
+        figure(&words::held_photos(EN), of("photo")),
+        figure(&words::held_videos(EN), of("video")),
+    ];
+    if of("scan") > 0 {
+        facts.push(figure(&words::held_scans(EN), of("scan")));
+    }
+    facts
 }
 
 fn parent(system: &str) -> String {
@@ -847,6 +848,31 @@ mod tests {
         let handlers = selectors.finish().unwrap();
         assert!(
             matches!(handlers.get("phone-says/source-1/title"), Some(crate::room::selector::Handler::Act(act)) if act.input == serde_json::json!({"entity":"event-1","field":"title","origin":"origin-1"}))
+        );
+    }
+
+    #[test]
+    fn a_photos_store_says_its_videos_even_when_there_are_none() {
+        let said = |forms: &[(&str, i64)]| -> Vec<(String, String)> {
+            let forms: Vec<_> = forms.iter().map(|(f, n)| ((*f).to_owned(), *n)).collect();
+            super::photo_facts(&forms)
+                .into_iter()
+                .map(|fact| (fact.label, fact.value))
+                .collect()
+        };
+        let pair = |label: &str, value: &str| (label.to_owned(), value.to_owned());
+        assert_eq!(
+            said(&[("photo", 312)]),
+            vec![pair("Photos", "312"), pair("Videos", "0")]
+        );
+        assert_eq!(said(&[]), vec![pair("Photos", "0"), pair("Videos", "0")]);
+        assert_eq!(
+            said(&[("photo", 208), ("video", 14), ("scan", 2)]),
+            vec![
+                pair("Photos", "208"),
+                pair("Videos", "14"),
+                pair("Scans", "2")
+            ]
         );
     }
 }

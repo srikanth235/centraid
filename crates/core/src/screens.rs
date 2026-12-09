@@ -968,6 +968,11 @@ impl crate::rooms::RoomCtx for HandleState {
         self.foreground_if_shelved().is_some() || (self.vaults().is_none() && self.path().exists())
     }
 
+    fn opening(&self) -> bool {
+        self.vaults()
+            .is_some_and(|vaults| !vaults.holdings().loaded)
+    }
+
     fn reader(&self) -> Result<centraid_domain::read::Reader> {
         let reader = if let Some(front) = self.foreground_if_shelved() {
             centraid_domain::read::Reader::open(front.path())

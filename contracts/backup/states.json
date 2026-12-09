@@ -163,6 +163,63 @@
         "3 old files go Friday 20 November"
       ],
       "undo": true
+    },
+    {
+      "name": "a_full_device_says_what_it_is_missing_first",
+      "device": {
+        "label": "Office Mac",
+        "last_ack_ms": 1794560000000,
+        "reach": "refused",
+        "behind_files": 184
+      },
+      "standing": "184 photos behind · Full",
+      "notes": [],
+      "undo": false
+    },
+    {
+      "name": "a_device_that_refuses_a_file_as_too_large_says_what_it_is_missing_first",
+      "device": {
+        "label": "Office Mac",
+        "last_ack_ms": 1794560000000,
+        "reach": "too_large",
+        "behind_files": 184
+      },
+      "standing": "184 photos behind · Refused a file as too large",
+      "notes": [],
+      "undo": false
+    },
+    {
+      "name": "a_full_device_missing_nothing_says_only_full",
+      "device": {
+        "label": "Office Mac",
+        "last_ack_ms": 1794560000000,
+        "reach": "refused"
+      },
+      "standing": "Full",
+      "notes": [],
+      "undo": false
+    },
+    {
+      "name": "one_photo_behind",
+      "device": {
+        "label": "Office Mac",
+        "last_ack_ms": 1794560000000,
+        "behind_files": 1
+      },
+      "standing": "1 photo behind",
+      "notes": [],
+      "undo": false
+    },
+    {
+      "name": "many_photos_behind",
+      "device": {
+        "label": "Office Mac",
+        "last_ack_ms": 1794560000000,
+        "behind_files": 1184
+      },
+      "standing": "1,184 photos behind",
+      "notes": [],
+      "undo": false
     }
   ],
   "lines": [
@@ -638,7 +695,7 @@
         },
         {
           "name": "Photo previews",
-          "detail": "1,056 of 1,240 previews",
+          "detail": "1,056 of 1,240 photos",
           "note": "184 waiting for space on this phone",
           "status": "Waiting",
           "waiting": true
@@ -723,15 +780,15 @@
         },
         {
           "name": "Photo previews",
-          "detail": "1,056 of 1,240 previews",
-          "note": "184 waiting for your backup device",
+          "detail": "1,056 of 1,240 photos",
+          "note": "184 waiting for Mac mini",
           "status": "Waiting",
           "waiting": true
         },
         {
           "name": "Photos and files",
           "detail": "1,070 of 1,282 backed up",
-          "note": "212 waiting for your backup device",
+          "note": "212 waiting for Mac mini",
           "status": "Waiting",
           "waiting": true
         }
@@ -808,15 +865,15 @@
         },
         {
           "name": "Photo previews",
-          "detail": "1,056 of 1,240 previews",
-          "note": "184 waiting for your backup device",
+          "detail": "1,056 of 1,240 photos",
+          "note": "184 waiting for Home computer",
           "status": "Waiting",
           "waiting": true
         },
         {
           "name": "Photos and files",
           "detail": "1,098 of 1,282 backed up",
-          "note": "184 waiting for your backup device",
+          "note": "184 waiting for Home computer",
           "status": "Waiting",
           "waiting": true
         }
@@ -1047,6 +1104,93 @@
           "detail": "1,282 photos and files · 5.0 GB",
           "note": "Photos are still being found.",
           "status": "Finding photos",
+          "waiting": true
+        }
+      ]
+    },
+    {
+      "name": "a_full_device_is_named_in_what_waits",
+      "reading": {
+        "last_ack_ms": 1794560280000,
+        "content_total": 2522,
+        "content_confirmed": 2154,
+        "devices": [
+          {
+            "label": "Office Mac",
+            "last_ack_ms": 1794560280000,
+            "reach": "refused",
+            "behind_files": 184,
+            "classes": [
+              {
+                "class": "records",
+                "backed_up": true
+              },
+              {
+                "class": "thumbnails",
+                "backed_up": false,
+                "total": 1240,
+                "held": 1056
+              },
+              {
+                "class": "originals",
+                "backed_up": false,
+                "total": 1282,
+                "held": 1098
+              }
+            ]
+          }
+        ],
+        "classes": [
+          {
+            "class": "records",
+            "backed_up": true
+          },
+          {
+            "class": "thumbnails",
+            "backed_up": false,
+            "total": 1240,
+            "held": 1056,
+            "waiting": [
+              {
+                "reason": "refused",
+                "count": 184
+              }
+            ]
+          },
+          {
+            "class": "originals",
+            "backed_up": false,
+            "total": 1282,
+            "held": 1098,
+            "waiting": [
+              {
+                "reason": "refused",
+                "count": 184
+              }
+            ]
+          }
+        ]
+      },
+      "rows": [
+        {
+          "name": "Records",
+          "detail": "Last backup 2 minutes ago",
+          "note": "",
+          "status": "Backed up",
+          "waiting": false
+        },
+        {
+          "name": "Photo previews",
+          "detail": "1,056 of 1,240 photos",
+          "note": "184 waiting for Office Mac",
+          "status": "Waiting",
+          "waiting": true
+        },
+        {
+          "name": "Photos and files",
+          "detail": "1,098 of 1,282 backed up",
+          "note": "184 waiting for Office Mac",
+          "status": "Waiting",
           "waiting": true
         }
       ]

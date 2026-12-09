@@ -15,7 +15,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -26,7 +29,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.core.view.WindowCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import dev.centraid.android.kit.ClipboardDeadline
+import dev.centraid.android.kit.LaunchHandoff
+import dev.centraid.android.kit.LaunchOverlay
+import dev.centraid.android.kit.LaunchTick
+import dev.centraid.android.kit.LocalLaunchHandoff
 import dev.centraid.android.kit.KitWords
 import dev.centraid.android.kit.OwnerPrompt
 import dev.centraid.android.notify.Notify
@@ -41,6 +50,7 @@ import dev.centraid.android.theme.centraidDark
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -101,7 +111,10 @@ public class MainActivity : FragmentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        setTheme(R.style.Theme_Centraid)
         super.onCreate(savedInstanceState)
+        val coldOpen = savedInstanceState == null && AppSession.current.value == null
+        LaunchTick.arm(this, coldOpen)
         // A secret copied before the app was killed is cleared once its deadline has passed.
         ClipboardDeadline.sweep(applicationContext)
         // A TAP ON A NOTIFICATION launched this: reported once the session is up (below).
@@ -167,6 +180,9 @@ public class MainActivity : FragmentActivity() {
                         isAppearanceLightNavigationBars = light
                     }
                 }
+                val handoff = remember { LaunchHandoff(playing = coldOpen) }
+                CompositionLocalProvider(LocalLaunchHandoff provides handoff) {
+                Box(Modifier.fillMaxSize()) {
                 Box(
                     Modifier
                         .fillMaxSize()
@@ -188,6 +204,18 @@ public class MainActivity : FragmentActivity() {
                     } else if (damaged) {
                         VaultDamagedScreen(onRestore = AppSession::reopenForRestore)
                     }
+                }
+                val opened by AppSession.damaged.collectAsState()
+                val drawn = rust.firstRoomDrawn()
+                var late by remember { mutableStateOf(false) }
+                LaunchedEffect(session != null) {
+                    if (session != null) {
+                        delay(FIRST_ROOM_WAIT_MS)
+                        late = true
+                    }
+                }
+                LaunchOverlay(handoff, ready = (session != null && (drawn || late)) || opened)
+                }
                 }
             }
         }
@@ -217,6 +245,9 @@ public class MainActivity : FragmentActivity() {
 
         /** The launch extra a debug build reads the chat's device facts from (`ChatDeviceFacts.debugText`). */
         const val DEBUG_FACTS_EXTRA: String = "dev.centraid.DEBUG_FACTS"
+
+        /** How long the launch mark waits for the first room that is not loading, at most. */
+        const val FIRST_ROOM_WAIT_MS: Long = 1500
 
         /** One vault's file in its directory (`vault::files`). */
         const val VAULT_FILE: String = "vault.db"

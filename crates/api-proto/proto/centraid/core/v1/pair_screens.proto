@@ -6,6 +6,8 @@ syntax = "proto3";
 
 package centraid.core.v1;
 
+import "centraid/core/v1/room.proto";
+
 // ---------------------------------------------------------------------------
 // `pair.laptop`: the pairing screen
 // ---------------------------------------------------------------------------
@@ -36,8 +38,8 @@ message PairLaptopState {
   Phase phase = 1;
   string title = 2;
   string body = 3;
-  // WAITING and FAILED: what is in the paste field, and its label. Empty when
-  // no field is drawn.
+  // WAITING and FAILED: what is in the pairing-code field (the 8-character short
+  // code, `XXXX-XXXX`), and its label. Empty when no field is drawn.
   string payload = 4;
   string payload_label = 5;
   // WAITING and FAILED: "Scan QR code", on every phone. It is the intent
@@ -70,6 +72,21 @@ message PairLaptopState {
   string safety_label = 18;
   // PAIRED: what matching numbers mean.
   string safety_hint = 19;
+  // WAITING and FAILED: the code field's example ("K7QM-4XPD").
+  string payload_placeholder = 20;
+  // WAITING and FAILED, while `text_open`: the full pairing text (the QR's own
+  // text) and its label ("Pairing text"). For a phone with no camera and a
+  // gateway that publishes no short code.
+  string text = 21;
+  string text_label = 22;
+  bool text_open = 23;
+  // WAITING and FAILED, while the text field is closed: the quiet link that
+  // opens it, the intent `TextOpened`.
+  string text_link_label = 24;
+  // PAIRED: this phone's mark with room B lit, joined by a line to the backup device's tile.
+  CourtyardMark joined = 25;
+  // PAIRED: the device named on the tile.
+  string joined_device = 26;
 
   enum Phase {
     PHASE_UNSPECIFIED = 0;
@@ -95,6 +112,10 @@ message PairLaptopEvent {
     // INTENT: the words screen opens for a re-key in pairing's terms. Rust
     // finishes this screen and asks the shell to push the route (`OpenRoute`).
     WordsTapped words = 5;
+    // The full pairing text field's keystrokes.
+    PayloadTyped text_typed = 6;
+    // INTENT: open the full pairing text field.
+    TextOpened text_opened = 7;
   }
 
   message PayloadTyped {
@@ -108,6 +129,8 @@ message PairLaptopEvent {
   message Secondary {}
 
   message WordsTapped {}
+
+  message TextOpened {}
 }
 
 // ---------------------------------------------------------------------------

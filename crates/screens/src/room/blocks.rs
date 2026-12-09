@@ -20,6 +20,44 @@ pub fn glyph(icon: &str, hue_key: &str) -> wire::RoomGlyph {
         hue_key: hue_key.to_owned(),
         tinted: false,
         filled: false,
+        mark: None,
+    }
+}
+
+/// The rooms of the brand mark: A Apps, B Backups, C Chat, D Data, clockwise from the top.
+pub const ROOM_A: u32 = 1;
+pub const ROOM_B: u32 = 2;
+pub const ROOM_C: u32 = 4;
+pub const ROOM_D: u32 = 8;
+
+/// The brand mark with the rooms in `lit` solid, `coming` dashed in their colour and the rest neutral.
+#[must_use]
+pub fn courtyard(lit: u32, coming: u32) -> wire::CourtyardMark {
+    wire::CourtyardMark {
+        lit,
+        coming,
+        ..wire::CourtyardMark::default()
+    }
+}
+
+/// One room as a small bar: solid when `done`, dashed in its colour when it is `next`, neutral otherwise.
+#[must_use]
+pub fn room_bar(room: u32, done: bool, next: bool) -> wire::CourtyardMark {
+    wire::CourtyardMark {
+        lit: if done { room } else { 0 },
+        coming: if next && !done { room } else { 0 },
+        bar: true,
+        room,
+        ..wire::CourtyardMark::default()
+    }
+}
+
+/// A glyph drawn as the brand mark with `lit` rooms solid, where an icon would go.
+#[must_use]
+pub fn mark_glyph(lit: u32) -> wire::RoomGlyph {
+    wire::RoomGlyph {
+        mark: Some(courtyard(lit, 0)),
+        ..glyph("", "")
     }
 }
 
@@ -947,6 +985,7 @@ pub fn progress(
         total,
         count_label: count_label.to_owned(),
         cancel,
+        courtyard: false,
     }))
 }
 
