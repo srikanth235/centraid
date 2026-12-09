@@ -906,12 +906,19 @@ internal fun RoomActionsBlock(
                 return@forEach
             }
             val filled = action.primary && action.enabled
-            val ink = if (filled) appAccent("").onFill else if (action.destructive) StateColor.Red.text else Surface.ink
+            val tonal = action.tonal && action.enabled && !filled
+            val accent = appAccent("")
+            val ink = when {
+                filled -> accent.onFill
+                tonal -> accent.text
+                action.destructive -> StateColor.Red.text
+                else -> Surface.ink
+            }
             Box(
                 (if (row != null) with(row) { Modifier.weight(1f) } else Modifier.fillMaxWidth())
                     .heightIn(min = KitGeometry.ROW_MIN)
                     .clip(CircleShape)
-                    .then(if (filled) Modifier.background(appAccent("").fill, CircleShape) else Modifier.border(1.dp, if (action.destructive) StateColor.Red.text else Surface.border, CircleShape))
+                    .then(if (filled) Modifier.background(appAccent("").fill, CircleShape) else if (tonal) Modifier.background(accent.tint ?: accent.wash(centraidDark()), CircleShape) else Modifier.border(1.dp, if (action.destructive) StateColor.Red.text else Surface.border, CircleShape))
                     .clickable(enabled = action.enabled) { onTap(action.selector_id) }
                     .semantics { role = Role.Button }
                     .testTag(action.selector_id.ifEmpty { "pill" }),

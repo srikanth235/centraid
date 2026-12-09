@@ -507,6 +507,8 @@ struct RoomActionsBlock: View {
     /// FIVE LABELLED PILLS DO NOT FIT ONE LINE: a bar of that many keys is a row of glyph keys, the
     /// words kept for VoiceOver.
     private var asRound: Bool { pills.round && !pills.actions.isEmpty }
+    @Environment(\.appAccent) private var tonalAccent
+    @Environment(\.colorScheme) private var scheme
 
     /// ROUND GLYPH KEYS WITH THE LABEL BENEATH (Person): the primary one filled.
     private var roundBody: some View {
@@ -585,6 +587,21 @@ struct RoomActionsBlock: View {
                             .foregroundStyle(action.destructive ? StateColor.red.text : AppAccent.shell.text)
                             .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse)
                             .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!action.enabled)
+                    .accessibilityIdentifier(action.selectorID)
+                } else if action.tonal {
+                    Button { onTap(action.selectorID) } label: {
+                        HStack(spacing: 8) {
+                            if !action.icon.isEmpty {
+                                CentraidIconView(iconKey: action.icon, tint: tonalAccent.text, size: 18)
+                            }
+                            Text(action.label).kitType(.row).kitStrong().foregroundStyle(tonalAccent.text)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse)
+                        .background(tonalAccent.tint ?? tonalAccent.wash(dark: scheme == .dark), in: Capsule())
+                        .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
                     .disabled(!action.enabled)
