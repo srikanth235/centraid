@@ -545,6 +545,12 @@ pub(super) fn task_row_full(
     if extra.indent {
         row = row.indent();
     }
+    if !mark.is_empty() {
+        row = row.title_alert(mark.chars().count());
+    }
+    if let Some(person) = extra.marks.iter().find(|held| held.kind == "person") {
+        row = row.meta_person(&format!("@ {}", person.title));
+    }
     if extra.movable {
         row = row.movable(
             sel,

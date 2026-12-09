@@ -689,6 +689,10 @@ message RoomRow {
   // Set when the row can be dragged to a new place: a `RoomChange` on it carries in `option` the
   // `selector_id` of the row it now stands before ("" = last).
   string move_selector_id = 78;
+  // How many leading characters of `title` are drawn in the state red (a priority's "!!").
+  uint32 title_alert_chars = 79;
+  // The run of `meta` that names a person, drawn in People's colour ("@ Ana Díaz").
+  string meta_person = 80;
 }
 
 message RoomSection {
