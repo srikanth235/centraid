@@ -27,10 +27,25 @@ fn paired(id: &str, epoch: u64) -> Gateway {
     )
 }
 
-fn open() -> (tempfile::TempDir, DeviceState) {
+/// A temp directory that also holds the shared side of the phone-wide memory gate, so a test
+/// that asserts on the whole budget never runs beside one that spends it.
+struct Held {
+    dir: tempfile::TempDir,
+    _pool: Option<std::sync::RwLockReadGuard<'static, ()>>,
+}
+
+impl std::ops::Deref for Held {
+    type Target = tempfile::TempDir;
+    fn deref(&self) -> &tempfile::TempDir {
+        &self.dir
+    }
+}
+
+fn open() -> (Held, DeviceState) {
+    let pool = crate::common::backup_memory_shared();
     let dir = tempfile::tempdir().expect("a temp dir");
     let state = DeviceState::open(dir.path().join("v.state.db")).expect("opens");
-    (dir, state)
+    (Held { dir, _pool: pool }, state)
 }
 
 fn refused(connection: &Connection, sql: &str, params: impl rusqlite::Params) -> bool {
