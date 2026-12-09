@@ -180,9 +180,9 @@ public fun CentraidRow(
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (titleRuns != null) {
-                        Text(titleRuns, style = titleStyle, color = titleInk, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                        Text(titleRuns, style = titleStyle, color = titleInk, maxLines = if (rememberLargestText()) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     } else {
-                        Text(title, style = titleStyle, color = titleInk, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                        Text(title, style = titleStyle, color = titleInk, maxLines = if (rememberLargestText()) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     }
                     if (starred) CentraidIcon("Star", tint = appAccent().text, size = 14.dp)
                 }
