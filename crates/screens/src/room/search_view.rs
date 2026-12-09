@@ -176,7 +176,7 @@ pub fn rows(sel: &mut Sel, ui: &Ui, selecting: bool) -> Vec<wire::RoomBlock> {
                     let mut row =
                         result_row(sel, &target, &format!("search/hit/{}", target.id), action);
                     row.selected = selected;
-                    blocks::block(wire::room_block::Kind::Row(row))
+                    blocks::block(wire::room_block::Kind::Row(Box::new(row)))
                 })
                 .collect::<Vec<_>>();
             let section =
@@ -397,12 +397,12 @@ pub fn everywhere(sel: &mut Sel, ui: &Ui) -> Vec<wire::RoomBlock> {
         .iter()
         .take(3)
         .map(|t| {
-            blocks::block(wire::room_block::Kind::Row(result_row(
+            blocks::block(wire::room_block::Kind::Row(Box::new(result_row(
                 sel,
                 t,
                 &format!("search/top/{}", t.id),
                 Handler::OpenSearchResult(target_route(t)),
-            )))
+            ))))
         })
         .collect::<Vec<_>>();
     if !top.is_empty() {
@@ -426,12 +426,12 @@ pub fn everywhere(sel: &mut Sel, ui: &Ui) -> Vec<wire::RoomBlock> {
         let rows = hits
             .into_iter()
             .map(|t| {
-                blocks::block(wire::room_block::Kind::Row(result_row(
+                blocks::block(wire::room_block::Kind::Row(Box::new(result_row(
                     sel,
                     t,
                     &format!("search/hit/{}", t.id),
                     Handler::OpenSearchResult(target_route(t)),
-                )))
+                ))))
             })
             .collect::<Vec<_>>();
         let see_all = blocks::action(
