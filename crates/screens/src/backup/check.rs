@@ -376,18 +376,21 @@ impl Check {
                 Self::held(locale, device),
                 wire::BackupCheckTone::Bad,
             ),
-            Verdict::NotRun | Verdict::Unspecified => (
-                words::check_not_run(locale),
-                match NotRun::try_from(device.not_run).unwrap_or(NotRun::Unspecified) {
+            Verdict::NotRun | Verdict::Unspecified => {
+                let why = match NotRun::try_from(device.not_run).unwrap_or(NotRun::Unspecified) {
                     NotRun::WaitingForWifi => words::check_wifi(locale),
                     NotRun::NeedsSpace => words::check_space(locale),
                     NotRun::Stopped => words::check_stopped(locale),
                     NotRun::BackupRunning => words::check_pass_running(locale),
                     NotRun::NoBackupYet => words::check_nothing_yet(locale),
                     NotRun::DidNotAnswer | NotRun::Unspecified => words::check_no_answer(locale),
-                },
-                wire::BackupCheckTone::NotRun,
-            ),
+                };
+                (
+                    format!("{} {why}", words::check_not_run(locale)),
+                    String::new(),
+                    wire::BackupCheckTone::NotRun,
+                )
+            }
         };
         wire::BackupCheckRow {
             gateway_id: device.gateway_id.clone(),

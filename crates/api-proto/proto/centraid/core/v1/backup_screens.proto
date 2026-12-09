@@ -534,9 +534,9 @@ message BackupCheckRow {
   string gateway_id = 1;
   // The name the member gave the device.
   string name = 2;
-  // "Tuesday 10 November, 21:40 opens." / "Not checked." / "Opens fine · Tuesday 10 November, 21:40".
+  // "Tuesday 10 November, 21:40 opens." / "Not checked. It didn't answer." / "Opens fine · Tuesday 10 November, 21:40".
   string line = 3;
-  // "91,204 files held, 40 opened to check." / "It didn't answer." / "112 of 260 parts".
+  // "91,204 files held, 40 opened to check." / "112 of 260 parts".
   string detail = 4;
   BackupCheckTone tone = 5;
 }
