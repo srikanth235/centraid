@@ -6666,13 +6666,15 @@ impl RoomScreen for RulesRoom {
                     .blocks(rows)
                     .into_block(),
             );
-            blocks_out.push(blocks::action_stack(vec![blocks::action(
+            let mut apply = blocks::action(
                 &mut b.sel,
                 "rules/apply",
                 &words::apply_rules(EN),
                 "CheckCircle",
                 Handler::Act(Act::new("rule.apply", json!({}))),
-            )]));
+            );
+            apply.tonal = true;
+            blocks_out.push(blocks::action_stack(vec![apply]));
         }
 
         room(wire::RoomKind::PushedPage, RULES)
