@@ -418,7 +418,9 @@ private fun RoomStandardLayout(
                                     block,
                                     onTap = onTap,
                                     onChange = onChange,
-                                    modifier = if ((block.intro != null && readyBlocks.size == 1) || block.chat_thread != null) {
+                                    modifier = if (block.intro != null && readyBlocks.size == 1) {
+                                        Modifier.heightIn(min = with(density) { listState.layoutInfo.viewportSize.height.toDp() })
+                                    } else if (block.chat_thread != null) {
                                         Modifier.fillParentMaxHeight()
                                     } else {
                                         Modifier.padding(bottom = 8.dp)

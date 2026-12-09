@@ -1,6 +1,8 @@
 package dev.centraid.android.screens.pairing
 
 import androidx.compose.ui.graphics.Color
+import dev.centraid.android.R
+import androidx.compose.ui.res.colorResource
 import dev.centraid.android.kit.CentraidIcon
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -238,16 +240,16 @@ private fun PairJoin(mark: CourtyardMark, device: String) {
     val reach = remember { Animatable(0f) }
     val draw = motion(tween<Float>(JOIN_LINE_MS, easing = FastOutSlowInEasing))
     LaunchedEffect(Unit) { reach.animateTo(1f, draw) }
-    val line = Surface.ink
+    val line = colorResource(R.color.centraid_brand_violet)
     Row(
         Modifier.fillMaxWidth().testTag("pair-joined").semantics(mergeDescendants = true) { },
         horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
+        verticalAlignment = Alignment.Top,
     ) {
         Box(Modifier.size(JOIN_TILE).kitBorderedCard(), contentAlignment = Alignment.Center) {
             CourtyardMarkView(mark, size = 40.dp, appear = true)
         }
-        Box(Modifier.width(JOIN_LINE).height(2.dp)) {
+        Box(Modifier.padding(top = JOIN_TILE / 2 - 1.dp).width(JOIN_LINE).height(2.dp)) {
             Box(
                 Modifier
                     .fillMaxWidth(reach.value)

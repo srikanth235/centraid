@@ -108,7 +108,6 @@ internal fun RoomSetupBlock(setup: RoomSetup, onTap: (String) -> Unit, modifier:
                 },
                 size = 84.dp,
                 fillIn = true,
-                description = setup.mark_label,
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
@@ -119,6 +118,9 @@ internal fun RoomSetupBlock(setup: RoomSetup, onTap: (String) -> Unit, modifier:
                 )
                 if (setup.body.isNotEmpty()) {
                     Text(setup.body, style = kitTextStyle(KitType.Meta), color = Surface.body)
+                }
+                if (setup.mark_label.isNotEmpty()) {
+                    Text(setup.mark_label, style = kitTextStyle(KitType.Meta), color = Surface.meta, modifier = Modifier.padding(top = 2.dp))
                 }
             }
         }

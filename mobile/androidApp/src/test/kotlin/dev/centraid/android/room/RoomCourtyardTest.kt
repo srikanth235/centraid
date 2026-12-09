@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import centraid.core.v1.CourtyardMark
 import centraid.core.v1.Room
@@ -77,7 +78,7 @@ class RoomCourtyardTest {
         val taps = mutableListOf<String>()
         show(setup(), taps)
         rule.onNodeWithTag("block-setup").assertIsDisplayed()
-        rule.onNodeWithContentDescription("Two of four rooms ready").assertIsDisplayed()
+        rule.onNodeWithText("Two of four rooms ready").assertIsDisplayed()
         rule.onNodeWithTag("setup/assistant").assertTextContains("Download").performClick()
         rule.onNodeWithTag("setup/import").assertTextContains("Import").performClick()
         assertEquals(listOf("setup/assistant", "setup/import"), taps)
