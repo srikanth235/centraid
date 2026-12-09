@@ -2181,6 +2181,27 @@ fn workout_name(door: &dyn Door, title: &str, kind: &str, starts: &str) -> Strin
     fill(&template, &[("kind", &kind.to_lowercase())])
 }
 
+pub(super) fn name_of(door: &dyn Door, id: &str) -> Option<String> {
+    let reader = door.reader().ok()?;
+    let found = reader
+        .run(&reads::WORKOUT_NAMING, &Args::new().text("id", id))
+        .ok()?
+        .rows
+        .into_iter()
+        .next()?;
+    let kind = reader
+        .run(
+            &centraid_domain::apps::entity::META_BY_ID,
+            &Args::new().text("id", &found.type_id),
+        )
+        .ok()?
+        .rows
+        .into_iter()
+        .next()?
+        .title;
+    Some(workout_name(door, &found.title, &kind, &found.starts))
+}
+
 fn workout_card(
     label: &str,
     (value, unit): (String, String),
@@ -4010,11 +4031,16 @@ impl RoomScreen for HealthTrash {
                 .rows
                 .iter()
                 .map(|item| {
-                    let title = if item.title.is_empty() {
-                        shared::trash_untitled(EN)
-                    } else {
-                        item.title.clone()
-                    };
+                    let named = (item.kind == "workout")
+                        .then(|| name_of(b.door, &item.id))
+                        .flatten();
+                    let title = named.unwrap_or_else(|| {
+                        if item.title.is_empty() {
+                            shared::trash_untitled(EN)
+                        } else {
+                            item.title.clone()
+                        }
+                    });
                     let meta =
                         super::said::trash_line(EN, b.door, &item.deleted_at, &item.purge_at);
                     blocks::trash_row(

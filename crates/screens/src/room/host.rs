@@ -582,7 +582,11 @@ impl Door for CtxDoor<'_> {
             .and_then(|ids| ids[0].as_str())
             .map(str::to_owned);
         let trashed_title = (decl.verb == "trash")
-            .then(|| only_id.as_deref().and_then(|id| live_title(self.ctx, id)))
+            .then(|| {
+                only_id.as_deref().and_then(|id| {
+                    super::health::name_of(self, id).or_else(|| live_title(self.ctx, id))
+                })
+            })
             .flatten();
         let outcome = if act.quiet {
             Self::settle(
@@ -949,7 +953,9 @@ impl Door for CtxDoor<'_> {
             ),
             "restore" => named(
                 crate::strings::shared::trash_restored(Locale::En),
-                only_id.as_deref().and_then(|id| live_title(self.ctx, id)),
+                only_id.as_deref().and_then(|id| {
+                    super::health::name_of(self, id).or_else(|| live_title(self.ctx, id))
+                }),
                 words::act_restored(Locale::En),
             ),
             _ => words::act_done(Locale::En),
