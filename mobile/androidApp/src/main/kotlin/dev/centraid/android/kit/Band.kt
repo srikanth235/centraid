@@ -110,7 +110,7 @@ public fun HomeBand(
                 // elevated surface — not `bg`, because a page colour does not
                 // float, and not `bgChrome`, which sinks on dark — and its edge is
                 // `lineStrong`, never the lighter `line`.
-                .bandGround(RoundedCornerShape(BandPolicy.BAND_RADIUS.dp))
+                .bandGround(RoundedCornerShape(BandPolicy.BAND_RADIUS.dp), ground = Surface.fill)
                 .padding(BandPolicy.BAND_PLATE_PAD.dp)
                 .testTag("home-band"),
         ) {
@@ -203,7 +203,7 @@ private fun BandTab(
             // and it HOLDS at every font scale: `control` scales elsewhere, so the
             // active half says `scales = false`.
             style = centraidType(if (selected) "control" else "band", scales = false),
-            color = if (selected) Surface.ink else Surface.meta,
+            color = if (selected) Surface.ink else Surface.body,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
@@ -251,7 +251,8 @@ internal fun Modifier.bandFloor(): Modifier {
  * under the strip.
  */
 @Composable
-internal fun Modifier.bandGround(shape: Shape): Modifier {
+internal fun Modifier.bandGround(shape: Shape, ground: Color? = null): Modifier {
+    val card = ground ?: Surface.card
     val dark = centraidDark()
     val highContrast = rememberHighTextContrast()
     val hazeState = LocalBandHazeState.current
@@ -270,17 +271,17 @@ internal fun Modifier.bandGround(shape: Shape): Modifier {
                     state = hazeState,
                     style = HazeStyle(
                         backgroundColor = Surface.page,
-                        tint = HazeTint(BandGlass.tint(Surface.card, dark)),
+                        tint = HazeTint(BandGlass.tint(card, dark)),
                         blurRadius = 16.dp,
                         noiseFactor = 0f,
-                        fallbackTint = HazeTint(BandGlass.tint(Surface.card, dark)),
+                        fallbackTint = HazeTint(BandGlass.tint(card, dark)),
                     ),
                     block = { blurEnabled = true },
                 )
             } else {
                 Modifier.background(
-                    if (highContrast || LocalBandOpaqueFallback.current) Surface.card
-                    else BandGlass.tint(Surface.card, dark),
+                    if (highContrast || LocalBandOpaqueFallback.current) card
+                    else BandGlass.tint(card, dark),
                     shape,
                 )
             },

@@ -39,6 +39,26 @@ struct RoomTagsBlock: View {
     }
 
     private func tagChip(_ chip: Centraid_Core_V1_RoomChip) -> some View {
+        RoomTagChip(chip: chip, onTap: onTap)
+    }
+}
+
+/// A tag on its capsule, with its remove key; a chip that is itself a key ("Add a tag") is pressed.
+struct RoomTagChip: View {
+    let chip: Centraid_Core_V1_RoomChip
+    let onTap: (String) -> Void
+
+    var body: some View {
+        if chip.selectorID.isEmpty {
+            capsule
+        } else {
+            Button { onTap(chip.selectorID) } label: { capsule }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(chip.selectorID)
+        }
+    }
+
+    private var capsule: some View {
         HStack(spacing: 4) {
             Text(chip.label)
                 .kitType(.meta)

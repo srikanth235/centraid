@@ -33,7 +33,7 @@ fn people_card(b: &mut Build<'_>, sentence: String) -> wire::RoomBlock {
         first::FirstOpen {
             app: "people",
             icon: "Users",
-            hue: "",
+            hue: "people",
             sentence,
             action: Some((
                 first::import("people"),
@@ -385,7 +385,7 @@ fn person_row_menu(sel: &mut Sel, id: &str, starred: bool) -> wire::RoomMenu {
             sel,
             &format!("row/{id}/menu/select"),
             &words::menu_select(EN),
-            Handler::SelectMode(true),
+            Handler::SelectWith(id.to_owned()),
         ),
         trash,
     ];
@@ -616,6 +616,7 @@ impl Circle {
             )
             .trailing(&words::tab_touch(EN), wire::RoomTone::Accent)
             .mark(blocks::glyph_mark("Activity", "people"))
+            .boxed("people")
             .into_block(),
         )
     }
@@ -797,6 +798,9 @@ fn roster_row(
     .mark(avatar(&person.title, &person.id))
     .meta(&meta)
     .meta_accent(&accent_run);
+    if my_card {
+        row = row.boxed("neutral");
+    }
     if person.starred_at.is_some() {
         row = row
             .starred()
@@ -893,6 +897,18 @@ impl RoomScreen for TouchPage {
             let card = people_card(b, home_words::first_open_touch(EN));
             return frame.ready(vec![card]).build();
         }
+        let starred_only = b.ui.is_filtered(FILTER_STARRED);
+        let mut item = blocks::menu_item(
+            &mut b.sel,
+            FILTER_STARRED,
+            &words::filter_starred(EN),
+            Handler::Filter(FILTER_STARRED.to_owned()),
+        );
+        item.checked = starred_only;
+        let shows = blocks::menu_section(&words::filter_section_show(EN), vec![item]);
+        let funnel = blocks::menu("filter", vec![shows], &mut b.sel);
+        frame = frame.filter(&mut b.sel, funnel, b.ui);
+        window.retain(|person| !starred_only || person.starred_at.is_some());
         with_derived_contacts(b, &mut window);
         let today = b.door.today();
         let circle = Circle::fold(b, window, &today);
@@ -902,28 +918,28 @@ impl RoomScreen for TouchPage {
                 "tile/people",
                 words::tile_people(EN),
                 counted_people(b, &circle),
-                glyph("Users", "people"),
+                wire::RoomGlyph::default(),
                 true,
             ),
             (
                 "tile/reconnect",
                 words::tile_reconnect(EN),
                 due.len(),
-                glyph("Activity", "people"),
+                wire::RoomGlyph::default(),
                 false,
             ),
             (
                 "tile/upcoming",
                 words::tile_upcoming(EN),
                 circle.upcoming.len(),
-                glyph("Calendar", "people"),
+                wire::RoomGlyph::default(),
                 false,
             ),
             (
                 "tile/starred",
                 words::tile_starred(EN),
                 circle.starred(),
-                glyph("Star", "people"),
+                wire::RoomGlyph::default(),
                 false,
             ),
         ];
@@ -1133,7 +1149,7 @@ fn import_page(b: &mut Build<'_>, key: &str, pending: &PendingPeopleImport) -> w
     ));
     content.push(blocks::action_stack(actions));
     let band = people_band(b, key);
-    room(wire::RoomKind::AppPlace, key)
+    room(wire::RoomKind::AppPlace, &format!("{key}/import"))
         .title(&words::import_review_title(EN))
         .band(band)
         .ready(content)
@@ -1493,7 +1509,7 @@ impl RoomScreen for PeopleList {
             }
             let counted = counted_people(b, &circle);
             if counted > 0 {
-                out.push(blocks::prose(&circle.footer(counted)));
+                out.push(blocks::footer(&circle.footer(counted)));
             }
             out
         };
@@ -2232,12 +2248,18 @@ impl RoomScreen for PersonDetail {
             .unwrap_or_default()
             .iter()
             .map(|att| {
-                super::attachments::item(
+                let mut row = super::attachments::item(
                     &mut b.sel,
                     att,
                     Handler::Tag(format!("open:{}:{}", att.kind, att.id)),
                     "people",
-                )
+                );
+                row.remove_selector_id = b.sel.on(
+                    format!("att/{}/remove", att.id),
+                    Handler::Act(Act::new("entity.trash", json!({ "ids": [att.id] }))),
+                );
+                row.remove_label = fill(&shared::trash_move_named(EN), &[("title", &att.title)]);
+                row
             })
             .collect();
         let attach_menu = super::attachments::add_menu(&mut b.sel);
@@ -2258,7 +2280,6 @@ impl RoomScreen for PersonDetail {
             let n32 = u32::try_from(count).unwrap_or(u32::MAX);
             blocks_out.push(blocks::earlier_versions(
                 &mut b.sel,
-                &shared::versions_title(EN),
                 n32,
                 Handler::Open(format!("person/{}/versions", self.id)),
             ));
@@ -4581,14 +4602,18 @@ impl RoomScreen for PeopleTrash {
                     } else {
                         row.title.clone()
                     };
-                    blocks::trash_row(
+                    let mut drawn = blocks::trash_row(
                         &mut b.sel,
                         &format!("trash/{}", row.id),
                         &title,
                         &meta,
                         Handler::Act(Act::new("entity.restore", json!({ "ids": [row.id] }))),
                         Handler::Open(format!("people/trash/purge/{}", row.id)),
-                    )
+                    );
+                    if row.kind == "list" {
+                        drawn.mark = Some(blocks::glyph_mark("List", "people"));
+                    }
+                    drawn
                 })
                 .collect();
             let empty_action = blocks::destructive(
@@ -4703,7 +4728,7 @@ impl RoomScreen for EmptyTrashConfirm {
         if tag == "empty:yes" {
             let act = Act::new(
                 "entity.empty_trash",
-                json!({ "kind": "person", "with_kind": "touch" }),
+                json!({ "kinds": ["person", "touch", "list"] }),
             );
             return match e.door.act(&act) {
                 Ok(_) => Outcome::pop(),

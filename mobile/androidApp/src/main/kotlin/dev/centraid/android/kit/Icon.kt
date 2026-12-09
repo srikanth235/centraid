@@ -49,7 +49,7 @@ public fun CentraidIcon(
     // per-frame work.
     val paths: List<Pair<Path, Boolean>> = remember(iconKey) {
         CentraidCatalog.icons[iconKey].orEmpty().map { entry ->
-            val parsed = PathParser().parsePathString(entry.d).toPath()
+            val parsed = PathParser().parsePathString(spaceArcFlags(entry.d)).toPath()
             if (entry.evenOdd) parsed.fillType = PathFillType.EvenOdd
             parsed to entry.filled
         }
@@ -83,4 +83,31 @@ public fun CentraidIcon(
             }
         }
     }
+}
+
+// SVG lets an arc's two flags run into the next number ("0 01-5 5"); Compose's parser reads "01"
+// as one number and draws a different shape.
+internal fun spaceArcFlags(d: String): String {
+    val out = StringBuilder()
+    val number = Regex("[-+]?(\\d*\\.\\d+|\\d+\\.?)([eE][-+]?\\d+)?")
+    var at = 0
+    var arc = false
+    var param = 0
+    while (at < d.length) {
+        val c = d[at]
+        if (c.isLetter()) {
+            arc = c == 'a' || c == 'A'
+            param = 0
+            out.append(c)
+            at += 1
+        } else if (c == ' ' || c == ',') {
+            at += 1
+        } else {
+            val token = if (arc && (param % 7 == 3 || param % 7 == 4)) c.toString() else number.matchAt(d, at)?.value ?: c.toString()
+            out.append(' ').append(token)
+            at += token.length
+            param += 1
+        }
+    }
+    return out.toString()
 }

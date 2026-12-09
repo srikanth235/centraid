@@ -1439,6 +1439,16 @@ fn scrub_secret_block(block: &mut wire::RoomBlock) {
     }
 }
 
+fn status_icon(sentence: &str) -> &'static str {
+    if sentence == crate::strings::shared::version_restored(crate::strings::Locale::En) {
+        "History"
+    } else if sentence.to_lowercase().contains("to trash") {
+        "Trash"
+    } else {
+        ""
+    }
+}
+
 fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -> Then {
     let Some(handler) = entry.handlers.get(selector).cloned() else {
         return Then::Nothing;
@@ -1742,6 +1752,7 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
             action_selector_id: String::new(),
             refused: status.refused,
             kind: wire::StatusKind::Unspecified.into(),
+            icon: status_icon(&status.sentence).to_owned(),
         });
         if status.undo {
             let id = sel.on("status/undo", Handler::Undo);

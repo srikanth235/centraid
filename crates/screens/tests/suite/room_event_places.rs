@@ -1,0 +1,93 @@
+//! The editors draw no coordinate fields, so a save must leave the stored ones alone.
+
+use centraid_api_proto::core_v1 as wire;
+use centraid_core::Handle;
+use serde_json::json;
+
+use crate::room_support::{change_text, first, open, phone, tap};
+
+fn save_selector(shown: &wire::RoomShown) -> String {
+    let room = shown.room.as_ref().expect("a room");
+    let Some(wire::room::State::Ready(ready)) = &room.state else {
+        panic!("not ready: {room:?}");
+    };
+    ready
+        .blocks
+        .iter()
+        .find_map(|block| match &block.kind {
+            Some(wire::room_block::Kind::Form(form)) => match &form.save {
+                Some(wire::room_form::Save::Explicit(save)) => Some(save.save_selector_id.clone()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .expect("a form with Save")
+}
+
+fn command(handle: &Handle, name: &str, input: serde_json::Value) -> serde_json::Value {
+    let out = handle
+        .command(name, &input, &format!("places-{name}-{input}"))
+        .unwrap_or_else(|error| panic!("{name}: {error}"));
+    assert_eq!(
+        out.status,
+        centraid_vault::CommandStatus::Executed,
+        "{name}: {:?}",
+        out.reason
+    );
+    out.output
+}
+
+fn page(handle: &Handle, key: &str) -> String {
+    format!("{:?}", open(handle, key, false).room)
+}
+
+#[test]
+fn an_event_keeps_its_coordinates_through_both_editors() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "places");
+    let id = command(
+        &handle,
+        "event.propose",
+        json!({
+            "title": "Walk",
+            "starts": "2026-11-26T10:00",
+            "ends": "2026-11-26T11:00",
+            "timing": "floating",
+            "rule": "FREQ=WEEKLY",
+            "location": "Cubbon Park",
+            "lat": 12.0,
+            "lon": 77.0
+        }),
+    )["id"]
+        .as_str()
+        .expect("id")
+        .to_owned();
+    let detail = format!("calendar/event/{id}");
+    assert!(page(&handle, &detail).contains("12.00000, 77.00000"));
+
+    let editor = open(&handle, &format!("{detail}/edit"), false);
+    let drawn = format!("{:?}", editor.room);
+    assert!(!drawn.contains("Latitude") && !drawn.contains("Longitude"));
+    let changed = change_text(&handle, editor.instance, "field/title", "Long walk");
+    let save = save_selector(&first(changed));
+    tap(&handle, editor.instance, &save);
+    let after = page(&handle, &detail);
+    assert!(after.contains("Long walk"), "{after}");
+    assert!(after.contains("12.00000, 77.00000"), "{after}");
+
+    let day = format!("{detail}/occurrence/2026-12-03T10:00");
+    let editor = open(&handle, &format!("{day}/edit"), false);
+    let drawn = format!("{:?}", editor.room);
+    assert!(!drawn.contains("Latitude") && !drawn.contains("Longitude"));
+    let changed = change_text(
+        &handle,
+        editor.instance,
+        "field/conference_url",
+        "https://meet.example/walk",
+    );
+    let save = save_selector(&first(changed));
+    tap(&handle, editor.instance, &save);
+    let after = page(&handle, &day);
+    assert!(after.contains("https://meet.example/walk"), "{after}");
+    assert!(after.contains("12.00000, 77.00000"), "{after}");
+}

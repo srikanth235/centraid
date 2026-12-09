@@ -1810,6 +1810,7 @@ fn money_window_aggregates_are_posted_only_and_separate_by_currency() {
         .run(
             &apps::money::SPENDING_BY_CATEGORY,
             &Args::new()
+                .text("account", "")
                 .text("category", &category)
                 .day("from_day", "2026-03-01")
                 .day("to_day", "2026-03-31"),
@@ -1826,6 +1827,7 @@ fn money_window_aggregates_are_posted_only_and_separate_by_currency() {
         .run(
             &apps::money::SPENDING_UNCATEGORIZED,
             &Args::new()
+                .text("account", "")
                 .day("from_day", "2026-03-01")
                 .day("to_day", "2026-03-31"),
         )
@@ -1902,6 +1904,7 @@ fn currency_catalogue_pages_every_live_account_currency_once() {
     let mut after = None;
     loop {
         let mut args = Args::new()
+            .text("account", "")
             .text("category", &category)
             .day("from_day", "2026-03-01")
             .day("to_day", "2026-03-31");

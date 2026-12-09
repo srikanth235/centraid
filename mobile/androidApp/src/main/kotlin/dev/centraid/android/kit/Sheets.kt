@@ -66,14 +66,7 @@ public fun ConfirmSheet(
         // R4 (#1209): one amber line above the body, for a photograph no backup device holds
         // whole. The member can still delete; nothing else about the confirm changes.
         if (confirm.warning.isNotEmpty()) {
-            Text(
-                confirm.warning,
-                style = kitTextStyle(KitType.Row),
-                color = StateColor.Amber.text,
-                modifier = Modifier
-                    .padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp)
-                    .testTag("confirm-warning"),
-            )
+            ConfirmWarning(confirm.warning, Modifier.padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp))
         }
         if (confirm.body.isNotEmpty()) {
             Text(
@@ -101,9 +94,7 @@ internal fun ConfirmSheet(
         if (showTitle && confirm.title.isNotEmpty()) {
             KitText(confirm.title, KitType.Section, Surface.ink, Modifier.semantics { heading() })
         }
-        if (confirm.warning.isNotEmpty()) {
-            KitText(confirm.warning, KitType.Row, StateColor.Amber.text, Modifier.testTag("confirm-warning"))
-        }
+        if (confirm.warning.isNotEmpty()) ConfirmWarning(confirm.warning)
         if (confirm.body.isNotEmpty()) KitText(confirm.body, KitType.Row, Surface.body)
         if (confirm.class_ == RoomConfirmClass.ROOM_CONFIRM_CLASS_FILLED) {
             Row(
@@ -126,6 +117,22 @@ internal fun ConfirmSheet(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ConfirmWarning(text: String, modifier: Modifier = Modifier) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(StateColor.Amber.text.copy(alpha = 0.12f))
+            .padding(12.dp)
+            .testTag("confirm-warning"),
+        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
+    ) {
+        CentraidIcon("AlertCircle", StateColor.Amber.text, size = 18.dp)
+        KitText(text, KitType.Row, StateColor.Amber.text, Modifier.weight(1f))
     }
 }
 
@@ -173,6 +180,7 @@ public fun SheetRow(
     divider: Boolean = true,
     /** A colour dot in the mark's place (a label wears its colour); it replaces the tile. */
     dot: androidx.compose.ui.graphics.Color? = null,
+    chevron: Boolean = false,
 ) {
     val ink = when {
         !enabled -> Surface.meta
@@ -216,6 +224,7 @@ public fun SheetRow(
                 if (detail.isNotEmpty()) KitText(detail, KitType.Meta, Surface.meta)
             }
             if (selected) CentraidIcon(iconKey = "Check", tint = accent.text, size = 16.dp)
+            if (chevron) CentraidIcon(iconKey = "ChevronRight", tint = Surface.meta, size = 16.dp)
         }
         if (divider) {
             Spacer(Modifier.padding(start = if (iconKey != null || dot != null) KitGeometry.GUTTER + 44.dp else KitGeometry.GUTTER).fillMaxWidth().height(KitGeometry.HAIRLINE).background(line))

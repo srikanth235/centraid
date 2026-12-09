@@ -489,6 +489,7 @@ impl AssistChatState {
             P::LowStorage => {
                 let plan = self.plan.clone().unwrap_or_default();
                 setup.title = words::low_storage_title(EN);
+                setup.icon = "AlertTriangle".to_owned();
                 setup.body = fill(
                     &words::low_storage_body(EN),
                     &[
@@ -758,12 +759,14 @@ impl AssistChatState {
             End::Answered => {}
             End::Stopped => message.chips.push(wire::RoomChip {
                 icon: "Stop".to_owned(),
+                selector_id: String::new(),
                 ..blocks::chip(&words::outcome_stopped(EN), wire::RoomTone::Neutral)
             }),
             End::Failed => {
                 if !turn.text.is_empty() {
                     message.chips.push(wire::RoomChip {
                         icon: "AlertCircle".to_owned(),
+                        selector_id: String::new(),
                         ..blocks::chip(&words::did_not_finish(EN), wire::RoomTone::Warning)
                     });
                 }

@@ -234,6 +234,7 @@ fn parameter_value(
             }
             .to_owned(),
         ),
+        ParamTy::Hash => Bound::Blob(vec![0; 32]),
         ParamTy::Int => Bound::Int(match name {
             "year" => 2026,
             "now" => centraid_vault::clock::parse_iso_ms("2026-06-15T12:00:00.000Z").expect("now"),
@@ -835,6 +836,8 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "docs.library_oldest",
                 "docs.library_by_title",
                 "docs.library_by_title_desc",
+                "docs.library_by_kind",
+                "docs.library_by_size",
                 "docs.in_folder",
                 "docs.starred",
                 "entity.in_home",
@@ -866,7 +869,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "reminders.inbox",
                 "reminders.in_list",
             ],
-        "expected the known 35 high-volume or scoped walks to cross at least one page bound; remaining reads are smaller for these selected fixtures: {crossed_reads:?}"
+        "expected the known 37 high-volume or scoped walks to cross at least one page bound; remaining reads are smaller for these selected fixtures: {crossed_reads:?}"
     );
 }
 

@@ -1,5 +1,8 @@
 package dev.centraid.android.screens
 
+import centraid.core.v1.WordsEnterPurpose
+import centraid.core.v1.WordsEnterRoute
+import dev.centraid.android.kit.BandSearchKey
 import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -69,6 +72,16 @@ internal class RustRoot {
         this.scope = scope
         screens = open.screens
         rooms = open.rooms
+        // A damaged vault was reopened to be restored: go straight to the restore entry, as iOS does.
+        if (AppSession.restoreAsked.value) {
+            AppSession.restoreAskTold()
+            push(
+                Route(
+                    screen = "words.enter",
+                    words_enter = WordsEnterRoute(purpose = WordsEnterPurpose.WORDS_ENTER_PURPOSE_RESTORE),
+                ),
+            )
+        }
     }
 
     fun detach() {
@@ -86,6 +99,11 @@ internal class RustRoot {
         screens?.navigation?.value?.tabs?.firstOrNull { tab -> tab.entries.any { it.instance == instance } }?.tab ?: TAB
 
     fun push(route: Route) {
+        // Backup is a band tab of its own; pushing it onto Home would lose the band.
+        if (route.backup_home != null) {
+            select(BACKUP_TAB)
+            return
+        }
         val runtime = screens ?: return
         val tab = activeTab()
         scope?.launch { runtime.navigate(NavEvent(push = NavPush(tab = tab, route = route))) }
@@ -109,6 +127,16 @@ internal class RustRoot {
             RoomClient.APPEARANCE_LIGHT -> false
             else -> phoneDark
         }
+    }
+
+    /** The photo library, whose grid runs under the status bar. */
+    @Composable
+    fun underStatusBar(): Boolean {
+        val roomClient = rooms ?: return false
+        val tab by roomClient.activeTab.collectAsState()
+        val shown by roomClient.tabs.collectAsState()
+        val grid = shown[tab]?.room?.ready?.blocks?.firstOrNull()?.photo_grid ?: return false
+        return grid.library && grid.viewer == null
     }
 
     @Composable
@@ -151,10 +179,22 @@ internal class RustRoot {
         if (top.instance == root.instance) {
             Column(Modifier.fillMaxSize().background(Surface.page)) {
                 Box(Modifier.weight(1f)) { Page(runtime, view, top.instance) }
-                navigation?.band?.let { band -> HomeBand(band.tabs, ::select) }
+                navigation?.band?.let { band -> HomeBand(band.tabs, ::select, searchKey = homeSearchKey()) }
             }
         } else {
             Page(runtime, view, top.instance)
+        }
+    }
+
+    @Composable
+    private fun homeSearchKey(): BandSearchKey? {
+        val roomClient = rooms ?: return null
+        val shown by roomClient.tabs.collectAsState()
+        val home = shown[TAB] ?: return null
+        val selector = home.room?.band?.search_selector_id.orEmpty().ifEmpty { return null }
+        return BandSearchKey(KitWords.SEARCH) {
+            select(TAB)
+            scope?.launch { roomClient.tap(home.instance, selector) }
         }
     }
 
@@ -314,6 +354,7 @@ internal class RustRoot {
 
     private companion object {
         const val TAB = "home"
+        const val BACKUP_TAB = "backup"
     }
 }
 

@@ -8,6 +8,9 @@ use wire::room_field::Input as I;
 use super::blocks::block;
 use super::field::Fields;
 use super::selector::{Handler, Sel};
+use crate::strings::{Locale, shared};
+
+const EN: Locale = Locale::En;
 
 pub struct Field(wire::RoomField);
 
@@ -233,6 +236,24 @@ pub fn secret_entry(
 
 impl Field {
     #[must_use]
+    pub fn suffix(mut self, unit: &str) -> Self {
+        self.0.suffix = unit.to_owned();
+        self
+    }
+
+    #[must_use]
+    pub fn inline_with_previous(mut self) -> Self {
+        self.0.inline_with_previous = true;
+        self
+    }
+
+    #[must_use]
+    pub fn preview(mut self, glyph: wire::RoomGlyph) -> Self {
+        self.0.preview = Some(glyph);
+        self
+    }
+
+    #[must_use]
     pub fn hint(mut self, hint: &str) -> Self {
         self.0.hint = hint.to_owned();
         self
@@ -253,6 +274,9 @@ impl Field {
     #[must_use]
     pub fn required(mut self) -> Self {
         self.0.required = true;
+        if self.0.hint.is_empty() {
+            self.0.hint = shared::field_required(EN);
+        }
         self
     }
 
@@ -407,6 +431,23 @@ pub fn explicit(sel: &mut Sel, spec: Explicit<'_>) -> wire::RoomExplicitSave {
 pub enum Save {
     Autosave(wire::RoomAutosave),
     Explicit(wire::RoomExplicitSave),
+}
+
+/// Dresses an icon-card editor: each named field gets its glyph tile, and a name in `cards`
+/// opens a new card.
+pub fn iconed(fields: &mut [wire::RoomField], hue: &str, icons: &[(&str, &str)], cards: &[&str]) {
+    for field in fields {
+        let named = |name: &str| {
+            field
+                .selector_id
+                .strip_prefix("field/")
+                .is_some_and(|rest| rest.split('/').next() == Some(name))
+        };
+        if let Some((_, icon)) = icons.iter().find(|(name, _)| named(name)) {
+            field.icon = Some(super::blocks::glyph(icon, hue));
+        }
+        field.starts_group = cards.iter().any(|name| named(name));
+    }
 }
 
 #[must_use]

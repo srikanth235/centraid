@@ -1,5 +1,6 @@
 package dev.centraid.android.kit
 
+import dev.centraid.android.R
 import androidx.compose.foundation.background
 import dev.centraid.android.theme.centraidDark
 import androidx.compose.foundation.clickable
@@ -88,6 +89,10 @@ public fun CentraidRow(
     metaAccented: List<String> = emptyList(),
     /** The hairline under the row; a row that stands on a tile of its own has none, so the tile's corner is whole. */
     hairline: Boolean = true,
+    /** The trailing words as their own control (a version row's Restore). */
+    onTrailing: (() -> Unit)? = null,
+    /** A glyph beside the meta line (a repeat). */
+    metaGlyph: String = "",
     accessory: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val titleInk = when {
@@ -95,21 +100,34 @@ public fun CentraidRow(
         dimmed -> Surface.meta
         else -> Surface.ink
     }
-    val softInk = Surface.meta
+    // Meta ink is under 4.5:1 on the tonal ground, so a grouped row takes body ink.
+    val softInk = if (LocalRowGround.current != null) Surface.body else Surface.meta
     val metaInk = if (metaTone == RoomTone.ROOM_TONE_ALERT) StateColor.Red.text else softInk
     val line = Surface.line
+    val titleStyle = kitTextStyle(KitType.Row).let { if (LocalRowGround.current != null) it.copy(fontWeight = FontWeight.Medium) else it }
     // A CHIP ALONE goes under the title too (#1202): beside it the subtitle was left a sliver and cut.
     val stackTrailing = rememberLargestText() && (trailing.isNotEmpty() || pending || chips.isNotEmpty())
     val chipUnderFigure = trailing.isNotEmpty() && chips.isNotEmpty()
     // THE FIGURE with its chip and sub-label, the ends aligned to [align].
     @Composable
     fun ColumnScope.TrailingFigure(align: Alignment.Horizontal) {
-        if (trailing.isNotEmpty()) {
-            val figureInk = if (dimmed) titleInk else toneInk(trailingTone, neutral = "text")
+        if (trailing.isNotEmpty() && onTrailing != null) {
+            KitLink(label = trailing, onClick = onTrailing, dense = true)
+        } else if (trailing.isNotEmpty()) {
+            // A trailing WORD with no tone ("Current", "Yesterday") is meta, not a figure.
+            val word = !trailingFigure && trailingTone == RoomTone.ROOM_TONE_UNSPECIFIED
+            val figureInk = if (dimmed) titleInk else if (word) softInk else toneInk(trailingTone, neutral = "text")
             Text(
                 trailing,
-                style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = if (trailingFigure) "tnum" else null),
+                // A tally in the app's colour ("2 of 5 done") is a note beside the title, not its rival.
+                style = kitTextStyle(if (word || (trailingTone == RoomTone.ROOM_TONE_ACCENT && !trailingFigure)) KitType.Meta else KitType.Row)
+                    .copy(fontWeight = if (word) FontWeight.Normal else FontWeight.SemiBold, fontFeatureSettings = if (trailingFigure) "tnum" else null),
                 color = figureInk,
+                modifier = if (trailingTone == RoomTone.ROOM_TONE_ACCENT && !trailingFigure) {
+                    Modifier.background(Surface.card, RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 3.dp)
+                } else {
+                    Modifier
+                },
                 textAlign = if (align == Alignment.End) TextAlign.End else TextAlign.Start,
                 maxLines = if (stackTrailing) 2 else 1,
             )
@@ -159,9 +177,9 @@ public fun CentraidRow(
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (titleRuns != null) {
-                        Text(titleRuns, style = kitTextStyle(KitType.Row), color = titleInk, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                        Text(titleRuns, style = titleStyle, color = titleInk, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     } else {
-                        KitText(title, KitType.Row, titleInk, Modifier.weight(1f, fill = false), maxLines = 2)
+                        Text(title, style = titleStyle, color = titleInk, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     }
                     if (starred) CentraidIcon("Star", tint = appAccent().text, size = 14.dp)
                 }
@@ -174,18 +192,21 @@ public fun CentraidRow(
                 }
                 // [metaRuns] is the same line with spans a machine marked (a
                 // search snippet's matches); it replaces [meta] when set.
-                if (metaRuns != null && metaRuns.isNotEmpty()) {
-                    Text(
-                        metaRuns,
-                        style = kitTextStyle(KitType.Meta),
-                        color = softInk,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                } else if (metaParts.any { it.isNotEmpty() } || metaAccented.isNotEmpty()) {
-                    MetaLine(metaParts, metaAccented, ink = metaInk)
-                } else if (meta.isNotEmpty()) {
-                    KitText(meta, KitType.Meta, metaInk, maxLines = if (rememberLargestText()) 4 else 2)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (metaGlyph.isNotEmpty()) CentraidIcon(metaGlyph, tint = metaInk, size = 12.dp)
+                    if (metaRuns != null && metaRuns.isNotEmpty()) {
+                        Text(
+                            metaRuns,
+                            style = kitTextStyle(KitType.Meta),
+                            color = metaInk,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    } else if (metaParts.any { it.isNotEmpty() } || metaAccented.isNotEmpty()) {
+                        MetaLine(metaParts, metaAccented, ink = metaInk)
+                    } else if (meta.isNotEmpty()) {
+                        KitText(meta, KitType.Meta, metaInk, maxLines = 4)
+                    }
                 }
                 if (stackTrailing) {
                     chips.forEach { chip -> StatusChipView(chip, Modifier.padding(top = 4.dp)) }
@@ -234,7 +255,8 @@ public fun MetaLine(
     val marked = accented.filter { it.isNotEmpty() }
     val accent = appAccent().text
     val soft = ink
-    var stacked by remember(plain, marked) { mutableStateOf(false) }
+    val largest = rememberLargestText()
+    var stacked by remember(plain, marked, largest) { mutableStateOf(false) }
     val style = kitTextStyle(KitType.Meta)
     if (!stacked) {
         val joined = buildAnnotatedString {
@@ -247,10 +269,10 @@ public fun MetaLine(
         Text(
             joined,
             style = style,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Clip,
-            onTextLayout = { if (it.hasVisualOverflow) stacked = true },
+            maxLines = if (largest) 1 else lines,
+            softWrap = !largest,
+            overflow = if (largest) TextOverflow.Clip else TextOverflow.Ellipsis,
+            onTextLayout = { if (largest && it.hasVisualOverflow) stacked = true },
             modifier = modifier,
         )
     } else {
@@ -276,9 +298,26 @@ public fun MetaLine(
 }
 
 @Composable
-public fun StatusChipView(chip: RoomChip, modifier: Modifier = Modifier) {
+public fun StatusChipView(chip: RoomChip, modifier: Modifier = Modifier, onTap: ((String) -> Unit)? = null) {
+    if (chip.icon.isEmpty() || chip.label.isEmpty()) {
+        StatusChipText(chip, modifier, onTap)
+        return
+    }
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        CentraidIcon(chip.icon, tint = Surface.meta, size = 14.dp)
+        StatusChipText(chip, Modifier, onTap)
+    }
+}
+
+@Composable
+private fun StatusChipText(chip: RoomChip, modifier: Modifier, onTap: ((String) -> Unit)?) {
     if (chip.label.isEmpty()) return
-    val tagged = modifier.testTag("kit-chip")
+    val key = chip.selector_id.takeIf(String::isNotEmpty)
+    val tagged = if (key != null && onTap != null) {
+        modifier.clickable(role = Role.Button) { onTap(key) }.testTag(key)
+    } else {
+        modifier.testTag("kit-chip")
+    }
     when (chip.tone) {
         RoomTone.ROOM_TONE_SEAM, RoomTone.ROOM_TONE_WARNING -> KitBadge(chip.label, StateColor.Amber, tagged)
         RoomTone.ROOM_TONE_NET -> KitBadge(chip.label, StateColor.Green, tagged)
@@ -313,6 +352,8 @@ public fun StatusChipView(chip: RoomChip, modifier: Modifier = Modifier) {
 public fun toneInk(tone: RoomTone, neutral: String): Color = when (tone) {
     RoomTone.ROOM_TONE_SEAM, RoomTone.ROOM_TONE_WARNING -> StateColor.Amber.text
     RoomTone.ROOM_TONE_NET -> StateColor.Green.text
+    RoomTone.ROOM_TONE_ACCENT -> appAccent().text
+    RoomTone.ROOM_TONE_ALERT -> StateColor.Red.text
     else -> if (neutral == "text") Surface.ink else Surface.meta
 }
 
@@ -351,6 +392,20 @@ public fun rememberFollowedText(value: String): EditorText {
  */
 @Composable
 public fun hueColor(key: String): Color {
+    val shared = when (key.removePrefix("app.")) {
+        "blue" -> R.color.centraid_list_blue
+        "mustard" -> R.color.centraid_list_mustard
+        "petrol" -> R.color.centraid_list_petrol
+        "graphite" -> R.color.centraid_list_graphite
+        "raspberry" -> R.color.centraid_list_raspberry
+        "orchid" -> R.color.centraid_list_orchid
+        else -> null
+    }
+    if (shared != null) return centraidResource(shared)
+    if (key == "red") return StateColor.Red.text
+    if (key == "green") return StateColor.Green.text
+    val app = key.removePrefix("app.")
+    if (app in APP_HUES) return appAccent(app).text
     val role = when {
         key in PARTY_ROLES -> key
         key in PARTY_HUES -> "c" + key.replaceFirstChar { it.uppercase() }
@@ -358,6 +413,9 @@ public fun hueColor(key: String): Color {
     }
     return centraidColor(role)
 }
+
+private val APP_HUES: Set<String> =
+    setOf("calendar", "docs", "health", "locker", "money", "notes", "people", "photos", "reminders")
 
 /** The eight party hues (`IDENTITY_HUE_KEYS` in `crates/design`). */
 private val PARTY_HUES: Set<String> =

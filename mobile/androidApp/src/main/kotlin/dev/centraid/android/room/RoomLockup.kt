@@ -47,7 +47,7 @@ internal fun RoomLockupView(
             Modifier
                 .size(40.dp)
                 .clip(RoundedCornerShape(14.dp))
-                .background(Surface.card),
+                .background(Surface.fill),
             contentAlignment = Alignment.Center,
         ) {
             Text(
@@ -90,7 +90,7 @@ internal fun RoomLockupView(
                 }
                 val verb: @Composable () -> Unit = {
                     if (lockup.status_verb.isNotEmpty()) {
-                        Text(lockup.status_verb, style = centraidType("mono"), color = Surface.ink, fontWeight = FontWeight.Medium)
+                        Text(lockup.status_verb, style = centraidType("mono"), color = Surface.ink, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                     }
                 }
                 if (largest) {

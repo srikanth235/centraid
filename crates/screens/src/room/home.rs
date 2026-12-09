@@ -9,7 +9,6 @@ use centraid_domain::read::Args;
 
 use super::blocks::{self, glyph};
 use super::calendar::{self, now_minute_of};
-use super::docs;
 use super::first;
 use super::frame::{self, room};
 use super::health;
@@ -728,7 +727,10 @@ impl Home {
             &format!("{total} {noun}"),
             wire::room_widget::Face::Line(wire::RoomWidgetLine {
                 title: first.title,
-                meta: docs::format_bytes(first.size),
+                meta: fill(
+                    &home_words::tile_docs_added(EN),
+                    &[("date", &crate::kit::civil::short_date(EN, &first.at))],
+                ),
             }),
         )
     }

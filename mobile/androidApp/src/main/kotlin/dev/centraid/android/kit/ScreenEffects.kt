@@ -1,5 +1,7 @@
 package dev.centraid.android.kit
 
+import androidx.core.content.ContextCompat
+import android.content.pm.PackageManager
 import android.Manifest
 import android.app.Activity
 import android.content.Context
@@ -98,7 +100,7 @@ internal fun HostScreenEffects(
     val pickingFolder = session.uiAsks.folder
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { pickingFolder.answer(it) }
     val takingScan = session.uiAsks.scan
-    val scanCamera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { takingScan.answer(it) }
+    val scanCamera = rememberLauncherForActivityResult(TakeScanPage()) { takingScan.answer(it) }
     val askingHealth = session.uiAsks.health
     val healthPermissionLauncher = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) {
         askingHealth.answer(it)
@@ -194,13 +196,20 @@ internal fun HostScreenEffects(
                     }
                     pickedItems(context, session.core, result, forChat = pick.for_chat)
                 }
-                effect.scan_document != null -> captureDocument(
-                    context,
-                    session.core,
-                    { launch -> takingScan.ask(launch) },
-                    scanCamera::launch,
-                    scanNextPageDoor::ask,
-                )
+                effect.scan_document != null -> if (
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED &&
+                    !asking.ask { launcher.launch(Manifest.permission.CAMERA) }
+                ) {
+                    ShellEffectResult(failed = ShellFailed(reason = EffectReason.DENIED))
+                } else {
+                    captureDocument(
+                        context,
+                        session.core,
+                        { launch -> takingScan.ask(launch) },
+                        scanCamera::launch,
+                        scanNextPageDoor::ask,
+                    )
+                }
                 effect.render_edit != null -> renderPhotoEdit(context, session.core, effect.render_edit!!)
                 effect.photo_delete != null -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     deletePhotos(context, session.core, effect.photo_delete!!, deleting, deleteLauncher::launch)
@@ -510,4 +519,13 @@ private fun hapticOf(kind: HapticKind): Int = when (kind) {
     HapticKind.HAPTIC_KIND_ERROR ->
         if (android.os.Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.REJECT else HapticFeedbackConstants.LONG_PRESS
     else -> HapticFeedbackConstants.LONG_PRESS
+}
+
+/** The system camera writes the page into our provider, so the intent carries the write grant. */
+private class TakeScanPage : ActivityResultContracts.TakePicture() {
+    override fun createIntent(context: android.content.Context, input: android.net.Uri) =
+        super.createIntent(context, input).apply {
+            clipData = android.content.ClipData.newRawUri("", input)
+            addFlags(android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION or android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
 }

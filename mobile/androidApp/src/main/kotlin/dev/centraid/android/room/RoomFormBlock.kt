@@ -1,5 +1,12 @@
 package dev.centraid.android.room
 
+import androidx.compose.foundation.layout.size
+import centraid.core.v1.RoomMark
+import dev.centraid.android.kit.appAccent
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.AlertDialog
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -79,6 +86,9 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
+/** A field drawn inside the selected row of the list above it ("On a date  Thursday 31 December"). */
+internal val LocalChoiceInline = compositionLocalOf<(@Composable () -> Unit)?> { null }
+
 @Composable
 internal fun RoomFormBlock(
     form: RoomForm,
@@ -93,8 +103,35 @@ internal fun RoomFormBlock(
             .testTag("block-form"),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        form.fields.forEach { field ->
-            RoomFieldView(field = field, onTap = onTap, onChange = onChange)
+        val shown: @Composable (Int) -> Unit = { index ->
+            val field = form.fields[index]
+            val inside = form.fields.getOrNull(index + 1)?.takeIf { it.inline_with_previous }
+            CompositionLocalProvider(
+                LocalChoiceInline provides inside?.let { { RoomFieldView(field = it, onTap = onTap, onChange = onChange) } },
+            ) {
+                RoomFieldView(field = field, onTap = onTap, onChange = onChange)
+            }
+        }
+        val lines = form.fields.indices.filterNot { it > 0 && form.fields[it].inline_with_previous }
+        if (form.fields.none { it.icon != null }) {
+            lines.forEach { shown(it) }
+        } else {
+            iconCards(lines) { form.fields[it].starts_group }.forEach { card ->
+                Column(Modifier.fillMaxWidth().kitCard()) {
+                    card.forEachIndexed { at, index ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(Modifier.size(32.dp)) {
+                                form.fields[index].icon?.let { RoomMarkView(RoomMark(glyph = it), onTap, size = 32.dp) }
+                            }
+                            Box(Modifier.weight(1f)) { shown(index) }
+                        }
+                        if (at < card.lastIndex) RoomHairline(startIndent = 56.dp)
+                    }
+                }
+            }
         }
         form.repeats.forEach { repeat ->
             RoomRepeatView(repeat = repeat, onTap = onTap, onChange = onChange)
@@ -280,6 +317,7 @@ private fun RoomMomentField(
 
     if (showDate) {
         val state = rememberDatePickerState(initialSelectedDateMillis = valueDay?.let { dayFormat().parse(it)?.time })
+        AccentPickers {
         DatePickerDialog(
             onDismissRequest = { showDate = false },
             confirmButton = {
@@ -301,25 +339,56 @@ private fun RoomMomentField(
         ) {
             DatePicker(state = state)
         }
+        }
     }
 
     if (showTime) {
         val timeState = rememberTimePickerState(
             initialHour = valueTime.take(2).toIntOrNull()?.coerceIn(0, 23) ?: 9,
             initialMinute = valueTime.drop(3).take(2).toIntOrNull()?.coerceIn(0, 59) ?: 0,
+            is24Hour = true,
         )
-        SheetRoom(title = field.label, onDismiss = { showTime = false }) {
-            Column(Modifier.fillMaxWidth().padding(KitGeometry.GUTTER), horizontalAlignment = Alignment.CenterHorizontally) {
-                TimePicker(state = timeState)
-                InkButton(KitWords.DONE, modifier = Modifier.padding(top = 12.dp)) {
-                    showTime = false
-                    val hm = "%02d:%02d".format(Locale.ROOT, timeState.hour, timeState.minute)
-                    val day = pickedDay ?: valueDay
-                    send(if (dayTime && day != null) "${day}T$hm" else hm)
-                }
-            }
+        AccentPickers {
+            AlertDialog(
+                onDismissRequest = { showTime = false },
+                confirmButton = {
+                    KitLink(KitWords.DONE, onClick = {
+                        showTime = false
+                        val hm = "%02d:%02d".format(Locale.ROOT, timeState.hour, timeState.minute)
+                        val day = pickedDay ?: valueDay
+                        send(if (dayTime && day != null) "${day}T$hm" else hm)
+                    })
+                },
+                dismissButton = { KitLink(KitWords.CANCEL, onClick = { showTime = false }) },
+                title = { KitText(field.label, KitType.Row, Surface.ink) },
+                text = { TimePicker(state = timeState) },
+                containerColor = Surface.sheet,
+            )
         }
     }
+}
+
+/** Material's pickers default to lavender; they take the app's colour and the shell's neutrals. */
+@Composable
+private fun AccentPickers(content: @Composable () -> Unit) {
+    val accent = appAccent()
+    MaterialTheme(
+        colorScheme = MaterialTheme.colorScheme.copy(
+            primary = accent.fill,
+            onPrimary = accent.onFill,
+            primaryContainer = Surface.fill,
+            onPrimaryContainer = Surface.ink,
+            secondaryContainer = Surface.fill,
+            onSecondaryContainer = Surface.ink,
+            tertiaryContainer = Surface.fill,
+            onTertiaryContainer = Surface.ink,
+            surfaceContainerHigh = Surface.sheet,
+            surfaceContainerHighest = Surface.fill,
+            onSurfaceVariant = Surface.body,
+            outline = Surface.border,
+        ),
+        content = content,
+    )
 }
 
 private fun dayFormat() = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).apply { timeZone = TimeZone.getTimeZone("UTC") }
@@ -556,6 +625,7 @@ private fun RoomRepeatView(
                 if (group.remove_selector_id.isNotEmpty()) {
                     KitLink(
                         label = KitWords.DELETE,
+                        destructive = true,
                         onClick = { onTap(group.remove_selector_id) },
                         dense = true,
                         modifier = Modifier.testTag(group.remove_selector_id),
@@ -626,3 +696,11 @@ private fun RoomExplicitSaveBar(
         }
     }
 }
+
+/** The fields' cards: each one that starts a group opens the next. */
+internal fun iconCards(lines: List<Int>, startsGroup: (Int) -> Boolean): List<List<Int>> =
+    lines.fold(mutableListOf<MutableList<Int>>()) { cards, index ->
+        if (cards.isEmpty() || startsGroup(index)) cards.add(mutableListOf())
+        cards.last().add(index)
+        cards
+    }

@@ -1,5 +1,6 @@
 package dev.centraid.android.room
 
+import dev.centraid.android.kit.appAccent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -143,6 +144,8 @@ internal fun PhotoScrollIndicator(
     var heightPx by remember { mutableStateOf(0) }
     var held by remember { mutableStateOf(false) }
     val minThumb = with(LocalDensity.current) { 28.dp.toPx() }
+    // A short thumb even in a small library, where its true share would be most of the rail.
+    val maxThumb = with(LocalDensity.current) { 64.dp.toPx() }
     Box(
         modifier
             .fillMaxHeight()
@@ -156,7 +159,7 @@ internal fun PhotoScrollIndicator(
                     onDragging(true)
                     fun reach(y: Float) {
                         val (_, h) = PhotoIndicatorMath.thumb(topFromOldest, visible, total)
-                        val thumbPx = maxOf(h * heightPx, minThumb)
+                        val thumbPx = (h * heightPx).coerceIn(minThumb, maxOf(minThumb, maxThumb))
                         val fraction = ((y - thumbPx / 2) / maxOf(heightPx - thumbPx, 1f)).coerceIn(0f, 1f)
                         onPosition(PhotoIndicatorMath.libraryIndex(fraction, total))
                     }
@@ -173,7 +176,7 @@ internal fun PhotoScrollIndicator(
             .testTag("photo-scrubber"),
     ) {
         val (top, height) = PhotoIndicatorMath.thumb(topFromOldest, visible, total)
-        val thumbPx = maxOf(height * heightPx, minThumb)
+        val thumbPx = (height * heightPx).coerceIn(minThumb, maxOf(minThumb, maxThumb))
         val y = minOf(top * heightPx, maxOf(heightPx - thumbPx, 0f)).roundToInt()
         Box(
             Modifier
@@ -199,7 +202,8 @@ internal fun PhotoStrip(
     onPage: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val small = 40.dp
+    // Neighbours are narrow slivers; the current one is whole and ringed.
+    val small = 24.dp
     val large = 52.dp
     val gap = 4.dp
     val density = LocalDensity.current
@@ -248,11 +252,12 @@ internal fun PhotoStrip(
                 val tint = resolveCanvasHueColor(item.thumb?.hue_key.orEmpty(), Surface.fill)
                 Box(
                     Modifier
-                        .size(side)
+                        .width(side)
+                        .height(if (item.current) large else 40.dp)
                         .clip(RoundedCornerShape(6.dp))
                         .background(tint.copy(alpha = 0.28f))
                         .then(
-                            if (item.current) Modifier.border(2.dp, Surface.ink, RoundedCornerShape(6.dp)) else Modifier,
+                            if (item.current) Modifier.border(2.dp, appAccent("photos").fill, RoundedCornerShape(6.dp)) else Modifier,
                         )
                         .clickable(enabled = !item.current) { onPage(item.index) }
                         .semantics {

@@ -95,6 +95,16 @@ message RoomHeader {
   // A leading chip that names where the room is and goes up one level ("‹ November" on Calendar's Day
   // and Week). When set the shell draws it instead of `title`, which stays the spoken name.
   RoomKey lead = 10;
+  // Where the page sits, outermost first and ending with itself. A shell that draws these draws
+  // `crumbs_caption` under them in place of `subtitle`.
+  repeated RoomCrumb crumbs = 11;
+  string crumbs_caption = 12;
+}
+
+message RoomCrumb {
+  string label = 1;
+  // Empty on the last crumb, which is this page.
+  string selector_id = 2;
 }
 
 // WHERE THIS VAULT STANDS, said under its name on Home. The words, the tone and the one verb are
@@ -163,6 +173,8 @@ message RoomStatusLine {
   StatusKind kind = 5;
   // As `StatusLine.seq`.
   uint64 seq = 6;
+  // The glyph before the sentence (Trash, History); empty for none.
+  string icon = 7;
 }
 
 message RoomSearch {
@@ -522,6 +534,8 @@ message RoomAction {
   bool destructive = 5;
   // The one filled key among a block of pills (a version's Restore).
   bool primary = 6;
+  // Drawn as an outline button, not the filled one (Clear filters on an empty list).
+  bool quiet = 7;
 }
 
 message RoomChip {
@@ -531,6 +545,8 @@ message RoomChip {
   // A glyph the chat thread draws before the label when the chip is a message's status line
   // ("Stop" for Stopped, "AlertCircle" for Did not finish); empty for a plain chip.
   string icon = 4;
+  // A tap on the chip itself ("Add a tag"). Empty: the chip is not a key.
+  string selector_id = 5;
 }
 
 message RoomMenu {
@@ -596,6 +612,8 @@ message RoomCheck {
   RoomCheckState state = 2;
   // A colour key the tick is drawn in (a calendar's colour on Calendars); empty draws the app's.
   string hue_key = 3;
+  // A square box (a thing shown or hidden) rather than a round tick.
+  bool square = 4;
 }
 
 message RoomMark {
@@ -674,6 +692,8 @@ message RoomRow {
   string info_label = 69;
   // The title in state red: the row's tap ends something, behind a confirm (Disconnect Photos).
   bool destructive = 72;
+  // The trailing words as their own control (a version row's Restore); the row's tap is `selector_id`.
+  string trailing_selector_id = 77;
   repeated RoomHighlight title_highlights = 70;
   repeated RoomHighlight snippet_highlights = 71;
   // The meta line's tone (a past-due date is ALERT).
@@ -684,6 +704,17 @@ message RoomRow {
   repeated RoomSwipe swipe_before = 75;
   // When set, the row's switch fires this and the rest of the row keeps `selector_id`.
   string toggle_selector_id = 76;
+  // Set when the row can be dragged to a new place: a `RoomChange` on it carries in `option` the
+  // `selector_id` of the row it now stands before ("" = last).
+  string move_selector_id = 78;
+  // How many leading characters of `title` are drawn in the state red (a priority's "!!").
+  uint32 title_alert_chars = 79;
+  // The run of `meta` that names a person, drawn in People's colour ("@ Ana Díaz").
+  string meta_person = 80;
+  // A repeat glyph beside the meta line.
+  bool repeats = 81;
+  // The row is a rounded block of its own; a hue key tints it ("neutral" is the card colour).
+  string box_hue = 82;
 }
 
 message RoomSection {
@@ -700,6 +731,12 @@ message RoomSection {
   bool rail = 60;
   // The heading's tone (Overdue is ALERT).
   RoomTone tone = 61;
+  // Held at the foot of the page, above the keyboard and the system bar.
+  bool pinned = 62;
+  // A second heading key after `trailing`: "2 completed  Show · Clear".
+  RoomAction trailing_after = 63;
+  // A glyph before the heading.
+  string icon = 64;
 }
 
 // How a section's heading reads. UNSPECIFIED: the small caps group label. TITLE: a page heading in
@@ -725,6 +762,8 @@ message RoomHero {
   repeated RoomChip chips = 5;
   RoomAction primary = 6;
   RoomMenu menu = 7;
+  // The head and the facts block after it are one card; `noun` is its eyebrow in the app's colour.
+  bool carded = 9;
 }
 
 enum RoomFactKind {
@@ -883,6 +922,16 @@ message RoomField {
     RoomFilePick file = 16;
     RoomSecret secret = 17;
   }
+  // A unit drawn after the input, on the label's line: "Every [2] weeks".
+  string suffix = 63;
+  // Drawn inside the selected row of the choice above it ("On a date  Thursday 31 December").
+  bool inline_with_previous = 64;
+  // The mark the name being typed will wear, drawn beside the input.
+  RoomGlyph preview = 65;
+  // The glyph tile leading the row in an icon-card editor.
+  RoomGlyph icon = 66;
+  // The field opens a new card.
+  bool starts_group = 67;
 }
 
 message RoomFieldGroup {
@@ -995,6 +1044,8 @@ message RoomProse {
   RoomMark mark = 5;
   // A tap on the words opens them for editing in place (a text document's page). Empty: read only.
   string edit_selector_id = 6;
+  // A footer count, centred under its list.
+  bool centred = 7;
 }
 
 enum RoomRichLineKind {
@@ -1666,6 +1717,10 @@ message RoomNoteEditor {
   repeated RoomRichLine rich = 11;
   // The words alone, with no title line (a text document, whose name is its file's).
   bool body_only = 12;
+  // Drawn above the title: what the note is about ("About · Maya").
+  repeated RoomChip chips = 13;
+  // A star leads the line under the title.
+  bool starred = 14;
 }
 
 enum RoomChartMark {

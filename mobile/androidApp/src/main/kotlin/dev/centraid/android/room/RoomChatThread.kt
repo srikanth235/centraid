@@ -554,8 +554,9 @@ private fun ChatSetup(setup: RoomChatSetup, onTap: (String) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (setup.icon.isNotEmpty()) {
-            Box(Modifier.size(56.dp).clip(CircleShape).background(Surface.fill), contentAlignment = Alignment.Center) {
-                CentraidIcon(iconKey = setup.icon, tint = Surface.ink, size = 24.dp)
+            val warn = setup.icon == "AlertTriangle"
+            Box(Modifier.size(56.dp).clip(CircleShape).background(if (warn) StateColor.Amber.tint else Surface.fill), contentAlignment = Alignment.Center) {
+                CentraidIcon(iconKey = setup.icon, tint = if (warn) StateColor.Amber.text else Surface.ink, size = 24.dp)
             }
         }
         if (setup.phase == RoomChatPhase.ROOM_CHAT_PHASE_CHECKING) CircularProgressIndicator(color = Surface.meta)

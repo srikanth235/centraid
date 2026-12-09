@@ -76,6 +76,7 @@ private const val STRAIGHTEN_LIMIT = 15
  * straighten slider. Each gesture sends one `photo_crop` event when it ends; Rust keeps the frame
  * inside the photo and answers with the frame it kept.
  */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 internal fun PhotoCropCanvas(crop: RoomPhotoCrop, onCanvas: (RoomCanvasEvent) -> Unit, modifier: Modifier = Modifier) {
     val density = LocalDensity.current
@@ -120,9 +121,6 @@ internal fun PhotoCropCanvas(crop: RoomPhotoCrop, onCanvas: (RoomCanvasEvent) ->
         modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("block-photo-crop"),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (crop.hint.isNotEmpty()) {
-            KitText(crop.hint, KitType.Meta, Surface.meta, Modifier.padding(horizontal = KitGeometry.GUTTER))
-        }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val widthPx = constraints.maxWidth.toFloat()
             val inset = with(density) { KitGeometry.GUTTER.toPx() }
@@ -208,14 +206,12 @@ internal fun PhotoCropCanvas(crop: RoomPhotoCrop, onCanvas: (RoomCanvasEvent) ->
                     }
                     drawPath(shade, Color.Black.copy(alpha = 0.5f))
                     drawRect(Color.White, Offset(shown.x, shown.y), Size(shown.w, shown.h), style = Stroke(width = 1.dp.toPx()))
-                    if (adjusting) {
-                        val thirds = Color.White.copy(alpha = 0.6f)
-                        for (third in listOf(1f / 3, 2f / 3)) {
-                            val lineX = shown.x + shown.w * third
-                            val lineY = shown.y + shown.h * third
-                            drawLine(thirds, Offset(lineX, shown.y), Offset(lineX, shown.y + shown.h), strokeWidth = 0.5.dp.toPx())
-                            drawLine(thirds, Offset(shown.x, lineY), Offset(shown.x + shown.w, lineY), strokeWidth = 0.5.dp.toPx())
-                        }
+                    val thirds = Color.White.copy(alpha = 0.6f)
+                    for (third in listOf(1f / 3, 2f / 3)) {
+                        val lineX = shown.x + shown.w * third
+                        val lineY = shown.y + shown.h * third
+                        drawLine(thirds, Offset(lineX, shown.y), Offset(lineX, shown.y + shown.h), strokeWidth = 0.5.dp.toPx())
+                        drawLine(thirds, Offset(shown.x, lineY), Offset(shown.x + shown.w, lineY), strokeWidth = 0.5.dp.toPx())
                     }
                     val arm = CROP_ARM_DP.dp.toPx()
                     val corners = listOf(
@@ -235,6 +231,9 @@ internal fun PhotoCropCanvas(crop: RoomPhotoCrop, onCanvas: (RoomCanvasEvent) ->
                 }
             }
         }
+        if (crop.hint.isNotEmpty()) {
+            KitText(crop.hint, KitType.Meta, Surface.meta, Modifier.padding(horizontal = KitGeometry.GUTTER))
+        }
         Column(
             Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER),
             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -246,10 +245,19 @@ internal fun PhotoCropCanvas(crop: RoomPhotoCrop, onCanvas: (RoomCanvasEvent) ->
                 onValueChangeFinished = { send(committed, straighten.roundToInt()) },
                 valueRange = -STRAIGHTEN_LIMIT.toFloat()..STRAIGHTEN_LIMIT.toFloat(),
                 steps = STRAIGHTEN_LIMIT * 2 - 1,
-                colors = SliderDefaults.colors(
-                    thumbColor = appAccent().fill,
-                    activeTrackColor = appAccent().fill,
-                ),
+                colors = SliderDefaults.colors(thumbColor = appAccent().fill),
+                // Straighten has its zero in the middle, so the fill grows from there.
+                track = {
+                    val fill = appAccent().fill
+                    val rail = Surface.border
+                    Canvas(Modifier.fillMaxWidth().height(4.dp)) {
+                        val y = size.height / 2f
+                        val mid = size.width / 2f
+                        val at = mid + mid * straighten / STRAIGHTEN_LIMIT
+                        drawLine(rail, Offset(0f, y), Offset(size.width, y), size.height, StrokeCap.Round)
+                        drawLine(fill, Offset(mid, y), Offset(at, y), size.height, StrokeCap.Round)
+                    }
+                },
                 modifier = Modifier
                     .semantics { contentDescription = crop.straighten_label }
                     .testTag("${crop.selector_id}-straighten"),

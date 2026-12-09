@@ -58,6 +58,10 @@ pub fn connected(b: &mut super::screen::Build<'_>, id: &str) -> Result<Connected
                 Handler::Open(super::home::route_for_entity(&target.kind, &target.id)),
             )
             .meta(&kind_word(&target.kind))
+            .mark(blocks::glyph_mark(
+                super::search_view::kind_icon(&target.kind),
+                super::search_view::app_of(&target.kind),
+            ))
             .remove_key(
                 &mut b.sel,
                 &format!("linked/{}/remove", target.id),
@@ -280,14 +284,18 @@ fn unlinked_mentions(b: &mut Build<'_>, id: &str) -> Option<wire::RoomBlock> {
         let Some(source) = names.ok().and_then(|answer| answer.rows.into_iter().next()) else {
             continue;
         };
+        let name = if source.title.trim().is_empty() {
+            shared::trash_untitled(EN)
+        } else {
+            source.title
+        };
         rows.push(
             blocks::row(
                 &mut b.sel,
                 &format!("unlinked/{}", source.id),
-                &source.title,
+                &name,
                 Handler::Tag(format!("mention:add:{}", source.id)),
             )
-            .meta(&kind_word(&hit.entity))
             .trailing(&shared::link_it(EN), wire::RoomTone::Accent)
             .build(),
         );

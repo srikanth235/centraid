@@ -759,11 +759,13 @@ impl RoomScreen for VersionPage {
         let mut content = Vec::new();
         match self.kind {
             Kind::Note => {
-                content.push(blocks::rich_prose("", vec![legend()]));
-                content.push(blocks::rich_prose(
-                    &note_text(entry),
-                    marked_lines(entry, older),
-                ));
+                let words = blocks::rich_prose(&note_text(entry), marked_lines(entry, older));
+                for (id, held) in [
+                    ("section/legend", blocks::rich_prose("", vec![legend()])),
+                    ("section/words", words),
+                ] {
+                    content.push(blocks::section(&mut b.sel, id, "").block(held).into_block());
+                }
             }
             Kind::Doc => {
                 let newer = at.checked_sub(1).map(|newer| &loaded.entries[newer]);
@@ -797,8 +799,9 @@ impl RoomScreen for VersionPage {
                 content.push(blocks::media_block(card));
             }
         }
+        let mut foot = Vec::new();
         if entry.seq.is_some() {
-            content.push(blocks::prose(&shared::history_restore_line(EN)));
+            foot.push(blocks::prose(&shared::history_restore_line(EN)));
         }
         let mut pills = Vec::new();
         if self.kind == Kind::Note {
@@ -822,7 +825,13 @@ impl RoomScreen for VersionPage {
             pills.push(restore);
         }
         if !pills.is_empty() {
-            content.push(blocks::action_pills(pills));
+            foot.push(blocks::action_pills(pills));
+            content.push(
+                blocks::section(&mut b.sel, "section/version-foot", "")
+                    .pinned()
+                    .blocks(foot)
+                    .into_block(),
+            );
         }
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&page_title(b.door, &entry.ended))

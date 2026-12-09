@@ -214,7 +214,10 @@ internal fun PhotoGridCanvas(
         return
     }
 
-    val columns = photoGridColumns(grid.zoom)
+    // A shelf or a search reads three across, a picker (born selecting) four; selecting never reflows.
+    val resolverScope = LocalRoomPhotoContentResolver.current.scopeKey
+    val shelfColumns = remember(resolverScope) { if (grid.selecting) 4 else 3 }
+    val columns = if (grid.library) photoGridColumns(grid.zoom) else shelfColumns
 
     BoxWithConstraints(
         modifier.fillMaxWidth().testTag("canvas-photo-grid"),
@@ -420,6 +423,7 @@ internal fun PhotoGridCanvas(
                                 tile = tile,
                                 resolvedPaths = resolvedPaths,
                                 onTap = onTap,
+                                selecting = grid.selecting,
                                 modifier = Modifier
                                     .size(item.row.sideDp.dp)
                                     .then(
@@ -545,6 +549,7 @@ private fun PhotoTileCell(
     resolvedPaths: Map<String, String>,
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
+    selecting: Boolean = false,
 ) {
     val accent = appAccent("photos")
     val tint = resolveCanvasHueColor(tile.thumb?.hue_key.orEmpty(), Surface.fill)
@@ -606,6 +611,9 @@ private fun PhotoTileCell(
             }
         }
 
+        if (selecting && !tile.selected) {
+            Box(Modifier.align(Alignment.BottomEnd).padding(6.dp).size(24.dp).clip(CircleShape).border(1.5.dp, Color.White, CircleShape))
+        }
         if (tile.selected) {
             Box(
                 Modifier
@@ -654,10 +662,10 @@ private fun PhotoViewerCanvas(
 
     val toggleDetails: () -> Unit = { viewer.current?.let { onTap(it.selector_id) } }
 
-    val ground = if (viewer.slideshow || chromeHidden) centraidColor("stage") else Surface.page
+    // The details are read on the page's own ground, so the black stage never sits behind them.
+    val ground = if (viewer.slideshow || (chromeHidden && !detailsOpen)) centraidColor("stage") else Surface.page
     val fg = if (viewer.slideshow) Color.White else Surface.ink
     val current = viewer.current
-    val ratio = ((current?.aspect_milli?.takeIf { it > 0 } ?: 1333) / 1000f).coerceIn(0.6f, 2.2f)
     val ref = current?.thumb?.ref.orEmpty()
     val imagePath = remember(ref, resolvedPaths[ref]) {
         ref.takeIf { it.isNotEmpty() && java.io.File(it).isAbsolute } ?: resolvedPaths[ref]
@@ -768,15 +776,13 @@ private fun PhotoViewerCanvas(
         Box(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = if (viewer.slideshow) 0.dp else KitGeometry.GUTTER)
                 .then(
                     if (detailsOpen) {
                         Modifier.height(220.dp)
                     } else {
-                        Modifier.aspectRatio(ratio)
+                        Modifier.weight(1f)
                     },
                 )
-                .clip(RoundedCornerShape(if (viewer.slideshow) 0.dp else CentraidScale.cardRadius.dp))
                 .background(mediaTint.copy(alpha = 0.25f))
                 .pointerInput(viewerSelectorId, viewer.index) {
                     detectTapGestures(
@@ -854,7 +860,7 @@ private fun PhotoViewerCanvas(
                 if (videoPath != null) {
                     PhotoVideoStage(videoPath!!, current?.thumb?.alt.orEmpty())
                 } else if (imagePath != null) {
-                    ContentImage(imagePath)
+                    ContentImage(imagePath, fit = true)
                 } else {
                     val icon = when (current?.kind) {
                         RoomMediaKind.ROOM_MEDIA_KIND_VIDEO -> "Play"
@@ -887,10 +893,6 @@ private fun PhotoViewerCanvas(
             )
         }
 
-        if (!viewer.slideshow && !chromeHidden) {
-            PhotoViewerToolbar(viewer.toolbar, onTap)
-        }
-
         if (!detailsOpen && current != null && current.caption.isNotEmpty()) {
             KitText(
                 text = current.caption,
@@ -901,7 +903,12 @@ private fun PhotoViewerCanvas(
         }
 
         if (!viewer.slideshow && detailsOpen) {
-            PhotoViewerInfoPanel(viewer, onTap, onChange, onCanvas)
+            FillScroll { PhotoViewerInfoPanel(viewer, onTap, onChange, onCanvas) }
+        }
+
+        // Docked at the foot, over the scrolling details.
+        if (!viewer.slideshow && (!chromeHidden || detailsOpen)) {
+            PhotoViewerToolbar(viewer.toolbar, onTap)
         }
     }
 }

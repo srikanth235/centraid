@@ -172,7 +172,6 @@ catalog! {
     plain field_kind_otp = ("One-time code", "One-time code");
 
     plain mentioned_heading = ("Mentioned in", "Mentioned in");
-    plain earlier_versions_summary = ("Earlier versions", "Earlier versions");
     plain versions_title = ("Earlier versions", "Earlier versions");
     plain versions_empty_title = ("No earlier versions", "No earlier versions");
     plain versions_empty_body = ("Changes to this item appear here.", "Changes to this item appear here.");

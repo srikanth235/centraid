@@ -364,8 +364,10 @@ struct KitCheckBox: View {
 // MARK: - Switch
 
 private struct KitToggleStyle: ViewModifier {
+    @Environment(\.appAccent) private var accent
+
     func body(content: Content) -> some View {
-        content.tint(AppAccent.shell.fill)
+        content.tint(accent.fill)
     }
 }
 

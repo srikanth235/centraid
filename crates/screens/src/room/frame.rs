@@ -34,6 +34,14 @@ impl Frame {
         self
     }
 
+    #[must_use]
+    pub fn crumbs(mut self, crumbs: Vec<wire::RoomCrumb>, caption: &str) -> Self {
+        let header = self.header();
+        header.crumbs = crumbs;
+        header.crumbs_caption = caption.to_owned();
+        self
+    }
+
     /// Home's vault lockup: the mark and the line under the name. The title is the vault's name.
     #[must_use]
     pub fn lockup(mut self, lockup: wire::RoomLockup) -> Self {
@@ -184,6 +192,7 @@ impl Frame {
                 tone: wire::RoomTone::Unspecified as i32,
                 remove_selector_id: clear_selector_id.clone(),
                 icon: String::new(),
+                selector_id: String::new(),
             }
         });
         self.header().filter = Some(wire::RoomFilterMenu {
@@ -193,6 +202,30 @@ impl Frame {
             chip: chip.filter(|chip| !chip.label.is_empty()),
             icon: String::new(),
         });
+        self
+    }
+
+    /// A filter the device keeps (not one of this page's `Ui`): lights the funnel, names itself in
+    /// the chip, and puts "Clear filters" first.
+    #[must_use]
+    pub fn kept_filter(mut self, sel: &mut Sel, label: &str, clear: Handler) -> Self {
+        let words = crate::strings::shared::kit_clear_filters(crate::strings::Locale::En);
+        let clear_item = super::blocks::menu_item(sel, "filter/clear", &words, clear);
+        if let Some(filter) = self.header().filter.as_mut() {
+            filter.filtering = true;
+            filter.clear_selector_id.clone_from(&clear_item.selector_id);
+            filter.chip = Some(wire::RoomChip {
+                label: label.to_owned(),
+                tone: wire::RoomTone::Unspecified as i32,
+                remove_selector_id: clear_item.selector_id.clone(),
+                icon: String::new(),
+                selector_id: String::new(),
+            });
+            if let Some(menu) = filter.menu.as_mut() {
+                menu.sections
+                    .insert(0, super::blocks::menu_section("", vec![clear_item]));
+            }
+        }
         self
     }
 
@@ -235,6 +268,7 @@ impl Frame {
         refused: bool,
     ) -> Self {
         self.0.status_line = Some(wire::RoomStatusLine {
+            icon: String::new(),
             sentence: sentence.to_owned(),
             action_label: undo_label.to_owned(),
             action_selector_id: if undo_label.is_empty() {

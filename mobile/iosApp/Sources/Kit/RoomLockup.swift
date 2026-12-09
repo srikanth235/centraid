@@ -51,6 +51,9 @@ struct RoomLockupBar: View {
                     }
                     Text(lockup.statusVerb)
                         .centraidType("mono")
+                        .fontWeight(.bold)
+                        .lineLimit(1)
+                        .fixedSize()
                         .foregroundStyle(Surface.ink)
                 }
             }

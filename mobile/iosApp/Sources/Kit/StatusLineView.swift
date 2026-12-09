@@ -8,6 +8,7 @@ struct StatusLineView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var faded = false
+    var icon: String = ""
     @AccessibilityFocusState private var sentenceFocused: Bool
     @AccessibilityFocusState private var verbFocused: Bool
 
@@ -53,6 +54,9 @@ struct StatusLineView: View {
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
                 : AnyLayout(HStackLayout(spacing: 8))
             let line = layout {
+                if !icon.isEmpty {
+                    CentraidIconView(iconKey: icon, tint: status.refused ? StateColor.red.text : Surface.ink, size: 18)
+                }
                 Text(status.sentence)
                     .kitType(.row)
                     .foregroundStyle(status.refused ? StateColor.red.text : Surface.ink)

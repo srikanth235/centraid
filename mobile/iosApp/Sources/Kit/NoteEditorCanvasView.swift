@@ -316,6 +316,19 @@ struct NoteEditorCanvasView: View {
                     autosaveStrip(editor.autosave)
                 }
 
+                if !editor.chips.isEmpty {
+                    KitWrapLayout(spacing: 8, lineSpacing: 8) {
+                        ForEach(Array(editor.chips.enumerated()), id: \.offset) { _, chip in
+                            if chip.removeSelectorID.isEmpty && chip.selectorID.isEmpty {
+                                RoomChipView(chip: chip, onTap: onTap)
+                            } else {
+                                RoomTagChip(chip: chip, onTap: onTap)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, CentraidGeometry.pageMargin)
+                }
+
                 if editor.readOnly {
                     readOnlyContent
                 } else {
@@ -513,22 +526,55 @@ struct NoteEditorCanvasView: View {
     }
 
     private var formattingBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                formatButton(action: .heading, iconKey: "Hash", label: KitWords.NOTE_FORMAT_HEADING)
-                formatButton(action: .checklist, iconKey: "ListChecks", label: KitWords.NOTE_FORMAT_CHECKLIST)
-                formatButton(action: .bullet, iconKey: "List", label: KitWords.NOTE_FORMAT_BULLET_LIST)
-                formatTextButton(action: .bold, symbol: "B", label: KitWords.NOTE_FORMAT_BOLD, bold: true)
-                formatTextButton(action: .italic, symbol: "I", label: KitWords.NOTE_FORMAT_ITALIC, italic: true)
-                formatButton(action: .code, iconKey: "Code", label: KitWords.NOTE_FORMAT_CODE)
-                formatButton(action: .wikilink, iconKey: "Link", label: KitWords.NOTE_FORMAT_LINK)
-                formatButton(action: .mention, iconKey: "User", label: KitWords.NOTE_FORMAT_MENTION)
+        HStack(spacing: 0) {
+            formatButton(action: .checklist, iconKey: "ListChecks", label: KitWords.NOTE_FORMAT_CHECKLIST)
+            Spacer()
+            Menu {
+                styleItem(.heading, KitWords.NOTE_FORMAT_HEADING)
+                styleItem(.bullet, KitWords.NOTE_FORMAT_BULLET_LIST)
+                styleItem(.bold, KitWords.NOTE_FORMAT_BOLD)
+                styleItem(.italic, KitWords.NOTE_FORMAT_ITALIC)
+                styleItem(.code, KitWords.NOTE_FORMAT_CODE)
+                styleItem(.wikilink, KitWords.NOTE_FORMAT_LINK)
+            } label: {
+                Text("Aa")
+                    .kitType(.row)
+                    .foregroundStyle(Surface.ink)
+                    .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 4)
+            .accessibilityLabel(KitWords.NOTE_FORMAT_STYLE)
+            .accessibilityIdentifier("note-format-style")
+            Spacer()
+            formatButton(action: .mention, iconKey: "User", label: KitWords.NOTE_FORMAT_MENTION)
+            Spacer()
+            if let tag = editor.chips.first(where: { !$0.selectorID.isEmpty }) {
+                barKey("Tag", KitWords.NOTE_ADD_TAG, "note-format-tag") { onTap(tag.selectorID) }
+                Spacer()
+            }
+            barKey("ChevronDown", KitWords.NOTE_HIDE_KEYBOARD, "note-format-hide") {
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            }
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
         .background(Surface.card)
         .overlay(alignment: .top) { KitHairline() }
+    }
+
+    private func styleItem(_ action: NoteMarkdownFormat.Action, _ label: String) -> some View {
+        Button(label) { applyFormat(action) }
+            .accessibilityIdentifier("note-format-\(action.rawValue)")
+    }
+
+    private func barKey(_ iconKey: String, _ label: String, _ identifier: String, press: @escaping () -> Void) -> some View {
+        Button(action: press) {
+            CentraidIconView(iconKey: iconKey, tint: Surface.ink, size: 17)
+                .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(identifier)
     }
 
     private func formatButton(
@@ -546,26 +592,6 @@ struct NoteEditorCanvasView: View {
         .accessibilityIdentifier("note-format-\(action.rawValue)")
     }
 
-    private func formatTextButton(
-        action: NoteMarkdownFormat.Action,
-        symbol: String,
-        label: String,
-        bold: Bool = false,
-        italic: Bool = false
-    ) -> some View {
-        Button { applyFormat(action) } label: {
-            Text(symbol)
-                .kitType(.row)
-                .fontWeight(bold ? .bold : .regular)
-                .italic(italic)
-                .foregroundStyle(Surface.ink)
-                .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-        .accessibilityIdentifier("note-format-\(action.rawValue)")
-    }
 
     private func applyFormat(_ action: NoteMarkdownFormat.Action) {
         guard !editor.readOnly else { return }

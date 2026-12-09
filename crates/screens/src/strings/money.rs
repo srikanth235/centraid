@@ -135,12 +135,12 @@ catalog! {
     plain statement_taken = ("Statement value kept", "Statement value kept");
 
     plain field_amount = ("Amount", "Amount");
-    plain field_direction = ("Direction", "Direction");
+    plain field_direction = ("Type", "Type");
     plain direction_expense = ("Expense", "Expense");
     plain direction_income = ("Income", "Income");
     plain field_account = ("Account", "Account");
     plain field_date = ("Date", "Date");
-    plain field_title = ("Payee", "Payee");
+    plain field_title = ("Title", "Title");
     plain field_category = ("Category", "Category");
     plain field_memo = ("Memo", "Memo");
     plain field_check_number = ("Check number", "Check number");
@@ -164,7 +164,6 @@ catalog! {
     plain footer_add_link = ("Add link", "Add link");
     plain footer_mentioned = ("Mentioned in", "Mentioned in");
     plain footer_versions = ("Earlier versions", "Earlier versions");
-    counted versions_summary = ("1 earlier version", "{n} earlier versions");
     plain origin_csv = ("Imported from CSV", "Imported from CSV");
     plain origin_csv_file = ("Imported from {file}", "Imported from {file}");
     plain origin_statement = ("From statement", "From statement");
@@ -212,7 +211,8 @@ catalog! {
     plain csv_into = ("Into", "Into");
     plain csv_range = ("{from} – {to}", "{from} – {to}");
     plain csv_statement_balance = ("Statement balance", "Statement balance");
-    plain csv_rows = ("Rows", "Rows");
+    plain csv_new = ("New", "New");
+    plain csv_already_in = ("Already in", "Already in");
     plain csv_twice = ("Twice in file", "Twice in file");
     plain csv_cant_read = ("Can’t read", "Can’t read");
     plain csv_row_line = ("Row {line}", "Row {line}");
@@ -283,6 +283,7 @@ catalog! {
     plain account_checkpoints_heading = ("Checkpoints", "Checkpoints");
     plain field_account_name = ("Account name", "Account name");
     plain field_account_type = ("Type", "Type");
+    plain field_account_number = ("Account number (optional)", "Account number (optional)");
     plain field_currency = ("Currency", "Currency");
     plain type_checking = ("Checking", "Checking");
     plain type_savings = ("Savings", "Savings");
@@ -322,6 +323,12 @@ catalog! {
     plain rule_files_under = ("files under {category}", "files under {category}");
     plain rule_shown_as = ("shown as {name}", "shown as {name}");
     plain rule_amount_limits = ("amount limits", "amount limits");
+    plain rule_position_line = ("{position} · Earlier rules can take priority", "{position} · Earlier rules can take priority");
+    plain rule_edit_subtitle = ("Choose what this rule matches and files", "Choose what this rule matches and files");
+    plain category_edit_subtitle = ("Change its name", "Change its name");
+    plain transfer_not_spending = ("not spending", "not spending");
+    plain csv_import = ("Import", "Import");
+    plain csv_eyebrow = ("Money · Import", "Money · Import");
     plain rule_edit_title = ("Edit rule", "Edit rule");
     plain field_rule_match = ("Match", "Match");
     plain match_contains = ("Contains", "Contains");

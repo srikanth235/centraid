@@ -890,7 +890,7 @@ pub const TOUCHES_HELD: Read<Held> = read(
     touches,
 );
 
-pub const TRASH: Read<Trashed> = trash!("people.trash", "'person', 'touch'");
+pub const TRASH: Read<Trashed> = trash!("people.trash", "'person', 'touch', 'list'");
 
 pub const READS: &[ReadDecl] = &[
     ROSTER.decl,
@@ -958,6 +958,13 @@ pub const KINDS: &[KindDecl] = &[
     )
     .footers(&[Footer::Linked, Footer::MentionedIn])
     .shares(Share::Payload(plain)),
+    KindDecl::new(
+        "list",
+        "people",
+        "list",
+        "lists",
+        Trash::Listed("people.trash"),
+    ),
     KindDecl::new(
         "touch_kind",
         "people",
