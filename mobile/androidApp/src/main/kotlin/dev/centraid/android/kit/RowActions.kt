@@ -1,5 +1,7 @@
 package dev.centraid.android.kit
 
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -52,6 +54,8 @@ public data class KitRowAction(
     val tone: Tone = Tone.Neutral,
     /** In the long-press menu only, not behind the swipe (Move up, Move down, Move to project). */
     val menuOnly: Boolean = false,
+    /** A full swipe performs it: only the move to the trash, which Undo and the trash cover. */
+    val fullSwipe: Boolean = false,
     val onPress: () -> Unit,
 ) {
     public enum class Tone {
@@ -67,11 +71,15 @@ public data class KitRowAction(
 }
 
 private val ACTION_WIDTH = 76.dp
+private const val FULL_SWIPE = 0.6f
+
+/** The ground a row slides over: white in a card, tonal in Android's grouped lists. */
+public val LocalRowGround: androidx.compose.runtime.ProvidableCompositionLocal<Color?> =
+    androidx.compose.runtime.compositionLocalOf { null }
 
 /**
- * A ROW WITH ITS ACTIONS BEHIND IT. Dragging toward the start edge REVEALS them and never
- * performs one: no full swipe, so a slip never deletes (the same rule as iOS's
- * `allowsFullSwipe: false`). A long press opens the same actions as a menu. A row with no
+ * A ROW WITH ITS ACTIONS BEHIND IT. A short drag toward the start edge reveals them; a drag most
+ * of the way across moves the row to the trash (behaviour.md; iOS does the same). A long press opens the same actions as a menu. A row with no
  * actions is drawn as it is.
  */
 @OptIn(ExperimentalFoundationApi::class)
@@ -92,12 +100,14 @@ public fun KitSwipeRow(
     val density = LocalDensity.current
     val reveal = with(density) { (ACTION_WIDTH * swipeActions.size).toPx() }
     val offset = remember { Animatable(0f) }
+    var width by remember { mutableIntStateOf(0) }
+    val full = swipeActions.lastOrNull { it.fullSwipe }
     // THE SETTLE under a finger lifted or a row tapped shut: a spring, or a snap with animations off.
     val settle = motion(spring<Float>())
     val scope = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
     val graphite = appAccent("locker").fill
-    Box(modifier) {
+    Box(modifier.onSizeChanged { width = it.width }) {
         // THE ACTIONS sit behind the row, at the end edge; Delete is the one nearest it.
         Row(Modifier.align(Alignment.CenterEnd).fillMaxHeight()) {
             swipeActions.forEach { action ->
@@ -132,17 +142,23 @@ public fun KitSwipeRow(
         Box(
             Modifier
                 .offset { IntOffset(offset.value.roundToInt(), 0) }
-                .background(Surface.card)
+                .background(LocalRowGround.current ?: Surface.card)
                 // EVERY ACTION BY NAME FOR A SCREEN READER: the swipe is a gesture it does not make.
                 .semantics { customActions = actions.map { action -> CustomAccessibilityAction(action.label) { action.onPress(); true } } }
                 .draggable(
                     orientation = Orientation.Horizontal,
                     enabled = swipeActions.isNotEmpty(),
                     state = rememberDraggableState { delta ->
-                        scope.launch { offset.snapTo((offset.value + delta).coerceIn(-reveal, 0f)) }
+                        val limit = if (full == null) reveal else maxOf(reveal, width.toFloat())
+                        scope.launch { offset.snapTo((offset.value + delta).coerceIn(-limit, 0f)) }
                     },
                     onDragStopped = {
-                        scope.launch { offset.animateTo(if (offset.value < -reveal / 2) -reveal else 0f, settle) }
+                        if (full != null && width > 0 && offset.value < -maxOf(width * FULL_SWIPE, reveal)) {
+                            scope.launch { offset.animateTo(0f, settle) }
+                            full.onPress()
+                        } else {
+                            scope.launch { offset.animateTo(if (offset.value < -reveal / 2) -reveal else 0f, settle) }
+                        }
                     },
                 )
                 .combinedClickable(

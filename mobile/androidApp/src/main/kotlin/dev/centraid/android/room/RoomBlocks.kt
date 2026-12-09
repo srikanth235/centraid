@@ -1,5 +1,6 @@
 package dev.centraid.android.room
 
+import dev.centraid.android.kit.LocalRowGround
 import dev.centraid.android.kit.LocalAppAccentId
 import dev.centraid.android.kit.SheetRoom
 import androidx.compose.foundation.background
@@ -260,7 +261,7 @@ internal fun RoomMarkView(
         mark.initials != null -> {
             val initials = mark.initials!!
             val hue = if (initials.hue_key.isEmpty()) null else hueColor(initials.hue_key)
-            val ground = hue?.copy(alpha = 0.16f) ?: if (initials.round) Surface.fill else Surface.tile
+            val ground = hue?.copy(alpha = 0.16f) ?: if (initials.round) Surface.border else Surface.tile
             val letter = hue ?: if (initials.round) Surface.body else Color.White
             val shape = if (initials.round) CircleShape else RoundedCornerShape((size.value * 0.28f).dp)
             Box(
@@ -519,13 +520,11 @@ internal fun RoomSectionBlock(
         }
         val allRows = section.blocks.isNotEmpty() && section.blocks.all { it.row != null }
         if (allRows) {
-            Column(Modifier.fillMaxWidth().kitCard()) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(GROUP_GAP)) {
                 section.blocks.forEachIndexed { index, child ->
-                    RoomRowBlock(
-                        row = child.row!!,
-                        onTap = onTap,
-                        hairline = index < section.blocks.lastIndex,
-                    )
+                    GroupedRow(first = index == 0, last = index == section.blocks.lastIndex) {
+                        RoomRowBlock(row = child.row!!, onTap = onTap, hairline = false)
+                    }
                 }
             }
         } else {
@@ -544,6 +543,18 @@ internal fun RoomSectionBlock(
                 )
             }
         }
+    }
+}
+
+internal val GROUP_GAP = 2.dp
+
+/** One row of Android's grouped list: tonal, rounded at the group's ends (the Android boards). */
+@Composable
+internal fun GroupedRow(first: Boolean, last: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val top = if (first) 20.dp else 4.dp
+    val bottom = if (last) 20.dp else 4.dp
+    Box(modifier.fillMaxWidth().clip(RoundedCornerShape(top, top, bottom, bottom)).background(Surface.fill)) {
+        CompositionLocalProvider(LocalRowGround provides Surface.fill) { content() }
     }
 }
 
@@ -583,6 +594,7 @@ internal fun RoomRowBlock(
                     id = swipe.selector_id.ifEmpty { "trash" },
                     label = swipe.label.ifEmpty { KitWords.DELETE },
                     tone = KitRowAction.Tone.Red,
+                    fullSwipe = swipe.selector_id.isNotEmpty(),
                     onPress = { onTap(swipe.selector_id) },
                 ),
             )

@@ -47,7 +47,7 @@ internal fun RoomLockupView(
             Modifier
                 .size(40.dp)
                 .clip(RoundedCornerShape(14.dp))
-                .background(Surface.card),
+                .background(Surface.fill),
             contentAlignment = Alignment.Center,
         ) {
             Text(

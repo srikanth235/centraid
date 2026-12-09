@@ -96,7 +96,8 @@ public fun CentraidRow(
         dimmed -> Surface.meta
         else -> Surface.ink
     }
-    val softInk = Surface.meta
+    // Meta ink is under 4.5:1 on the tonal ground, so a grouped row takes body ink.
+    val softInk = if (LocalRowGround.current != null) Surface.body else Surface.meta
     val metaInk = if (metaTone == RoomTone.ROOM_TONE_ALERT) StateColor.Red.text else softInk
     val line = Surface.line
     // A CHIP ALONE goes under the title too (#1202): beside it the subtitle was left a sliver and cut.
@@ -113,6 +114,11 @@ public fun CentraidRow(
                 style = kitTextStyle(if (trailingTone == RoomTone.ROOM_TONE_ACCENT && !trailingFigure) KitType.Meta else KitType.Row)
                     .copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = if (trailingFigure) "tnum" else null),
                 color = figureInk,
+                modifier = if (trailingTone == RoomTone.ROOM_TONE_ACCENT && !trailingFigure) {
+                    Modifier.background(Surface.card, RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 3.dp)
+                } else {
+                    Modifier
+                },
                 textAlign = if (align == Alignment.End) TextAlign.End else TextAlign.Start,
                 maxLines = if (stackTrailing) 2 else 1,
             )

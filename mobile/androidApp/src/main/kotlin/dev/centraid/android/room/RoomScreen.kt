@@ -288,7 +288,8 @@ private fun RoomStandardLayout(
     Column(
         modifier
             .fillMaxSize()
-            .background(Surface.page)
+            // A page that is a list stands on the plain ground its tonal rows read against.
+            .background(if (isPlainList(room)) Surface.plainPage else Surface.page)
             .testTag("room-${room.key.ifEmpty { room.kind.name.lowercase() }}"),
     ) {
         val viewerOwnsChrome = room.ready?.blocks?.firstOrNull()?.photo_grid?.viewer?.owns_chrome == true
@@ -371,16 +372,14 @@ private fun RoomStandardLayout(
                                 // Neighbouring loose rows read as one grouped card.
                                 val first = readyBlocks.getOrNull(index - 1)?.row == null
                                 val last = readyBlocks.getOrNull(index + 1)?.row == null
-                                val top = if (first) CentraidScale.cardRadius.dp else 0.dp
-                                val bottom = if (last) CentraidScale.cardRadius.dp else 0.dp
-                                Box(
-                                    Modifier
+                                GroupedRow(
+                                    first = first,
+                                    last = last,
+                                    modifier = Modifier
                                         .padding(horizontal = KitGeometry.GUTTER)
-                                        .padding(bottom = if (last) 8.dp else 0.dp)
-                                        .clip(RoundedCornerShape(top, top, bottom, bottom))
-                                        .background(Surface.card),
+                                        .padding(bottom = if (last) 8.dp else GROUP_GAP),
                                 ) {
-                                    RoomRowBlock(row, onTap, hairline = !last)
+                                    RoomRowBlock(row, onTap, hairline = false)
                                 }
                             } else if (prose != null && readyBlocks.any { it.widgets != null }) {
                                 RoomProseBlock(prose, onTap, modifier = Modifier.padding(bottom = 8.dp), card = true)
@@ -1332,4 +1331,10 @@ private fun RoomIndexRail(letters: List<Pair<String, Int>>, list: LazyListState,
     ) {
         letters.forEach { (letter, _) -> KitText(letter, KitType.Badge, appAccent().text, maxLines = 1) }
     }
+}
+
+private fun isPlainList(room: Room): Boolean {
+    val blocks = room.ready?.blocks.orEmpty()
+    val rows = blocks.any { it.row != null || it.trash != null || it.section?.blocks.orEmpty().any { child -> child.row != null } }
+    return rows && blocks.none { it.facts != null || it.form != null || it.figure != null || it.widgets != null }
 }
