@@ -706,6 +706,7 @@ chip-graphite = { light = "#4A4741", dark = "#3A3733" }
 chip-slate = { light = "#6E6B66", dark = "#5F5B55" }
 chip-stone = { light = "#8E8A84", dark = "#5F5B55" }
 chip-sand = { light = "#D7D3CC", dark = "#3A3733" }
+switch-off = { light = "#E9E9EA", dark = "#39393D" }
 tint-sage = { light = "#D9E6DF", dark = "#263A30" }
 tint-sky = { light = "#DCE8F4", dark = "#1D3044" }
 tint-fern = { light = "#DDEDE3", dark = "#223F2D" }
