@@ -187,6 +187,7 @@ fn an_old_phone_learns_it_moved_at_its_first_contact() {
 /// shelf fails the install on the phone's own disk; the claim on the gateway is real.
 #[test]
 fn a_claim_that_landed_with_the_install_refused_is_unfinished_and_a_second_restore_finishes_it() {
+    let _guard = backup_memory_lock();
     let gateway = gateway();
     let old_dir = tempfile::tempdir().expect("a directory");
     let old = phone(old_dir.path());
