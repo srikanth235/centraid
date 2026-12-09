@@ -58,6 +58,10 @@ pub fn connected(b: &mut super::screen::Build<'_>, id: &str) -> Result<Connected
                 Handler::Open(super::home::route_for_entity(&target.kind, &target.id)),
             )
             .meta(&kind_word(&target.kind))
+            .mark(blocks::glyph_mark(
+                super::search_view::kind_icon(&target.kind),
+                super::search_view::app_of(&target.kind),
+            ))
             .remove_key(
                 &mut b.sel,
                 &format!("linked/{}/remove", target.id),

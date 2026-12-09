@@ -2248,12 +2248,18 @@ impl RoomScreen for PersonDetail {
             .unwrap_or_default()
             .iter()
             .map(|att| {
-                super::attachments::item(
+                let mut row = super::attachments::item(
                     &mut b.sel,
                     att,
                     Handler::Tag(format!("open:{}:{}", att.kind, att.id)),
                     "people",
-                )
+                );
+                row.remove_selector_id = b.sel.on(
+                    format!("att/{}/remove", att.id),
+                    Handler::Act(Act::new("entity.trash", json!({ "ids": [att.id] }))),
+                );
+                row.remove_label = fill(&shared::trash_move_named(EN), &[("title", &att.title)]);
+                row
             })
             .collect();
         let attach_menu = super::attachments::add_menu(&mut b.sel);

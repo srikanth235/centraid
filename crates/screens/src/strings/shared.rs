@@ -150,6 +150,7 @@ catalog! {
     plain trash_erased = ("Erased", "Erased");
     plain trash_here = ("This is in the trash.", "This is in the trash.");
     plain trash_move = ("Move to trash", "Move to trash");
+    plain trash_move_named = ("Move {title} to trash", "Move {title} to trash");
     plain trash_moved = ("{title} moved to trash", "{title} moved to trash");
     plain trash_moved_with = ("{title} and {things} moved to trash", "{title} and {things} moved to trash");
     plain trash_noun_calendar = ("calendar", "calendar");
