@@ -1002,7 +1002,6 @@ struct RoomHeaderKeyView: View {
                 label: key.label,
                 identifier: key.selectorID,
                 enabled: key.enabled,
-                outlined: key.outlined,
                 action: { onTap(key.selectorID) }
             )
         case .menu:
