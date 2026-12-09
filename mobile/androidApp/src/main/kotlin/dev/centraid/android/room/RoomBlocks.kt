@@ -498,7 +498,7 @@ internal fun RoomSectionBlock(
                         else -> Text(
                             text = section.heading,
                             style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
-                            color = section.headingInk(Surface.meta),
+                            color = section.headingInk(Surface.ink),
                             modifier = Modifier.weight(1f).semantics { heading() },
                         )
                     }
@@ -944,6 +944,29 @@ internal fun RoomChoiceBlock(
             KitText(choice.label, KitType.Meta, Surface.meta)
         }
         when (choice.style) {
+            RoomChoiceStyle.ROOM_CHOICE_STYLE_SWATCHES, RoomChoiceStyle.ROOM_CHOICE_STYLE_GLYPHS -> {
+                val colours = choice.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_SWATCHES
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    choice.options.forEach { option ->
+                        Box(
+                            Modifier
+                                .size(KitGeometry.ROW_MIN)
+                                .clip(CircleShape)
+                                .border(2.dp, if (option.selected) Surface.ink else Color.Transparent, CircleShape)
+                                .selectable(selected = option.selected, role = Role.RadioButton) { pick(option.id) }
+                                .semantics { contentDescription = option.label }
+                                .testTag("${choice.selector_id}-${option.id}"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            when {
+                                colours -> Box(Modifier.size(32.dp).clip(CircleShape).background(hueColor(option.id)))
+                                option.id.isEmpty() -> KitText(option.label, KitType.Badge, Surface.meta, maxLines = 1)
+                                else -> CentraidIcon(option.id, tint = Surface.ink, size = 20.dp)
+                            }
+                        }
+                    }
+                }
+            }
             RoomChoiceStyle.ROOM_CHOICE_STYLE_SEGMENTED -> {
                 val selected = choice.options.firstOrNull { it.selected }?.id.orEmpty()
                 if (rememberLargestText()) {
@@ -1914,7 +1937,7 @@ private fun RoomDropdownItem(
     val hasSub = item.submenu.isNotEmpty()
     DropdownMenuItem(
         text = {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.padding(vertical = 4.dp)) {
                 Text(
                     item.label,
                     color = when {
@@ -1922,12 +1945,11 @@ private fun RoomDropdownItem(
                         item.destructive -> StateColor.Red.text
                         else -> Surface.ink
                     },
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
                 )
                 if (item.secondary.isNotEmpty()) {
-                    KitText(item.secondary, KitType.Meta, Surface.meta, maxLines = 1)
+                    KitText(item.secondary, KitType.Meta, Surface.meta, maxLines = 2)
                 }
             }
         },

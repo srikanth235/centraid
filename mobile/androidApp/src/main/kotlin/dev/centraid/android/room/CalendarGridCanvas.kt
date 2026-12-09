@@ -831,6 +831,9 @@ private fun CalendarYearView(
                 .testTag("calendar-view-year"),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            months.firstOrNull()?.value?.firstOrNull()?.let { first ->
+                KitText(first.day.take(4), KitType.Section, Surface.ink, Modifier.semantics { heading() })
+            }
             months.chunked(monthsPerRow).forEach { rowMonths ->
                 Row(
                     Modifier.fillMaxWidth(),
@@ -860,6 +863,13 @@ private fun CalendarYearView(
                                 rung = KitType.Badge,
                                 color = if (hasToday) accent.text else Surface.ink,
                             )
+                            Row(Modifier.fillMaxWidth().clearAndSetSemantics { }) {
+                                grid.weekday_header.forEach { initial ->
+                                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                        KitText(initial, KitType.Badge, Surface.meta, maxLines = 1)
+                                    }
+                                }
+                            }
                             calendarWeeks(monthDays.sortedBy { it.day }, grid.first_weekday).forEach { week ->
                                 Row(Modifier.fillMaxWidth()) {
                                     week.forEach dayCell@{ day ->
@@ -952,7 +962,7 @@ private fun CalendarTimedBlock(
                         textDecoration = if (item.done) TextDecoration.LineThrough else TextDecoration.None,
                     ),
                     color = if (item.done) Surface.meta else Surface.ink,
-                    maxLines = if (compact || isShort) 1 else 3,
+                    maxLines = if (isShort) 1 else 3,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )

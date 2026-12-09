@@ -1,5 +1,8 @@
 package dev.centraid.android.room
 
+import dev.centraid.android.kit.appAccent
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.foundation.background
@@ -291,6 +294,7 @@ private fun RoomMomentField(
 
     if (showDate) {
         val state = rememberDatePickerState(initialSelectedDateMillis = valueDay?.let { dayFormat().parse(it)?.time })
+        AccentPickers {
         DatePickerDialog(
             onDismissRequest = { showDate = false },
             confirmButton = {
@@ -312,25 +316,56 @@ private fun RoomMomentField(
         ) {
             DatePicker(state = state)
         }
+        }
     }
 
     if (showTime) {
         val timeState = rememberTimePickerState(
             initialHour = valueTime.take(2).toIntOrNull()?.coerceIn(0, 23) ?: 9,
             initialMinute = valueTime.drop(3).take(2).toIntOrNull()?.coerceIn(0, 59) ?: 0,
+            is24Hour = true,
         )
-        SheetRoom(title = field.label, onDismiss = { showTime = false }) {
-            Column(Modifier.fillMaxWidth().padding(KitGeometry.GUTTER), horizontalAlignment = Alignment.CenterHorizontally) {
-                TimePicker(state = timeState)
-                InkButton(KitWords.DONE, modifier = Modifier.padding(top = 12.dp)) {
-                    showTime = false
-                    val hm = "%02d:%02d".format(Locale.ROOT, timeState.hour, timeState.minute)
-                    val day = pickedDay ?: valueDay
-                    send(if (dayTime && day != null) "${day}T$hm" else hm)
-                }
-            }
+        AccentPickers {
+            AlertDialog(
+                onDismissRequest = { showTime = false },
+                confirmButton = {
+                    KitLink(KitWords.DONE, onClick = {
+                        showTime = false
+                        val hm = "%02d:%02d".format(Locale.ROOT, timeState.hour, timeState.minute)
+                        val day = pickedDay ?: valueDay
+                        send(if (dayTime && day != null) "${day}T$hm" else hm)
+                    })
+                },
+                dismissButton = { KitLink(KitWords.CANCEL, onClick = { showTime = false }) },
+                title = { KitText(field.label, KitType.Row, Surface.ink) },
+                text = { TimePicker(state = timeState) },
+                containerColor = Surface.sheet,
+            )
         }
     }
+}
+
+/** Material's pickers default to lavender; they take the app's colour and the shell's neutrals. */
+@Composable
+private fun AccentPickers(content: @Composable () -> Unit) {
+    val accent = appAccent()
+    MaterialTheme(
+        colorScheme = MaterialTheme.colorScheme.copy(
+            primary = accent.fill,
+            onPrimary = accent.onFill,
+            primaryContainer = Surface.fill,
+            onPrimaryContainer = Surface.ink,
+            secondaryContainer = Surface.fill,
+            onSecondaryContainer = Surface.ink,
+            tertiaryContainer = Surface.fill,
+            onTertiaryContainer = Surface.ink,
+            surfaceContainerHigh = Surface.sheet,
+            surfaceContainerHighest = Surface.fill,
+            onSurfaceVariant = Surface.body,
+            outline = Surface.border,
+        ),
+        content = content,
+    )
 }
 
 private fun dayFormat() = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).apply { timeZone = TimeZone.getTimeZone("UTC") }
@@ -567,6 +602,7 @@ private fun RoomRepeatView(
                 if (group.remove_selector_id.isNotEmpty()) {
                     KitLink(
                         label = KitWords.DELETE,
+                        destructive = true,
                         onClick = { onTap(group.remove_selector_id) },
                         dense = true,
                         modifier = Modifier.testTag(group.remove_selector_id),

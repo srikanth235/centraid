@@ -100,6 +100,7 @@ public fun CentraidRow(
     val softInk = if (LocalRowGround.current != null) Surface.body else Surface.meta
     val metaInk = if (metaTone == RoomTone.ROOM_TONE_ALERT) StateColor.Red.text else softInk
     val line = Surface.line
+    val titleStyle = kitTextStyle(KitType.Row).let { if (LocalRowGround.current != null) it.copy(fontWeight = FontWeight.Medium) else it }
     // A CHIP ALONE goes under the title too (#1202): beside it the subtitle was left a sliver and cut.
     val stackTrailing = rememberLargestText() && (trailing.isNotEmpty() || pending || chips.isNotEmpty())
     val chipUnderFigure = trailing.isNotEmpty() && chips.isNotEmpty()
@@ -170,9 +171,9 @@ public fun CentraidRow(
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (titleRuns != null) {
-                        Text(titleRuns, style = kitTextStyle(KitType.Row), color = titleInk, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                        Text(titleRuns, style = titleStyle, color = titleInk, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     } else {
-                        KitText(title, KitType.Row, titleInk, Modifier.weight(1f, fill = false), maxLines = 2)
+                        Text(title, style = titleStyle, color = titleInk, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     }
                     if (starred) CentraidIcon("Star", tint = appAccent().text, size = 14.dp)
                 }

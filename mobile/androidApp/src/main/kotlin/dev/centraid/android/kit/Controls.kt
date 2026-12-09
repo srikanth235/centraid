@@ -77,9 +77,11 @@ public fun KitChip(
     val shape = controlRadius("pill")
     val ink = when {
         !enabled -> centraidColor("textDisabled")
-        selected -> centraidColor("text")
+        selected -> appAccent().onFill
         else -> centraidColor("textSoft")
     }
+    val fill = if (selected && enabled) appAccent().fill else centraidColor("bg")
+    val edge = if (selected && enabled) fill else centraidColor("line")
     Box(
         modifier
             .heightIn(min = KitGeometry.ROW_MIN)
@@ -95,8 +97,8 @@ public fun KitChip(
             Modifier
                 .heightIn(min = 32.dp)
                 .clip(shape)
-                .background(centraidColor(if (selected) "bgSunken" else "bg"), shape)
-                .border(KitGeometry.HAIRLINE, centraidColor(if (selected) "lineStrong" else "line"), shape)
+                .background(fill, shape)
+                .border(KitGeometry.HAIRLINE, edge, shape)
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -112,7 +114,7 @@ public fun KitChip(
                 Text(
                     count,
                     style = centraidType("annotLabel"),
-                    color = if (enabled) centraidColor("textFaint") else centraidColor("textDisabled"),
+                    color = if (selected) ink else if (enabled) centraidColor("textFaint") else centraidColor("textDisabled"),
                     maxLines = 1,
                 )
             }
@@ -183,6 +185,7 @@ public fun KitLink(
     modifier: Modifier = Modifier,
     dense: Boolean = false,
     enabled: Boolean = true,
+    destructive: Boolean = false,
 ) {
     Box(
         modifier
@@ -198,7 +201,7 @@ public fun KitLink(
             label,
             style = centraidType(if (dense) "annotLabelOn" else "smallStrong"),
             // A LINK IS THE APP'S OWN COLOUR where an app's place states one; the shell's links keep the link ink.
-            color = if (enabled) linkInk() else centraidColor("textDisabled"),
+            color = if (destructive) StateColor.Red.text else if (enabled) linkInk() else centraidColor("textDisabled"),
         )
     }
 }
