@@ -1,5 +1,9 @@
 package dev.centraid.android.screens
 
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.platform.LocalConfiguration
 import centraid.core.v1.WordsEnterPurpose
 import centraid.core.v1.WordsEnterRoute
 import dev.centraid.android.kit.BandSearchKey
@@ -67,6 +71,9 @@ internal class RustRoot {
     private var screens: Screens? by mutableStateOf(null)
     private var rooms: RoomClient? by mutableStateOf(null)
 
+    /** The stack depth of a page Rust said opens as a sheet (`Route.sheet`), over the page that asked for it. */
+    private var sheetDepth by mutableStateOf(-1)
+
     fun attach(open: AppSession.Open, scope: CoroutineScope) {
         this.session = open
         this.scope = scope
@@ -106,6 +113,9 @@ internal class RustRoot {
         }
         val runtime = screens ?: return
         val tab = activeTab()
+        if (route.sheet) {
+            sheetDepth = runtime.navigation.value?.tabs?.firstOrNull { it.tab == tab }?.entries?.size ?: -1
+        }
         scope?.launch { runtime.navigate(NavEvent(push = NavPush(tab = tab, route = route))) }
     }
 
@@ -181,6 +191,20 @@ internal class RustRoot {
                 Box(Modifier.weight(1f)) { Page(runtime, view, top.instance) }
                 navigation?.band?.let { band -> HomeBand(band.tabs, ::select, searchKey = homeSearchKey()) }
             }
+        } else if (sheetDepth == entries.size - 1 && entries.size >= 2) {
+            val under = entries[entries.size - 2]
+            val underView = views[under.instance]
+            if (underView != null && hasScreenView(underView)) Page(runtime, underView, under.instance)
+            dev.centraid.android.kit.SheetRoom(
+                title = "",
+                onDismiss = { pop(top.instance) },
+                expanded = true,
+                scrolls = false,
+            ) {
+                Box(Modifier.fillMaxWidth().height((LocalConfiguration.current.screenHeightDp * 0.85f).dp)) {
+                    Page(runtime, view, top.instance)
+                }
+            }
         } else {
             Page(runtime, view, top.instance)
         }
@@ -228,8 +252,9 @@ internal class RustRoot {
             RoomPhotoContentResolver(
                 scopeKey = photoScopeKey,
                 resolve = { refs -> roomClient.resolvePhotoPaths(photoScopeKey, refs) },
+                coversResolver = { refs -> roomClient.resolvePhotoPaths(photoScopeKey, refs, supersedes = false) },
                 resolveVideo = { ref ->
-                    roomClient.resolvePhotoPaths(photoScopeKey, listOf(ref)) { it.startsWith("video/") }[ref]
+                    roomClient.resolvePhotoPaths(photoScopeKey, listOf(ref), accepts = { it.startsWith("video/") })[ref]
                 },
             )
         }

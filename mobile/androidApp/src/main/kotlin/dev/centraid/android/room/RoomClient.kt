@@ -218,10 +218,11 @@ internal class RoomClient internal constructor(
         scopeKey: String,
         refs: List<String>,
         accepts: (String) -> Boolean = ::drawsWhole,
+        supersedes: Boolean = true,
     ): Map<String, String> {
         val revision = synchronized(photoResolutionLock) {
             val state = activePhotoResolutionScopes[scopeKey] ?: return emptyMap()
-            ++state.requestRevision
+            if (supersedes) ++state.requestRevision
             state.scopeRevision to state.requestRevision
         }
         val paths = linkedMapOf<String, String>()
@@ -246,7 +247,7 @@ internal class RoomClient internal constructor(
             } ?: break
 
             currentCoroutineContext().ensureActive()
-            if (!isCurrentPhotoResolution(scopeKey, revision.first, revision.second)) return emptyMap()
+            if (!isCurrentPhotoResolution(scopeKey, revision.first, revision.second, supersedes)) return emptyMap()
             val asked = batch.toHashSet()
             response.urls.forEach { url ->
                 if (url.content_id !in asked || !url.embeddable ||
@@ -263,7 +264,7 @@ internal class RoomClient internal constructor(
                 }
             }
         }
-        return if (isCurrentPhotoResolution(scopeKey, revision.first, revision.second)) paths else emptyMap()
+        return if (isCurrentPhotoResolution(scopeKey, revision.first, revision.second, supersedes)) paths else emptyMap()
     }
 
     fun activatePhotoResolutionScope(scopeKey: String) {
@@ -284,10 +285,10 @@ internal class RoomClient internal constructor(
         }
     }
 
-    private fun isCurrentPhotoResolution(scopeKey: String, scopeRevision: Long, requestRevision: Long): Boolean =
+    private fun isCurrentPhotoResolution(scopeKey: String, scopeRevision: Long, requestRevision: Long, supersedes: Boolean = true): Boolean =
         synchronized(photoResolutionLock) {
             val state = activePhotoResolutionScopes[scopeKey]
-            state != null && state.scopeRevision == scopeRevision && state.requestRevision == requestRevision
+            state != null && state.scopeRevision == scopeRevision && (!supersedes || state.requestRevision == requestRevision)
         }
 
     private class PhotoResolutionState(val scopeRevision: Long) {

@@ -106,8 +106,12 @@ private const val PHOTO_DISMISS_PULL_PX = 300f
 internal data class RoomPhotoContentResolver(
     val scopeKey: String,
     val resolveVideo: suspend (String) -> String? = { null },
+    /** A strip's covers: resolved beside the grid's thumbs and another strip's, none cancelling the others; null uses [resolve]. */
+    val coversResolver: (suspend (List<String>) -> Map<String, String>)? = null,
     val resolve: suspend (List<String>) -> Map<String, String>,
-)
+) {
+    suspend fun resolveCovers(refs: List<String>): Map<String, String> = (coversResolver ?: resolve)(refs)
+}
 
 internal val LocalRoomPhotoContentResolver = staticCompositionLocalOf {
     RoomPhotoContentResolver("") { emptyMap() }
