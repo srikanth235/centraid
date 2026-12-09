@@ -1,5 +1,10 @@
 package dev.centraid.android.room
 
+import dev.centraid.android.kit.IconKey
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -293,7 +298,17 @@ internal fun NoteEditorCanvas(
                     .padding(horizontal = KitGeometry.GUTTER),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                editor.chips.forEach { chip -> dev.centraid.android.kit.StatusChipView(chip) }
+                if (editor.chips.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        editor.chips.forEach { chip ->
+                            if (chip.remove_selector_id.isEmpty() && chip.selector_id.isEmpty()) {
+                                dev.centraid.android.kit.StatusChipView(chip)
+                            } else {
+                                TagChip(chip, onTap)
+                            }
+                        }
+                    }
+                }
                 if (editor.read_only) {
                     if (!bodyOnly && editor.title.isNotEmpty()) {
                         KitText(
@@ -386,8 +401,10 @@ internal fun NoteEditorCanvas(
             NoteMentionDock(suggest = suggest, onTap = onTap)
         }
         if (!editor.read_only) {
+            val addTag = editor.chips.firstOrNull { it.selector_id.isNotEmpty() }?.selector_id
             NoteFormattingBar(
                 selectorId = selectorId,
+                onAddTag = addTag?.let { { onTap(it) } },
                 onAction = { action ->
                     val next = applyMarkdownAction(bodyValue, action)
                     bodyValue = next
@@ -540,27 +557,59 @@ private enum class MarkdownFormatAction(val key: String, val label: String) {
 private fun NoteFormattingBar(
     selectorId: String,
     onAction: (MarkdownFormatAction) -> Unit,
+    onAddTag: (() -> Unit)?,
 ) {
+    var styles by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
     Column(Modifier.fillMaxWidth().testTag("$selectorId-toolbar")) {
         RoomHairline()
         Row(
-            Modifier
-                .fillMaxWidth()
-                .background(Surface.card)
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 10.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            Modifier.fillMaxWidth().background(Surface.card).padding(horizontal = 10.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            FormatTextKey("H", MarkdownFormatAction.HEADING, "$selectorId-fmt-heading", onAction)
             FormatIconKey("ListChecks", MarkdownFormatAction.CHECKLIST, "$selectorId-fmt-checklist", onAction)
-            FormatIconKey("List", MarkdownFormatAction.BULLET, "$selectorId-fmt-bullet", onAction)
-            FormatTextKey("B", MarkdownFormatAction.BOLD, "$selectorId-fmt-bold", onAction, bold = true)
-            FormatTextKey("I", MarkdownFormatAction.ITALIC, "$selectorId-fmt-italic", onAction, italic = true)
-            FormatIconKey("Code", MarkdownFormatAction.CODE, "$selectorId-fmt-code", onAction)
-            FormatTextKey("[[", MarkdownFormatAction.WIKI_LINK, "$selectorId-fmt-wiki", onAction)
+            Box {
+                IconKeyText("Aa", KitWords.NOTE_FORMAT_STYLE, "$selectorId-fmt-style") { styles = true }
+                DropdownMenu(expanded = styles, onDismissRequest = { styles = false }) {
+                    listOf(
+                        MarkdownFormatAction.HEADING,
+                        MarkdownFormatAction.BULLET,
+                        MarkdownFormatAction.BOLD,
+                        MarkdownFormatAction.ITALIC,
+                        MarkdownFormatAction.CODE,
+                        MarkdownFormatAction.WIKI_LINK,
+                    ).forEach { action ->
+                        DropdownMenuItem(
+                            text = { KitText(action.label, KitType.Row, Surface.ink) },
+                            onClick = {
+                                styles = false
+                                onAction(action)
+                            },
+                            modifier = Modifier.testTag("$selectorId-fmt-${action.key}"),
+                        )
+                    }
+                }
+            }
             FormatTextKey("@", MarkdownFormatAction.MENTION, "$selectorId-fmt-mention", onAction)
+            if (onAddTag != null) IconKey("Tag", KitWords.NOTE_ADD_TAG, "$selectorId-fmt-tag", bordered = false, onPress = onAddTag)
+            IconKey("ChevronDown", KitWords.NOTE_HIDE_KEYBOARD, "$selectorId-fmt-hide", bordered = false) { focus.clearFocus() }
         }
+    }
+}
+
+@Composable
+private fun IconKeyText(symbol: String, label: String, tag: String, onPress: () -> Unit) {
+    Box(
+        Modifier
+            .size(KitGeometry.ROW_MIN)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(role = Role.Button, onClick = onPress)
+            .testTag(tag)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        KitText(symbol, KitType.Row, Surface.ink)
     }
 }
 

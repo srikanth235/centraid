@@ -1,5 +1,7 @@
 package dev.centraid.android.room
 
+import androidx.compose.foundation.layout.size
+import centraid.core.v1.RoomMark
 import dev.centraid.android.kit.appAccent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.AlertDialog
@@ -101,13 +103,34 @@ internal fun RoomFormBlock(
             .testTag("block-form"),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        form.fields.forEachIndexed { index, field ->
-            if (field.inline_with_previous && index > 0) return@forEachIndexed
+        val shown: @Composable (Int) -> Unit = { index ->
+            val field = form.fields[index]
             val inside = form.fields.getOrNull(index + 1)?.takeIf { it.inline_with_previous }
             CompositionLocalProvider(
                 LocalChoiceInline provides inside?.let { { RoomFieldView(field = it, onTap = onTap, onChange = onChange) } },
             ) {
                 RoomFieldView(field = field, onTap = onTap, onChange = onChange)
+            }
+        }
+        val lines = form.fields.indices.filterNot { it > 0 && form.fields[it].inline_with_previous }
+        if (form.fields.none { it.icon != null }) {
+            lines.forEach { shown(it) }
+        } else {
+            iconCards(lines) { form.fields[it].starts_group }.forEach { card ->
+                Column(Modifier.fillMaxWidth().kitCard()) {
+                    card.forEachIndexed { at, index ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(Modifier.size(32.dp)) {
+                                form.fields[index].icon?.let { RoomMarkView(RoomMark(glyph = it), onTap, size = 32.dp) }
+                            }
+                            Box(Modifier.weight(1f)) { shown(index) }
+                        }
+                        if (at < card.lastIndex) RoomHairline(startIndent = 56.dp)
+                    }
+                }
             }
         }
         form.repeats.forEach { repeat ->
@@ -673,3 +696,11 @@ private fun RoomExplicitSaveBar(
         }
     }
 }
+
+/** The fields' cards: each one that starts a group opens the next. */
+internal fun iconCards(lines: List<Int>, startsGroup: (Int) -> Boolean): List<List<Int>> =
+    lines.fold(mutableListOf<MutableList<Int>>()) { cards, index ->
+        if (cards.isEmpty() || startsGroup(index)) cards.add(mutableListOf())
+        cards.last().add(index)
+        cards
+    }

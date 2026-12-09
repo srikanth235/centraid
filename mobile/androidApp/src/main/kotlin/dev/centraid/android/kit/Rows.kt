@@ -91,6 +91,8 @@ public fun CentraidRow(
     hairline: Boolean = true,
     /** The trailing words as their own control (a version row's Restore). */
     onTrailing: (() -> Unit)? = null,
+    /** A glyph beside the meta line (a repeat). */
+    metaGlyph: String = "",
     accessory: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val titleInk = when {
@@ -190,18 +192,21 @@ public fun CentraidRow(
                 }
                 // [metaRuns] is the same line with spans a machine marked (a
                 // search snippet's matches); it replaces [meta] when set.
-                if (metaRuns != null && metaRuns.isNotEmpty()) {
-                    Text(
-                        metaRuns,
-                        style = kitTextStyle(KitType.Meta),
-                        color = metaInk,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                } else if (metaParts.any { it.isNotEmpty() } || metaAccented.isNotEmpty()) {
-                    MetaLine(metaParts, metaAccented, ink = metaInk)
-                } else if (meta.isNotEmpty()) {
-                    KitText(meta, KitType.Meta, metaInk, maxLines = 4)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (metaGlyph.isNotEmpty()) CentraidIcon(metaGlyph, tint = metaInk, size = 12.dp)
+                    if (metaRuns != null && metaRuns.isNotEmpty()) {
+                        Text(
+                            metaRuns,
+                            style = kitTextStyle(KitType.Meta),
+                            color = metaInk,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    } else if (metaParts.any { it.isNotEmpty() } || metaAccented.isNotEmpty()) {
+                        MetaLine(metaParts, metaAccented, ink = metaInk)
+                    } else if (meta.isNotEmpty()) {
+                        KitText(meta, KitType.Meta, metaInk, maxLines = 4)
+                    }
                 }
                 if (stackTrailing) {
                     chips.forEach { chip -> StatusChipView(chip, Modifier.padding(top = 4.dp)) }
@@ -293,9 +298,14 @@ public fun MetaLine(
 }
 
 @Composable
-public fun StatusChipView(chip: RoomChip, modifier: Modifier = Modifier) {
+public fun StatusChipView(chip: RoomChip, modifier: Modifier = Modifier, onTap: ((String) -> Unit)? = null) {
     if (chip.label.isEmpty()) return
-    val tagged = modifier.testTag("kit-chip")
+    val key = chip.selector_id.takeIf(String::isNotEmpty)
+    val tagged = if (key != null && onTap != null) {
+        modifier.clickable(role = Role.Button) { onTap(key) }.testTag(key)
+    } else {
+        modifier.testTag("kit-chip")
+    }
     when (chip.tone) {
         RoomTone.ROOM_TONE_SEAM, RoomTone.ROOM_TONE_WARNING -> KitBadge(chip.label, StateColor.Amber, tagged)
         RoomTone.ROOM_TONE_NET -> KitBadge(chip.label, StateColor.Green, tagged)

@@ -95,7 +95,7 @@ internal fun RoomTagsBlock(tags: RoomTags, onTap: (String) -> Unit, modifier: Mo
 }
 
 @Composable
-private fun TagChip(chip: RoomChip, onTap: (String) -> Unit) {
+internal fun TagChip(chip: RoomChip, onTap: (String) -> Unit) {
     val shape = RoundedCornerShape(percent = 50)
     val removable = chip.remove_selector_id.isNotEmpty()
     Row(
@@ -104,6 +104,13 @@ private fun TagChip(chip: RoomChip, onTap: (String) -> Unit) {
             .clip(shape)
             .background(Surface.card)
             .border(KitGeometry.HAIRLINE, Surface.border, shape)
+            .then(
+                if (chip.selector_id.isEmpty()) {
+                    Modifier
+                } else {
+                    Modifier.clickable(role = Role.Button) { onTap(chip.selector_id) }.testTag(chip.selector_id)
+                },
+            )
             .padding(start = 12.dp, end = if (removable) 4.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),

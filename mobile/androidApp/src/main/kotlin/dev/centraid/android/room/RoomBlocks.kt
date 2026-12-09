@@ -1,5 +1,6 @@
 package dev.centraid.android.room
 
+import androidx.compose.ui.graphics.compositeOver
 import dev.centraid.android.kit.RowLift
 import dev.centraid.android.kit.LocalRowGround
 import dev.centraid.android.kit.LocalAppAccentId
@@ -485,6 +486,9 @@ internal fun RoomSectionBlock(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (section.heading.isNotEmpty()) {
+                    if (section.icon.isNotEmpty()) {
+                        CentraidIcon(section.icon, tint = section.headingInk(Surface.ink), size = 16.dp, modifier = Modifier.padding(end = 6.dp))
+                    }
                     when (section.style) {
                         RoomSectionStyle.ROOM_SECTION_STYLE_TITLE -> KitText(
                             section.heading,
@@ -663,6 +667,7 @@ internal fun RoomRowBlock(
                 starred = row.starred,
                 trailing = row.trailing,
                 onTrailing = row.trailing_selector_id.takeIf(String::isNotEmpty)?.let { { onTap(it) } },
+                metaGlyph = if (row.repeats) "Repeat" else "",
                 trailingFigure = row.trailing_figure,
                 trailingTone = row.trailing_tone,
                 chips = row.chips,
@@ -730,16 +735,30 @@ internal fun RoomRowBlock(
             }
         }
     }
-    if (swipeActions.isNotEmpty()) {
-        KitSwipeRow(
-            actions = swipeActions,
-            onTap = tap,
-            modifier = modifier.fillMaxWidth(),
-            lift = lift,
-            content = content,
-        )
+    // A boxed row is a rounded block of its own, tinted by its hue.
+    val ground = when (row.box_hue) {
+        "" -> null
+        "neutral" -> Surface.card
+        else -> hueColor(row.box_hue).copy(alpha = 0.14f).compositeOver(Surface.page)
+    }
+    @Suppress("NAME_SHADOWING")
+    val modifier = if (ground == null) {
+        modifier
     } else {
-        Box(modifier.fillMaxWidth()) { content() }
+        modifier.padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp).clip(RoundedCornerShape(16.dp)).background(ground)
+    }
+    CompositionLocalProvider(LocalRowGround provides (ground ?: LocalRowGround.current)) {
+        if (swipeActions.isNotEmpty()) {
+            KitSwipeRow(
+                actions = swipeActions,
+                onTap = tap,
+                modifier = modifier.fillMaxWidth(),
+                lift = lift,
+                content = content,
+            )
+        } else {
+            Box(modifier.fillMaxWidth()) { content() }
+        }
     }
 }
 
@@ -1353,6 +1372,16 @@ internal fun RoomProseBlock(
         Modifier
             .heightIn(min = if (prose.text.isEmpty()) 120.dp else 0.dp)
             .clickable(onClickLabel = KitWords.OPEN, role = Role.Button) { onTap(editSelector) }
+    }
+    if (prose.centred) {
+        Text(
+            prose.text,
+            style = kitTextStyle(KitType.Meta),
+            color = Surface.meta,
+            textAlign = TextAlign.Center,
+            modifier = modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp).testTag(tag),
+        )
+        return
     }
     if (prose.mark == null && prose.rich.any { line -> line.spans.any { it.kind == RoomRichSpanKind.ROOM_RICH_SPAN_KIND_ADDED || it.kind == RoomRichSpanKind.ROOM_RICH_SPAN_KIND_REMOVED } }) {
         RoomMarkedLines(prose.rich, modifier.then(editTap), tag)

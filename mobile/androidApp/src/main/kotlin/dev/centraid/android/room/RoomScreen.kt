@@ -317,6 +317,7 @@ private fun RoomStandardLayout(
                         onTap = onTap,
                         search = room.search?.takeIf { !it.open_ && room.band == null && room.selection?.on != true },
                         heroLed = readyBlocks.firstOrNull()?.hero != null,
+                        starred = readyBlocks.any { it.note_editor?.starred == true },
                         appMark = room.hue_key.takeIf { room.kind == RoomKind.ROOM_KIND_APP_PLACE && !photoLibrary }.orEmpty(),
                     )
                 }
@@ -636,6 +637,7 @@ internal fun RoomHeaderSlot(
     search: RoomSearch? = null,
     heroLed: Boolean = false,
     appMark: String = "",
+    starred: Boolean = false,
 ) {
     val inline = kind == RoomKind.ROOM_KIND_PUSHED_PAGE ||
         kind == RoomKind.ROOM_KIND_EDITOR ||
@@ -699,6 +701,7 @@ internal fun RoomHeaderSlot(
             }
             if (header.subtitle.isNotEmpty()) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (starred) CentraidIcon("Star", tint = Surface.meta, size = 12.dp, solid = true)
                     KitText(header.subtitle, KitType.Meta, if (overMedia) Color.White else Surface.meta, maxLines = if (overMedia) 1 else 2)
                     if (header.subtitle_clear_selector_id.isNotEmpty()) {
                         IconKey(
@@ -1069,6 +1072,9 @@ internal fun RoomStatusLineSlot(
             .testTag("room-status-line"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (line.icon.isNotEmpty()) {
+            CentraidIcon(line.icon, tint = if (line.refused) StateColor.Red.text else Surface.ink, size = 18.dp, modifier = Modifier.padding(end = 8.dp))
+        }
         KitText(
             line.sentence,
             KitType.Row,
