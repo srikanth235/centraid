@@ -736,7 +736,7 @@ struct WordsCallout: View {
                 .accessibilityHidden(true)
             Text(text)
                 .kitType(.row)
-                .foregroundStyle(state.text)
+                .foregroundStyle(state == .red ? Surface.ink : state.text)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }

@@ -105,6 +105,7 @@ struct BackupHomeView: View {
                     KitInkButton(label: unpaired.actionLabel, identifier: "backup-add-destination") {
                         open(model.addDestination)
                     }
+                    .fixedSize(horizontal: true, vertical: false)
                     .padding(.top, 6)
                 }
                 .frame(maxWidth: .infinity)
