@@ -43,7 +43,7 @@ const MODIFIED_FILTERS: [(&str, i64); 3] = [
     ("modified/year", 365),
 ];
 const LABEL_FILTER: &str = "label/";
-const VIEW_KEY: &str = "docs.view";
+const VIEW_KEY: &str = "view.docs";
 const VIEW_LIST: &str = "view/list";
 const VIEW_GRID: &str = "view/grid";
 
@@ -606,7 +606,9 @@ fn choice(sel: &mut Sel, id: &str, label: &str, on: bool) -> wire::RoomMenuItem 
 }
 
 fn as_list(door: &dyn Door) -> bool {
-    door.device_get(VIEW_KEY).as_deref() == Some(VIEW_LIST)
+    door.device_get(VIEW_KEY)
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .is_some_and(|stored| stored["layout"] == VIEW_LIST)
 }
 
 struct DocsList {
@@ -914,7 +916,10 @@ impl RoomScreen for DocsList {
             return Outcome::default();
         }
         if tag == VIEW_LIST || tag == VIEW_GRID {
-            return match e.door.device_put(VIEW_KEY, tag) {
+            return match e.door.device_put(
+                VIEW_KEY,
+                &serde_json::json!({ "v": 1, "layout": tag }).to_string(),
+            ) {
                 Ok(()) => Outcome::default(),
                 Err(refused) => Outcome::refuse(&refused.0),
             };
