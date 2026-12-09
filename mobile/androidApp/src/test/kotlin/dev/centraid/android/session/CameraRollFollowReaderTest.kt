@@ -71,7 +71,7 @@ class CameraRollFollowReaderTest {
         assertFalse(limited.getBoolean("complete"))
         assertFalse(limited.getBoolean("has_more"))
         assertFalse(limited.has("gone"))
-        assertEquals("", limited.getJSONObject("origin").getString("cursor"))
+        assertFalse(limited.getJSONObject("origin").has("cursor"))
         assertEquals(1, limited.getJSONArray("records").length())
     }
 
