@@ -5,6 +5,13 @@ struct RoomFormBlock: View {
     let callbacks: RoomCallbacks
 
     @Environment(\.saveInHeader) private var saveInHeader
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var iconRowLayout: AnyLayout {
+        dynamicTypeSize >= Theme.reflowSize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -12,17 +19,17 @@ struct RoomFormBlock: View {
                 ForEach(Array(Self.iconCards(form.fields).enumerated()), id: \.offset) { _, card in
                     VStack(spacing: 0) {
                         ForEach(Array(card.enumerated()), id: \.offset) { at, index in
-                            HStack(alignment: .center, spacing: 12) {
+                            iconRowLayout {
                                 if form.fields[index].hasIcon {
                                     RoomMarkView(mark: mark(form.fields[index].icon), onTap: callbacks.tap, size: 32)
-                                        .frame(width: 32, height: 32)
                                 }
                                 line(index)
                                     .environment(\.roomCardField, true)
                             }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 10)
-                            if at < card.count - 1 { KitHairline().padding(.leading, 56) }
+                            if at < card.count - 1 { KitHairline().padding(.leading, dynamicTypeSize >= Theme.reflowSize ? 12 : 56) }
                         }
                     }
                     .kitCard()

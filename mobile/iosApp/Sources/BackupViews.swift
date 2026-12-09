@@ -404,15 +404,16 @@ struct BackupHomeView: View {
     private func asks(_ model: Centraid_Core_V1_BackupHomeData) -> some View {
         if model.hasKeyPrompt {
             VStack(alignment: .leading, spacing: 8) {
-                Text(model.keyPrompt.title).kitType(.section).foregroundStyle(Surface.ink)
+                Text(model.keyPrompt.title).kitType(.section).foregroundStyle(Surface.ink).fixedSize(horizontal: false, vertical: true)
                 sentence(model.keyPrompt.body)
-                HStack(spacing: 16) {
+                askKeys {
                     Button {
                         send(event { $0.keyPromptAnswered = .init() })
                         open(model.keyPrompt.save)
                     } label: {
                         Text(model.keyPrompt.saveLabel).kitType(.row).foregroundStyle(AppAccent.shell.text)
                             .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("backup-key-prompt-save")
@@ -421,6 +422,7 @@ struct BackupHomeView: View {
                     } label: {
                         Text(model.keyPrompt.notNowLabel).kitType(.row).foregroundStyle(Surface.meta)
                             .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("backup-key-prompt-not-now")
@@ -432,14 +434,15 @@ struct BackupHomeView: View {
         }
         if model.hasNotifyAsk {
             VStack(alignment: .leading, spacing: 8) {
-                Text(model.notifyAsk.title).kitType(.section).foregroundStyle(Surface.ink)
+                Text(model.notifyAsk.title).kitType(.section).foregroundStyle(Surface.ink).fixedSize(horizontal: false, vertical: true)
                 sentence(model.notifyAsk.body)
-                HStack(spacing: 16) {
+                askKeys {
                     Button {
                         send(event { $0.notifyAllow = .init() })
                     } label: {
                         Text(model.notifyAsk.allowLabel).kitType(.row).foregroundStyle(AppAccent.shell.text)
                             .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("backup-notify-allow")
@@ -448,6 +451,7 @@ struct BackupHomeView: View {
                     } label: {
                         Text(model.notifyAsk.notNowLabel).kitType(.row).foregroundStyle(Surface.meta)
                             .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("backup-notify-not-now")
@@ -466,6 +470,7 @@ struct BackupHomeView: View {
                     } label: {
                         Text(model.notifySettingsLabel).kitType(.row).foregroundStyle(AppAccent.shell.text)
                             .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("backup-notify-settings")
@@ -473,6 +478,14 @@ struct BackupHomeView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    /// THE CARD'S TWO ANSWERS: side by side, one under the other once the text is large.
+    private func askKeys<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        let layout = dynamicTypeSize >= Theme.reflowSize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            : AnyLayout(HStackLayout(spacing: 16))
+        return layout { content() }
     }
 
     // MARK: groups

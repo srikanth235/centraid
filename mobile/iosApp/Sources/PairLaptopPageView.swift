@@ -27,6 +27,7 @@ struct PairLaptopPageView: View {
     let onDone: () -> Void
 
     @Environment(\.colorScheme) private var scheme
+    @ScaledMetric(relativeTo: .title) private var badge: CGFloat = 64
 
     /// The safety number's groups in rows of the given width; every group on one line, whole.
     private func groupRows(_ rows: [[String]]) -> some View {
@@ -59,9 +60,9 @@ struct PairLaptopPageView: View {
                 CentraidIconView(
                     iconKey: state.safetyGroups.isEmpty ? "Monitor" : "Check",
                     tint: AppAccent.shell.text,
-                    size: 28
+                    size: (badge * 28 / 64).rounded()
                 )
-                .kitScaledSquare(64, relativeTo: .title)
+                .frame(width: badge, height: badge)
                 .background(AppAccent.shell.wash(dark: scheme == .dark), in: RoundedRectangle(cornerRadius: Theme.radius("lg", scheme), style: .continuous))
                 .accessibilityHidden(true)
                 WordsHead(title: state.title, lead: state.body, centered: true)

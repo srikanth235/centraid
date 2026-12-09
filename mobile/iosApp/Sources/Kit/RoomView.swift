@@ -131,10 +131,15 @@ struct RoomView: View {
         }
     }
 
+    private var editorTitleBelow: Bool {
+        room.kind == .editor && room.hasHeader && headerSave == nil && bandTypeSize >= Theme.reflowSize && !room.header.title.isEmpty
+    }
+
     private var contentHead: AnyView? {
         if lockedUp {
             return AnyView(RoomLockupBar(header: room.header, onTap: callbacks.tap))
         }
+        if editorTitleBelow { return AnyView(KitHeader(title: room.header.title).fixedSize(horizontal: false, vertical: true)) }
         guard titleInContent else { return nil }
         let title = heroFirst ? "" : room.header.title
         let chip = room.header.filter.hasChip
@@ -350,7 +355,7 @@ struct RoomView: View {
         .environment(\.saveInHeader, headerSave != nil)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Surface.page.ignoresSafeArea())
-        .navigationTitle(room.header.title)
+        .navigationTitle(editorTitleBelow ? "" : room.header.title)
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
         .toolbar {
@@ -666,6 +671,16 @@ enum RoomMoreRoute: Equatable {
     }
 }
 
+private struct CanvasHeight: ViewModifier {
+    let grows: Bool
+    let page: CGFloat
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if grows { content } else { content.frame(height: page) }
+    }
+}
+
 private struct RoomReadyContent: View {
     let blocks: [Centraid_Core_V1_RoomBlock]
     var head: AnyView? = nil
@@ -809,8 +824,18 @@ private struct RoomReadyContent: View {
     }
 
     private func shouldScrollCanvas(_ index: Int) -> Bool {
-        if case .calendarGrid? = blocks[index].kind, dynamicTypeSize >= Theme.reflowSize { return true }
+        if dynamicTypeSize >= Theme.reflowSize {
+            switch blocks[index].kind {
+            case .calendarGrid?, .photoCrop?: return true
+            default: break
+            }
+        }
         return search != nil
+    }
+
+    private func growsWithContent(_ index: Int) -> Bool {
+        if case .photoCrop? = blocks[index].kind { return true }
+        return false
     }
 
     private func scrollingCanvasLayout(index: Int) -> some View {
@@ -828,7 +853,7 @@ private struct RoomReadyContent: View {
                     }
                     RoomBlockView(block: blocks[index], callbacks: callbacks)
                         .frame(maxWidth: .infinity)
-                        .frame(height: geometry.size.height)
+                        .modifier(CanvasHeight(grows: growsWithContent(index), page: geometry.size.height))
                     if index + 1 < blocks.count {
                         ForEach((index + 1)..<blocks.count, id: \.self) { i in
                             RoomBlockView(block: blocks[i], callbacks: callbacks)

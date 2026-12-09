@@ -2332,11 +2332,13 @@ struct RoomWallBlock: View {
 
     @Environment(\.appAccent) private var accent
     @Environment(\.colorScheme) private var scheme
+    @ScaledMetric(relativeTo: .title) private var lockTile: CGFloat = 64
 
     var body: some View {
+        let side = min(lockTile, 112)
         VStack(alignment: .leading, spacing: 0) {
-            CentraidIconView(iconKey: "Lock", tint: accent.text, size: 30)
-                .frame(width: 64, height: 64)
+            CentraidIconView(iconKey: "Lock", tint: accent.text, size: (side * 30 / 64).rounded())
+                .frame(width: side, height: side)
                 .background(accent.wash(dark: scheme == .dark), in: Circle())
                 .accessibilityHidden(true)
             Text(wall.title)

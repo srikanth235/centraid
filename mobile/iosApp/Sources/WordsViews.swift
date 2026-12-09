@@ -31,8 +31,11 @@ import UIKit
 // tinted callout, the leave control is a round X, and the answers sit at the foot in one
 // stack: a tonal verb, then the ink one.
 
-/// The three columns the words sit in, numbered across.
-private let wordColumns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 3)
+/// The three columns the words sit in, numbered across; one column from the reflow size, where a
+/// word would otherwise be cut to its first letter.
+private func wordColumns(_ size: DynamicTypeSize) -> [GridItem] {
+    Array(repeating: GridItem(.flexible(), spacing: 8), count: size >= Theme.reflowSize ? 1 : 3)
+}
 
 // MARK: - words.make
 
@@ -117,6 +120,7 @@ struct WordsEntryView: View {
     let send: (Centraid_Core_V1_WordsEnterEvent) -> Void
     let onDone: () -> Void
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.colorScheme) private var scheme
     @State private var focus: UInt32?
     @State private var scanning = false
@@ -165,7 +169,7 @@ struct WordsEntryView: View {
                 }
 
                 if !state.cells.isEmpty {
-                    LazyVGrid(columns: wordColumns, spacing: 8) {
+                    LazyVGrid(columns: wordColumns(dynamicTypeSize), spacing: 8) {
                         ForEach(state.cells, id: \.position) { cell in
                             EntryCell(
                                 cell: cell,
@@ -412,12 +416,14 @@ private struct WordsHeldCard: View {
     let found: String
     let place: String
     @Environment(\.colorScheme) private var scheme
+    @ScaledMetric private var tile: CGFloat = 44
 
     var body: some View {
         let accent = AppAccent.shell
-        HStack(spacing: 12) {
-            CentraidIconView(iconKey: "Key", tint: accent.text, size: 20)
-                .frame(width: 44, height: 44)
+        let side = min(tile, 88)
+        HStack(alignment: .top, spacing: 12) {
+            CentraidIconView(iconKey: "Key", tint: accent.text, size: (side * 20 / 44).rounded())
+                .frame(width: side, height: side)
                 .wordsBox(fill: accent.wash(dark: scheme == .dark), border: nil)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
@@ -445,17 +451,19 @@ private struct WordsHeldCard: View {
 /// The backups a restore found: a check or a cross, the backup device, and what that backup came to.
 private struct WordsOfferRows: View {
     let rows: [Centraid_Core_V1_WordsOfferRow]
+    @ScaledMetric private var tile: CGFloat = 32
 
     var body: some View {
+        let side = min(tile, 64)
         VStack(spacing: 0) {
             ForEach(Array(rows.enumerated()), id: \.offset) { at, row in
-                HStack(spacing: 12) {
+                HStack(alignment: .top, spacing: 12) {
                     CentraidIconView(
                         iconKey: row.opens ? "Check" : "X",
                         tint: row.opens ? StateColor.green.text : StateColor.red.text,
-                        size: 18
+                        size: (side * 18 / 32).rounded()
                     )
-                    .frame(width: 32, height: 32)
+                    .frame(width: side, height: side)
                     .wordsBox(fill: row.opens ? StateColor.green.tint : StateColor.red.tint, border: nil)
                     .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
@@ -854,9 +862,10 @@ extension View {
 /// selection off and no menu — nothing here can put a word on the clipboard.
 private struct ShownWords: View {
     let cells: [Centraid_Core_V1_WordCell]
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        LazyVGrid(columns: wordColumns, spacing: 8) {
+        LazyVGrid(columns: wordColumns(dynamicTypeSize), spacing: 8) {
             ForEach(cells, id: \.position) { cell in
                 HStack(spacing: 6) {
                     Text("\(cell.position)")

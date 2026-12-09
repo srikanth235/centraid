@@ -5,6 +5,8 @@ import SwiftUI
 struct RoomIntroBlock: View {
     let intro: Centraid_Core_V1_RoomIntro
     let onTap: (String) -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric private var pointTile: CGFloat = 40
 
     private static let markSize: CGFloat = 104
 
@@ -15,8 +17,9 @@ struct RoomIntroBlock: View {
                 .kitType(.title)
                 .foregroundStyle(Surface.ink)
                 .multilineTextAlignment(.center)
-                .lineLimit(1)
+                .kitLineLimit(1)
                 .minimumScaleFactor(0.6)
+                .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("kit-header-title")
                 .padding(.top, 28)
@@ -58,7 +61,7 @@ struct RoomIntroBlock: View {
         .padding(.horizontal, 32)
         .padding(.top, 40)
         .padding(.bottom, 24)
-        .containerRelativeFrame(.vertical, alignment: .top) { height, _ in height }
+        .modifier(IntroFill(pinned: dynamicTypeSize < Theme.reflowSize))
     }
 
     private var mark: some View {
@@ -76,13 +79,14 @@ struct RoomIntroBlock: View {
 
     private func pointRow(_ point: Centraid_Core_V1_RoomIntroPoint) -> some View {
         HStack(alignment: .top, spacing: 16) {
-            CentraidIconView(iconKey: point.glyph.icon, tint: Surface.ink, size: 20)
-                .frame(width: 40, height: 40)
-                .background(Surface.fill, in: RoundedRectangle(cornerRadius: 12))
+            CentraidIconView(iconKey: point.glyph.icon, tint: Surface.ink, size: (min(pointTile, 72) / 2).rounded())
+                .frame(width: min(pointTile, 72), height: min(pointTile, 72))
+                .background(Surface.fill, in: RoundedRectangle(cornerRadius: min(pointTile, 72) * 0.3))
             VStack(alignment: .leading, spacing: 2) {
                 Text(point.title)
                     .centraidType("sheetKey")
                     .foregroundStyle(Surface.ink)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(point.body)
                     .kitType(.row)
                     .foregroundStyle(Surface.meta)
@@ -90,5 +94,17 @@ struct RoomIntroBlock: View {
             }
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+private struct IntroFill: ViewModifier {
+    let pinned: Bool
+
+    func body(content: Content) -> some View {
+        if pinned {
+            content.containerRelativeFrame(.vertical, alignment: .top) { height, _ in height }
+        } else {
+            content
+        }
     }
 }
