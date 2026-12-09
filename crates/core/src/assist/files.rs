@@ -752,7 +752,7 @@ mod tests {
             }
             Ok(GenerateOutput {
                 text: match &request.vision {
-                    None => "query [task()]",
+                    None => "find(task)",
                     Some(_) if self.blind => "red",
                     Some(v)
                         if v.bytes.as_slice()

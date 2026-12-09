@@ -365,6 +365,20 @@ enum RoomChatChangeState {
   // The tap wrote nothing: the rows moved, or an item is gone.
   ROOM_CHAT_CHANGE_STATE_NOT_DONE = 4;
   ROOM_CHAT_CHANGE_STATE_DISMISSED = 5;
+  // Waiting for one or more required or ambiguous fields before Confirm enables.
+  ROOM_CHAT_CHANGE_STATE_NEEDS_INPUT = 6;
+}
+
+// One editable or missing field pill on an interactive Proposal Card.
+message RoomChatChangeField {
+  string key = 1;
+  string label = 2;
+  string value = 3;
+  bool missing = 4;
+  bool ambiguous = 5;
+  string question = 6;
+  RoomAction action = 7;
+  repeated RoomAction choices = 8;
 }
 
 // A CHANGE CARD (`ChatCards`, `ChatCardsMore`): one write the chat proposed, and how it ended.
@@ -380,6 +394,10 @@ message RoomChatChange {
   // The write deletes, cancels or cannot be taken back: the confirm is the destructive control.
   bool destructive = 6;
   string remaining = 7;
+  // Interactive field pills rendered on the unified Proposal Card.
+  repeated RoomChatChangeField fields = 8;
+  // Optional "Open in Editor" action for full-form editing in 0 ms.
+  RoomAction open_editor = 9;
 }
 
 message RoomChatChangeStep {

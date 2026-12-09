@@ -2,27 +2,30 @@
 
 The full specification is [`crates/assist/docs/SPEC.md`](../../../crates/assist/docs/SPEC.md).
 
-## Unified Partial IR
+## Composable Call IR
 
-Every structured turn decodes ~14 tokens into one of four forms ([`crates/assist/src/ir.rs`](../../../crates/assist/src/ir.rs)):
+Every structured turn decodes into one of eight forms ([`crates/assist/src/ir.rs`](../../../crates/assist/src/ir.rs)):
 
-- `act [op(k=v, ...); ...]` — write intent; supports `$1`, `$2` chain references; all fields are optional in grammar so partial intents never fail decoding.
-- `query [...]` — read/aggregate intent; supports `within=@s*`, `exclude=@e*|@s*`, `page`, and `aggregate`.
-- `guide id route=@screen.*` — deterministic navigation card (including all Locker operations via `guide locker.* route=@screen.locker`).
-- `chat(?context=@s*|@e*)` — switches to stock `Qwen3.5-0.8B` streaming at `lora_scale = 0.0`, optionally grounded on `@s*` or `@e*`.
+- `do(op(k=v, ...))` — single or multi-step write intent (`$1`/`$2` backrefs) with depth-1 composable `find(...)` inside target slots.
+- `find(kind, k=v, ...)` — registers an `@s*` paginated working set.
+- `more(@s1)` — next page of `@s1`.
+- `calc(find(...)|@s1, sum|avg|count [, field])` — exact SQLite aggregate in 1 binder pass.
+- `open("locker.wall")` — deterministic navigation card (Rust owns title, copy, and `@screen.*` route).
+- `chat()` / `chat(@s1)` / `chat(@e1)` / `chat(find(...))` — switches to stock `Qwen3.5-0.8B` streaming at `lora_scale = 0.0`, optionally grounded on `@s*`, `@e*`, or inline `find(...)`.
+- `undo()` / `cancel()` — 1-token session control.
 
 ## Provenance GBNF & AST Guard
 
 - [`crates/assist/src/grammar.rs`](../../../crates/assist/src/grammar.rs) generates a per-turn Provenance GBNF restricting every typed slot (`money`, `number`, `phone`, `email`, `entity_ref`, `set`) to live handles from `VALUES`, `ENTITIES`, and `STATE`:
-  `@d*`, `@m*`, `@n*`, `@p*`, `@em*`, `@e*`, `[@e1,@e2]`, `@?*`, `@s*`, `@reply1`, `$1`, `$2`.
-- Conditional `beam=2` (when decision probability `< 0.85`) and the AST Guard block self-referential transfers (`from == to`) and duplicate numeric handle reuse.
-- Rust computes `missing = required \ bound`: complete bindings enter SQLite `SAVEPOINT` dry-run; missing required slots or `@?*` homonym groups emit `PendingDraft` + Quick-Tap `AssistChip`s.
+  `@d*`, `@m*`, `@n*`, `@p*`, `@em*`, `@e*`, `[@e1,@e2]`, `@?*`, `@s*`, `@reply`, `$1`, `$2`.
+- Mid-stream decision `beam=2` (branching at any low-margin decision token `prob < 0.85` via sequence-state checkpoint) and `AstGuard` block Locker reads/writes, nesting depth > 1, self-referential transfers (`from == to`), deleted entities, and duplicate numeric handle reuse.
+- Rust computes `missing = required \ bound`: every proposed write renders the unified interactive Proposal Card (`ready = true` after `SAVEPOINT` dry-run, or `ready = false` with tappable filled/missing pills and quick-tap choices).
 
 ## Compact Micro-Cards & Hashes
 
-- [`crates/assist/src/manifest.rs`](../../../crates/assist/src/manifest.rs) derives compact micro-cards directly from [`crates/domain`](../../../crates/domain/src/lib.rs):
+- [`crates/assist/src/manifest.rs`](../../../crates/assist/src/manifest.rs) derives complete compact micro-cards from [`crates/domain`](../../../crates/domain/src/lib.rs) semantic types (`SemanticType`, `field_label`, `slot_prompt`):
   `op(req:type, ?opt:enum[a|b(cue)]) // 5-word gloss`.
-- Top-10 candidates per turn are selected by BM25 + `embed_tokens`-SIF + sibling closure.
+- Top-8 candidates per turn are selected by BM25 + `embed_tokens`-SIF + sibling closure without stripping optional fields or mutating user/OCR text.
 - `PROTOCOL_HASH` hashes the invariant meta-protocol; `CATALOG_HASH` hashes the compile-time domain schema.
   - Changing the meta-protocol moves `PROTOCOL_HASH` and fails `cargo test -p centraid-assist -- suite::model_record`.
   - Changing domain actions/fields moves `CATALOG_HASH` only; run `cargo xtask assist-drift` to inspect drift (zero-retrain meta-LoRA remains valid without forcing an immediate retrain).

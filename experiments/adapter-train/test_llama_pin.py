@@ -34,9 +34,9 @@ class PinTest(unittest.TestCase):
 
     def test_the_pinned_commit_and_the_engine_it_belongs_to(self):
         self.assertRegex(llama_pin.LLAMA_CPP_COMMIT, r"^[0-9a-f]{40}$")
-        self.assertEqual(llama_pin.ENGINE, "llama-cpp-sys-2 0.1.158")
+        self.assertEqual(llama_pin.ENGINE, "llama-cpp-sys-2 0.1.161")
         manifest = (HERE.parents[1] / "crates" / "assist-llama" / "Cargo.toml").read_text()
-        self.assertIn('llama-cpp-2 = { version = "=0.1.158"', manifest,
+        self.assertIn('llama-cpp-2 = { version = "=0.1.161"', manifest,
                       "the crate the engine is pinned to moved: redo the blob match and change LLAMA_CPP_COMMIT")
 
     def test_the_pinned_tree_passes(self):

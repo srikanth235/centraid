@@ -1,7 +1,11 @@
-use std::fs;
+use std::fs::{self, File};
+use std::io::BufWriter;
 use std::path::Path;
 
-use image::{ImageBuffer, Rgb, RgbImage};
+use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+use image::{ColorType, ImageBuffer, ImageEncoder, Rgb, RgbImage};
+
+use crate::rng::SeededRng;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CardKind {
@@ -9,16 +13,39 @@ pub enum CardKind {
     BusinessCard,
     AppointmentCard,
     Whiteboard,
+    Ticket,
+    NoteCard,
 }
 
 impl CardKind {
     const fn palette(self) -> (Rgb<u8>, Rgb<u8>, Rgb<u8>) {
         match self {
-            // (background, header, ink)
             Self::Receipt => (Rgb([250, 248, 240]), Rgb([45, 48, 55]), Rgb([28, 30, 34])),
             Self::BusinessCard => (Rgb([244, 247, 252]), Rgb([26, 72, 130]), Rgb([20, 28, 40])),
             Self::AppointmentCard => (Rgb([246, 252, 248]), Rgb([28, 110, 74]), Rgb([20, 34, 26])),
             Self::Whiteboard => (Rgb([252, 252, 252]), Rgb([72, 78, 92]), Rgb([30, 44, 88])),
+            Self::Ticket => (Rgb([253, 246, 238]), Rgb([152, 64, 32]), Rgb([36, 24, 18])),
+            Self::NoteCard => (Rgb([254, 252, 232]), Rgb([124, 96, 24]), Rgb([42, 36, 18])),
+        }
+    }
+}
+
+/// Injects realistic OCR noise while preserving dates, amounts, phone numbers, and emails.
+#[must_use]
+pub fn inject_ocr_noise(line: &str, rng: &mut SeededRng) -> String {
+    let mode = rng.gen_range(5);
+    match mode {
+        0 => line.to_owned(),
+        1 => format!("  {line}  "),
+        2 => line.replace(": ", " : "),
+        3 => line.replace(" - ", " -- "),
+        _ => {
+            if let Some((label, rest)) = line.split_once(':') {
+                let noisy_label = label.replace('O', "0").replace("  ", " ");
+                format!("{noisy_label}:{rest}")
+            } else {
+                format!("{line} .")
+            }
         }
     }
 }
@@ -37,18 +64,16 @@ pub fn render_synthetic_card_png(
         fs::create_dir_all(parent).map_err(|e| format!("create dir {}: {e}", parent.display()))?;
     }
 
-    let width = 640u32;
-    let height = 264u32;
+    let width = 480u32;
+    let height = 224u32;
     let (bg, header, ink) = kind.palette();
     let mut img: RgbImage = ImageBuffer::from_pixel(width, height, bg);
 
-    // Header band
-    for y in 0..40 {
+    for y in 0..34 {
         for x in 0..width {
             img.put_pixel(x, y, header);
         }
     }
-    // Outer 2px border
     for x in 0..width {
         for y in [0, 1, height - 2, height - 1] {
             img.put_pixel(x, y, header);
@@ -60,19 +85,42 @@ pub fn render_synthetic_card_png(
         }
     }
 
-    draw_text(&mut img, title, 12, 10, Rgb([250, 250, 250]));
-    for (idx, line) in ocr_lines.iter().take(6).enumerate() {
-        let y = 52 + (idx as u32) * 32;
-        draw_text(&mut img, line, 14, y, ink);
+    let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+    for b in title.bytes() {
+        seed = seed.wrapping_mul(31).wrapping_add(u64::from(b));
+    }
+    for line in ocr_lines {
+        for b in line.bytes() {
+            seed = seed.wrapping_mul(31).wrapping_add(u64::from(b));
+        }
+    }
+    let mut rng = SeededRng::new(seed);
+    for _ in 0..90 {
+        let nx = (rng.gen_range((width - 6) as usize) as u32) + 3;
+        let ny = (rng.gen_range((height - 40) as usize) as u32) + 36;
+        let p = img.get_pixel_mut(nx, ny);
+        p[0] = p[0].saturating_sub(14);
+        p[1] = p[1].saturating_sub(14);
+        p[2] = p[2].saturating_sub(14);
     }
 
-    img.save(path)
-        .map_err(|e| format!("save PNG {}: {e}", path.display()))
+    draw_text(&mut img, title, 10, 9, Rgb([250, 250, 250]));
+    for (idx, line) in ocr_lines.iter().take(6).enumerate() {
+        let y = 44 + (idx as u32) * 28;
+        draw_text(&mut img, line, 12, y, ink);
+    }
+
+    let file = File::create(path).map_err(|e| format!("create PNG {}: {e}", path.display()))?;
+    let writer = BufWriter::new(file);
+    let encoder = PngEncoder::new_with_quality(writer, CompressionType::Fast, FilterType::NoFilter);
+    encoder
+        .write_image(img.as_raw(), width, height, ColorType::Rgb8.into())
+        .map_err(|e| format!("encode PNG {}: {e}", path.display()))
 }
 
 fn draw_text(img: &mut RgbImage, text: &str, x0: u32, y0: u32, color: Rgb<u8>) {
     for (column, ch) in text.chars().enumerate() {
-        let x = x0 + column as u32 * 12;
+        let x = x0 + column as u32 * 10;
         if x + 10 >= img.width() {
             break;
         }
@@ -81,7 +129,11 @@ fn draw_text(img: &mut RgbImage, text: &str, x0: u32, y0: u32, color: Rgb<u8>) {
                 if bits & (16 >> bit) != 0 {
                     for dy in 0..2 {
                         for dx in 0..2 {
-                            img.put_pixel(x + bit * 2 + dx, y0 + row as u32 * 2 + dy, color);
+                            let px = x + bit * 2 + dx;
+                            let py = y0 + row as u32 * 2 + dy;
+                            if px < img.width() && py < img.height() {
+                                img.put_pixel(px, py, color);
+                            }
                         }
                     }
                 }

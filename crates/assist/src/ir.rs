@@ -1,12 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use centraid_domain::action::{field_label, slot_prompt};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::ground::GroundedTurn;
+use crate::ground::{GroundedTurn, ValueKind};
 use crate::manifest::{CatalogManifest, FieldType};
 use crate::result::{Chip, ChipKind};
-use crate::state::{PendingDraft, SessionState};
+use crate::state::{Proposal, ProposalField, ProposalOption, SessionState};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum Handle {
@@ -18,8 +19,6 @@ pub enum Handle {
     Entity(String),
     Ambiguous(String),
     Set(String),
-    Proposal(String),
-    Undo(String),
     Reply(String),
     ChainRef(u8),
 }
@@ -36,8 +35,6 @@ impl Handle {
             | Self::Entity(s)
             | Self::Ambiguous(s)
             | Self::Set(s)
-            | Self::Proposal(s)
-            | Self::Undo(s)
             | Self::Reply(s) => s.clone(),
             Self::ChainRef(n) => format!("${n}"),
         }
@@ -48,6 +45,7 @@ impl Handle {
 pub enum SlotValue {
     Handle(Handle),
     HandleList(Vec<Handle>),
+    Find(Box<QueryCall>),
     Enum(String),
     Bool(bool),
     Text(String),
@@ -70,23 +68,63 @@ pub struct QueryCall {
     pub page: Option<u32>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CalcOp {
+    Sum,
+    Avg,
+    Count,
+}
+
+impl CalcOp {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Sum => "sum",
+            Self::Avg => "avg",
+            Self::Count => "count",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct GuideCall {
-    pub id: String,
-    pub route: String,
+pub enum CalcSource {
+    Set(Handle),
+    Find(QueryCall),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CalcCall {
+    pub source: CalcSource,
+    pub op: CalcOp,
+    pub field: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ChatSource {
+    Handle(Handle),
+    Find(QueryCall),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatCall {
-    pub context: Option<Handle>,
+    pub source: Option<ChatSource>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenCall {
+    pub id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum IntentIr {
-    Act(Vec<ActCall>),
-    Query(QueryCall),
-    Guide(GuideCall),
+    Do(Vec<ActCall>),
+    Find(QueryCall),
+    More { set: Handle },
+    Calc(CalcCall),
     Chat(ChatCall),
+    Open(OpenCall),
+    Undo,
+    Cancel,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,41 +139,106 @@ pub enum AstGuardError {
     SelfTransfer { handle: String },
     #[error("numeric handle {handle} reused across incompatible slots")]
     DuplicateNumericHandle { handle: String },
+    #[error("locker target {target} must be routed through open(\"locker.wall\")")]
+    LockerBoundary { target: String },
+    #[error("nested find() is limited to depth 1")]
+    NestingDepthExceeded,
+    #[error("handle {handle} is not live in the current turn")]
+    UnknownHandle { handle: String },
+    #[error("referenced entity {handle} was deleted since it was last shown")]
+    DeletedEntity { handle: String },
 }
 
 pub struct AstGuard;
 
 impl AstGuard {
-    /// Checks an [`IntentIr`] for structural invariants.
+    /// Checks an [`IntentIr`] for structural and security invariants.
     ///
     /// # Errors
-    /// Returns [`AstGuardError`] if a self-edge or duplicate numeric handle reuse is detected.
+    /// Returns [`AstGuardError`] if a self-edge, duplicate numeric handle, locker access, or depth violation is found.
     pub fn check(ir: &IntentIr) -> Result<(), AstGuardError> {
-        let IntentIr::Act(calls) = ir else {
-            return Ok(());
-        };
-        for call in calls {
-            for (lhs, rhs) in [("from", "to"), ("source", "target")] {
-                if let (Some(a), Some(b)) = (call.slots.get(lhs), call.slots.get(rhs))
-                    && a == b
-                {
-                    return Err(AstGuardError::SelfTransfer {
-                        handle: format!("{a:?}"),
-                    });
+        match ir {
+            IntentIr::Do(calls) => {
+                for call in calls {
+                    if is_locker_target(&call.op) {
+                        return Err(AstGuardError::LockerBoundary {
+                            target: call.op.clone(),
+                        });
+                    }
+                    for (lhs, rhs) in [("from", "to"), ("source", "target")] {
+                        if let (Some(a), Some(b)) = (call.slots.get(lhs), call.slots.get(rhs))
+                            && a == b
+                        {
+                            return Err(AstGuardError::SelfTransfer {
+                                handle: format!("{a:?}"),
+                            });
+                        }
+                    }
+                    let mut seen_numeric = BTreeSet::new();
+                    for value in call.slots.values() {
+                        match value {
+                            SlotValue::Handle(handle @ (Handle::Money(_) | Handle::Number(_)))
+                                if !seen_numeric.insert(handle.clone()) =>
+                            {
+                                return Err(AstGuardError::DuplicateNumericHandle {
+                                    handle: format!("{handle:?}"),
+                                });
+                            }
+                            SlotValue::Find(query) => check_query(query)?,
+                            _ => {}
+                        }
+                    }
                 }
+                Ok(())
             }
-            let mut seen_numeric = BTreeSet::new();
-            for value in call.slots.values() {
-                if let SlotValue::Handle(handle @ (Handle::Money(_) | Handle::Number(_))) = value
-                    && !seen_numeric.insert(handle.clone())
-                {
-                    return Err(AstGuardError::DuplicateNumericHandle {
-                        handle: format!("{handle:?}"),
-                    });
+            IntentIr::Find(query) => check_query(query),
+            IntentIr::Calc(calc) => {
+                if let CalcSource::Find(query) = &calc.source {
+                    check_query(query)?;
                 }
+                Ok(())
             }
+            IntentIr::Chat(chat) => {
+                if let Some(ChatSource::Find(query)) = &chat.source {
+                    check_query(query)?;
+                }
+                Ok(())
+            }
+            IntentIr::More { .. } | IntentIr::Open(_) | IntentIr::Undo | IntentIr::Cancel => Ok(()),
         }
-        Ok(())
+    }
+
+    /// Verifies that every handle referenced in `ir` is live in `grounded` or `state`.
+    ///
+    /// # Errors
+    /// Returns [`AstGuardError::DeletedEntity`] or [`AstGuardError::UnknownHandle`] on violation.
+    pub fn check_provenance(
+        ir: &IntentIr,
+        grounded: &GroundedTurn,
+        state: &SessionState,
+    ) -> Result<(), AstGuardError> {
+        match ir {
+            IntentIr::Do(calls) => {
+                for (step_idx, call) in calls.iter().enumerate() {
+                    for value in call.slots.values() {
+                        check_slot_provenance(value, step_idx, grounded, state)?;
+                    }
+                }
+                Ok(())
+            }
+            IntentIr::Find(query) => check_query_provenance(query, grounded, state),
+            IntentIr::More { set } => check_handle_provenance(set, 0, grounded, state),
+            IntentIr::Calc(calc) => match &calc.source {
+                CalcSource::Set(set) => check_handle_provenance(set, 0, grounded, state),
+                CalcSource::Find(query) => check_query_provenance(query, grounded, state),
+            },
+            IntentIr::Chat(chat) => match &chat.source {
+                Some(ChatSource::Handle(h)) => check_handle_provenance(h, 0, grounded, state),
+                Some(ChatSource::Find(query)) => check_query_provenance(query, grounded, state),
+                None => Ok(()),
+            },
+            IntentIr::Open(_) | IntentIr::Undo | IntentIr::Cancel => Ok(()),
+        }
     }
 
     #[must_use]
@@ -179,32 +282,187 @@ impl AstGuard {
     }
 }
 
+fn is_locker_target(name: &str) -> bool {
+    name == "locker" || name == "locker_item" || name.starts_with("locker.")
+}
+
+fn check_query(query: &QueryCall) -> Result<(), AstGuardError> {
+    if is_locker_target(&query.kind) {
+        return Err(AstGuardError::LockerBoundary {
+            target: query.kind.clone(),
+        });
+    }
+    for value in query.filters.values() {
+        if matches!(value, SlotValue::Find(_)) {
+            return Err(AstGuardError::NestingDepthExceeded);
+        }
+    }
+    Ok(())
+}
+
+fn check_query_provenance(
+    query: &QueryCall,
+    grounded: &GroundedTurn,
+    state: &SessionState,
+) -> Result<(), AstGuardError> {
+    if let Some(within) = &query.within {
+        check_handle_provenance(within, 0, grounded, state)?;
+    }
+    for ex in &query.exclude {
+        check_handle_provenance(ex, 0, grounded, state)?;
+    }
+    for value in query.filters.values() {
+        check_slot_provenance(value, 0, grounded, state)?;
+    }
+    Ok(())
+}
+
+fn check_slot_provenance(
+    val: &SlotValue,
+    step_idx: usize,
+    grounded: &GroundedTurn,
+    state: &SessionState,
+) -> Result<(), AstGuardError> {
+    match val {
+        SlotValue::Handle(h) => check_handle_provenance(h, step_idx, grounded, state),
+        SlotValue::HandleList(list) => {
+            for h in list {
+                check_handle_provenance(h, step_idx, grounded, state)?;
+            }
+            Ok(())
+        }
+        SlotValue::Find(query) => check_query_provenance(query, grounded, state),
+        SlotValue::Enum(_) | SlotValue::Bool(_) | SlotValue::Text(_) | SlotValue::Json(_) => Ok(()),
+    }
+}
+
+fn check_handle_provenance(
+    handle: &Handle,
+    step_idx: usize,
+    grounded: &GroundedTurn,
+    state: &SessionState,
+) -> Result<(), AstGuardError> {
+    match handle {
+        Handle::Date(h) if h == "@d0" => {
+            if state.date_focus.is_some() {
+                Ok(())
+            } else {
+                Err(AstGuardError::UnknownHandle { handle: h.clone() })
+            }
+        }
+        Handle::Date(h) => check_value_handle(h, ValueKind::Date, grounded),
+        Handle::Money(h) => check_value_handle(h, ValueKind::Money, grounded),
+        Handle::Number(h) => check_value_handle(h, ValueKind::Number, grounded),
+        Handle::Phone(h) => check_value_handle(h, ValueKind::Phone, grounded),
+        Handle::Email(h) => check_value_handle(h, ValueKind::Email, grounded),
+        Handle::Entity(h) => {
+            if state
+                .salience_ring
+                .iter()
+                .any(|e| e.handle == *h && e.deleted)
+            {
+                return Err(AstGuardError::DeletedEntity { handle: h.clone() });
+            }
+            if grounded
+                .entities
+                .iter()
+                .any(|e| e.handle == *h && !e.deleted)
+            {
+                Ok(())
+            } else {
+                Err(AstGuardError::UnknownHandle { handle: h.clone() })
+            }
+        }
+        Handle::Ambiguous(h) => {
+            if grounded.ambiguous.iter().any(|a| a.handle == *h) {
+                Ok(())
+            } else {
+                Err(AstGuardError::UnknownHandle { handle: h.clone() })
+            }
+        }
+        Handle::Set(h) => {
+            if state.working_set(h).is_some() {
+                Ok(())
+            } else {
+                Err(AstGuardError::UnknownHandle { handle: h.clone() })
+            }
+        }
+        Handle::Reply(h) => {
+            if state.last_reply.as_ref().is_some_and(|r| !r.is_empty()) {
+                Ok(())
+            } else {
+                Err(AstGuardError::UnknownHandle { handle: h.clone() })
+            }
+        }
+        Handle::ChainRef(n) => {
+            if *n > 0 && usize::from(*n) <= step_idx {
+                Ok(())
+            } else {
+                Err(AstGuardError::UnknownHandle {
+                    handle: format!("${n}"),
+                })
+            }
+        }
+    }
+}
+
+fn check_value_handle(
+    handle: &str,
+    kind: ValueKind,
+    grounded: &GroundedTurn,
+) -> Result<(), AstGuardError> {
+    if grounded
+        .values
+        .iter()
+        .any(|v| v.handle == handle && v.kind == kind)
+    {
+        Ok(())
+    } else {
+        Err(AstGuardError::UnknownHandle {
+            handle: handle.to_owned(),
+        })
+    }
+}
+
 fn collect_handles(ir: &IntentIr, out: &mut BTreeSet<String>) {
     match ir {
-        IntentIr::Act(calls) => {
+        IntentIr::Do(calls) => {
             for call in calls {
                 for val in call.slots.values() {
                     collect_slot_handles(val, out);
                 }
             }
         }
-        IntentIr::Query(q) => {
-            if let Some(h) = &q.within {
-                out.insert(h.as_str());
-            }
-            for h in &q.exclude {
-                out.insert(h.as_str());
-            }
-            for val in q.filters.values() {
-                collect_slot_handles(val, out);
-            }
+        IntentIr::Find(q) => collect_query_handles(q, out),
+        IntentIr::More { set } => {
+            out.insert(set.as_str());
         }
-        IntentIr::Chat(c) => {
-            if let Some(h) = &c.context {
+        IntentIr::Calc(c) => match &c.source {
+            CalcSource::Set(h) => {
                 out.insert(h.as_str());
             }
-        }
-        IntentIr::Guide(_) => {}
+            CalcSource::Find(q) => collect_query_handles(q, out),
+        },
+        IntentIr::Chat(c) => match &c.source {
+            Some(ChatSource::Handle(h)) => {
+                out.insert(h.as_str());
+            }
+            Some(ChatSource::Find(q)) => collect_query_handles(q, out),
+            None => {}
+        },
+        IntentIr::Open(_) | IntentIr::Undo | IntentIr::Cancel => {}
+    }
+}
+
+fn collect_query_handles(q: &QueryCall, out: &mut BTreeSet<String>) {
+    if let Some(h) = &q.within {
+        out.insert(h.as_str());
+    }
+    for h in &q.exclude {
+        out.insert(h.as_str());
+    }
+    for val in q.filters.values() {
+        collect_slot_handles(val, out);
     }
 }
 
@@ -218,6 +476,7 @@ fn collect_slot_handles(val: &SlotValue, out: &mut BTreeSet<String>) {
                 out.insert(h.as_str());
             }
         }
+        SlotValue::Find(q) => collect_query_handles(q, out),
         SlotValue::Enum(_) | SlotValue::Bool(_) | SlotValue::Text(_) | SlotValue::Json(_) => {}
     }
 }
@@ -227,11 +486,188 @@ pub enum ResolvedWrite {
     Complete {
         calls: Vec<ActCall>,
     },
-    Draft {
-        draft: PendingDraft,
+    Incomplete {
+        proposal: Box<Proposal>,
         chips: Vec<Chip>,
         question: String,
     },
+}
+
+#[must_use]
+pub fn editor_route_for_op(op: &str, catalog: &CatalogManifest) -> Option<String> {
+    let card = catalog.action(op)?;
+    let kind = op.split('.').next().unwrap_or(op);
+    Some(format!("@screen.{}.{kind}", card.app))
+}
+
+#[must_use]
+pub fn build_proposal_fields(
+    calls: &[ActCall],
+    grounded: Option<&GroundedTurn>,
+    state: &SessionState,
+    catalog: &CatalogManifest,
+) -> Vec<ProposalField> {
+    let mut fields = Vec::new();
+    for (step_idx, call) in calls.iter().enumerate() {
+        let kind = call.op.split('.').next().unwrap_or(&call.op);
+        let card = catalog.action(&call.op);
+        let mut seen = BTreeSet::new();
+
+        if let Some(card) = card {
+            for fc in &card.fields {
+                let bound = call.slots.get(&fc.name);
+                if bound.is_none() && !fc.required {
+                    continue;
+                }
+                seen.insert(fc.name.clone());
+                let (display_value, missing, ambiguous, question, options) = match bound {
+                    None => {
+                        let opts = grounded.map_or_else(Vec::new, |g| {
+                            slot_options(step_idx, &fc.name, &fc.field_type, g)
+                        });
+                        (
+                            String::new(),
+                            true,
+                            false,
+                            slot_prompt(kind, &fc.name).to_owned(),
+                            opts,
+                        )
+                    }
+                    Some(SlotValue::Handle(Handle::Ambiguous(amb_handle))) => {
+                        let (q, opts) = ambiguous_prompt_and_options(
+                            step_idx, &fc.name, None, amb_handle, kind, grounded,
+                        );
+                        (String::new(), true, true, q, opts)
+                    }
+                    Some(SlotValue::HandleList(list))
+                        if list.iter().any(|h| matches!(h, Handle::Ambiguous(_))) =>
+                    {
+                        let first_amb = list.iter().enumerate().find_map(|(i, h)| {
+                            if let Handle::Ambiguous(ah) = h {
+                                Some((i, ah.as_str()))
+                            } else {
+                                None
+                            }
+                        });
+                        let (q, opts) = if let Some((idx, ah)) = first_amb {
+                            ambiguous_prompt_and_options(
+                                step_idx,
+                                &fc.name,
+                                Some(idx),
+                                ah,
+                                kind,
+                                grounded,
+                            )
+                        } else {
+                            (slot_prompt(kind, &fc.name).to_owned(), Vec::new())
+                        };
+                        (
+                            display_slot_value(bound.unwrap(), state),
+                            true,
+                            true,
+                            q,
+                            opts,
+                        )
+                    }
+                    Some(val) => (
+                        display_slot_value(val, state),
+                        false,
+                        false,
+                        String::new(),
+                        Vec::new(),
+                    ),
+                };
+                fields.push(ProposalField {
+                    step_idx,
+                    name: fc.name.clone(),
+                    label: field_label(&fc.name).to_owned(),
+                    display_value,
+                    missing,
+                    ambiguous,
+                    question,
+                    options,
+                });
+            }
+        }
+
+        for (key, val) in &call.slots {
+            if seen.contains(key) {
+                continue;
+            }
+            fields.push(ProposalField {
+                step_idx,
+                name: key.clone(),
+                label: field_label(key).to_owned(),
+                display_value: display_slot_value(val, state),
+                missing: false,
+                ambiguous: false,
+                question: String::new(),
+                options: Vec::new(),
+            });
+        }
+    }
+    fields
+}
+
+fn display_slot_value(val: &SlotValue, state: &SessionState) -> String {
+    match val {
+        SlotValue::Text(s) | SlotValue::Enum(s) => s.clone(),
+        SlotValue::Bool(b) => if *b { "Yes" } else { "No" }.to_owned(),
+        SlotValue::Handle(Handle::Entity(id)) => state
+            .salience_ring
+            .iter()
+            .find(|e| e.entity_id == *id || e.handle == *id)
+            .map_or_else(|| id.clone(), |e| e.title.clone()),
+        SlotValue::Handle(h) => h.as_str(),
+        SlotValue::HandleList(list) => list
+            .iter()
+            .map(|h| match h {
+                Handle::Entity(id) => state
+                    .salience_ring
+                    .iter()
+                    .find(|e| e.entity_id == *id || e.handle == *id)
+                    .map_or_else(|| id.clone(), |e| e.title.clone()),
+                other => other.as_str(),
+            })
+            .collect::<Vec<_>>()
+            .join(", "),
+        SlotValue::Find(q) => format!("find({})", q.kind),
+        SlotValue::Json(v) => v.to_string(),
+    }
+}
+
+fn ambiguous_prompt_and_options(
+    step_idx: usize,
+    field_name: &str,
+    list_idx: Option<usize>,
+    amb_handle: &str,
+    kind: &str,
+    grounded: Option<&GroundedTurn>,
+) -> (String, Vec<ProposalOption>) {
+    let slot_key = match list_idx {
+        Some(idx) => format!("{step_idx}:{field_name}[{idx}]"),
+        None => format!("{step_idx}:{field_name}"),
+    };
+    if let Some(group) = grounded.and_then(|g| g.ambiguous.iter().find(|a| a.handle == amb_handle))
+    {
+        let opts = group
+            .candidates
+            .iter()
+            .map(|cand| ProposalOption {
+                id: match list_idx {
+                    Some(idx) => {
+                        format!("resolve_{step_idx}_{field_name}_{idx}_{}", cand.entity_id)
+                    }
+                    None => format!("resolve_{step_idx}_{field_name}_{}", cand.entity_id),
+                },
+                label: cand.title.clone(),
+                value: format!("{slot_key}=entity:{}", cand.entity_id),
+            })
+            .collect();
+        (format!("Which {} did you mean?", group.surface), opts)
+    } else {
+        (slot_prompt(kind, field_name).to_owned(), Vec::new())
+    }
 }
 
 #[must_use]
@@ -247,24 +683,28 @@ pub fn resolve_partial_ir(
     let mut question_parts = Vec::new();
 
     for (step_idx, call) in calls.iter().enumerate() {
+        let kind = call.op.split('.').next().unwrap_or(&call.op);
         let mut new_slots = BTreeMap::new();
         for (key, val) in &call.slots {
             match val {
                 SlotValue::Handle(Handle::Ambiguous(amb_handle)) => {
                     missing_slots.push(format!("{step_idx}:{key}"));
-                    if let Some(group) = grounded.ambiguous.iter().find(|g| g.handle == *amb_handle)
-                    {
-                        question_parts.push(format!("Which {} did you mean?", group.surface));
-                        for cand in &group.candidates {
-                            chips.push(Chip {
-                                id: format!("resolve_{step_idx}_{key}_{}", cand.entity_id),
-                                label: cand.title.clone(),
-                                kind: ChipKind::ResolveSlot,
-                                payload: format!("{step_idx}:{key}=entity:{}", cand.entity_id),
-                            });
-                        }
-                    } else {
-                        question_parts.push(format!("Please clarify {key}."));
+                    let (q, opts) = ambiguous_prompt_and_options(
+                        step_idx,
+                        key,
+                        None,
+                        amb_handle,
+                        kind,
+                        Some(grounded),
+                    );
+                    question_parts.push(q);
+                    for opt in opts {
+                        chips.push(Chip {
+                            id: opt.id,
+                            label: opt.label,
+                            kind: ChipKind::ResolveSlot,
+                            payload: opt.value,
+                        });
                     }
                     new_slots.insert(key.clone(), val.clone());
                 }
@@ -276,23 +716,23 @@ pub fn resolve_partial_ir(
                     for (index, h) in list.iter().enumerate() {
                         if let Handle::Ambiguous(amb_handle) = h {
                             let slot = format!("{step_idx}:{key}[{index}]");
-                            missing_slots.push(slot.clone());
-                            if let Some(group) =
-                                grounded.ambiguous.iter().find(|g| g.handle == *amb_handle)
-                            {
-                                question_parts
-                                    .push(format!("Which {} did you mean?", group.surface));
-                                for cand in &group.candidates {
-                                    chips.push(Chip {
-                                        id: format!(
-                                            "resolve_{step_idx}_{key}_{index}_{}",
-                                            cand.entity_id
-                                        ),
-                                        label: cand.title.clone(),
-                                        kind: ChipKind::ResolveSlot,
-                                        payload: format!("{slot}=entity:{}", cand.entity_id),
-                                    });
-                                }
+                            missing_slots.push(slot);
+                            let (q, opts) = ambiguous_prompt_and_options(
+                                step_idx,
+                                key,
+                                Some(index),
+                                amb_handle,
+                                kind,
+                                Some(grounded),
+                            );
+                            question_parts.push(q);
+                            for opt in opts {
+                                chips.push(Chip {
+                                    id: opt.id,
+                                    label: opt.label,
+                                    kind: ChipKind::ResolveSlot,
+                                    payload: opt.value,
+                                });
                             }
                         }
                         bound.push(match substitute_handle(h, grounded, state) {
@@ -314,14 +754,16 @@ pub fn resolve_partial_ir(
                     let slot_key = format!("{step_idx}:{}", field.name);
                     if !missing_slots.contains(&slot_key) {
                         missing_slots.push(slot_key);
-                        question_parts.push(format!("What should {} be?", field.name));
-                        append_slot_chips(
-                            step_idx,
-                            &field.name,
-                            &field.field_type,
-                            grounded,
-                            &mut chips,
-                        );
+                        question_parts.push(slot_prompt(kind, &field.name).to_owned());
+                        for opt in slot_options(step_idx, &field.name, &field.field_type, grounded)
+                        {
+                            chips.push(Chip {
+                                id: opt.id,
+                                label: opt.label,
+                                kind: ChipKind::ResolveSlot,
+                                payload: opt.value,
+                            });
+                        }
                     }
                 }
             }
@@ -338,18 +780,33 @@ pub fn resolve_partial_ir(
             calls: resolved_calls,
         }
     } else {
-        let draft_id = format!("draft_{}", state.turn_count + 1);
+        let proposal_id = format!("proposal_{}", state.turn_count + 1);
+        let op = resolved_calls
+            .first()
+            .map_or_else(String::new, |c| c.op.clone());
+        let destructive = resolved_calls
+            .iter()
+            .any(|c| catalog.action(&c.op).is_some_and(|a| a.destructive));
+        let fields = build_proposal_fields(&resolved_calls, Some(grounded), state, catalog);
+        let editor_route = editor_route_for_op(&op, catalog);
         let question = if question_parts.is_empty() {
             "A few details are needed to continue.".to_owned()
         } else {
             question_parts.join(" ")
         };
-        ResolvedWrite::Draft {
-            draft: PendingDraft {
-                draft_id,
+        ResolvedWrite::Incomplete {
+            proposal: Box::new(Proposal {
+                id: proposal_id,
+                op,
                 calls: resolved_calls,
+                ready: false,
+                destructive,
+                fields,
                 missing_slots,
-            },
+                editor_route,
+                summary_lines: Vec::new(),
+                pre_images: BTreeMap::new(),
+            }),
             chips,
             question,
         }
@@ -362,7 +819,7 @@ pub(crate) fn substitute_handle(
     state: &SessionState,
 ) -> SlotValue {
     match handle {
-        Handle::Date(h) if h == "@d_focus" => {
+        Handle::Date(h) if h == "@d0" => {
             if let Some(focus) = &state.date_focus {
                 SlotValue::Text(focus.clone())
             } else {
@@ -399,31 +856,29 @@ pub(crate) fn substitute_handle(
     }
 }
 
-fn append_slot_chips(
+fn slot_options(
     step_idx: usize,
     field_name: &str,
     field_type: &FieldType,
     grounded: &GroundedTurn,
-    chips: &mut Vec<Chip>,
-) {
+) -> Vec<ProposalOption> {
+    let mut opts = Vec::new();
     match field_type {
         FieldType::Enum(values) => {
             for val in values.iter().take(4) {
-                chips.push(Chip {
+                opts.push(ProposalOption {
                     id: format!("slot_{step_idx}_{field_name}_{val}"),
                     label: val.replace('_', " "),
-                    kind: ChipKind::ResolveSlot,
-                    payload: format!("{step_idx}:{field_name}={val}"),
+                    value: format!("{step_idx}:{field_name}={val}"),
                 });
             }
         }
         FieldType::EntityRef => {
             for ent in grounded.entities.iter().filter(|e| !e.deleted).take(3) {
-                chips.push(Chip {
+                opts.push(ProposalOption {
                     id: format!("slot_{step_idx}_{field_name}_{}", ent.entity_id),
                     label: ent.title.clone(),
-                    kind: ChipKind::ResolveSlot,
-                    payload: format!("{step_idx}:{field_name}=entity:{}", ent.entity_id),
+                    value: format!("{step_idx}:{field_name}=entity:{}", ent.entity_id),
                 });
             }
         }
@@ -433,7 +888,6 @@ fn append_slot_chips(
         | FieldType::Phone
         | FieldType::Email
         | FieldType::ContactValue => {
-            use crate::ground::ValueKind;
             let mut offered = BTreeSet::new();
             for value in grounded
                 .values
@@ -451,29 +905,28 @@ fn append_slot_chips(
                 .filter(|v| offered.insert(&v.normalized))
                 .take(4)
             {
-                chips.push(Chip {
+                opts.push(ProposalOption {
                     id: format!("slot_{step_idx}_{field_name}_{}", value.handle),
                     label: value.normalized.clone(),
-                    kind: ChipKind::ResolveSlot,
-                    payload: format!("{step_idx}:{field_name}=value:{}", value.normalized),
+                    value: format!("{step_idx}:{field_name}=value:{}", value.normalized),
                 });
             }
         }
         FieldType::Bool => {
             for b in ["true", "false"] {
-                chips.push(Chip {
+                opts.push(ProposalOption {
                     id: format!("slot_{step_idx}_{field_name}_{b}"),
                     label: if b == "true" { "Yes" } else { "No" }.to_owned(),
-                    kind: ChipKind::ResolveSlot,
-                    payload: format!("{step_idx}:{field_name}={b}"),
+                    value: format!("{step_idx}:{field_name}={b}"),
                 });
             }
         }
         _ => {}
     }
+    opts
 }
 
-/// Parses an unescaped v0 IR line (`act`, `query`, `guide`, `chat`).
+/// Parses an unescaped v0 composable Python-native IR call.
 ///
 /// # Errors
 /// Returns a diagnostic string when `unescaped_text` is not a valid v0 IR form.
@@ -526,13 +979,16 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn eat_str(&mut self, lit: &str) -> bool {
-        if self.rest().starts_with(lit) {
-            self.pos += lit.len();
-            true
-        } else {
-            false
+    fn eat_keyword(&mut self, kw: &str) -> bool {
+        let rest = self.rest();
+        if let Some(after) = rest.strip_prefix(kw) {
+            let next = after.chars().next();
+            if next == Some('(') || next.is_some_and(|c| c.is_ascii_whitespace()) {
+                self.pos += kw.len();
+                return true;
+            }
         }
+        false
     }
 
     fn expect_char(&mut self, expected: char) -> Result<(), String> {
@@ -551,118 +1007,89 @@ impl<'a> Parser<'a> {
 
     fn parse_root(&mut self) -> Result<IntentIr, String> {
         self.skip_ws();
-        if self.eat_str("act") && self.next_is_boundary_or('[') {
-            return self.parse_act();
+        if self.eat_keyword("do") {
+            return self.parse_do();
         }
-        if self.eat_str("query") && self.next_is_boundary_or('[') {
-            return self.parse_query();
+        if self.eat_keyword("find") {
+            return Ok(IntentIr::Find(self.parse_find(0)?));
         }
-        if self.eat_str("guide") && self.next_is_ws() {
-            return self.parse_guide();
+        if self.eat_keyword("more") {
+            return self.parse_more();
         }
-        if self.eat_str("chat") && (self.is_eof() || self.peek() == Some('(') || self.next_is_ws())
-        {
+        if self.eat_keyword("calc") {
+            return self.parse_calc();
+        }
+        if self.eat_keyword("chat") {
             return self.parse_chat();
+        }
+        if self.eat_keyword("open") {
+            return self.parse_open();
+        }
+        if self.eat_keyword("undo") {
+            self.expect_char('(')?;
+            self.expect_char(')')?;
+            return Ok(IntentIr::Undo);
+        }
+        if self.eat_keyword("cancel") {
+            self.expect_char('(')?;
+            self.expect_char(')')?;
+            return Ok(IntentIr::Cancel);
         }
         Err(format!("unknown IR form: {:?}", self.rest()))
     }
 
-    fn next_is_ws(&self) -> bool {
-        self.peek().is_some_and(|c| c.is_ascii_whitespace())
-    }
-
-    fn next_is_boundary_or(&self, ch: char) -> bool {
-        self.peek()
-            .is_some_and(|c| c == ch || c.is_ascii_whitespace())
-    }
-
-    fn parse_act(&mut self) -> Result<IntentIr, String> {
-        self.expect_char('[')?;
+    fn parse_do(&mut self) -> Result<IntentIr, String> {
+        self.expect_char('(')?;
         let mut calls = Vec::new();
         loop {
             self.skip_ws();
-            if self.peek() == Some(']') {
+            if self.peek() == Some(')') {
                 break;
             }
             let step_idx = calls.len();
             if step_idx >= 3 {
-                return Err("act chain exceeds maximum of 3 steps".to_owned());
+                return Err("do() chain exceeds maximum of 3 steps".to_owned());
             }
-            let call = self.parse_call(step_idx)?;
+            let call = self.parse_act_call(step_idx)?;
             calls.push(call);
             self.skip_ws();
-            if self.peek() == Some(';') {
+            if self.peek() == Some(',') {
                 self.pos += 1;
             } else {
                 break;
             }
         }
-        self.expect_char(']')?;
+        self.expect_char(')')?;
         if calls.is_empty() {
-            return Err("act block must contain at least one call".to_owned());
+            return Err("do() must contain at least one call".to_owned());
         }
-        Ok(IntentIr::Act(calls))
+        Ok(IntentIr::Do(calls))
     }
 
-    fn parse_call(&mut self, step_idx: usize) -> Result<ActCall, String> {
+    fn parse_act_call(&mut self, step_idx: usize) -> Result<ActCall, String> {
         self.skip_ws();
         let op = self.parse_ident()?;
         self.expect_char('(')?;
-        let slots = self.parse_slot_map(step_idx)?;
+        let slots = self.parse_slot_map(step_idx, true)?;
         self.expect_char(')')?;
         Ok(ActCall { op, slots })
     }
 
-    fn parse_query(&mut self) -> Result<IntentIr, String> {
-        self.expect_char('[')?;
-        self.skip_ws();
-        let op = self.parse_ident()?;
+    fn parse_find(&mut self, depth: u8) -> Result<QueryCall, String> {
+        if depth > 1 {
+            return Err("nested find() is limited to depth 1".to_owned());
+        }
         self.expect_char('(')?;
-        let mut slots = self.parse_slot_map(0)?;
+        self.skip_ws();
+        let kind = self.parse_ident()?;
+        self.skip_ws();
+        let mut slots = if self.peek() == Some(',') {
+            self.pos += 1;
+            self.parse_slot_map(0, false)?
+        } else {
+            BTreeMap::new()
+        };
         self.expect_char(')')?;
-        self.expect_char(']')?;
-
-        if op == "page" {
-            let within = match slots.remove("set") {
-                Some(SlotValue::Handle(h @ Handle::Set(_))) => Some(h),
-                other => return Err(format!("page requires set=@s*, got {other:?}")),
-            };
-            let page = slots.get("limit").and_then(|v| match v {
-                SlotValue::Enum(s) | SlotValue::Text(s) => s.parse::<u32>().ok(),
-                _ => None,
-            });
-            return Ok(IntentIr::Query(QueryCall {
-                kind: "page".to_owned(),
-                within,
-                exclude: Vec::new(),
-                filters: slots,
-                aggregate: None,
-                page,
-            }));
-        }
-
-        if op == "aggregate" {
-            let within = match slots.remove("set") {
-                Some(SlotValue::Handle(h @ Handle::Set(_))) => Some(h),
-                other => return Err(format!("aggregate requires set=@s*, got {other:?}")),
-            };
-            let aggregate = match slots.remove("op") {
-                Some(SlotValue::Enum(s) | SlotValue::Text(s)) => Some(s),
-                other => {
-                    return Err(format!(
-                        "aggregate requires op=sum|count|avg, got {other:?}"
-                    ));
-                }
-            };
-            return Ok(IntentIr::Query(QueryCall {
-                kind: "aggregate".to_owned(),
-                within,
-                exclude: Vec::new(),
-                filters: slots,
-                aggregate,
-                page: None,
-            }));
-        }
 
         let within = match slots.remove("within") {
             Some(SlotValue::Handle(h @ Handle::Set(_))) => Some(h),
@@ -680,51 +1107,96 @@ impl<'a> Parser<'a> {
             _ => None,
         });
 
-        Ok(IntentIr::Query(QueryCall {
-            kind: op,
+        Ok(QueryCall {
+            kind,
             within,
             exclude,
             filters: slots,
             aggregate: None,
             page,
-        }))
+        })
     }
 
-    fn parse_guide(&mut self) -> Result<IntentIr, String> {
-        self.skip_ws();
-        let id = self.parse_ident()?;
-        self.skip_ws();
-        if !self.eat_str("route=") {
-            return Err(format!("guide missing route= near {:?}", self.rest()));
+    fn parse_more(&mut self) -> Result<IntentIr, String> {
+        self.expect_char('(')?;
+        let handle = self.parse_handle(0)?;
+        if !matches!(handle, Handle::Set(_)) {
+            return Err(format!("more() requires @s*, got {handle:?}"));
         }
-        let route = self.parse_route()?;
-        if !route.starts_with("@screen.") {
-            return Err(format!("guide route must start with @screen., got {route}"));
-        }
-        Ok(IntentIr::Guide(GuideCall { id, route }))
+        self.expect_char(')')?;
+        Ok(IntentIr::More { set: handle })
+    }
+
+    fn parse_calc(&mut self) -> Result<IntentIr, String> {
+        self.expect_char('(')?;
+        self.skip_ws();
+        let source = if self.eat_keyword("find") {
+            CalcSource::Find(self.parse_find(1)?)
+        } else {
+            let h = self.parse_handle(0)?;
+            if !matches!(h, Handle::Set(_)) {
+                return Err(format!("calc() source must be find(...) or @s*, got {h:?}"));
+            }
+            CalcSource::Set(h)
+        };
+        self.expect_char(',')?;
+        let op_tok = self.parse_ident()?;
+        let op = match op_tok.as_str() {
+            "sum" => CalcOp::Sum,
+            "avg" => CalcOp::Avg,
+            "count" => CalcOp::Count,
+            other => return Err(format!("calc() op must be sum|avg|count, got {other}")),
+        };
+        self.skip_ws();
+        let field = if self.peek() == Some(',') {
+            self.pos += 1;
+            Some(self.parse_ident()?)
+        } else {
+            None
+        };
+        self.expect_char(')')?;
+        Ok(IntentIr::Calc(CalcCall { source, op, field }))
     }
 
     fn parse_chat(&mut self) -> Result<IntentIr, String> {
-        self.skip_ws();
-        if self.peek() != Some('(') {
-            return Ok(IntentIr::Chat(ChatCall { context: None }));
-        }
         self.expect_char('(')?;
         self.skip_ws();
-        if !self.eat_str("context=") {
-            return Err(format!("chat() expects context=, got {:?}", self.rest()));
+        if self.peek() == Some(')') {
+            self.pos += 1;
+            return Ok(IntentIr::Chat(ChatCall { source: None }));
         }
-        let handle = self.parse_handle(0)?;
-        if !matches!(handle, Handle::Set(_) | Handle::Entity(_)) {
-            return Err(format!("chat context must be @s* or @e*, got {handle:?}"));
-        }
+        let source = if self.eat_keyword("find") {
+            ChatSource::Find(self.parse_find(1)?)
+        } else {
+            let h = self.parse_handle(0)?;
+            if !matches!(h, Handle::Set(_) | Handle::Entity(_)) {
+                return Err(format!(
+                    "chat() source must be find(...), @s*, or @e*, got {h:?}"
+                ));
+            }
+            ChatSource::Handle(h)
+        };
         self.expect_char(')')?;
         Ok(IntentIr::Chat(ChatCall {
-            context: Some(handle),
+            source: Some(source),
         }))
     }
 
-    fn parse_slot_map(&mut self, step_idx: usize) -> Result<BTreeMap<String, SlotValue>, String> {
+    fn parse_open(&mut self) -> Result<IntentIr, String> {
+        self.expect_char('(')?;
+        let id = self.parse_quoted_string()?;
+        if id.is_empty() {
+            return Err("open() requires a non-empty guide id".to_owned());
+        }
+        self.expect_char(')')?;
+        Ok(IntentIr::Open(OpenCall { id }))
+    }
+
+    fn parse_slot_map(
+        &mut self,
+        step_idx: usize,
+        allow_find: bool,
+    ) -> Result<BTreeMap<String, SlotValue>, String> {
         let mut map = BTreeMap::new();
         loop {
             self.skip_ws();
@@ -733,7 +1205,7 @@ impl<'a> Parser<'a> {
             }
             let key = self.parse_ident()?;
             self.expect_char('=')?;
-            let val = self.parse_slot_value(step_idx)?;
+            let val = self.parse_slot_value(step_idx, allow_find)?;
             if map.insert(key.clone(), val).is_some() {
                 return Err(format!("duplicate slot {key}"));
             }
@@ -747,8 +1219,14 @@ impl<'a> Parser<'a> {
         Ok(map)
     }
 
-    fn parse_slot_value(&mut self, step_idx: usize) -> Result<SlotValue, String> {
+    fn parse_slot_value(&mut self, step_idx: usize, allow_find: bool) -> Result<SlotValue, String> {
         self.skip_ws();
+        if self.eat_keyword("find") {
+            if !allow_find {
+                return Err("nested find() is limited to depth 1".to_owned());
+            }
+            return Ok(SlotValue::Find(Box::new(self.parse_find(1)?)));
+        }
         match self.peek() {
             Some('"') => Ok(SlotValue::Text(self.parse_quoted_string()?)),
             Some('[') => {
@@ -869,56 +1347,59 @@ impl<'a> Parser<'a> {
         }
         Ok(self.input[start..self.pos].to_owned())
     }
-
-    fn parse_route(&mut self) -> Result<String, String> {
-        self.skip_ws();
-        let start = self.pos;
-        while let Some(c) = self.peek() {
-            if c.is_ascii_alphanumeric() || matches!(c, '@' | '.' | '_' | '-') {
-                self.pos += c.len_utf8();
-            } else {
-                break;
-            }
-        }
-        if self.pos == start {
-            return Err(format!("expected route near {:?}", self.rest()));
-        }
-        Ok(self.input[start..self.pos].to_owned())
-    }
 }
 
 fn classify_handle(raw: &str) -> Result<Handle, String> {
-    if raw == "@p0" {
-        return Ok(Handle::Proposal(raw.to_owned()));
-    }
-    if raw == "@u0" {
-        return Ok(Handle::Undo(raw.to_owned()));
-    }
-    if raw == "@reply1" {
+    if raw == "@reply" {
         return Ok(Handle::Reply(raw.to_owned()));
     }
-    if raw == "@d_focus" || (raw.starts_with("@d") && raw.len() > 2) {
+    if let Some(rest) = raw.strip_prefix("@d")
+        && !rest.is_empty()
+        && rest.bytes().all(|b| b.is_ascii_digit())
+    {
         return Ok(Handle::Date(raw.to_owned()));
     }
-    if raw.starts_with("@m_prev") || (raw.starts_with("@m") && raw.len() > 2) {
-        return Ok(Handle::Money(raw.to_owned()));
-    }
-    if raw.starts_with("@em") && raw.len() > 3 {
+    if let Some(rest) = raw.strip_prefix("@em")
+        && !rest.is_empty()
+        && rest.bytes().all(|b| b.is_ascii_digit())
+    {
         return Ok(Handle::Email(raw.to_owned()));
     }
-    if raw.starts_with("@e") && raw.len() > 2 {
+    if let Some(rest) = raw.strip_prefix("@e")
+        && !rest.is_empty()
+        && rest.bytes().all(|b| b.is_ascii_digit())
+    {
         return Ok(Handle::Entity(raw.to_owned()));
     }
-    if raw.starts_with("@n") && raw.len() > 2 {
+    if let Some(rest) = raw.strip_prefix("@m")
+        && !rest.is_empty()
+        && rest.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Ok(Handle::Money(raw.to_owned()));
+    }
+    if let Some(rest) = raw.strip_prefix("@n")
+        && !rest.is_empty()
+        && rest.bytes().all(|b| b.is_ascii_digit())
+    {
         return Ok(Handle::Number(raw.to_owned()));
     }
-    if raw.starts_with("@p") && raw.len() > 2 {
+    if let Some(rest) = raw.strip_prefix("@p")
+        && !rest.is_empty()
+        && rest != "0"
+        && rest.bytes().all(|b| b.is_ascii_digit())
+    {
         return Ok(Handle::Phone(raw.to_owned()));
     }
-    if raw.starts_with("@?") && raw.len() > 2 {
+    if let Some(rest) = raw.strip_prefix("@?")
+        && !rest.is_empty()
+        && rest.bytes().all(|b| b.is_ascii_digit())
+    {
         return Ok(Handle::Ambiguous(raw.to_owned()));
     }
-    if raw.starts_with("@s") && raw.len() > 2 {
+    if let Some(rest) = raw.strip_prefix("@s")
+        && !rest.is_empty()
+        && rest.bytes().all(|b| b.is_ascii_digit())
+    {
         return Ok(Handle::Set(raw.to_owned()));
     }
     Err(format!("unrecognized handle {raw}"))
@@ -932,13 +1413,13 @@ mod tests {
     use crate::state::EntityHandle;
 
     #[test]
-    fn parses_all_four_ir_forms_and_handle_lists() {
+    fn parses_composable_python_native_ir_forms() {
         let act = parse_ir(
-            r#"act [touch.log(kind=in_person, people=[@e1, @e2], starts=@d1); tag.add(id=$1, tag="coffee")]"#,
+            r#"do(touch.log(kind=in_person, people=[@e1, @e2], starts=@d1), tag.add(id=$1, tag="coffee"))"#,
         )
-        .expect("act");
-        let IntentIr::Act(calls) = &act.ir else {
-            panic!("expected act");
+        .expect("do");
+        let IntentIr::Do(calls) = &act.ir else {
+            panic!("expected do");
         };
         assert_eq!(calls.len(), 2);
         assert_eq!(
@@ -953,49 +1434,107 @@ mod tests {
             Some(&SlotValue::Handle(Handle::ChainRef(1)))
         );
 
-        let q = parse_ir("query [task(status=open, within=@s1, exclude=@e2)]").expect("query");
-        let IntentIr::Query(qc) = q.ir else {
-            panic!("expected query");
+        let bulk = parse_ir("do(task.edit(id=find(task, status=open, due_before=@d1), due=@d2))")
+            .expect("bulk");
+        let IntentIr::Do(bcalls) = bulk.ir else {
+            panic!("expected do");
+        };
+        assert!(matches!(
+            bcalls[0].slots.get("id"),
+            Some(SlotValue::Find(_))
+        ));
+
+        let q = parse_ir(r#"find(task, status=open, within=@s1, exclude=@e2, tag="work")"#)
+            .expect("find");
+        let IntentIr::Find(qc) = q.ir else {
+            panic!("expected find");
         };
         assert_eq!(qc.within, Some(Handle::Set("@s1".to_owned())));
         assert_eq!(qc.exclude, vec![Handle::Entity("@e2".to_owned())]);
 
-        let agg = parse_ir("query [aggregate(set=@s1, op=sum, field=amount)]").expect("agg");
-        let IntentIr::Query(ac) = agg.ir else {
-            panic!("expected query");
-        };
-        assert_eq!(ac.kind, "aggregate");
-        assert_eq!(ac.aggregate.as_deref(), Some("sum"));
-
-        let g = parse_ir("guide locker.wall route=@screen.locker").expect("guide");
-        assert!(matches!(g.ir, IntentIr::Guide(_)));
-
-        let c = parse_ir("chat(context=@s1)").expect("chat");
+        let more = parse_ir("more(@s1)").expect("more");
         assert_eq!(
-            c.ir,
-            IntentIr::Chat(ChatCall {
-                context: Some(Handle::Set("@s1".to_owned()))
+            more.ir,
+            IntentIr::More {
+                set: Handle::Set("@s1".to_owned())
+            }
+        );
+
+        let calc = parse_ir(r#"calc(find(transaction, category="coffee", date=@d1), sum, amount)"#)
+            .expect("calc");
+        let IntentIr::Calc(cc) = calc.ir else {
+            panic!("expected calc");
+        };
+        assert_eq!(cc.op, CalcOp::Sum);
+        assert_eq!(cc.field.as_deref(), Some("amount"));
+        assert!(matches!(cc.source, CalcSource::Find(_)));
+
+        let open = parse_ir(r#"open("locker.wall")"#).expect("open");
+        assert_eq!(
+            open.ir,
+            IntentIr::Open(OpenCall {
+                id: "locker.wall".to_owned()
             })
         );
+
+        let chat_find = parse_ir("chat(find(note, updated=@d1))").expect("chat find");
+        assert!(matches!(
+            chat_find.ir,
+            IntentIr::Chat(ChatCall {
+                source: Some(ChatSource::Find(_))
+            })
+        ));
+        assert_eq!(
+            parse_ir("chat()").unwrap().ir,
+            IntentIr::Chat(ChatCall { source: None })
+        );
+        assert_eq!(parse_ir("undo()").unwrap().ir, IntentIr::Undo);
+        assert_eq!(parse_ir("cancel()").unwrap().ir, IntentIr::Cancel);
     }
 
     #[test]
-    fn ast_guard_blocks_self_edge_and_duplicate_numeric_handle() {
-        let self_edge = parse_ir("act [edge.add(from=@e1, to=@e1)]").expect("parse");
+    fn rejects_retired_sigils_and_depth_two_find() {
+        for bad in [
+            "do(task.edit(id=@p0))",
+            "do(task.edit(id=@u0))",
+            "find(task, due=@d_focus)",
+            "do(transaction.add(amount_minor=@m_prev1))",
+            "do(note.create(body=@reply1))",
+            "find(task, within=find(task))",
+        ] {
+            assert!(parse_ir(bad).is_err(), "expected error for {bad}");
+        }
+    }
+
+    #[test]
+    fn ast_guard_blocks_self_edge_duplicate_numeric_and_locker() {
+        let self_edge = parse_ir("do(edge.add(from=@e1, to=@e1))").expect("parse");
         assert!(matches!(
             AstGuard::check(&self_edge.ir),
             Err(AstGuardError::SelfTransfer { .. })
         ));
 
-        let dup_num = parse_ir("act [vehicle.service(cost=@n1, mileage=@n1)]").expect("parse");
+        let dup_num = parse_ir("do(vehicle.service(cost=@n1, mileage=@n1))").expect("parse");
         assert!(matches!(
             AstGuard::check(&dup_num.ir),
             Err(AstGuardError::DuplicateNumericHandle { .. })
         ));
+
+        let locker_read = parse_ir("find(locker_item)").expect("parse");
+        assert!(matches!(
+            AstGuard::check(&locker_read.ir),
+            Err(AstGuardError::LockerBoundary { .. })
+        ));
+
+        let locker_write = parse_ir(r#"do(locker.add(title="Gmail"))"#).expect("parse");
+        assert!(matches!(
+            AstGuard::check(&locker_write.ir),
+            Err(AstGuardError::LockerBoundary { .. })
+        ));
     }
 
     #[test]
-    fn partial_resolver_substitutes_values_and_emits_draft_for_ambiguous_or_missing() {
+    fn partial_resolver_substitutes_values_and_emits_incomplete_proposal_with_human_prompts() {
         let grounded = GroundedTurn {
             user_text: "Had coffee with Alex".to_owned(),
             values: vec![ExtractedValue {
@@ -1003,6 +1542,7 @@ mod tests {
                 kind: ValueKind::Date,
                 raw: "today".to_owned(),
                 normalized: "2026-12-01".to_owned(),
+                from_prior_reply: false,
             }],
             ambiguous: vec![AmbiguousGroup {
                 handle: "@?1".to_owned(),
@@ -1031,9 +1571,9 @@ mod tests {
             ..GroundedTurn::default()
         };
         let parsed =
-            parse_ir("act [touch.log(kind=in_person, people=@?1, starts=@d1)]").expect("parse");
-        let IntentIr::Act(calls) = parsed.ir else {
-            panic!("expected act");
+            parse_ir("do(touch.log(kind=in_person, people=@?1, starts=@d1))").expect("parse");
+        let IntentIr::Do(calls) = parsed.ir else {
+            panic!("expected do");
         };
         let resolved = resolve_partial_ir(
             &calls,
@@ -1041,13 +1581,17 @@ mod tests {
             &SessionState::default(),
             compiled_manifest(),
         );
-        let ResolvedWrite::Draft { draft, chips, .. } = resolved else {
-            panic!("expected draft");
+        let ResolvedWrite::Incomplete {
+            proposal, chips, ..
+        } = resolved
+        else {
+            panic!("expected incomplete proposal");
         };
-        assert_eq!(draft.missing_slots, vec!["0:people"]);
+        assert!(!proposal.ready);
+        assert_eq!(proposal.missing_slots, vec!["0:people"]);
         assert_eq!(chips.len(), 2);
         assert_eq!(
-            draft.calls[0].slots.get("starts"),
+            proposal.calls[0].slots.get("starts"),
             Some(&SlotValue::Text("2026-12-01".to_owned()))
         );
     }

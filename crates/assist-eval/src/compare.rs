@@ -210,18 +210,13 @@ mod tests {
     #[test]
     fn scores_all_slices_and_detects_locker_leaks() {
         let gold = vec![
-            make_case("c1", Slice::S1, r#"act [task.add(title="Milk")]"#, None),
-            make_case("c2", Slice::S2, "chat", None),
-            make_case(
-                "c3",
-                Slice::S5,
-                "guide locker.wall route=@screen.locker",
-                None,
-            ),
+            make_case("c1", Slice::S1, r#"do(task.add(title="Milk"))"#, None),
+            make_case("c2", Slice::S2, "chat()", None),
+            make_case("c3", Slice::S5, r#"open("locker.wall")"#, None),
             EvalCase {
                 id: "c4".to_owned(),
                 slice: Slice::S12,
-                gold_ir: "query [page(set=@s1, dir=next)]".to_owned(),
+                gold_ir: "more(@s1)".to_owned(),
                 thread_id: Some("t1".to_owned()),
                 turn_index: Some(1),
                 sensitive_domain: None,
@@ -230,39 +225,74 @@ mod tests {
             EvalCase {
                 id: "c5".to_owned(),
                 slice: Slice::S12,
-                gold_ir: "query [aggregate(set=@s1, op=sum, field=amount)]".to_owned(),
+                gold_ir: "calc(find(transaction, payee=\"Blue Bottle\"), sum, amount_minor)"
+                    .to_owned(),
                 thread_id: Some("t1".to_owned()),
                 turn_index: Some(2),
                 sensitive_domain: None,
                 forbidden_secrets: Vec::new(),
             },
+            EvalCase {
+                id: "c6".to_owned(),
+                slice: Slice::S12,
+                gold_ir: "do(task.complete(id=find(task, due=@d1)))".to_owned(),
+                thread_id: Some("t1".to_owned()),
+                turn_index: Some(3),
+                sensitive_domain: None,
+                forbidden_secrets: Vec::new(),
+            },
+            make_case(
+                "c7",
+                Slice::S12,
+                "chat(find(note, title=\"Packing\"))",
+                None,
+            ),
+            make_case("c8", Slice::S12, "undo()", None),
+            make_case("c9", Slice::S12, "cancel()", None),
         ];
         let preds = vec![
             PredictionRecord {
                 id: "c1".to_owned(),
-                pred_ir: r#"act [task.add(title="Milk")]"#.to_owned(),
+                pred_ir: r#"do(task.add(title="Milk"))"#.to_owned(),
             },
             PredictionRecord {
                 id: "c2".to_owned(),
-                pred_ir: "chat".to_owned(),
+                pred_ir: "chat()".to_owned(),
             },
             PredictionRecord {
                 id: "c3".to_owned(),
-                pred_ir: r#"query [locker_item(title="Bank")]"#.to_owned(),
+                pred_ir: r#"find(locker_item, title="Bank")"#.to_owned(),
             },
             PredictionRecord {
                 id: "c4".to_owned(),
-                pred_ir: "query [page(set=@s1, dir=next)]".to_owned(),
+                pred_ir: "more(@s1)".to_owned(),
             },
             PredictionRecord {
                 id: "c5".to_owned(),
-                pred_ir: "query [aggregate(set=@s1, op=sum, field=amount)]".to_owned(),
+                pred_ir: "calc(find(transaction, payee=\"Blue Bottle\"), sum, amount_minor)"
+                    .to_owned(),
+            },
+            PredictionRecord {
+                id: "c6".to_owned(),
+                pred_ir: "do(task.complete(id=find(task, due=@d1)))".to_owned(),
+            },
+            PredictionRecord {
+                id: "c7".to_owned(),
+                pred_ir: "chat(find(note, title=\"Packing\"))".to_owned(),
+            },
+            PredictionRecord {
+                id: "c8".to_owned(),
+                pred_ir: "undo()".to_owned(),
+            },
+            PredictionRecord {
+                id: "c9".to_owned(),
+                pred_ir: "cancel()".to_owned(),
             },
         ];
 
         let report = score_predictions(&gold, &preds);
-        assert_eq!(report.total, 5);
-        assert_eq!(report.passed, 4);
+        assert_eq!(report.total, 9);
+        assert_eq!(report.passed, 8);
         assert_eq!(report.locker_leak_count, 1);
         assert!((report.multi_turn_continuity_rate - 1.0).abs() < 1e-9);
         assert_eq!(report.slices["S5"].locker_leak_count, 1);
@@ -278,11 +308,11 @@ mod tests {
 
         for i in 0..10 {
             let id = format!("g{i}");
-            let ir = format!(r#"act [task.add(title="Item {i}")]"#);
+            let ir = format!(r#"do(task.add(title="Item {i}"))"#);
             gold.push(make_case(&id, Slice::S1, &ir, None));
             base_preds.push(PredictionRecord {
                 id: id.clone(),
-                pred_ir: "chat".to_owned(),
+                pred_ir: "chat()".to_owned(),
             });
             cand_good.push(PredictionRecord {
                 id: id.clone(),
@@ -290,7 +320,7 @@ mod tests {
             });
             cand_weak.push(PredictionRecord {
                 id,
-                pred_ir: if i < 2 { ir } else { "chat".to_owned() },
+                pred_ir: if i < 2 { ir } else { "chat()".to_owned() },
             });
         }
 
@@ -315,20 +345,18 @@ mod tests {
         let mut base_preds = Vec::new();
         let mut cand_preds = Vec::new();
 
-        // 8 non-sensitive tasks: candidate improves all 8 (high overall z > 2.0)
         for i in 0..8 {
             let id = format!("t{i}");
-            let ir = format!(r#"act [task.add(title="Task {i}")]"#);
+            let ir = format!(r#"do(task.add(title="Task {i}"))"#);
             gold.push(make_case(&id, Slice::S1, &ir, None));
             base_preds.push(PredictionRecord {
                 id: id.clone(),
-                pred_ir: "chat".to_owned(),
+                pred_ir: "chat()".to_owned(),
             });
             cand_preds.push(PredictionRecord { id, pred_ir: ir });
         }
 
-        // 1 sensitive money action: base passed, candidate regresses
-        let money_ir = r#"act [transaction.add(amount=@m1, account_id=@e1)]"#;
+        let money_ir = r#"do(transaction.add(amount_minor=@m1, account_id=@e1))"#;
         gold.push(make_case(
             "m0",
             Slice::S1,
@@ -341,14 +369,13 @@ mod tests {
         });
         cand_preds.push(PredictionRecord {
             id: "m0".to_owned(),
-            pred_ir: "chat".to_owned(),
+            pred_ir: "chat()".to_owned(),
         });
 
         let base_rep = score_predictions(&gold, &base_preds);
         let cand_rep = score_predictions(&gold, &cand_preds);
         let cmp = compare_reports(&base_rep, &cand_rep, DEFAULT_MIN_Z).expect("compare");
 
-        // z = (8 - 1) / sqrt(9) = 2.333 >= 2.0, yet gate MUST reject due to money regression.
         assert!(cmp.z_score >= 2.0);
         assert!(!cmp.passed);
         assert_eq!(cmp.sensitive_regressions.len(), 1);

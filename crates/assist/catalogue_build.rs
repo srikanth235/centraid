@@ -1,5 +1,5 @@
 use crate::manifest::{ActionCard, CatalogManifest, FieldCard, FieldType, GuideCard, ReadCard};
-use centraid_domain::action::{ActionDecl, Confirm, Inverse, Ty};
+use centraid_domain::action::{ActionDecl, Confirm, Inverse};
 use centraid_domain::chat::{ChatKind, KINDS as CHAT_KINDS, enum_cues_for};
 use std::collections::BTreeSet;
 
@@ -11,7 +11,12 @@ pub(super) fn from_domain() -> CatalogManifest {
         if decl.kind == "locker" || decl.kind == "locker_item" {
             continue;
         }
-        let op = decl.name();
+        let raw_op = decl.name();
+        let op = if raw_op.starts_with("txn.") {
+            raw_op.replacen("txn.", "transaction.", 1)
+        } else {
+            raw_op
+        };
         if !seen_ops.insert(op.clone()) {
             continue;
         }
@@ -75,64 +80,30 @@ fn format_enum_with_cues(kind: &str, field_name: &str, values: &[String]) -> Opt
     Some(parts.join("|"))
 }
 
-fn infer_action_field(decl: &ActionDecl, name: &str, ty: Ty, required: bool) -> FieldCard {
+fn infer_action_field(decl: &ActionDecl, field: &centraid_domain::action::Field) -> FieldCard {
+    let name = field.name;
     let cues = enum_cues_for(decl.kind, name);
-    let (field_type, cue) = match ty {
-        Ty::OneOf(vals) | Ty::NullableOneOf(vals) => {
+    let (field_type, cue) = match centraid_domain::action::semantic_type(decl, field) {
+        centraid_domain::action::SemanticType::Enum(vals) => {
             let list: Vec<String> = vals.iter().map(|v| (*v).to_owned()).collect();
             let rendered_cue = format_enum_with_cues(decl.kind, name, &list);
             (FieldType::Enum(list), rendered_cue)
         }
-        Ty::Bool => (FieldType::Bool, None),
-        Ty::Int | Ty::Num => {
-            if name.ends_with("_minor") || name == "amount" || name == "balance" {
-                (FieldType::Money, None)
-            } else {
-                (FieldType::Number, None)
-            }
-        }
-        Ty::List => {
-            if matches!(name, "people" | "ids" | "guests" | "tags") {
-                (FieldType::EntityRef, None)
-            } else {
-                (FieldType::Text, None)
-            }
-        }
-        Ty::Text | Ty::NullableText | Ty::Object => {
-            if decl.command == "person.save_contact_point" && name == "value" {
-                (FieldType::ContactValue, None)
-            } else if !cues.is_empty() {
+        centraid_domain::action::SemanticType::Bool => (FieldType::Bool, None),
+        centraid_domain::action::SemanticType::MoneyMinor => (FieldType::Money, None),
+        centraid_domain::action::SemanticType::Number => (FieldType::Number, None),
+        centraid_domain::action::SemanticType::Date
+        | centraid_domain::action::SemanticType::DateTime => (FieldType::Date, None),
+        centraid_domain::action::SemanticType::Phone => (FieldType::Phone, None),
+        centraid_domain::action::SemanticType::Email => (FieldType::Email, None),
+        centraid_domain::action::SemanticType::ContactValue => (FieldType::ContactValue, None),
+        centraid_domain::action::SemanticType::EntityRef => (FieldType::EntityRef, None),
+        centraid_domain::action::SemanticType::SetRef => (FieldType::Set, None),
+        centraid_domain::action::SemanticType::Text => {
+            if !cues.is_empty() {
                 let list: Vec<String> = cues.iter().map(|c| c.value.to_owned()).collect();
                 let rendered_cue = format_enum_with_cues(decl.kind, name, &list);
                 (FieldType::Enum(list), rendered_cue)
-            } else if name == "phone" || name.ends_with("_phone") {
-                (FieldType::Phone, None)
-            } else if name == "email" || name.ends_with("_email") {
-                (FieldType::Email, None)
-            } else if matches!(
-                name,
-                "starts"
-                    | "ends"
-                    | "due"
-                    | "day"
-                    | "date"
-                    | "month"
-                    | "opening_on"
-                    | "occurred_at"
-                    | "posted_on"
-                    | "remind_at"
-            ) || name.ends_with("_at")
-                || name.ends_with("_on")
-            {
-                (FieldType::Date, None)
-            } else if name == "id"
-                || name == "from"
-                || name == "to"
-                || name == "target"
-                || name == "source"
-                || name.ends_with("_id")
-            {
-                (FieldType::EntityRef, None)
             } else {
                 (FieldType::Text, None)
             }
@@ -142,7 +113,7 @@ fn infer_action_field(decl: &ActionDecl, name: &str, ty: Ty, required: bool) -> 
     FieldCard {
         name: name.to_owned(),
         field_type,
-        required,
+        required: field.required,
         cue,
     }
 }
@@ -152,7 +123,7 @@ fn action_card_from_decl(decl: &ActionDecl, op: String) -> ActionCard {
         .input
         .iter()
         .filter(|f| !f.minted && f.name != "expected_rev" && f.name != "expected_current")
-        .map(|f| infer_action_field(decl, f.name, f.ty, f.required))
+        .map(|f| infer_action_field(decl, f))
         .collect();
 
     let destructive = matches!(decl.confirm, Confirm::Outlined | Confirm::Owner)
@@ -176,9 +147,43 @@ fn action_card_from_decl(decl: &ActionDecl, op: String) -> ActionCard {
 
 fn read_card_from_kind(kind: &ChatKind) -> ReadCard {
     let mut fields = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut push_field = |card: FieldCard| {
+        if seen.insert(card.name.clone()) {
+            fields.push(card);
+        }
+    };
+
     if let Some((date_name, _)) = kind.date {
-        fields.push(FieldCard {
-            name: date_name.replace(' ', "_"),
+        let base = date_name.replace(' ', "_");
+        push_field(FieldCard {
+            name: base.clone(),
+            field_type: FieldType::Date,
+            required: false,
+            cue: None,
+        });
+        push_field(FieldCard {
+            name: format!("{base}_before"),
+            field_type: FieldType::Date,
+            required: false,
+            cue: None,
+        });
+        push_field(FieldCard {
+            name: format!("{base}_after"),
+            field_type: FieldType::Date,
+            required: false,
+            cue: None,
+        });
+        push_field(FieldCard {
+            name: "date".to_owned(),
+            field_type: FieldType::Date,
+            required: false,
+            cue: None,
+        });
+    }
+    if kind.name_source.0 == "entity" {
+        push_field(FieldCard {
+            name: "updated".to_owned(),
             field_type: FieldType::Date,
             required: false,
             cue: None,
@@ -197,20 +202,26 @@ fn read_card_from_kind(kind: &ChatKind) -> ReadCard {
             }
             _ => (FieldType::Text, None),
         };
-        fields.push(FieldCard {
+        push_field(FieldCard {
             name: f.name.to_owned(),
             field_type,
             required: false,
             cue,
         });
     }
-    fields.push(FieldCard {
+    push_field(FieldCard {
+        name: "tag".to_owned(),
+        field_type: FieldType::Text,
+        required: false,
+        cue: None,
+    });
+    push_field(FieldCard {
         name: "within".to_owned(),
         field_type: FieldType::Set,
         required: false,
         cue: None,
     });
-    fields.push(FieldCard {
+    push_field(FieldCard {
         name: "exclude".to_owned(),
         field_type: FieldType::EntityRef,
         required: false,

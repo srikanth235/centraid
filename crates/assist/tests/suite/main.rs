@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+mod golden_v0;
 mod injection;
 mod model_record;
 mod multiturn_sets;

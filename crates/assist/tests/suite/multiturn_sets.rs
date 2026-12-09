@@ -10,8 +10,7 @@ use centraid_assist::model::{
 };
 use centraid_assist::result::{Card, ChipKind};
 use centraid_assist::state::{
-    EntityHandle, MAX_CHECKPOINT_BYTES, PendingProposal, SessionState, TurnContextCheckpoint,
-    WorkingSet,
+    EntityHandle, MAX_CHECKPOINT_BYTES, Proposal, SessionState, TurnContextCheckpoint, WorkingSet,
 };
 use centraid_assist::turn::{
     CommitOutcome, QueryResult, SavepointPreview, TurnEngine, TurnEvent, TurnOutcome, VaultDoor,
@@ -62,7 +61,7 @@ impl Model for ScriptedModel {
         let mut q = self.replies.lock().unwrap();
         let out = if q.is_empty() {
             GenerateOutput {
-                text: "chat".to_owned(),
+                text: "chat()".to_owned(),
                 decision_prob: Some(0.95),
                 tokens_generated: 1,
             }
@@ -118,22 +117,25 @@ impl StubDoor {
 impl VaultDoor for StubDoor {
     fn dry_run_savepoint(&self, calls: &[ActCall], _tz: &str) -> Result<SavepointPreview, String> {
         *self.last_preview_calls.lock().unwrap() = calls.to_vec();
+        let summary_lines = vec![format!("Preview {}", calls[0].op)];
         Ok(SavepointPreview {
-            proposal: PendingProposal {
-                pending_id: "p0".to_owned(),
+            proposal: Proposal {
+                id: "p0".to_owned(),
+                op: calls[0].op.clone(),
                 calls: calls.to_vec(),
+                ready: true,
                 destructive: false,
+                fields: Vec::new(),
+                missing_slots: Vec::new(),
+                editor_route: None,
+                summary_lines: summary_lines.clone(),
                 pre_images: BTreeMap::new(),
             },
-            summary_lines: vec![format!("Preview {}", calls[0].op)],
+            summary_lines,
         })
     }
 
-    fn commit_pending(
-        &self,
-        proposal: &PendingProposal,
-        _tz: &str,
-    ) -> Result<CommitOutcome, String> {
+    fn commit_pending(&self, proposal: &Proposal, _tz: &str) -> Result<CommitOutcome, String> {
         Ok(CommitOutcome::Applied {
             line: format!("Committed {}", proposal.calls[0].op),
             committed_entities: vec![EntityHandle {
@@ -201,19 +203,18 @@ impl VaultDoor for StubDoor {
 }
 
 #[test]
-fn working_set_pagination_zero_ms_chip_within_exclude_and_aggregate() {
+fn working_set_pagination_zero_ms_chip_within_exclude_and_calc() {
     let catalog = CatalogManifest::compiled();
     let engine = TurnEngine::new(catalog.clone());
     let model = ScriptedModel::new(vec![
-        "query [task(status=open)]",
-        "query [task(status=open, within=@s1, exclude=@e2)]",
-        "query [aggregate(set=@s1, op=sum, field=amount)]",
+        "find(task, status=open)",
+        "find(task, status=open, within=@s1, exclude=@e2)",
+        "calc(@s1, sum, amount)",
     ]);
     let door = StubDoor::new();
     let mut state = SessionState::default();
     let mut events = Vec::new();
 
-    // Turn 1: 120-row query -> returns 6 cards + [Show more] chip + @s1.
     let out1 = engine
         .run_turn(
             &model,
@@ -227,10 +228,17 @@ fn working_set_pagination_zero_ms_chip_within_exclude_and_aggregate() {
             &mut |e| events.push(e),
         )
         .expect("turn 1");
-    let TurnOutcome::Answered { cards, chips, .. } = out1 else {
+    let TurnOutcome::Answered {
+        text, cards, chips, ..
+    } = out1
+    else {
         panic!("expected answered");
     };
     assert_eq!(cards.len(), 6);
+    assert!(
+        text.contains("Task #0"),
+        "expected data-rich summary: {text}"
+    );
     assert_eq!(state.working_sets[0].total_count, 120);
     assert_eq!(state.salience_ring[0].title, "Task #0");
     let show_more = chips
@@ -238,15 +246,12 @@ fn working_set_pagination_zero_ms_chip_within_exclude_and_aggregate() {
         .find(|c| c.kind == ChipKind::ShowMore)
         .expect("Show more chip")
         .clone();
-
     assert_eq!(show_more.label, "Show 6 more results");
 
-    // Prompt state for 120-row set stays O(1) (never dumps 120 IDs).
     let rendered_state = state.render_session_state();
     assert!(rendered_state.contains("@s1=task[120,paged]"));
     assert!(rendered_state.len() < 400);
 
-    // 0-ms [Show more] tap advances cursor and refreshes @e1..@e6 with ZERO LLM calls!
     let calls_before = model.call_count();
     let page2 = engine.handle_chip_tap(&show_more, &door, &mut state, "UTC", &mut |_| {});
     assert_eq!(
@@ -263,7 +268,6 @@ fn working_set_pagination_zero_ms_chip_within_exclude_and_aggregate() {
     assert_eq!(p2_cards[0].title, "Task #6");
     assert_eq!(state.salience_ring[0].title, "Task #6");
 
-    // Turn 2: query with within=@s1, exclude=@e2
     engine
         .run_turn(
             &model,
@@ -281,8 +285,7 @@ fn working_set_pagination_zero_ms_chip_within_exclude_and_aggregate() {
     assert_eq!(q2.within, Some(Handle::Set("@s1".to_owned())));
     assert_eq!(q2.exclude, vec![Handle::Entity("@e2".to_owned())]);
 
-    // Turn 3: aggregate(set=@s1, op=sum, field=amount)
-    engine
+    let out3 = engine
         .run_turn(
             &model,
             &door,
@@ -295,26 +298,31 @@ fn working_set_pagination_zero_ms_chip_within_exclude_and_aggregate() {
             &mut |_| {},
         )
         .expect("turn 3");
+    let TurnOutcome::Answered {
+        text: calc_text, ..
+    } = out3
+    else {
+        panic!("expected calc answer");
+    };
+    assert!(calc_text.contains("sum") && calc_text.contains("amount"));
     let q3 = door.last_query.lock().unwrap().clone().expect("q3");
     assert_eq!(q3.kind, "aggregate");
     assert_eq!(q3.aggregate.as_deref(), Some("sum"));
 }
 
 #[test]
-fn pending_revision_retraction_confirm_last_committed_undo_and_deleted_guard() {
+fn proposal_pill_edit_cancel_confirm_undo_and_deleted_guard() {
     let catalog = CatalogManifest::compiled();
     let engine = TurnEngine::new(catalog);
     let model = ScriptedModel::new(vec![
-        r#"act [task.add(title="Buy milk")]"#,
-        r#"act [task.edit(id=@p0, title="Buy oat milk")]"#,
-        "act [proposal.retract(id=@p0)]",
-        r#"act [task.add(title="Buy milk")]"#,
-        "act [task.complete(id=@e1)]",
+        r#"do(task.add(title="Buy milk"))"#,
+        "cancel()",
+        r#"do(task.add(title="Buy milk"))"#,
+        "do(task.complete(id=@e1))",
     ]);
     let door = StubDoor::new();
     let mut state = SessionState::default();
 
-    // 1. Propose write -> parks @p0
     let out1 = engine
         .run_turn(
             &model,
@@ -328,29 +336,39 @@ fn pending_revision_retraction_confirm_last_committed_undo_and_deleted_guard() {
             &mut |_| {},
         )
         .expect("t1");
-    assert!(matches!(
-        out1,
-        TurnOutcome::Answered {
-            pending: Some(_),
-            ..
-        }
-    ));
-    assert!(state.pending_proposal.is_some());
+    let TurnOutcome::Answered {
+        pending: Some(prop),
+        ..
+    } = out1
+    else {
+        panic!("expected ready proposal");
+    };
+    assert!(prop.ready);
+    assert_eq!(prop.op, "task.add");
+    assert!(prop.editor_route.is_some());
+    assert!(
+        prop.fields
+            .iter()
+            .any(|f| f.name == "title" && f.label == "Title")
+    );
 
-    // 2. Revise @p0 in place
-    engine
-        .run_turn(
-            &model,
-            &door,
-            &mut state,
-            "Actually make it oat milk",
-            &[],
-            None,
-            "UTC",
-            CancelFlag::new(),
-            &mut |_| {},
-        )
-        .expect("t2");
+    let calls_before = model.call_count();
+    let edited = engine.apply_proposal_field(
+        "title",
+        "Buy oat milk",
+        &door,
+        &mut state,
+        "UTC",
+        &mut |_| {},
+    );
+    assert_eq!(model.call_count(), calls_before, "pill edit must be 0 ms");
+    assert!(matches!(
+        edited,
+        TurnOutcome::Answered {
+            pending: Some(ref p),
+            ..
+        } if p.ready
+    ));
     assert_eq!(
         state.pending_proposal.as_ref().unwrap().calls[0]
             .slots
@@ -358,7 +376,6 @@ fn pending_revision_retraction_confirm_last_committed_undo_and_deleted_guard() {
         Some(&SlotValue::Text("Buy oat milk".to_owned()))
     );
 
-    // 3. Retract @p0
     engine
         .run_turn(
             &model,
@@ -371,10 +388,9 @@ fn pending_revision_retraction_confirm_last_committed_undo_and_deleted_guard() {
             CancelFlag::new(),
             &mut |_| {},
         )
-        .expect("t3");
+        .expect("t2");
     assert!(state.pending_proposal.is_none());
 
-    // 4. Propose again and confirm -> promotes [LAST_COMMITTED] + @u0
     engine
         .run_turn(
             &model,
@@ -387,7 +403,7 @@ fn pending_revision_retraction_confirm_last_committed_undo_and_deleted_guard() {
             CancelFlag::new(),
             &mut |_| {},
         )
-        .expect("t4");
+        .expect("t3");
     let commit = engine
         .confirm_pending(&door, &mut state, "UTC")
         .expect("confirm");
@@ -395,12 +411,11 @@ fn pending_revision_retraction_confirm_last_committed_undo_and_deleted_guard() {
     assert!(state.salience_ring[0].last_committed);
     assert!(state.last_undo_summary.is_some());
 
-    // 5. Mark entity deleted -> start-of-turn revalidation refuses write with entity_deleted
     door.deleted_ids
         .lock()
         .unwrap()
         .push("task_new_1".to_owned());
-    let out5 = engine
+    let out4 = engine
         .run_turn(
             &model,
             &door,
@@ -412,19 +427,19 @@ fn pending_revision_retraction_confirm_last_committed_undo_and_deleted_guard() {
             CancelFlag::new(),
             &mut |_| {},
         )
-        .expect("t5");
+        .expect("t4");
     assert!(matches!(
-        out5,
+        out4,
         TurnOutcome::Refused { ref reason, .. } if reason == "entity_deleted"
     ));
 }
 
 #[test]
-fn chat_context_reply1_prev_money_handle_lists_dfocus_and_turn_100_o1_invariance() {
+fn chat_context_prior_money_handle_lists_d0_and_turn_100_o1_invariance() {
     let catalog = CatalogManifest::compiled();
     let engine = TurnEngine::new(catalog.clone());
     let model = ScriptedModel::new(vec![
-        "chat(context=@s1)",
+        "chat(@s1)",
         "Your total was $42.50 across those tasks.",
     ]);
     let door = StubDoor::new();
@@ -469,6 +484,7 @@ fn chat_context_reply1_prev_money_handle_lists_dfocus_and_turn_100_o1_invariance
     assert_eq!(requests.len(), 2);
     let router = &requests[0];
     let stock = &requests[1];
+    assert_eq!(router.max_tokens, 144);
     for req in [router, stock] {
         assert!(
             req.dynamic_prompt
@@ -494,7 +510,6 @@ fn chat_context_reply1_prev_money_handle_lists_dfocus_and_turn_100_o1_invariance
     );
     assert_eq!(state.prev_money, vec!["42.50 USD".to_owned()]);
 
-    // @d_focus + relative shifts ("that day", "next day", "2 hours later") + @m_prev1
     let focus = ScreenFocus {
         event_start_iso: Some("2026-12-01T14:00".to_owned()),
         ..ScreenFocus::default()
@@ -517,12 +532,17 @@ fn chat_context_reply1_prev_money_handle_lists_dfocus_and_turn_100_o1_invariance
     assert!(date_vals.contains(&"2026-12-01"));
     assert!(date_vals.contains(&"2026-12-02"));
     assert!(date_vals.contains(&"2026-12-01T16:00"));
-    assert!(grounded.values.iter().any(|v| v.handle == "@m_prev1"));
+    assert!(
+        grounded
+            .values
+            .iter()
+            .any(|v| v.handle.starts_with("@m") && v.from_prior_reply)
+    );
+    assert!(state.render_session_state().contains("@d0=2026-12-01"));
 
-    // Handle list [@e1, @e2] parsing
-    let parsed = parse_ir("act [touch.log(kind=in_person, people=[@e1, @e2])]").expect("list");
-    let IntentIr::Act(calls) = parsed.ir else {
-        panic!("expected act");
+    let parsed = parse_ir("do(touch.log(kind=in_person, people=[@e1, @e2]))").expect("list");
+    let IntentIr::Do(calls) = parsed.ir else {
+        panic!("expected do");
     };
     assert_eq!(
         calls[0].slots.get("people"),
@@ -532,7 +552,6 @@ fn chat_context_reply1_prev_money_handle_lists_dfocus_and_turn_100_o1_invariance
         ]))
     );
 
-    // Cold resume checkpoint <= 1 KB and Locker-free
     let cp = state.to_checkpoint();
     let bytes = cp.to_json_bytes().expect("checkpoint bytes");
     assert!(bytes.len() <= MAX_CHECKPOINT_BYTES);
@@ -542,7 +561,6 @@ fn chat_context_reply1_prev_money_handle_lists_dfocus_and_turn_100_o1_invariance
     assert_eq!(restored.date_focus.as_deref(), Some("2026-12-01"));
     assert_eq!(restored.working_sets.len(), 1);
 
-    // Turn-100 O(1) prompt size invariance
     let mut long_state = SessionState::default();
     let mut turn_3_len = 0usize;
     for i in 1..=100u32 {
@@ -562,41 +580,40 @@ fn chat_context_reply1_prev_money_handle_lists_dfocus_and_turn_100_o1_invariance
 }
 
 #[test]
-fn pending_revisions_select_the_specified_step_and_undo_uses_trusted_typed_values() {
+fn undo_uses_trusted_typed_values_and_composable_bulk_write_expands_find() {
     let engine = TurnEngine::compiled();
     let door = StubDoor::new();
     let model = ScriptedModel::new(vec![
-        r#"act [task.add(title="first"); task.add(title="second")]"#,
-        r#"act [proposal.revise(id=@p0, step=2, title="corrected")]"#,
-        "act [undo(id=@u0)]",
+        "do(task.edit(id=find(task, status=open, due_before=@d1), due=@d2))",
+        "undo()",
     ]);
     let mut state = SessionState::default();
-    let ask = |state: &mut SessionState, text| {
-        engine
-            .run_turn(
-                &model,
-                &door,
-                state,
-                text,
-                &[],
-                None,
-                "UTC",
-                CancelFlag::new(),
-                &mut |_| {},
-            )
-            .unwrap()
-    };
-    ask(&mut state, "Create two tasks");
-    ask(&mut state, "Rename the second one");
-    let calls = &state.pending_proposal.as_ref().unwrap().calls;
-    assert_eq!(calls[0].slots["title"], SlotValue::Text("first".into()));
-    assert_eq!(calls[1].slots["title"], SlotValue::Text("corrected".into()));
-    let grammar = model.requests.lock().unwrap()[1]
-        .gbnf_grammar
-        .clone()
+    let out1 = engine
+        .run_turn(
+            &model,
+            &door,
+            &mut state,
+            "Move my overdue tasks to Monday",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
         .unwrap();
-    assert!(grammar.contains("proposal.revise(id=@p0, step=2, "));
-    assert!(!grammar.contains("task.edit(id=@p0, "));
+    assert!(matches!(
+        out1,
+        TurnOutcome::Answered {
+            pending: Some(ref p),
+            ..
+        } if p.ready && p.op == "task.edit"
+    ));
+    let previewed = door.last_preview_calls.lock().unwrap().clone();
+    assert!(matches!(
+        previewed[0].slots.get("id"),
+        Some(SlotValue::HandleList(list)) if list.len() == 6
+    ));
+
     let inverse = vec![ActCall {
         op: "history.restore_many".into(),
         slots: BTreeMap::from([(
@@ -605,14 +622,26 @@ fn pending_revisions_select_the_specified_step_and_undo_uses_trusted_typed_value
         )]),
     }];
     state.last_undo_calls = inverse.clone();
-    ask(&mut state, "Undo my last confirmed change");
+    engine
+        .run_turn(
+            &model,
+            &door,
+            &mut state,
+            "Undo my last confirmed change",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
     assert_eq!(*door.last_preview_calls.lock().unwrap(), inverse);
     assert!(
-        model.requests.lock().unwrap()[2]
+        model.requests.lock().unwrap()[1]
             .gbnf_grammar
             .as_ref()
             .unwrap()
-            .contains("undo(id=@u0)")
+            .contains("undo()")
     );
 }
 
@@ -621,7 +650,7 @@ fn emitted_choices_address_the_original_entity_in_each_list_and_step() {
     let engine = TurnEngine::compiled();
     let door = StubDoor::new();
     let model = ScriptedModel::new(vec![
-        "act [task.complete(id=@?1); task.complete(id=[@?1,@e1])]",
+        "do(task.complete(id=@?1), task.complete(id=[@?1, @e1]))",
     ]);
     let mut state = SessionState::default();
     for (id, title) in [("b", "Alex K"), ("a", "Alex J")] {
@@ -648,9 +677,17 @@ fn emitted_choices_address_the_original_entity_in_each_list_and_step() {
             &mut |_| {},
         )
         .unwrap();
-    let TurnOutcome::Answered { chips, .. } = outcome else {
-        panic!("draft expected")
+    let TurnOutcome::Answered {
+        chips,
+        pending: Some(prop),
+        ..
+    } = outcome
+    else {
+        panic!("incomplete proposal expected")
     };
+    assert!(!prop.ready);
+    assert!(engine.confirm_pending(&door, &mut state, "UTC").is_err());
+
     let first = chips
         .iter()
         .find(|c| c.label == "Alex J" && c.payload.starts_with("0:id="))
@@ -668,18 +705,21 @@ fn emitted_choices_address_the_original_entity_in_each_list_and_step() {
     ));
     let next = engine.handle_chip_tap(first, &door, &mut state, "UTC", &mut |_| {});
     let TurnOutcome::Answered {
-        chips: remaining, ..
+        chips: remaining,
+        pending: Some(still_incomplete),
+        ..
     } = next
     else {
-        panic!("remaining draft expected")
+        panic!("remaining proposal expected")
     };
+    assert!(!still_incomplete.ready);
     assert!(remaining.contains(second));
     assert!(matches!(
         engine.handle_chip_tap(second, &door, &mut state, "UTC", &mut |_| {}),
         TurnOutcome::Answered {
-            pending: Some(_),
+            pending: Some(ref ready_prop),
             ..
-        }
+        } if ready_prop.ready
     ));
     let calls = door.last_preview_calls.lock().unwrap();
     assert_eq!(
@@ -699,10 +739,10 @@ fn emitted_choices_address_the_original_entity_in_each_list_and_step() {
 #[test]
 fn low_confidence_routing_uses_the_distinct_grounded_alternative() {
     let engine = TurnEngine::compiled();
-    let model = ScriptedModel::new(vec!["chat"]);
+    let model = ScriptedModel::new(vec!["chat()"]);
     model.replies.lock().unwrap()[0].decision_prob = Some(0.5);
     *model.alternate.lock().unwrap() = Some(GenerateOutput {
-        text: "query [task(due=@d1)]".into(),
+        text: "find(task, due=@d1)".into(),
         decision_prob: Some(0.4),
         tokens_generated: 8,
     });
