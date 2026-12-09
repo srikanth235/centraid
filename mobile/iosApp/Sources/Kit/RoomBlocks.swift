@@ -2142,7 +2142,7 @@ struct RoomTilesBlock: View {
             ForEach(tiles.tiles, id: \.selectorID) { tile in
                 Button { onTap(tile.selectorID) } label: {
                     VStack(alignment: .leading, spacing: 8) {
-                        if tile.hasGlyph {
+                        if tile.hasGlyph, !tile.glyph.icon.isEmpty {
                             let fill: Color? = KitHue.color(tile.glyph.hueKey, scheme: scheme)
                             KitTile(iconKey: tile.glyph.icon, size: 36, fill: fill)
                         }
