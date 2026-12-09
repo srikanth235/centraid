@@ -893,6 +893,18 @@ impl RoomScreen for TouchPage {
             let card = people_card(b, home_words::first_open_touch(EN));
             return frame.ready(vec![card]).build();
         }
+        let starred_only = b.ui.is_filtered(FILTER_STARRED);
+        let mut item = blocks::menu_item(
+            &mut b.sel,
+            FILTER_STARRED,
+            &words::filter_starred(EN),
+            Handler::Filter(FILTER_STARRED.to_owned()),
+        );
+        item.checked = starred_only;
+        let shows = blocks::menu_section(&words::filter_section_show(EN), vec![item]);
+        let funnel = blocks::menu("filter", vec![shows], &mut b.sel);
+        frame = frame.filter(&mut b.sel, funnel, b.ui);
+        window.retain(|person| !starred_only || person.starred_at.is_some());
         with_derived_contacts(b, &mut window);
         let today = b.door.today();
         let circle = Circle::fold(b, window, &today);
