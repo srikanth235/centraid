@@ -2903,6 +2903,22 @@ impl RoomScreen for TxnWithSheet {
     }
 }
 
+fn known_lines(b: &mut Build<'_>, account: &str) -> BTreeSet<String> {
+    let args = Args::new().text("account", account);
+    let mut known = BTreeSet::new();
+    let mut after = None;
+    loop {
+        let page = match after.take() {
+            Some(after) => b.run(&reads::STATEMENT_KNOWN, &args.clone().after(after)),
+            None => b.run(&reads::STATEMENT_KNOWN, &args),
+        };
+        let Ok(page) = page else { return known };
+        known.extend(page.rows.into_iter().map(|row| row.external_id));
+        let Some(next) = page.next else { return known };
+        after = Some(next);
+    }
+}
+
 #[derive(Clone, Default)]
 struct SplitDraft {
     category_id: String,
@@ -3924,6 +3940,7 @@ impl CsvImportRoom {
         statement: &statement_import::Statement,
         account: &str,
         currency: &str,
+        known: &BTreeSet<String>,
     ) -> Vec<wire::RoomBlock> {
         let readable: Vec<&ImportRow> = statement.readable().map(|(_, row)| row).collect();
         let (inflow, outflow) = readable
@@ -3969,6 +3986,10 @@ impl CsvImportRoom {
             })
             .count();
         let unreadable = statement.rows.len() - readable.len();
+        let already = readable
+            .iter()
+            .filter(|row| known.contains(&row.external_id))
+            .count();
         let count = |label: String, n: usize| wire::RoomFigureColumn {
             label,
             value: n.to_string(),
@@ -3992,7 +4013,8 @@ impl CsvImportRoom {
             }),
             blocks::figure_block(wire::RoomFigure {
                 columns: vec![
-                    count(words::csv_rows(EN), readable.len()),
+                    count(words::csv_new(EN), readable.len() - already),
+                    count(words::csv_already_in(EN), already),
                     count(words::csv_twice(EN), twice),
                     count(words::csv_cant_read(EN), unreadable),
                 ],
@@ -4339,7 +4361,8 @@ impl RoomScreen for CsvImportRoom {
                     .find(|account| account.id == self.account_id)
                     .map_or("", |account| account.title.as_str());
                 self.import_into = (account_title.to_owned(), currency.clone());
-                blocks_out.extend(Self::summary(&parsed, account_title, &currency));
+                let known = known_lines(b, &self.account_id);
+                blocks_out.extend(Self::summary(&parsed, account_title, &currency, &known));
                 let mut rows = Vec::new();
                 for row in &parsed.rows {
                     let block = match &row.result {
@@ -4368,6 +4391,16 @@ impl RoomScreen for CsvImportRoom {
                             )
                             .meta(&crate::kit::civil::short_date(EN, &read.posted_on))
                             .amount(&fmt_minor_signed(amount, &currency), tone)
+                            .chip(
+                                if known.contains(&read.external_id) {
+                                    blocks::chip(
+                                        &words::csv_already_in(EN),
+                                        wire::RoomTone::Neutral,
+                                    )
+                                } else {
+                                    blocks::chip(&words::csv_new(EN), wire::RoomTone::Net)
+                                },
+                            )
                         }
                     };
                     rows.push(block.into_block());
@@ -4442,9 +4475,7 @@ impl RoomScreen for CsvImportRoom {
         if !has_input {
             frame = frame.subtitle(&words::csv_eyebrow(EN));
         }
-        frame
-            .ready(blocks_out)
-            .build()
+        frame.ready(blocks_out).build()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
@@ -5197,6 +5228,15 @@ impl RoomScreen for NewAccountForm {
             &default_currency,
             3,
         );
+        let number = form::text(
+            &mut b.sel,
+            &mut self.fields,
+            "number",
+            &words::field_account_number(EN),
+            wire::RoomTextKind::Line,
+            "",
+            64,
+        );
         let save = Save::Explicit(form::explicit(
             &mut b.sel,
             Explicit {
@@ -5212,7 +5252,7 @@ impl RoomScreen for NewAccountForm {
         room(wire::RoomKind::Editor, NEW_ACCOUNT)
             .title(&words::new_account_title(EN))
             .ready(vec![form::form(
-                vec![name.build(), kind.build(), currency.build()],
+                vec![name.build(), kind.build(), currency.build(), number.build()],
                 Vec::new(),
                 save,
             )])
@@ -5221,7 +5261,7 @@ impl RoomScreen for NewAccountForm {
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         match tag {
-            "title" | "currency" => {
+            "title" | "currency" | "number" => {
                 if let Input::Text(text) = input {
                     self.fields.set_str(tag, text);
                     self.dirty = true;
@@ -5250,15 +5290,17 @@ impl RoomScreen for NewAccountForm {
                     .trim()
                     .to_uppercase();
                 let id = mint_uuid_v7(e.door.now_ms());
-                match e.door.act(&Act::new(
-                    "account.add",
-                    json!({
-                        "id": id,
-                        "title": title,
-                        "type": self.account_type,
-                        "currency": currency,
-                    }),
-                )) {
+                let mut input = json!({
+                    "id": id,
+                    "title": title,
+                    "type": self.account_type,
+                    "currency": currency,
+                });
+                let number = self.fields.get_or("number", "").value().trim().to_owned();
+                if !number.is_empty() {
+                    input["external_ref"] = json!(number);
+                }
+                match e.door.act(&Act::new("account.add", input)) {
                     Ok(done) => {
                         self.clear_draft(e.door);
                         Outcome {

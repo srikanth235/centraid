@@ -1207,6 +1207,39 @@ pub const TXN_BY_ID: Read<TxnDetail> = read(
     TxnDetail::of,
 );
 
+/// The bank line ids this account already holds from statements.
+pub const STATEMENT_KNOWN: Read<KnownLine> = read(
+    ReadDecl {
+        name: "money.statement_known",
+        shape: Shape::PagedList,
+        sql: "SELECT s.external_id AS external_id \
+              FROM origin o INDEXED BY origin_one_per_home \
+              CROSS JOIN source s INDEXED BY source_key ON s.origin_id = o.id \
+              WHERE o.fills = :account AND o.system = 'statement' \
+                AND s.external_id > :after_external \
+              ORDER BY s.external_id ASC LIMIT :n",
+        params: ACCOUNT_PARAM,
+        reads: &["source"],
+        across: &["origin"],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc("external_id", "after_external")],
+    },
+    KnownLine::of,
+);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KnownLine {
+    pub external_id: String,
+}
+
+impl KnownLine {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            external_id: row.get("external_id")?,
+        })
+    }
+}
+
 pub const TXN_SPLITS: Read<TxnSplit> = read(
     ReadDecl {
         name: "money.txn_splits",
@@ -1655,6 +1688,7 @@ pub const READS: &[ReadDecl] = &[
     CHECKPOINT_BALANCE.decl,
     ACCOUNTS.decl,
     ACCOUNT_IMPORT_REFS.decl,
+    STATEMENT_KNOWN.decl,
     ACCOUNTS_ARCHIVED.decl,
     ACCOUNT_BY_ID.decl,
     ACCOUNT_BALANCE.decl,

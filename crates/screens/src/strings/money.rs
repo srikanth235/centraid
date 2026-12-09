@@ -211,7 +211,8 @@ catalog! {
     plain csv_into = ("Into", "Into");
     plain csv_range = ("{from} – {to}", "{from} – {to}");
     plain csv_statement_balance = ("Statement balance", "Statement balance");
-    plain csv_rows = ("Rows", "Rows");
+    plain csv_new = ("New", "New");
+    plain csv_already_in = ("Already in", "Already in");
     plain csv_twice = ("Twice in file", "Twice in file");
     plain csv_cant_read = ("Can’t read", "Can’t read");
     plain csv_row_line = ("Row {line}", "Row {line}");
@@ -282,6 +283,7 @@ catalog! {
     plain account_checkpoints_heading = ("Checkpoints", "Checkpoints");
     plain field_account_name = ("Account name", "Account name");
     plain field_account_type = ("Type", "Type");
+    plain field_account_number = ("Account number (optional)", "Account number (optional)");
     plain field_currency = ("Currency", "Currency");
     plain type_checking = ("Checking", "Checking");
     plain type_savings = ("Savings", "Savings");
