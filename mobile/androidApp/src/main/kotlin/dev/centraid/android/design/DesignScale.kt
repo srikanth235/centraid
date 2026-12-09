@@ -10,7 +10,7 @@ public object CentraidScale {
     public const val ampmWeight: Int = 500
     public const val ampmCaps: Boolean = false
     public const val badgeSize: Float = 11f
-    public const val badgeWeight: Int = 700
+    public const val badgeWeight: Int = 600
     public const val badgeCaps: Boolean = false
     public const val cellSize: Float = 10f
     public const val cellWeight: Int = 500
@@ -19,7 +19,7 @@ public object CentraidScale {
     public const val groupWeight: Int = 600
     public const val groupCaps: Boolean = true
     public const val heroSize: Float = 24f
-    public const val heroWeight: Int = 700
+    public const val heroWeight: Int = 600
     public const val heroCaps: Boolean = false
     public const val hourSize: Float = 11f
     public const val hourWeight: Int = 500
@@ -31,10 +31,10 @@ public object CentraidScale {
     public const val rowWeight: Int = 400
     public const val rowCaps: Boolean = false
     public const val sectionSize: Float = 20f
-    public const val sectionWeight: Int = 700
+    public const val sectionWeight: Int = 600
     public const val sectionCaps: Boolean = false
     public const val titleSize: Float = 34f
-    public const val titleWeight: Int = 700
+    public const val titleWeight: Int = 600
     public const val titleCaps: Boolean = false
     public const val cardRadius: Float = 16f
 }

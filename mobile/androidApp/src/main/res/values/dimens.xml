@@ -17,13 +17,13 @@
     <dimen name="centraid_text_title">34sp</dimen>
     <dimen name="centraid_radius_card">16dp</dimen>
     <integer name="centraid_weight_ampm">500</integer>
-    <integer name="centraid_weight_badge">700</integer>
+    <integer name="centraid_weight_badge">600</integer>
     <integer name="centraid_weight_cell">500</integer>
     <integer name="centraid_weight_group">600</integer>
-    <integer name="centraid_weight_hero">700</integer>
+    <integer name="centraid_weight_hero">600</integer>
     <integer name="centraid_weight_hour">500</integer>
     <integer name="centraid_weight_meta">400</integer>
     <integer name="centraid_weight_row">400</integer>
-    <integer name="centraid_weight_section">700</integer>
-    <integer name="centraid_weight_title">700</integer>
+    <integer name="centraid_weight_section">600</integer>
+    <integer name="centraid_weight_title">600</integer>
 </resources>

@@ -699,7 +699,7 @@ internal fun RoomRowBlock(
                     }
                 },
             )
-            if (row.selected && !row.picking) {
+            if ((row.selected && !row.picking) || row.current) {
                 CentraidIcon("Check", tint = appAccent().text, size = 18.dp, modifier = Modifier.padding(end = 12.dp))
             }
             if ((chevron || row.chevron) && tap != null && !row.selected && row.mark?.check == null) {
@@ -827,6 +827,39 @@ internal fun RoomActionsBlock(
         .fillMaxWidth()
         .padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)
         .testTag("block-actions")
+    if (pills.round && pills.actions.isNotEmpty()) {
+        // ROUND GLYPH KEYS WITH THE LABEL BENEATH (Person): the primary one filled.
+        Row(pillModifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            pills.actions.forEach { action ->
+                val filled = action.primary && action.enabled
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .clickable(enabled = action.enabled) { onTap(action.selector_id) }
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = action.label
+                        }
+                        .testTag(action.selector_id.ifEmpty { "pill" }),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        Modifier
+                            .size(52.dp)
+                            .clip(CircleShape)
+                            .background(if (filled) appAccent("").fill else Surface.card, CircleShape)
+                            .border(1.dp, Surface.border, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CentraidIcon(iconKey = action.icon, tint = if (filled) appAccent("").onFill else Surface.ink, size = 20.dp)
+                    }
+                    Text(action.label, style = kitTextStyle(KitType.Meta), color = Surface.body, textAlign = TextAlign.Center)
+                }
+            }
+        }
+        return
+    }
     if (!pills.stacked && pills.actions.size > 3 && pills.actions.all { it.icon.isNotEmpty() }) {
         // FIVE LABELLED PILLS DO NOT FIT ONE LINE: a bar of that many keys is a row of glyph keys, the words kept for TalkBack.
         Row(pillModifier, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -953,13 +986,22 @@ internal fun RoomFactsBlock(
                 if (fact.reveal_selector_id.isNotEmpty()) {
                     val actionLabel = fact.label.ifBlank { KitWords.DETAILS }
                     KitLink(
-                        label = if (fact.sealed_) KitWords.reveal(actionLabel) else KitWords.hide(actionLabel),
+                        label = (if (fact.sealed_) facts.reveal_label else facts.hide_label).ifEmpty {
+                            if (fact.sealed_) KitWords.reveal(actionLabel) else KitWords.hide(actionLabel)
+                        },
                         onClick = { onTap(fact.reveal_selector_id) },
                         dense = true,
                         modifier = Modifier.testTag(fact.reveal_selector_id),
                     )
                 }
-                if (fact.copy_selector_id.isNotEmpty()) {
+                if (fact.copy_selector_id.isNotEmpty() && facts.copy_label.isNotEmpty()) {
+                    KitLink(
+                        label = facts.copy_label,
+                        onClick = { onTap(fact.copy_selector_id) },
+                        dense = true,
+                        modifier = Modifier.testTag(fact.copy_selector_id),
+                    )
+                } else if (fact.copy_selector_id.isNotEmpty()) {
                     IconKey(
                         "Copy",
                         KitWords.copy(fact.label.ifBlank { KitWords.DETAILS }),
@@ -1878,14 +1920,14 @@ internal fun RoomTilesBlock(
                         Modifier
                             .weight(1f)
                             .kitCard()
-                            .heightIn(min = 96.dp)
+                            .heightIn(min = if (tiles.compact) 0.dp else 96.dp)
                             .clickable(enabled = tile.selector_id.isNotEmpty()) { onTap(tile.selector_id) }
-                            .padding(14.dp)
+                            .padding(if (tiles.compact) 12.dp else 14.dp)
                             .testTag(tile.selector_id.ifEmpty { "tile-${tile.label}" })
                             .semantics(mergeDescendants = true) { role = Role.Button },
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        tile.glyph?.let { glyph ->
+                        tile.glyph?.takeIf { !tiles.compact }?.let { glyph ->
                             CentraidIcon(
                                 iconKey = glyph.icon.ifEmpty { "CheckCircle" },
                                 tint = appAccent().text,

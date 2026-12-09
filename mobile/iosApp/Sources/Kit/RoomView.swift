@@ -64,6 +64,16 @@ struct RoomHostView: View {
 }
 
 struct RoomView: View {
+    @Environment(\.dynamicTypeSize) private var bandTypeSize
+
+    /// AT THE LARGEST TEXT AN APP'S BAND FOLDS to the current tab and More, the other tabs in the sheet
+    /// (owner, #1273: the board's Docs and Health at the largest size).
+    private var bandFolded: Bool {
+        bandTypeSize >= Theme.reflowSize && room.hasBand && room.band.tabs.count > 2
+            && !(room.band.homeSelectorID.isEmpty && room.band.searchSelectorID.isEmpty
+                && !room.band.hasMore && room.band.moreSelectorID.isEmpty)
+    }
+
     let shown: Centraid_Core_V1_RoomShown
     @ObservedObject var store: RoomStore
 
@@ -279,11 +289,23 @@ struct RoomView: View {
                 .readableColumn()
         }
         .sheet(isPresented: $moreMenuPresented) {
-            if room.hasBand, room.band.hasMore {
+            if room.hasBand, room.band.hasMore || bandFolded {
                 OptionSheet(title: room.band.more.title.isEmpty ? KitWords.BAND_MORE : room.band.more.title) {
-                    RoomMenuBlock(menu: room.band.more) { selector in
-                        moreMenuPresented = false
-                        callbacks.tap(selector)
+                    if bandFolded {
+                        VStack(spacing: 0) {
+                            ForEach(room.band.tabs.filter { !$0.selected }, id: \.selectorID) { tab in
+                                SheetRow(iconKey: tab.icon, label: tab.label, identifier: tab.selectorID) {
+                                    moreMenuPresented = false
+                                    callbacks.tap(tab.selectorID)
+                                }
+                            }
+                        }
+                    }
+                    if room.band.hasMore {
+                        RoomMenuBlock(menu: room.band.more) { selector in
+                            moreMenuPresented = false
+                            callbacks.tap(selector)
+                        }
                     }
                 }
             }
@@ -580,10 +602,15 @@ struct RoomView: View {
                 RoomBandBar(
                     band: room.band,
                     collapsed: photoScroll.away && photoZoom != nil,
+                    folded: bandFolded,
                     zoom: photoZoom,
                     onZoom: emitPhotoZoom,
                     onTap: callbacks.tap,
                     onOpenMore: {
+                        if bandFolded {
+                            moreMenuPresented = true
+                            return
+                        }
                         switch RoomMoreRoute.resolve(hasBand: room.hasBand, band: room.band) {
                         case .menu:
                             moreMenuPresented = true
@@ -1242,6 +1269,7 @@ private struct RoomSelectionBar: View {
 private struct RoomBandBar: View {
     let band: Centraid_Core_V1_RoomBand
     var collapsed = false
+    var folded = false
     var zoom: Centraid_Core_V1_RoomPhotoZoom? = nil
     var onZoom: (Centraid_Core_V1_RoomPhotoZoom) -> Void = { _ in }
     let onTap: (String) -> Void
@@ -1317,7 +1345,7 @@ private struct RoomBandBar: View {
                     }
                 } else if !band.tabs.isEmpty || band.hasMore || !band.moreSelectorID.isEmpty {
                     HStack(spacing: BandMetrics.groupGutter) {
-                        ForEach(band.tabs, id: \.selectorID) { tab in
+                        ForEach(folded ? band.tabs.filter(\.selected) : band.tabs, id: \.selectorID) { tab in
                             roomTabButton(
                                 iconKey: tab.icon,
                                 label: tab.label,
@@ -1326,7 +1354,7 @@ private struct RoomBandBar: View {
                                 action: { onTap(tab.selectorID) }
                             )
                         }
-                        if band.hasMore || !band.moreSelectorID.isEmpty {
+                        if band.hasMore || !band.moreSelectorID.isEmpty || folded {
                             roomTabButton(
                                 iconKey: "MoreHoriz",
                                 label: KitWords.BAND_MORE,

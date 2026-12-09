@@ -484,6 +484,37 @@ struct RoomActionsBlock: View {
 
     /// FIVE LABELLED PILLS DO NOT FIT ONE LINE: a bar of that many keys is a row of glyph keys, the
     /// words kept for VoiceOver.
+    private var asRound: Bool { pills.round && !pills.actions.isEmpty }
+
+    /// ROUND GLYPH KEYS WITH THE LABEL BENEATH (Person): the primary one filled.
+    private var roundBody: some View {
+        HStack(alignment: .top, spacing: 8) {
+            ForEach(pills.actions, id: \.selectorID) { action in
+                Button { onTap(action.selectorID) } label: {
+                    VStack(spacing: 6) {
+                        CentraidIconView(iconKey: action.icon, tint: action.primary ? AppAccent.shell.onFill : Surface.ink, size: 20)
+                            .frame(width: 52, height: 52)
+                            .background(action.primary ? AppAccent.shell.fill : Surface.card, in: Circle())
+                            .overlay(Circle().strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline))
+                        Text(action.label)
+                            .kitType(.meta)
+                            .foregroundStyle(Surface.body)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!action.enabled)
+                .accessibilityLabel(action.label)
+                .accessibilityIdentifier(action.selectorID)
+            }
+        }
+        .padding(.horizontal, CentraidGeometry.pageMargin)
+        .padding(.vertical, 8)
+    }
+
     private var asToolbar: Bool {
         !pills.stacked && pills.actions.count > 3 && pills.actions.allSatisfy { !$0.icon.isEmpty }
     }
@@ -511,7 +542,9 @@ struct RoomActionsBlock: View {
     }
 
     var body: some View {
-        if asToolbar {
+        if asRound {
+            roundBody
+        } else if asToolbar {
             toolbar
         } else {
             pillsBody
@@ -714,7 +747,8 @@ struct RoomSectionBlock: View {
                             .modifier(RoomRowDrag(rows: section.blocks.map(\.row), index: index, callbacks: callbacks))
                     }
                 }
-                .background(Surface.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                // AN APP'S SEARCH RESULTS ARE UNBOXED LISTS under their coloured heading (owner, #1273: the board).
+                .background(section.hueKey.isEmpty ? Surface.card : Color.clear, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .padding(.horizontal, 16)
             } else {
@@ -1022,6 +1056,9 @@ struct RoomRowBlock: View {
             }
             if row.selected, !row.picking {
                 CentraidIconView(iconKey: "Check", tint: Surface.ink, size: 16)
+            } else if row.current {
+                CentraidIconView(iconKey: "Check", tint: accent.text, size: 16)
+                    .accessibilityHidden(true)
             }
             if opens, !stacked {
                 CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 14)
@@ -1332,7 +1369,9 @@ struct RoomFactsBlock: View {
 
     @ViewBuilder
     private func factKeys(_ fact: Centraid_Core_V1_RoomFact) -> some View {
-        if !fact.revealSelectorID.isEmpty {
+        if !fact.revealSelectorID.isEmpty, !(fact.sealed ? facts.revealLabel : facts.hideLabel).isEmpty {
+            factTextKey(fact.sealed ? facts.revealLabel : facts.hideLabel, fact: fact, id: fact.revealSelectorID)
+        } else if !fact.revealSelectorID.isEmpty {
             // A revealed value carries its Hide in `reveal_selector_id`.
             KitIconKey(
                 iconKey: fact.sealed ? "Eye" : "EyeOff",
@@ -1341,7 +1380,9 @@ struct RoomFactsBlock: View {
                 action: { onTap(fact.revealSelectorID) }
             )
         }
-        if !fact.copySelectorID.isEmpty {
+        if !fact.copySelectorID.isEmpty, !facts.copyLabel.isEmpty {
+            factTextKey(facts.copyLabel, fact: fact, id: fact.copySelectorID)
+        } else if !fact.copySelectorID.isEmpty {
             KitIconKey(
                 iconKey: "Copy",
                 label: KitWords.copy(label: fact.label),
@@ -1349,6 +1390,21 @@ struct RoomFactsBlock: View {
                 action: { onTap(fact.copySelectorID) }
             )
         }
+    }
+
+    /// A COPY, REVEAL OR HIDE AS A TEXT KEY when Rust names its words (Locker's board).
+    private func factTextKey(_ label: String, fact: Centraid_Core_V1_RoomFact, id: String) -> some View {
+        Button { onTap(id) } label: {
+            Text(label)
+                .kitType(.row)
+                .foregroundStyle(AppAccent.shell.text)
+                .padding(.horizontal, 8)
+                .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(label) \(fact.label)")
+        .accessibilityIdentifier(id)
     }
 
     @ViewBuilder
@@ -2230,8 +2286,8 @@ struct RoomTilesBlock: View {
         LazyVGrid(columns: columns, spacing: 12) {
             ForEach(tiles.tiles, id: \.selectorID) { tile in
                 Button { onTap(tile.selectorID) } label: {
-                    VStack(alignment: .leading, spacing: 8) {
-                        if tile.hasGlyph, !tile.glyph.icon.isEmpty {
+                    VStack(alignment: .leading, spacing: tiles.compact ? 2 : 8) {
+                        if !tiles.compact, tile.hasGlyph, !tile.glyph.icon.isEmpty {
                             let fill: Color? = KitHue.color(tile.glyph.hueKey, scheme: scheme)
                             KitTile(iconKey: tile.glyph.icon, size: 36, fill: fill)
                         }
@@ -2247,8 +2303,8 @@ struct RoomTilesBlock: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                    .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
-                    .padding(14)
+                    .frame(maxWidth: .infinity, minHeight: tiles.compact ? 0 : 96, alignment: .topLeading)
+                    .padding(tiles.compact ? 12 : 14)
                     .kitCard()
                     .contentShape(RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
                 }
