@@ -341,14 +341,15 @@ struct EmptyStateView: View {
                     .accessibilityHidden(true)
             }
             Text(empty.headline)
-                .kitType(.section)
+                .kitType(.row)
+                .fontWeight(.semibold)
                 .foregroundStyle(Surface.ink)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             if !empty.body.isEmpty {
                 Text(empty.body)
-                    .kitType(.row)
-                    .foregroundStyle(Surface.body)
+                    .kitType(.meta)
+                    .foregroundStyle(Surface.meta)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }

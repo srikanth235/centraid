@@ -150,6 +150,7 @@ pub fn registry() -> Registry {
                         smart: smart.to_owned(),
                         loaded: 50,
                         capturing: false,
+                        from_calendar: false,
                     })
                 })
         }))
@@ -871,11 +872,28 @@ struct SmartListPage {
     smart: String,
     loaded: usize,
     capturing: bool,
+    from_calendar: bool,
+}
+
+/// Today as Calendar opens it (`CalendarReminders.dc.html`): the same groups, a back key to
+/// Calendar, no capture row, and the footnote.
+pub(super) const CALENDAR_TODAY: &str = "calendar/reminders";
+
+pub(super) fn calendar_today() -> Box<dyn RoomScreen> {
+    Box::new(SmartListPage {
+        smart: "today".to_owned(),
+        loaded: 50,
+        capturing: false,
+        from_calendar: true,
+    })
 }
 
 impl SmartListPage {
     /// Where a reminder added on this list lands; Completed adds none.
     fn landing(&self) -> Option<Landing<'static>> {
+        if self.from_calendar {
+            return None;
+        }
         match self.smart.as_str() {
             "completed" => None,
             "starred" => Some(Landing::Starred),
@@ -887,6 +905,9 @@ impl SmartListPage {
 
 impl RoomScreen for SmartListPage {
     fn key(&self) -> String {
+        if self.from_calendar {
+            return CALENDAR_TODAY.to_owned();
+        }
         format!("{}{}", super::reminders_smart::SMART_PREFIX, self.smart)
     }
 
@@ -1045,21 +1066,21 @@ impl RoomScreen for SmartListPage {
             let [head, morning, afternoon, tonight, overdue] = groups;
             if !overdue.is_empty() {
                 let count = overdue.len().to_string();
-                let catch_up = blocks::action(
-                    &mut b.sel,
-                    "overdue/catch-up",
-                    &words::catch_up(EN),
-                    "",
-                    Handler::Open(CATCH_UP.to_owned()),
-                );
-                content.push(
+                let mut section =
                     blocks::section(&mut b.sel, "section/overdue", &words::section_overdue(EN))
                         .count_label(&count)
-                        .tone(wire::RoomTone::Alert)
-                        .trailing(catch_up)
-                        .blocks(overdue)
-                        .into_block(),
-                );
+                        .tone(wire::RoomTone::Alert);
+                if !self.from_calendar {
+                    let catch_up = blocks::action(
+                        &mut b.sel,
+                        "overdue/catch-up",
+                        &words::catch_up(EN),
+                        "",
+                        Handler::Open(CATCH_UP.to_owned()),
+                    );
+                    section = section.trailing(catch_up);
+                }
+                content.push(section.blocks(overdue).into_block());
             }
             for (part, rows) in [(0, head), (1, morning), (2, afternoon), (3, tonight)] {
                 if rows.is_empty() {
@@ -1077,7 +1098,7 @@ impl RoomScreen for SmartListPage {
                     .into_block(),
                 );
             }
-            if !self.capturing {
+            if !self.capturing && !self.from_calendar {
                 content.push(
                     blocks::row(
                         &mut b.sel,
@@ -1112,12 +1133,23 @@ impl RoomScreen for SmartListPage {
             content.push(section.into_block());
         }
 
+        if self.from_calendar {
+            content.push(blocks::footer(&words::calendar_today_note(EN)));
+        }
         let selection = task_selection_actions(&mut b.sel, &picked, unstar);
         let selected_count = shared::selected_count(EN, picked.len() as u64);
+        let back = if self.from_calendar {
+            crate::strings::calendar::app_title(EN)
+        } else {
+            words::app_title(EN)
+        };
         let mut page = room(wire::RoomKind::PushedPage, &self.key())
             .title(&title)
             .subtitle(&subtitle)
-            .back(&mut b.sel, &words::app_title(EN));
+            .back(&mut b.sel, &back);
+        if self.from_calendar {
+            return page.ready(content).build();
+        }
         if let Some(funnel) = funnel {
             page = page.filter_select(&mut b.sel, funnel, b.ui);
             if let Some(shown) = today_shown {

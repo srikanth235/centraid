@@ -64,6 +64,10 @@ pub fn registry() -> Registry {
         .exact(NEW_EVENT, || Box::new(EventForm::new_event(None)))
         .exact(NEW_CALENDAR, || Box::new(NewCalendarForm::default()))
         .exact(IMPORT_ICS, || Box::new(ImportIcsRoom::default()))
+        .exact(
+            super::reminders::CALENDAR_TODAY,
+            super::reminders::calendar_today,
+        )
         .exact(TRASH, || Box::new(CalendarTrash))
         .exact("calendar/trash/empty", || Box::new(EmptyTrashConfirm))
         .with(Box::new(|key| {
@@ -1715,6 +1719,14 @@ impl RoomScreen for CalendarRoot {
                 String::new()
             } else {
                 words::overdue_heading(EN)
+            },
+            overdue_selector_id: if overdue_items.is_empty() {
+                String::new()
+            } else {
+                b.sel.on(
+                    "overdue/open",
+                    Handler::Open(super::reminders::CALENDAR_TODAY.to_owned()),
+                )
             },
             overdue: overdue_items,
             today_label: shared::today(EN),
@@ -5322,7 +5334,7 @@ impl RoomScreen for EventForm {
                 ("starts", "Clock"),
                 ("ends", "Clock"),
                 ("repeat", "Repeat"),
-                ("calendar", "Calendar"),
+                ("calendar_id", "Calendar"),
                 ("guest", "Users"),
                 ("location", "MapPin"),
                 ("alert", "Bell"),

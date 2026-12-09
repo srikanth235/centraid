@@ -34,6 +34,7 @@ catalog! {
     plain search_placeholder = ("Search Reminders", "Search Reminders");
     plain empty_search_title = ("Nothing matches", "Nothing matches");
     plain empty_search_body = ("No reminder matches “{term}”.", "No reminder matches “{term}”.");
+    plain calendar_today_note = ("Tick a reminder here. A row opens in Reminders.", "Tick a reminder here. A row opens in Reminders.");
     plain add_task = ("New reminder", "New reminder");
     plain add_subtask = ("Add subtask", "Add subtask");
     plain capture_details = ("Details", "Details");

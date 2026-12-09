@@ -1503,6 +1503,8 @@ message RoomCalendarGrid {
   repeated RoomCalendarItem overdue = 20;
   // The ISO weekday (1 Monday … 7 Sunday) every week in this grid starts on: Year's blank leading cells.
   uint32 first_weekday = 21;
+  // The Overdue heading opens Today's page.
+  string overdue_selector_id = 22;
 }
 
 enum RoomPhotoZoom {

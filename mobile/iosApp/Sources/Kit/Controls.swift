@@ -132,12 +132,16 @@ struct KitChipFace: View {
     var trailingIcon: String = ""
     /// Hugs its label with a short margin, for a row of equal chips that must share one line.
     var tight = false
+    /// A chosen chip is filled in the app's colour with white text (a choice among days).
+    var filled = false
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.appAccent) private var accent
 
     var body: some View {
-        let ink = enabled ? Theme.color(selected ? "text" : "textSoft", scheme) : Theme.color("textDisabled", scheme)
+        let fill = filled && selected
+        let ink = fill ? accent.onFill : (enabled ? Theme.color(selected ? "text" : "textSoft", scheme) : Theme.color("textDisabled", scheme))
         let faint = enabled ? Theme.color("textFaint", scheme) : Theme.color("textDisabled", scheme)
         HStack(spacing: 4) {
             // THE BOLD LABEL SETS THE WIDTH, selected or not: a chip must not change size under
@@ -166,10 +170,10 @@ struct KitChipFace: View {
         }
         .padding(.horizontal, tight ? 4 : 12)
         .frame(minHeight: 32)
-        .background(Capsule().fill(Theme.color(selected ? "bgSunken" : "bg", scheme)))
+        .background(Capsule().fill(fill ? accent.fill : Theme.color(selected ? "bgSunken" : "bg", scheme)))
         .overlay(
             Capsule().strokeBorder(
-                Theme.color(selected ? "lineStrong" : "line", scheme),
+                fill ? Color.clear : Theme.color(selected ? "lineStrong" : "line", scheme),
                 lineWidth: CentraidGeometry.hairline
             )
         )
@@ -187,13 +191,14 @@ struct KitChip: View {
     let selected: Bool
     var chevron: Bool = false
     var tight = false
+    var filled = false
     var spoken: String = ""
     var identifier: String = ""
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            KitChipFace(label: label, count: count, selected: selected, chevron: chevron, tight: tight)
+            KitChipFace(label: label, count: count, selected: selected, chevron: chevron, tight: tight, filled: filled)
                 .frame(maxWidth: tight ? .infinity : nil)
         }
         .buttonStyle(.plain)

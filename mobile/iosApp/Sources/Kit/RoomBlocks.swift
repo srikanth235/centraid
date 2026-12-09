@@ -1516,6 +1516,7 @@ struct RoomChoiceBlock: View {
                                 label: option.label,
                                 selected: option.selected,
                                 tight: true,
+                                filled: true,
                                 identifier: "\(choice.selectorID)-\(option.id)",
                                 action: { pick(option.id) }
                             )
@@ -1528,6 +1529,7 @@ struct RoomChoiceBlock: View {
                                 KitChip(
                                     label: option.label,
                                     selected: option.selected,
+                                    filled: true,
                                     identifier: "\(choice.selectorID)-\(option.id)",
                                     action: { pick(option.id) }
                                 )

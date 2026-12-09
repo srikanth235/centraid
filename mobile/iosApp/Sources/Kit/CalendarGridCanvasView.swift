@@ -675,17 +675,24 @@ struct CalendarGridCanvasView: View {
             overdueRow(item: item)
         }
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Text(grid.overdueLabel)
-                    .centraidType("bodyStrong")
-                    .foregroundStyle(Surface.meta)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 8)
-                Text("\(grid.overdue.count)")
-                    .centraidType(KitType.meta.role)
-                    .monospacedDigit()
-                    .foregroundStyle(Surface.meta)
+            Button { onTap(grid.overdueSelectorID) } label: {
+                HStack(spacing: 8) {
+                    Text(grid.overdueLabel)
+                        .centraidType("bodyStrong")
+                        .foregroundStyle(Surface.meta)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 8)
+                    Text("\(grid.overdue.count)")
+                        .centraidType(KitType.meta.role)
+                        .monospacedDigit()
+                        .foregroundStyle(Surface.meta)
+                    CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 14)
+                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .disabled(grid.overdueSelectorID.isEmpty)
+            .accessibilityIdentifier(grid.overdueSelectorID)
             .padding(.horizontal, CentraidGeometry.pageMargin)
             .padding(.top, 8)
             .padding(.bottom, 2)
