@@ -37,6 +37,16 @@ catalog! {
     plain settings_units_imperial = ("Imperial", "Imperial");
     plain settings_units_note = ("Distances, weights and temperatures. Phone's setting follows your region.", "Distances, weights and temperatures. Phone's setting follows your region.");
     plain settings_download_settings = ("Download settings", "Download settings");
+    plain settings_downloads = ("Downloads", "Downloads");
+    plain settings_downloads_note = (
+        "Set per phone, not per vault; photo previews download on any network.",
+        "Set per phone, not per vault; photo previews download on any network."
+    );
+    plain settings_downloads_refused = ("Couldn't save that. Try again.", "Couldn't save that. Try again.");
+    plain settings_recovery_only_here = (
+        "Your recovery key is only on this phone. Save a copy.",
+        "Your recovery key is only on this phone. Save a copy."
+    );
     plain settings_export = ("Export everything", "Export everything");
     plain settings_export_title = ("Export everything", "Export everything");
     plain settings_export_lede = (

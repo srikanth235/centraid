@@ -72,6 +72,8 @@ catalog! {
     plain restore_title = ("Restore with your recovery key", "Restore with your recovery key");
     plain restore_unreachable = ("Couldn’t reach your backup device. Check it is on and connected, or paste a new pairing code.", "Couldn’t reach your backup device. Check it is on and connected, or paste a new pairing code.");
     // THE RESTORE IS RUNNING (BA-9): the form is gone, and nothing changes before the key is checked.
+    plain restore_records_label = ("Records", "Records");
+    plain restore_records_value = ("{done} of {total} MB", "{done} of {total} MB");
     plain restoring_body = ("Your recovery key is checked before anything on this phone changes.", "Your recovery key is checked before anything on this phone changes.");
     // A RESTORE THAT STOPPED WITH NOTHING TO TAKE (RestoreNone, RestoreNewer, RestoreUnfinished).
     plain stopped_none_title = ("No backup here will open", "No backup here will open");

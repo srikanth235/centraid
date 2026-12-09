@@ -7,6 +7,7 @@ use serde_json::json;
 
 #[test]
 fn background_records_are_acknowledged_while_a_media_bundle_waits_for_ack() {
+    let _alone = crate::common::backup_memory_lock();
     use std::sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
