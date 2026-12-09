@@ -214,7 +214,10 @@ internal fun PhotoGridCanvas(
         return
     }
 
-    val columns = photoGridColumns(grid.zoom)
+    // A shelf or a search reads three across, a picker (born selecting) four; selecting never reflows.
+    val resolverScope = LocalRoomPhotoContentResolver.current.scopeKey
+    val shelfColumns = remember(resolverScope) { if (grid.selecting) 4 else 3 }
+    val columns = if (grid.library) photoGridColumns(grid.zoom) else shelfColumns
 
     BoxWithConstraints(
         modifier.fillMaxWidth().testTag("canvas-photo-grid"),

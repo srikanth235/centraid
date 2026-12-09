@@ -121,9 +121,6 @@ internal fun PhotoCropCanvas(crop: RoomPhotoCrop, onCanvas: (RoomCanvasEvent) ->
         modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("block-photo-crop"),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (crop.hint.isNotEmpty()) {
-            KitText(crop.hint, KitType.Meta, Surface.meta, Modifier.padding(horizontal = KitGeometry.GUTTER))
-        }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val widthPx = constraints.maxWidth.toFloat()
             val inset = with(density) { KitGeometry.GUTTER.toPx() }
@@ -233,6 +230,9 @@ internal fun PhotoCropCanvas(crop: RoomPhotoCrop, onCanvas: (RoomCanvasEvent) ->
                     }
                 }
             }
+        }
+        if (crop.hint.isNotEmpty()) {
+            KitText(crop.hint, KitType.Meta, Surface.meta, Modifier.padding(horizontal = KitGeometry.GUTTER))
         }
         Column(
             Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER),
