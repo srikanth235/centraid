@@ -229,7 +229,7 @@ fn connect_card(b: &mut Build<'_>, apple: String, health_connect: String) -> wir
         b,
         first::FirstOpen {
             app: "health",
-            icon: "Heart",
+            icon: "Activity",
             hue: "app.health",
             sentence,
             action: Some((Handler::Open(CONNECT.to_owned()), label)),

@@ -133,6 +133,17 @@ pub fn unlinked(text: &str) -> String {
     out
 }
 
+/// Markdown heading marks are layout, not words a member reads in an excerpt.
+pub fn unheaded(text: &str) -> String {
+    text.lines()
+        .map(|line| match line.trim_start_matches('#') {
+            rest if rest.len() < line.len() && rest.starts_with(' ') => rest.trim_start(),
+            _ => line,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 pub fn snippet_of(text: &str, tokens: &[String]) -> Option<String> {
     let text = unlinked(text);
     let text = text.as_str();

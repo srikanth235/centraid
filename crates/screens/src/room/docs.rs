@@ -471,10 +471,15 @@ fn build_doc_row(
             ))
             .mark(blocks::glyph_mark(glyph, "docs"))
         }
-        RowStyle::InFolder => row.trailing(
-            &kind_size(&doc.media_type, &doc.title, doc.size),
-            wire::RoomTone::Neutral,
-        ),
+        RowStyle::InFolder => row
+            .trailing(
+                &kind_size(&doc.media_type, &doc.title, doc.size),
+                wire::RoomTone::Neutral,
+            )
+            .mark(blocks::glyph_mark(
+                kind_icon(super::doc_kind::kind_of(&doc.media_type, &doc.title)),
+                "docs",
+            )),
     };
     if !selecting {
         let menu = doc_row_menu(sel, prefix, doc);
@@ -866,7 +871,7 @@ impl RoomScreen for DocsList {
                 b,
                 first::FirstOpen {
                     app: "docs",
-                    icon: "FileText",
+                    icon: "Folder",
                     hue: "docs",
                     sentence: home_words::first_open_docs(EN),
                     action: Some((Handler::Open(ADD_SHEET.to_owned()), add_label)),

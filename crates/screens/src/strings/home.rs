@@ -47,6 +47,7 @@ catalog! {
     plain app_reminders = ("Reminders", "Reminders");
 
     // ---- the tiles ----
+    plain tile_docs_added = ("Added {date}", "Added {date}");
     plain tile_docs_count_one = ("document", "document");
     plain tile_docs_count_many = ("documents", "documents");
     plain tile_notes_count_one = ("note", "note");
