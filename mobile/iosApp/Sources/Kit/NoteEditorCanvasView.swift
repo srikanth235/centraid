@@ -185,6 +185,7 @@ struct NoteBodyTextEditor: UIViewRepresentable {
     @Binding var isFocused: Bool
     let accessibilityID: String
     var dockedListOpen = false
+    var mention: NSRange?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -215,6 +216,7 @@ struct NoteBodyTextEditor: UIViewRepresentable {
         if view.selectedRange != safeSelection { view.selectedRange = safeSelection }
         if isFocused && !view.isFirstResponder { view.becomeFirstResponder() }
         if !isFocused && view.isFirstResponder { view.resignFirstResponder() }
+        applyMention(to: view)
         if context.coordinator.dockedListOpen != dockedListOpen {
             context.coordinator.dockedListOpen = dockedListOpen
             Coordinator.revealCaret(in: view)
@@ -225,6 +227,26 @@ struct NoteBodyTextEditor: UIViewRepresentable {
         let width = proposal.width ?? 300
         let size = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
         return CGSize(width: width, height: max(220, size.height))
+    }
+
+    private func applyMention(to view: UITextView) {
+        let storage = view.textStorage
+        let whole = NSRange(location: 0, length: storage.length)
+        let ink = UIColor(named: "CentraidTextInk") ?? .label
+        let mentionInk = UIColor(AppAccent("people").text)
+        storage.beginEditing()
+        storage.addAttribute(.foregroundColor, value: ink, range: whole)
+        if let mention, NSMaxRange(mention) <= storage.length {
+            storage.addAttribute(.foregroundColor, value: mentionInk, range: mention)
+            if let face = centraidTypeFaces["sans"]?[600], let font = UIFont(name: face, size: view.font?.pointSize ?? CentraidScale.rowSize) {
+                storage.addAttribute(.font, value: font, range: mention)
+            }
+        } else if let font = view.font {
+            storage.addAttribute(.font, value: font, range: whole)
+        }
+        storage.endEditing()
+        view.typingAttributes[.foregroundColor] = ink
+        if let font = view.font { view.typingAttributes[.font] = font }
     }
 
     private func applyStyle(to view: UITextView) {
@@ -305,6 +327,14 @@ struct NoteEditorCanvasView: View {
         _lastEmittedBody = State(initialValue: editor.body)
     }
 
+    private var mentionRange: NSRange? {
+        guard let match = NoteTriggerDetector.detect(in: localBody, cursor: bodySelection.location),
+              match.trigger == "@" else { return nil }
+        let length = 1 + (match.query as NSString).length
+        let location = bodySelection.location - length
+        return location >= 0 ? NSRange(location: location, length: length) : nil
+    }
+
     private var mentionListOpen: Bool {
         editor.hasSuggest && (!editor.suggest.candidates.isEmpty || !editor.suggest.unavailable.isEmpty)
     }
@@ -312,21 +342,22 @@ struct NoteEditorCanvasView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                if editor.hasAutosave {
-                    autosaveStrip(editor.autosave)
-                }
-
                 if !editor.chips.isEmpty {
                     KitWrapLayout(spacing: 8, lineSpacing: 8) {
                         ForEach(Array(editor.chips.enumerated()), id: \.offset) { _, chip in
                             if chip.removeSelectorID.isEmpty && chip.selectorID.isEmpty {
                                 RoomChipView(chip: chip, onTap: onTap)
+                                    .environment(\.appAccent, AppAccent("locker"))
                             } else {
                                 RoomTagChip(chip: chip, onTap: onTap)
                             }
                         }
                     }
                     .padding(.horizontal, CentraidGeometry.pageMargin)
+                }
+
+                if editor.hasAutosave {
+                    autosaveStrip(editor.autosave)
                 }
 
                 if editor.readOnly {
@@ -351,6 +382,9 @@ struct NoteEditorCanvasView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !editor.readOnly {
                 VStack(spacing: 0) {
+                    if editor.hasMissingAction, !editor.missingLabel.isEmpty {
+                        missingBar
+                    }
                     if mentionListOpen {
                         suggestionSheet(editor.suggest)
                     } else {
@@ -445,7 +479,8 @@ struct NoteEditorCanvasView: View {
                     selection: $bodySelection,
                     isFocused: $bodyEditing,
                     accessibilityID: "\(editor.selectorID)-body",
-                    dockedListOpen: mentionListOpen
+                    dockedListOpen: mentionListOpen,
+                    mention: mentionRange
                 )
                     .frame(maxWidth: .infinity, minHeight: 220, alignment: .topLeading)
                     .accessibilityLabel(KitWords.NOTE_EDITOR_BODY)
@@ -526,6 +561,33 @@ struct NoteEditorCanvasView: View {
         .padding(.horizontal, CentraidGeometry.pageMargin)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(KitWords.NOTE_FORMAT_MENTION)
+    }
+
+    private var missingBar: some View {
+        HStack(spacing: 10) {
+            CentraidIconView(iconKey: "Info", tint: Surface.meta, size: 16)
+            Text(editor.missingLabel)
+                .kitType(.row)
+                .foregroundStyle(Surface.ink)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Button { onTap(editor.missingAction.selectorID) } label: {
+                Text(editor.missingAction.label)
+                    .kitType(.row)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Surface.ink)
+                    .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier(editor.missingAction.selectorID)
+        }
+        .padding(.horizontal, 16)
+        .background(Surface.card, in: Capsule())
+        .overlay(Capsule().strokeBorder(Surface.border, lineWidth: 1))
+        .padding(.horizontal, CentraidGeometry.pageMargin)
+        .padding(.top, 6)
+        .accessibilityElement(children: .contain)
     }
 
     private var formattingBar: some View {

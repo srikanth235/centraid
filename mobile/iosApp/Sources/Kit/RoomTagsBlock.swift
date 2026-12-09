@@ -62,7 +62,7 @@ struct RoomTagChip: View {
         HStack(spacing: 4) {
             Text(chip.label)
                 .kitType(.meta)
-                .foregroundStyle(Surface.ink)
+                .foregroundStyle(chip.selectorID.isEmpty ? Surface.ink : Surface.meta)
                 .lineLimit(1)
             if !chip.removeSelectorID.isEmpty {
                 Button { onTap(chip.removeSelectorID) } label: {
@@ -77,8 +77,12 @@ struct RoomTagChip: View {
         .padding(.leading, 12)
         .padding(.trailing, chip.removeSelectorID.isEmpty ? 12 : 4)
         .frame(minHeight: 32)
-        .background(Capsule().fill(Surface.card))
-        .overlay(Capsule().strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline))
+        .background { if chip.selectorID.isEmpty { Capsule().fill(Surface.fill) } }
+        .overlay {
+            if !chip.selectorID.isEmpty {
+                Capsule().strokeBorder(Surface.border, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+            }
+        }
     }
 }
 

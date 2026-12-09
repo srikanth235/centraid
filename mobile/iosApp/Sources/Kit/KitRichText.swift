@@ -7,6 +7,8 @@ struct KitRichText: View {
     let lines: [Centraid_Core_V1_RoomRichLine]
     let onTap: (String) -> Void
 
+    @Environment(\.appAccent) private var accent
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
@@ -65,8 +67,8 @@ struct KitRichText: View {
             } label: {
                 ZStack {
                     if line.done {
-                        Circle().fill(AppAccent.shell.fill)
-                        CentraidIconView(iconKey: "Check", tint: AppAccent.shell.onFill, size: 12)
+                        Circle().fill(accent.fill)
+                        CentraidIconView(iconKey: "Check", tint: accent.onFill, size: 12)
                     } else {
                         Circle().strokeBorder(Surface.meta, lineWidth: 1.6)
                     }

@@ -126,6 +126,8 @@ struct SheetRow: View {
     let label: String
     /// A line of meta under the label ("From a password manager"); the machine's words.
     var detail: String = ""
+    /// A figure at the row's end, before the chevron ("2").
+    var value: String = ""
     var destructive: Bool = false
     var selected: Bool = false
     /// A row that opens another sheet or page says so with a trailing chevron.
@@ -168,6 +170,11 @@ struct SheetRow: View {
                 Spacer(minLength: 0)
                 if selected {
                     CentraidIconView(iconKey: "Check", tint: Surface.ink, size: 16)
+                }
+                if !value.isEmpty {
+                    Text(value)
+                        .kitType(.row)
+                        .foregroundStyle(Surface.meta)
                 }
                 if chevron {
                     CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 16)

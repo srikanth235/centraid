@@ -2141,6 +2141,8 @@ impl DocDetail {
             body_only: true,
             chips: Vec::new(),
             starred: false,
+            missing_label: String::new(),
+            missing_action: None,
         });
         Some(
             room(wire::RoomKind::Editor, &format!("{}/editing", self.key()))

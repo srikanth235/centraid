@@ -32,7 +32,7 @@ fn people_card(b: &mut Build<'_>, sentence: String) -> wire::RoomBlock {
         b,
         first::FirstOpen {
             app: "people",
-            icon: "Users",
+            icon: "AddressBook",
             hue: "people",
             sentence,
             action: Some((

@@ -1923,17 +1923,21 @@ impl RoomScreen for CalendarRoot {
         } else if holds && !year_view {
             frame = frame.subtitle(&period.scope);
         }
-        let mut frame = frame
-            .key(
+        if !year_view {
+            frame = frame.key(
                 &mut b.sel,
                 "key/add",
                 wire::RoomKeyRole::Add,
                 "Plus",
                 &words::add_event(EN),
                 Handler::Open(format!("calendar/new/{anchor}")),
-            )
-            .band(calendar_band(b, CALENDAR))
-            .search(&mut b.sel, b.ui, &words::search_placeholder(EN));
+            );
+        }
+        let mut frame = frame.band(calendar_band(b, CALENDAR)).search(
+            &mut b.sel,
+            b.ui,
+            &words::search_placeholder(EN),
+        );
         if list_view {
             frame = frame.selection(&mut b.sel, b.ui, &selected_count, selection);
         }
@@ -6072,8 +6076,26 @@ impl RoomScreen for CalendarTrash {
             let rows: Vec<wire::RoomTrashRow> = rows
                 .iter()
                 .map(|row| {
+                    let events = if row.kind == "calendar" {
+                        b.run(
+                            &reads::TRASHED_CALENDAR_EVENTS,
+                            &Args::new().text("calendar_id", &row.id),
+                        )
+                        .ok()
+                        .and_then(|answer| answer.rows.into_iter().next())
+                        .filter(|count| *count > 0)
+                        .map(|count| {
+                            format!(
+                                "{} · ",
+                                words::trash_calendar_events(EN, count.unsigned_abs())
+                            )
+                        })
+                        .unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
                     let meta = format!(
-                        "{} {} · {} {}",
+                        "{events}{} {} · {} {}",
                         shared::trash_deleted(EN),
                         crate::kit::civil::day_month(
                             EN,

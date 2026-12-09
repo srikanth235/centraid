@@ -18,16 +18,6 @@ struct RoomAttachmentsBlock: View {
                         .foregroundStyle(Surface.meta)
                         .accessibilityAddTraits(.isHeader)
                     Spacer(minLength: 0)
-                    if attachments.hasAdd, !attachments.add.sections.isEmpty {
-                        Menu {
-                            RoomMenuContent(menu: attachments.add, onTap: onTap)
-                        } label: {
-                            CentraidIconView(iconKey: "Plus", tint: Surface.ink, size: 16)
-                                .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
-                        }
-                        .accessibilityLabel(KitWords.ADD_ATTACHMENT)
-                        .accessibilityIdentifier(attachments.add.selectorID)
-                    }
                 }
                 .padding(.horizontal, CentraidGeometry.pageMargin)
                 .padding(.top, 16)

@@ -757,7 +757,7 @@ fn first_open_card(b: &mut Build<'_>) -> wire::RoomBlock {
         b,
         first::FirstOpen {
             app: "notes",
-            icon: "Journal",
+            icon: "Book",
             hue: "notes",
             sentence: home_words::first_open_notes(EN),
             action: None,
@@ -1896,7 +1896,7 @@ fn about_chips(b: &mut Build<'_>, note: &reads::NoteDetail) -> Vec<wire::RoomChi
         .map(|about| {
             blocks::chip(
                 &fill(&words::about_line(EN), &[("title", &about.title)]),
-                wire::RoomTone::Neutral,
+                wire::RoomTone::Accent,
             )
         })
         .into_iter()
@@ -2166,6 +2166,19 @@ impl RoomScreen for NoteEditor {
         }
 
         let rich = rich_lines(b, self.id.as_deref(), &self.body);
+        let (missing_label, missing_action) = match first_missing_link(b, self.id.as_deref()) {
+            Some(title) => (
+                fill(&words::missing_title(EN), &[("title", &title)]),
+                Some(blocks::action(
+                    &mut b.sel,
+                    "editor/missing",
+                    &words::missing_create(EN),
+                    "",
+                    Handler::Open(format!("notes/missing/{title}")),
+                )),
+            ),
+            None => (String::new(), None),
+        };
         let editor_sel = blocks::canvas(&mut b.sel, "editor", "editor");
         let editor_block = blocks::note_editor(wire::RoomNoteEditor {
             selector_id: editor_sel,
@@ -2202,21 +2215,11 @@ impl RoomScreen for NoteEditor {
             body_only: false,
             chips,
             starred,
+            missing_label,
+            missing_action,
         });
 
         let mut blocks_out = vec![editor_block];
-        if let Some(title) = first_missing_link(b, self.id.as_deref()) {
-            blocks_out.push(
-                blocks::row(
-                    &mut b.sel,
-                    "editor/missing",
-                    &fill(&words::missing_title(EN), &[("title", &title)]),
-                    Handler::Open(format!("notes/missing/{title}")),
-                )
-                .trailing(&words::missing_create(EN), wire::RoomTone::Accent)
-                .into_block(),
-            );
-        }
         blocks_out.extend(footer_blocks);
 
         let page_title = note_display_title(&self.title, &self.body);
@@ -2260,7 +2263,7 @@ impl RoomScreen for NoteEditor {
                 item.icon = icon.to_owned();
                 item.chevron = true;
                 if count > 0 {
-                    item.secondary = count.to_string();
+                    item.value = count.to_string();
                 }
                 item
             };

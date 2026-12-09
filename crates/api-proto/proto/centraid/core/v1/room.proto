@@ -592,6 +592,8 @@ message RoomMenuItem {
   repeated RoomMenuItem submenu = 8;
   // The row opens a page or another sheet, so a sheet draws a trailing chevron.
   bool chevron = 9;
+  // A figure at the row's end, before the chevron (Attachments: 2).
+  string value = 10;
 }
 
 message RoomFilterMenu {
@@ -894,6 +896,11 @@ message RoomMoment {
   string zone = 3;
   string display = 4;
   bool clearable = 5;
+  // Drawn as chips under the label (a reminder's Due): the day and the time, each a key that
+  // opens its picker. `day_label` and `time_label` are the words on them.
+  bool chips = 6;
+  string day_label = 7;
+  string time_label = 8;
 }
 
 message RoomToggle {
@@ -1743,6 +1750,10 @@ message RoomNoteEditor {
   repeated RoomChip chips = 13;
   // A star leads the line under the title.
   bool starred = 14;
+  // A bar above the formatting keys when the words link to a note that does not exist ("No note
+  // called Packing list"), with the one key that makes it.
+  string missing_label = 15;
+  RoomAction missing_action = 16;
 }
 
 enum RoomChartMark {

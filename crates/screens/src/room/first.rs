@@ -197,7 +197,11 @@ pub fn first_open(b: &mut Build<'_>, card: FirstOpen<'_>) -> wire::RoomBlock {
             "",
             settings(card.app),
         );
-        return blocks::empty(glyph(card.icon, card.hue), &title, &body, Some(action));
+        let icon = match card.icon {
+            "AddressBook" => "User",
+            other => other,
+        };
+        return blocks::empty(glyph(icon, card.hue), &title, &body, Some(action));
     }
     let tail = match card.tail {
         Tail::None => String::new(),
