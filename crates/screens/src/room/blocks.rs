@@ -160,6 +160,7 @@ pub fn action(
         enabled: true,
         destructive: false,
         primary: false,
+        quiet: false,
     }
 }
 

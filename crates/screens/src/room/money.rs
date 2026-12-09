@@ -1210,13 +1210,14 @@ impl RoomScreen for ActivityRoom {
                 section = section.next_page(&mut b.sel, "section/activity/next");
                 vec![section.into_block()]
             } else if has_filters {
-                let clear = blocks::action(
+                let mut clear = blocks::action(
                     &mut b.sel,
                     "filters/clear",
                     &shared::kit_clear_filters(EN),
                     "Filter",
                     Handler::Tag("filters:clear".to_owned()),
                 );
+                clear.quiet = true;
                 vec![blocks::empty(
                     glyph("Search", "app.money"),
                     &words::empty_filtered(EN),

@@ -513,21 +513,23 @@ impl RoomScreen for VersionPreview {
                 &[("when", &when(b.door, &version.at)), ("values", &next)],
             )
         };
-        let mut hero = blocks::hero(&title_of(&state))
-            .line(&fill(
-                &shared::version_as_it_was(EN),
-                &[("when", &when(b.door, &since))],
-            ))
-            .line(&changed)
-            .line(&shared::version_read_only(EN));
-        hero = hero.primary(blocks::action(
-            &mut b.sel,
-            "version/restore",
-            &shared::version_restore_this(EN),
-            "",
-            Handler::Tag("restore".to_owned()),
-        ));
-        let mut content = vec![hero.block()];
+        let mut content = vec![
+            blocks::section(
+                &mut b.sel,
+                "version/banner",
+                &fill(
+                    &shared::version_as_it_was(EN),
+                    &[("when", &when(b.door, &since))],
+                ),
+            )
+            .block(blocks::prose(&changed))
+            .block(blocks::prose(&shared::version_read_only(EN)))
+            .into_block(),
+        ];
+        let name = title_of(&state);
+        if !name.is_empty() {
+            content.push(blocks::prose(&name));
+        }
         let facts: Vec<wire::RoomFact> = values(b.door, &state)
             .iter()
             .map(|value| blocks::fact("", value, wire::RoomFactKind::Text))
@@ -542,18 +544,30 @@ impl RoomScreen for VersionPreview {
         {
             content.push(blocks::prose(body));
         }
-        content.push(
-            blocks::row(
-                &mut b.sel,
-                "version/close",
-                &shared::version_close(EN),
-                Handler::Back,
-            )
-            .into_block(),
-        );
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&shared::version_title(EN))
             .back(&mut b.sel, &shared::versions_title(EN))
+            .action_bar(
+                &mut b.sel,
+                vec![
+                    (
+                        "version/close",
+                        "X",
+                        &shared::version_close(EN),
+                        false,
+                        false,
+                        Handler::Back,
+                    ),
+                    (
+                        "version/restore",
+                        "History",
+                        &shared::version_restore_this(EN),
+                        false,
+                        false,
+                        Handler::Tag("restore".to_owned()),
+                    ),
+                ],
+            )
             .ready(content)
             .build()
     }

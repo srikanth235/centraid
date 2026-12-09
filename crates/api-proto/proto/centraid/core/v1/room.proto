@@ -534,6 +534,8 @@ message RoomAction {
   bool destructive = 5;
   // The one filled key among a block of pills (a version's Restore).
   bool primary = 6;
+  // Drawn as an outline button, not the filled one (Clear filters on an empty list).
+  bool quiet = 7;
 }
 
 message RoomChip {
