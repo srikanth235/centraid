@@ -135,14 +135,15 @@ internal val LocalSearchPhotoPaths = compositionLocalOf { emptyMap<String, Strin
 
 @Composable
 private fun rememberSearchPhotoPaths(room: Room): Map<String, String> {
-    val search = room.search
-    if (search == null || !search.open_ || search.term.isBlank()) return emptyMap()
     val blocks = room.ready?.blocks.orEmpty()
-    // The resolver accepts only the latest lookup in a room, so all result sections share a batch.
+    // The resolver accepts only the latest lookup in a room, so all rows share one batch.
     val refs = remember(blocks) {
         blocks.asSequence()
-            .flatMap { it.section?.blocks.orEmpty().asSequence() }
-            .mapNotNull { it.row?.mark?.thumb?.ref }
+            .flatMap { block -> sequenceOf(block) + block.section?.blocks.orEmpty().asSequence() }
+            .flatMap { block ->
+                sequenceOf(block.row?.mark) + block.trash?.rows.orEmpty().asSequence().map { it.mark }
+            }
+            .mapNotNull { it?.thumb?.ref }
             .filter(::shouldResolvePhotoReference)
             .distinct()
             .toList()
