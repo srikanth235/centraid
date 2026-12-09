@@ -1042,6 +1042,8 @@ message RoomExplicitSave {
   bool save_enabled = 5;
   bool dirty = 6;
   bool drafted = 7;
+  // An editor that saves as it is edited: no Cancel, Save reads Done, and this says Saved (or why not).
+  string saved_label = 8;
 }
 
 message RoomForm {

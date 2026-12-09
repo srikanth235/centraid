@@ -431,6 +431,7 @@ pub fn explicit(sel: &mut Sel, spec: Explicit<'_>) -> wire::RoomExplicitSave {
         save_enabled: spec.save_enabled,
         dirty: spec.dirty,
         drafted: spec.drafted,
+        saved_label: String::new(),
     }
 }
 

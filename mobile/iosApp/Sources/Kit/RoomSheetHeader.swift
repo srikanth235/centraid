@@ -75,6 +75,10 @@ struct RoomSheetHeader: View {
                 identifier: cancelID,
                 action: { onTap(cancelID) }
             )
+        } else if !save.savedLabel.isEmpty {
+            Text(save.savedLabel)
+                .kitType(.meta)
+                .foregroundStyle(Surface.meta)
         }
     }
 

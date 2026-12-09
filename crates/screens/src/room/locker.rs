@@ -1930,7 +1930,7 @@ impl RoomScreen for LockerItemForm {
                     label,
                 );
                 let hint = match (field.kind, self.stored.contains(field.key)) {
-                    ("otp", true) => words::editor_secret_stored(EN),
+                    (_, true) => words::editor_secret_stored(EN),
                     ("otp", false) => words::editor_code_hint(EN),
                     _ => String::new(),
                 };
