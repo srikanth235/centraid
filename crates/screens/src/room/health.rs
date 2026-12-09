@@ -183,6 +183,10 @@ fn fmt_distance(units: Units, metres: f64) -> String {
     crate::kit::quantity::Quantity::distance_m(metres).words(EN, quantity_pref(units))
 }
 
+pub(super) fn distance_words(door: &dyn Door, metres: f64) -> String {
+    fmt_distance(member_units(door), metres)
+}
+
 fn quantity_pref(units: Units) -> crate::kit::quantity::UnitsPref {
     match units {
         Units::Metric => crate::kit::quantity::UnitsPref::Metric,
@@ -205,6 +209,34 @@ pub(crate) fn metric_label(metric: &str) -> String {
         "body_temp_c" => words::metric_temp(EN),
         other => other.to_owned(),
     }
+}
+
+/// Nothing has been read or logged and no health store is followed.
+fn unconnected(b: &mut Build<'_>) -> bool {
+    !super::follow::status(b.door, "health").is_some_and(|status| status.enrolled)
+        && !first::holds(b, "workout")
+        && !first::holds(b, "reading")
+}
+
+/// The first-open card, worded for the store this phone has.
+fn connect_card(b: &mut Build<'_>, apple: String, health_connect: String) -> wire::RoomBlock {
+    let (sentence, label) = if b.door.reminders_source() {
+        (apple, home_words::tile_empty_health(EN))
+    } else {
+        (health_connect, home_words::tile_empty_health_connect(EN))
+    };
+    first::first_open(
+        b,
+        first::FirstOpen {
+            app: "health",
+            icon: "Activity",
+            hue: "app.health",
+            sentence,
+            action: Some((Handler::Open(CONNECT.to_owned()), label)),
+            tail: first::Tail::None,
+            refused: None,
+        },
+    )
 }
 
 fn shift_day(day: &str, delta_days: i64) -> String {
@@ -243,6 +275,7 @@ fn health_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
             Ok(wire::FollowGrant::Refused | wire::FollowGrant::Restricted)
         )
     });
+    let bare = unconnected(b);
     let sel = &mut b.sel;
     let tabs = vec![
         frame::tab(
@@ -281,7 +314,7 @@ fn health_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
             "more/kinds",
             &words::more_workout_kinds(EN),
             &words::more_workout_kinds_meta(EN),
-            "Gym",
+            "Run",
             Handler::Open(KINDS.to_owned()),
         ),
         super::more::row(
@@ -309,7 +342,7 @@ fn health_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
         );
     }
     let more_menu = super::more::sheet(sel, &words::title(EN), follow_rows, more_items);
-    let search = matches!(active_tab, HEALTH | WORKOUTS).then_some(Handler::SearchOpen);
+    let search = (matches!(active_tab, HEALTH | WORKOUTS) && !bare).then_some(Handler::SearchOpen);
     let mut band = frame::band(tabs, Some(Handler::Tag("nav:home".to_owned())), search, sel);
     band.more_selector_id = sel.anchor("band/more");
     band.more = Some(more_menu);
@@ -342,55 +375,52 @@ impl RoomScreen for ConnectRoom {
         let store = store_name(b.door);
         let with_store = |template: String| fill(&template, &[("store", &store)]);
         let points = [
-            (
-                words::metric_steps(EN),
-                words::connect_steps(EN),
-                "Footprints",
-            ),
-            (words::metric_sleep(EN), words::connect_sleep(EN), "Moon"),
-            (
-                words::connect_energy_title(EN),
-                words::connect_energy(EN),
-                "Flame",
-            ),
-            (
-                words::metric_resting_hr(EN),
-                words::connect_resting_hr(EN),
-                "HeartFilled",
-            ),
-            (words::metric_weight(EN), words::connect_weight(EN), "Scale"),
-            (
-                words::workouts_title(EN),
-                words::connect_workouts(EN),
-                "Gym",
-            ),
-        ]
-        .into_iter()
-        .map(|(title, body, icon)| wire::RoomIntroPoint {
-            glyph: Some(glyph(icon, "app.health")),
-            title,
-            body,
-        })
-        .collect();
-        let connect = blocks::action(
+            (words::metric_steps(EN), words::connect_steps(EN)),
+            (words::metric_sleep(EN), words::connect_sleep(EN)),
+            (words::connect_energy_title(EN), words::connect_energy(EN)),
+            (words::metric_resting_hr(EN), words::connect_resting_hr(EN)),
+            (words::metric_weight(EN), words::connect_weight(EN)),
+            (words::workouts_title(EN), words::connect_workouts(EN)),
+        ];
+        let rows: Vec<wire::RoomBlock> = points
+            .into_iter()
+            .enumerate()
+            .map(|(at, (title, body))| {
+                blocks::still_row(&mut b.sel, &format!("connect/point/{at}"), &title)
+                    .meta(&body)
+                    .into_block()
+            })
+            .collect();
+        let mut connect = blocks::action(
             &mut b.sel,
             "connect/primary",
             &with_store(words::connect_action(EN)),
             "",
             first::import("health"),
         );
+        connect.primary = true;
         room(wire::RoomKind::PushedPage, CONNECT)
             .title(&words::connect_title(EN))
             .back(&mut b.sel, &words::title(EN))
             .ready(vec![
-                blocks::intro(
-                    &words::connect_heading(EN),
-                    &with_store(words::connect_body(EN)),
-                    points,
-                    connect,
-                    None,
-                ),
+                blocks::hero(&words::connect_heading(EN))
+                    .mark(blocks::tinted_glyph_mark("HeartFilled", "app.health"))
+                    .carded()
+                    .line(&with_store(words::connect_body(EN)))
+                    .block(),
+                blocks::section(
+                    &mut b.sel,
+                    "section/connect",
+                    &with_store(words::connect_from(EN)),
+                )
+                .style(wire::RoomSectionStyle::Eyebrow)
+                .blocks(rows)
+                .into_block(),
                 blocks::prose(&with_store(words::connect_note(EN))),
+                blocks::section(&mut b.sel, "section/connect-key", "")
+                    .pinned()
+                    .block(blocks::action_pills(vec![connect]))
+                    .into_block(),
             ])
             .build()
     }
@@ -536,33 +566,15 @@ impl RoomScreen for SummaryRoom {
         let store = store_name(b.door);
 
         let mut blocks_out = Vec::new();
-        if totals.is_empty()
+        let first_open = totals.is_empty()
             && series.values().all(Vec::is_empty)
             && !first::holds(b, "workout")
-            && !phone_health_enrolled
-        {
-            let (sentence, label) = if b.door.reminders_source() {
-                (
-                    home_words::first_open_health(EN),
-                    home_words::tile_empty_health(EN),
-                )
-            } else {
-                (
-                    home_words::first_open_health_connect(EN),
-                    home_words::tile_empty_health_connect(EN),
-                )
-            };
-            let card = first::first_open(
+            && !phone_health_enrolled;
+        if first_open {
+            let card = connect_card(
                 b,
-                first::FirstOpen {
-                    app: "health",
-                    icon: "Heart",
-                    hue: "app.health",
-                    sentence,
-                    action: Some((Handler::Open(CONNECT.to_owned()), label)),
-                    tail: first::Tail::None,
-                    refused: None,
-                },
+                home_words::first_open_health(EN),
+                home_words::first_open_health_connect(EN),
             );
             blocks_out.push(card);
         } else {
@@ -624,15 +636,27 @@ impl RoomScreen for SummaryRoom {
             }
         }
 
-        room(wire::RoomKind::AppPlace, HEALTH)
-            .title(&words::tab_summary(EN))
-            .subtitle(&fill(
+        let subtitle = if phone_health_enrolled && !first::refused(b.door, "health") {
+            fill(
                 &words::read_from(EN),
                 &[
                     ("day", &crate::kit::civil::long_day(EN, &day)),
                     ("store", &store),
                 ],
-            ))
+            )
+        } else if first_open {
+            String::new()
+        } else {
+            crate::kit::civil::long_day(EN, &day)
+        };
+        let title = if first_open {
+            home_words::app_health(EN)
+        } else {
+            words::tab_summary(EN)
+        };
+        room(wire::RoomKind::AppPlace, HEALTH)
+            .title(&title)
+            .subtitle(&subtitle)
             .band(health_band(b, HEALTH))
             .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
             .ready(blocks_out)
@@ -844,6 +868,7 @@ fn summary_cards(
             wide,
             note: String::new(),
             take: None,
+            plain_label: false,
         });
     }
     if let Some((value, unit, day)) = weight {
@@ -1077,7 +1102,12 @@ impl RoomScreen for TrendsRoom {
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         let span = self.span.unwrap_or(TrendSpan::Days30);
-        let frame = room(wire::RoomKind::AppPlace, TRENDS).title(&words::tab_trends(EN));
+        let title = if unconnected(b) {
+            home_words::app_health(EN)
+        } else {
+            words::tab_trends(EN)
+        };
+        let frame = room(wire::RoomKind::AppPlace, TRENDS).title(&title);
         let today = b.door.today();
         let units = member_units(b.door);
         let owner = match owner_id(b) {
@@ -1166,6 +1196,7 @@ impl RoomScreen for TrendsRoom {
                 wide: true,
                 note: String::new(),
                 take: None,
+                plain_label: false,
             });
         }
         if let Some(weight) = weight_trend(b, &owner, units, span, &today) {
@@ -1183,7 +1214,13 @@ impl RoomScreen for TrendsRoom {
                 .collect(),
             "span",
         ));
-        let content = if cards.is_empty() {
+        let content = if cards.is_empty() && unconnected(b) {
+            vec![connect_card(
+                b,
+                home_words::first_open_health_trends(EN),
+                home_words::first_open_health_trends_connect(EN),
+            )]
+        } else if cards.is_empty() {
             vec![
                 choice,
                 blocks::empty(
@@ -1355,7 +1392,9 @@ impl RoomScreen for MetricRoom {
             )],
             &mut b.sel,
         );
+        let band = health_band(b, HEALTH);
         let frame = room(wire::RoomKind::PushedPage, &self.key())
+            .band(band)
             .title(&label_words)
             .back(&mut b.sel, &words::tab_summary(EN))
             .menu_key(
@@ -1536,7 +1575,7 @@ impl RoomScreen for MetricRoom {
             figure_block.note_tone = if *good {
                 wire::RoomTone::Net as i32
             } else {
-                wire::RoomTone::Neutral as i32
+                wire::RoomTone::Accent as i32
             };
         }
         content.push(blocks::figure_block(figure_block));
@@ -1604,7 +1643,7 @@ impl RoomScreen for MetricRoom {
                     vec![wire::RoomChartRule {
                         at: range.median,
                         label: words::chart_typical(EN),
-                        tone: wire::RoomTone::Neutral as i32,
+                        tone: wire::RoomTone::Accent as i32,
                     }]
                 })
                 .unwrap_or_default(),
@@ -1958,18 +1997,26 @@ impl RoomScreen for WorkoutsRoom {
                 .filter(|workout| picked.contains(&workout.id))
                 .all(|workout| workout.starred_at.is_some());
         let blocks_out = if page.rows.is_empty() {
-            vec![blocks::empty(
-                glyph("Activity", "app.health"),
-                &words::workouts_empty_title(EN),
-                &words::workouts_empty_body(EN),
-                Some(blocks::action(
-                    &mut b.sel,
-                    "empty/log",
-                    &words::workout_add(EN),
-                    "Plus",
-                    Handler::Open(NEW_WORKOUT.to_owned()),
-                )),
-            )]
+            if unconnected(b) {
+                vec![connect_card(
+                    b,
+                    home_words::first_open_health_workouts(EN),
+                    home_words::first_open_health_workouts_connect(EN),
+                )]
+            } else {
+                vec![blocks::empty(
+                    glyph("Activity", "app.health"),
+                    &words::workouts_empty_title(EN),
+                    &words::workouts_empty_body(EN),
+                    Some(blocks::action(
+                        &mut b.sel,
+                        "empty/log",
+                        &words::workout_add(EN),
+                        "Plus",
+                        Handler::Open(NEW_WORKOUT.to_owned()),
+                    )),
+                )]
+            }
         } else {
             let rows: Vec<wire::RoomBlock> = page
                 .rows
@@ -2067,11 +2114,10 @@ impl RoomScreen for WorkoutsRoom {
                         },
                     )
                     .meta(&parts.join(" · "))
-                    .mark(blocks::initials_mark(
-                        &w.type_title.to_uppercase(),
-                        "health",
-                        false,
-                    ));
+                    .mark(kind_badge(&w.type_title));
+                    if !selecting {
+                        row = row.chevron();
+                    }
                     if selecting {
                         row = row.picking(b.ui.is_picked(id));
                     } else {
@@ -2096,9 +2142,31 @@ impl RoomScreen for WorkoutsRoom {
 
         let selection = workout_selection_actions(&mut b.sel, &picked, Some(unstar));
         let selected_count = shared::selected_count(EN, picked.len() as u64);
-        room(wire::RoomKind::AppPlace, WORKOUTS)
-            .title(&words::workouts_title(EN))
-            .key(
+        let subtitle = if first::following(b.door, "health") && !first::refused(b.door, "health") {
+            let store = store_name(b.door);
+            fill(
+                &words::read_from(EN),
+                &[
+                    ("day", &crate::kit::civil::long_day(EN, &b.door.today())),
+                    ("store", &store),
+                ],
+            )
+        } else {
+            String::new()
+        };
+        let bare = unconnected(b);
+        let title = if bare {
+            home_words::app_health(EN)
+        } else {
+            words::workouts_title(EN)
+        };
+        let frame = room(wire::RoomKind::AppPlace, WORKOUTS)
+            .title(&title)
+            .subtitle(&subtitle);
+        let frame = if bare {
+            frame
+        } else {
+            frame.key(
                 &mut b.sel,
                 "key/add",
                 wire::RoomKeyRole::Add,
@@ -2106,6 +2174,14 @@ impl RoomScreen for WorkoutsRoom {
                 &words::workout_add(EN),
                 Handler::Open(NEW_WORKOUT.to_owned()),
             )
+        };
+        let frame = if bare || selecting || page.rows.is_empty() {
+            frame
+        } else {
+            let menu = blocks::menu("filter/menu", Vec::new(), &mut b.sel);
+            frame.filter_select(&mut b.sel, menu, b.ui)
+        };
+        frame
             .band(health_band(b, WORKOUTS))
             .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
             .selection(&mut b.sel, b.ui, &selected_count, selection)
@@ -2121,6 +2197,30 @@ impl RoomScreen for WorkoutsRoom {
             self.loaded = self.page_size().saturating_add(50);
         }
         Outcome::default()
+    }
+}
+
+fn kind_badge(kind: &str) -> wire::RoomMark {
+    let lower = kind.to_lowercase();
+    let hue = if ["walk", "hike", "swim"]
+        .iter()
+        .any(|word| lower.contains(word))
+    {
+        "blue"
+    } else {
+        "health"
+    };
+    blocks::initials_mark(&kind.to_uppercase(), hue, false)
+}
+
+fn kind_mark(kind: &str) -> &'static str {
+    let lower = kind.to_lowercase();
+    if lower.contains("run") || lower.contains("jog") {
+        "Run"
+    } else if lower.contains("walk") || lower.contains("hike") {
+        "Footprints"
+    } else {
+        "Activity"
     }
 }
 
@@ -2141,6 +2241,27 @@ fn workout_name(door: &dyn Door, title: &str, kind: &str, starts: &str) -> Strin
     fill(&template, &[("kind", &kind.to_lowercase())])
 }
 
+pub(super) fn name_of(door: &dyn Door, id: &str) -> Option<String> {
+    let reader = door.reader().ok()?;
+    let found = reader
+        .run(&reads::WORKOUT_NAMING, &Args::new().text("id", id))
+        .ok()?
+        .rows
+        .into_iter()
+        .next()?;
+    let kind = reader
+        .run(
+            &centraid_domain::apps::entity::META_BY_ID,
+            &Args::new().text("id", &found.type_id),
+        )
+        .ok()?
+        .rows
+        .into_iter()
+        .next()?
+        .title;
+    Some(workout_name(door, &found.title, &kind, &found.starts))
+}
+
 fn workout_card(
     label: &str,
     (value, unit): (String, String),
@@ -2152,6 +2273,7 @@ fn workout_card(
         value,
         unit,
         wide,
+        plain_label: true,
         ..Default::default()
     }
 }
@@ -2280,10 +2402,12 @@ impl RoomScreen for WorkoutDetailRoom {
             ));
         }
 
+        let mut kind_chip = blocks::chip(&type_title, wire::RoomTone::Accent);
+        kind_chip.icon = kind_mark(&type_title).to_owned();
         let mut blocks_out = vec![
             blocks::hero(&title)
                 .leading()
-                .chip(blocks::chip(&type_title, wire::RoomTone::Accent))
+                .chip(kind_chip)
                 .line(&when)
                 .block(),
         ];
@@ -2371,7 +2495,6 @@ impl RoomScreen for WorkoutDetailRoom {
         {
             blocks_out.push(blocks::earlier_versions(
                 &mut b.sel,
-                &words::earlier_versions_summary(EN),
                 u32::try_from(head.count).unwrap_or(u32::MAX),
                 Handler::Open(format!("health/workout/{}/versions", self.id)),
             ));
@@ -2394,7 +2517,7 @@ impl RoomScreen for WorkoutDetailRoom {
                 json!({ "flag": "starred", "ids": [self.id] }),
             )
         };
-        blocks_out.push(blocks::action_pills(vec![
+        let verbs = blocks::action_pills(vec![
             blocks::action(
                 &mut b.sel,
                 "footer/share",
@@ -2409,7 +2532,13 @@ impl RoomScreen for WorkoutDetailRoom {
                 "",
                 Handler::Act(Act::new("entity.trash", json!({ "ids": [self.id] })).then_back()),
             ),
-        ]));
+        ]);
+        blocks_out.push(
+            blocks::section(&mut b.sel, "section/verbs", "")
+                .pinned()
+                .block(verbs)
+                .into_block(),
+        );
         let menu = blocks::menu(
             "header/menu",
             vec![blocks::menu_section(
@@ -3112,9 +3241,12 @@ impl RoomScreen for VitalsRoom {
                     y: r.value,
                     y_low: r.value2.unwrap_or(0.0),
                     y_high: if r.value2.is_some() { r.value } else { 0.0 },
-                    x_label: r.at.get(5..10).unwrap_or(&r.at).to_owned(),
+                    x_label: crate::kit::civil::short_date(EN, r.at.get(..10).unwrap_or(&r.at)),
                     y_label: formatted.clone(),
-                    a11y_label: format!("{}: {formatted}", r.at.get(..10).unwrap_or(&r.at)),
+                    a11y_label: format!(
+                        "{}: {formatted}",
+                        crate::kit::civil::short_date(EN, r.at.get(..10).unwrap_or(&r.at))
+                    ),
                 }
             })
             .collect();
@@ -3170,8 +3302,11 @@ impl RoomScreen for VitalsRoom {
                 .map(|r| {
                     let formatted = fmt_metric_value(units, &r.metric, &r.unit, r.value, r.value2);
                     let meta = match r.context.as_deref() {
-                        Some(ctx) => format!("{} · {ctx}", r.at.get(..10).unwrap_or(&r.at)),
-                        None => r.at.get(..10).unwrap_or(&r.at).to_owned(),
+                        Some(ctx) => format!(
+                            "{} · {ctx}",
+                            crate::kit::civil::short_date(EN, r.at.get(..10).unwrap_or(&r.at))
+                        ),
+                        None => crate::kit::civil::short_date(EN, r.at.get(..10).unwrap_or(&r.at)),
                     };
                     blocks::row(
                         &mut b.sel,
@@ -3971,11 +4106,16 @@ impl RoomScreen for HealthTrash {
                 .rows
                 .iter()
                 .map(|item| {
-                    let title = if item.title.is_empty() {
-                        shared::trash_untitled(EN)
-                    } else {
-                        item.title.clone()
-                    };
+                    let named = (item.kind == "workout")
+                        .then(|| name_of(b.door, &item.id))
+                        .flatten();
+                    let title = named.unwrap_or_else(|| {
+                        if item.title.is_empty() {
+                            shared::trash_untitled(EN)
+                        } else {
+                            item.title.clone()
+                        }
+                    });
                     let meta =
                         super::said::trash_line(EN, b.door, &item.deleted_at, &item.purge_at);
                     blocks::trash_row(

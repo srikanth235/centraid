@@ -161,6 +161,8 @@ pub struct Enter {
     going: Option<Go>,
     /// The sentence the check left for the notice line.
     owner_line: String,
+    /// Bytes of the records back so far and in all, from the core while the restore runs.
+    records: Option<(u64, u64)>,
 }
 
 /// The restore that waits on the owner check.
@@ -221,6 +223,7 @@ impl Enter {
             gate: OwnerGate::default(),
             going: None,
             owner_line: String::new(),
+            records: None,
         }
     }
 
@@ -612,6 +615,10 @@ impl Enter {
                 self.back(Notice::None);
                 Vec::new()
             }
+            Some(K::RestoreBytes(bytes)) if self.phase == Phase::Working => {
+                self.records = Some((bytes.done, bytes.total));
+                Vec::new()
+            }
             Some(K::Secondary(_) | K::Dismissed(_)) => {
                 self.close();
                 Vec::new()
@@ -637,6 +644,20 @@ impl Enter {
             .iter()
             .filter(|cell| !cell.trim().is_empty())
             .count();
+        // A word with no suggestions cannot still be mid-typing, so it is named at once.
+        let dead_end = self
+            .cells
+            .iter()
+            .zip(&verdict.cells)
+            .position(|(typed, cell)| {
+                !typed.trim().is_empty() && !cell.known && cell.suggestions.is_empty()
+            });
+        if let (Judged::Incomplete, Some(at)) = (verdict.verdict, dead_end) {
+            return fill(
+                &words::unknown_word(locale),
+                &[("n", &(at + 1).to_string())],
+            );
+        }
         match verdict.verdict {
             Judged::Valid => String::new(),
             Judged::Incomplete => match filled {
@@ -956,6 +977,27 @@ impl Enter {
                 Some(why) => self.stopped_rows(why),
                 None if offering => self.offer_rows(),
                 None => Vec::new(),
+            },
+            records_label: if restoring_now && self.records.is_some() {
+                words::restore_records_label(locale)
+            } else {
+                String::new()
+            },
+            records_value: match self.records {
+                Some((done, total)) if restoring_now => fill(
+                    &words::restore_records_value(locale),
+                    &[
+                        ("done", &(done / 1_000_000).to_string()),
+                        ("total", &total.div_ceil(1_000_000).to_string()),
+                    ],
+                ),
+                _ => String::new(),
+            },
+            records_milli: match self.records {
+                Some((done, total)) if restoring_now && total > 0 => {
+                    u32::try_from(done.saturating_mul(1000) / total).unwrap_or(1000)
+                }
+                _ => 0,
             },
             another_label: if offering || stopped.is_some_and(|why| why != Stopped::Newer) {
                 words::offer_another(locale)

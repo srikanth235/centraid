@@ -50,8 +50,12 @@ pub const PROGRESS_TIMER_NAME: &str = "backup.progress";
 
 /// The registry factory.
 #[must_use]
-pub fn build(_route: &wire::Route, secrets: &VaultSecrets) -> Option<Box<dyn Screen>> {
-    Some(Box::new(Backup::new(secrets.clone())))
+pub fn build(route: &wire::Route, secrets: &VaultSecrets) -> Option<Box<dyn Screen>> {
+    let mut screen = Backup::new(secrets.clone());
+    if let Some(wire::route::Args::BackupHome(args)) = &route.args {
+        screen.device = Some(args.gateway_id.clone()).filter(|id| !id.is_empty());
+    }
+    Some(Box::new(screen))
 }
 
 /// One batch of secret ops in flight, and what to do with its answers.
@@ -96,6 +100,8 @@ enum Notice {
 
 struct Backup {
     secrets: VaultSecrets,
+    /// The backup device this instance is the page of; `None` is the Backup list.
+    device: Option<String>,
     /// The latest reading, kept across a refresh that fails.
     standing: Option<Standing>,
     /// The first read did not come back.
@@ -137,6 +143,7 @@ impl Backup {
     fn new(secrets: VaultSecrets) -> Self {
         Self {
             secrets,
+            device: None,
             standing: None,
             failed: false,
             refresh_failed: false,
@@ -725,7 +732,39 @@ impl Backup {
             backed_up,
             notes,
             undo_label,
+            attention: destination.pair_again,
+            open: Some(routes::device(&destination.gateway_id)),
         }
+    }
+
+    /// A device's own page: its row, and Forget behind a confirm.
+    fn device_page(
+        &self,
+        locale: Locale,
+        zone: &str,
+        gateway_id: &str,
+    ) -> Option<wire::BackupDevicePage> {
+        let destination = self
+            .destinations()
+            .iter()
+            .find(|destination| destination.gateway_id == gateway_id)?;
+        let row = self.destination_row(locale, zone, destination);
+        let name = [("name", row.label.as_str())];
+        Some(wire::BackupDevicePage {
+            forget_label: if self.frozen() {
+                String::new()
+            } else {
+                words::backup_forget(locale)
+            },
+            forget_confirm: Some(wire::Confirm {
+                title: fill(&backup_home::forget_confirm_title(locale), &name),
+                body: fill(&backup_home::forget_confirm_body(locale), &name),
+                confirm_label: words::backup_forget(locale),
+                destructive: true,
+                warning: String::new(),
+            }),
+            row: Some(row),
+        })
     }
 
     /// "Backing up — 380 MB to go" while bytes are still to move (#1144);
@@ -1022,11 +1061,7 @@ impl Backup {
             pair_again: any_pair_again.then(routes::add_destination),
             // NOR FORGOTTEN FROM HERE: the core refuses it, because the gateway's
             // row is where the moved mark lives (#1080, the sweep).
-            forget_label: if frozen {
-                String::new()
-            } else {
-                words::backup_forget(locale)
-            },
+            forget_label: String::new(),
             rule_choices: self.rule_choices(locale),
             include_videos: self.include_videos,
             include_videos_label: words::backup_include_videos(locale),
@@ -1075,6 +1110,14 @@ impl Backup {
             } else {
                 words::backup_recovery_heading(locale)
             },
+            device: self
+                .device
+                .as_deref()
+                .and_then(|id| self.device_page(locale, ctx.zone(), id)),
+            close: self
+                .device
+                .as_deref()
+                .is_some_and(|id| !self.destinations().iter().any(|d| d.gateway_id == id)),
             key_summary,
             restore_label: if frozen {
                 String::new()

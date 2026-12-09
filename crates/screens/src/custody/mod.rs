@@ -125,8 +125,13 @@ pub mod routes {
     use super::{ENTER, MAKE, SHOW, wire};
 
     fn route(screen: &str, args: wire::route::Args) -> wire::Route {
+        let restores = matches!(
+            &args,
+            wire::route::Args::WordsEnter(enter)
+                if enter.purpose == wire::WordsEnterPurpose::Restore as i32
+        );
         wire::Route {
-            sheet: false,
+            sheet: screen == SHOW || restores,
             screen: screen.to_owned(),
             args: Some(args),
         }
@@ -163,10 +168,13 @@ pub mod routes {
     /// Restore with the seed this phone already holds.
     #[must_use]
     pub fn restore_held() -> wire::Route {
-        enter(
-            wire::WordsEnterPurpose::RestoreHeld,
-            wire::WordsEnterOrigin::Unspecified,
-        )
+        wire::Route {
+            sheet: true,
+            ..enter(
+                wire::WordsEnterPurpose::RestoreHeld,
+                wire::WordsEnterOrigin::Unspecified,
+            )
+        }
     }
 
     /// Hand the words back to this phone's vaults: Locker's wall.

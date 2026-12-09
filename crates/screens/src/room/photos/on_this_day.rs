@@ -85,6 +85,7 @@ pub(super) fn section(b: &mut Build<'_>) -> Result<Option<wire::RoomBlock>, Refu
                 r#ref: cover.id.clone(),
                 alt: cover.title.clone(),
                 hue_key: "photos".to_owned(),
+                ..Default::default()
             }),
             glyph: Some(glyph("Image", "photos")),
             ..Default::default()

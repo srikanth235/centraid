@@ -1,5 +1,6 @@
 package dev.centraid.android.room
 
+import dev.centraid.android.kit.textGrowth
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -57,6 +58,9 @@ import dev.centraid.android.kit.tokenSp
 import dev.centraid.android.theme.LocalCentraidTokens
 import dev.centraid.android.theme.centraidType
 import dev.centraid.design.CentraidGeometry
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 
 private const val COLUMNS = CentraidGeometry.WIDGET_COLUMNS
 private const val SMALL_SPAN = COLUMNS / 3
@@ -264,34 +268,28 @@ private fun WidgetHeader(widget: RoomWidget, trailing: String = "") {
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         widget.glyph?.icon?.takeIf { it.isNotEmpty() }?.let {
-            CentraidIcon(iconKey = it, tint = accent.text, size = 16.dp)
+            CentraidIcon(iconKey = it, tint = accent.text, size = 16.dp * textGrowth())
         }
-        WText(widget.name, accent.text, strong = true, modifier = Modifier.weight(1f, fill = false))
-        if (trailing.isNotEmpty()) {
-            Spacer(Modifier.weight(1f))
-            WText(trailing, Surface.meta, strong = true)
-        }
+        WText(widget.name, accent.text, strong = true, modifier = Modifier.weight(1f))
+        if (trailing.isNotEmpty()) WText(trailing, Surface.meta, strong = true)
     }
 }
 
 @Composable
 private fun DayFace(widget: RoomWidget, day: centraid.core.v1.RoomWidgetDay, modifier: Modifier) {
     val accent = appAccent(widget.app_key)
-    val lines = if (rememberLargestText()) 4 else 1
+    val lines = if (rememberLargestText()) 4 else 2
     Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         WidgetHeader(widget)
         if (day.nothing.isNotEmpty()) WText(day.nothing, Surface.body, maxLines = 2)
         day.events.forEach { event ->
             val chip = resolveCanvasHueColor(event.hue_key, accent.fill)
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(chip.copy(alpha = 0.16f))
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-            ) {
-                WText(event.title, Surface.ink, strong = true, maxLines = lines)
-                WText(event.span, Surface.body, maxLines = lines)
+            Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.width(3.dp).fillMaxHeight().clip(CircleShape).background(chip))
+                Column {
+                    WText(event.title, Surface.ink, strong = true, maxLines = lines)
+                    WText(event.span, Surface.body, maxLines = lines)
+                }
             }
         }
         Spacer(Modifier.weight(1f))
@@ -306,7 +304,7 @@ private fun ChecklistFace(widget: RoomWidget, list: centraid.core.v1.RoomWidgetC
         list.titles.forEach { title ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(Modifier.size(14.dp).border(2.dp, Surface.border, CircleShape))
-                WText(title, Surface.ink, maxLines = if (rememberLargestText()) 4 else 1)
+                WText(title, Surface.ink, maxLines = if (rememberLargestText()) 4 else 2)
             }
         }
     }
@@ -338,11 +336,10 @@ private fun GlanceFace(widget: RoomWidget, figure: String, caption: String, modi
 @Composable
 private fun LineFace(widget: RoomWidget, title: String, line: String, modifier: Modifier) {
     val largest = rememberLargestText()
-    val titleLines = if (largest) 2 else 1
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         WidgetHeader(widget)
-        WText(title, Surface.ink, maxLines = titleLines)
-        if (line.isNotEmpty() && !largest) WText(line, Surface.meta)
+        WText(title, Surface.ink, maxLines = 2)
+        if (line.isNotEmpty()) WText(line, Surface.meta, maxLines = if (largest) 3 else 2)
     }
 }
 
@@ -355,7 +352,7 @@ private fun InvitationFace(widget: RoomWidget, modifier: Modifier) {
         WText(widget.invite, if (quiet) Surface.body else Surface.ink, strong = !quiet, maxLines = 3)
         if (day != null) {
             Spacer(Modifier.weight(1f))
-            WText(day.foot, Surface.meta)
+            WText(day.foot, Surface.meta, maxLines = 2)
         }
     }
 }
@@ -390,7 +387,7 @@ private fun MosaicFace(widget: RoomWidget, mosaic: centraid.core.v1.RoomWidgetMo
                 .padding(horizontal = (tokens.spacing["3"] ?: 12).dp, vertical = (tokens.spacing["1"] ?: 4).dp),
         ) {
             WText(if (mosaic.caption.isEmpty()) widget.name else "${widget.name} · ${mosaic.caption}", Surface.ink, strong = true)
-            if (mosaic.absent_line.isNotEmpty()) WText(mosaic.absent_line, Surface.meta)
+            if (mosaic.absent_line.isNotEmpty()) WText(mosaic.absent_line, Surface.meta, maxLines = 2)
         }
     }
 }

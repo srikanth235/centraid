@@ -454,7 +454,7 @@ struct ChartCanvasView: View {
             let anchorX = leadingOffset + layout.horizontalInset + xFraction * usable
             Text(label)
                 .kitType(.meta)
-                .fontWeight(.semibold)
+                .kitStrong()
                 .monospacedDigit()
                 .kitHeld()
                 .foregroundStyle(Theme.color("textInv", scheme))
@@ -697,21 +697,22 @@ struct ChartCanvasView: View {
         guard !layout.barRects.isEmpty else { return }
         let span = max(layout.domain.xMax - layout.domain.xMin, layout.domain.xStep)
         let stepPx = max(CGFloat(layout.domain.xStep / span) * usableW, 12)
-        let groupWidth = min(stepPx * 0.72, 48)
+        let groupWidth = min(stepPx * 0.4, 24)
         let hasActiveBar = !activePointID.isEmpty && layout.barRects.contains { $0.pointID == activePointID }
 
         for bar in layout.barRects {
             let slots = CGFloat(max(bar.slotCount, 1))
             let gap: CGFloat = bar.slotCount > 1 ? 3 : 0
-            let barWidth = max((groupWidth - gap * (slots - 1)) / slots, 4)
+            let barWidth = max((groupWidth - gap * (slots - 1)) / slots, 3)
             let groupLeft = xOf(bar.x) - groupWidth / 2
             let left = groupLeft + CGFloat(bar.slotIndex) * (barWidth + gap)
             let y1 = yOf(bar.yBase)
             let y2 = yOf(bar.yTop)
             let top = min(y1, y2)
-            let height = max(abs(y2 - y1), 2)
+            guard abs(y2 - y1) >= 0.5 else { continue }
+            let height = abs(y2 - y1)
             let rect = CGRect(x: left, y: top, width: barWidth, height: height)
-            let radius = min(6, barWidth / 2, height / 2)
+            let radius = min(3, barWidth / 2, height / 2)
             let baseColor = seriesColors[bar.seriesIndex]
             let fillColor: Color
             if hasActiveBar && bar.pointID != activePointID {

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Backup device (dark)</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;family=Geist+Mono:wght@500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit}
+</style>
+</helmet>
+<div data-theme="dark" style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: var(--surface-page); font-family: Geist, system-ui, sans-serif; color: var(--text-ink);">
+  <div style="margin: 56px 20px 8px;"><span style="height: 44px; padding: 0 16px; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--glass-card); display: inline-flex; align-items: center; gap: 4px; font-size: 17px; color: var(--text-ink);"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"></path></svg>Backup</span></div>
+  <h1 style="margin: 0 20px 12px; font-size: 34px; font-weight: 600; letter-spacing: -0.5px;">Sara’s Mac mini</h1>
+<div style="margin: 0 16px; background: var(--surface-card); border-radius: 16px;"><div style="padding: 12px 14px;"><div style="font-size: 16px;">Up to date · Holds 5.1 GB</div><div style="font-size: 13px; color: var(--text-meta); margin-top: 2px;">192.168.1.20 · Reached just now</div><div style="font-size: 13px; color: var(--text-meta); margin-top: 2px;">Last backup 10 minutes ago</div></div></div>
+<div style="margin: 24px 16px 0; background: var(--surface-card); border-radius: 16px; padding: 14px; text-align: center; font-size: 16px; font-weight: 600; color: var(--state-red);">Forget</div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

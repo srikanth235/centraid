@@ -179,7 +179,7 @@ mustard = "#B08505"
 violet = "#AA71E3"
 petrol = "#1399B5"
 indigo = "#6785F5"
-graphite = "#66727F"
+graphite = "#6E6B66"
 raspberry = "#CC4268"
 orchid = "#D462B2"
 
@@ -229,16 +229,16 @@ ios_mark_share = 0.70
 # Type scale, in points (sp on Android). `caps` means the text is drawn in upper case.
 [type.title]
 size = 34
-weight = 700
+weight = 600
 
 # The hero title: the Locker item's and the Person's centred hero, one rung under the page title.
 [type.hero]
 size = 24
-weight = 700
+weight = 600
 
 [type.section]
 size = 20
-weight = 700
+weight = 600
 
 [type.row]
 size = 16
@@ -256,7 +256,7 @@ caps = true
 # Mixed case (owner, 2026-12-04): a badge reads as written, "Overdue", never in capitals.
 [type.badge]
 size = 11
-weight = 700
+weight = 600
 
 # A calendar hour beside the grid ("5 AM", "Midday"): the hour, then its AM or PM a rung smaller.
 [type.hour]
@@ -706,6 +706,7 @@ chip-graphite = { light = "#4A4741", dark = "#3A3733" }
 chip-slate = { light = "#6E6B66", dark = "#5F5B55" }
 chip-stone = { light = "#8E8A84", dark = "#5F5B55" }
 chip-sand = { light = "#D7D3CC", dark = "#3A3733" }
+switch-off = { light = "#E9E9EA", dark = "#39393D" }
 tint-sage = { light = "#D9E6DF", dark = "#263A30" }
 tint-sky = { light = "#DCE8F4", dark = "#1D3044" }
 tint-fern = { light = "#DDEDE3", dark = "#223F2D" }

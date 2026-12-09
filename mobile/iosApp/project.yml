@@ -312,7 +312,7 @@ targets:
         # WHY CENTRAID ASKS. The camera-roll backup asks; the Photos GRID does
         # not — it reads the vault. Two planes, and the string says which one is
         # asking.
-        NSPhotoLibraryUsageDescription: Centraid backs up your camera roll into your own vault.
+        NSPhotoLibraryUsageDescription: Centraid backs up your photos into your own vault.
         # WHY LOCKER ASKS FOR FACE ID (#1047, D-5). `LAContext` with
         # `.deviceOwnerAuthentication` on a Face ID phone TERMINATES an app
         # that has not declared this key; the passcode fallback needs nothing.

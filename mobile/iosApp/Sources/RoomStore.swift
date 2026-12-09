@@ -100,6 +100,9 @@ final class RoomStore: ObservableObject {
     @Published private(set) var activeTab: String = RustScreens.homeTab
     @Published private(set) var stacks: [String: [Centraid_Core_V1_RoomShown]] = [:]
     @Published private(set) var sheet: Centraid_Core_V1_RoomShown?
+    /// A CONFIRM A ROOM ASKS OVER ITSELF (discard this form, delete this photo): the room stays
+    /// drawn and the confirm is a sheet over it, not the room's body.
+    @Published private(set) var overlays: [UInt64: Centraid_Core_V1_RoomShown] = [:]
     @Published private(set) var stage: Centraid_Core_V1_RoomShown?
     @Published private(set) var lastTransition: Centraid_Core_V1_RoomTransition = .unspecified
     @Published private(set) var errorSentence: String? {
@@ -435,6 +438,26 @@ final class RoomStore: ObservableObject {
         sendCanvas(instance: instance, event: canvasEvent)
     }
 
+    private func displayedRoom(_ instance: UInt64, tab: String) -> Centraid_Core_V1_RoomShown? {
+        if let open = sheet, open.instance == instance { return open }
+        if let open = stage, open.instance == instance { return open }
+        return stacks[tab]?.last(where: { $0.instance == instance })
+    }
+
+    /// A confirm swiped away is the member keeping the room as it was: its cancel answers.
+    func dismissOverlay(_ instance: UInt64) {
+        guard let over = overlays.removeValue(forKey: instance) else { return }
+        if case .ready(let ready)? = over.room.state {
+            for block in ready.blocks {
+                if case .confirm(let confirm)? = block.kind, !confirm.cancelSelectorID.isEmpty {
+                    tap(instance: instance, selectorID: confirm.cancelSelectorID)
+                    return
+                }
+            }
+        }
+        closeInCore(over)
+    }
+
     func dismissSheet() {
         guard let openSheet = sheet else { return }
         closeInCore(openSheet)
@@ -534,6 +557,29 @@ final class RoomStore: ObservableObject {
             }
         }
         return Task.isCancelled || !isActivePhotoRoom(instance) ? [:] : paths
+    }
+
+    /// The file a document preview draws from: the blob named by its hex hash, fetched into the Store when it is not there.
+    func documentFile(_ hash: String) async -> String? {
+        guard hash.count == 64, hash.allSatisfy(\.isHexDigit) else { return nil }
+        var bytes = Data()
+        var index = hash.startIndex
+        while index < hash.endIndex {
+            let next = hash.index(index, offsetBy: 2)
+            guard let byte = UInt8(hash[index..<next], radix: 16) else { return nil }
+            bytes.append(byte)
+            index = next
+        }
+        var request = Centraid_Core_V1_Request()
+        request.fetchOriginal = .with { $0.contentHash = bytes }
+        guard
+            let response = try? await core.call(request),
+            case .fetchOriginal(let answer)? = response.kind,
+            answer.outcome == .landed || answer.outcome == .alreadyHeld,
+            !answer.path.isEmpty,
+            FileManager.default.fileExists(atPath: answer.path)
+        else { return nil }
+        return answer.path
     }
 
     private func isActivePhotoRoom(_ instance: UInt64) -> Bool {
@@ -2468,9 +2514,10 @@ final class RoomStore: ObservableObject {
                 self?.answer(effect, instance: instance, done: opened)
             }
         case .openURL(let open)?:
-            guard let url = URL(string: open.url),
+            let dials = open.url.hasPrefix("tel:") || open.url.hasPrefix("sms:")
+            guard let url = URL(string: dials ? open.url.replacingOccurrences(of: " ", with: "") : open.url),
                   let scheme = url.scheme?.lowercased(),
-                  ["https", "http", "mailto", "calshow"].contains(scheme)
+                  ["https", "http", "mailto", "calshow", "tel", "sms"].contains(scheme)
             else {
                 answer(effect, instance: instance, failed: EffectReason.unsupported)
                 return
@@ -3684,6 +3731,17 @@ final class RoomStore: ObservableObject {
             && !isVisiblePresentation(instance: shown.instance, tab: tab)
         lastTransition = shown.transition
 
+        if shown.transition == .reload {
+            if let held = displayedRoom(shown.instance, tab: tab), shown.room.kind == .sheet,
+               held.room.kind != .sheet || overlays[shown.instance] != nil {
+                overlays[shown.instance] = shown
+                return
+            }
+            overlays[shown.instance] = nil
+        } else {
+            overlays.removeAll()
+        }
+
         if shown.transition != .reload {
             cancelOwnerCheck()
             if tab != activeTab { maskSecureRooms(in: activeTab) }
@@ -3729,6 +3787,7 @@ final class RoomStore: ObservableObject {
             } else if shown.room.kind == .stage {
                 stage = shown
             } else {
+                sheet = nil
                 var stack = stacks[tab] ?? []
                 if let idx = stack.lastIndex(where: { $0.instance == shown.instance }) {
                     stack[idx] = shown

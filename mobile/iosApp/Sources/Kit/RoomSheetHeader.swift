@@ -60,7 +60,7 @@ struct RoomSheetHeader: View {
     private var headerTitle: some View {
         Text(title)
             .kitType(.row)
-            .fontWeight(.semibold)
+            .kitStrong()
             .foregroundStyle(Surface.ink)
             .accessibilityAddTraits(.isHeader)
     }
@@ -75,6 +75,10 @@ struct RoomSheetHeader: View {
                 identifier: cancelID,
                 action: { onTap(cancelID) }
             )
+        } else if !save.savedLabel.isEmpty {
+            Text(save.savedLabel)
+                .kitType(.meta)
+                .foregroundStyle(Surface.meta)
         }
     }
 
@@ -83,7 +87,7 @@ struct RoomSheetHeader: View {
             Button { onTap(save.saveSelectorID) } label: {
                 Text(save.saveLabel)
                     .kitType(.row)
-                    .fontWeight(.semibold)
+                    .kitStrong()
                     .fixedSize(horizontal: true, vertical: false)
                     .padding(.horizontal, 18)
                     .padding(.vertical, 8)

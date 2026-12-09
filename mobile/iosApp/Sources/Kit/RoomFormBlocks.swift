@@ -8,8 +8,30 @@ struct RoomFormBlock: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            ForEach(Array(form.fields.enumerated()), id: \.offset) { _, field in
-                RoomFieldView(field: field, callbacks: callbacks)
+            if form.fields.contains(where: \.hasIcon) {
+                ForEach(Array(Self.iconCards(form.fields).enumerated()), id: \.offset) { _, card in
+                    VStack(spacing: 0) {
+                        ForEach(Array(card.enumerated()), id: \.offset) { at, index in
+                            HStack(alignment: .center, spacing: 12) {
+                                if form.fields[index].hasIcon {
+                                    RoomMarkView(mark: mark(form.fields[index].icon), onTap: callbacks.tap, size: 32)
+                                        .frame(width: 32, height: 32)
+                                }
+                                line(index)
+                                    .environment(\.roomCardField, true)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            if at < card.count - 1 { KitHairline().padding(.leading, 56) }
+                        }
+                    }
+                    .kitCard()
+                    .padding(.horizontal, CentraidGeometry.pageMargin)
+                }
+            } else {
+                ForEach(Array(form.fields.enumerated()), id: \.offset) { index, field in
+                    if !field.inlineWithPrevious || index == 0 { line(index) }
+                }
             }
             ForEach(Array(form.repeats.enumerated()), id: \.offset) { _, rep in
                 RoomRepeatView(repeatGroup: rep, callbacks: callbacks)
@@ -27,6 +49,56 @@ struct RoomFormBlock: View {
         }
         .padding(.vertical, 8)
     }
+
+    private func line(_ index: Int) -> some View {
+        RoomFieldView(field: form.fields[index], callbacks: callbacks)
+            .environment(\.choiceInline, inside(index))
+    }
+
+    private func mark(_ glyph: Centraid_Core_V1_RoomGlyph) -> Centraid_Core_V1_RoomMark {
+        var mark = Centraid_Core_V1_RoomMark()
+        mark.glyph = glyph
+        return mark
+    }
+
+    /// The fields' cards: each one that starts a group opens the next.
+    static func iconCards(_ fields: [Centraid_Core_V1_RoomField]) -> [[Int]] {
+        var cards: [[Int]] = []
+        for index in fields.indices where index == 0 || !fields[index].inlineWithPrevious {
+            if cards.isEmpty || fields[index].startsGroup { cards.append([]) }
+            cards[cards.count - 1].append(index)
+        }
+        return cards
+    }
+
+    /// The field drawn under the list above it ("On a date  Thursday 31 December").
+    private func inside(_ index: Int) -> AnyView? {
+        guard index + 1 < form.fields.count, form.fields[index + 1].inlineWithPrevious else { return nil }
+        return AnyView(RoomFieldView(field: form.fields[index + 1], callbacks: callbacks).environment(\.choiceInline, nil))
+    }
+}
+
+private struct RoomCardFieldKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// The field is a row of an icon card: it draws on the card, with no box of its own.
+    var roomCardField: Bool {
+        get { self[RoomCardFieldKey.self] }
+        set { self[RoomCardFieldKey.self] = newValue }
+    }
+}
+
+private struct ChoiceInlineKey: EnvironmentKey {
+    static var defaultValue: AnyView? { nil }
+}
+
+extension EnvironmentValues {
+    var choiceInline: AnyView? {
+        get { self[ChoiceInlineKey.self] }
+        set { self[ChoiceInlineKey.self] = newValue }
+    }
 }
 
 struct RoomFieldView: View {
@@ -34,6 +106,9 @@ struct RoomFieldView: View {
     let callbacks: RoomCallbacks
 
     @State private var seq: UInt64 = 0
+    @Environment(\.roomCardField) private var inCard
+
+    private var margin: CGFloat { inCard ? 0 : CentraidGeometry.pageMargin }
 
     /// A switch or a choice has no placeholder to carry its hint, so it is a line under it.
     @ViewBuilder
@@ -43,12 +118,65 @@ struct RoomFieldView: View {
                 .kitType(.meta)
                 .foregroundStyle(Surface.meta)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, CentraidGeometry.pageMargin)
+                .padding(.horizontal, margin)
                 .accessibilityIdentifier("\(field.selectorID)-hint")
         }
     }
 
+    private var isNotice: Bool {
+        if case .text? = field.input { return false }
+        return field.hasAccessory && !field.note.isEmpty
+    }
+
+    /// THE NOTIFICATION NOTICE lives inside the Alert row's card: amber words, then an outlined pill.
+    private var notice: some View {
+        HStack(alignment: .center, spacing: 12) {
+            Text(field.note)
+                .kitType(.meta)
+                .foregroundStyle(StateColor.amber.text)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button { callbacks.tap(field.accessory.selectorID) } label: {
+                Text(field.accessory.label)
+                    .kitType(.meta)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Surface.ink)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                    .overlay(Capsule().stroke(Surface.ink, lineWidth: 1.5))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier(field.accessory.selectorID)
+        }
+        .padding(.horizontal, CentraidGeometry.pageMargin)
+        .accessibilityIdentifier("\(field.selectorID)-notice")
+    }
+
     var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            fieldStack
+            if isNotice { notice }
+        }
+            .overlay(alignment: .bottomTrailing) {
+                if field.hasAccessory && !isNotice {
+                    Button { callbacks.tap(field.accessory.selectorID) } label: {
+                        Text(field.accessory.label)
+                            .kitType(.meta)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(AppAccent.shell.text)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.trailing, CentraidGeometry.pageMargin - 4)
+                    .accessibilityIdentifier(field.accessory.selectorID)
+                }
+            }
+    }
+
+    private var fieldStack: some View {
         VStack(alignment: .leading, spacing: 4) {
             switch field.input {
             case .text(let text)?:
@@ -65,9 +193,12 @@ struct RoomFieldView: View {
                     onEdit: { nextSeq, value in
                         callbacks.change(field.selectorID, nextSeq, .text(value))
                     },
+                    suffix: field.suffix,
+                    preview: field.hasPreview ? field.preview : nil,
+                    prominent: field.required,
                     onTap: callbacks.tap
                 )
-                .padding(.horizontal, CentraidGeometry.pageMargin)
+                .padding(.horizontal, margin)
 
             case .money(let money)?:
                 RoomMoneyField(
@@ -76,11 +207,11 @@ struct RoomFieldView: View {
                     error: field.error,
                     focusedOnAppear: field.focused,
                     money: money,
-                    onMinor: { nextSeq, minor in
-                        callbacks.change(field.selectorID, nextSeq, .integer(minor))
+                    onEntry: { nextSeq, entry in
+                        callbacks.change(field.selectorID, nextSeq, .text(entry))
                     }
                 )
-                .padding(.horizontal, CentraidGeometry.pageMargin)
+                .padding(.horizontal, margin)
 
             case .moment(let moment)?:
                 RoomMomentField(
@@ -92,7 +223,7 @@ struct RoomFieldView: View {
                         callbacks.change(field.selectorID, nextSeq, .moment(value))
                     }
                 )
-                .padding(.horizontal, CentraidGeometry.pageMargin)
+                .padding(.horizontal, margin)
 
             case .choice(let choice)?:
                 RoomChoiceBlock(choice: choice, callbacks: callbacks)
@@ -113,7 +244,7 @@ struct RoomFieldView: View {
                         .foregroundStyle(Surface.ink)
                 }
                 .kitToggle()
-                .padding(.horizontal, CentraidGeometry.pageMargin)
+                .padding(.horizontal, margin)
                 .frame(minHeight: CentraidGeometry.targetMinCoarse)
                 .accessibilityIdentifier(field.selectorID)
                 fieldHint
@@ -127,7 +258,7 @@ struct RoomFieldView: View {
                     error: field.error,
                     onTap: callbacks.tap
                 )
-                .padding(.horizontal, CentraidGeometry.pageMargin)
+                .padding(.horizontal, margin)
 
             case .file(let pick)?:
                 RoomPickField(
@@ -138,7 +269,7 @@ struct RoomFieldView: View {
                     error: field.error,
                     onTap: callbacks.tap
                 )
-                .padding(.horizontal, CentraidGeometry.pageMargin)
+                .padding(.horizontal, margin)
 
             case .secret(let secret)?:
                 RoomSecretField(
@@ -153,7 +284,7 @@ struct RoomFieldView: View {
                     },
                     onTap: callbacks.tap
                 )
-                .padding(.horizontal, CentraidGeometry.pageMargin)
+                .padding(.horizontal, margin)
 
             case nil:
                 EmptyView()
@@ -225,6 +356,24 @@ private struct RoomMomentField: View {
         )
     }
 
+    private func momentChip(_ words: String, components: DatePickerComponents, suffix: String) -> some View {
+        Text(words)
+            .kitType(.row)
+            .foregroundStyle(Surface.ink)
+            .padding(.horizontal, 12)
+            .frame(minHeight: CentraidGeometry.targetMinCoarse - 4)
+            .background(Surface.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay {
+                DatePicker("", selection: selection, displayedComponents: components)
+                    .labelsHidden()
+                    .environment(\.locale, Locale(identifier: "en_GB"))
+                    .colorMultiply(.clear)
+                    .accessibilityLabel("\(label), \(words)")
+                    .accessibilityIdentifier("\(selectorID)-\(suffix)")
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
     @ViewBuilder
     private var clearButton: some View {
         if moment.clearable, !moment.value.isEmpty {
@@ -265,6 +414,21 @@ private struct RoomMomentField: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier(selectorID)
+            } else if moment.chips {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(label)
+                        .kitType(.row)
+                        .foregroundStyle(Surface.ink)
+                        .accessibilityHidden(true)
+                    HStack(spacing: 8) {
+                        momentChip(moment.dayLabel, components: [.date], suffix: "day")
+                        if !moment.timeLabel.isEmpty {
+                            momentChip(moment.timeLabel, components: [.hourAndMinute], suffix: "time")
+                        }
+                        Spacer(minLength: 0)
+                        clearButton
+                    }
+                }
             } else if dynamicTypeSize >= Theme.reflowSize {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(label)
@@ -327,7 +491,38 @@ private struct RoomPickField: View {
     let error: String
     let onTap: (String) -> Void
 
+    @Environment(\.roomCardField) private var inCard
+
+    @ViewBuilder
+    private var cardRow: some View {
+        Button { onTap(selectorID) } label: {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(label)
+                        .kitType(.row)
+                        .foregroundStyle(Surface.ink)
+                    if !display.isEmpty {
+                        Text(display)
+                            .kitType(.meta)
+                            .foregroundStyle(Surface.meta)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 8)
+                CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 14)
+            }
+            .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(selectorID)
+    }
+
     var body: some View {
+        if inCard { cardRow } else { boxed }
+    }
+
+    private var boxed: some View {
         VStack(alignment: .leading, spacing: 6) {
             if !label.isEmpty {
                 Text(label)

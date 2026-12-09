@@ -106,6 +106,7 @@ catalog! {
     plain property_key_required = ("Enter a property name.", "Enter a property name.");
     plain property_remove = ("Remove property", "Remove property");
     plain property_saved = ("Properties saved", "Properties saved");
+    plain note_noun = ("note", "note");
     plain missing_title = ("No note called {title}", "No note called {title}");
     plain missing_create = ("Create note", "Create note");
 
@@ -123,10 +124,16 @@ catalog! {
     plain format_bullet_list = ("Bulleted list", "Bulleted list");
     plain format_code = ("Code", "Code");
     plain format_link = ("Link", "Link");
+    plain format_style = ("Text style", "Text style");
+    plain format_add_tag = ("Add a tag", "Add a tag");
+    plain format_hide_keyboard = ("Hide keyboard", "Hide keyboard");
     plain format_mention = ("Mention", "Mention");
     plain field_journal_on = ("Journal date", "Journal date");
-    plain field_mood = ("Mood", "Mood");
-    plain field_entry = ("Entry", "Entry");
+    plain search_edited = ("Edited {date}", "Edited {date}");
+    plain search_tagged = ("Tagged {tag}", "Tagged {tag}");
+    plain search_in_book = ("In {title}", "In {title}");
+    plain field_mood = ("Mood (required)", "Mood (required)");
+    plain field_entry = ("Entry (required)", "Entry (required)");
     plain entry_saved = ("Entry saved", "Entry saved");
     plain field_notebook_name = ("Notebook name", "Notebook name");
     plain field_tag_name = ("Tag name", "Tag name");
@@ -139,7 +146,18 @@ catalog! {
     plain tag_merged = ("Tags merged", "Tags merged");
     plain shared = ("Ready to share", "Ready to share");
     plain import_note = ("Choose Markdown files to import.", "Choose Markdown files to import.");
-    plain import_summary = ("Imported {notes} notes, skipped {skipped}, ignored {ignored}.", "Imported {notes} notes, skipped {skipped}, ignored {ignored}.");
+    counted import_done = ("Imported 1 note.", "Imported {n} notes.");
+    plain import_title = ("Import notes", "Import notes");
+    plain import_intro = ("Markdown or text files, or a folder. Links and tags come along.", "Markdown or text files, or a folder. Links and tags come along.");
+    plain import_ready = ("Ready to import", "Ready to import");
+    plain import_count_notes = ("Notes", "Notes");
+    plain import_count_links = ("Links", "Links");
+    plain import_count_tags = ("Tags", "Tags");
+    plain import_count_notebooks = ("Notebooks", "Notebooks");
+    plain import_count_unresolved = ("Links to nothing yet", "Links to nothing yet");
+    plain import_count_skipped = ("Already here", "Already here");
+    counted import_confirm = ("Import 1 note", "Import {n} notes");
+    plain import_again = ("Choose again", "Choose again");
     plain import_failed = ("This file could not be imported.", "This file could not be imported.");
 
     plain trash_notebook_title = ("Move notebook to trash?", "Move notebook to trash?");

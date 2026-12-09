@@ -1,5 +1,14 @@
 package dev.centraid.android.screens
 
+import kotlinx.coroutines.flow.first
+import centraid.core.v1.HomeEvent
+import centraid.core.v1.WordsRestoreBytes
+import centraid.core.v1.WordsEnterEvent
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.platform.LocalConfiguration
+import dev.centraid.android.kit.BandSearchKey
 import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -30,6 +39,9 @@ import centraid.core.v1.NavPopped
 import centraid.core.v1.NavPush
 import centraid.core.v1.NavSelectTab
 import centraid.core.v1.RoomKind
+import centraid.core.v1.RoomShown
+import centraid.core.v1.RoomEvent
+import centraid.core.v1.RoomDismissed
 import centraid.core.v1.Route
 import centraid.core.v1.ScreenEvent
 import dev.centraid.android.kit.BackupCheckScreen
@@ -61,11 +73,43 @@ internal class RustRoot {
     private var screens: Screens? by mutableStateOf(null)
     private var rooms: RoomClient? by mutableStateOf(null)
 
+    /** The stack depth of a page Rust said opens as a sheet (`Route.sheet`), over the page that asked for it. */
+    private var sheetDepth by mutableStateOf(-1)
+
     fun attach(open: AppSession.Open, scope: CoroutineScope) {
         this.session = open
         this.scope = scope
         screens = open.screens
         rooms = open.rooms
+        scope.launch {
+            open.core.events.collect { event ->
+                val bytes = event.restore_bytes ?: return@collect
+                val runtime = screens ?: return@collect
+                runtime.views.value.forEach { (instance, view) ->
+                    if (view.words_enter != null) {
+                        runtime.send(
+                            instance,
+                            ScreenEvent(
+                                words_enter = WordsEnterEvent(
+                                    restore_bytes = WordsRestoreBytes(done = bytes.done, total = bytes.total),
+                                ),
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+        // A damaged vault was reopened to be restored: go straight to the restore entry, as iOS does.
+        if (AppSession.restoreAsked.value) {
+            AppSession.restoreAskTold()
+            scope.launch {
+                val runtime = screens ?: return@launch
+                val home = runtime.navigation.first { nav ->
+                    nav?.tabs?.firstOrNull { it.tab == TAB }?.entries?.isNotEmpty() == true
+                }!!.tabs.first { it.tab == TAB }.entries.first().instance
+                runtime.send(home, ScreenEvent(home = HomeEvent(restore = HomeEvent.RestorePressed())))
+            }
+        }
     }
 
     fun detach() {
@@ -83,8 +127,15 @@ internal class RustRoot {
         screens?.navigation?.value?.tabs?.firstOrNull { tab -> tab.entries.any { it.instance == instance } }?.tab ?: TAB
 
     fun push(route: Route) {
+        // Backup is a band tab of its own; pushing it onto Home would lose the band.
+        if (route.backup_home != null && route.backup_home!!.gateway_id.isEmpty()) {
+            select(BACKUP_TAB)
+            return
+        }
         val runtime = screens ?: return
         val tab = activeTab()
+        // A page pushed from a sheet takes the sheet's place in the stack (Rust drops it), so it is not drawn as one.
+        sheetDepth = if (route.sheet) runtime.navigation.value?.tabs?.firstOrNull { it.tab == tab }?.entries?.size ?: -1 else -1
         scope?.launch { runtime.navigate(NavEvent(push = NavPush(tab = tab, route = route))) }
     }
 
@@ -106,6 +157,16 @@ internal class RustRoot {
             RoomClient.APPEARANCE_LIGHT -> false
             else -> phoneDark
         }
+    }
+
+    /** The photo library, whose grid runs under the status bar. */
+    @Composable
+    fun underStatusBar(): Boolean {
+        val roomClient = rooms ?: return false
+        val tab by roomClient.activeTab.collectAsState()
+        val shown by roomClient.tabs.collectAsState()
+        val grid = shown[tab]?.room?.ready?.blocks?.firstOrNull()?.photo_grid ?: return false
+        return grid.library && grid.viewer == null
     }
 
     @Composable
@@ -148,7 +209,21 @@ internal class RustRoot {
         if (top.instance == root.instance) {
             Column(Modifier.fillMaxSize().background(Surface.page)) {
                 Box(Modifier.weight(1f)) { Page(runtime, view, top.instance) }
-                navigation?.band?.let { band -> HomeBand(band.tabs, ::select) }
+                navigation?.band?.let { band -> HomeBand(band.tabs, ::select, searchKey = homeSearchKey()) }
+            }
+        } else if (sheetDepth == entries.size - 1 && entries.size >= 2) {
+            val under = entries[entries.size - 2]
+            val underView = views[under.instance]
+            if (underView != null && hasScreenView(underView)) Page(runtime, underView, under.instance)
+            dev.centraid.android.kit.SheetRoom(
+                title = "",
+                onDismiss = { pop(top.instance) },
+                expanded = true,
+                scrolls = false,
+            ) {
+                Box(Modifier.fillMaxWidth().height((LocalConfiguration.current.screenHeightDp * 0.85f).dp)) {
+                    Page(runtime, view, top.instance)
+                }
             }
         } else {
             Page(runtime, view, top.instance)
@@ -156,10 +231,25 @@ internal class RustRoot {
     }
 
     @Composable
+    private fun homeSearchKey(): BandSearchKey? {
+        val roomClient = rooms ?: return null
+        val shown by roomClient.tabs.collectAsState()
+        val home = shown[TAB] ?: return null
+        val selector = home.room?.band?.search_selector_id.orEmpty().ifEmpty { return null }
+        return BandSearchKey(KitWords.SEARCH) {
+            select(TAB)
+            scope?.launch { roomClient.tap(home.instance, selector) }
+        }
+    }
+
+    @Composable
     private fun RoomHost(roomClient: RoomClient) {
         val tabs by roomClient.tabs.collectAsState()
         val active by roomClient.activeTab.collectAsState()
-        val shown = tabs[active]
+        val unders by roomClient.underSheets.collectAsState()
+        val top = tabs[active]
+        val under = unders[active]?.takeIf { top?.room?.kind == RoomKind.ROOM_KIND_SHEET }
+        val shown = under ?: top
         val room = shown?.room
         if (shown == null || room == null) {
             Box(Modifier.fillMaxSize().background(Surface.page))
@@ -179,7 +269,15 @@ internal class RustRoot {
             }
         }
         val photoResolver = remember(roomClient, photoScopeKey) {
-            RoomPhotoContentResolver(photoScopeKey) { refs -> roomClient.resolvePhotoPaths(photoScopeKey, refs) }
+            RoomPhotoContentResolver(
+                scopeKey = photoScopeKey,
+                resolve = { refs -> roomClient.resolvePhotoPaths(photoScopeKey, refs) },
+                documentFile = roomClient::documentFile,
+                coversResolver = { refs -> roomClient.resolvePhotoPaths(photoScopeKey, refs, supersedes = false) },
+                resolveVideo = { ref ->
+                    roomClient.resolvePhotoPaths(photoScopeKey, listOf(ref), accepts = { it.startsWith("video/") })[ref]
+                },
+            )
         }
         DisposableEffect(roomClient, photoScopeKey) {
             roomClient.activatePhotoResolutionScope(photoScopeKey)
@@ -189,15 +287,26 @@ internal class RustRoot {
             LocalRoomPhotoContentResolver provides photoResolver,
             LocalRoomPhotoGridStateHolder provides photoGridStateHolder,
         ) {
-            key(shown.instance, room.key) {
-                RoomView(
-                    room = room,
-                    onTap = { selectorId -> scope?.launch { roomClient.tap(shown.instance, selectorId) } },
-                    onChange = { change -> scope?.launch { roomClient.change(shown.instance, change) } },
-                    onScrolled = { anchor, fraction -> scope?.launch { roomClient.scrolled(shown.instance, anchor, fraction) } },
-                    onCanvas = { event -> scope?.launch { roomClient.canvas(shown.instance, event) } },
-                )
-            }
+            RoomPresentation(roomClient, shown)
+            if (under != null && top != null) RoomPresentation(roomClient, top)
+        }
+    }
+
+    @Composable
+    private fun RoomPresentation(roomClient: RoomClient, shown: RoomShown) {
+        val room = shown.room ?: return
+        // A new note's key changes at its first autosave; remounting would drop the keyboard.
+        key(shown.instance, if (room.kind == RoomKind.ROOM_KIND_EDITOR) "editor" else room.key) {
+            RoomView(
+                room = room,
+                onTap = { selectorId -> scope?.launch { roomClient.tap(shown.instance, selectorId) } },
+                onChange = { change -> scope?.launch { roomClient.change(shown.instance, change) } },
+                onScrolled = { anchor, fraction -> scope?.launch { roomClient.scrolled(shown.instance, anchor, fraction) } },
+                onCanvas = { event -> scope?.launch { roomClient.canvas(shown.instance, event) } },
+                onDismissed = {
+                    scope?.launch { roomClient.send(shown.instance, RoomEvent(dismissed = RoomDismissed())) }
+                },
+            )
         }
     }
 
@@ -262,6 +371,7 @@ internal class RustRoot {
                 state = view.backup_home!!,
                 onEvent = { send(ScreenEvent(backup_home = it)) },
                 onOpen = open,
+                onBack = back,
             )
             view.backup_check != null -> BackupCheckScreen(
                 state = view.backup_check!!,
@@ -275,6 +385,7 @@ internal class RustRoot {
             view.words_enter != null -> WordsEnterPage(
                 state = view.words_enter!!,
                 onEvent = { send(ScreenEvent(words_enter = it)) },
+                onDone = back,
             )
             view.words_show != null -> WordsShowScreen(
                 state = view.words_show!!,
@@ -290,6 +401,7 @@ internal class RustRoot {
 
     private companion object {
         const val TAB = "home"
+        const val BACKUP_TAB = "backup"
     }
 }
 

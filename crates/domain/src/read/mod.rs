@@ -42,6 +42,8 @@ pub enum ParamTy {
     Text,
     /// A civil day, `YYYY-MM-DD`.
     Day,
+    /// A file's 32-byte content hash.
+    Hash,
     /// A whole number.
     Int,
 }
@@ -99,6 +101,17 @@ pub const fn desc_id(column: &'static str, param: &'static str) -> Key {
         param,
         ascending: false,
         term: ParamTy::Id,
+    }
+}
+
+/// A descending cursor key stored as a 32-byte content hash.
+#[must_use]
+pub const fn desc_hash(column: &'static str, param: &'static str) -> Key {
+    Key {
+        column,
+        param,
+        ascending: false,
+        term: ParamTy::Hash,
     }
 }
 

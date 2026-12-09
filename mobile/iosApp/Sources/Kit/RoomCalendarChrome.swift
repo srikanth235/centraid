@@ -14,7 +14,7 @@ struct RoomLeadChip: ToolbarContent {
                     }
                     Text(key.label)
                         .kitType(.row)
-                        .fontWeight(.semibold)
+                        .kitStrong()
                         .foregroundStyle(Surface.ink)
                         .lineLimit(1)
                         .fixedSize()

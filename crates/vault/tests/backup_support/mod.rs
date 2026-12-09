@@ -14,12 +14,14 @@ pub struct Rig {
     pub state: DeviceState,
     pub records_sink: std::cell::RefCell<MemoryStore>,
     pub keys: BackupKeys,
+    _pool: Option<std::sync::RwLockReadGuard<'static, ()>>,
 }
 
 pub const T0: u64 = 1_800_000_000_000;
 
 impl Rig {
     pub fn new(seed: &str) -> Self {
+        let pool = common::backup_memory_shared();
         let scratch = common::Scratch::founded_with_blobs(seed).expect("a vault");
         let state = DeviceState::open_beside(scratch.vault.path()).expect("a device state");
         Self {
@@ -27,6 +29,7 @@ impl Rig {
             state,
             records_sink: std::cell::RefCell::new(MemoryStore::new("desk")),
             keys: BackupKeys::from_root(&[0x42; 32], &[0x24; 32]),
+            _pool: pool,
         }
     }
 

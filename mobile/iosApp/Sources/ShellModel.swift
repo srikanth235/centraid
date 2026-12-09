@@ -345,6 +345,10 @@ final class ShellModel: ObservableObject {
 
     /// Push a route Rust built onto the shell's stack (a row's `route`).
     func open(_ route: Centraid_Core_V1_Route) {
+        if case .backupHome(let home)? = route.args, home.gatewayID.isEmpty {
+            screens?.selectTab(RustScreens.backupTab)
+            return
+        }
         if route.sheet {
             // ON THE STACK OF THE PLACE THE MEMBER IS IN, so Chat stays under its sheet.
             let place: String

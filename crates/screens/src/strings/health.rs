@@ -72,6 +72,7 @@ catalog! {
     plain more_export = ("Export", "Export");
     plain more_what_reads = ("What Health reads", "What Health reads");
     plain connect_title = ("Connect", "Connect");
+    plain connect_from = ("From {store}", "From {store}");
     plain connect_heading = ("Your daily totals, kept with you", "Your daily totals, kept with you");
     plain connect_body = ("Health reads the daily totals {store} keeps, from your watch, phone and apps, into your vault. Nothing is written back.", "Health reads the daily totals {store} keeps, from your watch, phone and apps, into your vault. Nothing is written back.");
     plain connect_steps = ("A total for each day", "A total for each day");
@@ -81,7 +82,7 @@ catalog! {
     plain connect_resting_hr = ("One reading a day", "One reading a day");
     plain connect_weight = ("Your latest each day", "Your latest each day");
     plain connect_workouts = ("Each one: kind, time, distance", "Each one: kind, time, distance");
-    plain connect_note = ("{store} asks about each one next. Change this any time in More.", "{store} asks about each one next. Change this any time in More.");
+    plain connect_note = ("{store} asks about each one next. Change this any time in More. Health starts with a year of days and 90 days of workouts.", "{store} asks about each one next. Change this any time in More. Health starts with a year of days and 90 days of workouts.");
     plain connect_action = ("Connect to {store}", "Connect to {store}");
     plain follow_health_note = ("Connect your phone's health data to read it here.", "Connect your phone's health data to read it here.");
     plain export_title = ("Export health data", "Export health data");
@@ -184,6 +185,5 @@ catalog! {
     plain discard_body = ("Your unsaved edits will be lost.", "Your unsaved edits will be lost.");
     plain discard_confirm = ("Discard", "Discard");
     plain discard_keep = ("Keep editing", "Keep editing");
-    plain earlier_versions_summary = ("Earlier versions", "Earlier versions");
     plain mentioned_heading = ("Mentioned in", "Mentioned in");
 }

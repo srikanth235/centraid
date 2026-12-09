@@ -89,6 +89,7 @@ struct Entry {
     body: String,
     blob: Option<String>,
     size: Option<i64>,
+    media_type: String,
 }
 
 struct Loaded {
@@ -115,6 +116,7 @@ fn load(b: &mut Build<'_>, kind: Kind, id: &str) -> Result<Loaded, String> {
                 body: note.body,
                 blob: None,
                 size: None,
+                media_type: String::new(),
             }
         }
         Kind::Doc => {
@@ -132,6 +134,7 @@ fn load(b: &mut Build<'_>, kind: Kind, id: &str) -> Result<Loaded, String> {
                 body: String::new(),
                 blob: Some(doc.blob),
                 size: Some(doc.size),
+                media_type: doc.media_type,
             }
         }
     };
@@ -162,6 +165,7 @@ fn load(b: &mut Build<'_>, kind: Kind, id: &str) -> Result<Loaded, String> {
             },
             blob: version.blob.clone(),
             size: version.blob_size,
+            media_type: entries[0].media_type.clone(),
         });
     }
     let shown = if versions.len() > SHOWN {
@@ -193,12 +197,19 @@ fn day_heading(door: &dyn Door, instant: &str) -> String {
 
 /// `Today · 09:15`.
 fn page_title(door: &dyn Door, instant: &str) -> String {
+    let day = local_day(door, instant);
+    let today = door.today();
+    let near = [0, 1, -1]
+        .iter()
+        .any(|shift| civil::plus_days(&today, *shift).as_deref() == Some(day.as_str()));
+    let heading = if near {
+        civil::relative_day(EN, &day, &today)
+    } else {
+        civil::short_day(EN, &day)
+    };
     fill(
         &shared::version_when(EN),
-        &[
-            ("day", &day_heading(door, instant)),
-            ("time", &clock(door, instant)),
-        ],
+        &[("day", &heading), ("time", &clock(door, instant))],
     )
 }
 
@@ -506,6 +517,18 @@ impl RoomScreen for HistoryPage {
                     .build();
             }
         };
+        if self.kind == Kind::Doc && loaded.entries.iter().all(|entry| entry.seq.is_none()) {
+            return room(wire::RoomKind::PushedPage, &self.key)
+                .title(&shared::versions_title(EN))
+                .back_from(b, &self.parent_title)
+                .ready(vec![blocks::empty(
+                    super::blocks::glyph("History", ""),
+                    &shared::empty_versions_title(EN),
+                    &doc_words::versions_empty_body(EN),
+                    None,
+                )])
+                .build();
+        }
         let mut groups: Vec<(String, Vec<wire::RoomBlock>)> = Vec::new();
         for at in 0..loaded.shown {
             let entry = &loaded.entries[at];
@@ -747,16 +770,17 @@ impl RoomScreen for VersionPage {
         let mut content = Vec::new();
         match self.kind {
             Kind::Note => {
-                content.push(blocks::rich_prose("", vec![legend()]));
-                content.push(blocks::rich_prose(
-                    &note_text(entry),
-                    marked_lines(entry, older),
-                ));
+                let words = blocks::rich_prose(&note_text(entry), marked_lines(entry, older));
+                for (id, held) in [
+                    ("section/legend", blocks::rich_prose("", vec![legend()])),
+                    ("section/words", words),
+                ] {
+                    content.push(blocks::section(&mut b.sel, id, "").block(held).into_block());
+                }
             }
             Kind::Doc => {
                 let newer = at.checked_sub(1).map(|newer| &loaded.entries[newer]);
-                let mut hero = blocks::hero(&entry.title)
-                    .line(&doc_words::version_note(EN))
+                let mut hero = blocks::hero(&super::versions::when(b.door, &entry.ended))
                     .line(&size_words(entry.size));
                 if let Some(newer) = newer.filter(|newer| newer.blob != entry.blob) {
                     hero = hero.line(&fill(
@@ -768,10 +792,44 @@ impl RoomScreen for VersionPage {
                     ));
                 }
                 content.push(hero.block());
+                content.push(
+                    blocks::section(&mut b.sel, "section/version-note", "")
+                        .style(wire::RoomSectionStyle::Card)
+                        .block(blocks::prose(&doc_words::version_note(EN)))
+                        .into_block(),
+                );
+                let kind = super::doc_kind::kind_of(&entry.media_type, &entry.title);
+                let drawn = (kind.drawn_whole() || entry.media_type.starts_with("text/"))
+                    && entry
+                        .size
+                        .is_some_and(|size| size <= super::docs::PREVIEW_MAX_BYTES);
+                let blob = entry.blob.clone().filter(|_| drawn).unwrap_or_default();
+                let thumb = wire::RoomThumb {
+                    r#ref: String::new(),
+                    alt: entry.title.clone(),
+                    hue_key: "docs".to_owned(),
+                    media_type: if blob.is_empty() {
+                        String::new()
+                    } else {
+                        entry.media_type.clone()
+                    },
+                    content_hash: blob,
+                    text: String::new(),
+                };
+                let mut card = blocks::media(
+                    &mut b.sel,
+                    "version/file",
+                    wire::RoomMediaKind::File,
+                    thumb,
+                    Handler::Tag("file".to_owned()),
+                );
+                card.caption.clone_from(&entry.title);
+                content.push(blocks::media_block(card));
             }
         }
+        let mut foot = Vec::new();
         if entry.seq.is_some() {
-            content.push(blocks::prose(&shared::history_restore_line(EN)));
+            foot.push(blocks::prose(&shared::history_restore_line(EN)));
         }
         let mut pills = Vec::new();
         if self.kind == Kind::Note {
@@ -795,7 +853,13 @@ impl RoomScreen for VersionPage {
             pills.push(restore);
         }
         if !pills.is_empty() {
-            content.push(blocks::action_pills(pills));
+            foot.push(blocks::action_pills(pills));
+            content.push(
+                blocks::section(&mut b.sel, "section/version-foot", "")
+                    .pinned()
+                    .blocks(foot)
+                    .into_block(),
+            );
         }
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&page_title(b.door, &entry.ended))
@@ -843,6 +907,7 @@ mod tests {
             body: body.to_owned(),
             blob: None,
             size: None,
+            media_type: String::new(),
         }
     }
 

@@ -1,5 +1,11 @@
 package dev.centraid.android.screens.words
 
+import dev.centraid.android.kit.Surface
+import dev.centraid.android.kit.StateColor
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -34,11 +40,14 @@ import dev.centraid.design.KitWords
 @Composable
 internal fun VaultDamagedScreen(onRestore: () -> Unit) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 32.dp),
+        Modifier.fillMaxSize().background(Surface.page).verticalScroll(rememberScrollState()).padding(horizontal = 32.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        CentraidIcon("AlertCircle", centraidResource(R.color.centraid_text_ink), size = 32.dp)
+        Box(
+            Modifier.size(64.dp).background(StateColor.Amber.text.copy(alpha = 0.14f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) { CentraidIcon("AlertCircle", StateColor.Amber.text, size = 32.dp) }
         Text(
             KitWords.VAULT_DAMAGED_TITLE,
             modifier = Modifier.semantics { heading() }.testTag("vault-damaged-title"),
@@ -54,13 +63,7 @@ internal fun VaultDamagedScreen(onRestore: () -> Unit) {
             fontSize = tokenSp(R.dimen.centraid_text_row),
             textAlign = TextAlign.Center,
         )
-        Text(
-            KitWords.VAULT_DAMAGED_SAFE,
-            modifier = Modifier.testTag("vault-damaged-safe"),
-            color = centraidResource(R.color.centraid_text_ink),
-            fontSize = tokenSp(R.dimen.centraid_text_row),
-            textAlign = TextAlign.Center,
-        )
+        WordsCallout(KitWords.VAULT_DAMAGED_SAFE, StateColor.Amber, testTag = "vault-damaged-safe")
         KitPillButton(
             label = KitWords.VAULT_DAMAGED_RESTORE,
             onPress = onRestore,

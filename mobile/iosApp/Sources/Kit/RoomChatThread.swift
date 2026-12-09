@@ -26,7 +26,7 @@ struct RoomChatThreadBlock: View {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     if dictation.listening {
                         ChatListeningView(label: thread.composer.listeningLabel, level: dictation.level, transcript: dictation.transcript)
-                    } else if thread.hasSetup {
+                    } else if thread.hasSetup, thread.messages.isEmpty {
                         ChatSetupView(setup: thread.setup, onTap: onTap)
                     }
                     if !thread.intro.isEmpty {
@@ -95,6 +95,9 @@ struct RoomChatThreadBlock: View {
             }
             if thread.hasBanner {
                 banner(thread.banner)
+            }
+            if thread.hasSetup, !thread.messages.isEmpty, !dictation.listening {
+                ChatSetupView(setup: thread.setup, onTap: onTap, compactTop: true)
             }
             if thread.hasComposer {
                 composerArea(thread.composer)
@@ -295,7 +298,7 @@ struct RoomChatThreadBlock: View {
                 .foregroundStyle(Surface.meta)
                 .frame(maxWidth: .infinity, alignment: message.mine ? .trailing : .leading)
         }
-        if !message.mine, !message.actions.isEmpty {
+        if !message.actions.isEmpty {
             HStack(spacing: 4) {
                 ForEach(message.actions, id: \.selectorID) { action in
                     Button { onTap(action.selectorID) } label: {
@@ -308,8 +311,8 @@ struct RoomChatThreadBlock: View {
                     .accessibilityIdentifier(action.selectorID)
                 }
             }
-            .padding(.leading, -12)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(message.mine ? .trailing : .leading, -12)
+            .frame(maxWidth: .infinity, alignment: message.mine ? .trailing : .leading)
         }
     }
 
@@ -590,6 +593,7 @@ private struct ChatBottomEdgeKey: PreferenceKey {
 struct ChatSetupView: View {
     let setup: Centraid_Core_V1_RoomChatSetup
     let onTap: (String) -> Void
+    var compactTop = false
 
     private var progressPhase: Bool {
         setup.phase == .downloading || setup.phase == .paused || setup.phase == .waitingWifi
@@ -598,9 +602,10 @@ struct ChatSetupView: View {
     var body: some View {
         VStack(alignment: progressPhase ? .leading : .center, spacing: 12) {
             if !setup.icon.isEmpty {
-                Circle().fill(Surface.fill)
+                let warn = setup.icon == "AlertTriangle"
+                Circle().fill(warn ? StateColor.amber.tint : Surface.fill)
                     .frame(width: 56, height: 56)
-                    .overlay(CentraidIconView(iconKey: setup.icon, tint: Surface.ink, size: 24))
+                    .overlay(CentraidIconView(iconKey: setup.icon, tint: warn ? StateColor.amber.text : Surface.ink, size: 24))
             }
             if setup.phase == .checking {
                 ProgressView()
@@ -632,7 +637,7 @@ struct ChatSetupView: View {
             actions
         }
         .padding(.horizontal, 12)
-        .padding(.top, 72)
+        .padding(.top, compactTop ? 8 : 72)
         .frame(maxWidth: .infinity)
         .accessibilityIdentifier("chat-setup")
         .sheet(isPresented: .constant(setup.hasAsk)) {
@@ -648,11 +653,11 @@ struct ChatSetupView: View {
             GeometryReader { geometry in
                 ZStack(alignment: .leading) {
                     Capsule().fill(Surface.line)
-                    Capsule().fill(AppAccent("").fill)
+                    Capsule().fill(Surface.ink)
                         .frame(width: geometry.size.width * CGFloat(min(progress.fractionMilli, 1000)) / 1000)
                 }
             }
-            .frame(height: 8)
+            .frame(height: 4)
             HStack {
                 Text(progress.label)
                 Spacer()

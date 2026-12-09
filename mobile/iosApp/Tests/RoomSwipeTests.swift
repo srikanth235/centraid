@@ -30,4 +30,19 @@ final class RoomSwipeTests: XCTestCase {
         XCTAssertEqual(RoomSwipeMath.keyWidth(label: 112.3), 113)
         XCTAssertEqual(RoomSwipeMath.reach(translation: -400, wasOpen: false, key: 113), 113)
     }
+
+    func testASwipeMostOfTheWayAcrossPerformsTheKey() {
+        XCTAssertTrue(RoomSwipeMath.performs(translation: -300, wasOpen: false, key: key, row: 390))
+        XCTAssertFalse(RoomSwipeMath.performs(translation: -120, wasOpen: false, key: key, row: 390))
+        XCTAssertFalse(RoomSwipeMath.performs(translation: -400, wasOpen: false, key: key, row: 0))
+    }
+
+    func testADropNamesTheMovableRowItNowStandsBefore() {
+        let rows = ["a", "b", "", "c"].map { id in
+            Centraid_Core_V1_RoomRow.with { $0.selectorID = id; $0.moveSelectorID = id.isEmpty ? "" : "\(id)/move" }
+        }
+        XCTAssertEqual(RoomReorder.before(rows: rows, over: 0, lowerHalf: false), "a")
+        XCTAssertEqual(RoomReorder.before(rows: rows, over: 1, lowerHalf: true), "c")
+        XCTAssertEqual(RoomReorder.before(rows: rows, over: 3, lowerHalf: true), "")
+    }
 }

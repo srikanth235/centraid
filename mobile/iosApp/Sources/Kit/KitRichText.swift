@@ -7,6 +7,9 @@ struct KitRichText: View {
     let lines: [Centraid_Core_V1_RoomRichLine]
     let onTap: (String) -> Void
 
+    @Environment(\.appAccent) private var accent
+    @Environment(\.displayScale) private var displayScale
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
@@ -65,8 +68,8 @@ struct KitRichText: View {
             } label: {
                 ZStack {
                     if line.done {
-                        Circle().fill(AppAccent.shell.fill)
-                        CentraidIconView(iconKey: "Check", tint: AppAccent.shell.onFill, size: 12)
+                        Circle().fill(accent.fill)
+                        CentraidIconView(iconKey: "Check", tint: accent.onFill, size: 12)
                     } else {
                         Circle().strokeBorder(Surface.meta, lineWidth: 1.6)
                     }
@@ -97,13 +100,50 @@ struct KitRichText: View {
         let tint = line.spans
             .first { !$0.selectorID.isEmpty }
             .map { AppAccent($0.hueKey).text } ?? Surface.ink
-        return Text(Self.attributed(line.spans, strong: strong))
+        return Self.text(line.spans, strong: strong, displayScale: displayScale)
             .tint(tint)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     static let scheme = "centraid-rich"
+
+    /// A line whose people mentions lead with a person glyph on the chip's tint: the glyph is an image
+    /// inside the text, so the line is concatenated from runs that each keep their own colour.
+    @MainActor
+    static func text(
+        _ spans: [Centraid_Core_V1_RoomRichSpan],
+        strong: Bool,
+        displayScale: CGFloat
+    ) -> Text {
+        var out = Text("")
+        var run: [Centraid_Core_V1_RoomRichSpan] = []
+        func flush() {
+            if !run.isEmpty {
+                out = out + Text(attributed(run, strong: strong))
+                run.removeAll()
+            }
+        }
+        for span in spans {
+            if span.kind == .mention, !span.hueKey.isEmpty {
+                flush()
+                let accent = AppAccent(span.hueKey)
+                let glyph = ZStack {
+                    Rectangle().fill(accent.tint ?? Surface.fill)
+                    CentraidIconView(iconKey: "User", tint: accent.text, size: 14)
+                }
+                .frame(width: 22, height: 22)
+                let renderer = ImageRenderer(content: glyph)
+                renderer.scale = displayScale
+                if let image = renderer.uiImage {
+                    out = out + Text(Image(uiImage: image)).baselineOffset(-4)
+                }
+            }
+            run.append(span)
+        }
+        flush()
+        return out
+    }
 
     static func attributed(
         _ spans: [Centraid_Core_V1_RoomRichSpan],

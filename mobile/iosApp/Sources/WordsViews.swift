@@ -142,6 +142,18 @@ struct WordsEntryView: View {
             ) {
                 WordsHead(title: state.title, lead: state.body)
 
+                if !state.recordsLabel.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(state.recordsLabel).kitType(.meta).foregroundStyle(Surface.body)
+                        ProgressView(value: Double(min(state.recordsMilli, 1000)), total: 1000)
+                            .tint(AppAccent.shell.fill)
+                        Text(state.recordsValue).kitType(.meta).foregroundStyle(Surface.meta)
+                    }
+                    .padding(.top, 16)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("words-records")
+                }
+
                 // A HELD KEY IS ALREADY HERE: say so, and where it came from.
                 if held {
                     WordsHeldCard(found: state.heldFound, place: state.heldPlace)
@@ -411,7 +423,7 @@ private struct WordsHeldCard: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(found)
                     .kitType(.row)
-                    .fontWeight(.semibold)
+                    .kitStrong()
                     .foregroundStyle(Surface.ink)
                 if !place.isEmpty {
                     Text(place)
@@ -724,7 +736,7 @@ struct WordsCallout: View {
                 .accessibilityHidden(true)
             Text(text)
                 .kitType(.row)
-                .foregroundStyle(state.text)
+                .foregroundStyle(state == .red ? Surface.ink : state.text)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
@@ -766,7 +778,7 @@ struct WordsTonalButton: View {
                 }
                 Text(label)
                     .kitType(.row)
-                    .fontWeight(.semibold)
+                    .kitStrong()
             }
             .foregroundStyle(enabled ? accent.text : Surface.meta)
             .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse)
@@ -852,7 +864,7 @@ private struct ShownWords: View {
                         .foregroundStyle(Surface.meta)
                     Text(cell.word)
                         .kitType(.row)
-                        .fontWeight(.semibold)
+                        .kitStrong()
                         .foregroundStyle(Surface.ink)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)

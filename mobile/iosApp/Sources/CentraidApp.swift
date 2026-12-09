@@ -90,12 +90,40 @@ struct CentraidApp: App {
     }
 }
 
+/// THE BACKUP PLACE: a band tab of its own, so its page stands on the band and has no back key
+/// (design/behaviour.md § App roots); the other two places are rooms under `RoomHostView`.
+private struct BackupPlaceView: View {
+    let shell: ShellModel
+    @ObservedObject var store: ScreenStore
+
+    var body: some View {
+        if store.navigation?.selectedTab == RustScreens.backupTab,
+           let instance = store.entries(of: RustScreens.backupTab).first?.instance {
+            RustScreenView(shell: shell, store: store, instance: instance, entry: nil)
+                .background(Surface.page.ignoresSafeArea())
+                .overlay(alignment: .bottom) {
+                    HomeBand(
+                        places: (store.navigation?.band.tabs ?? []).map { tab in
+                            BandPlace(id: tab.tab, label: tab.label, spoken: tab.spoken, iconKey: tab.iconKey, selected: tab.selected)
+                        },
+                        onSelect: { store.selectTab($0) }
+                    )
+                }
+        }
+    }
+}
+
 private struct ShellRoot: View {
     @ObservedObject var shell: ShellModel
 
     var body: some View {
         if let rooms = shell.rooms {
             RoomHostView(store: rooms)
+                .overlay {
+                    if let screens = shell.screens {
+                        BackupPlaceView(shell: shell, store: screens)
+                    }
+                }
         } else if shell.vaultDamaged {
             VaultDamagedView()
         } else {

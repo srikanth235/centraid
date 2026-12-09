@@ -9,7 +9,6 @@ use centraid_domain::read::Args;
 
 use super::blocks::{self, glyph};
 use super::calendar::{self, now_minute_of};
-use super::docs;
 use super::first;
 use super::frame::{self, room};
 use super::health;
@@ -400,6 +399,7 @@ impl Home {
                 r#ref: id,
                 alt: title,
                 hue_key: "photos".to_owned(),
+                ..Default::default()
             })
             .collect();
         let total = live_counts
@@ -713,6 +713,11 @@ impl Home {
         let Some(first) = newest.rows.into_iter().next() else {
             return self.unknown(widget);
         };
+        let added_day = b
+            .door
+            .wall_time(&first.at)
+            .unwrap_or_else(|| first.at.clone());
+        let added_day = added_day.get(..10).unwrap_or(&added_day).to_owned();
         let total = live_counts
             .and_then(|counts| counts.get("document"))
             .copied()
@@ -728,7 +733,10 @@ impl Home {
             &format!("{total} {noun}"),
             wire::room_widget::Face::Line(wire::RoomWidgetLine {
                 title: first.title,
-                meta: docs::format_bytes(first.size),
+                meta: fill(
+                    &home_words::tile_docs_added(EN),
+                    &[("date", &crate::kit::civil::short_date(EN, &added_day))],
+                ),
             }),
         )
     }
@@ -946,6 +954,7 @@ impl RoomScreen for Home {
             },
             containers: Vec::new(),
             ask: None,
+            verbatim: true,
             ..wire::RoomSearch::default()
         };
 

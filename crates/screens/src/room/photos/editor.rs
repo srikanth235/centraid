@@ -247,6 +247,7 @@ impl RoomScreen for PhotoEditor {
                 r#ref: photo.id.clone(),
                 alt: photo.title.clone(),
                 hue_key: "photos".to_owned(),
+                ..Default::default()
             }),
             aspect_milli: turned_aspect,
             quarters: self.plan.quarters % 4,
@@ -257,10 +258,25 @@ impl RoomScreen for PhotoEditor {
             crop_h_milli,
             straighten: self.plan.straighten,
             hint: words::edit_crop_hint(EN),
+            straighten_label: String::new(),
+            slider_only: false,
+        });
+        let slider = blocks::photo_crop(wire::RoomPhotoCrop {
+            selector_id: blocks::canvas(&mut b.sel, "edit/straighten", "crop"),
+            aspect_milli: turned_aspect,
+            quarters: self.plan.quarters % 4,
+            flip_horizontal: self.plan.flip,
+            crop_x_milli,
+            crop_y_milli,
+            crop_w_milli,
+            crop_h_milli,
+            straighten: self.plan.straighten,
             straighten_label: fill(
                 &words::edit_straighten(EN),
                 &[("degrees", &signed_degrees(i64::from(self.plan.straighten)))],
             ),
+            slider_only: true,
+            ..Default::default()
         });
         let mut content = vec![
             crop,
@@ -285,6 +301,7 @@ impl RoomScreen for PhotoEditor {
         if !status.is_empty() {
             content.push(blocks::prose(&status));
         }
+        content.push(slider);
         let mut tools = vec![
             blocks::row(
                 &mut b.sel,
@@ -302,18 +319,16 @@ impl RoomScreen for PhotoEditor {
             )
             .into_block(),
         ];
-        if self.plan.edited() {
-            tools.push(
-                blocks::row(
-                    &mut b.sel,
-                    "edit/reset",
-                    &words::edit_reset(EN),
-                    Handler::Tag("reset".to_owned()),
-                )
-                .mark(blocks::glyph_mark("Reset", "photos"))
-                .into_block(),
-            );
-        }
+        tools.push(
+            blocks::row(
+                &mut b.sel,
+                "edit/reset",
+                &words::edit_reset(EN),
+                Handler::Tag("reset".to_owned()),
+            )
+            .mark(blocks::glyph_mark("Reset", "photos"))
+            .into_block(),
+        );
         content.push(
             blocks::section(&mut b.sel, "edit/tools", "")
                 .blocks(tools)

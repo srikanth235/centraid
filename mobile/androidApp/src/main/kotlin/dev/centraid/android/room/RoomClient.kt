@@ -1,5 +1,6 @@
 package dev.centraid.android.room
 
+import okio.ByteString.Companion.decodeHex
 import android.os.Build
 import centraid.core.v1.DeviceGet
 import centraid.core.v1.DeviceRequest
@@ -14,6 +15,7 @@ import centraid.core.v1.RoomChange
 import centraid.core.v1.RoomEvent
 import centraid.core.v1.RoomOpen
 import centraid.core.v1.RoomLifecycle
+import centraid.core.v1.RoomKind
 import centraid.core.v1.RoomLoading
 import centraid.core.v1.Room
 import centraid.core.v1.RoomRequest
@@ -75,6 +77,7 @@ internal class RoomClient internal constructor(
     /** Invalidates a pending native owner prompt before its cancelled callback can reach Core. */
     private val ownerPromptCancellationRevision = AtomicLong(0)
     private val byTab = MutableStateFlow<Map<String, RoomShown>>(emptyMap())
+    private val underByTab = MutableStateFlow<Map<String, RoomShown>>(emptyMap())
     private val selectedTab = MutableStateFlow(DEFAULT_TAB)
     private val appearanceState = MutableStateFlow(APPEARANCE_SYSTEM)
     private val noticeState = MutableStateFlow<List<String>>(emptyList())
@@ -90,6 +93,7 @@ internal class RoomClient internal constructor(
     private val roomEffectDispatcher = RoomShellEffectPerformer(::performShellEffect)
 
     val tabs: StateFlow<Map<String, RoomShown>> = byTab.asStateFlow()
+    val underSheets: StateFlow<Map<String, RoomShown>> = underByTab.asStateFlow()
     val activeTab: StateFlow<String> = selectedTab.asStateFlow()
     val appearance: StateFlow<String> = appearanceState.asStateFlow()
     val notices: StateFlow<List<String>> = noticeState.asStateFlow()
@@ -211,10 +215,15 @@ internal class RoomClient internal constructor(
         send(instance, RoomEvent(canvas = event))
 
     /** Resolve photo owner refs to existing, explicitly embeddable Store image paths. */
-    suspend fun resolvePhotoPaths(scopeKey: String, refs: List<String>): Map<String, String> {
+    suspend fun resolvePhotoPaths(
+        scopeKey: String,
+        refs: List<String>,
+        accepts: (String) -> Boolean = ::drawsWhole,
+        supersedes: Boolean = true,
+    ): Map<String, String> {
         val revision = synchronized(photoResolutionLock) {
             val state = activePhotoResolutionScopes[scopeKey] ?: return emptyMap()
-            ++state.requestRevision
+            if (supersedes) ++state.requestRevision
             state.scopeRevision to state.requestRevision
         }
         val paths = linkedMapOf<String, String>()
@@ -239,11 +248,11 @@ internal class RoomClient internal constructor(
             } ?: break
 
             currentCoroutineContext().ensureActive()
-            if (!isCurrentPhotoResolution(scopeKey, revision.first, revision.second)) return emptyMap()
+            if (!isCurrentPhotoResolution(scopeKey, revision.first, revision.second, supersedes)) return emptyMap()
             val asked = batch.toHashSet()
             response.urls.forEach { url ->
                 if (url.content_id !in asked || !url.embeddable ||
-                    url.source != ContentSource.CONTENT_SOURCE_STORE || !drawsWhole(url.media_type)
+                    url.source != ContentSource.CONTENT_SOURCE_STORE || !accepts(url.media_type)
                 ) {
                     return@forEach
                 }
@@ -256,7 +265,25 @@ internal class RoomClient internal constructor(
                 }
             }
         }
-        return if (isCurrentPhotoResolution(scopeKey, revision.first, revision.second)) paths else emptyMap()
+        return if (isCurrentPhotoResolution(scopeKey, revision.first, revision.second, supersedes)) paths else emptyMap()
+    }
+
+    /** The file a document preview draws from: the blob named by its hex hash, fetched into the Store when it is not there. */
+    suspend fun documentFile(contentHash: String): String? {
+        if (contentHash.length != 64 || !contentHash.all { it in "0123456789abcdefABCDEF" }) return null
+        val outcome = callCore(
+            Envelope(
+                request_id = 0,
+                request = Request(
+                    fetch_original = centraid.core.v1.FetchOriginalRequest(content_hash = contentHash.lowercase().decodeHex()),
+                ),
+            ),
+        )
+        val response = (outcome as? CoreOutcome.Answered)?.value?.response?.fetch_original ?: return null
+        val landed = response.outcome == centraid.core.v1.FetchOutcome.FETCH_OUTCOME_LANDED ||
+            response.outcome == centraid.core.v1.FetchOutcome.FETCH_OUTCOME_ALREADY_HELD
+        if (!landed || response.path.isEmpty()) return null
+        return withContext(Dispatchers.IO) { File(response.path).takeIf { it.isAbsolute && it.isFile }?.absolutePath }
     }
 
     fun activatePhotoResolutionScope(scopeKey: String) {
@@ -277,10 +304,10 @@ internal class RoomClient internal constructor(
         }
     }
 
-    private fun isCurrentPhotoResolution(scopeKey: String, scopeRevision: Long, requestRevision: Long): Boolean =
+    private fun isCurrentPhotoResolution(scopeKey: String, scopeRevision: Long, requestRevision: Long, supersedes: Boolean = true): Boolean =
         synchronized(photoResolutionLock) {
             val state = activePhotoResolutionScopes[scopeKey]
-            state != null && state.scopeRevision == scopeRevision && state.requestRevision == requestRevision
+            state != null && state.scopeRevision == scopeRevision && (!supersedes || state.requestRevision == requestRevision)
         }
 
     private class PhotoResolutionState(val scopeRevision: Long) {
@@ -298,6 +325,7 @@ internal class RoomClient internal constructor(
                 .maxOfOrNull { it.secure_epoch } ?: 0L
             minimumSecureEpoch = maxOf(minimumSecureEpoch, cachedEpoch) + 1L
             byTab.value = byTab.value.filterValues { it.room?.secure != true }
+            underByTab.value = underByTab.value.filterValues { it.room?.secure != true }
         }
         sendLock.withLock {
             val outcome = callCore(
@@ -591,6 +619,24 @@ internal class RoomClient internal constructor(
             if (tab == CHAT_TAB && chatRoomsShown.add(shown.instance)) onChatRoomShown?.invoke()
             val current = byTab.value[tab]
             if (current?.instance == shown.instance && shown.revision <= current.revision) return
+            val sheet = shown.room?.kind == RoomKind.ROOM_KIND_SHEET
+            val covered = current?.room?.kind == RoomKind.ROOM_KIND_SHEET
+            if (covered && !sheet && shown.transition == RoomTransition.ROOM_TRANSITION_RELOAD &&
+                current?.instance != shown.instance
+            ) {
+                val under = underByTab.value[tab]
+                if (under?.instance == shown.instance && shown.revision > under.revision) {
+                    underByTab.value = underByTab.value +
+                        (tab to if (shown.room?.secure == true) maskedSecureSnapshot(shown) else shown)
+                }
+                return
+            }
+            underByTab.value = when {
+                !sheet -> underByTab.value - tab
+                current != null && !covered ->
+                    underByTab.value + (tab to if (current.room?.secure == true) maskedSecureSnapshot(current) else current)
+                else -> underByTab.value
+            }
             val inactiveSecureReload = shown.room?.secure == true &&
                 shown.transition == RoomTransition.ROOM_TRANSITION_RELOAD && selectedTab.value != tab
             if (inactiveSecureReload) ownerPromptCancellationRevision.incrementAndGet()

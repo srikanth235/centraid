@@ -81,6 +81,25 @@ fn a_restore_asks_the_owner_check_before_it_starts_and_only_a_pass_starts_it() {
     assert!(phone.enter().notice.contains("no passcode"));
 }
 
+#[test]
+fn a_running_restore_says_how_many_megabytes_of_records_are_back() {
+    use wire::owner_checked::Outcome as C;
+    let mut phone = filled(routes::restore(), Some(CODE));
+    phone.send_enter(K::Primary(wire::WordsPrimary {}));
+    phone.driver.answer_effect(owner_checked(C::Unavailable));
+    phone.serve();
+    assert!(phone.enter().records_value.is_empty());
+    phone.send_enter(K::RestoreBytes(wire::WordsRestoreBytes {
+        done: 38_000_000,
+        total: 120_000_000,
+    }));
+    phone.serve();
+    let shown = phone.enter();
+    assert_eq!(shown.records_label, "Records");
+    assert_eq!(shown.records_value, "38 of 120 MB");
+    assert_eq!(shown.records_milli, 316);
+}
+
 fn valid_words() -> String {
     words_a().join(" ")
 }

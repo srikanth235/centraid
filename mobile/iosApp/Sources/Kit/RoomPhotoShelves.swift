@@ -98,7 +98,7 @@ private struct RoomPhotoShelfCard: View {
         VStack(alignment: .leading, spacing: 0) {
             Text(shelf.title)
                 .kitType(.row)
-                .fontWeight(.semibold)
+                .kitStrong()
                 .foregroundStyle(Surface.ink)
                 .kitLineLimit()
                 .fixedSize(horizontal: false, vertical: true)

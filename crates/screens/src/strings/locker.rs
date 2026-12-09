@@ -6,6 +6,17 @@ catalog! {
     plain more_alerts_meta = ("Before a card or document expires", "Before a card or document expires");
     plain more_lock_meta = ("Cover every item now", "Cover every item now");
     plain more_export_meta = ("Unencrypted file", "Unencrypted file");
+    plain export_title = ("Export everything", "Export everything");
+    plain export_warning = ("This file is not encrypted. Anything that opens it can read it.", "This file is not encrypted. Anything that opens it can read it.");
+    plain export_leaves = ("What leaves", "What leaves");
+    counted export_items = ("1 item", "{n} items");
+    plain export_what_note = ("Includes your passwords and other secrets. Passkey keys stay out.", "Includes your passwords and other secrets. Passkey keys stay out.");
+    plain export_format = ("Format", "Format");
+    plain export_format_json = ("JSON", "JSON");
+    plain export_where = ("Where you choose", "Where you choose");
+    plain export_where_note = ("Locker keeps no copy. Protect the file yourself.", "Locker keeps no copy. Protect the file yourself.");
+    plain export_confirm_note = ("Confirm it’s you, then choose where to save.", "Confirm it’s you, then choose where to save.");
+    plain export_write = ("Write the file", "Write the file");
     counted selected_count = ("1 selected", "{n} selected");
     plain menu_select = ("Select", "Select");
 
@@ -31,7 +42,6 @@ catalog! {
     plain wall_body_passcode = ("Items stay hidden until you unlock with your passcode.", "Items stay hidden until you unlock with your passcode.");
     plain wall_unlock_passcode = ("Unlock with your passcode", "Unlock with your passcode");
     plain unlocked_subtitle = ("Unlocked · locks after 5 minutes idle", "Unlocked · locks after 5 minutes idle");
-    plain locked_subtitle = ("Locked", "Locked");
     plain lock_action = ("Lock", "Lock");
     plain lock_now = ("Lock now", "Lock now");
     plain starred_note = ("Secrets stay hidden until you reveal them", "Secrets stay hidden until you reveal them");
@@ -127,6 +137,8 @@ catalog! {
     plain editor_reprompt = ("Ask before showing", "Ask before showing");
     plain reprompt_reason = ("Confirm it's you to view or copy this item.", "Confirm it's you to view or copy this item.");
     plain code_label = ("Verification code", "Verification code");
+    plain fact_show = ("Show", "Show");
+    plain fact_hide = ("Hide", "Hide");
     plain code_copy = ("Copy", "Copy");
     plain code_said = ("{label} {digits}, {seconds} seconds left", "{label} {digits}, {seconds} seconds left");
 
@@ -161,7 +173,6 @@ catalog! {
     plain field_kind_otp = ("One-time code", "One-time code");
 
     plain mentioned_heading = ("Mentioned in", "Mentioned in");
-    plain earlier_versions_summary = ("Earlier versions", "Earlier versions");
     plain versions_title = ("Earlier versions", "Earlier versions");
     plain versions_empty_title = ("No earlier versions", "No earlier versions");
     plain versions_empty_body = ("Changes to this item appear here.", "Changes to this item appear here.");

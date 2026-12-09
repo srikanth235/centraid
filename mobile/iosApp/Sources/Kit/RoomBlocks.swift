@@ -6,6 +6,7 @@ struct RoomCallbacks {
     let scrolled: (String, UInt32) -> Void
     let canvas: (Centraid_Core_V1_RoomCanvasEvent) -> Void
     let photoPaths: (@MainActor ([String]) async -> [String: String])?
+    let documentFile: (@MainActor (String) async -> String?)?
     let photoScope: String
 }
 
@@ -127,6 +128,27 @@ struct RoomChipView: View {
     @Environment(\.appAccent) private var accent
 
     var body: some View {
+        if !chip.icon.isEmpty, !chip.label.isEmpty {
+            HStack(spacing: 4) {
+                CentraidIconView(iconKey: chip.icon, tint: Surface.meta, size: 14)
+                chipPress
+            }
+        } else {
+            chipPress
+        }
+    }
+
+    @ViewBuilder private var chipPress: some View {
+        if chip.selectorID.isEmpty {
+            chipBody
+        } else {
+            Button { onTap(chip.selectorID) } label: { chipBody }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(chip.selectorID)
+        }
+    }
+
+    private var chipBody: some View {
         HStack(spacing: 4) {
             if let state = RoomToneStyle.badgeState(chip.tone) {
                 KitBadge(label: chip.label, state: state)
@@ -179,8 +201,8 @@ private struct RoomInitialsMark: View {
 
     var body: some View {
         let hue: Color? = KitHue.color(initials.hueKey, scheme: scheme)
-        let ground: Color = hue.map { $0.opacity(0.16) } ?? Surface.tile
-        let letter: Color = hue == nil ? .white : Surface.ink
+        let ground: Color = hue.map { $0.opacity(0.16) } ?? Surface.fill
+        let letter: Color = hue == nil ? Surface.meta : Surface.ink
         Group {
             if initials.round {
                 Circle().fill(ground)
@@ -192,10 +214,11 @@ private struct RoomInitialsMark: View {
         .frame(width: side, height: side)
         .overlay {
             Text(initials.text)
-                .font(.system(size: side * 0.42, weight: .bold))
+                .font(.system(size: side * (initials.text.count > 2 ? 0.3 : 0.42), weight: .bold))
                 .foregroundStyle(letter)
                 .lineLimit(1)
-                .minimumScaleFactor(0.6)
+                .minimumScaleFactor(initials.text.count > 2 ? 0.5 : 0.6)
+                .padding(.horizontal, 3)
                 .modifier(OptionalIdentifier(identifier: identifier))
         }
         .accessibilityHidden(true)
@@ -237,7 +260,7 @@ struct RoomMarkView: View {
                 state: checkState(check.state),
                 label: "",
                 identifier: check.selectorID,
-                round: true,
+                round: !check.square,
                 tint: check.hueKey.isEmpty ? nil : KitHue.color(check.hueKey, scheme: scheme),
                 action: { onTap(check.selectorID) }
             )
@@ -274,8 +297,9 @@ struct RoomThumbMark: View {
                 if let path {
                     ContentImage(path: path)
                 } else {
-                    CentraidIconView(iconKey: "Image", tint: Surface.meta, size: size * 0.5)
+                    CentraidIconView(iconKey: thumb.contentHash.isEmpty ? "Image" : "File", tint: Surface.meta, size: size * 0.5)
                 }
+                if !thumb.contentHash.isEmpty { DocPreviewView(thumb: thumb, picturesOnly: true) }
             }
             .clipShape(shape)
             .accessibilityLabel(thumb.alt)
@@ -292,6 +316,10 @@ private struct RoomPageTitleKey: EnvironmentKey {
     static let defaultValue = ""
 }
 
+private struct RoomDocumentFileKey: EnvironmentKey {
+    static let defaultValue: (@MainActor (String) async -> String?)? = nil
+}
+
 private struct RoomPhotoPathsKey: EnvironmentKey {
     static let defaultValue: (@MainActor ([String]) async -> [String: String])? = nil
 }
@@ -301,6 +329,11 @@ extension EnvironmentValues {
     var roomPageTitle: String {
         get { self[RoomPageTitleKey.self] }
         set { self[RoomPageTitleKey.self] = newValue }
+    }
+
+    var roomDocumentFile: (@MainActor (String) async -> String?)? {
+        get { self[RoomDocumentFileKey.self] }
+        set { self[RoomDocumentFileKey.self] = newValue }
     }
 
     /// How a row's photo finds its content path (the room's own resolver).
@@ -371,11 +404,13 @@ struct RoomHeroBlock: View {
     let hero: Centraid_Core_V1_RoomHero
     let onTap: (String) -> Void
 
+    @Environment(\.appAccent) private var accent
+
     /// Under the title, as `PartHero` draws it: the noun and the first line together ("Login · last used
     /// today"), then any further lines.
     private var heroLines: [String] {
         var lines = hero.lines
-        if !hero.noun.isEmpty {
+        if !hero.noun.isEmpty, !hero.carded {
             if lines.isEmpty {
                 lines = [hero.noun]
             } else {
@@ -393,10 +428,34 @@ struct RoomHeroBlock: View {
         }
     }
 
+    /// A person's page: the round initials in their own hue, large, on a wash of that hue that fades
+    /// into the page.
+    private var heroWash: Color? {
+        guard hero.hasMark, case .initials(let initials)? = hero.mark.kind, initials.round else { return nil }
+        return KitHue.color(initials.hueKey, scheme: scheme)
+    }
+
+    @Environment(\.colorScheme) private var scheme
+
     var body: some View {
-        VStack(alignment: hero.leading ? .leading : .center, spacing: 10) {
+        heroBody
+            .background(alignment: .top) {
+                if let hue = heroWash {
+                    LinearGradient(colors: [hue.opacity(0.16), Surface.page], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 330)
+                        .padding(.top, -200)
+                        .ignoresSafeArea(edges: .horizontal)
+                }
+            }
+    }
+
+    private var heroBody: some View {
+        VStack(alignment: hero.leading || hero.carded ? .leading : .center, spacing: 10) {
+            if hero.carded, !hero.noun.isEmpty {
+                Text(hero.noun).kitType(.meta).foregroundStyle(accent.text)
+            }
             if hero.hasMark {
-                RoomMarkView(mark: hero.mark, onTap: onTap, size: 56)
+                RoomMarkView(mark: hero.mark, onTap: onTap, size: heroWash == nil ? 56 : 96)
             }
             if hero.leading, !hero.chips.isEmpty {
                 chipRow
@@ -445,11 +504,109 @@ struct RoomActionsBlock: View {
     let pills: Centraid_Core_V1_RoomActions
     let onTap: (String) -> Void
 
-    var body: some View {
-        let layout = pills.stacked ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
-        layout {
+    /// FIVE LABELLED PILLS DO NOT FIT ONE LINE: a bar of that many keys is a row of glyph keys, the
+    /// words kept for VoiceOver.
+    private var asRound: Bool { pills.round && !pills.actions.isEmpty }
+    @Environment(\.appAccent) private var tonalAccent
+    @Environment(\.colorScheme) private var scheme
+
+    /// ROUND GLYPH KEYS WITH THE LABEL BENEATH (Person): the primary one filled.
+    private var roundBody: some View {
+        HStack(alignment: .top, spacing: 8) {
             ForEach(pills.actions, id: \.selectorID) { action in
-                if action.primary {
+                Button { onTap(action.selectorID) } label: {
+                    VStack(spacing: 6) {
+                        CentraidIconView(iconKey: action.icon, tint: action.primary ? AppAccent.shell.onFill : Surface.ink, size: 20)
+                            .frame(width: 52, height: 52)
+                            .background(action.primary ? AppAccent.shell.fill : Surface.card, in: Circle())
+                            .overlay(Circle().strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline))
+                        Text(action.label)
+                            .kitType(.meta)
+                            .foregroundStyle(Surface.body)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!action.enabled)
+                .accessibilityLabel(action.label)
+                .accessibilityIdentifier(action.selectorID)
+            }
+        }
+        .padding(.horizontal, CentraidGeometry.pageMargin)
+        .padding(.vertical, 8)
+    }
+
+    private var asToolbar: Bool {
+        !pills.stacked && pills.actions.count > 3 && pills.actions.allSatisfy { !$0.icon.isEmpty }
+    }
+
+    @ViewBuilder
+    private var toolbar: some View {
+        HStack(spacing: 10) {
+            ForEach(pills.actions, id: \.selectorID) { action in
+                Button { onTap(action.selectorID) } label: {
+                    CentraidIconView(iconKey: action.icon, tint: action.primary ? AppAccent.shell.onFill : Surface.ink, size: 20)
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                        .background(action.primary ? AppAccent.shell.fill : Surface.card, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Surface.border, lineWidth: 1))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .disabled(!action.enabled)
+                .accessibilityLabel(action.label)
+                .accessibilityIdentifier(action.selectorID)
+            }
+        }
+        .padding(.horizontal, CentraidGeometry.pageMargin)
+        .padding(.vertical, 8)
+    }
+
+    var body: some View {
+        if asRound {
+            roundBody
+        } else if asToolbar {
+            toolbar
+        } else {
+            pillsBody
+        }
+    }
+
+    private var pillsBody: some View {
+        let layout = pills.stacked ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
+            ForEach(pills.actions, id: \.selectorID) { action in
+                if action.link {
+                    Button { onTap(action.selectorID) } label: {
+                        Text(action.label)
+                            .kitType(.row)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(action.destructive ? StateColor.red.text : AppAccent.shell.text)
+                            .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!action.enabled)
+                    .accessibilityIdentifier(action.selectorID)
+                } else if action.tonal {
+                    Button { onTap(action.selectorID) } label: {
+                        HStack(spacing: 8) {
+                            if !action.icon.isEmpty {
+                                CentraidIconView(iconKey: action.icon, tint: tonalAccent.text, size: 18)
+                            }
+                            Text(action.label).kitType(.row).kitStrong().foregroundStyle(tonalAccent.text)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse)
+                        .background(tonalAccent.tint ?? tonalAccent.wash(dark: scheme == .dark), in: Capsule())
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!action.enabled)
+                    .accessibilityIdentifier(action.selectorID)
+                } else if action.primary {
                     KitInkButton(label: action.label, identifier: action.selectorID) {
                         onTap(action.selectorID)
                     }
@@ -469,6 +626,7 @@ struct RoomActionsBlock: View {
             }
         }
         .environment(\.inChoiceStack, pills.stacked)
+        .environment(\.inChoiceRow, !pills.stacked && pills.actions.count > 2)
         .padding(.horizontal, CentraidGeometry.pageMargin)
         .padding(.vertical, 8)
     }
@@ -480,31 +638,44 @@ struct RoomSectionBlock: View {
     let section: Centraid_Core_V1_RoomSection
     let callbacks: RoomCallbacks
 
+    private func headingInk(_ ordinary: Color) -> Color {
+        section.tone == .alert ? StateColor.red.text : ordinary
+    }
+
     /// The heading in title case: a semibold meta label by default, a page title in ink (TITLE), or a
     /// bold day (DAY).
-    @ViewBuilder private var heading: some View {
+    private var heading: some View {
+        HStack(spacing: 6) {
+            if !section.icon.isEmpty {
+                CentraidIconView(iconKey: section.icon, tint: section.icon == "Star" ? StateColor.amber.text : headingInk(Surface.ink), size: 16)
+            }
+            headingText
+        }
+    }
+
+    @ViewBuilder private var headingText: some View {
         switch section.style {
         case .title:
             Text(section.heading)
                 .kitType(.section)
-                .foregroundStyle(Surface.ink)
+                .foregroundStyle(headingInk(Surface.ink))
                 .accessibilityAddTraits(.isHeader)
         case .day:
             Text(section.heading)
                 .kitType(.row)
-                .fontWeight(.bold)
-                .foregroundStyle(Surface.ink)
+                .kitStrong()
+                .foregroundStyle(headingInk(Surface.ink))
                 .accessibilityAddTraits(.isHeader)
         case .eyebrow:
             Text(section.heading)
                 .kitType(.group)
-                .foregroundStyle(Surface.meta)
+                .foregroundStyle(headingInk(Surface.meta))
                 .accessibilityAddTraits(.isHeader)
         default:
             Text(section.heading)
                 .kitType(.row)
-                .fontWeight(.semibold)
-                .foregroundStyle(KitHue.appId(section.hueKey).map { AppAccent($0).text } ?? Surface.meta)
+                .kitStrong()
+                .foregroundStyle(headingInk(KitHue.appId(section.hueKey).map { AppAccent($0).text } ?? Surface.meta))
                 .accessibilityAddTraits(.isHeader)
         }
     }
@@ -519,8 +690,11 @@ struct RoomSectionBlock: View {
 
     @Environment(\.roomPageTitle) private var pageTitle
 
-    /// The page's own title again as a heading says nothing new under the large title.
-    private var showsHeading: Bool { !section.heading.isEmpty && section.heading != pageTitle }
+    /// The page's own title again as a heading says nothing new under the large title, unless the
+    /// section carries a count among its siblings (Today's own group between Overdue and Morning).
+    private var showsHeading: Bool {
+        !section.heading.isEmpty && (section.heading != pageTitle || !section.countLabel.isEmpty)
+    }
 
     private var headingIdentifier: String {
         section.rail && section.selectorID.hasPrefix("section/letter/")
@@ -541,8 +715,8 @@ struct RoomSectionBlock: View {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(section.heading)
                     .kitType(.row)
-                    .fontWeight(.bold)
-                    .foregroundStyle(Surface.ink)
+                    .kitStrong()
+                    .foregroundStyle(headingInk(Surface.ink))
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
                 Text(section.countLabel)
@@ -594,6 +768,15 @@ struct RoomSectionBlock: View {
                         )
                         .disabled(!section.trailing.enabled)
                     }
+                    if section.hasTrailingAfter {
+                        KitLink(
+                            label: section.trailingAfter.label,
+                            dense: true,
+                            identifier: section.trailingAfter.selectorID,
+                            action: { callbacks.tap(section.trailingAfter.selectorID) }
+                        )
+                        .disabled(!section.trailingAfter.enabled)
+                    }
                 }
                 .padding(.horizontal, CentraidGeometry.pageMargin)
                 .padding(.top, section.style == .title ? 20 : 16)
@@ -604,9 +787,11 @@ struct RoomSectionBlock: View {
                     ForEach(Array(section.blocks.enumerated()), id: \.offset) { index, block in
                         RoomBlockView(block: block, callbacks: callbacks)
                             .environment(\.rowInCard, index < section.blocks.count - 1 ? .middle : .last)
+                            .modifier(RoomRowDrag(rows: section.blocks.map(\.row), index: index, callbacks: callbacks))
                     }
                 }
-                .background(Surface.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                // AN APP'S SEARCH RESULTS ARE UNBOXED LISTS under their coloured heading (owner, #1273: the board).
+                .background(section.hueKey.isEmpty ? Surface.card : Color.clear, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .padding(.horizontal, 16)
             } else {
@@ -629,15 +814,43 @@ struct RoomSectionBlock: View {
 
 // MARK: - Row
 
-private func searchHighlighted(_ text: String, _ spans: [Centraid_Core_V1_RoomHighlight]) -> AttributedString {
+private func searchHighlighted(
+    _ text: String,
+    _ spans: [Centraid_Core_V1_RoomHighlight],
+    size: CGFloat = CentraidScale.rowSize
+) -> AttributedString {
     var result = AttributedString(text)
+    let semibold = Font.custom(centraidTypeFaces["sans"]?[600] ?? "InstrumentSans-SemiBold", size: size, relativeTo: .body)
     for span in spans {
         guard let range = Range(NSRange(location: Int(span.start), length: Int(span.length)), in: text),
               let start = AttributedString.Index(range.lowerBound, within: result),
               let end = AttributedString.Index(range.upperBound, within: result) else { continue }
-        result[start..<end].inlinePresentationIntent = .stronglyEmphasized
+        result[start..<end].font = semibold
     }
     return result
+}
+
+/// A boxed row is a rounded block of its own, tinted by its hue.
+private struct RoomRowBox: ViewModifier {
+    let hueKey: String
+    @Environment(\.appAccent) private var accent
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        if hueKey.isEmpty {
+            content
+        } else {
+            content
+                .background(
+                    hueKey == "neutral" ? Surface.card
+                        : hueKey == "amber" ? StateColor.amber.tint
+                        : (KitHue.color(hueKey, scheme: scheme) ?? accent.fill).opacity(0.14)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .padding(.horizontal, CentraidGeometry.pageMargin)
+                .padding(.vertical, 4)
+        }
+    }
 }
 
 struct RoomRowBlock: View {
@@ -655,29 +868,58 @@ struct RoomRowBlock: View {
     /// A chevron only where the board draws one, which the core says per row.
     private var opens: Bool { row.chevron && !row.selected }
 
+    private var titleRuns: AttributedString {
+        var runs = searchHighlighted(row.title, row.titleHighlights)
+        guard row.titleAlertChars > 0 else { return runs }
+        let end = runs.index(runs.startIndex, offsetByCharacters: min(Int(row.titleAlertChars), row.title.count))
+        runs[runs.startIndex..<end].foregroundColor = StateColor.red.text
+        return runs
+    }
+
+    private func personTinted(_ text: String) -> AttributedString {
+        var runs = AttributedString(text)
+        if !row.metaPerson.isEmpty, let found = runs.range(of: row.metaPerson) {
+            runs[found].foregroundColor = AppAccent("people").text
+        }
+        return runs
+    }
+
     var body: some View {
         let content = Group {
-            if !row.selectorID.isEmpty {
+            if row.selectorID.isEmpty {
+                rowBody
+            } else if row.toggleSelectorID.isEmpty {
                 Button {
                     if !swiping { onTap(row.selectorID) }
                 } label: { rowBody }
                     .buttonStyle(KitRowPress())
             } else {
-                rowBody
+                // A switch inside a button's label is not pressable on its own.
+                rowBody.onTapGesture { if !swiping { onTap(row.selectorID) } }
             }
         }
         .padding(
             .trailing,
             row.removeSelectorID.isEmpty && row.infoSelectorID.isEmpty ? 0 : CentraidGeometry.targetMinCoarse
         )
-        .accessibilityElement(children: .combine)
+        .modifier(RoomRowBox(hueKey: row.boxHue))
+        .accessibilityElement(children: row.toggleSelectorID.isEmpty ? .combine : .contain)
         .modifier(RoomOptionalA11y(label: row.a11YLabel))
         .modifier(OptionalIdentifier(identifier: row.selectorID))
         .modifier(RoomContextMenuModifier(menu: row.hasMenu ? row.menu : nil, onTap: onTap))
-        .modifier(RoomSwipeModifier(swipe: row.hasSwipe ? row.swipe : nil, swiping: $swiping, onTap: onTap))
+        .modifier(RoomSwipeModifier(
+            swipes: row.swipeBefore + (row.hasSwipe ? [row.swipe] : []),
+            swiping: $swiping,
+            onTap: onTap
+        ))
         .overlay(alignment: .trailing) {
             // A TRAILING ✕ THAT TAKES THE ROW OFF ITS LIST (a hand-made link, a mention): visible, so no
             // verb lives only on a long-press, and its own element, so it is read as "Remove link to X".
+            if !row.trailingSelectorID.isEmpty {
+                // Its own control beside the row's: a version row's Restore.
+                KitLink(label: row.trailing, dense: true, identifier: row.trailingSelectorID, action: { onTap(row.trailingSelectorID) })
+                    .padding(.trailing, inCard == .no ? CentraidGeometry.pageMargin - 12 : 2)
+            }
             if !row.removeSelectorID.isEmpty {
                 Button { onTap(row.removeSelectorID) } label: {
                     CentraidIconView(iconKey: "X", tint: Surface.meta, size: 14)
@@ -719,11 +961,26 @@ struct RoomRowBlock: View {
             }
         }
 
-        if markSelectorID.isEmpty {
-            content
-        } else {
-            content.accessibilityAction(named: Text(KitWords.toggleMark(label: row.title))) {
-                onTap(markSelectorID)
+        VStack(alignment: .leading, spacing: 0) {
+            if markSelectorID.isEmpty {
+                content
+            } else {
+                content.accessibilityAction(named: Text(KitWords.toggleMark(label: row.title))) {
+                    onTap(markSelectorID)
+                }
+            }
+            if row.menuInline, row.hasMenu {
+                KitWrapLayout(spacing: 8, lineSpacing: 8) {
+                    ForEach(Array(row.menu.sections.flatMap(\.items).enumerated()), id: \.offset) { _, item in
+                        KitOutlineButton(label: item.label, tone: item.destructive ? "net" : "text") {
+                            onTap(item.selectorID)
+                        }
+                        .disabled(!item.enabled)
+                        .accessibilityIdentifier(item.selectorID)
+                    }
+                }
+                .padding(.horizontal, CentraidGeometry.pageMargin)
+                .padding(.bottom, 12)
             }
         }
     }
@@ -756,8 +1013,9 @@ struct RoomRowBlock: View {
             }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(searchHighlighted(row.title, row.titleHighlights))
+                    Text(titleRuns)
                         .kitType(.row)
+                        .modifier(RoomFactFace(mono: row.titleMono))
                         .foregroundStyle(row.destructive ? StateColor.red.text : (row.dimmed ? Surface.meta : Surface.ink))
                         .kitLineLimit(2, wide: 6)
                         .modifier(OptionalIdentifier(identifier: peopleIdentifier("row-name")))
@@ -767,7 +1025,7 @@ struct RoomRowBlock: View {
                     }
                 }
                 if !row.snippet.isEmpty {
-                    Text(searchHighlighted(row.snippet, row.snippetHighlights))
+                    Text(searchHighlighted(row.snippet, row.snippetHighlights, size: CentraidScale.metaSize))
                         .kitType(.meta)
                         .foregroundStyle(Surface.body)
                         .kitLineLimit(1, wide: 3)
@@ -781,9 +1039,12 @@ struct RoomRowBlock: View {
                         ? (row.meta.isEmpty ? KitWords.PENDING : "\(row.meta) · \(KitWords.PENDING)")
                         : row.meta
                     HStack(spacing: 6) {
+                        if row.repeats {
+                            CentraidIconView(iconKey: "Repeat", tint: Surface.meta, size: 12)
+                        }
                         if !metaText.isEmpty || !row.metaAccent.isEmpty {
-                            (Text(metaText.replacingOccurrences(of: " · ", with: "\u{00A0}· "))
-                                .foregroundColor(Surface.meta)
+                            (Text(personTinted(metaText.replacingOccurrences(of: " · ", with: "\u{00A0}· ")))
+                                .foregroundColor(row.metaTone == .alert ? StateColor.red.text : Surface.meta)
                                 + Text(row.metaAccent.isEmpty ? "" : (metaText.isEmpty ? "" : "\u{00A0}· ") + row.metaAccent)
                                 .foregroundColor(accent.text))
                                 .kitType(.meta)
@@ -801,7 +1062,7 @@ struct RoomRowBlock: View {
             if !stacked { Spacer(minLength: 8) }
             if !row.trailing.isEmpty || (!row.chips.isEmpty && !row.chipsInline) {
                 VStack(alignment: stacked ? .leading : .trailing, spacing: 4) {
-                    if !row.trailing.isEmpty {
+                    if !row.trailing.isEmpty, row.trailingSelectorID.isEmpty {
                         Text(row.trailing)
                             .centraidType(row.trailingFigure ? "smallStrong" : "small")
                             .monospacedDigit()
@@ -829,7 +1090,9 @@ struct RoomRowBlock: View {
             if row.hasToggle {
                 Toggle(
                     row.title,
-                    isOn: Binding(get: { row.toggle.on }, set: { _ in onTap(row.selectorID) })
+                    isOn: Binding(get: { row.toggle.on }, set: { _ in
+                        onTap(row.toggleSelectorID.isEmpty ? row.selectorID : row.toggleSelectorID)
+                    })
                 )
                 .labelsHidden()
                 .tint(AppAccent.shell.fill)
@@ -837,6 +1100,9 @@ struct RoomRowBlock: View {
             }
             if row.selected, !row.picking {
                 CentraidIconView(iconKey: "Check", tint: Surface.ink, size: 16)
+            } else if row.current {
+                CentraidIconView(iconKey: "Check", tint: accent.text, size: 16)
+                    .accessibilityHidden(true)
             }
             if opens, !stacked {
                 CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 14)
@@ -844,10 +1110,11 @@ struct RoomRowBlock: View {
             }
         }
         .padding(.horizontal, inset)
+        .padding(.leading, row.indent ? 28 : 0)
         .padding(.vertical, 8)
         .frame(minHeight: CentraidGeometry.targetMinCoarse)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(row.selected && !row.picking ? Theme.color("bgSel", scheme) : Color.clear)
+        .background(row.selected ? Theme.color("bgSel", scheme) : Color.clear)
         .overlay(alignment: .bottom) {
             if inCard != .last {
                 Rectangle()
@@ -876,11 +1143,16 @@ extension EnvironmentValues {
 private struct RoomPickBox: View {
     let on: Bool
 
+    @Environment(\.appAccent) private var accent
+
+    /// Health's picked rows are crimson on the board; every other app's are ink.
+    private var tone: AppAccent { accent.appId == "health" ? accent : AppAccent.shell }
+
     var body: some View {
         ZStack {
             if on {
-                Circle().fill(AppAccent.shell.fill)
-                CentraidIconView(iconKey: "Check", tint: AppAccent.shell.onFill, size: 14)
+                Circle().fill(tone.fill)
+                CentraidIconView(iconKey: "Check", tint: tone.onFill, size: 14)
             } else {
                 Circle().strokeBorder(Surface.border, lineWidth: 1.5)
             }
@@ -928,8 +1200,8 @@ private struct RoomContextMenuModifier: ViewModifier {
     }
 }
 
-/// A TRAILING SWIPE REVEALS ITS KEY AND NEVER PERFORMS IT: no full swipe, so a slip never trashes a
-/// row, the same rule as Android's `KitSwipeRow`. The key's tap commits.
+/// A SHORT TRAILING SWIPE REVEALS THE KEYS; one most of the way across moves the row to the trash
+/// (behaviour.md), which Undo and the trash cover. Android's `KitSwipeRow` does the same.
 enum RoomSwipeMath {
     static let minKeyWidth: CGFloat = 76
 
@@ -937,9 +1209,17 @@ enum RoomSwipeMath {
         max(minKeyWidth, label.rounded(.up))
     }
 
-    /// How far the row has slid toward its leading edge, between shut and the key's width.
-    static func reach(translation: CGFloat, wasOpen: Bool, key: CGFloat) -> CGFloat {
-        min(key, max(0, (wasOpen ? key : 0) - translation))
+    static let fullShare: CGFloat = 0.6
+
+    /// How far the row has slid toward its leading edge, between shut and the key's width, or the
+    /// row's where a full swipe may carry it.
+    static func reach(translation: CGFloat, wasOpen: Bool, key: CGFloat, row: CGFloat = 0) -> CGFloat {
+        min(max(key, row), max(0, (wasOpen ? key : 0) - translation))
+    }
+
+    /// Whether lifting the finger here performs the outermost key.
+    static func performs(translation: CGFloat, wasOpen: Bool, key: CGFloat, row: CGFloat) -> Bool {
+        row > 0 && reach(translation: translation, wasOpen: wasOpen, key: key, row: row) > max(key, row * fullShare)
     }
 
     /// Whether the row rests open on its key when the finger lifts: past half the key.
@@ -951,21 +1231,23 @@ enum RoomSwipeMath {
 /// A TRAILING SWIPE DRAWN BY HAND: `.swipeActions` acts only inside a `List`, and a room lays its
 /// rows in a lazy stack, so there the system swipe was silently dropped.
 private struct RoomSwipeModifier: ViewModifier {
-    let swipe: Centraid_Core_V1_RoomSwipe?
+    let swipes: [Centraid_Core_V1_RoomSwipe]
     @Binding var swiping: Bool
     let onTap: (String) -> Void
 
     func body(content: Content) -> some View {
-        if let swipe, !swipe.selectorID.isEmpty {
-            content.modifier(RoomTrailingSwipe(swipe: swipe, swiping: $swiping, onTap: onTap))
-        } else {
+        let live = swipes.filter { !$0.selectorID.isEmpty }
+        if live.isEmpty {
             content
+        } else {
+            content.modifier(RoomTrailingSwipe(swipes: live, swiping: $swiping, onTap: onTap))
         }
     }
 }
 
 private struct RoomTrailingSwipe: ViewModifier {
-    let swipe: Centraid_Core_V1_RoomSwipe
+    /// In drawing order; the last is the outermost, destructive key.
+    let swipes: [Centraid_Core_V1_RoomSwipe]
     /// Raised while a horizontal drag runs: a drag inside the row ends as a press on its button too,
     /// which would open the row under the finger that meant to swipe it.
     @Binding var swiping: Bool
@@ -975,64 +1257,100 @@ private struct RoomTrailingSwipe: ViewModifier {
     @Environment(\.rowInCard) private var inCard
     @State private var reach: CGFloat = 0
     @State private var isOpen = false
-    @State private var key = RoomSwipeMath.minKeyWidth
+    @State private var widths: [String: CGFloat] = [:]
+    @State private var rowWidth: CGFloat = 0
 
-    private var label: String { swipe.label.isEmpty ? KitWords.DELETE : swipe.label }
+    private var key: CGFloat {
+        swipes.reduce(0) { $0 + (widths[$1.selectorID] ?? RoomSwipeMath.minKeyWidth) }
+    }
+
+    private func label(_ swipe: Centraid_Core_V1_RoomSwipe) -> String {
+        swipe.label.isEmpty ? KitWords.DELETE : swipe.label
+    }
+
+    private func fill(_ index: Int) -> Color {
+        if index == swipes.count - 1 { return StateColor.red.fill }
+        return index == 0 ? AppAccent("locker").fill : StateColor.amber.fill
+    }
+
     /// A trailing swipe runs toward the leading edge, which is the right in right-to-left.
     private var toward: CGFloat { direction == .rightToLeft ? -1 : 1 }
 
     func body(content: Content) -> some View {
         content
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
             .overlay {
                 if isOpen {
                     Color.clear.contentShape(Rectangle()).onTapGesture { setOpen(false) }
                 }
             }
             .background(reach > 0 ? (inCard == .no ? Surface.page : Surface.card) : .clear)
-            .offset(x: -reach * toward)
+            .mask(alignment: direction == .rightToLeft ? .trailing : .leading) {
+                Rectangle().frame(width: reach > 0 ? max(rowWidth - reach, 0) : nil)
+            }
             .background(alignment: .trailing) {
                 if reach > 0 {
-                    Button(action: commit) {
-                        Text(label)
-                            .kitType(.meta)
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                            .fixedSize()
-                            .padding(.horizontal, 12)
-                            .frame(width: reach)
-                            .frame(maxHeight: .infinity)
-                            .clipped()
+                    HStack(spacing: 0) {
+                        ForEach(Array(swipes.enumerated()), id: \.element.selectorID) { index, swipe in
+                            Button { commit(swipe) } label: {
+                                VStack(spacing: 4) {
+                                    if !swipe.icon.isEmpty {
+                                        CentraidIconView(iconKey: swipe.icon, tint: .white, size: 20)
+                                    }
+                                    Text(label(swipe))
+                                        .kitType(.meta)
+                                        .foregroundStyle(.white)
+                                        .lineLimit(1)
+                                        .fixedSize()
+                                }
+                                .padding(.horizontal, 12)
+                                    .frame(width: reach * (widths[swipe.selectorID] ?? RoomSwipeMath.minKeyWidth) / key)
+                                    .frame(maxHeight: .infinity)
+                                    .clipped()
+                            }
+                            .buttonStyle(.plain)
+                            .background(fill(index))
+                            .accessibilityIdentifier(swipe.selectorID)
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .background(StateColor.red.fill)
-                    .accessibilityIdentifier(swipe.selectorID)
                 }
             }
             .background {
-                Text(label)
-                    .kitType(.meta)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.horizontal, 12)
-                    .hidden()
-                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
-                        key = RoomSwipeMath.keyWidth(label: $0)
-                    }
+                ForEach(swipes, id: \.selectorID) { swipe in
+                    Text(label(swipe))
+                        .kitType(.meta)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 12)
+                        .hidden()
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
+                            widths[swipe.selectorID] = RoomSwipeMath.keyWidth(label: $0)
+                        }
+                }
             }
             .simultaneousGesture(
                 DragGesture(minimumDistance: 16)
                     .onChanged { value in
                         guard abs(value.translation.width) > abs(value.translation.height) else { return }
                         swiping = true
-                        reach = RoomSwipeMath.reach(translation: value.translation.width * toward, wasOpen: isOpen, key: key)
+                        reach = RoomSwipeMath.reach(translation: value.translation.width * toward, wasOpen: isOpen, key: key, row: rowWidth)
                     }
                     .onEnded { value in
                         DispatchQueue.main.async { swiping = false }
                         guard reach > 0 || isOpen else { return }
+                        let moved = value.translation.width * toward
+                        if RoomSwipeMath.performs(translation: moved, wasOpen: isOpen, key: key, row: rowWidth), let last = swipes.last {
+                            commit(last)
+                            return
+                        }
                         setOpen(RoomSwipeMath.restsOpen(translation: value.translation.width * toward, wasOpen: isOpen, key: key))
                     }
             )
-            .accessibilityAction(named: Text(label)) { onTap(swipe.selectorID) }
+            .accessibilityActions {
+                ForEach(swipes, id: \.selectorID) { swipe in
+                    Button(label(swipe)) { onTap(swipe.selectorID) }
+                }
+            }
     }
 
     private func setOpen(_ open: Bool) {
@@ -1042,7 +1360,7 @@ private struct RoomTrailingSwipe: ViewModifier {
         }
     }
 
-    private func commit() {
+    private func commit(_ swipe: Centraid_Core_V1_RoomSwipe) {
         setOpen(false)
         onTap(swipe.selectorID)
     }
@@ -1056,6 +1374,7 @@ private extension Centraid_Core_V1_RoomFact {
 }
 
 struct RoomFactsBlock: View {
+    @Environment(\.blockInCard) private var blockInCard
     let facts: Centraid_Core_V1_RoomFacts
     let onTap: (String) -> Void
 
@@ -1070,8 +1389,7 @@ struct RoomFactsBlock: View {
                 }
             }
         }
-        .kitCard()
-        .padding(.horizontal, CentraidGeometry.pageMargin)
+        .modifier(OwnCard(inCard: blockInCard))
         .padding(.vertical, 6)
     }
 
@@ -1097,7 +1415,9 @@ struct RoomFactsBlock: View {
 
     @ViewBuilder
     private func factKeys(_ fact: Centraid_Core_V1_RoomFact) -> some View {
-        if !fact.revealSelectorID.isEmpty {
+        if !fact.revealSelectorID.isEmpty, !(fact.sealed ? facts.revealLabel : facts.hideLabel).isEmpty {
+            factTextKey(fact.sealed ? facts.revealLabel : facts.hideLabel, fact: fact, id: fact.revealSelectorID)
+        } else if !fact.revealSelectorID.isEmpty {
             // A revealed value carries its Hide in `reveal_selector_id`.
             KitIconKey(
                 iconKey: fact.sealed ? "Eye" : "EyeOff",
@@ -1106,7 +1426,9 @@ struct RoomFactsBlock: View {
                 action: { onTap(fact.revealSelectorID) }
             )
         }
-        if !fact.copySelectorID.isEmpty {
+        if !fact.copySelectorID.isEmpty, !facts.copyLabel.isEmpty {
+            factTextKey(facts.copyLabel, fact: fact, id: fact.copySelectorID)
+        } else if !fact.copySelectorID.isEmpty {
             KitIconKey(
                 iconKey: "Copy",
                 label: KitWords.copy(label: fact.label),
@@ -1114,6 +1436,21 @@ struct RoomFactsBlock: View {
                 action: { onTap(fact.copySelectorID) }
             )
         }
+    }
+
+    /// A COPY, REVEAL OR HIDE AS A TEXT KEY when Rust names its words (Locker's board).
+    private func factTextKey(_ label: String, fact: Centraid_Core_V1_RoomFact, id: String) -> some View {
+        Button { onTap(id) } label: {
+            Text(label)
+                .kitType(.row)
+                .foregroundStyle(AppAccent.shell.text)
+                .padding(.horizontal, 8)
+                .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(label) \(fact.label)")
+        .accessibilityIdentifier(id)
     }
 
     @ViewBuilder
@@ -1198,10 +1535,14 @@ struct RoomFactsBlock: View {
 // MARK: - Choice
 
 struct RoomChoiceBlock: View {
+    @Environment(\.choiceInline) private var choiceInline
     let choice: Centraid_Core_V1_RoomChoice
     let callbacks: RoomCallbacks
 
     @Environment(\.appAccent) private var accent
+    @Environment(\.roomCardField) private var inCard
+
+    private var margin: CGFloat { inCard ? 0 : CentraidGeometry.pageMargin }
 
     @State private var seq: UInt64 = 0
 
@@ -1211,7 +1552,7 @@ struct RoomChoiceBlock: View {
                 Text(choice.label)
                     .kitType(.meta)
                     .foregroundStyle(Surface.meta)
-                    .padding(.horizontal, CentraidGeometry.pageMargin)
+                    .padding(.horizontal, margin)
             }
             switch choice.style {
             case .segmented:
@@ -1224,7 +1565,7 @@ struct RoomChoiceBlock: View {
                     segmentID: { id, _ in id },
                     onSelect: { pick($0) }
                 )
-                .padding(.horizontal, CentraidGeometry.pageMargin)
+                .padding(.horizontal, margin)
 
             case .menu:
                 let current = choice.options.first(where: \.selected)?.label ?? ""
@@ -1245,9 +1586,9 @@ struct RoomChoiceBlock: View {
                         Text(current)
                             .kitType(.row)
                             .foregroundStyle(Surface.meta)
-                        CentraidIconView(iconKey: "ChevronDown", tint: Surface.meta, size: 12)
+                        CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 14)
                     }
-                    .padding(.horizontal, CentraidGeometry.pageMargin)
+                    .padding(.horizontal, margin)
                     .frame(minHeight: CentraidGeometry.targetMinCoarse)
                     .contentShape(Rectangle())
                 }
@@ -1267,11 +1608,11 @@ struct RoomChoiceBlock: View {
                     HStack(spacing: 4) {
                         Text(current)
                             .kitType(.row)
-                            .fontWeight(.semibold)
+                            .kitStrong()
                         CentraidIconView(iconKey: "ChevronDown", tint: Surface.ink, size: 12)
                     }
                     .foregroundStyle(Surface.ink)
-                    .padding(.horizontal, CentraidGeometry.pageMargin)
+                    .padding(.horizontal, margin)
                     .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
                     .contentShape(Rectangle())
                 }
@@ -1279,12 +1620,27 @@ struct RoomChoiceBlock: View {
                 .accessibilityIdentifier(choice.selectorID)
 
             case .chips:
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 4) {
                         ForEach(choice.options, id: \.id) { option in
                             KitChip(
                                 label: option.label,
                                 selected: option.selected,
+                                tight: true,
+                                filled: true,
+                                identifier: "\(choice.selectorID)-\(option.id)",
+                                action: { pick(option.id) }
+                            )
+                        }
+                    }
+                    .padding(.horizontal, CentraidGeometry.pageMargin)
+                    // CHIPS THAT DO NOT FIT ONE LINE WRAP ONTO THE NEXT (PersonEditor), none cut off at the edge.
+                    WrapLayout(spacing: 8) {
+                        ForEach(choice.options, id: \.id) { option in
+                            KitChip(
+                                label: option.label,
+                                selected: option.selected,
+                                filled: true,
                                 identifier: "\(choice.selectorID)-\(option.id)",
                                 action: { pick(option.id) }
                             )
@@ -1305,7 +1661,7 @@ struct RoomChoiceBlock: View {
                 }
                 .padding(14)
                 .kitCard()
-                .padding(.horizontal, CentraidGeometry.pageMargin)
+                .padding(.horizontal, margin)
 
             case .glyphs:
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 8)], alignment: .leading, spacing: 8) {
@@ -1319,9 +1675,9 @@ struct RoomChoiceBlock: View {
                 }
                 .padding(14)
                 .kitCard()
-                .padding(.horizontal, CentraidGeometry.pageMargin)
+                .padding(.horizontal, margin)
 
-            case .list, .unspecified, .UNRECOGNIZED:
+            case .list, .radio, .unspecified, .UNRECOGNIZED:
                 VStack(spacing: 0) {
                     ForEach(choice.options, id: \.id) { option in
                         SheetRow(
@@ -1333,7 +1689,8 @@ struct RoomChoiceBlock: View {
                     }
                 }
                 .kitCard()
-                .padding(.horizontal, CentraidGeometry.pageMargin)
+                .padding(.horizontal, margin)
+                if let choiceInline { choiceInline }
             }
         }
         .padding(.vertical, 4)
@@ -1457,7 +1814,8 @@ struct RoomFigureBlock: View {
             .accessibilityLabel(figure.value)
         } else if !figure.value.isEmpty {
             Text(figure.value)
-                .kitType(.title)
+                .kitType(figure.compact ? .row : .title)
+                .kitStrong(figure.compact)
                 .modifier(RoomFigureDigits(mono: figure.mono))
                 .foregroundStyle(valueColor)
         }
@@ -1510,23 +1868,29 @@ struct RoomFigureBlock: View {
                     KitHairline(inset: 0)
                         .padding(.top, 8)
                 }
-                HStack(alignment: .top, spacing: 8) {
-                    ForEach(Array(figure.columns.enumerated()), id: \.offset) { _, column in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(column.label)
-                                .kitType(.meta)
-                                .foregroundStyle(Surface.meta)
-                            Text(column.value)
-                                .kitType(.row)
-                                .fontWeight(.semibold)
-                                .monospacedDigit()
-                                .foregroundStyle(RoomToneStyle.color(column.tone, scheme: scheme, accent: accent))
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityElement(children: .combine)
-                    }
+                let lines = stride(from: 0, to: figure.columns.count, by: figure.grid ? 2 : max(1, figure.columns.count)).map {
+                    Array(figure.columns[$0..<min($0 + (figure.grid ? 2 : figure.columns.count), figure.columns.count)])
                 }
-                .padding(.top, 4)
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                    HStack(alignment: .top, spacing: 8) {
+                        ForEach(Array(line.enumerated()), id: \.offset) { _, column in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(column.label)
+                                    .kitType(.meta)
+                                    .foregroundStyle(Surface.meta)
+                                Text(column.value)
+                                    .kitType(.row)
+                                    .kitStrong()
+                                    .monospacedDigit()
+                                    .foregroundStyle(RoomToneStyle.color(column.tone, scheme: scheme, accent: accent))
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityElement(children: .combine)
+                        }
+                        if figure.grid, line.count < 2 { Color.clear.frame(maxWidth: .infinity) }
+                    }
+                    .padding(.top, 4)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1644,7 +2008,15 @@ struct RoomProseBlock: View {
     @Environment(\.proseCard) private var card
 
     var body: some View {
-        if !prose.editSelectorID.isEmpty {
+        if prose.centred {
+            Text(prose.text)
+                .kitType(.meta)
+                .foregroundStyle(Surface.meta)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, CentraidGeometry.pageMargin)
+                .padding(.vertical, 8)
+        } else if !prose.editSelectorID.isEmpty {
             editableWords
         } else if prose.hasMark {
             HStack(alignment: .center, spacing: 12) {
@@ -1760,6 +2132,7 @@ struct RoomMediaBlock: View {
                         .aspectRatio(ratio, contentMode: .fit)
                         .overlay {
                             CentraidIconView(iconKey: mediaIcon, tint: Surface.meta, size: 28)
+                            if !media.thumb.contentHash.isEmpty { DocPreviewView(thumb: media.thumb) }
                         }
                 }
                 if !media.durationLabel.isEmpty {
@@ -1869,10 +2242,13 @@ struct RoomEmptyBlock: View {
         var kitEmpty = Centraid_Core_V1_EmptyState()
         kitEmpty.headline = empty.title
         kitEmpty.body = empty.body
+        kitEmpty.hint = empty.hint
         kitEmpty.iconKey = empty.glyph.icon
         kitEmpty.actionLabel = empty.hasAction ? empty.action.label : ""
         return EmptyStateView(
             kitEmpty,
+            quietAction: empty.hasAction && empty.action.quiet,
+            actionIconKey: empty.hasAction ? empty.action.icon : "",
             actionIdentifier: empty.hasAction ? empty.action.selectorID : "kit-empty-action",
             onAction: empty.hasAction && empty.action.enabled ? { onTap(empty.action.selectorID) } : nil
         )
@@ -1961,14 +2337,14 @@ struct RoomTilesBlock: View {
         LazyVGrid(columns: columns, spacing: 12) {
             ForEach(tiles.tiles, id: \.selectorID) { tile in
                 Button { onTap(tile.selectorID) } label: {
-                    VStack(alignment: .leading, spacing: 8) {
-                        if tile.hasGlyph {
+                    VStack(alignment: .leading, spacing: tiles.compact ? 2 : 8) {
+                        if !tiles.compact, tile.hasGlyph, !tile.glyph.icon.isEmpty {
                             let fill: Color? = KitHue.color(tile.glyph.hueKey, scheme: scheme)
                             KitTile(iconKey: tile.glyph.icon, size: 36, fill: fill)
                         }
                         Text(tile.label)
                             .kitType(.row)
-                            .fontWeight(.semibold)
+                            .kitStrong()
                             .foregroundStyle(Surface.ink)
                             .fixedSize(horizontal: false, vertical: true)
                         if !tile.subtitle.isEmpty {
@@ -1978,8 +2354,8 @@ struct RoomTilesBlock: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                    .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
-                    .padding(14)
+                    .frame(maxWidth: .infinity, minHeight: tiles.compact ? 0 : 96, alignment: .topLeading)
+                    .padding(tiles.compact ? 12 : 14)
                     .kitCard()
                     .contentShape(RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
                 }
@@ -2028,7 +2404,7 @@ struct RoomTrashBlock: View {
                 Button { onTap(trash.emptyTrash.selectorID) } label: {
                     Text(trash.emptyTrash.label)
                         .kitType(.row)
-                        .fontWeight(.semibold)
+                        .kitStrong()
                         .foregroundStyle(StateColor.red.text)
                         .frame(minHeight: CentraidGeometry.targetMinCoarse)
                         .contentShape(Rectangle())
@@ -2068,7 +2444,7 @@ private struct TrashRowView: View {
                 Button { onTap(row.restoreSelectorID) } label: {
                     Text(KitWords.TRASH_RESTORE)
                         .kitType(.row)
-                        .fontWeight(.semibold)
+                        .kitStrong()
                         .foregroundStyle(accent)
                         .frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
                         .contentShape(Rectangle())
@@ -2157,6 +2533,7 @@ struct RoomMenuBlock: View {
                                     iconKey: item.icon,
                                     label: item.label,
                                     detail: item.secondary,
+                                    value: item.value,
                                     destructive: item.destructive,
                                     selected: item.checked,
                                     chevron: item.chevron,
@@ -2195,7 +2572,10 @@ struct RoomDocCardsBlock: View {
             spacing: 16
         ) {
             ForEach(Array(cards.cards.enumerated()), id: \.offset) { _, card in
+                // ONE COLUMN AT THE LARGEST TEXT: a small centred card, so two documents stay in view.
                 RoomDocCardView(card: card, callbacks: callbacks)
+                    .frame(maxWidth: dynamicTypeSize >= Theme.reflowSize ? 180 : .infinity)
+                    .frame(maxWidth: .infinity)
             }
         }
         .padding(.horizontal, CentraidGeometry.pageMargin)
@@ -2230,6 +2610,7 @@ private struct RoomDocCardView: View {
                                 size: 28
                             )
                         }
+                        if card.hasThumb { DocPreviewView(thumb: card.thumb) }
                     }
                     .clipShape(shape)
                     .overlay(alignment: .bottomLeading) {
@@ -2237,7 +2618,7 @@ private struct RoomDocCardView: View {
                             Text(card.badge)
                                 .kitType(.badge)
                                 .kitHeld()
-                                .fontWeight(.bold)
+                                .kitStrong()
                                 .foregroundStyle(Surface.page)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
@@ -2276,6 +2657,51 @@ private struct RoomDocCardView: View {
             let loaded = await resolve([card.thumb.ref])
             guard !Task.isCancelled else { return }
             thumbPath = loaded[card.thumb.ref]
+        }
+    }
+}
+
+private struct OwnCard: ViewModifier {
+    let inCard: Bool
+
+    func body(content: Content) -> some View {
+        if inCard {
+            content
+        } else {
+            content.kitCard().padding(.horizontal, CentraidGeometry.pageMargin)
+        }
+    }
+}
+
+/// Where a dragged row lands: the movable row it now stands before, "" when it is last.
+enum RoomReorder {
+    static func before(rows: [Centraid_Core_V1_RoomRow], over target: Int, lowerHalf: Bool) -> String {
+        rows.dropFirst(target + (lowerHalf ? 1 : 0)).first { !$0.moveSelectorID.isEmpty }?.selectorID ?? ""
+    }
+}
+
+private struct RoomRowDrag: ViewModifier {
+    let rows: [Centraid_Core_V1_RoomRow]
+    let index: Int
+    let callbacks: RoomCallbacks
+
+    @State private var height: CGFloat = 0
+    @State private var seq: UInt64 = 0
+
+    func body(content: Content) -> some View {
+        if index < rows.count, !rows[index].moveSelectorID.isEmpty {
+            content
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+                .draggable(rows[index].moveSelectorID)
+                .dropDestination(for: String.self) { dropped, location in
+                    guard let moved = dropped.first, moved != rows[index].moveSelectorID else { return false }
+                    let before = RoomReorder.before(rows: rows, over: index, lowerHalf: location.y > height / 2)
+                    seq &+= 1
+                    callbacks.change(moved, seq, .option(before))
+                    return true
+                }
+        } else {
+            content
         }
     }
 }

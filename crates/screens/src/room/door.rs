@@ -68,6 +68,12 @@ pub trait Door {
     /// Rooms use this signal to invalidate stale Undo affordances even when a screen
     /// runs the action from its own tag or form handler rather than `Handler::Act`.
     fn undo_generation(&self) -> u64;
+    /// What the phone last said about notifications.
+    fn alert_facts(&self) -> crate::kit::permission::AlertFacts {
+        crate::kit::permission::AlertFacts::default()
+    }
+    /// The member saved something that should sound: ask the phone if it may.
+    fn want_alerts(&self) {}
 
     /// Whether the current shell can confirm and verify photo-library deletion.
     /// Unknown shells default to false so the destructive action stays hidden.

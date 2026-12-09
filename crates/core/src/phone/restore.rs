@@ -822,7 +822,7 @@ impl Scan<'_> {
         })?;
         let file = dir.join(RESTORING);
         let mut older = None;
-        let laid = match lay_down(&store, &keyring, &head.name, &file, index) {
+        let laid = match lay_down(&store, &keyring, &head.name, &file, index, self.owner) {
             Err(CoreError::BackupUnreadable { detail }) => {
                 match self.newest_that_opens(&store, &keyring, &head, &file, index) {
                     Ok(Some((entry, restored))) => {
@@ -940,7 +940,7 @@ impl Scan<'_> {
             if wire == head.name {
                 continue;
             }
-            match lay_down(store, keyring, &wire, file, index) {
+            match lay_down(store, keyring, &wire, file, index, self.owner) {
                 Ok(restored) => {
                     let taken = i64::try_from(entry.taken_at_ms).unwrap_or(i64::MAX);
                     return Ok(Some(((wire, taken), restored)));
@@ -1139,6 +1139,7 @@ impl Scan<'_> {
                             &view.name,
                             &staged.file,
                             staged.index,
+                            None,
                         )
                         .map_err(ClaimFailure::Claim)?;
                         if matches!(
@@ -1391,12 +1392,22 @@ fn lay_down(
     head: &WireName,
     file: &Path,
     index: u32,
+    owner: Option<&crate::handle::HandleState>,
 ) -> Result<Restored> {
     let name = Name::from_bytes(*head.as_bytes());
     Restore::open(&keyring.backup, &[store], &name)
         .map_err(RestoreError::from)
         .and_then(|restore| {
-            restore.records(file)?;
+            restore.records_with(file, &mut |done, total| {
+                if let Some(owner) = owner {
+                    owner.events().push(wire::Event {
+                        kind: Some(wire::event::Kind::RestoreBytes(wire::RestoreBytes {
+                            done,
+                            total,
+                        })),
+                    });
+                }
+            })?;
             Ok(Restored {
                 manifest: restore.root.clone(),
                 manifest_name: restore.root_ref.name,

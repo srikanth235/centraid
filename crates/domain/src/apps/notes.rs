@@ -530,7 +530,7 @@ pub const ABOUT_KIND: Read<NoteRow> = read(
     NoteRow::of,
 );
 
-pub const TRASH: Read<Trashed> = trash!("notes.trash", "'note', 'notebook', 'list'");
+pub const TRASH: Read<Trashed> = trash!("notes.trash", "'note', 'notebook'");
 
 pub const READS: &[ReadDecl] = &[
     LIST.decl,
@@ -586,11 +586,4 @@ pub const KINDS: &[KindDecl] = &[
     .sits_in(&["notebook"])
     .holds(&["note", "notebook"], &["entity.held_counts"])
     .exports(Export::Within("note")),
-    KindDecl::new(
-        "list",
-        "notes",
-        "list",
-        "lists",
-        Trash::Listed("notes.trash"),
-    ),
 ];

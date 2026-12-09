@@ -534,18 +534,18 @@ fn every_gateway_refusing_this_phones_token_reads_pair_again_never_all_backed_up
     let mut refused = steady();
     refused.destinations[0].pair_again = true;
     let line = lined(&refused, false);
-    assert_eq!(line.sentence, words::backup_line_pair_again(EN));
+    assert_eq!(line.sentence, "Home laptop doesn't know this phone");
     assert_eq!(line.status, words::backup_status_pair_again(EN));
     assert!(!line.sentence.starts_with("Backed up"));
     assert!(!line.status.starts_with("Backed up"));
     assert_eq!(line.tone, Tone::Attention as i32);
     // A DEVICE THAT DOES NOT KNOW THIS PHONE CONFIRMS NOTHING: no "All ... is backed up" beside it,
-    // and the reason under the card is not the headline said again.
-    assert_eq!(line.detail, "");
+    // only when it last did.
+    assert!(line.detail.starts_with("Last backup "), "{}", line.detail);
     assert!(!line.accessibility_label.contains("backed up"));
     assert_eq!(
         line::behind_reason(EN, "UTC", &reading(&refused), NOW),
-        None
+        Some(words::backup_line_pair_again(EN))
     );
 
     // A MOVED VAULT STILL SAYS SO ABOVE EVERYTHING.
@@ -816,7 +816,15 @@ fn a_read_draws_the_line_the_gateways_and_the_controls_every_word_finished() {
     assert_eq!(data.devices_heading, words::backup_devices_heading(EN));
     assert!(data.add_destination_label.is_empty());
     assert!(data.add_destination.is_none());
-    assert_eq!(data.forget_label, words::backup_forget(EN));
+    assert_eq!(
+        data.forget_label, "",
+        "Forget lives on the device's own page"
+    );
+    assert_eq!(
+        data.destinations[0].open,
+        Some(routes::device("gw-1")),
+        "the row is a key that opens the device page"
+    );
     assert_eq!(
         data.rule_choices
             .iter()
@@ -861,11 +869,11 @@ fn a_gateway_that_refused_this_phones_token_says_to_pair_it_again_where_it_says_
     );
     assert_eq!(
         data.line.as_ref().expect("line").sentence,
-        words::backup_line_pair_again(EN)
+        "Home laptop doesn't know this phone"
     );
     let all = Page::open(status(vec![refused])).data();
     let all_line = all.line.expect("line");
-    assert_eq!(all_line.sentence, words::backup_line_pair_again(EN));
+    assert_eq!(all_line.sentence, "Home laptop doesn't know this phone");
 }
 
 #[test]
@@ -949,7 +957,6 @@ fn a_vault_that_moved_offers_no_forget_no_add_and_a_forget_sent_anyway_asks_noth
         ..paired()
     });
     let data = page.data();
-    assert_eq!(data.forget_label, "");
     assert_eq!(data.add_destination_label, "");
     assert_eq!(data.add_destination, None);
     page.say(wire::backup_home_event::Kind::ForgetDestination(
@@ -958,10 +965,44 @@ fn a_vault_that_moved_offers_no_forget_no_add_and_a_forget_sent_anyway_asks_noth
         },
     ));
     assert!(page.jobs.is_empty());
+    assert_eq!(page.data().device, None);
     let live = Page::open(paired()).data();
-    assert_eq!(live.forget_label, words::backup_forget(EN));
     assert!(live.add_destination_label.is_empty());
     assert!(live.add_destination.is_none());
+}
+
+#[test]
+fn a_device_page_holds_forget_behind_a_confirm_and_closes_when_the_device_is_gone() {
+    let mut page = Page::open(paired());
+    page.screen = home::build(&routes::device("gw-1"), &page.secrets).expect("the screen builds");
+    page.send(E::Appeared(wire::Appeared {}));
+    page.serve();
+    let data = page.data();
+    let device = data.device.expect("the device page is drawn");
+    assert_eq!(device.row.expect("its row").gateway_id, "gw-1");
+    assert_eq!(device.forget_label, words::backup_forget(EN));
+    let confirm = device.forget_confirm.expect("a confirm");
+    assert!(confirm.destructive);
+    assert!(confirm.title.starts_with("Forget "));
+    assert!(!data.close);
+
+    let mut gone = Page::open(paired());
+    gone.screen = home::build(&routes::device("gw-9"), &gone.secrets).expect("the screen builds");
+    gone.send(E::Appeared(wire::Appeared {}));
+    gone.serve();
+    let data = gone.data();
+    assert!(data.device.is_none());
+    assert!(data.close, "a page for a device that is not paired pops");
+
+    let frozen_status = wire::BackupStatusResponse {
+        frozen: true,
+        ..paired()
+    };
+    let mut moved = Page::open(frozen_status);
+    moved.screen = home::build(&routes::device("gw-1"), &moved.secrets).expect("the screen builds");
+    moved.send(E::Appeared(wire::Appeared {}));
+    moved.serve();
+    assert_eq!(moved.data().device.expect("a page").forget_label, "");
 }
 
 #[test]
@@ -2183,7 +2224,7 @@ fn wi_fi_and_cellular_lists_the_three_rules_inline_with_one_picked() {
     let mut page = Page::open(paired());
     let data = page.data();
     assert_eq!(data.travel_heading, "Wi-Fi and cellular");
-    assert_eq!(data.recovery_heading, "Recovery");
+    assert_eq!(data.recovery_heading, "Recovery key");
     assert_eq!(data.rule_choices.len(), 3);
     assert!(data.rule_choices[0].picked, "Wi-Fi only is the default");
     // The three short words are the rule's, one for each sentence a member can pick.
@@ -2409,7 +2450,7 @@ mod one_device_behind {
                     "{behind}"
                 );
             } else {
-                assert!(behind.ends_with("Catching up"), "{behind}");
+                assert!(behind.ends_with("Records waiting"), "{behind}");
             }
         }
     }
@@ -3488,9 +3529,9 @@ mod one_state_one_sentence {
         }));
         let data = Page::open(revoked.clone()).data();
         let (sentence, last_good, reason) = reason_of(&data);
-        assert_eq!(sentence, words::backup_line_pair_again(EN));
+        assert_eq!(sentence, "Office Mac doesn't know this phone");
         assert!(last_good.is_empty());
-        assert!(reason.is_empty());
+        assert_eq!(reason, words::backup_line_pair_again(EN));
         for class in &data.apps {
             assert_eq!(class.status, "Waiting", "{}", class.app_id);
             assert!(!class.note.contains("Office Mac"), "{}", class.note);

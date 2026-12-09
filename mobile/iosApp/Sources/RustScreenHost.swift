@@ -102,7 +102,8 @@ struct RustScreenView: View {
                 state: state,
                 shell: shell,
                 send: { store.send(instance, .backupHome($0)) },
-                open: open
+                open: open,
+                onBack: pop
             )
         case .transfer(let state)?:
             CoreTransferView(

@@ -97,7 +97,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // does not carry the largest arm's size inline (`large_enum_variant`).
         .boxed(".centraid.core.v1.ViewState.kind.chat")
         .boxed(".centraid.core.v1.RoomBlock.kind.chat_thread")
+        .boxed(".centraid.core.v1.RoomBlock.kind.row")
         .boxed(".centraid.core.v1.RoomBlock.kind.photo_grid")
+        .boxed(".centraid.core.v1.RoomBlock.kind.row")
         .boxed(".centraid.core.v1.SettingsState.content.data")
         .boxed(".centraid.core.v1.BackupHomeState.body.data")
         .boxed(".centraid.core.v1.Response.kind.app_query")

@@ -37,6 +37,8 @@ public fun KitSegmented(
     segments: List<KitSegment>,
     modifier: Modifier = Modifier,
     testTag: String = "kit-segmented",
+    /** Health's four ranges stand two by two at the largest text; every other control stacks. */
+    pairs: Boolean = false,
     onPick: (String) -> Unit,
 ) {
     val stacked = rememberLargestText()
@@ -48,7 +50,15 @@ public fun KitSegmented(
             .padding(3.dp)
             .testTag(testTag),
     ) {
-        if (stacked) {
+        if (stacked && pairs && segments.size == 4) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                segments.chunked(2).forEach { pair ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        pair.forEach { Segment(it, Modifier.weight(1f), testTag, onPick) }
+                    }
+                }
+            }
+        } else if (stacked) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 segments.forEach { Segment(it, Modifier.fillMaxWidth(), testTag, onPick) }
             }
@@ -86,7 +96,7 @@ private fun Segment(segment: KitSegment, modifier: Modifier, testTag: String, on
             ),
             color = if (segment.selected) Surface.ink else Surface.body,
             textAlign = TextAlign.Center,
-            maxLines = 1,
+            maxLines = 2,
             modifier = Modifier.padding(horizontal = 8.dp),
         )
     }

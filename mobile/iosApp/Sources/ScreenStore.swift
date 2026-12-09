@@ -18,6 +18,7 @@ protocol ScreenCore: Sendable {
     var effects: AsyncStream<Centraid_Core_V1_ShellEffect> { get }
     var changes: AsyncStream<Centraid_Core_V1_ChangeEvent> { get }
     var notifyUpdates: AsyncStream<Centraid_Core_V1_ScheduleNotifications> { get }
+    var restoreBytes: AsyncStream<Centraid_Core_V1_RestoreBytes> { get }
 }
 
 extension ScreenCore {
@@ -31,6 +32,9 @@ extension ScreenCore {
         AsyncStream { $0.finish() }
     }
     var notifyUpdates: AsyncStream<Centraid_Core_V1_ScheduleNotifications> {
+        AsyncStream { $0.finish() }
+    }
+    var restoreBytes: AsyncStream<Centraid_Core_V1_RestoreBytes> {
         AsyncStream { $0.finish() }
     }
 }
@@ -103,6 +107,14 @@ final class ScreenStore: ObservableObject {
             Task { [core] in
                 for await update in core.updates { self.apply(update) }
                 await self.libraryCursors.close()
+            }
+            Task { [core] in
+                for await bytes in core.restoreBytes {
+                    for (instance, view) in self.views {
+                        guard case .wordsEnter? = view.kind else { continue }
+                        self.send(instance, .wordsEnter(.with { $0.restoreBytes = .with { $0.done = bytes.done; $0.total = bytes.total } }))
+                    }
+                }
             }
             #if os(iOS)
             Task { [core] in

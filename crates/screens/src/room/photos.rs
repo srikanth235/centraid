@@ -189,6 +189,7 @@ fn strip_items(position: &Position) -> Vec<wire::RoomPhotoStripItem> {
                     ],
                 ),
                 hue_key: "photos".to_owned(),
+                ..Default::default()
             }),
             index: u32::try_from(*at).unwrap_or(u32::MAX),
             current: *at == position.index,
@@ -556,7 +557,7 @@ fn delete_entry(e: &mut Event<'_>, ids: &[String], replace: bool) -> Outcome {
     {
         let key = format!("{DELETE_CHOICE}{}", ids.join(","));
         return if replace {
-            Outcome::replace(&key)
+            Outcome::swap(&key)
         } else {
             Outcome::push(&key)
         };
@@ -721,19 +722,6 @@ fn month_title(stamp: &str) -> String {
     }
 }
 
-/// `8 Aug 2012`: the date a grid's subtitle reads while it is scrolled.
-fn photo_date(day: &str) -> String {
-    let month = day
-        .get(5..7)
-        .and_then(|digits| digits.parse().ok())
-        .map(|month| civil::month_short(EN, month))
-        .unwrap_or_default();
-    match (civil::day_of_month_of(day), day.get(..4)) {
-        (Some(dom), Some(year)) if !month.is_empty() => format!("{dom} {month} {year}"),
-        _ => day.to_owned(),
-    }
-}
-
 fn build_photo_sections(
     sel: &mut Sel,
     rows: &[reads::PhotoTile],
@@ -770,11 +758,13 @@ fn build_photo_sections(
                 r#ref: tile.id.clone(),
                 alt: label.clone(),
                 hue_key: "photos".to_owned(),
+                ..Default::default()
             }),
             duration_label: format_duration(tile.duration_s),
             starred: tile.starred,
             selected: is_picked(id),
             a11y_label: label,
+            existing: false,
         });
     }
     let mut sections: Vec<wire::RoomPhotoSection> = grouped
@@ -795,7 +785,7 @@ fn build_photo_sections(
                     tiles,
                 },
                 _ => wire::RoomPhotoSection {
-                    date: photo_date(&key),
+                    date: month_title(key.get(..7).unwrap_or(&key)),
                     heading: String::new(),
                     tiles,
                 },
@@ -830,12 +820,62 @@ fn detail_tile(
             r#ref: photo.id.clone(),
             alt: label.clone(),
             hue_key: "photos".to_owned(),
+            ..Default::default()
         }),
         duration_label: format_duration(photo.duration_s),
         starred: photo.starred,
         selected,
         a11y_label: label,
+        existing: false,
     }
+}
+
+/// Why a photo is a result when its picture and its name do not say so.
+fn match_reason(b: &mut Build<'_>, hit: &centraid_search::Target, term: &str) -> Option<String> {
+    let needle = term.to_lowercase();
+    let says = |text: &str| text.to_lowercase().contains(&needle);
+    if says(&hit.title) {
+        return None;
+    }
+    let id = Args::new().text("id", &hit.id);
+    if let Ok(albums) = b.run(&reads::PHOTO_ALBUMS, &id)
+        && let Some(album) = albums.rows.iter().find(|album| says(&album.title))
+    {
+        return Some(fill(
+            &words::search_in_album(EN),
+            &[("title", &album.title)],
+        ));
+    }
+    if let Ok(tags) = b.run(&centraid_domain::apps::notes::NOTE_TAGS, &id)
+        && let Some(tag) = tags.rows.iter().find(|tag| says(&tag.title))
+    {
+        return Some(fill(&words::search_tagged(EN), &[("title", &tag.title)]));
+    }
+    says(&hit.snippet).then(|| fill(&words::search_note(EN), &[("text", &hit.snippet)]))
+}
+
+/// The matched word in a reason line, bold: every case-insensitive occurrence of `term`, in UTF-16
+/// units as the wire counts them.
+fn reason_highlights(reason: &str, term: &str) -> Vec<wire::RoomHighlight> {
+    let needle: Vec<u16> = term.to_lowercase().encode_utf16().collect();
+    let hay: Vec<u16> = reason.to_lowercase().encode_utf16().collect();
+    if needle.is_empty() || hay.len() != reason.encode_utf16().count() {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at + needle.len() <= hay.len() {
+        if hay[at..at + needle.len()] == needle[..] {
+            found.push(wire::RoomHighlight {
+                start: u32::try_from(at).unwrap_or(u32::MAX),
+                length: u32::try_from(needle.len()).unwrap_or(u32::MAX),
+            });
+            at += needle.len();
+        } else {
+            at += 1;
+        }
+    }
+    found
 }
 
 fn search_content(b: &mut Build<'_>, term: &str, selecting: bool) -> Vec<wire::RoomBlock> {
@@ -843,6 +883,22 @@ fn search_content(b: &mut Build<'_>, term: &str, selecting: bool) -> Vec<wire::R
     let mut tiles = Vec::new();
     let mut rows = Vec::new();
     for hit in &hits {
+        let reason = (hit.entity == "photo" && !hit.in_earlier_version && !selecting)
+            .then(|| match_reason(b, hit, term))
+            .flatten();
+        if let Some(reason) = reason {
+            let mut row = search_view::result_row(
+                &mut b.sel,
+                hit,
+                &format!("search/hit/{}", hit.id),
+                Handler::OpenSearchResult(format!("photos/photo/{}", hit.id)),
+            );
+            row.meta = String::new();
+            row.snippet_highlights = reason_highlights(&reason, term);
+            row.snippet = reason;
+            rows.push(blocks::block(wire::room_block::Kind::Row(Box::new(row))));
+            continue;
+        }
         if hit.entity == "photo" && !hit.in_earlier_version {
             let Ok(answer) = b.run(&reads::BY_ID, &Args::new().text("id", &hit.id)) else {
                 continue;
@@ -865,14 +921,14 @@ fn search_content(b: &mut Build<'_>, term: &str, selecting: bool) -> Vec<wire::R
             super::home::route_for_entity(&hit.entity, &hit.id)
         };
         if !search_view::is_container(&hit.entity) {
-            rows.push(blocks::block(wire::room_block::Kind::Row(
+            rows.push(blocks::block(wire::room_block::Kind::Row(Box::new(
                 search_view::result_row(
                     &mut b.sel,
                     hit,
                     &format!("search/hit/{}", hit.id),
                     Handler::OpenSearchResult(route),
                 ),
-            )));
+            ))));
         }
     }
     let has_more = b.ui.search_next().is_some();
@@ -950,14 +1006,14 @@ fn utilities(b: &mut Build<'_>) -> wire::RoomBlock {
     let sel = &mut b.sel;
     let follow_row = |item: wire::RoomMenuItem| {
         let key = super::more::follow_icon(&item);
-        blocks::block(wire::room_block::Kind::Row(wire::RoomRow {
+        blocks::block(wire::room_block::Kind::Row(Box::new(wire::RoomRow {
             selector_id: item.selector_id,
             title: item.label,
             meta: item.secondary,
             mark: Some(blocks::glyph_mark(key, "slate")),
             chevron: true,
             ..wire::RoomRow::default()
-        }))
+        })))
     };
     let mut rows: Vec<wire::RoomBlock> = following.into_iter().map(follow_row).collect();
     if roll_gone > 0 {
@@ -979,7 +1035,7 @@ fn utilities(b: &mut Build<'_>) -> wire::RoomBlock {
             blocks::row(
                 sel,
                 "collections/free-space",
-                &words::free_up_space_review(EN),
+                &words::free_up_space_title(EN),
                 Handler::Open(FREE_SPACE.to_owned()),
             )
             .mark(blocks::glyph_mark("Archive", "slate"))
@@ -1057,6 +1113,15 @@ fn selection_actions(sel: &mut Sel, ids: &[String]) -> Vec<wire::RoomMenuItem> {
             &words::menu_star(EN),
             Handler::Act(Act::new(
                 "flag.set/starred",
+                json!({ "flag": "starred", "ids": ids }),
+            )),
+        ),
+        blocks::menu_item(
+            sel,
+            "selection/unstar",
+            &words::menu_unstar(EN),
+            Handler::Act(Act::new(
+                "flag.clear/starred",
                 json!({ "flag": "starred", "ids": ids }),
             )),
         ),
@@ -1184,13 +1249,14 @@ impl RoomScreen for LibraryPage {
             }
         } else if rows.is_empty() {
             if only_starred {
-                let clear_filters = blocks::action(
+                let mut clear_filters = blocks::action(
                     &mut b.sel,
                     "filters/clear",
                     &shared::kit_clear_filters(EN),
                     "Filter",
                     Handler::FilterClear,
                 );
+                clear_filters.quiet = true;
                 content.push(blocks::empty(
                     glyph("Image", "photos"),
                     &words::empty_filtered_photos(EN),
@@ -1215,7 +1281,7 @@ impl RoomScreen for LibraryPage {
                             first::import("photos"),
                             home_words::first_open_import_photos(EN),
                         )),
-                        tail: first::Tail::OrAdd,
+                        tail: first::Tail::None,
                         refused,
                     },
                 ));
@@ -1280,19 +1346,25 @@ impl RoomScreen for LibraryPage {
         let sel_label = words::selected_count(EN, picked.len() as u64);
         let band = photos_band(b, PHOTOS);
 
-        let mut built = room(wire::RoomKind::AppPlace, PHOTOS)
-            .title(&words::title(EN))
-            .subtitle(&count_line)
-            .filter(&mut b.sel, filter_menu, b.ui)
-            .filter_icon("Menu")
-            .key(
-                &mut b.sel,
-                "header/select",
-                wire::RoomKeyRole::Verb,
-                "",
-                &shared::menu_select(EN),
-                Handler::SelectMode(true),
-            )
+        let mut frame = room(wire::RoomKind::AppPlace, PHOTOS);
+        frame = if term.is_empty() {
+            frame
+                .title(&words::title(EN))
+                .subtitle(&count_line)
+                .filter(&mut b.sel, filter_menu, b.ui)
+                .filter_icon("Menu")
+                .key(
+                    &mut b.sel,
+                    "header/select",
+                    wire::RoomKeyRole::Verb,
+                    "",
+                    &shared::menu_select(EN),
+                    Handler::SelectMode(true),
+                )
+        } else {
+            frame.title(&words::search_title(EN))
+        };
+        let mut built = frame
             .band(band)
             .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
             .selection(&mut b.sel, b.ui, &sel_label, Vec::new())
@@ -1656,7 +1728,7 @@ impl RoomScreen for PhotoViewer {
                 )
                 .meta(&place_line)
                 .mark(blocks::glyph_mark("MapPin", "photos"))
-                .menu_key(place_menu)
+                .menu_inline(place_menu)
                 .into_block(),
             );
         }
@@ -1693,7 +1765,7 @@ impl RoomScreen for PhotoViewer {
             ));
         }
         if !kept_in.is_empty() {
-            details_blocks.push(blocks::facts(kept_in));
+            details_blocks.push(blocks::inline_facts(kept_in));
         }
         if let Ok(labels) = b.run(
             &centraid_domain::apps::notes::NOTE_TAGS,
@@ -1745,6 +1817,11 @@ impl RoomScreen for PhotoViewer {
             details_blocks.push(blocks::attachments(items, Some(add_menu)));
         }
 
+        details_blocks.push(super::person_links::section(
+            b,
+            &self.id,
+            super::person_links::Tie::Depicts,
+        ));
         if let Ok(connected) = super::link_picker::connected(b, &self.id) {
             details_blocks.extend(connected.linked);
             details_blocks.extend(connected.mentioned);
@@ -1760,7 +1837,6 @@ impl RoomScreen for PhotoViewer {
         {
             details_blocks.push(blocks::earlier_versions(
                 &mut b.sel,
-                &shared::versions_summary(EN, head.count as u64),
                 u32::try_from(head.count).unwrap_or(u32::MAX),
                 Handler::Open(format!("photos/photo/{}/versions", self.id)),
             ));
@@ -1817,6 +1893,12 @@ impl RoomScreen for PhotoViewer {
         }
         menu_items.push(blocks::menu_item(
             &mut b.sel,
+            "viewer/menu/slideshow",
+            &words::menu_slideshow(EN),
+            Handler::Open(format!("photos/slideshow/{}", self.id)),
+        ));
+        menu_items.push(blocks::menu_item(
+            &mut b.sel,
             "viewer/menu/download",
             &words::menu_download(EN),
             Handler::Tag("download".to_owned()),
@@ -1846,6 +1928,7 @@ impl RoomScreen for PhotoViewer {
                 r#ref: photo.id.clone(),
                 alt: photo.title.clone(),
                 hue_key: "photos".to_owned(),
+                ..Default::default()
             },
             Handler::Tag("details:toggle".to_owned()),
         );
@@ -2118,7 +2201,7 @@ impl RoomScreen for EditedCopyPage {
         let photo = match b.run(&reads::BY_ID, &Args::new().text("id", &self.source_id)) {
             Ok(answer) => answer.rows.into_iter().next(),
             Err(refused) => {
-                return room(wire::RoomKind::Sheet, &self.key())
+                return room(wire::RoomKind::PushedPage, &self.key())
                     .title(&words::edited_copy_title(EN))
                     .back(&mut b.sel, &words::title(EN))
                     .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
@@ -2126,14 +2209,14 @@ impl RoomScreen for EditedCopyPage {
             }
         };
         let Some(photo) = photo else {
-            return room(wire::RoomKind::Sheet, &self.key())
+            return room(wire::RoomKind::PushedPage, &self.key())
                 .title(&words::edited_copy_title(EN))
                 .back(&mut b.sel, &words::title(EN))
                 .failed(&mut b.sel, &words::not_found(EN), &shared::kit_done(EN))
                 .build();
         };
         if photo.form != "photo" {
-            return room(wire::RoomKind::Sheet, &self.key())
+            return room(wire::RoomKind::PushedPage, &self.key())
                 .title(&words::edited_copy_title(EN))
                 .back(&mut b.sel, &words::title(EN))
                 .ready(vec![blocks::prose(&words::edited_copy_source_invalid(EN))])
@@ -2145,8 +2228,9 @@ impl RoomScreen for EditedCopyPage {
             &words::edited_copy_choose(EN),
             Handler::Tag("choose".to_owned()),
         )
+        .chevron()
         .into_block();
-        room(wire::RoomKind::Sheet, &self.key())
+        room(wire::RoomKind::PushedPage, &self.key())
             .title(&words::edited_copy_title(EN))
             .subtitle(&photo.title)
             .back(&mut b.sel, &words::title(EN))
@@ -2212,6 +2296,7 @@ impl RoomScreen for SlideshowStage {
                 r#ref: photo.id.clone(),
                 alt: photo.title.clone(),
                 hue_key: "photos".to_owned(),
+                ..Default::default()
             },
             Handler::Back,
         );
@@ -2502,8 +2587,8 @@ impl RoomScreen for AlbumDetail {
                 &members.rows,
                 wire::RoomPhotoZoom::All,
                 false,
-                false,
-                |_| false,
+                b.ui.selecting(),
+                |id| b.ui.is_picked(id),
             );
             let next_page = if members.next.is_some() {
                 b.sel.on("grid/more", Handler::NextPage("grid".to_owned()))
@@ -2535,7 +2620,7 @@ impl RoomScreen for AlbumDetail {
                         &mut b.sel,
                         "header/menu/add",
                         &words::add_to_album(EN),
-                        Handler::Open(add_route),
+                        Handler::Open(add_route.clone()),
                     ),
                     trash,
                 ],
@@ -2543,11 +2628,31 @@ impl RoomScreen for AlbumDetail {
             &mut b.sel,
         );
 
+        let picked: Vec<String> = b.ui.picked().map(str::to_owned).collect();
+        let actions = selection_actions(&mut b.sel, &picked);
+        let sel_label = words::selected_count(EN, picked.len() as u64);
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&album.title)
             .subtitle(&count_str)
             .back(&mut b.sel, &words::collections_title(EN))
+            .key(
+                &mut b.sel,
+                "header/add",
+                wire::RoomKeyRole::Add,
+                "Plus",
+                &words::add_to_album(EN),
+                Handler::Open(add_route),
+            )
             .menu_key(&mut b.sel, "header/more", &words::menu_more(EN), menu)
+            .key(
+                &mut b.sel,
+                "header/select",
+                wire::RoomKeyRole::Verb,
+                "",
+                &shared::menu_select(EN),
+                Handler::SelectMode(true),
+            )
+            .selection(&mut b.sel, b.ui, &sel_label, actions)
             .ready(content)
             .build()
     }
@@ -2636,11 +2741,13 @@ impl RoomScreen for AddPhotosToAlbum {
                         r#ref: photo.id.clone(),
                         alt: label,
                         hue_key: "photos".to_owned(),
+                        ..Default::default()
                     }),
                     duration_label: format_duration(photo.duration_s),
                     starred: photo.starred,
                     selected,
                     a11y_label: a11y,
+                    existing: already,
                 });
             }
             let next_page_selector_id = if library.next.is_some() {
@@ -2665,30 +2772,22 @@ impl RoomScreen for AddPhotosToAlbum {
             content.push(blocks::prose(&words::picker_note(EN)));
         }
         let chosen = b.ui.picked_count() as u64;
-        if chosen > 0 {
-            // A sheet draws no selection bar, so the chosen count and Add head the sheet.
+        let frame = room(wire::RoomKind::Sheet, &self.key()).title(&title);
+        let frame = if chosen > 0 {
             let add = blocks::action(
                 &mut b.sel,
                 "picker/add",
                 &words::picker_add(EN, chosen),
-                "Plus",
+                "",
                 Handler::Tag("add".to_owned()),
             );
-            content.insert(
-                0,
-                blocks::section(
-                    &mut b.sel,
-                    "picker/chosen",
-                    &words::picker_chosen(EN, chosen),
-                )
-                .trailing(add)
-                .into_block(),
-            );
-        }
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&title)
-            .ready(content)
-            .build()
+            frame
+                .foot(add)
+                .foot_text(&words::picker_chosen(EN, chosen), &words::picker_note(EN))
+        } else {
+            frame
+        };
+        frame.ready(content).build()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
@@ -3045,6 +3144,7 @@ fn shelf(
             r#ref: reference.to_owned(),
             alt: title.to_owned(),
             hue_key: "photos".to_owned(),
+            ..Default::default()
         }),
         glyph: Some(mark),
         ..Default::default()
@@ -4632,32 +4732,21 @@ impl RoomScreen for EmptyTrashConfirm {
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         let photos = reload_pages(b, &reads::TRASH_PHOTOS, Args::new(), EMPTY_TRASH_COUNTED);
         let (title, body, confirm_label, warning) = match photos {
-            Ok(answer) if !answer.rows.is_empty() && answer.next.is_none() => {
-                let photos: Vec<_> = answer
-                    .rows
-                    .into_iter()
-                    .map(|row| Originals {
-                        still: row.blob,
-                        motion: row.motion_blob,
-                    })
-                    .collect();
-                let warning = unbacked_warning(b.door, &photos);
-                (
-                    words::purge_photos_title(EN, photos.len() as u64),
-                    format!(
-                        "{} {}",
-                        words::purge_goes_too(EN),
-                        shared::trash_cannot_undo(EN)
-                    ),
-                    shared::trash_purge(EN),
-                    warning,
-                )
-            }
             Ok(answer) => {
-                let warning = if answer.rows.is_empty() {
+                let warning = if answer.next.is_some() {
+                    words::unbacked_up_empty_warning(EN)
+                } else if answer.rows.is_empty() {
                     String::new()
                 } else {
-                    words::unbacked_up_empty_warning(EN)
+                    let photos: Vec<_> = answer
+                        .rows
+                        .into_iter()
+                        .map(|row| Originals {
+                            still: row.blob,
+                            motion: row.motion_blob,
+                        })
+                        .collect();
+                    unbacked_warning(b.door, &photos)
                 };
                 (
                     shared::trash_empty_title(EN),

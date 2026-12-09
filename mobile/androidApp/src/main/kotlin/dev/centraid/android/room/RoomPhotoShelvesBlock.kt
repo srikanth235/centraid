@@ -1,5 +1,8 @@
 package dev.centraid.android.room
 
+import androidx.compose.foundation.layout.aspectRatio
+import dev.centraid.android.kit.KitLink
+import centraid.core.v1.RoomPhotoShelvesLayout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -51,11 +54,24 @@ internal fun RoomPhotoShelvesBlock(strip: RoomPhotoShelves, onTap: (String) -> U
     }
     var resolved by remember(resolver.scopeKey, refs) { mutableStateOf<Map<String, String>>(emptyMap()) }
     LaunchedEffect(resolver.scopeKey, refs) {
-        if (resolver.scopeKey.isNotEmpty() && refs.isNotEmpty()) resolved = resolver.resolve(refs)
+        if (resolver.scopeKey.isNotEmpty() && refs.isNotEmpty()) resolved = resolver.resolveCovers(refs)
     }
-    if (rememberLargestText()) {
+    val side = if (LocalBlockInCard.current) 14.dp else KitGeometry.GUTTER
+    if (strip.layout == RoomPhotoShelvesLayout.ROOM_PHOTO_SHELVES_LAYOUT_GRID && !rememberLargestText()) {
         Column(
-            modifier.padding(horizontal = KitGeometry.GUTTER).testTag("block-photo-shelves"),
+            modifier.fillMaxWidth().padding(horizontal = side).testTag("block-photo-shelves"),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            strip.shelves.chunked(2).forEach { pair ->
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    pair.forEach { Box(Modifier.weight(1f)) { ShelfCard(it, resolved, onTap, fill = true) } }
+                    if (pair.size == 1) Box(Modifier.weight(1f))
+                }
+            }
+        }
+    } else if (rememberLargestText()) {
+        Column(
+            modifier.padding(horizontal = side).testTag("block-photo-shelves"),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             strip.shelves.forEach { ShelfCard(it, resolved, onTap) }
@@ -64,7 +80,7 @@ internal fun RoomPhotoShelvesBlock(strip: RoomPhotoShelves, onTap: (String) -> U
         Row(
             modifier
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = KitGeometry.GUTTER)
+                .padding(horizontal = side)
                 .testTag("block-photo-shelves"),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -74,19 +90,18 @@ internal fun RoomPhotoShelvesBlock(strip: RoomPhotoShelves, onTap: (String) -> U
 }
 
 @Composable
-private fun ShelfCard(shelf: RoomPhotoShelf, resolved: Map<String, String>, onTap: (String) -> Unit) {
+private fun ShelfCard(shelf: RoomPhotoShelf, resolved: Map<String, String>, onTap: (String) -> Unit, fill: Boolean = false) {
     val shape = RoundedCornerShape(16.dp)
     val stacked = rememberLargestText()
     Column(
-        (if (stacked) Modifier.fillMaxWidth() else Modifier.width(SHELF_SIDE))
+        (if (stacked || fill) Modifier.fillMaxWidth() else Modifier.width(SHELF_SIDE))
             .clickable { onTap(shelf.selector_id) }
             .semantics { contentDescription = shelf.a11y_label }
             .testTag(shelf.selector_id),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Box(
-            Modifier
-                .size(SHELF_SIDE)
+            (if (fill) Modifier.fillMaxWidth().aspectRatio(1f) else Modifier.size(SHELF_SIDE))
                 .clip(shape)
                 .background(Surface.fill),
             contentAlignment = Alignment.Center,
@@ -112,6 +127,14 @@ private fun ShelfCard(shelf: RoomPhotoShelf, resolved: Map<String, String>, onTa
                 overflow = TextOverflow.Ellipsis,
             )
             Text(shelf.count_label, style = kitTextStyle(KitType.Meta), color = Surface.meta)
+            shelf.action?.let { action ->
+                KitLink(
+                    label = action.label,
+                    onClick = { onTap(action.selector_id) },
+                    dense = true,
+                    modifier = Modifier.testTag(action.selector_id),
+                )
+            }
         }
     }
 }

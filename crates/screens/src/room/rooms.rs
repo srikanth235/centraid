@@ -749,7 +749,28 @@ impl Rooms {
             .map(|entry| std::mem::take(&mut entry.outbox))
             .unwrap_or_default();
         let shown = match nav {
-            Nav::Push(key) => self.open(door, &key, tab, false)?,
+            Nav::Push(key) => {
+                let from_sheet = self
+                    .stacks
+                    .get(tab)
+                    .and_then(|stack| stack.get(from))
+                    .and_then(|entry| entry.last.as_ref())
+                    .is_some_and(|room| room.kind() == wire::RoomKind::Sheet);
+                let opened = self.open(door, &key, tab, false)?;
+                if from_sheet
+                    && !matches!(
+                        opened.room.kind(),
+                        wire::RoomKind::Sheet | wire::RoomKind::Stage
+                    )
+                    && let Some(stack) = self.stacks.get_mut(tab)
+                    && from + 2 == stack.len()
+                {
+                    stack.remove(from);
+                    self.shown(tab, Move::Push)
+                } else {
+                    opened
+                }
+            }
             Nav::Ask(question) => self.open_with_term(
                 door,
                 super::chat::CHAT,
@@ -759,6 +780,17 @@ impl Rooms {
                 Some(tab),
             )?,
             Nav::Replace(key) => self.open(door, &key, tab, true)?,
+            Nav::Swap(key) => {
+                let opened = self.open(door, &key, tab, false)?;
+                if let Some(stack) = self.stacks.get_mut(tab)
+                    && from + 2 == stack.len()
+                {
+                    stack.remove(from);
+                    self.shown(tab, Move::Push)
+                } else {
+                    opened
+                }
+            }
             Nav::Pop => self.pop(door, tab)?,
             Nav::Stay => self
                 .top(tab)
@@ -1439,6 +1471,16 @@ fn scrub_secret_block(block: &mut wire::RoomBlock) {
     }
 }
 
+fn status_icon(sentence: &str) -> &'static str {
+    if sentence == crate::strings::shared::version_restored(crate::strings::Locale::En) {
+        "History"
+    } else if sentence.to_lowercase().contains("to trash") {
+        "Trash"
+    } else {
+        ""
+    }
+}
+
 fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -> Then {
     let Some(handler) = entry.handlers.get(selector).cloned() else {
         return Then::Nothing;
@@ -1450,6 +1492,10 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
     match handler {
         Handler::Act(act) => match door.act(&act) {
             Ok(done) => {
+                // The picked records have left the list.
+                if act.name == "entity.trash" {
+                    entry.ui.select_mode(false);
+                }
                 let supersedes_undo = done.supersedes_undo;
                 if supersedes_undo {
                     entry.status = Some(Status {
@@ -1738,6 +1784,7 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
             action_selector_id: String::new(),
             refused: status.refused,
             kind: wire::StatusKind::Unspecified.into(),
+            icon: status_icon(&status.sentence).to_owned(),
         });
         if status.undo {
             let id = sel.on("status/undo", Handler::Undo);
@@ -1840,6 +1887,27 @@ mod hue_tests {
                     ..Outcome::default()
                 },
                 _ => Outcome::default(),
+            }
+        }
+    }
+
+    struct SwapRoom;
+
+    impl RoomScreen for SwapRoom {
+        fn key(&self) -> String {
+            "swapper".to_owned()
+        }
+
+        fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+            b.sel.on("swap", Handler::Tag("swap".to_owned()));
+            wire::Room::default()
+        }
+
+        fn on(&mut self, _: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+            if tag == "swap" {
+                Outcome::swap("child")
+            } else {
+                Outcome::default()
             }
         }
     }
@@ -2087,6 +2155,57 @@ mod hue_tests {
         );
         assert!(rooms.stacks["main"][0].pending.is_empty());
         assert!(rooms.stacks["main"][0].deferred_effect_results.is_empty());
+    }
+
+    #[test]
+    fn a_swap_replaces_only_the_room_on_top_and_back_reveals_the_one_below() {
+        let registry = Registry::new()
+            .exact("effect", || {
+                Box::new(EffectRoom {
+                    child: false,
+                    push_after_result: false,
+                })
+            })
+            .exact("child", || {
+                Box::new(EffectRoom {
+                    child: true,
+                    push_after_result: false,
+                })
+            })
+            .exact("swapper", || Box::new(SwapRoom));
+        let door = TestDoor::default();
+        let mut rooms = Rooms::new(registry);
+        let root = rooms.open(&door, "effect", "main", true).unwrap();
+        let swapper = rooms.open(&door, "swapper", "main", false).unwrap();
+        let swapped = rooms
+            .event(
+                &door,
+                swapper.instance,
+                &wire::RoomEvent {
+                    kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
+                        selector_id: "swap".to_owned(),
+                    })),
+                },
+            )
+            .unwrap()
+            .expect("the swap shows the new room");
+        assert_eq!(swapped.movement, super::Move::Push);
+        assert_eq!(swapped.depth, 2);
+        assert_eq!(rooms.stacks["main"].len(), 2);
+        let back = rooms
+            .event(
+                &door,
+                swapped.instance,
+                &wire::RoomEvent {
+                    kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
+                        selector_id: "back".to_owned(),
+                    })),
+                },
+            )
+            .unwrap()
+            .expect("back shows the room below");
+        assert_eq!(back.instance, root.instance);
+        assert_eq!(back.movement, super::Move::Pop);
     }
 
     #[test]

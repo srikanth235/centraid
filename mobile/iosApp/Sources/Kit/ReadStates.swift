@@ -173,7 +173,7 @@ struct PageNoteBanner: View {
                 Button(action: onAction) {
                     Text(note.actionLabel)
                         .kitType(.row)
-                        .fontWeight(.semibold)
+                        .kitStrong()
                         .foregroundStyle(Surface.ink)
                         .padding(.horizontal, 6)
                         .frame(minHeight: CentraidGeometry.targetMinCoarse)
@@ -293,16 +293,24 @@ struct EmptyStateView: View {
     /// THE PHONE'S IMPORT, where the empty state names one (`import_source`): drawn in the action's
     /// place, inside the card, so the hint lands under it. The Compose twin is `actionSlot`.
     var actionSlot: AnyView? = nil
+    /// The action is an outline button, not the filled one (Clear filters on an empty list).
+    var quietAction = false
+    /// The glyph leading the action's label.
+    var actionIconKey = ""
 
     @Environment(\.colorScheme) private var scheme
 
     init(
         _ empty: Centraid_Core_V1_EmptyState,
+        quietAction: Bool = false,
+        actionIconKey: String = "",
         actionIdentifier: String = "kit-empty-action",
         actionSlot: AnyView? = nil,
         onAction: (() -> Void)? = nil
     ) {
         self.empty = empty
+        self.quietAction = quietAction
+        self.actionIconKey = actionIconKey
         self.actionIdentifier = actionIdentifier
         self.actionSlot = actionSlot
         self.onAction = onAction
@@ -326,30 +334,46 @@ struct EmptyStateView: View {
     var body: some View {
         VStack(spacing: 10) {
             if let glyph = empty.iconKey.isEmpty ? CentraidCatalog.byID[accent.appId]?.iconKey : empty.iconKey {
-                CentraidIconView(iconKey: glyph, tint: accent.text, size: min(glyphSize, 44))
+                CentraidIconView(iconKey: glyph, tint: glyph == "Trash" ? Surface.meta : accent.text, size: min(glyphSize, 44))
                     .frame(width: min(plateSize, 104), height: min(plateSize, 104))
-                    .background(accent.wash(dark: scheme == .dark), in: Circle())
+                    .background(glyph == "Trash" ? Surface.fill : accent.wash(dark: scheme == .dark), in: Circle())
                     .padding(.bottom, 4)
                     .accessibilityHidden(true)
             }
             Text(empty.headline)
-                .kitType(.section)
+                .kitType(.row)
+                .fontWeight(.semibold)
                 .foregroundStyle(Surface.ink)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             if !empty.body.isEmpty {
                 Text(empty.body)
-                    .kitType(.row)
-                    .foregroundStyle(Surface.body)
+                    .kitType(.meta)
+                    .foregroundStyle(Surface.meta)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let actionSlot {
                 actionSlot
             } else if !empty.actionLabel.isEmpty, let onAction {
-                KitPillButton(label: empty.actionLabel, action: onAction)
-                    .accessibilityIdentifier(actionIdentifier)
-                    .padding(.top, 6)
+                Group {
+                    if quietAction {
+                        Button(action: onAction) {
+                            Text(empty.actionLabel)
+                                .kitType(.row)
+                                .kitStrong()
+                                .foregroundStyle(Surface.ink)
+                                .padding(.horizontal, 20)
+                                .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                                .overlay(Capsule().strokeBorder(Surface.border, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        KitPillButton(label: empty.actionLabel, iconKey: actionIconKey, action: onAction)
+                    }
+                }
+                .accessibilityIdentifier(actionIdentifier)
+                .padding(.top, 6)
             }
             // THE WAY TO ADD BY HAND, under the action, on an app's first open ("Or tap + to write one.").
             if !empty.hint.isEmpty {
@@ -437,17 +461,18 @@ struct KitOutlineButton: View {
     @Environment(\.inChoiceStack) private var stacked
     /// Set by a `KitChoiceRow`: the keys share one line, so the label gets the room.
     @Environment(\.inChoiceRow) private var inRow
+    @ScaledMetric(relativeTo: .body) private var glyph: CGFloat = 16
 
     var body: some View {
         let ink = enabled ? tone : "textDisabled"
         Button(action: action) {
             HStack(spacing: 6) {
                 if !iconKey.isEmpty {
-                    CentraidIconView(iconKey: iconKey, tint: Theme.color(ink, scheme), size: 16)
+                    CentraidIconView(iconKey: iconKey, tint: Theme.color(ink, scheme), size: glyph)
                 }
                 Text(label)
                     .kitType(.row)
-                    .fontWeight(.semibold)
+                    .kitStrong()
                     .foregroundStyle(Theme.color(ink, scheme))
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)

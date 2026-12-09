@@ -30,6 +30,8 @@ import androidx.compose.ui.unit.dp
 import centraid.core.v1.Confirm
 import centraid.core.v1.RoomConfirm
 import centraid.core.v1.RoomConfirmClass
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
 
 /**
  * THE CONFIRM (K5): a [SheetRoom] carrying the machine's finished `Confirm` —
@@ -64,14 +66,7 @@ public fun ConfirmSheet(
         // R4 (#1209): one amber line above the body, for a photograph no backup device holds
         // whole. The member can still delete; nothing else about the confirm changes.
         if (confirm.warning.isNotEmpty()) {
-            Text(
-                confirm.warning,
-                style = kitTextStyle(KitType.Row),
-                color = StateColor.Amber.text,
-                modifier = Modifier
-                    .padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp)
-                    .testTag("confirm-warning"),
-            )
+            ConfirmWarning(confirm.warning, Modifier.padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp))
         }
         if (confirm.body.isNotEmpty()) {
             Text(
@@ -99,31 +94,69 @@ internal fun ConfirmSheet(
         if (showTitle && confirm.title.isNotEmpty()) {
             KitText(confirm.title, KitType.Section, Surface.ink, Modifier.semantics { heading() })
         }
-        if (confirm.warning.isNotEmpty()) {
-            KitText(confirm.warning, KitType.Row, StateColor.Amber.text, Modifier.testTag("confirm-warning"))
-        }
+        if (confirm.warning.isNotEmpty()) ConfirmWarning(confirm.warning)
         if (confirm.body.isNotEmpty()) KitText(confirm.body, KitType.Row, Surface.body)
-        ChoiceStack(Modifier.padding(top = 6.dp)) {
-            InkButton(
-                label = confirm.confirm_label,
-                destructive = confirm.class_ == RoomConfirmClass.ROOM_CONFIRM_CLASS_OUTLINED,
-                testTag = confirm.confirm_selector_id.ifEmpty { "confirm-primary" },
-                onPress = { onTap(confirm.confirm_selector_id) },
-            )
-            if (confirm.cancel_label.isNotEmpty()) {
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = KitGeometry.ROW_MIN)
-                        .clickable { onTap(confirm.cancel_selector_id) }
-                        .testTag(confirm.cancel_selector_id.ifEmpty { "confirm-cancel" })
-                        .semantics { role = Role.Button },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    KitText(confirm.cancel_label, KitType.Row, Surface.ink)
+        if (confirm.class_ == RoomConfirmClass.ROOM_CONFIRM_CLASS_FILLED) {
+            Row(
+                Modifier.fillMaxWidth().padding(top = 6.dp),
+                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
+            ) {
+                ConfirmKey(confirm.cancel_label, confirm.cancel_selector_id, "confirm-cancel", Surface.fill, Surface.ink, Modifier.weight(1f), onTap)
+                ConfirmKey(confirm.confirm_label, confirm.confirm_selector_id, "confirm-primary", StateColor.Red.text, Surface.page, Modifier.weight(1f), onTap)
+            }
+        } else {
+            ChoiceStack(Modifier.padding(top = 6.dp)) {
+                InkButton(
+                    label = confirm.confirm_label,
+                    destructive = confirm.class_ != RoomConfirmClass.ROOM_CONFIRM_CLASS_UNSPECIFIED,
+                    testTag = confirm.confirm_selector_id.ifEmpty { "confirm-primary" },
+                    onPress = { onTap(confirm.confirm_selector_id) },
+                )
+                if (confirm.cancel_label.isNotEmpty()) {
+                    ConfirmKey(confirm.cancel_label, confirm.cancel_selector_id, "confirm-cancel", Color.Transparent, Surface.ink, Modifier.fillMaxWidth(), onTap)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ConfirmWarning(text: String, modifier: Modifier = Modifier) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(StateColor.Amber.text.copy(alpha = 0.12f))
+            .padding(12.dp)
+            .testTag("confirm-warning"),
+        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
+    ) {
+        CentraidIcon("AlertCircle", StateColor.Amber.text, size = 18.dp)
+        KitText(text, KitType.Row, StateColor.Amber.text, Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun ConfirmKey(
+    label: String,
+    selectorId: String,
+    fallbackTag: String,
+    fill: Color,
+    ink: Color,
+    modifier: Modifier,
+    onTap: (String) -> Unit,
+) {
+    Box(
+        modifier
+            .heightIn(min = KitGeometry.ROW_MIN)
+            .clip(RoundedCornerShape(percent = 50))
+            .background(fill)
+            .clickable { onTap(selectorId) }
+            .testTag(selectorId.ifEmpty { fallbackTag })
+            .semantics { role = Role.Button },
+        contentAlignment = Alignment.Center,
+    ) {
+        KitText(label, KitType.Row, ink)
     }
 }
 
@@ -147,6 +180,9 @@ public fun SheetRow(
     divider: Boolean = true,
     /** A colour dot in the mark's place (a label wears its colour); it replaces the tile. */
     dot: androidx.compose.ui.graphics.Color? = null,
+    chevron: Boolean = false,
+    /** A figure at the row's end, before the chevron. */
+    value: String = "",
 ) {
     val ink = when {
         !enabled -> Surface.meta
@@ -164,7 +200,7 @@ public fun SheetRow(
                 .padding(horizontal = KitGeometry.GUTTER, vertical = 6.dp)
                 .testTag(testTag)
                 .clearAndSetSemantics {
-                    contentDescription = if (detail.isEmpty()) label else "$label, $detail"
+                    contentDescription = listOf(label, detail, value).filter { it.isNotEmpty() }.joinToString(", ")
                     role = Role.Button
                     if (!enabled) disabled()
                     this.selected = selected
@@ -190,6 +226,8 @@ public fun SheetRow(
                 if (detail.isNotEmpty()) KitText(detail, KitType.Meta, Surface.meta)
             }
             if (selected) CentraidIcon(iconKey = "Check", tint = accent.text, size = 16.dp)
+            if (value.isNotEmpty()) KitText(value, KitType.Row, Surface.meta, Modifier.padding(start = 8.dp, end = if (chevron) 6.dp else 0.dp))
+            if (chevron) CentraidIcon(iconKey = "ChevronRight", tint = Surface.meta, size = 16.dp)
         }
         if (divider) {
             Spacer(Modifier.padding(start = if (iconKey != null || dot != null) KitGeometry.GUTTER + 44.dp else KitGeometry.GUTTER).fillMaxWidth().height(KitGeometry.HAIRLINE).background(line))

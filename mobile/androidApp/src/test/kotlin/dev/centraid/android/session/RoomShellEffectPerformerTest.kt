@@ -110,6 +110,8 @@ class RoomShellEffectPerformerTest {
     fun aRoomMayOpenTheWebMailAndCalendarEventsOnly() {
         assertTrue(phoneOpenable("https://example.org/pay"))
         assertTrue(phoneOpenable("mailto:ada@example.org"))
+        assertTrue(phoneOpenable("tel:+44 20 7946 0000"))
+        assertTrue(phoneOpenable("sms:+442079460000"))
         assertTrue(phoneOpenable("content://com.android.calendar/events/42"))
         assertFalse(phoneOpenable("content://com.android.contacts/contacts/1"))
         assertFalse(phoneOpenable("file:///data/data/dev.centraid/vault.db"))

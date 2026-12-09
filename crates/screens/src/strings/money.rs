@@ -135,12 +135,12 @@ catalog! {
     plain statement_taken = ("Statement value kept", "Statement value kept");
 
     plain field_amount = ("Amount", "Amount");
-    plain field_direction = ("Direction", "Direction");
+    plain field_direction = ("Type", "Type");
     plain direction_expense = ("Expense", "Expense");
     plain direction_income = ("Income", "Income");
     plain field_account = ("Account", "Account");
     plain field_date = ("Date", "Date");
-    plain field_title = ("Payee", "Payee");
+    plain field_title = ("Title", "Title");
     plain field_category = ("Category", "Category");
     plain field_memo = ("Memo", "Memo");
     plain field_check_number = ("Check number", "Check number");
@@ -164,7 +164,6 @@ catalog! {
     plain footer_add_link = ("Add link", "Add link");
     plain footer_mentioned = ("Mentioned in", "Mentioned in");
     plain footer_versions = ("Earlier versions", "Earlier versions");
-    counted versions_summary = ("1 earlier version", "{n} earlier versions");
     plain origin_csv = ("Imported from CSV", "Imported from CSV");
     plain origin_csv_file = ("Imported from {file}", "Imported from {file}");
     plain origin_statement = ("From statement", "From statement");
@@ -198,6 +197,8 @@ catalog! {
     plain csv_title = ("Import statement", "Import statement");
     plain csv_choose_file = ("Choose statement file", "Choose statement file");
     plain csv_ofx_account = ("Choose an account", "Choose an account");
+    plain csv_ofx_no_match = ("No account matches this statement. Choose where it goes.", "No account matches this statement. Choose where it goes.");
+    plain csv_ofx_statement = ("Statement", "Statement");
     plain csv_start_title = ("Choose a statement file", "Choose a statement file");
     plain csv_start_heading = ("Import from a file", "Import from a file");
     plain csv_start_body = ("Choose a statement saved on this phone. CSV, OFX and QFX files are supported.", "Choose a statement saved on this phone. CSV, OFX and QFX files are supported.");
@@ -210,7 +211,8 @@ catalog! {
     plain csv_into = ("Into", "Into");
     plain csv_range = ("{from} – {to}", "{from} – {to}");
     plain csv_statement_balance = ("Statement balance", "Statement balance");
-    plain csv_rows = ("Rows", "Rows");
+    plain csv_new = ("New", "New");
+    plain csv_already_in = ("Already in", "Already in");
     plain csv_twice = ("Twice in file", "Twice in file");
     plain csv_cant_read = ("Can’t read", "Can’t read");
     plain csv_row_line = ("Row {line}", "Row {line}");
@@ -218,6 +220,7 @@ catalog! {
     plain csv_nothing_saved = ("Nothing is saved until you import.", "Nothing is saved until you import.");
     plain csv_start_over = ("Start over", "Start over");
     plain csv_sign_question = ("Which direction means money out?", "Which direction means money out?");
+    plain csv_remember_note = ("Saved only if you turn this on and import.", "Saved only if you turn this on and import.");
     plain csv_remember_layout = ("Remember this CSV layout", "Remember this CSV layout");
     plain csv_date_col = ("Date column", "Date column");
     plain csv_desc_col = ("Description column", "Description column");
@@ -247,6 +250,14 @@ catalog! {
     counted csv_imported = ("1 transaction imported", "{n} transactions imported");
     plain csv_import_no_changes = ("No transactions changed", "No transactions changed");
     plain csv_import_up_to_date = ("This statement is already up to date.", "This statement is already up to date.");
+    plain csv_rows_in = ("Your rows are in.", "Your rows are in.");
+    plain csv_done = ("Done", "Done");
+    counted csv_imported_rows = ("Imported 1 row", "Imported {n} rows");
+    counted csv_new_rows = ("1 new row", "{n} new rows");
+    plain csv_added = ("Added", "Added");
+    plain csv_matched = ("Matched", "Matched");
+    plain csv_updated = ("Updated", "Updated");
+    plain csv_unchanged = ("Unchanged", "Unchanged");
     plain csv_import_summary = (
         "{added} added, {matched} matched, {updated} updated, {unchanged} unchanged",
         "{added} added, {matched} matched, {updated} updated, {unchanged} unchanged"
@@ -273,6 +284,7 @@ catalog! {
     plain account_checkpoints_heading = ("Checkpoints", "Checkpoints");
     plain field_account_name = ("Account name", "Account name");
     plain field_account_type = ("Type", "Type");
+    plain field_account_number = ("Account number (optional)", "Account number (optional)");
     plain field_currency = ("Currency", "Currency");
     plain type_checking = ("Checking", "Checking");
     plain type_savings = ("Savings", "Savings");
@@ -312,6 +324,11 @@ catalog! {
     plain rule_files_under = ("files under {category}", "files under {category}");
     plain rule_shown_as = ("shown as {name}", "shown as {name}");
     plain rule_amount_limits = ("amount limits", "amount limits");
+    plain rule_position_line = ("{position} · Earlier rules can take priority", "{position} · Earlier rules can take priority");
+    plain rule_edit_subtitle = ("Choose what this rule matches and files", "Choose what this rule matches and files");
+    plain category_edit_subtitle = ("Change its name", "Change its name");
+    plain csv_import = ("Import", "Import");
+    plain csv_eyebrow = ("Money · Import", "Money · Import");
     plain rule_edit_title = ("Edit rule", "Edit rule");
     plain field_rule_match = ("Match", "Match");
     plain match_contains = ("Contains", "Contains");
@@ -344,6 +361,9 @@ catalog! {
     plain category_merge_done = ("Categories merged", "Categories merged");
     plain category_merge_budget_scope = ("Monthly budgets · {currency}", "Monthly budgets · {currency}");
     plain category_merge_budget_title = ("Choose budget changes", "Choose budget changes");
+    plain category_merge_explain = ("{from} and {into} both have budgets in these months. Choose what to do for each month, even when the amounts match.", "{from} and {into} both have budgets in these months. Choose what to do for each month, even when the amounts match.");
+    plain category_merge_source = ("{name} · source", "{name} · source");
+    plain category_merge_destination = ("{name} · destination", "{name} · destination");
     plain category_merge_budget_choice = ("For {month}", "For {month}");
     plain category_merge_keep_source = ("Keep source · {amount}", "Keep source · {amount}");
     plain category_merge_keep_destination = ("Keep destination · {amount}", "Keep destination · {amount}");

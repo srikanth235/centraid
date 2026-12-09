@@ -166,6 +166,8 @@ private struct SettingsSegmented: View {
             segmentID: { key, _ in key },
             onSelect: onPick
         )
+        .padding(4)
+        .kitCard()
     }
 }
 
@@ -185,7 +187,7 @@ private struct SettingsRowView: View {
         case "initial":
             Text(row.initial)
                 .kitType(.row)
-                .fontWeight(.bold)
+                .kitStrong()
                 .foregroundStyle(AppAccent.shell.onFill)
                 .kitScaledSquare(32, relativeTo: .body)
                 .background(AppAccent.shell.fill, in: Circle())
@@ -206,8 +208,10 @@ private struct SettingsRowView: View {
     }
 
     var body: some View {
+        let reflowed = dynamicTypeSize >= Theme.reflowSize
         let content = HStack(spacing: 12) {
-            tile
+            // NO TILE AT THE LARGEST TEXT (LargeTextRows): the words take the card's whole width.
+            if !reflowed { tile }
             VStack(alignment: .leading, spacing: 1) {
                 Text(row.title).kitType(.row).foregroundStyle(row.tile == "add" ? AppAccent.shell.text : Surface.ink)
                 if !row.meta.isEmpty {
@@ -232,7 +236,7 @@ private struct SettingsRowView: View {
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
         .overlay(alignment: .bottom) {
-            Rectangle().fill(Surface.line).frame(height: CentraidGeometry.hairline).padding(.leading, 56)
+            Rectangle().fill(Surface.line).frame(height: CentraidGeometry.hairline).padding(.leading, reflowed ? 12 : 56)
         }
         .contentShape(Rectangle())
         Group {

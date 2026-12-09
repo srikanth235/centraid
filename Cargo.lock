@@ -768,6 +768,7 @@ dependencies = [
  "pkarr",
  "qrcode",
  "rand 0.9.5",
+ "reqwest 0.13.5",
  "rusqlite",
  "rustls",
  "serde",

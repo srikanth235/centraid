@@ -39,10 +39,30 @@ struct RoomTagsBlock: View {
     }
 
     private func tagChip(_ chip: Centraid_Core_V1_RoomChip) -> some View {
+        RoomTagChip(chip: chip, onTap: onTap)
+    }
+}
+
+/// A tag on its capsule, with its remove key; a chip that is itself a key ("Add a tag") is pressed.
+struct RoomTagChip: View {
+    let chip: Centraid_Core_V1_RoomChip
+    let onTap: (String) -> Void
+
+    var body: some View {
+        if chip.selectorID.isEmpty {
+            capsule
+        } else {
+            Button { onTap(chip.selectorID) } label: { capsule }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(chip.selectorID)
+        }
+    }
+
+    private var capsule: some View {
         HStack(spacing: 4) {
             Text(chip.label)
                 .kitType(.meta)
-                .foregroundStyle(Surface.ink)
+                .foregroundStyle(chip.selectorID.isEmpty ? Surface.ink : Surface.meta)
                 .lineLimit(1)
             if !chip.removeSelectorID.isEmpty {
                 Button { onTap(chip.removeSelectorID) } label: {
@@ -57,8 +77,12 @@ struct RoomTagsBlock: View {
         .padding(.leading, 12)
         .padding(.trailing, chip.removeSelectorID.isEmpty ? 12 : 4)
         .frame(minHeight: 32)
-        .background(Capsule().fill(Surface.card))
-        .overlay(Capsule().strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline))
+        .background { if chip.selectorID.isEmpty { Capsule().fill(Surface.fill) } }
+        .overlay {
+            if !chip.selectorID.isEmpty {
+                Capsule().strokeBorder(Surface.border, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+            }
+        }
     }
 }
 
@@ -121,7 +145,7 @@ struct RoomNoticeBlock: View {
                 }
                 Text(notice.title)
                     .kitType(.row)
-                    .fontWeight(.semibold)
+                    .kitStrong()
                     .foregroundStyle(Surface.ink)
                 if !notice.body.isEmpty {
                     Text(notice.body)

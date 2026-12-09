@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Context as _;
-use centraid_gateway::client::pkarr::{default_pkarr_client, publish_short_code};
+use centraid_gateway::client::pkarr::{gateway_pkarr_client, publish_short_code};
 use centraid_gateway::client::{Client, Destination};
 use centraid_gateway::rules::ids::GatewayId;
 use centraid_gateway::server::bonjour::{self, Announcement};
@@ -404,7 +404,7 @@ async fn run(
         payload.relay_custom = Some(matches!(relay_cfg, RelayConfig::Custom(_)));
         let code = shared.mint_short_code()?;
         if !matches!(relay_cfg, RelayConfig::Off)
-            && let Ok(pkarr) = default_pkarr_client()
+            && let Ok(pkarr) = gateway_pkarr_client()
             && let Err(error) = publish_short_code(&code, &payload, &pkarr).await
         {
             tracing::warn!(%error, "could not publish short pairing code to Pkarr");
@@ -525,7 +525,7 @@ async fn pair(
     payload.relay_custom = Some(relay_custom);
     let code = shared.mint_short_code()?;
     if publish_pkarr
-        && let Ok(pkarr) = default_pkarr_client()
+        && let Ok(pkarr) = gateway_pkarr_client()
         && let Err(error) = publish_short_code(&code, &payload, &pkarr).await
     {
         eprintln!("warning: could not publish short code to Pkarr: {error}");

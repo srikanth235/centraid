@@ -93,6 +93,7 @@ private struct CentraidTypeModifier: ViewModifier {
     /// The app root caps it (design/behaviour.md § Accessibility); a place the root's cap
     /// does not reach is capped again by `Theme.resolve`.
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.kitStrong) private var strong
     let role: String
     let scales: Bool
 
@@ -127,7 +128,10 @@ private struct CentraidTypeModifier: ViewModifier {
         // token's absolute 22 under a 21pt face.
         let resolved = Theme.resolve(role, scheme, dynamicTypeSize, scales: scales)
         let delta = max(0, resolved.lineHeight - resolved.font.lineHeight)
-        let token = Theme.style(role, scheme)
+        let plain = Theme.style(role, scheme)
+        let token = strong && plain.weight < 600
+            ? CentraidTypeStyle(family: plain.family, fontSize: plain.fontSize, lineHeight: plain.lineHeight, weight: 600)
+            : plain
         let base = Theme.face(for: token)
         let font: Font
         if scales && !Theme.holdsSize(role) {
@@ -147,6 +151,25 @@ private struct CentraidTypeModifier: ViewModifier {
             .font(font)
             .lineSpacing(delta)
             .padding(.vertical, delta / 2)
+    }
+}
+
+private struct KitStrongKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var kitStrong: Bool {
+        get { self[KitStrongKey.self] }
+        set { self[KitStrongKey.self] = newValue }
+    }
+}
+
+extension View {
+    /// THE BOARDS' 600: the sans ramp has two faces, so `.fontWeight` never reaches one. A rung drawn
+    /// inside this takes the semibold face.
+    func kitStrong(_ on: Bool = true) -> some View {
+        environment(\.kitStrong, on)
     }
 }
 

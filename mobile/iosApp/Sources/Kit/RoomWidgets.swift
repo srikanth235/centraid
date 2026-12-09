@@ -132,6 +132,7 @@ private struct RoomWidgetBody: View {
     let widget: Centraid_Core_V1_RoomWidget
 
     @Environment(\.isLargestText) private var largestText
+    @ScaledMetric(relativeTo: .footnote) private var glyphSide: CGFloat = 16
 
     private var accent: Color { AppAccent(KitHue.appId(widget.appKey) ?? "").text }
     private var meta: Color { Surface.meta }
@@ -173,7 +174,7 @@ private struct RoomWidgetBody: View {
     private func header(trailing: String = "") -> some View {
         HStack(spacing: 6) {
             if widget.hasGlyph, !widget.glyph.icon.isEmpty {
-                CentraidIconView(iconKey: widget.glyph.icon, tint: accent, size: 16)
+                CentraidIconView(iconKey: widget.glyph.icon, tint: accent, size: min(glyphSide, 28))
                     .accessibilityHidden(true)
             }
             Text(widget.name)
@@ -237,7 +238,7 @@ private struct RoomWidgetBody: View {
                     Text(title)
                         .centraidType("annotLabel")
                         .foregroundStyle(ink)
-                        .kitLineLimit(2)
+                        .kitLineLimit(1, wide: 2)
                 }
             }
             Spacer(minLength: 0)

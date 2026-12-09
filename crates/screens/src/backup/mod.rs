@@ -73,7 +73,21 @@ pub mod routes {
         wire::Route {
             sheet: false,
             screen: HOME.to_owned(),
-            args: Some(wire::route::Args::BackupHome(wire::BackupHomeRoute {})),
+            args: Some(wire::route::Args::BackupHome(wire::BackupHomeRoute {
+                gateway_id: String::new(),
+            })),
+        }
+    }
+
+    /// One backup device's own page, where it is forgotten.
+    #[must_use]
+    pub fn device(gateway_id: &str) -> wire::Route {
+        wire::Route {
+            sheet: false,
+            screen: HOME.to_owned(),
+            args: Some(wire::route::Args::BackupHome(wire::BackupHomeRoute {
+                gateway_id: gateway_id.to_owned(),
+            })),
         }
     }
 
@@ -93,7 +107,7 @@ pub mod routes {
     #[must_use]
     pub fn add_destination() -> wire::Route {
         wire::Route {
-            sheet: false,
+            sheet: true,
             screen: "pair.laptop".to_owned(),
             args: None,
         }
@@ -104,7 +118,7 @@ pub mod routes {
     #[must_use]
     pub fn show_key() -> wire::Route {
         wire::Route {
-            sheet: false,
+            sheet: true,
             screen: "words.show".to_owned(),
             args: None,
         }

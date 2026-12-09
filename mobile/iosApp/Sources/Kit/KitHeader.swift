@@ -15,7 +15,7 @@ struct KitHeader: View {
         // bar's top row (`kitRootTitle`); a room's pushed page draws it here, at the head of its content.
         VStack(alignment: .leading, spacing: 2) {
             if !title.isEmpty {
-                Text(title)
+                Text(title.replacingOccurrences(of: " · ", with: "\u{00A0}· "))
                     .kitType(.title)
                     .foregroundStyle(Surface.ink)
                     // NO SCALE-DOWN (#1202): a title that shrinks stops following the text size, which the
@@ -47,11 +47,30 @@ struct KitAccentKey: View {
     let label: String
     var identifier: String = "room-action"
     var enabled: Bool = true
+    var outlined: Bool = false
     let action: () -> Void
 
     private let accent = AppAccent.shell
 
-    var body: some View {
+    @ViewBuilder var body: some View {
+        if outlined {
+            Button(action: action) {
+                CentraidIconView(iconKey: iconKey, tint: Surface.ink, size: 18)
+                    .frame(width: 30, height: 30)
+            }
+            .buttonStyle(.bordered)
+            .headerKeyTarget()
+            .buttonBorderShape(.circle)
+            .tint(Surface.ink)
+            .disabled(!enabled)
+            .accessibilityLabel(label)
+            .accessibilityIdentifier(identifier)
+        } else {
+            solid
+        }
+    }
+
+    private var solid: some View {
         Button(action: action) {
             CentraidIconView(iconKey: iconKey, tint: accent.onFill, size: 18)
                 .frame(width: 30, height: 30)

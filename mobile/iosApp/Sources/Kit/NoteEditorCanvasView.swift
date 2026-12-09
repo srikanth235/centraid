@@ -185,6 +185,7 @@ struct NoteBodyTextEditor: UIViewRepresentable {
     @Binding var isFocused: Bool
     let accessibilityID: String
     var dockedListOpen = false
+    var mention: NSRange?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -215,6 +216,7 @@ struct NoteBodyTextEditor: UIViewRepresentable {
         if view.selectedRange != safeSelection { view.selectedRange = safeSelection }
         if isFocused && !view.isFirstResponder { view.becomeFirstResponder() }
         if !isFocused && view.isFirstResponder { view.resignFirstResponder() }
+        applyMention(to: view)
         if context.coordinator.dockedListOpen != dockedListOpen {
             context.coordinator.dockedListOpen = dockedListOpen
             Coordinator.revealCaret(in: view)
@@ -225,6 +227,26 @@ struct NoteBodyTextEditor: UIViewRepresentable {
         let width = proposal.width ?? 300
         let size = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
         return CGSize(width: width, height: max(220, size.height))
+    }
+
+    private func applyMention(to view: UITextView) {
+        let storage = view.textStorage
+        let whole = NSRange(location: 0, length: storage.length)
+        let ink = UIColor(named: "CentraidTextInk") ?? .label
+        let mentionInk = UIColor(AppAccent("people").text)
+        storage.beginEditing()
+        storage.addAttribute(.foregroundColor, value: ink, range: whole)
+        if let mention, NSMaxRange(mention) <= storage.length {
+            storage.addAttribute(.foregroundColor, value: mentionInk, range: mention)
+            if let face = centraidTypeFaces["sans"]?[600], let font = UIFont(name: face, size: view.font?.pointSize ?? CentraidScale.rowSize) {
+                storage.addAttribute(.font, value: font, range: mention)
+            }
+        } else if let font = view.font {
+            storage.addAttribute(.font, value: font, range: whole)
+        }
+        storage.endEditing()
+        view.typingAttributes[.foregroundColor] = ink
+        if let font = view.font { view.typingAttributes[.font] = font }
     }
 
     private func applyStyle(to view: UITextView) {
@@ -305,6 +327,14 @@ struct NoteEditorCanvasView: View {
         _lastEmittedBody = State(initialValue: editor.body)
     }
 
+    private var mentionRange: NSRange? {
+        guard let match = NoteTriggerDetector.detect(in: localBody, cursor: bodySelection.location),
+              match.trigger == "@" else { return nil }
+        let length = 1 + (match.query as NSString).length
+        let location = bodySelection.location - length
+        return location >= 0 ? NSRange(location: location, length: length) : nil
+    }
+
     private var mentionListOpen: Bool {
         editor.hasSuggest && (!editor.suggest.candidates.isEmpty || !editor.suggest.unavailable.isEmpty)
     }
@@ -312,6 +342,20 @@ struct NoteEditorCanvasView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                if !editor.chips.isEmpty {
+                    KitWrapLayout(spacing: 8, lineSpacing: 8) {
+                        ForEach(Array(editor.chips.enumerated()), id: \.offset) { _, chip in
+                            if chip.removeSelectorID.isEmpty && chip.selectorID.isEmpty {
+                                RoomChipView(chip: chip, onTap: onTap)
+                                    .environment(\.appAccent, AppAccent("locker"))
+                            } else {
+                                RoomTagChip(chip: chip, onTap: onTap)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, CentraidGeometry.pageMargin)
+                }
+
                 if editor.hasAutosave {
                     autosaveStrip(editor.autosave)
                 }
@@ -338,6 +382,9 @@ struct NoteEditorCanvasView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !editor.readOnly {
                 VStack(spacing: 0) {
+                    if editor.hasMissingAction, !editor.missingLabel.isEmpty {
+                        missingBar
+                    }
                     if mentionListOpen {
                         suggestionSheet(editor.suggest)
                     } else {
@@ -432,7 +479,8 @@ struct NoteEditorCanvasView: View {
                     selection: $bodySelection,
                     isFocused: $bodyEditing,
                     accessibilityID: "\(editor.selectorID)-body",
-                    dockedListOpen: mentionListOpen
+                    dockedListOpen: mentionListOpen,
+                    mention: mentionRange
                 )
                     .frame(maxWidth: .infinity, minHeight: 220, alignment: .topLeading)
                     .accessibilityLabel(KitWords.NOTE_EDITOR_BODY)
@@ -506,29 +554,111 @@ struct NoteEditorCanvasView: View {
             }
         }
         .frame(height: height)
-        .background(Surface.card)
-        .overlay(alignment: .top) { KitHairline() }
+        .background(Surface.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Surface.border, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .shadow(color: .black.opacity(0.10), radius: 12, y: 3)
+        .padding(.horizontal, CentraidGeometry.pageMargin)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(KitWords.NOTE_FORMAT_MENTION)
     }
 
-    private var formattingBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                formatButton(action: .heading, iconKey: "Hash", label: KitWords.NOTE_FORMAT_HEADING)
-                formatButton(action: .checklist, iconKey: "ListChecks", label: KitWords.NOTE_FORMAT_CHECKLIST)
-                formatButton(action: .bullet, iconKey: "List", label: KitWords.NOTE_FORMAT_BULLET_LIST)
-                formatTextButton(action: .bold, symbol: "B", label: KitWords.NOTE_FORMAT_BOLD, bold: true)
-                formatTextButton(action: .italic, symbol: "I", label: KitWords.NOTE_FORMAT_ITALIC, italic: true)
-                formatButton(action: .code, iconKey: "Code", label: KitWords.NOTE_FORMAT_CODE)
-                formatButton(action: .wikilink, iconKey: "Link", label: KitWords.NOTE_FORMAT_LINK)
-                formatButton(action: .mention, iconKey: "User", label: KitWords.NOTE_FORMAT_MENTION)
+    private var missingBar: some View {
+        HStack(spacing: 10) {
+            CentraidIconView(iconKey: "Info", tint: Surface.meta, size: 16)
+            Text(editor.missingLabel)
+                .kitType(.row)
+                .foregroundStyle(Surface.ink)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Button { onTap(editor.missingAction.selectorID) } label: {
+                Text(editor.missingAction.label)
+                    .kitType(.row)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Surface.ink)
+                    .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                    .contentShape(Rectangle())
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 4)
+            .buttonStyle(.plain)
+            .accessibilityIdentifier(editor.missingAction.selectorID)
         }
-        .background(Surface.card)
-        .overlay(alignment: .top) { KitHairline() }
+        .padding(.horizontal, 16)
+        .background(Surface.card, in: Capsule())
+        .overlay(Capsule().strokeBorder(Surface.border, lineWidth: 1))
+        .padding(.horizontal, CentraidGeometry.pageMargin)
+        .padding(.top, 6)
+        .accessibilityElement(children: .contain)
+    }
+
+    private var formattingBar: some View {
+        HStack(spacing: 0) {
+            formatButton(action: .checklist, iconKey: "ListChecks", label: KitWords.NOTE_FORMAT_CHECKLIST)
+            Spacer()
+            Menu {
+                styleItem(.heading, KitWords.NOTE_FORMAT_HEADING)
+                styleItem(.bullet, KitWords.NOTE_FORMAT_BULLET_LIST)
+                styleItem(.bold, KitWords.NOTE_FORMAT_BOLD)
+                styleItem(.italic, KitWords.NOTE_FORMAT_ITALIC)
+                styleItem(.code, KitWords.NOTE_FORMAT_CODE)
+                styleItem(.wikilink, KitWords.NOTE_FORMAT_LINK)
+            } label: {
+                Text("Aa")
+                    .kitType(.row)
+                    .foregroundStyle(Surface.ink)
+                    .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
+            }
+            .accessibilityLabel(KitWords.NOTE_FORMAT_STYLE)
+            .accessibilityIdentifier("note-format-style")
+            Spacer()
+            textKey("@", KitWords.NOTE_FORMAT_MENTION, "note-format-\(NoteMarkdownFormat.Action.mention.rawValue)") {
+                applyFormat(.mention)
+            }
+            Spacer()
+            if let tag = editor.chips.first(where: { !$0.selectorID.isEmpty }) {
+                textKey("#", KitWords.NOTE_ADD_TAG, "note-format-tag") { onTap(tag.selectorID) }
+                Spacer()
+            }
+            barKey("ChevronDown", KitWords.NOTE_HIDE_KEYBOARD, "note-format-hide") {
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 2)
+        .background(Surface.card, in: Capsule())
+        .overlay(Capsule().strokeBorder(Surface.border, lineWidth: 1))
+        .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
+        .padding(.horizontal, CentraidGeometry.pageMargin)
+        .padding(.vertical, 6)
+    }
+
+    private func textKey(_ glyph: String, _ label: String, _ identifier: String, press: @escaping () -> Void) -> some View {
+        Button(action: press) {
+            Text(glyph)
+                .kitType(.row)
+                .fontWeight(.semibold)
+                .foregroundStyle(Surface.ink)
+                .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(identifier)
+    }
+
+    private func styleItem(_ action: NoteMarkdownFormat.Action, _ label: String) -> some View {
+        Button(label) { applyFormat(action) }
+            .accessibilityIdentifier("note-format-\(action.rawValue)")
+    }
+
+    private func barKey(_ iconKey: String, _ label: String, _ identifier: String, press: @escaping () -> Void) -> some View {
+        Button(action: press) {
+            CentraidIconView(iconKey: iconKey, tint: Surface.ink, size: 17)
+                .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(identifier)
     }
 
     private func formatButton(
@@ -546,26 +676,6 @@ struct NoteEditorCanvasView: View {
         .accessibilityIdentifier("note-format-\(action.rawValue)")
     }
 
-    private func formatTextButton(
-        action: NoteMarkdownFormat.Action,
-        symbol: String,
-        label: String,
-        bold: Bool = false,
-        italic: Bool = false
-    ) -> some View {
-        Button { applyFormat(action) } label: {
-            Text(symbol)
-                .kitType(.row)
-                .fontWeight(bold ? .bold : .regular)
-                .italic(italic)
-                .foregroundStyle(Surface.ink)
-                .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-        .accessibilityIdentifier("note-format-\(action.rawValue)")
-    }
 
     private func applyFormat(_ action: NoteMarkdownFormat.Action) {
         guard !editor.readOnly else { return }

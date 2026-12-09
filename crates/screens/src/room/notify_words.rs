@@ -1,5 +1,6 @@
 //! Localized words used by the core notification scheduler.
 
+use centraid_api_proto::core_v1 as wire;
 use centraid_core::notify::Words;
 use centraid_vault::alerts::Notice;
 use centraid_vault::time::recurrence::parse_instant_ms;
@@ -198,6 +199,36 @@ impl Words for Catalogue {
     fn backup_channel_name(&self) -> String {
         words::notify_backup_channel(self.locale)
     }
+}
+
+const ALERT_SETTINGS: &str = "alerts:settings";
+
+/// The sentence and the Settings key the Alert field carries inside its own card.
+pub(super) fn alert_note(b: &mut super::screen::Build<'_>) -> Option<(String, wire::RoomAction)> {
+    let facts = b.door.alert_facts();
+    if facts.permission == Some(wire::NotificationPermission::NotAsked) {
+        return None;
+    }
+    let line = facts.line(Locale::En)?;
+    let open = super::blocks::action(
+        &mut b.sel,
+        "alerts/settings",
+        &facts.settings_label(Locale::En),
+        "",
+        super::selector::Handler::Tag(ALERT_SETTINGS.to_owned()),
+    );
+    Some((line, open))
+}
+
+pub(super) fn alert_settings(tag: &str) -> Option<super::screen::Outcome> {
+    (tag == ALERT_SETTINGS).then(|| {
+        super::screen::Outcome::effect(
+            "alerts:settled",
+            wire::shell_effect::Kind::OpenSettings(wire::ShellOpenSettings {
+                system: "notifications".to_owned(),
+            }),
+        )
+    })
 }
 
 #[cfg(test)]

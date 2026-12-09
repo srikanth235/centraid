@@ -48,8 +48,8 @@ private struct RoomHealthMetricCard: View {
                 }
                 Text(metric.label)
                     .kitType(.meta)
-                    .fontWeight(metric.icon.isEmpty ? .regular : .semibold)
-                    .foregroundStyle(metric.icon.isEmpty ? Surface.meta : accent.text)
+                    .kitStrong(!metric.icon.isEmpty)
+                    .foregroundStyle(metric.icon.isEmpty || metric.plainLabel ? Surface.meta : accent.text)
                     .lineLimit(stacked ? nil : 1)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -140,7 +140,7 @@ private struct RoomHealthMetricCard: View {
                             Button { onTap(metric.take.selectorID) } label: {
                                 Text(metric.take.label)
                                     .kitType(.meta)
-                                    .fontWeight(.semibold)
+                                    .kitStrong()
                                     .foregroundStyle(accent.text)
                                     .frame(minHeight: 44)
                                     .contentShape(Rectangle())

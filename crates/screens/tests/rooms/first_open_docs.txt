@@ -21,8 +21,8 @@ room app_place key="docs"
           item "Tags · Any tag" #filter/label
             item "Any tag" checked #label/any
         section "Sort"
-          item "Date changed · Newest first" checked #sort/changed-newest
-          item "Date changed · Oldest first" #sort/changed-oldest
+          item "Changed · Newest" checked #sort/changed-newest
+          item "Changed · Oldest" #sort/changed-oldest
           item "Name · A to Z" #sort/name-az
           item "Name · Z to A" #sort/name-za
   band home=#band/home search=#band/search more=#band/more

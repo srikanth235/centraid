@@ -1430,7 +1430,12 @@ impl Client {
         builder = builder
             .crypto_provider(crate::pq_crypto_provider())
             .secret_key(secret_key)
-            .portmapper_config(iroh::endpoint::PortmapperConfig::Disabled);
+            .portmapper_config(iroh::endpoint::PortmapperConfig::Disabled)
+            .transport_config(
+                iroh::endpoint::QuicTransportConfig::builder()
+                    .enable_segmentation_offload(false)
+                    .build(),
+            );
         if self.relay_only.load(Ordering::SeqCst) {
             builder = builder.clear_ip_transports();
         }

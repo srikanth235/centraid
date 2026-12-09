@@ -142,6 +142,19 @@ message BackupDestinationRow {
   // "Undo": set only while this phone has deletes held there that it may undo. Pressing it sends
   // `UndoHeld` for this row; the row's notes then lose the held sentence.
   string undo_label = 9;
+  // This device waits on the member (it no longer knows this phone): the row's standing is amber.
+  bool attention = 10;
+  // The device's own page: the row is a key with a chevron that pushes it (Forget lives there).
+  Route open = 11;
+}
+
+// A backup device's own page, drawn from `BackupHomeData.device`: its row, then the one destructive
+// action, Forget, behind a confirm.
+message BackupDevicePage {
+  BackupDestinationRow row = 1;
+  // "Forget"; empty on a vault that moved (the core refuses it).
+  string forget_label = 2;
+  Confirm forget_confirm = 3;
 }
 
 // ONE CLASS'S PART OF THE BACKUP (#1209), finished: "In this backup" draws one per class, in
@@ -327,6 +340,10 @@ message BackupHomeData {
   // (BackupChecked). The key's own words and links sit lower, under `key_heading`
   // (BackupSettingsEnd). Empty on a moved vault.
   string recovery_heading = 56;
+  // Set on a device's own page (`BackupHomeRoute.gateway_id`): draw this page, not the list.
+  optional BackupDevicePage device = 57;
+  // The page was opened for a device that is no longer paired (forgotten): pop it.
+  bool close = 58;
 }
 
 // "Not backed up yet", what it means, and how to pair.

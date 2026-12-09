@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -425,8 +426,11 @@ private fun ChatMessage(message: RoomChatMessage, onTap: (String) -> Unit) {
             modifier = Modifier.fillMaxWidth(),
         )
     }
-    if (!message.mine && message.actions.isNotEmpty()) {
-        Row(Modifier.fillMaxWidth().padding(start = (-12).dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    if (message.actions.isNotEmpty()) {
+        Row(
+            Modifier.fillMaxWidth().offset(x = if (message.mine) 12.dp else (-12).dp),
+            horizontalArrangement = if (message.mine) Arrangement.spacedBy(4.dp, Alignment.End) else Arrangement.spacedBy(4.dp),
+        ) {
             message.actions.forEach { action ->
                 Box(
                     Modifier
@@ -667,20 +671,21 @@ private fun ChatSetup(setup: RoomChatSetup, onTap: (String) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (setup.icon.isNotEmpty()) {
-            Box(Modifier.size(56.dp).clip(CircleShape).background(Surface.fill), contentAlignment = Alignment.Center) {
-                CentraidIcon(iconKey = setup.icon, tint = Surface.ink, size = 24.dp)
+            val warn = setup.icon == "AlertTriangle"
+            Box(Modifier.size(56.dp).clip(CircleShape).background(if (warn) StateColor.Amber.tint else Surface.fill), contentAlignment = Alignment.Center) {
+                CentraidIcon(iconKey = setup.icon, tint = if (warn) StateColor.Amber.text else Surface.ink, size = 24.dp)
             }
         }
         if (setup.phase == RoomChatPhase.ROOM_CHAT_PHASE_CHECKING) CircularProgressIndicator(color = Surface.meta)
         Text(setup.title, color = Surface.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
         setup.progress?.let { progress ->
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(Surface.line)) {
+                Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Surface.line)) {
                     Box(
                         Modifier
                             .fillMaxWidth(progress.fraction_milli.coerceIn(0, 1000) / 1000f)
                             .fillMaxHeight()
-                            .background(shell.fill),
+                            .background(Surface.ink),
                     )
                 }
                 Row(Modifier.fillMaxWidth()) {

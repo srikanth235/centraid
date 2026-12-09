@@ -178,6 +178,11 @@ message WordsEnterState {
   // 31 was `restore_rows`: the working screen draws no form and no rows (BA-9, RestoreWorking).
   reserved 31;
   reserved "restore_rows";
+  // WHILE THE RECORDS COME BACK: "Records", "38 of 120 MB", and the share done in thousandths.
+  // Empty until the first byte count arrives.
+  string records_label = 32;
+  string records_value = 33;
+  uint32 records_milli = 34;
 
   enum Phase {
     PHASE_UNSPECIFIED = 0;
@@ -245,7 +250,14 @@ message WordsEnterEvent {
     WordsDismissed dismissed = 11;
     // OFFER's second control: try a different backup device (back to the scan step).
     WordsAnother another = 12;
+    // The core's `RestoreBytes` event, passed on while the restore runs.
+    WordsRestoreBytes restore_bytes = 13;
   }
+}
+
+message WordsRestoreBytes {
+  uint64 done = 1;
+  uint64 total = 2;
 }
 
 message WordsAnother {}

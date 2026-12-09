@@ -19,8 +19,12 @@ struct BackupHomeView: View {
     /// Push a route the state carries: pairing another backup device (`add_destination`) and the
     /// recovery key (`key_show`).
     let open: (Centraid_Core_V1_Route) -> Void
+    /// Pops a device's own page (back, and after Forget).
+    var onBack: () -> Void = {}
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.colorScheme) private var scheme
+    @ScaledMetric(relativeTo: .title3) private var markScale: CGFloat = 1
+    @State private var confirmingForget = false
 
     private func event(_ build: (inout Centraid_Core_V1_BackupHomeEvent) -> Void) -> Centraid_Core_V1_BackupHomeEvent {
         var event = Centraid_Core_V1_BackupHomeEvent()
@@ -105,6 +109,7 @@ struct BackupHomeView: View {
                     KitInkButton(label: unpaired.actionLabel, identifier: "backup-add-destination") {
                         open(model.addDestination)
                     }
+                    .fixedSize(horizontal: true, vertical: false)
                     .padding(.top, 6)
                 }
                 .frame(maxWidth: .infinity)
@@ -116,7 +121,7 @@ struct BackupHomeView: View {
                         HStack(alignment: .firstTextBaseline, spacing: 12) {
                             Text("\(index + 1)")
                                 .kitType(.meta)
-                                .fontWeight(.semibold)
+                                .kitStrong()
                                 .foregroundStyle(Surface.ink)
                                 .kitScaledSquare(24, relativeTo: .footnote)
                                 .background(Surface.line, in: Circle())
@@ -149,6 +154,8 @@ struct BackupHomeView: View {
     }
 
     private func page(_ model: Centraid_Core_V1_BackupHomeData) -> some View {
+        if model.close { return AnyView(Color.clear.onAppear { onBack() }) }
+        if model.hasDevice { return AnyView(devicePage(model)) }
         if model.hasUnpaired { return AnyView(unpairedPage(model)) }
         return AnyView(
             pagePaired(model)
@@ -312,7 +319,7 @@ struct BackupHomeView: View {
                 Button(action: act.run) {
                     Text(act.label)
                         .kitType(.row)
-                        .fontWeight(.semibold)
+                        .kitStrong()
                         .foregroundStyle(AppAccent.shell.text)
                         .padding(.horizontal, 18)
                         .frame(minHeight: 40)
@@ -332,8 +339,8 @@ struct BackupHomeView: View {
 
     /// THE STATE'S MARK: a round badge in the state's pale ground, its glyph in the state's colour.
     private func mark(_ model: Centraid_Core_V1_BackupHomeData, size: CGFloat) -> some View {
-        CentraidIconView(iconKey: markKey(model), tint: tint(model), size: size / 2)
-            .frame(width: size, height: size)
+        CentraidIconView(iconKey: markKey(model), tint: tint(model), size: size * markScale / 2)
+            .frame(width: size * markScale, height: size * markScale)
             .background(tint(model).opacity(0.14), in: Circle())
             .accessibilityHidden(true)
     }
@@ -368,12 +375,12 @@ struct BackupHomeView: View {
             }
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(model.progress).kitType(.meta).fontWeight(.semibold).foregroundStyle(Surface.ink)
+                    Text(model.progress).kitType(.meta).kitStrong().foregroundStyle(Surface.ink)
                     Spacer(minLength: 8)
                     ForEach(waiting, id: \.self) { sentence($0) }
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(model.progress).kitType(.meta).fontWeight(.semibold).foregroundStyle(Surface.ink)
+                    Text(model.progress).kitType(.meta).kitStrong().foregroundStyle(Surface.ink)
                         .fixedSize(horizontal: false, vertical: true)
                     ForEach(waiting, id: \.self) { sentence($0) }
                 }
@@ -536,13 +543,13 @@ struct BackupHomeView: View {
                 .foregroundStyle(row.waiting ? StateColor.amber.text : Surface.meta)
             let stacked = VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 12) {
-                    mark
+                    if dynamicTypeSize < Theme.reflowSize { mark }
                     copy.frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if !row.status.isEmpty {
                     status
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.leading, 44)
+                        .padding(.leading, dynamicTypeSize < Theme.reflowSize ? 44 : 0)
                 }
             }
             ViewThatFits(in: .horizontal) {
@@ -574,6 +581,9 @@ struct BackupHomeView: View {
     @ViewBuilder
     private func devices(_ model: Centraid_Core_V1_BackupHomeData) -> some View {
         ForEach(model.destinations, id: \.gatewayID) { row in
+          if row.hasOpen {
+            deviceKey(row)
+          } else {
             // THE ADDRESS WHOLE, AND ITS LINKS UNDER IT AT ACCESSIBILITY SIZES (#1202): beside
             // Forget the words were left a sliver, and "192.168.1.5" split mid-number.
             let stacked = dynamicTypeSize.isAccessibilitySize
@@ -586,8 +596,8 @@ struct BackupHomeView: View {
                     VStack(alignment: .leading, spacing: 1) {
                         deviceText(row.label, rung: .row, ink: Surface.ink)
                         if !row.held.isEmpty { deviceText(row.held, rung: .meta, ink: Surface.meta) }
-                        if !row.backedUp.isEmpty { deviceText(row.backedUp, rung: .meta, ink: Surface.meta) }
-                        if !row.detail.isEmpty { deviceText(row.detail, rung: .meta, ink: Surface.meta) }
+                        if !row.backedUp.isEmpty { deviceText(row.backedUp, rung: .meta, ink: row.attention ? StateColor.amber.text : Surface.meta) }
+                        if !row.detail.isEmpty { deviceText(row.detail, rung: .meta, ink: row.attention ? StateColor.amber.text : Surface.meta) }
                         ForEach(Array(row.notes.enumerated()), id: \.offset) { _, note in
                             deviceText(note, rung: .meta, ink: Surface.meta)
                         }
@@ -616,8 +626,108 @@ struct BackupHomeView: View {
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
             hairline()
+          }
         }
         if !model.addDestinationLabel.isEmpty { addDevice(model) }
+    }
+
+    /// A DEVICE ON THE LIST IS A KEY WITH A CHEVRON (BackupDevice): its name, what it holds at the right;
+    /// its own page carries the rest, Forget included.
+    private func deviceKey(_ row: Centraid_Core_V1_BackupDestinationRow) -> some View {
+        VStack(spacing: 0) {
+            Button { open(row.open) } label: {
+                HStack(spacing: 12) {
+                    KitTile(iconKey: "Monitor", size: 32)
+                    VStack(alignment: .leading, spacing: 1) {
+                        deviceText(row.label, rung: .row, ink: Surface.ink)
+                        if !row.backedUp.isEmpty {
+                            deviceText(row.backedUp, rung: .meta, ink: row.attention ? StateColor.amber.text : Surface.meta)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if !row.held.isEmpty, !dynamicTypeSize.isAccessibilitySize {
+                        Text(row.held).kitType(.meta).foregroundStyle(Surface.meta)
+                    }
+                    CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 16)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(row.accessibilityLabel.isEmpty ? row.label : row.accessibilityLabel)
+            .accessibilityIdentifier("backup-device-\(row.gatewayID)")
+            hairline()
+        }
+    }
+
+    /// A DEVICE'S OWN PAGE: its row, then the one destructive action behind a confirm (BackupDevice).
+    private func devicePage(_ model: Centraid_Core_V1_BackupHomeData) -> some View {
+        let device = model.device
+        let row = device.row
+        return VStack(spacing: 0) {
+            ScrollView {
+                KitHeader(title: row.label)
+                VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        if !row.held.isEmpty { deviceText(row.held, rung: .row, ink: Surface.ink) }
+                        if !row.backedUp.isEmpty { deviceText(row.backedUp, rung: .meta, ink: row.attention ? StateColor.amber.text : Surface.meta) }
+                        if !row.detail.isEmpty { deviceText(row.detail, rung: .meta, ink: row.attention ? StateColor.amber.text : Surface.meta) }
+                        ForEach(Array(row.notes.enumerated()), id: \.offset) { _, note in
+                            deviceText(note, rung: .meta, ink: Surface.meta)
+                        }
+                        if !row.undoLabel.isEmpty {
+                            KitLink(label: row.undoLabel, dense: true, identifier: "backup-undo-\(row.gatewayID)") {
+                                send(event { $0.undoHeld = .with { $0.gatewayID = row.gatewayID } })
+                            }
+                        }
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .kitCard()
+                    if !device.forgetLabel.isEmpty {
+                        Button { confirmingForget = true } label: {
+                            Text(device.forgetLabel)
+                                .kitType(.row)
+                                .foregroundStyle(StateColor.red.text)
+                                .frame(maxWidth: .infinity, minHeight: 52)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .kitCard()
+                        .accessibilityIdentifier("backup-forget-\(row.gatewayID)")
+                    }
+                }
+                .padding(.horizontal, CentraidGeometry.pageMargin)
+                .padding(.bottom, 120)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Surface.page.ignoresSafeArea())
+        .navigationBarBackButtonHidden(true)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button(action: onBack) {
+                    HStack(spacing: 4) {
+                        CentraidIconView(iconKey: "ChevronLeft", tint: Surface.ink, size: 16)
+                        Text(model.title).kitType(.row).foregroundStyle(Surface.ink).lineLimit(1)
+                    }
+                }
+                .accessibilityLabel(KitWords.backTo(parent: model.title))
+                .accessibilityIdentifier("kit-pushed-back")
+            }
+        }
+        .sheet(isPresented: $confirmingForget) {
+            ConfirmSheet(
+                device.forgetConfirm,
+                onConfirm: {
+                    confirmingForget = false
+                    send(event { $0.forgetDestination = .with { $0.gatewayID = row.gatewayID } })
+                },
+                onDismiss: { confirmingForget = false }
+            )
+        }
     }
 
     private func addDevice(_ model: Centraid_Core_V1_BackupHomeData) -> some View {
@@ -693,7 +803,7 @@ struct BackupHomeView: View {
         detailID: String? = nil
     ) -> some View {
         HStack(spacing: 12) {
-            KitTile(iconKey: tile, size: 32)
+            if dynamicTypeSize < Theme.reflowSize { KitTile(iconKey: tile, size: 32) }
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).kitType(.row).foregroundStyle(Surface.ink)
                 if !detail.isEmpty {
@@ -704,7 +814,7 @@ struct BackupHomeView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if chevron {
+            if chevron, dynamicTypeSize < Theme.reflowSize {
                 CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 16)
             }
         }

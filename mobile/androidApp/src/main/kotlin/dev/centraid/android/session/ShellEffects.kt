@@ -232,7 +232,8 @@ internal class ShellEffects(
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            android.util.Log.w("Centraid", "follow read failed: ${read.system}", failure)
             // A provider failure is not an empty snapshot. Tell core this pass
             // could not be read so it cannot retire rows based on missing data.
             answerGrant = FollowGrant.FOLLOW_GRANT_UNAVAILABLE
@@ -707,6 +708,8 @@ internal fun calendarRowOf(query: PhoneStoreQuery, uid: String): Long? = try {
 
 /** The addresses a room may open in the phone's own apps: the web, Mail, and Calendar's events. */
 internal fun phoneOpenable(address: String): Boolean {
+    // A phone number keeps its spaces, which `java.net.URI` refuses.
+    if (address.substringBefore(':', "").lowercase() in setOf("tel", "sms")) return true
     val uri = runCatching { java.net.URI(address) }.getOrNull() ?: return false
     return when (uri.scheme?.lowercase()) {
         "https", "http", "mailto" -> true

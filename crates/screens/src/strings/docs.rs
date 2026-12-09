@@ -42,11 +42,17 @@ catalog! {
     plain modified_month = ("Past month", "Past month");
     plain modified_year = ("Past year", "Past year");
     plain tag_any = ("Any tag", "Any tag");
+    plain no_text_to_edit = ("This document has no text to edit.", "This document has no text to edit.");
+    plain filter_section_view = ("View", "View");
+    plain view_list = ("List", "List");
+    plain view_grid = ("Grid", "Grid");
     plain filter_section_sort = ("Sort", "Sort");
-    plain sort_changed_newest = ("Date changed · Newest first", "Date changed · Newest first");
-    plain sort_changed_oldest = ("Date changed · Oldest first", "Date changed · Oldest first");
+    plain sort_changed_newest = ("Changed · Newest", "Changed · Newest");
+    plain sort_changed_oldest = ("Changed · Oldest", "Changed · Oldest");
     plain sort_name_az = ("Name · A to Z", "Name · A to Z");
     plain sort_name_za = ("Name · Z to A", "Name · Z to A");
+    plain sort_kind_az = ("Kind · A to Z", "Kind · A to Z");
+    plain sort_size_largest = ("Size · Largest", "Size · Largest");
 
     plain section_folders = ("Folders", "Folders");
     plain section_documents = ("Documents", "Documents");
@@ -66,12 +72,12 @@ catalog! {
     plain empty_search_body = ("No document matches “{term}”.", "No document matches “{term}”.");
 
     plain not_found = ("This document isn't here.", "This document isn't here.");
+    plain missing = ("This document isn't on this phone yet.", "This document isn't on this phone yet.");
     plain folder_not_found = ("This folder isn't here.", "This folder isn't here.");
 
     counted docs_count = ("1 document", "{n} documents");
     counted folders_count = ("1 folder", "{n} folders");
     counted selected_count = ("1 selected", "{n} selected");
-    counted versions_summary = ("1 earlier version", "{n} earlier versions");
 
     plain menu_more = ("More", "More");
     plain menu_open = ("Open", "Open");
@@ -80,7 +86,7 @@ catalog! {
     plain menu_share = ("Share", "Share");
     plain menu_select = ("Select", "Select");
     plain menu_download = ("Download original", "Download original");
-    plain menu_versions = ("Earlier versions", "Earlier versions");
+    plain menu_versions = ("History", "History");
 
     plain fact_changed = ("Changed {day}", "Changed {day}");
     plain fact_created = ("Created", "Created");
@@ -123,6 +129,7 @@ catalog! {
     plain trash_folder_confirm = ("Move to trash", "Move to trash");
 
     plain history_subtitle = ("One version for each time the file changes", "One version for each time the file changes");
+    plain versions_empty_body = ("Earlier versions appear after replacements or edits.", "Earlier versions appear after replacements or edits.");
     plain history_added = ("Added the file · {size}", "Added the file · {size}");
     plain history_replaced = ("Replaced the file · {from} → {to}", "Replaced the file · {from} → {to}");
     plain history_renamed = ("Renamed from “{title}”", "Renamed from “{title}”");

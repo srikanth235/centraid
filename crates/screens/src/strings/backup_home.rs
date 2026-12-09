@@ -10,7 +10,7 @@ catalog! {
     // money is owed a sentence they can act on.
     plain rule_wifi_only = ("Full-size photos and videos back up and download on Wi-Fi only.", "Full-size photos and videos back up and download on Wi-Fi only.");
     plain rule_wifi_and_cellular_photos = ("Full-size photos back up and download on Wi-Fi or cellular; videos wait for Wi-Fi.", "Full-size photos back up and download on Wi-Fi or cellular; videos wait for Wi-Fi.");
-    plain rule_manual = ("Full-size photos back up and download on tap. Videos wait for Wi-Fi.", "Full-size photos back up and download on tap. Videos wait for Wi-Fi.");
+    plain rule_manual = ("Full-size photos download when you tap one; backups wait for Wi-Fi.", "Full-size photos download when you tap one; backups wait for Wi-Fi.");
 
     // THE RULE'S SHORT WORDS, for the "Back up over" row (the sentences above are what
     // it opens). The last has no board word: it is "when you tap", the rule where
@@ -32,6 +32,8 @@ catalog! {
     plain key_saved_ios = ("Saved in iCloud Keychain. Sign in to iCloud on a new iPhone to restore your vault.", "Saved in iCloud Keychain. Sign in to iCloud on a new iPhone to restore your vault.");
     plain key_saved_ios_off = ("iCloud Keychain is off, so your recovery key is only on this iPhone. Save a copy.", "iCloud Keychain is off, so your recovery key is only on this iPhone. Save a copy.");
     plain key_saved_android = ("Backed up with Google. It returns when you restore this phone's backup while setting up a new one. If you skip that step, you'll need your recovery key.", "Backed up with Google. It returns when you restore this phone's backup while setting up a new one. If you skip that step, you'll need your recovery key.");
+    plain forget_confirm_title = ("Forget {name}?", "Forget {name}?");
+    plain forget_confirm_body = ("This phone stops backing up to {name} and its access to it is revoked. What it already holds stays on it.", "This phone stops backing up to {name} and its access to it is revoked. What it already holds stays on it.");
     plain key_saved_unknown = ("Can't tell whether your recovery key is saved elsewhere. Save a copy.", "Can't tell whether your recovery key is saved elsewhere. Save a copy.");
 
     // WHY THE PHONE WILL NOT WAKE CENTRAID when the platform refused every window.
@@ -66,6 +68,7 @@ catalog! {
     plain row_behind_many = ("{n} files behind", "{n} files behind");
     plain device_waiting = ("{count} waiting for {name}", "{count} waiting for {name}");
     plain row_catching_up = ("Catching up", "Catching up");
+    plain row_records_waiting = ("Records waiting", "Records waiting");
     plain row_full = ("Full", "Full");
     plain row_too_large = ("Refused a file as too large", "Refused a file as too large");
     plain row_refusing = ("Refusing the backup", "Refusing the backup");

@@ -19,6 +19,7 @@ pub const LOCKER: &str = "locker";
 pub const NEW_ITEM: &str = "locker/new";
 pub const ALERTS: &str = "locker/alerts";
 pub const TRASH: &str = "locker/trash";
+pub const EXPORT: &str = "locker/export";
 
 const EN: Locale = Locale::En;
 const MAX_TEXT: usize = 200;
@@ -59,6 +60,7 @@ pub fn registry() -> Registry {
         .exact(NEW_ITEM, || Box::new(LockerItemForm::new_item()))
         .exact(ALERTS, || Box::new(ExpiryAlertsRoom))
         .exact(TRASH, || Box::new(LockerTrash::default()))
+        .exact(EXPORT, || Box::new(LockerExport))
         .exact("locker/trash/empty", || Box::new(EmptyTrashConfirm))
         .with(Box::new(|key| {
             if let Some(id) = key.strip_prefix("locker/trash/purge/") {
@@ -372,7 +374,7 @@ fn item_row(
                     sel,
                     &format!("row/{id}/menu/select"),
                     &words::menu_select(EN),
-                    Handler::SelectMode(true),
+                    Handler::SelectWith(id.to_owned()),
                 ),
                 trash_item,
             ],
@@ -391,7 +393,8 @@ fn item_row(
     let mut row = blocks::row(sel, &format!("row/{id}"), &item.title, tap)
         .mark(blocks::initials_mark(&initial_of(&item.title), "", false))
         .meta(&meta)
-        .selected(selected);
+        .selected(selected)
+        .chevron();
     if item.has_code {
         row = row.chip(blocks::chip(&words::chip_code(EN), wire::RoomTone::Neutral));
     }
@@ -554,7 +557,7 @@ impl RoomScreen for LockerItemsRoom {
                 .subtitle(&if first_use {
                     home_words::locker_step_one(EN)
                 } else {
-                    words::locked_subtitle(EN)
+                    String::new()
                 })
                 .secure()
                 .band(locker_band(&mut b.sel, LOCKER, false, false))
@@ -749,11 +752,7 @@ impl RoomScreen for LockerItemsRoom {
             return outcome;
         }
         if tag == "more:export" {
-            return super::export::ask(
-                "locker.export",
-                serde_json::json!({ "confirm": true, "device_passcode": true }),
-                &shared::owner_reason_export(EN),
-            );
+            return Outcome::push(EXPORT);
         }
         if tag == "locker:lock" {
             return lock_outcome(e);
@@ -1097,7 +1096,12 @@ impl RoomScreen for LockerDetailRoom {
         }
         blocks_out.extend(code_blocks);
         if !own_facts.is_empty() {
-            blocks_out.push(blocks::facts(own_facts));
+            blocks_out.push(blocks::text_key_facts(
+                own_facts,
+                &words::code_copy(EN),
+                &words::fact_show(EN),
+                &words::fact_hide(EN),
+            ));
         }
         if holds_secret {
             blocks_out.push(blocks::prose(&words::item_reveal_hint(EN)));
@@ -1222,7 +1226,6 @@ impl RoomScreen for LockerDetailRoom {
         if let Some(head) = revisions.first().filter(|head| head.count > 0) {
             blocks_out.push(blocks::earlier_versions(
                 &mut b.sel,
-                &words::earlier_versions_summary(EN),
                 u32::try_from(head.count).unwrap_or(u32::MAX),
                 Handler::Open(format!("locker/item/{}/versions", self.id)),
             ));
@@ -1927,7 +1930,7 @@ impl RoomScreen for LockerItemForm {
                     label,
                 );
                 let hint = match (field.kind, self.stored.contains(field.key)) {
-                    ("otp", true) => words::editor_secret_stored(EN),
+                    (_, true) => words::editor_secret_stored(EN),
                     ("otp", false) => words::editor_code_hint(EN),
                     _ => String::new(),
                 };
@@ -2040,7 +2043,7 @@ impl RoomScreen for LockerItemForm {
         } else {
             words::item_add(EN)
         };
-        room(wire::RoomKind::Editor, &self.key())
+        room(wire::RoomKind::Sheet, &self.key())
             .title(&title)
             .secure()
             .ready(blocks_out)
@@ -3054,6 +3057,75 @@ struct LockerTrash {
 impl LockerTrash {
     fn page_size(&self) -> usize {
         if self.loaded == 0 { 50 } else { self.loaded }
+    }
+}
+
+/// The confirm before an export: what leaves, that it leaves unencrypted, and where it goes.
+struct LockerExport;
+
+impl RoomScreen for LockerExport {
+    fn key(&self) -> String {
+        EXPORT.to_owned()
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let page = room(wire::RoomKind::PushedPage, EXPORT)
+            .title(&words::export_title(EN))
+            .secure()
+            .back(&mut b.sel, &words::title(EN));
+        let items = match b.run(&reads::COUNTS, &Args::new()) {
+            Ok(answer) => answer.rows.first().map_or(0, |counts| counts.all),
+            Err(refused) => {
+                return page
+                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        let leaves = words::export_items(EN, u64::try_from(items).unwrap_or_default());
+        let rows = vec![
+            blocks::still_row(&mut b.sel, "export/what", &leaves)
+                .meta(&words::export_what_note(EN))
+                .into_block(),
+            blocks::still_row(&mut b.sel, "export/format", &words::export_format(EN))
+                .trailing(&words::export_format_json(EN), wire::RoomTone::Neutral)
+                .into_block(),
+            blocks::still_row(&mut b.sel, "export/where", &words::export_where(EN))
+                .meta(&words::export_where_note(EN))
+                .into_block(),
+        ];
+        let mut write = blocks::action(
+            &mut b.sel,
+            "export/write",
+            &words::export_write(EN),
+            "",
+            Handler::Tag("export:write".to_owned()),
+        );
+        write.primary = true;
+        write.enabled = items > 0;
+        let content = vec![
+            blocks::prose(&words::export_warning(EN)),
+            blocks::section(&mut b.sel, "section/export", &words::export_leaves(EN))
+                .blocks(rows)
+                .into_block(),
+        ];
+        page.foot(write)
+            .foot_text(&words::export_confirm_note(EN), "")
+            .ready(content)
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(outcome) = super::export::handle(e, tag, input) {
+            return outcome;
+        }
+        if tag == "export:write" {
+            return super::export::ask(
+                "locker.export",
+                serde_json::json!({ "confirm": true, "device_passcode": true }),
+                &shared::owner_reason_export(EN),
+            );
+        }
+        Outcome::default()
     }
 }
 

@@ -621,7 +621,7 @@ impl<'a> SqliteDoor<'a> {
             .enumerate()
             .map(|(index, (c, score))| {
                 let excerpt = if index < visible {
-                    crate::snippet::snippet_of(&c.body, &tokens)
+                    crate::snippet::snippet_of(&crate::snippet::unheaded(&c.body), &tokens)
                         .or_else(|| {
                             if c.kind == "txn" {
                                 serde_json::from_str::<serde_json::Value>(&c.summary)
@@ -631,7 +631,7 @@ impl<'a> SqliteDoor<'a> {
                                             .and_then(serde_json::Value::as_str)
                                             .and_then(|t| crate::snippet::snippet_of(t, &tokens))
                                     })
-                            } else if c.kind == "photo" {
+                            } else if matches!(c.kind.as_str(), "photo" | "event") {
                                 None
                             } else {
                                 crate::snippet::snippet_of(&c.facets, &tokens)
@@ -714,7 +714,7 @@ impl<'a> SqliteDoor<'a> {
     pub fn mentions(&self, query: &str, limit: usize) -> Result<Vec<Target>, SearchError> {
         let kinds: Vec<_> = SEARCHABLE
             .iter()
-            .filter(|k| **k != Kind::LockerItem)
+            .filter(|k| matches!(k, Kind::Person | Kind::Note | Kind::Event))
             .map(|k| k.as_str().to_owned())
             .collect();
         let tokens = centraid_ontology::text::search_words(query);
@@ -727,7 +727,7 @@ impl<'a> SqliteDoor<'a> {
                 parameters.push(format!("{}*", tokens[0]).into());
                 ("AND folded_title GLOB ?2", "folded_title, kind, rowid")
             } else {
-                ("", "touched_at DESC, rowid DESC")
+                ("", "(kind = 'person') DESC, touched_at DESC, rowid DESC")
             };
             let sql = format!(
                 "SELECT id,kind,display_title,summary_json FROM search_entry

@@ -314,7 +314,7 @@ struct CalendarGridCanvasView: View {
                 Button { onTap(grid.todaySelectorID) } label: {
                     Text(grid.todayLabel.isEmpty ? KitWords.TODAY : grid.todayLabel)
                         .kitType(.row)
-                        .fontWeight(.semibold)
+                        .kitStrong()
                         .foregroundStyle(Surface.ink)
                         .padding(.horizontal, 18)
                         .frame(minHeight: CentraidGeometry.targetMinCoarse)
@@ -344,7 +344,7 @@ struct CalendarGridCanvasView: View {
                         HStack(spacing: 4) {
                             Text(grid.viewLabel)
                                 .kitType(.row)
-                                .fontWeight(.semibold)
+                                .kitStrong()
                                 .foregroundStyle(Surface.ink)
                             CentraidIconView(iconKey: "ChevronDown", tint: Surface.meta, size: 14)
                         }
@@ -360,6 +360,9 @@ struct CalendarGridCanvasView: View {
                     if !grid.rangeLabel.isEmpty {
                         Text(grid.rangeLabel)
                             .kitType(.meta)
+                            .kitHeld()
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                             .foregroundStyle(Surface.meta)
                     }
                     Spacer(minLength: 0)
@@ -405,7 +408,7 @@ struct CalendarGridCanvasView: View {
                     if icon.isEmpty {
                         Text(label)
                             .kitType(.row)
-                            .fontWeight(.semibold)
+                            .kitStrong()
                             .foregroundStyle(Surface.ink)
                             .padding(.horizontal, 14)
                     } else {
@@ -429,7 +432,8 @@ struct CalendarGridCanvasView: View {
                     VStack(spacing: 6) {
                         Text(day.weekdayInitial)
                             .kitType(.badge)
-                            .fontWeight(.semibold)
+                            .kitStrong()
+                            .kitHeld()
                             .foregroundStyle(day.weekend ? Surface.meta : Surface.ink)
                         stripNumber(day)
                         HStack(spacing: 2) {
@@ -459,7 +463,7 @@ struct CalendarGridCanvasView: View {
         Text(day.numberLabel)
             .kitType(.row)
             .kitHeld()
-            .fontWeight(day.today || day.selected ? .semibold : .regular)
+            .kitStrong(day.today || day.selected)
             .foregroundStyle(
                 day.today
                     ? Color.white
@@ -543,7 +547,7 @@ struct CalendarGridCanvasView: View {
                 }
             }
         }
-        .frame(maxHeight: CentraidGeometry.targetMinCoarse * 3)
+        .frame(maxHeight: dynamicTypeSize >= Theme.reflowSize ? .infinity : CentraidGeometry.targetMinCoarse * 4.5)
         .contentShape(Rectangle())
         .onLongPressGesture(minimumDuration: 0.45) {
             emitCreate(day: day, minute: 0, allDay: true)
@@ -560,7 +564,7 @@ struct CalendarGridCanvasView: View {
                 itemLeadingMark(item: item, color: color, size: 14)
                 Text(item.title)
                     .kitType(.meta)
-                    .fontWeight(.semibold)
+                    .kitStrong()
                     .strikethrough(item.done)
                     .foregroundStyle(item.done ? Surface.meta : Surface.ink)
                     .fixedSize(horizontal: false, vertical: true)
@@ -595,7 +599,8 @@ struct CalendarGridCanvasView: View {
                         VStack(spacing: 4) {
                             Text(dayLayout.day.weekdayInitial)
                                 .kitType(.badge)
-                                .fontWeight(.semibold)
+                                .kitStrong()
+                                .kitHeld()
                                 .foregroundStyle(dayLayout.day.weekend ? Surface.meta : Surface.ink)
                             stripNumber(dayLayout.day)
                         }
@@ -675,17 +680,26 @@ struct CalendarGridCanvasView: View {
             overdueRow(item: item)
         }
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Text(grid.overdueLabel)
-                    .centraidType("bodyStrong")
-                    .foregroundStyle(Surface.meta)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 8)
-                Text("\(grid.overdue.count)")
-                    .centraidType(KitType.meta.role)
-                    .monospacedDigit()
-                    .foregroundStyle(Surface.meta)
+            Button { onTap(grid.overdueSelectorID) } label: {
+                HStack(spacing: 8) {
+                    Text(grid.overdueLabel)
+                        .centraidType("bodyStrong")
+                        .kitHeld()
+                        .foregroundStyle(Surface.meta)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 8)
+                    Text("\(grid.overdue.count)")
+                        .centraidType(KitType.meta.role)
+                        .kitHeld()
+                        .monospacedDigit()
+                        .foregroundStyle(Surface.meta)
+                    CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 14)
+                }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .disabled(grid.overdueSelectorID.isEmpty)
+            .accessibilityIdentifier(grid.overdueSelectorID)
             .padding(.horizontal, CentraidGeometry.pageMargin)
             .padding(.top, 8)
             .padding(.bottom, 2)
@@ -710,6 +724,7 @@ struct CalendarGridCanvasView: View {
                 Circle()
                     .strokeBorder(ring, lineWidth: 1.6)
                     .frame(width: 18, height: 18)
+                    .modifier(CalendarCheckTap(item: item, onTap: onTap))
                 if dynamicTypeSize >= Theme.reflowSize {
                     VStack(alignment: .leading, spacing: 4) {
                         overdueTitle(item.title)
@@ -738,6 +753,7 @@ struct CalendarGridCanvasView: View {
         Text(title)
             .kitType(.row)
             .foregroundStyle(Surface.ink)
+            .lineLimit(dynamicTypeSize >= Theme.reflowSize ? nil : 1)
             .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -752,6 +768,9 @@ struct CalendarGridCanvasView: View {
         VStack(spacing: 0) {
             ForEach(0..<24, id: \.self) { hour in
                 CalendarHourMarkView(mark: CalendarGridMath.hourMarks[hour])
+                    .kitHeld()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
                     .frame(width: CalendarGridMath.hourGutterWidth - 6, height: CalendarGridMath.hourHeight, alignment: .topTrailing)
                     .padding(.trailing, 6)
                     .id("hour-\(hour)")
@@ -844,7 +863,7 @@ struct CalendarGridCanvasView: View {
                         Text(item.title)
                             .kitType(compact ? .badge : .meta)
                             .kitHeld()
-                            .fontWeight(.semibold)
+                            .kitStrong()
                             .strikethrough(item.done)
                             .foregroundStyle(item.done ? Surface.meta : Surface.ink)
                             .lineLimit(compact ? 2 : 3)
@@ -940,7 +959,7 @@ struct CalendarGridCanvasView: View {
             Text(day.numberLabel)
                 .kitType(.row)
                 .kitHeld()
-                .fontWeight(day.today || day.selected ? .semibold : .regular)
+                .kitStrong(day.today || day.selected)
                 .foregroundStyle(
                     day.today
                         ? Color.white
@@ -1053,8 +1072,9 @@ struct CalendarGridCanvasView: View {
                         .foregroundStyle(item.done ? Surface.meta : Surface.ink)
                         .kitLineLimit(2, wide: 6)
                         .fixedSize(horizontal: false, vertical: true)
-                    if !item.timeLabel.isEmpty {
-                        Text(item.timeLabel)
+                    let under = [item.timeLabel, item.detail].filter { !$0.isEmpty }.joined(separator: " · ")
+                    if !under.isEmpty {
+                        Text(under)
                             .kitType(.meta)
                             .foregroundStyle(item.overdue ? StateColor.red.text : Surface.meta)
                             .kitLineLimit(1, wide: 3)
@@ -1089,10 +1109,14 @@ struct CalendarGridCanvasView: View {
                     CentraidIconView(iconKey: "Check", tint: .white, size: size * 0.65)
                 } else {
                     Circle()
-                        .strokeBorder(item.overdue ? StateColor.red.text : color, lineWidth: 1.6)
+                        .strokeBorder(
+                            item.overdue ? StateColor.red.text : color,
+                            style: StrokeStyle(lineWidth: 1.6, dash: item.projected ? [3, 2] : [])
+                        )
                 }
             }
             .frame(width: size, height: size)
+            .modifier(CalendarCheckTap(item: item, onTap: onTap))
         case .personDate:
             CentraidIconView(iconKey: "Gift", tint: color, size: size)
         case .event, .unspecified, .UNRECOGNIZED:
@@ -1236,5 +1260,24 @@ private struct CalendarHourMarkView: View {
         .fixedSize()
         .kitHeld()
         .foregroundStyle(Surface.meta)
+    }
+}
+
+/// A reminder's circle ticks it; a repeating reminder's later occurrence only opens.
+private struct CalendarCheckTap: ViewModifier {
+    let item: Centraid_Core_V1_RoomCalendarItem
+    let onTap: (String) -> Void
+
+    func body(content: Content) -> some View {
+        let target = item.projected ? item.selectorID : item.checkSelectorID
+        if target.isEmpty {
+            content
+        } else {
+            content
+                .contentShape(Rectangle().inset(by: -10))
+                .highPriorityGesture(TapGesture().onEnded { onTap(target) })
+                .accessibilityAddTraits(.isButton)
+                .accessibilityIdentifier(target)
+        }
     }
 }

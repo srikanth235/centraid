@@ -550,6 +550,10 @@ public object CentraidCatalog {
             NativeIconPath(d = "M5 4h14a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z", filled = false, evenOdd = false),
             NativeIconPath(d = "M5 13h14a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2z", filled = false, evenOdd = false),
         ),
+        "Run" to listOf(
+            NativeIconPath(d = "M16.5 4.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0z", filled = false, evenOdd = false),
+            NativeIconPath(d = "M14 8l-3.5 3 3 3v6M14 8l3 3 3 1M10.5 11L7 12.5M13.5 14l3.5 5", filled = false, evenOdd = false),
+        ),
         "Save" to listOf(
             NativeIconPath(d = "M5 4h11l4 4v12a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z", filled = false, evenOdd = false),
             NativeIconPath(d = "M8 4v5h7V4M8 14h8v7H8z", filled = false, evenOdd = false),

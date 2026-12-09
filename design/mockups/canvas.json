@@ -553,6 +553,22 @@
       "x": 7520,
       "y": 25380
     },
+    "BackupDevice.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "1 · Backup device, where it is forgotten",
+      "w": 390,
+      "x": 520,
+      "y": 77880
+    },
+    "BackupDeviceDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "1 · Backup device, where it is forgotten · dark",
+      "w": 390,
+      "x": 520,
+      "y": 77880
+    },
     "BackupDeviceNotes.dc.html": {
       "h": 844,
       "page": "light",
@@ -1696,22 +1712,6 @@
       "w": 390,
       "x": 1880,
       "y": 3480
-    },
-    "DocEditor.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "4 · Edit document",
-      "w": 390,
-      "x": 1410,
-      "y": 13920
-    },
-    "DocEditorDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "4 · Edit document · dark",
-      "w": 390,
-      "x": 1410,
-      "y": 13920
     },
     "DocEditorUnavailable.dc.html": {
       "h": 844,
@@ -5313,6 +5313,22 @@
       "x": 0,
       "y": 1160
     },
+    "RecoveryKeyConfirm.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "1 · Recovery key, confirm it is you",
+      "w": 390,
+      "x": 1960,
+      "y": 1160
+    },
+    "RecoveryKeyConfirmDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "1 · Recovery key, confirm it is you · dark",
+      "w": 390,
+      "x": 1960,
+      "y": 1160
+    },
     "RecoveryKeyDark.dc.html": {
       "h": 844,
       "page": "dark",
@@ -6786,6 +6802,7 @@
     "BackupSettings.dc.html",
     "Chat.dc.html",
     "RecoveryKey.dc.html",
+    "RecoveryKeyConfirm.dc.html",
     "RecoveryKeyRefused.dc.html",
     "RestoreWords.dc.html",
     "RestoreUnreachable.dc.html",
@@ -6793,6 +6810,7 @@
     "FirstImports.dc.html",
     "BackupSettingsEnd.dc.html",
     "BackupKeyMove.dc.html",
+    "BackupDevice.dc.html",
     "PairDevice.dc.html",
     "PairCheck.dc.html",
     "BackupRunning.dc.html",
@@ -6866,7 +6884,6 @@
     "TaskEditor.dc.html",
     "PersonEditor.dc.html",
     "LockerEditor.dc.html",
-    "DocEditor.dc.html",
     "PhotoEditor.dc.html",
     "PhotoEditedCopy.dc.html",
     "MoneyTransaction.dc.html",
@@ -6979,7 +6996,6 @@
     "TaskEditorDark.dc.html",
     "PersonEditorDark.dc.html",
     "LockerEditorDark.dc.html",
-    "DocEditorDark.dc.html",
     "PhotoEditorDark.dc.html",
     "MoneyTransactionDark.dc.html",
     "ChatListDark.dc.html",

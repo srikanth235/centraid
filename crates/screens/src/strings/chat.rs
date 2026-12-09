@@ -5,8 +5,14 @@ catalog! {
     plain empty_title = ("The assistant isn’t available yet", "The assistant isn’t available yet");
     plain empty_body = ("Saved chats stay on this phone. Sending a question will be available when the assistant is ready.", "Saved chats stay on this phone. Sending a question will be available when the assistant is ready.");
     plain assistant_unavailable = ("The assistant isn’t available yet.", "The assistant isn’t available yet.");
-    plain threads_empty_title = ("No chats yet", "No chats yet");
-    plain threads_empty_body = ("Your conversations with the assistant appear here.", "Your conversations with the assistant appear here.");
+    plain threads_empty_title = ("Your chats appear here.", "Your chats appear here.");
+    plain threads_no_match = ("No chats match “{term}”.", "No chats match “{term}”.");
+    plain just_now = ("Just now", "Just now");
+    plain minutes_ago = ("{n} min ago", "{n} min ago");
+    plain hours_ago = ("{n} hr ago", "{n} hr ago");
+    plain days_ago = ("{n} days ago", "{n} days ago");
+    plain delete_all_title = ("Delete all chats?", "Delete all chats?");
+    plain delete_all_body = ("Every chat moves to trash.", "Every chat moves to trash.");
     plain search_placeholder = ("Search chats", "Search chats");
     plain question_context = ("Question: {question}", "Question: {question}");
 
@@ -30,7 +36,7 @@ catalog! {
     plain composer_attach = ("Attach", "Attach");
     plain composer_send = ("Send", "Send");
 
-    plain clear_action = ("Clear chats", "Clear chats");
+    plain clear_action = ("Delete all chats", "Delete all chats");
     plain cleared = ("Chats cleared", "Chats cleared");
 
     plain concepts_title = ("Kinds and relations", "Kinds and relations");

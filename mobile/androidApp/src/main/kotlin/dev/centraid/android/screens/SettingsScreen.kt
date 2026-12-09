@@ -1,5 +1,6 @@
 package dev.centraid.android.screens
 
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -126,7 +127,7 @@ private fun SettingsBody(data: SettingsData, onEvent: (SettingsEvent) -> Unit, o
                         appearance.note,
                         KitType.Meta,
                         Surface.meta,
-                        Modifier.padding(horizontal = 4.dp, vertical = 8.dp).testTag("settings-appearance-note"),
+                        Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("settings-appearance-note"),
                     )
                 }
             }
@@ -146,7 +147,7 @@ private fun SettingsBody(data: SettingsData, onEvent: (SettingsEvent) -> Unit, o
                         units.note,
                         KitType.Meta,
                         Surface.meta,
-                        Modifier.padding(horizontal = 4.dp, vertical = 8.dp).testTag("settings-units-note"),
+                        Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("settings-units-note"),
                     )
                 }
             }
@@ -172,7 +173,7 @@ private fun SettingsBody(data: SettingsData, onEvent: (SettingsEvent) -> Unit, o
                         notifications.note,
                         KitType.Meta,
                         Surface.meta,
-                        Modifier.padding(horizontal = 4.dp, vertical = 8.dp).testTag("settings-notifications-note"),
+                        Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("settings-notifications-note"),
                     )
                 }
             }
@@ -212,11 +213,11 @@ private fun SettingsBody(data: SettingsData, onEvent: (SettingsEvent) -> Unit, o
 
 @Composable
 private fun GroupHead(title: String) {
-    KitText(
-        title,
-        KitType.Group,
-        Surface.meta,
-        Modifier.padding(start = 4.dp, top = 20.dp, bottom = 6.dp).semantics { heading() },
+    Text(
+        title.uppercase(),
+        style = kitTextStyle(KitType.Meta).copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.4.sp),
+        color = Surface.meta,
+        modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 6.dp).semantics { heading() },
     )
 }
 
@@ -254,7 +255,7 @@ private fun SettingsRowView(row: SettingsRow, onOpen: (Route) -> Unit, onPress: 
                     contentAlignment = Alignment.Center,
                 ) { Text(row.initial, style = kitTextStyle(KitType.Row), color = appAccent("").onFill, fontWeight = FontWeight.Bold) }
                 "amber" -> KitTile(row.icon_key, Modifier.padding(end = 12.dp), size = 32.dp, fill = StateColor.Amber.fill)
-                "neutral" -> KitTile(row.icon_key, Modifier.padding(end = 12.dp), size = 32.dp, fill = Surface.meta)
+                "neutral" -> KitTile(row.icon_key, Modifier.padding(end = 12.dp), size = 32.dp, fill = appAccent("").fill)
                 // A ROW THAT MAKES SOMETHING: the shell's tint under the shell's glyph.
                 "add" -> Box(
                     Modifier

@@ -44,7 +44,7 @@ internal fun RoomHealthMetricsBlock(metrics: RoomHealthMetrics, onTap: (String) 
     Column(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp)
+            .padding(horizontal = if (LocalBlockInCard.current) 8.dp else KitGeometry.GUTTER, vertical = 4.dp)
             .testTag("block-health-metrics"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -75,7 +75,7 @@ private fun HealthMetricCard(metric: RoomHealthMetric, onTap: (String) -> Unit, 
             Text(
                 metric.label,
                 style = kitTextStyle(KitType.Meta).copy(fontWeight = FontWeight.SemiBold),
-                color = accent.text,
+                color = if (metric.plain_label) Surface.meta else accent.text,
                 maxLines = 1,
                 modifier = Modifier.weight(1f),
             )
@@ -87,10 +87,11 @@ private fun HealthMetricCard(metric: RoomHealthMetric, onTap: (String) -> Unit, 
                     if (metric.value_parts.isNotEmpty()) {
                         metric.value_parts.forEach { part ->
                             if (part.unit) {
-                                KitText(part.text, KitType.Meta, Surface.meta)
+                                KitText(part.text, KitType.Meta, Surface.meta, Modifier.alignByBaseline())
                             } else {
                                 Text(
                                     part.text,
+                                    modifier = Modifier.alignByBaseline(),
                                     style = kitTextStyle(KitType.Title).copy(fontSize = if (metric.wide) 28.sp else 22.sp),
                                     color = Surface.ink,
                                 )
@@ -99,15 +100,27 @@ private fun HealthMetricCard(metric: RoomHealthMetric, onTap: (String) -> Unit, 
                     } else {
                         Text(
                             metric.value_,
+                            modifier = Modifier.alignByBaseline(),
                             style = kitTextStyle(KitType.Title).copy(fontSize = if (metric.wide) 28.sp else 22.sp),
                             color = Surface.ink,
                         )
                     }
-                    if (metric.unit.isNotEmpty()) KitText(metric.unit, KitType.Meta, Surface.meta)
+                    if (metric.unit.isNotEmpty()) KitText(metric.unit, KitType.Meta, Surface.meta, Modifier.alignByBaseline())
                 }
                 val line = if (metric.wide || metric.when_.isEmpty()) metric.typical else metric.when_
                 if (line.isNotEmpty()) {
-                    KitText(line, KitType.Meta, if (metric.good) StateColor.Green.text else Surface.meta)
+                    KitText(
+                        line,
+                        KitType.Meta,
+                        if (metric.good) StateColor.Green.text else Surface.meta,
+                        if (metric.good) {
+                            Modifier
+                                .background(StateColor.Green.text.copy(alpha = 0.12f), RoundedCornerShape(percent = 50))
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        } else {
+                            Modifier
+                        },
+                    )
                 }
             }
             if (metric.wide && metric.spark_bp.isNotEmpty()) {

@@ -209,6 +209,12 @@ fn save_partial(
 fn range_completed(completed: &[u8], index: u64) -> bool {
     completed[index as usize / 8] & (1 << (index % 8)) != 0
 }
+fn restored_bytes(completed: &[u8], count: u64, total: u64) -> u64 {
+    let whole = (0..count).filter(|index| range_completed(completed, *index));
+    whole
+        .map(|index| (total - index * RANGE_BYTES as u64).min(RANGE_BYTES as u64))
+        .sum()
+}
 fn complete_range(completed: &mut [u8], index: u64, complete: bool) {
     let bit = 1 << (index % 8);
     if complete {
@@ -451,10 +457,25 @@ impl<'a> Restore<'a> {
     pub fn records(&self, path: &Path) -> std::result::Result<RecordsReport, RestoreError> {
         self.records_on(LADDER, path)
     }
+    pub fn records_with(
+        &self,
+        path: &Path,
+        progress: &mut dyn FnMut(u64, u64),
+    ) -> std::result::Result<RecordsReport, RestoreError> {
+        self.records_progress(LADDER, path, progress)
+    }
     pub fn records_on(
         &self,
         ladder: &[Migration],
         path: &Path,
+    ) -> std::result::Result<RecordsReport, RestoreError> {
+        self.records_progress(ladder, path, &mut |_, _| {})
+    }
+    fn records_progress(
+        &self,
+        ladder: &[Migration],
+        path: &Path,
+        progress: &mut dyn FnMut(u64, u64),
     ) -> std::result::Result<RecordsReport, RestoreError> {
         let supported = ladder.last().map_or(0, |r| r.version);
         let found = i64::try_from(self.root.user_version).unwrap_or(i64::MAX);
@@ -487,6 +508,7 @@ impl<'a> Restore<'a> {
         let metadata = super::state::DeviceState::open_beside(path)?;
         self.cache_header_metadata(&metadata)?;
         let mut buffer = vec![0; RANGE_BYTES];
+        progress(restored_bytes(&completed, count, total), total);
         self.visit_range_leaves(&mut |leaf| {
             let reference = self.branch.leaves[leaf.first as usize / tree::LEAF_RANGES];
             metadata.put_node(&reference.name, &Node::Leaf(leaf.clone()).encode())?;
@@ -565,6 +587,7 @@ impl<'a> Restore<'a> {
                 }
                 file.sync_data()?;
                 save_partial(&checkpoint, &self.root_ref.name, total, count, &completed)?;
+                progress(restored_bytes(&completed, count, total), total);
             }
             Ok(())
         })?;

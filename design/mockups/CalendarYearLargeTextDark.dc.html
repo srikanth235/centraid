@@ -8,14 +8,12 @@
     <button aria-label="Next year" style="width:44px;height:44px;border:1px solid var(--surface-border);border-radius:22px;background:var(--glass-card);font-size:22px;">›</button>
   </div>
   <div style="display:flex;align-items:center;gap:10px;margin:4px 2px 10px;"><button aria-label="Calendar view: Year" style="height:44px;padding:0 14px;border:1px solid var(--surface-border);border-radius:22px;background:var(--glass-card);font-size:18px;font-weight:600;">Year⌄</button><span style="font-size:16px;color:var(--text-body);">Tap a month to open it</span></div>
-  <div aria-label="Calendar view choices" style="margin:12px 0 16px;">
-    <div style="font-size:14px;font-weight:600;letter-spacing:.04em;color:var(--text-meta);margin:0 4px 6px;">View</div>
-    <div role="radiogroup" style="display:flex;flex-direction:column;gap:2px;padding:3px;border-radius:12px;background:var(--surface-fill);">
-      <button role="radio" aria-checked="false" style="width:100%;min-height:48px;border:0;border-radius:10px;background:transparent;font-size:22px;color:var(--text-meta);">Day</button>
-      <button role="radio" aria-checked="false" style="width:100%;min-height:48px;border:0;border-radius:10px;background:transparent;font-size:22px;color:var(--text-meta);">Week</button>
-      <button role="radio" aria-checked="false" style="width:100%;min-height:48px;border:0;border-radius:10px;background:transparent;font-size:22px;color:var(--text-meta);">Month</button>
-      <button role="radio" aria-checked="false" style="width:100%;min-height:48px;border:0;border-radius:10px;background:transparent;font-size:22px;color:var(--text-meta);">List</button>
-    </div>
+  <div role="menu" aria-label="Calendar view choices" style="width:240px;margin:0 0 16px;padding:4px;border:1px solid var(--surface-border);border-radius:14px;background:var(--surface-card);box-shadow:0 6px 20px var(--shadow-card);">
+    <button role="menuitemradio" aria-checked="false" style="width:100%;min-height:48px;border:0;border-radius:10px;background:transparent;text-align:left;padding:0 14px;font-size:22px;font-weight:400;color:var(--text-ink);">Day</button>
+    <button role="menuitemradio" aria-checked="false" style="width:100%;min-height:48px;border:0;border-radius:10px;background:transparent;text-align:left;padding:0 14px;font-size:22px;font-weight:400;color:var(--text-ink);">Week</button>
+    <button role="menuitemradio" aria-checked="false" style="width:100%;min-height:48px;border:0;border-radius:10px;background:transparent;text-align:left;padding:0 14px;font-size:22px;font-weight:400;color:var(--text-ink);">Month</button>
+    <button role="menuitemradio" aria-checked="true" style="width:100%;min-height:48px;border:0;border-radius:10px;background:transparent;text-align:left;padding:0 14px;font-size:22px;font-weight:600;color:var(--text-ink);">✓ Year</button>
+    <button role="menuitemradio" aria-checked="false" style="width:100%;min-height:48px;border:0;border-radius:10px;background:transparent;text-align:left;padding:0 14px;font-size:22px;font-weight:400;color:var(--text-ink);">List</button>
   </div>
   <div style="display:grid;grid-template-columns:repeat(1,minmax(0,1fr));gap:12px;">
     <button aria-label="Open January 2026" style="min-height:153px;text-align:left;padding:10px 12px;border:1px solid var(--surface-border);border-radius:14px;background:var(--surface-card);"><strong style="display:block;font-size:22px;margin-bottom:8px;">January</strong><span aria-hidden="true" style="display:block;white-space:pre;font:8px/13px ui-monospace,SFMono-Regular,monospace;color:var(--text-meta);text-align:center;">M  T  W  T  F  S  S

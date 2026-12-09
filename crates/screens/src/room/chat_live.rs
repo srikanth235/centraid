@@ -330,6 +330,8 @@ impl AssistChatState {
         if plan.stand() == wire::AssistStand::NeedsModel {
             return Some(if self.ask_cellular {
                 P::AskMobileData
+            } else if plan.update_needed && plan.offer_bytes == 0 {
+                P::LoadFailed
             } else if plan.update_needed {
                 P::UpdateNeeded
             } else {
@@ -449,6 +451,7 @@ impl AssistChatState {
                 });
             }
             P::UpdateNeeded => {
+                setup.icon = "Refresh".to_owned();
                 setup.title = words::update_needed_title(EN);
                 setup.body = fill(&words::update_needed_body(EN), &[("size", &size)]);
                 setup.actions = vec![wifi(sel), mobile(sel)];
@@ -489,6 +492,7 @@ impl AssistChatState {
             P::LowStorage => {
                 let plan = self.plan.clone().unwrap_or_default();
                 setup.title = words::low_storage_title(EN);
+                setup.icon = "AlertTriangle".to_owned();
                 setup.body = fill(
                     &words::low_storage_body(EN),
                     &[
@@ -758,12 +762,14 @@ impl AssistChatState {
             End::Answered => {}
             End::Stopped => message.chips.push(wire::RoomChip {
                 icon: "Stop".to_owned(),
+                selector_id: String::new(),
                 ..blocks::chip(&words::outcome_stopped(EN), wire::RoomTone::Neutral)
             }),
             End::Failed => {
                 if !turn.text.is_empty() {
                     message.chips.push(wire::RoomChip {
                         icon: "AlertCircle".to_owned(),
+                        selector_id: String::new(),
                         ..blocks::chip(&words::did_not_finish(EN), wire::RoomTone::Warning)
                     });
                 }
