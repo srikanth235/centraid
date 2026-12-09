@@ -53,10 +53,19 @@ enum Sort {
     Oldest,
     NameAz,
     NameZa,
+    Kind,
+    Size,
 }
 
 impl Sort {
-    const ALL: [Self; 4] = [Self::Newest, Self::Oldest, Self::NameAz, Self::NameZa];
+    const ALL: [Self; 6] = [
+        Self::Newest,
+        Self::Oldest,
+        Self::NameAz,
+        Self::NameZa,
+        Self::Kind,
+        Self::Size,
+    ];
 
     fn id(self) -> &'static str {
         match self {
@@ -64,6 +73,8 @@ impl Sort {
             Self::Oldest => "sort/changed-oldest",
             Self::NameAz => "sort/name-az",
             Self::NameZa => "sort/name-za",
+            Self::Kind => "sort/kind-az",
+            Self::Size => "sort/size-largest",
         }
     }
 
@@ -73,6 +84,8 @@ impl Sort {
             Self::Oldest => words::sort_changed_oldest(EN),
             Self::NameAz => words::sort_name_az(EN),
             Self::NameZa => words::sort_name_za(EN),
+            Self::Kind => words::sort_kind_az(EN),
+            Self::Size => words::sort_size_largest(EN),
         }
     }
 
@@ -82,6 +95,8 @@ impl Sort {
             Self::Oldest => &reads::LIBRARY_OLDEST,
             Self::NameAz => &reads::LIBRARY_BY_TITLE,
             Self::NameZa => &reads::LIBRARY_BY_TITLE_DESC,
+            Self::Kind => &reads::LIBRARY_BY_KIND,
+            Self::Size => &reads::LIBRARY_BY_SIZE,
         }
     }
 }

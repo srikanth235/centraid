@@ -51,6 +51,8 @@ catalog! {
     plain sort_changed_oldest = ("Date changed · Oldest first", "Date changed · Oldest first");
     plain sort_name_az = ("Name · A to Z", "Name · A to Z");
     plain sort_name_za = ("Name · Z to A", "Name · Z to A");
+    plain sort_kind_az = ("Kind · A to Z", "Kind · A to Z");
+    plain sort_size_largest = ("Size · Largest first", "Size · Largest first");
 
     plain section_folders = ("Folders", "Folders");
     plain section_documents = ("Documents", "Documents");

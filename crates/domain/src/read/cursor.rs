@@ -141,6 +141,8 @@ pub fn first_page(read: &ReadDecl) -> Vec<Term> {
             }
             (true, super::ParamTy::Id | super::ParamTy::OptId) => Term::Blob(Vec::new()),
             (false, super::ParamTy::Id | super::ParamTy::OptId) => Term::Blob(vec![0xff; 17]),
+            (true, super::ParamTy::Hash) => Term::Blob(Vec::new()),
+            (false, super::ParamTy::Hash) => Term::Blob(vec![0xff; 33]),
             (true, super::ParamTy::Int) => Term::Int(i64::MIN),
             (false, super::ParamTy::Int) => Term::Int(i64::MAX),
         })
