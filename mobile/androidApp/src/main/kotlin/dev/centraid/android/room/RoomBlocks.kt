@@ -251,7 +251,7 @@ internal fun RoomMarkView(
                 contentAlignment = Alignment.Center,
             ) {
                 CentraidIcon(iconKey = "Image", tint = Surface.meta, size = (size.value * 0.5f).dp)
-                LocalSearchPhotoPaths.current[thumb.ref]?.let { path ->
+                (LocalSearchPhotoPaths.current[thumb.ref] ?: rememberResolvedPath(thumb.ref))?.let { path ->
                     ContentImage(path, maxDimension = with(LocalDensity.current) { size.roundToPx() })
                 }
             }
