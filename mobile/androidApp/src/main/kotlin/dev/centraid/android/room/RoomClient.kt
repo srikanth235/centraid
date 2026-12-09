@@ -1,5 +1,6 @@
 package dev.centraid.android.room
 
+import okio.ByteString.Companion.decodeHex
 import android.os.Build
 import centraid.core.v1.DeviceGet
 import centraid.core.v1.DeviceRequest
@@ -265,6 +266,24 @@ internal class RoomClient internal constructor(
             }
         }
         return if (isCurrentPhotoResolution(scopeKey, revision.first, revision.second, supersedes)) paths else emptyMap()
+    }
+
+    /** The file a document preview draws from: the blob named by its hex hash, fetched into the Store when it is not there. */
+    suspend fun documentFile(contentHash: String): String? {
+        if (contentHash.length != 64 || !contentHash.all { it in "0123456789abcdefABCDEF" }) return null
+        val outcome = callCore(
+            Envelope(
+                request_id = 0,
+                request = Request(
+                    fetch_original = centraid.core.v1.FetchOriginalRequest(content_hash = contentHash.lowercase().decodeHex()),
+                ),
+            ),
+        )
+        val response = (outcome as? CoreOutcome.Answered)?.value?.response?.fetch_original ?: return null
+        val landed = response.outcome == centraid.core.v1.FetchOutcome.FETCH_OUTCOME_LANDED ||
+            response.outcome == centraid.core.v1.FetchOutcome.FETCH_OUTCOME_ALREADY_HELD
+        if (!landed || response.path.isEmpty()) return null
+        return withContext(Dispatchers.IO) { File(response.path).takeIf { it.isAbsolute && it.isFile }?.absolutePath }
     }
 
     fun activatePhotoResolutionScope(scopeKey: String) {

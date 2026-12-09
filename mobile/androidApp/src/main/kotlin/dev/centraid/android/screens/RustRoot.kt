@@ -1,5 +1,7 @@
 package dev.centraid.android.screens
 
+import centraid.core.v1.WordsRestoreBytes
+import centraid.core.v1.WordsEnterEvent
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -79,6 +81,24 @@ internal class RustRoot {
         this.scope = scope
         screens = open.screens
         rooms = open.rooms
+        scope.launch {
+            open.core.events.collect { event ->
+                val bytes = event.restore_bytes ?: return@collect
+                val runtime = screens ?: return@collect
+                runtime.views.value.forEach { (instance, view) ->
+                    if (view.words_enter != null) {
+                        runtime.send(
+                            instance,
+                            ScreenEvent(
+                                words_enter = WordsEnterEvent(
+                                    restore_bytes = WordsRestoreBytes(done = bytes.done, total = bytes.total),
+                                ),
+                            ),
+                        )
+                    }
+                }
+            }
+        }
         // A damaged vault was reopened to be restored: go straight to the restore entry, as iOS does.
         if (AppSession.restoreAsked.value) {
             AppSession.restoreAskTold()
@@ -252,6 +272,7 @@ internal class RustRoot {
             RoomPhotoContentResolver(
                 scopeKey = photoScopeKey,
                 resolve = { refs -> roomClient.resolvePhotoPaths(photoScopeKey, refs) },
+                documentFile = roomClient::documentFile,
                 coversResolver = { refs -> roomClient.resolvePhotoPaths(photoScopeKey, refs, supersedes = false) },
                 resolveVideo = { ref ->
                     roomClient.resolvePhotoPaths(photoScopeKey, listOf(ref), accepts = { it.startsWith("video/") })[ref]

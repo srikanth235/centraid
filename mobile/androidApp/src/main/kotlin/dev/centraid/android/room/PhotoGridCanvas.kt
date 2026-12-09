@@ -108,6 +108,7 @@ internal data class RoomPhotoContentResolver(
     val resolveVideo: suspend (String) -> String? = { null },
     /** A strip's covers: resolved beside the grid's thumbs and another strip's, none cancelling the others; null uses [resolve]. */
     val coversResolver: (suspend (List<String>) -> Map<String, String>)? = null,
+    val documentFile: suspend (String) -> String? = { null },
     val resolve: suspend (List<String>) -> Map<String, String>,
 ) {
     suspend fun resolveCovers(refs: List<String>): Map<String, String> = (coversResolver ?: resolve)(refs)
@@ -567,7 +568,7 @@ private fun PhotoTileCell(
     Box(
         modifier
             .background(tint.copy(alpha = 0.28f))
-            .clickable(enabled = tile.selector_id.isNotEmpty()) { onTap(tile.selector_id) }
+            .clickable(enabled = tile.selector_id.isNotEmpty() && !tile.existing) { onTap(tile.selector_id) }
             .testTag(tile.selector_id.ifEmpty { "photo-tile" })
             .semantics(mergeDescendants = true) {
                 role = Role.Button
@@ -615,7 +616,21 @@ private fun PhotoTileCell(
             }
         }
 
-        if (selecting && !tile.selected) {
+        if (tile.existing) {
+            Box(Modifier.matchParentSize().background(Surface.page.copy(alpha = 0.55f)).testTag("${tile.selector_id}-existing"))
+            Box(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(6.dp)
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(Surface.meta),
+                contentAlignment = Alignment.Center,
+            ) {
+                CentraidIcon("Check", tint = Surface.page, size = 13.dp)
+            }
+        }
+        if (selecting && !tile.selected && !tile.existing) {
             Box(Modifier.align(Alignment.BottomEnd).padding(6.dp).size(24.dp).clip(CircleShape).border(1.5.dp, Color.White, CircleShape))
         }
         if (tile.selected) {

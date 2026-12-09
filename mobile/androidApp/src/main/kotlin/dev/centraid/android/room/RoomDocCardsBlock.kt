@@ -72,6 +72,7 @@ internal fun RoomDocCardsBlock(cards: RoomDocCards, onTap: (String) -> Unit, mod
 private fun DocCard(card: RoomDocCard, onTap: (String) -> Unit, modifier: Modifier) {
     val shape = RoundedCornerShape(CentraidScale.cardRadius.dp)
     val thumbPath = rememberResolvedPath(card.thumb?.ref)
+    val docPreview = rememberDocPreview(card.thumb)
     var menuOpen by remember { mutableStateOf(false) }
     val menu = card.menu
     Column(
@@ -93,7 +94,9 @@ private fun DocCard(card: RoomDocCard, onTap: (String) -> Unit, modifier: Modifi
                 .border(KitGeometry.HAIRLINE, Surface.line, shape),
             contentAlignment = Alignment.Center,
         ) {
-            if (thumbPath != null) {
+            if (docPreview != null) {
+                DocPreviewFill(docPreview)
+            } else if (thumbPath != null) {
                 ContentImage(path = thumbPath)
             } else {
                 val glyph = card.glyph

@@ -255,7 +255,11 @@ internal fun RoomMarkView(
                     .semantics { if (thumb.alt.isNotEmpty()) contentDescription = thumb.alt },
                 contentAlignment = Alignment.Center,
             ) {
-                CentraidIcon(iconKey = "Image", tint = Surface.meta, size = (size.value * 0.5f).dp)
+                CentraidIcon(iconKey = if (thumb.content_hash.isNotEmpty()) "FileText" else "Image", tint = Surface.meta, size = (size.value * 0.5f).dp)
+                val docPreview = rememberDocPreview(thumb)
+                if (docPreview is DocPreview.Picture) {
+                    ContentImage(docPreview.path, maxDimension = with(LocalDensity.current) { size.roundToPx() })
+                }
                 LocalSearchPhotoPaths.current[thumb.ref]?.let { path ->
                     ContentImage(path, maxDimension = with(LocalDensity.current) { size.roundToPx() })
                 }
@@ -621,7 +625,7 @@ internal fun RoomRowBlock(
                 ),
             )
         }
-        row.menu?.sections?.forEach { section ->
+        if (!row.menu_inline) row.menu?.sections?.forEach { section ->
             section.items.filterNot { item -> any { it.label == item.label } }.forEach { item ->
                 add(
                     KitRowAction(
@@ -736,6 +740,30 @@ internal fun RoomRowBlock(
             }
         }
     }
+    val withInline: @Composable () -> Unit = {
+        Column {
+            content()
+            val inline = if (row.menu_inline) row.menu?.sections?.flatMap { it.items }.orEmpty() else emptyList()
+            if (inline.isNotEmpty()) {
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    inline.forEach { item ->
+                        OutlineButton(
+                            label = item.label,
+                            enabled = item.enabled,
+                            testTag = item.selector_id,
+                            ink = if (item.destructive) "red" else "text",
+                            onPress = { onTap(item.selector_id) },
+                        )
+                    }
+                }
+            }
+        }
+    }
     // A boxed row is a rounded block of its own, tinted by its hue.
     val ground = when (row.box_hue) {
         "" -> null
@@ -755,10 +783,10 @@ internal fun RoomRowBlock(
                 onTap = tap,
                 modifier = modifier.fillMaxWidth(),
                 lift = lift,
-                content = content,
+                content = withInline,
             )
         } else {
-            Box(modifier.fillMaxWidth()) { content() }
+            Box(modifier.fillMaxWidth()) { withInline() }
         }
     }
 }
@@ -1508,6 +1536,7 @@ internal fun RoomMediaBlock(
 ) {
     val ratio = (media.aspect_milli.takeIf { it > 0 } ?: 1500) / 1000f
     val path = rememberResolvedPath(media.thumb?.ref)
+    val docPreview = rememberDocPreview(media.thumb)
     val icon = when (media.kind) {
         RoomMediaKind.ROOM_MEDIA_KIND_VIDEO -> "Play"
         RoomMediaKind.ROOM_MEDIA_KIND_SCAN, RoomMediaKind.ROOM_MEDIA_KIND_FILE -> "FileText"
@@ -1530,7 +1559,11 @@ internal fun RoomMediaBlock(
         } else {
             Modifier
         }
-        if (path != null) {
+        if (docPreview != null) {
+            Box(Modifier.fillMaxWidth().heightIn(max = 520.dp).then(tap), contentAlignment = Alignment.Center) {
+                DocPreviewFill(docPreview, fit = true)
+            }
+        } else if (path != null) {
             Box(Modifier.fillMaxWidth().heightIn(max = 520.dp).then(tap), contentAlignment = Alignment.Center) {
                 ContentImage(path = path, fit = true)
             }
