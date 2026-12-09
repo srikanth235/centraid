@@ -986,7 +986,7 @@ struct RoomRowBlock: View {
         .padding(.vertical, 8)
         .frame(minHeight: CentraidGeometry.targetMinCoarse)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(row.selected && !row.picking ? Theme.color("bgSel", scheme) : Color.clear)
+        .background(row.selected ? Theme.color("bgSel", scheme) : Color.clear)
         .overlay(alignment: .bottom) {
             if inCard != .last {
                 Rectangle()
@@ -1015,11 +1015,16 @@ extension EnvironmentValues {
 private struct RoomPickBox: View {
     let on: Bool
 
+    @Environment(\.appAccent) private var accent
+
+    /// Health's picked rows are crimson on the board; every other app's are ink.
+    private var tone: AppAccent { accent.appId == "health" ? accent : AppAccent.shell }
+
     var body: some View {
         ZStack {
             if on {
-                Circle().fill(AppAccent.shell.fill)
-                CentraidIconView(iconKey: "Check", tint: AppAccent.shell.onFill, size: 14)
+                Circle().fill(tone.fill)
+                CentraidIconView(iconKey: "Check", tint: tone.onFill, size: 14)
             } else {
                 Circle().strokeBorder(Surface.border, lineWidth: 1.5)
             }
