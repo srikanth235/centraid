@@ -1,14 +1,21 @@
 package dev.centraid.android.kit
 
 import androidx.compose.ui.Alignment
+import dev.centraid.android.theme.centraidDark
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Text
@@ -55,8 +62,8 @@ public fun BackupCheckScreen(
             if (BackupCheckControls.HEADING in shown) {
                 item(key = "heading") {
                     KitText(
-                        state.heading,
-                        KitType.Row,
+                        state.heading.uppercase(),
+                        KitType.Meta,
                         Surface.meta,
                         modifier = Modifier.padding(bottom = 6.dp).testTag(BackupCheckControls.HEADING),
                     )
@@ -80,38 +87,66 @@ public fun BackupCheckScreen(
                     KitText(sentence, KitType.Meta, Surface.meta, modifier = Modifier.padding(top = 8.dp).testTag("room-status-line"))
                 }
             }
+            val backUpNowFirst = BackupCheckControls.BACK_UP_NOW in shown
+            if (backUpNowFirst) {
+                item(key = "back-up-now") {
+                    val accent = appAccent()
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(top = 14.dp)
+                            .heightIn(min = KitGeometry.ROW_MIN)
+                            .clip(RoundedCornerShape(percent = 50))
+                            .background(accent.tint ?: accent.wash(centraidDark()))
+                            .clickable { onEvent(BackupCheckEvent(back_up_now = BackupCheckEvent.BackUpNow())) }
+                            .testTag(BackupCheckControls.BACK_UP_NOW)
+                            .semantics { role = Role.Button },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            state.back_up_now_label,
+                            style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                            color = accent.text,
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                        )
+                    }
+                }
+            }
             if (BackupCheckControls.actionTag(state) != null) {
                 item(key = "action") {
                     val stop = state.action == BackupCheckAction.BACKUP_CHECK_ACTION_STOP
-                    KitPillButton(
-                        label = state.action_label,
-                        onPress = {
-                            onEvent(
-                                if (stop) {
-                                    BackupCheckEvent(stop = BackupCheckEvent.Stop())
-                                } else {
-                                    BackupCheckEvent(start = BackupCheckEvent.Start())
-                                },
+                    val press = {
+                        onEvent(
+                            if (stop) {
+                                BackupCheckEvent(stop = BackupCheckEvent.Stop())
+                            } else {
+                                BackupCheckEvent(start = BackupCheckEvent.Start())
+                            },
+                        )
+                    }
+                    val tag = BackupCheckControls.actionTag(state) ?: BackupCheckControls.START
+                    if (backUpNowFirst) {
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Text(
+                                state.action_label,
+                                style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                                color = Surface.ink,
+                                modifier = Modifier
+                                    .heightIn(min = KitGeometry.ROW_MIN)
+                                    .clickable(onClick = press)
+                                    .padding(vertical = 12.dp, horizontal = 12.dp)
+                                    .testTag(tag)
+                                    .semantics { role = Role.Button },
                             )
-                        },
-                        modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
-                        testTag = BackupCheckControls.actionTag(state) ?: BackupCheckControls.START,
-                    )
-                }
-            }
-            if (BackupCheckControls.BACK_UP_NOW in shown) {
-                item(key = "back-up-now") {
-                    Text(
-                        state.back_up_now_label,
-                        style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
-                        color = appAccent().text,
-                        modifier = Modifier
-                            .heightIn(min = KitGeometry.ROW_MIN)
-                            .clickable { onEvent(BackupCheckEvent(back_up_now = BackupCheckEvent.BackUpNow())) }
-                            .padding(vertical = 12.dp)
-                            .testTag(BackupCheckControls.BACK_UP_NOW)
-                            .semantics { role = Role.Button },
-                    )
+                        }
+                    } else {
+                        InkButton(
+                            label = state.action_label,
+                            onPress = press,
+                            modifier = Modifier.padding(top = 14.dp),
+                            testTag = tag,
+                        )
+                    }
                 }
             }
         }
@@ -127,16 +162,32 @@ private fun CheckRow(row: BackupCheckRow) {
     }
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
-        CentraidIcon(
-            when (BackupCheckControls.ink(row.tone)) {
-                "bad" -> "AlertCircle"
-                "ok" -> "Check"
-                else -> "Clock"
-            },
-            ink,
-            size = 18.dp,
-            modifier = Modifier.padding(start = 14.dp),
-        )
+        val tone = BackupCheckControls.ink(row.tone)
+        Box(
+            Modifier
+                .padding(start = 14.dp)
+                .size(30.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(
+                    when (tone) {
+                        "bad" -> StateColor.Red.fill
+                        "ok" -> StateColor.Green.fill
+                        else -> Surface.fill
+                    },
+                )
+                .clearAndSetSemantics { },
+            contentAlignment = Alignment.Center,
+        ) {
+            CentraidIcon(
+                when (tone) {
+                    "bad" -> "X"
+                    "ok" -> "Check"
+                    else -> "Clock"
+                },
+                if (tone == "bad" || tone == "ok") Color.White else Surface.meta,
+                size = 16.dp,
+            )
+        }
         Column(
             Modifier
                 .weight(1f)

@@ -660,7 +660,7 @@ private fun Sentence(text: String, testTag: String? = null, centred: Boolean = f
     val mod = if (testTag == null) Modifier else Modifier.testTag(testTag)
     // A device's address stays whole and a number keeps its unit at the largest text (#1202).
     if (rememberLargestText()) {
-        WholeTokensText(text, centraidType("annotLabel"), ink, mod)
+        WholeTokensText(text, centraidType("annotLabel"), ink, mod, centred)
     } else {
         Text(
             unitsJoined(text),

@@ -46,6 +46,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.ImeAction
@@ -175,6 +176,7 @@ internal fun PairLaptopPage(
                     .testTag("pair-safety-number")
                     .semantics { contentDescription = state.safety_number },
                 verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 if (state.safety_label.isNotEmpty()) {
                     Text(
@@ -189,12 +191,17 @@ internal fun PairLaptopPage(
                 // text every group is whole and the number can be compared digit by digit.
                 FlowRow(
                     Modifier.clearAndSetSemantics { },
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     maxItemsInEachRow = 4,
                 ) {
                     state.safety_groups.forEach { group ->
-                        Text(group, style = centraidType("title"), color = centraidColor("text"), softWrap = false)
+                        Text(
+                            group,
+                            style = centraidType("title").copy(fontFamily = FontFamily.Monospace),
+                            color = centraidColor("text"),
+                            softWrap = false,
+                        )
                     }
                 }
             }
