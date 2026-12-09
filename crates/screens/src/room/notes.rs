@@ -1849,7 +1849,7 @@ impl RoomScreen for JournalEntryForm {
             Vec::new(),
             Save::Explicit(save),
         );
-        room(wire::RoomKind::Editor, &self.key())
+        room(wire::RoomKind::Sheet, &self.key())
             .title(&words::add_entry(EN))
             .back(&mut b.sel, &words::title(EN))
             .ready(vec![block])

@@ -2292,7 +2292,7 @@ impl RoomScreen for NewCalendarForm {
             let calendar = match b.run(&reads::CALENDAR_BY_ID, &Args::new().text("id", &id)) {
                 Ok(answer) => answer.rows.into_iter().next(),
                 Err(err) => {
-                    return room(wire::RoomKind::Editor, &self.key())
+                    return room(wire::RoomKind::Sheet, &self.key())
                         .title(&self.title())
                         .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                         .build();
@@ -2306,14 +2306,14 @@ impl RoomScreen for NewCalendarForm {
                     store.retired_at.is_none() && store.fills.as_deref() == Some(id.as_str())
                 }),
                 Err(err) => {
-                    return room(wire::RoomKind::Editor, &self.key())
+                    return room(wire::RoomKind::Sheet, &self.key())
                         .title(&self.title())
                         .failed(&mut b.sel, &err.0, &shared::kit_retry(EN))
                         .build();
                 }
             };
             let Some(calendar) = calendar else {
-                return room(wire::RoomKind::Editor, &self.key())
+                return room(wire::RoomKind::Sheet, &self.key())
                     .title(&self.title())
                     .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
                     .build();
@@ -2438,7 +2438,7 @@ impl RoomScreen for NewCalendarForm {
                 );
             }
         }
-        room(wire::RoomKind::Editor, &self.key())
+        room(wire::RoomKind::Sheet, &self.key())
             .title(&self.title())
             .ready(content)
             .build()
@@ -5168,6 +5168,11 @@ impl RoomScreen for EventForm {
                 &[("time", centraid_vault::alerts::DAY_ALERT_TIME)],
             ));
         }
+        if !self.reminder_leads().is_empty()
+            && let Some((line, open)) = super::notify_words::alert_note(b)
+        {
+            reminder = reminder.note(&line).accessory(open);
+        }
         fields.push(reminder.build());
         fields.push(
             form::choice(
@@ -5339,9 +5344,6 @@ impl RoomScreen for EventForm {
             None => words::add_event(EN),
         };
         additional_blocks.insert(0, form_block);
-        if !self.reminder_leads().is_empty() {
-            additional_blocks.splice(1..1, super::notify_words::alert_notice(b));
-        }
         room(wire::RoomKind::Editor, &self.key())
             .title(&title_str)
             .ready(additional_blocks)
