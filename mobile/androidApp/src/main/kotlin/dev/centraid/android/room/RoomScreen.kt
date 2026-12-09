@@ -292,7 +292,7 @@ private fun RoomStandardLayout(
         modifier
             .fillMaxSize()
             // A page that is a list stands on the plain ground its tonal rows read against.
-            .background(if (isPlainList(room)) Surface.plainPage else Surface.page)
+            .background(if (room.plain_page || isPlainList(room)) Surface.plainPage else Surface.page)
             .testTag("room-${room.key.ifEmpty { room.kind.name.lowercase() }}"),
     ) {
         val viewerOwnsChrome = room.ready?.blocks?.firstOrNull()?.photo_grid?.viewer?.owns_chrome == true
@@ -1236,7 +1236,7 @@ private fun selectingHeader(header: RoomHeader, selection: RoomSelection): RoomH
     subtitle = selection.label.takeIf { !selection.icon_bar && it.isNotEmpty() && it != header.title } ?: header.subtitle,
     filter = null,
     keys = listOfNotNull(
-        selection.more?.let { more ->
+        selection.more?.takeIf { !selection.icon_bar }?.let { more ->
             RoomKey(
                 selector_id = more.selector_id,
                 role = RoomKeyRole.ROOM_KEY_ROLE_MENU,
@@ -1286,6 +1286,19 @@ internal fun RoomSelectionSlot(
                 color = Surface.ink,
                 maxLines = 1,
             )
+            selection.more?.let { more ->
+                RoomKeyButton(
+                    RoomKey(
+                        selector_id = more.selector_id,
+                        role = RoomKeyRole.ROOM_KEY_ROLE_MENU,
+                        icon = "MoreHoriz",
+                        label = KitWords.BAND_MORE,
+                        enabled = true,
+                        menu = more,
+                    ),
+                    onTap,
+                )
+            }
             val last = selection.actions.takeIf { it.size > 1 }?.last()
             if (last != null) {
                 IconKey(last.icon, last.label, last.selector_id, enabled = last.enabled) { onTap(last.selector_id) }

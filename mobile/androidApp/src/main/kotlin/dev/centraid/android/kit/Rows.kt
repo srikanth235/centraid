@@ -83,6 +83,7 @@ public fun CentraidRow(
     onTap: (() -> Unit)? = null,
     metaRuns: androidx.compose.ui.text.AnnotatedString? = null,
     titleRuns: androidx.compose.ui.text.AnnotatedString? = null,
+    titleMono: Boolean = false,
     snippetRuns: androidx.compose.ui.text.AnnotatedString? = null,
     /** The meta as parts (see [MetaLine]); when set it replaces [meta]. [metaAccented] parts take the app's colour. */
     metaParts: List<String> = emptyList(),
@@ -104,7 +105,9 @@ public fun CentraidRow(
     val softInk = if (LocalRowGround.current != null) Surface.body else Surface.meta
     val metaInk = if (metaTone == RoomTone.ROOM_TONE_ALERT) StateColor.Red.text else softInk
     val line = Surface.line
-    val titleStyle = kitTextStyle(KitType.Row).let { if (LocalRowGround.current != null) it.copy(fontWeight = FontWeight.Medium) else it }
+    val titleStyle = kitTextStyle(KitType.Row)
+        .let { if (LocalRowGround.current != null) it.copy(fontWeight = FontWeight.Medium) else it }
+        .let { if (titleMono) it.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace) else it }
     // A CHIP ALONE goes under the title too (#1202): beside it the subtitle was left a sliver and cut.
     val stackTrailing = rememberLargestText() && (trailing.isNotEmpty() || pending || chips.isNotEmpty())
     val chipUnderFigure = trailing.isNotEmpty() && chips.isNotEmpty()

@@ -653,11 +653,11 @@ struct ChatSetupView: View {
             GeometryReader { geometry in
                 ZStack(alignment: .leading) {
                     Capsule().fill(Surface.line)
-                    Capsule().fill(AppAccent("").fill)
+                    Capsule().fill(Surface.ink)
                         .frame(width: geometry.size.width * CGFloat(min(progress.fractionMilli, 1000)) / 1000)
                 }
             }
-            .frame(height: 8)
+            .frame(height: 4)
             HStack {
                 Text(progress.label)
                 Spacer()

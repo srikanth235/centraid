@@ -680,12 +680,12 @@ private fun ChatSetup(setup: RoomChatSetup, onTap: (String) -> Unit) {
         Text(setup.title, color = Surface.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
         setup.progress?.let { progress ->
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(Surface.line)) {
+                Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Surface.line)) {
                     Box(
                         Modifier
                             .fillMaxWidth(progress.fraction_milli.coerceIn(0, 1000) / 1000f)
                             .fillMaxHeight()
-                            .background(shell.fill),
+                            .background(Surface.ink),
                     )
                 }
                 Row(Modifier.fillMaxWidth()) {

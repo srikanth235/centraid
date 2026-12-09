@@ -661,6 +661,7 @@ internal fun RoomRowBlock(
             }
             CentraidRow(
                 title = row.title,
+                titleMono = row.title_mono,
                 titleRuns = when {
                     row.title_highlights.isNotEmpty() -> searchHighlighted(row.title, row.title_highlights)
                     row.title_alert_chars > 0 -> tinted(row.title, row.title.take(row.title_alert_chars), StateColor.Red.text)

@@ -998,6 +998,7 @@ struct RoomRowBlock: View {
                 HStack(spacing: 6) {
                     Text(titleRuns)
                         .kitType(.row)
+                        .modifier(RoomFactFace(mono: row.titleMono))
                         .foregroundStyle(row.destructive ? StateColor.red.text : (row.dimmed ? Surface.meta : Surface.ink))
                         .kitLineLimit(2, wide: 6)
                         .modifier(OptionalIdentifier(identifier: peopleIdentifier("row-name")))

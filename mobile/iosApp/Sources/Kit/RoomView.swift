@@ -266,12 +266,12 @@ struct RoomView: View {
             }
         }
         .environment(\.proseCard, room.kind == .home)
-        .background((room.kind == .systemPlace ? Surface.plainPage : Surface.page).ignoresSafeArea())
+        .background((room.kind == .systemPlace || room.plainPage ? Surface.plainPage : Surface.page).ignoresSafeArea())
         .navigationTitle(room.header.title)
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
         .toolbarBackground(photoLibrary ? .hidden : (largeLeadingTitle && !room.header.hasBack ? .visible : .automatic), for: .navigationBar)
-        .toolbarBackground(room.kind == .systemPlace ? Surface.plainPage : Surface.page, for: .navigationBar)
+        .toolbarBackground(room.kind == .systemPlace || room.plainPage ? Surface.plainPage : Surface.page, for: .navigationBar)
         .toolbarColorScheme(photoLibrary ? .dark : nil, for: .navigationBar)
         .toolbar {
             if !lockedUp && !ownsChrome { roomToolbar(largeLeadingTitle: largeLeadingTitle) }
@@ -474,7 +474,7 @@ struct RoomView: View {
     private var trailingKeys: [RoomTrailingKey] {
         if selecting {
             var keys: [RoomTrailingKey] = []
-            if room.selection.hasMore {
+            if room.selection.hasMore, !room.selection.iconBar {
                 keys.append(.key(Centraid_Core_V1_RoomKey.with {
                     $0.selectorID = room.selection.more.selectorID
                     $0.role = .menu
@@ -1221,6 +1221,14 @@ private struct RoomSelectionBar: View {
                 .foregroundStyle(Surface.ink)
                 .lineLimit(1)
             Spacer(minLength: 8)
+            if selection.hasMore {
+                RoomMenuKey(menu: selection.more, onTap: onTap) {
+                    ToolbarIconFace(iconKey: "MoreHoriz")
+                }
+                .accessibilityLabel(KitWords.BAND_MORE)
+                .accessibilityIdentifier(selection.more.selectorID)
+                .headerKeyTarget()
+            }
             if selection.actions.count > 1, let last = selection.actions.last { circle(last) }
         }
         .padding(.horizontal, BandMetrics.inset)
