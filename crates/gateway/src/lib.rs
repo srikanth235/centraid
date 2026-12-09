@@ -8,12 +8,13 @@
 //! holds a complete, sealed copy of each paired vault and can neither read it
 //! nor recognise a known file in it.
 //!
-//! # ONE CRATE, THREE MODULES, TWO FEATURES
+//! # ONE CRATE, FOUR MODULES, TWO FEATURES
 //!
 //! | Module | Feature | What it is |
 //! | --- | --- | --- |
 //! | [`rules`] | always | the protocol as pure functions over a [`rules::state::State`], and the conformance suite |
 //! | [`client`] | `client` | the phone's HTTPS client, pinned to one certificate |
+//! | [`mark`] | `server` | the Centraid mark as terminal colour blocks, printed above the pairing QR |
 //! | [`server`] | `server` | the gateway a member runs: TLS, the SQLite state, the object directory, the sweeps, the CLI's pieces |
 //!
 //! The rules are the reference, not the server: the conformance suite in
@@ -24,6 +25,9 @@ pub mod rules;
 
 #[cfg(feature = "client")]
 pub mod client;
+
+#[cfg(feature = "server")]
+pub mod mark;
 
 #[cfg(feature = "server")]
 pub mod server;
