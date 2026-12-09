@@ -254,6 +254,12 @@ impl Field {
     }
 
     #[must_use]
+    pub fn accessory(mut self, action: wire::RoomAction) -> Self {
+        self.0.accessory = Some(action);
+        self
+    }
+
+    #[must_use]
     pub fn hint(mut self, hint: &str) -> Self {
         self.0.hint = hint.to_owned();
         self
