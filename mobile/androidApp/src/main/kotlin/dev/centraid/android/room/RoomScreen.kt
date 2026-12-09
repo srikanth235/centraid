@@ -688,7 +688,10 @@ internal fun RoomHeaderSlot(
             Spacer(Modifier.weight(1f))
         } else {
             if (appMark in APP_MARKS) AppMark(appMark, size = 28.dp)
-            Column(Modifier.weight(1f)) {
+            Column(
+                Modifier.weight(1f),
+                horizontalAlignment = if (kind == RoomKind.ROOM_KIND_EDITOR) Alignment.CenterHorizontally else Alignment.Start,
+            ) {
             val overMedia = LocalOverMedia.current
             if (header.title.isNotEmpty()) {
                 KitText(
