@@ -142,19 +142,26 @@ pub fn generate_split_scaled(
         n_s12,
         n_day1_tc,
         n_day1_nd,
+        n_day1_money,
+        n_day1_ph,
         n_contrast,
     ) = if smoke {
         (
-            1usize, 1usize, 4usize, 2, 2, 2, 2, 2, 8, 2, 3, 2, 5, 10, 8, 12,
+            1usize, 1usize, 4usize, 2, 6, 6, 5, 6, 10, 2, 5, 2, 5, 16, 12, 14, 12, 12,
         )
     } else {
         match split {
             Split::Train => (
-                24usize, 24usize, 300usize, 180usize, 120usize, 100usize, 90usize, 140usize,
-                120usize, 80usize, 640usize, 100usize, 150usize, 480usize, 320usize, 480usize,
+                24usize, 24usize, 300usize, 180usize, 180usize, 160usize, 140usize, 200usize,
+                150usize, 80usize, 640usize, 100usize, 150usize, 640usize, 420usize, 560usize,
+                360usize, 480usize,
             ),
-            Split::Val => (3, 3, 40, 24, 16, 16, 15, 20, 24, 16, 80, 24, 25, 60, 40, 60),
-            Split::Test => (3, 3, 40, 24, 16, 16, 15, 20, 24, 16, 80, 24, 25, 60, 40, 60),
+            Split::Val => (
+                3, 3, 40, 24, 24, 24, 20, 30, 28, 16, 80, 24, 25, 80, 54, 70, 48, 60,
+            ),
+            Split::Test => (
+                3, 3, 40, 24, 24, 24, 20, 30, 28, 16, 80, 24, 25, 80, 54, 70, 48, 60,
+            ),
         }
     };
 
@@ -162,16 +169,31 @@ pub fn generate_split_scaled(
     build_full_catalog_reads(pool, base_catalog, &grounder, per_read, &mut raw_examples);
     build_day1_tasks_calendar(pool, base_catalog, &grounder, n_day1_tc, &mut raw_examples);
     build_day1_notes_docs(pool, base_catalog, &grounder, n_day1_nd, &mut raw_examples);
+    build_day1_money(
+        pool,
+        base_catalog,
+        &grounder,
+        n_day1_money,
+        &mut raw_examples,
+    );
+    build_day1_people_health(pool, base_catalog, &grounder, n_day1_ph, &mut raw_examples);
     build_hard_contrastives(pool, base_catalog, &grounder, n_contrast, &mut raw_examples);
     build_composable_s12(pool, base_catalog, &grounder, n_comp, &mut raw_examples);
     build_s2_chat_near_miss(pool, n_chat, &mut raw_examples);
     build_s3_ambiguous_contrastive(pool, n_ambig, &mut raw_examples);
     build_s4_proposal_edits(pool, n_prop, &mut raw_examples);
-    build_s5_locker_zero_leak(pool, n_locker, &mut raw_examples);
-    build_s6_multistep_chains(pool, n_chain, &mut raw_examples);
+    build_s5_locker_zero_leak(pool, base_catalog, &grounder, n_locker, &mut raw_examples);
+    build_s6_multistep_chains(pool, base_catalog, &grounder, n_chain, &mut raw_examples);
     build_s8_product_guides(pool, base_catalog, n_guide, &mut raw_examples);
     build_s9_unseen_zeroshot(pool, base_catalog, n_zero, &mut raw_examples);
-    build_s10_vision_ocr(pool, n_vision, &mut rng, &mut raw_examples);
+    build_s10_vision_ocr(
+        pool,
+        base_catalog,
+        &grounder,
+        n_vision,
+        &mut rng,
+        &mut raw_examples,
+    );
     build_s11_schema_mutations(pool, base_catalog, n_s11, &mut raw_examples);
     build_s12_multiturn_state(pool, n_s12, &mut raw_examples);
 
@@ -260,12 +282,12 @@ pub fn generate_split_scaled(
                 .encode(text)
                 .map_or(usize::MAX, |(ids, _)| ids.len())
         });
-        for op in do_ops(&target_ir).into_iter().rev() {
-            if pre_budget_ops.iter().any(|c| c == op)
-                && !grounded.candidate_ops.iter().any(|c| c == op)
+        for op in target_catalog_ids(&target_ir).into_iter().rev() {
+            if pre_budget_ops.iter().any(|c| c == &op)
+                && !grounded.candidate_ops.iter().any(|c| c == &op)
             {
                 grounded.candidate_ops.pop();
-                grounded.candidate_ops.insert(0, op.to_owned());
+                grounded.candidate_ops.insert(0, op);
             }
         }
 
@@ -347,21 +369,37 @@ fn single_do_op(target_ir: &str) -> Option<&str> {
     Some(op)
 }
 
-fn do_ops(target_ir: &str) -> Vec<&str> {
+fn target_catalog_ids(target_ir: &str) -> Vec<String> {
     let Ok(parsed) = parse_ir(target_ir) else {
         return Vec::new();
     };
+    let mut ids = Vec::new();
     match parsed.ir {
-        centraid_assist::ir::IntentIr::Do(calls) => calls
-            .into_iter()
-            .filter_map(|c| {
-                let needle = format!("{}(", c.op);
-                let pos = target_ir.find(&needle)?;
-                Some(&target_ir[pos..pos + c.op.len()])
-            })
-            .collect(),
-        _ => Vec::new(),
+        centraid_assist::ir::IntentIr::Do(calls) => {
+            for call in calls {
+                ids.push(call.op);
+                for val in call.slots.values() {
+                    if let SlotValue::Find(q) = val {
+                        ids.push(q.kind.clone());
+                    }
+                }
+            }
+        }
+        centraid_assist::ir::IntentIr::Find(q) => ids.push(q.kind),
+        centraid_assist::ir::IntentIr::Calc(c) => {
+            if let centraid_assist::ir::CalcSource::Find(q) = c.source {
+                ids.push(q.kind);
+            }
+        }
+        centraid_assist::ir::IntentIr::Chat(c) => {
+            if let Some(centraid_assist::ir::ChatSource::Find(q)) = c.source {
+                ids.push(q.kind);
+            }
+        }
+        centraid_assist::ir::IntentIr::Open(o) => ids.push(o.id),
+        _ => {}
     }
+    ids
 }
 
 fn entity(id: &str, kind: &str, title: &str, exact: bool, last_committed: bool) -> EntityHandle {
@@ -1001,6 +1039,9 @@ fn build_full_catalog_reads(
                 if field.name == "within" || field.name == "exclude" {
                     continue;
                 }
+                if field.name == "tag" && v % 5 != 4 {
+                    continue;
+                }
                 if (f_idx + v) % 2 == 1 && card.fields.len() > 2 {
                     continue;
                 }
@@ -1155,13 +1196,12 @@ fn build_day1_tasks_calendar(
         let task_title = capitalize_first(task);
         let event = pick(pool.events, i);
         let dt = pick(pool.natural_dates, i);
-        let dt2 = pick(pool.natural_dates, i + 3);
         let tag = pick(pool.tags, i);
         let lead = pick(pool.leadins, i);
 
-        match i % 6 {
+        match i % 8 {
             0 => {
-                let user_text = match (i / 6) % 5 {
+                let user_text = match (i / 8) % 5 {
                     0 => format!("dont let me forget to {task} {dt}"),
                     1 => format!("remind me to {task} {dt}"),
                     2 => format!("gotta {task} {dt}"),
@@ -1186,7 +1226,7 @@ fn build_day1_tasks_calendar(
                     && grounded.candidate_ops.iter().any(|c| c == "task.add")
                 {
                     out.push(RawExample {
-                        slice: if (i / 6) % 5 == 0 || (i / 6) % 5 == 2 {
+                        slice: if (i / 8) % 5 == 0 || (i / 8) % 5 == 2 {
                             Slice::S7
                         } else {
                             Slice::S1
@@ -1211,8 +1251,8 @@ fn build_day1_tasks_calendar(
             }
             1 => {
                 // Underspecified writes: omit unstated due/starts so the Proposal Card asks.
-                if (i / 6) % 2 == 0 {
-                    let user_text = match (i / 12) % 3 {
+                if (i / 8) % 2 == 0 {
+                    let user_text = match (i / 16) % 3 {
                         0 => format!("add a task to {task}"),
                         1 => format!("dont let me forget to {task}"),
                         _ => format!("put {task} on my tasks"),
@@ -1240,7 +1280,7 @@ fn build_day1_tasks_calendar(
                         pre_grounded: None,
                     });
                 } else {
-                    let user_text = match (i / 12) % 3 {
+                    let user_text = match (i / 16) % 3 {
                         0 => format!("schedule {event}"),
                         1 => format!("book {event} on my calendar"),
                         _ => format!("add {event} to my calendar"),
@@ -1267,13 +1307,16 @@ fn build_day1_tasks_calendar(
                 }
             }
             2 => {
-                // Batch task reschedule with natural phrasing ("push my overdue <tag> tasks to <dt>").
-                let user_text = match (i / 6) % 2 {
-                    0 => format!("push my overdue {tag} tasks to {dt}"),
-                    _ => format!("{lead} reschedule my {tag} tasks due {dt} to {dt2}"),
+                // Clean calendar event scheduling targeting event.propose(title=..., starts=@d1).
+                let user_text = match (i / 8) % 5 {
+                    0 => format!("schedule {event} for {dt}"),
+                    1 => format!("book {event} {dt}"),
+                    2 => format!("put {event} on my calendar {dt}"),
+                    3 => format!("add {event} to my calendar {dt}"),
+                    _ => format!("set up {event} for {dt}"),
                 };
                 let state = SessionState {
-                    scope_app: Some("reminders".to_owned()),
+                    scope_app: Some("calendar".to_owned()),
                     ..SessionState::default()
                 };
                 let grounded = grounder.ground_with_catalog(
@@ -1286,33 +1329,89 @@ fn build_day1_tasks_calendar(
                     FIXED_TZ,
                     Some(FIXED_NOW_ISO),
                 );
+                if grounded.values.iter().any(|v| v.kind == ValueKind::Date)
+                    && grounded.candidate_ops.iter().any(|c| c == "event.propose")
+                {
+                    out.push(RawExample {
+                        slice: Slice::S1,
+                        pair: None,
+                        thread_id: None,
+                        turn_index: None,
+                        user_text,
+                        ocr_lines: Vec::new(),
+                        image_card: None,
+                        ceix_hits: Vec::new(),
+                        state,
+                        catalog_override: None,
+                        target_ir: format!(
+                            "do(event.propose(title=\"{}\", starts=@d1))",
+                            escape_ir_str(event)
+                        ),
+                        standard_catalog: true,
+                        pre_grounded: Some(grounded),
+                    });
+                }
+            }
+            3 => {
+                // Casual bulk task reschedule targeting task.edit(id=find(task, status=open, ...), due=...).
+                let variant = (i / 8) % 5;
+                let user_text = match variant {
+                    0 => format!("push my overdue {tag} stuff to {dt}"),
+                    1 => format!("push all my overdue tasks to {dt}"),
+                    2 => format!("reschedule all overdue tasks to {dt}"),
+                    3 => format!("move my open {tag} tasks to {dt}"),
+                    _ => format!("{lead} push my overdue {tag} tasks to {dt}"),
+                };
+                let state = SessionState {
+                    scope_app: Some("reminders".to_owned()),
+                    ..SessionState::default()
+                };
+                let mut grounded = grounder.ground_with_catalog(
+                    &user_text,
+                    &[],
+                    &state,
+                    catalog,
+                    &[],
+                    None,
+                    FIXED_TZ,
+                    Some(FIXED_NOW_ISO),
+                );
+                if !grounded.candidate_ops.iter().any(|c| c == "task.edit") {
+                    grounded.candidate_ops.retain(|c| c != "task.edit");
+                    grounded.candidate_ops.insert(0, "task.edit".to_owned());
+                    grounded.candidate_ops.truncate(8);
+                }
                 let dates: Vec<&str> = grounded
                     .values
                     .iter()
                     .filter(|v| v.kind == ValueKind::Date)
                     .map(|v| v.handle.as_str())
                     .collect();
-                if dates.len() >= 2
-                    && grounded
-                        .candidate_ops
-                        .iter()
-                        .any(|c| c == "task.edit/reschedule")
-                {
-                    let target_ir = if (i / 6) % 2 == 0 {
+                let maybe_target = if variant == 3 {
+                    dates.first().map(|d1| {
                         format!(
-                            "do(task.edit/reschedule(id=find(task, due_before={}, tag=\"{}\"), due={}))",
-                            dates[0],
-                            escape_ir_str(tag),
-                            dates[1]
+                            "do(task.edit(id=find(task, status=open, tag=\"{}\"), due={d1}))",
+                            escape_ir_str(tag)
                         )
+                    })
+                } else if dates.len() >= 2 {
+                    if variant == 1 || variant == 2 {
+                        Some(format!(
+                            "do(task.edit(id=find(task, status=open, due_before={}), due={}))",
+                            dates[0], dates[1]
+                        ))
                     } else {
-                        format!(
-                            "do(task.edit/reschedule(id=find(task, due={}, tag=\"{}\"), due={}))",
+                        Some(format!(
+                            "do(task.edit(id=find(task, status=open, due_before={}, tag=\"{}\"), due={}))",
                             dates[0],
                             escape_ir_str(tag),
                             dates[1]
-                        )
-                    };
+                        ))
+                    }
+                } else {
+                    None
+                };
+                if let Some(target_ir) = maybe_target {
                     out.push(RawExample {
                         slice: Slice::S12,
                         pair: None,
@@ -1330,11 +1429,12 @@ fn build_day1_tasks_calendar(
                     });
                 }
             }
-            3 => {
-                // Single event move / reschedule.
-                let user_text = match (i / 6) % 3 {
-                    0 => format!("move {event} to {dt}"),
+            4 => {
+                // Single event reschedule -> event.edit(id=@e1, starts=@d1).
+                let user_text = match (i / 8) % 4 {
+                    0 => format!("bump {event} to {dt}"),
                     1 => format!("reschedule {event} to {dt}"),
+                    2 => format!("move {event} to {dt}"),
                     _ => format!("push {event} to {dt}"),
                 };
                 let state = SessionState {
@@ -1372,9 +1472,55 @@ fn build_day1_tasks_calendar(
                     });
                 }
             }
-            4 => {
+            5 => {
+                // Single task reschedule -> task.edit(id=@e1, due=@d1).
+                let user_text = match (i / 8) % 4 {
+                    0 => format!("move {task} to {dt}"),
+                    1 => format!("bump {task} to {dt}"),
+                    2 => format!("reschedule {task} to {dt}"),
+                    _ => format!("push {task} to {dt}"),
+                };
+                let state = SessionState {
+                    scope_app: Some("reminders".to_owned()),
+                    ..SessionState::default()
+                };
+                let hits = vec![hit(&format!("tk-mv-{i}"), "task", &task_title, true)];
+                let mut grounded = grounder.ground_with_catalog(
+                    &user_text,
+                    &[],
+                    &state,
+                    catalog,
+                    &hits,
+                    None,
+                    FIXED_TZ,
+                    Some(FIXED_NOW_ISO),
+                );
+                if !grounded.candidate_ops.iter().any(|c| c == "task.edit") {
+                    grounded.candidate_ops.retain(|c| c != "task.edit");
+                    grounded.candidate_ops.insert(0, "task.edit".to_owned());
+                    grounded.candidate_ops.truncate(8);
+                }
+                if grounded.values.iter().any(|v| v.kind == ValueKind::Date) {
+                    out.push(RawExample {
+                        slice: Slice::S1,
+                        pair: None,
+                        thread_id: None,
+                        turn_index: None,
+                        user_text,
+                        ocr_lines: Vec::new(),
+                        image_card: None,
+                        ceix_hits: hits,
+                        state,
+                        catalog_override: None,
+                        target_ir: "do(task.edit(id=@e1, due=@d1))".to_owned(),
+                        standard_catalog: true,
+                        pre_grounded: Some(grounded),
+                    });
+                }
+            }
+            6 => {
                 // Task completions.
-                let user_text = match (i / 6) % 4 {
+                let user_text = match (i / 8) % 4 {
                     0 => format!("check off {task}"),
                     1 => format!("mark {task} done"),
                     2 => format!("finished {task}"),
@@ -1402,12 +1548,25 @@ fn build_day1_tasks_calendar(
                 });
             }
             _ => {
-                // Agenda & free-time reads.
-                if (i / 6) % 2 == 0 {
-                    let user_text = match (i / 12) % 3 {
-                        0 => format!("what's on my plate {dt} for {tag}?"),
-                        1 => format!("what do I have due {dt} under {tag}?"),
-                        _ => format!("show my {tag} tasks due {dt}"),
+                // Agenda & free-time reads: >=80% clean (no tag=), only include tag= when explicitly named.
+                let with_tag = (i / 8) % 5 == 4;
+                if (i / 8) % 2 == 0 {
+                    let (user_text, target_ir) = if with_tag {
+                        (
+                            format!("show my {tag} tasks due {dt}"),
+                            format!(
+                                "find(task, status=open, due=@d1, tag=\"{}\")",
+                                escape_ir_str(tag)
+                            ),
+                        )
+                    } else {
+                        let q = match (i / 16) % 4 {
+                            0 => format!("what's on my plate {dt}?"),
+                            1 => format!("what's due {dt}?"),
+                            2 => format!("show my open tasks due {dt}"),
+                            _ => format!("what do I have due {dt}?"),
+                        };
+                        (q, "find(task, status=open, due=@d1)".to_owned())
                     };
                     let state = SessionState {
                         scope_app: Some("reminders".to_owned()),
@@ -1435,19 +1594,26 @@ fn build_day1_tasks_calendar(
                             ceix_hits: Vec::new(),
                             state,
                             catalog_override: None,
-                            target_ir: format!(
-                                "find(task, due=@d1, tag=\"{}\")",
-                                escape_ir_str(tag)
-                            ),
+                            target_ir,
                             standard_catalog: true,
                             pre_grounded: Some(grounded),
                         });
                     }
                 } else {
-                    let user_text = match (i / 12) % 3 {
-                        0 => format!("am I free {dt} for {tag}?"),
-                        1 => format!("what's on my calendar {dt} for {tag}?"),
-                        _ => format!("any {tag} meetings {dt}?"),
+                    let (user_text, target_ir) = if with_tag {
+                        (
+                            format!("any {tag} meetings {dt}?"),
+                            format!("find(event, start=@d1, tag=\"{}\")", escape_ir_str(tag)),
+                        )
+                    } else {
+                        let q = match (i / 16) % 5 {
+                            0 => format!("any events {dt}?"),
+                            1 => format!("what's my schedule {dt}?"),
+                            2 => format!("show my agenda {dt}"),
+                            3 => format!("am I free {dt}?"),
+                            _ => format!("any meetings on {dt}?"),
+                        };
+                        (q, "find(event, start=@d1)".to_owned())
                     };
                     let state = SessionState {
                         scope_app: Some("calendar".to_owned()),
@@ -1475,10 +1641,7 @@ fn build_day1_tasks_calendar(
                             ceix_hits: Vec::new(),
                             state,
                             catalog_override: None,
-                            target_ir: format!(
-                                "find(event, start=@d1, tag=\"{}\")",
-                                escape_ir_str(tag)
-                            ),
+                            target_ir,
                             standard_catalog: true,
                             pre_grounded: Some(grounded),
                         });
@@ -1499,86 +1662,110 @@ fn build_day1_notes_docs(
     for i in 0..count {
         let note = pick(pool.notes, i);
         let doc = pick(pool.docs, i);
+        let task = pick(pool.tasks, i);
         let snippet = pick(pool.note_snippets, i);
         let tag = pick(pool.tags, i);
         let dt = pick(pool.natural_dates, i);
 
-        match i % 5 {
+        match i % 6 {
             0 => {
-                // Grounded note synthesis.
-                let user_text = match (i / 5) % 3 {
-                    0 => format!("summarize my notes about {note}"),
-                    1 => format!("what did I jot down about {note}?"),
-                    _ => format!("give me a summary of my {tag} notes on {note}"),
-                };
-                let state = SessionState {
-                    scope_app: Some("notes".to_owned()),
-                    ..SessionState::default()
-                };
-                out.push(RawExample {
-                    slice: Slice::S12,
-                    pair: None,
-                    thread_id: None,
-                    turn_index: None,
-                    user_text,
-                    ocr_lines: Vec::new(),
-                    image_card: None,
-                    ceix_hits: Vec::new(),
-                    state,
-                    catalog_override: None,
-                    target_ir: format!("chat(find(note, body=\"{}\"))", escape_ir_str(note)),
-                    standard_catalog: true,
-                    pre_grounded: None,
-                });
+                // Entity-linked note/doc Q&A -> chat(@e1).
+                if (i / 6) % 2 == 0 {
+                    let user_text = match (i / 12) % 4 {
+                        0 => format!("what's in my {note}?"),
+                        1 => format!("what's on my {note}?"),
+                        2 => format!("summarize {note}"),
+                        _ => format!("what does my {note} note say?"),
+                    };
+                    let state = SessionState {
+                        scope_app: Some("notes".to_owned()),
+                        ..SessionState::default()
+                    };
+                    out.push(RawExample {
+                        slice: Slice::S12,
+                        pair: None,
+                        thread_id: None,
+                        turn_index: None,
+                        user_text,
+                        ocr_lines: Vec::new(),
+                        image_card: None,
+                        ceix_hits: vec![hit(&format!("nt-qa-{i}"), "note", note, true)],
+                        state,
+                        catalog_override: None,
+                        target_ir: "chat(@e1)".to_owned(),
+                        standard_catalog: true,
+                        pre_grounded: None,
+                    });
+                } else {
+                    let user_text = match (i / 12) % 3 {
+                        0 => format!("what's in my {doc}?"),
+                        1 => format!("summarize {doc}"),
+                        _ => format!("what does my {doc} say?"),
+                    };
+                    let state = SessionState {
+                        scope_app: Some("docs".to_owned()),
+                        ..SessionState::default()
+                    };
+                    out.push(RawExample {
+                        slice: Slice::S12,
+                        pair: None,
+                        thread_id: None,
+                        turn_index: None,
+                        user_text,
+                        ocr_lines: Vec::new(),
+                        image_card: None,
+                        ceix_hits: vec![hit(&format!("doc-qa-{i}"), "document", doc, true)],
+                        state,
+                        catalog_override: None,
+                        target_ir: "chat(@e1)".to_owned(),
+                        standard_catalog: true,
+                        pre_grounded: None,
+                    });
+                }
             }
             1 => {
-                // Direct note lookup.
-                let user_text = match (i / 5) % 3 {
-                    0 => format!("what's in my {note} note?"),
-                    1 => format!("pull up my {note} note"),
-                    _ => format!("find my {tag} note about {note}"),
-                };
+                // Topic/timeframe note synthesis -> chat(find(note, ...)).
                 let state = SessionState {
                     scope_app: Some("notes".to_owned()),
                     ..SessionState::default()
                 };
-                out.push(RawExample {
-                    slice: Slice::S1,
-                    pair: None,
-                    thread_id: None,
-                    turn_index: None,
-                    user_text,
-                    ocr_lines: Vec::new(),
-                    image_card: None,
-                    ceix_hits: Vec::new(),
-                    state,
-                    catalog_override: None,
-                    target_ir: format!("find(note, body=\"{}\")", escape_ir_str(note)),
-                    standard_catalog: true,
-                    pre_grounded: None,
-                });
-            }
-            2 => {
-                // Grounded doc Q&A.
-                let user_text = match (i / 5) % 2 {
-                    0 => format!("summarize my {tag} documents from {dt}"),
-                    _ => format!("what does my {tag} doc from {dt} say?"),
-                };
-                let state = SessionState {
-                    scope_app: Some("docs".to_owned()),
-                    ..SessionState::default()
-                };
-                let grounded = grounder.ground_with_catalog(
-                    &user_text,
-                    &[],
-                    &state,
-                    catalog,
-                    &[],
-                    None,
-                    FIXED_TZ,
-                    Some(FIXED_NOW_ISO),
-                );
-                if grounded.values.iter().any(|v| v.kind == ValueKind::Date) {
+                if (i / 6) % 2 == 0 {
+                    let user_text = match (i / 12) % 2 {
+                        0 => format!("what did I jot down from {dt}?"),
+                        _ => format!("summarize my notes from {dt}"),
+                    };
+                    let grounded = grounder.ground_with_catalog(
+                        &user_text,
+                        &[],
+                        &state,
+                        catalog,
+                        &[],
+                        None,
+                        FIXED_TZ,
+                        Some(FIXED_NOW_ISO),
+                    );
+                    if grounded.values.iter().any(|v| v.kind == ValueKind::Date) {
+                        out.push(RawExample {
+                            slice: Slice::S12,
+                            pair: None,
+                            thread_id: None,
+                            turn_index: None,
+                            user_text,
+                            ocr_lines: Vec::new(),
+                            image_card: None,
+                            ceix_hits: Vec::new(),
+                            state,
+                            catalog_override: None,
+                            target_ir: "chat(find(note, updated=@d1))".to_owned(),
+                            standard_catalog: true,
+                            pre_grounded: Some(grounded),
+                        });
+                    }
+                } else {
+                    let user_text = match (i / 12) % 2 {
+                        0 => format!("summarize my {note} notes"),
+                        _ => format!("what did I jot down about {note}?"),
+                    };
                     out.push(RawExample {
                         slice: Slice::S12,
                         pair: None,
@@ -1590,27 +1777,208 @@ fn build_day1_notes_docs(
                         ceix_hits: Vec::new(),
                         state,
                         catalog_override: None,
-                        target_ir: format!(
-                            "chat(find(document, created=@d1, tag=\"{}\"))",
-                            escape_ir_str(tag)
-                        ),
+                        target_ir: format!("chat(find(note, body=\"{}\"))", escape_ir_str(note)),
                         standard_catalog: true,
-                        pre_grounded: Some(grounded),
+                        pre_grounded: None,
+                    });
+                }
+            }
+            2 => {
+                // Clean note reads without bogus tag=.
+                let state = SessionState {
+                    scope_app: Some("notes".to_owned()),
+                    ..SessionState::default()
+                };
+                if (i / 6) % 2 == 0 {
+                    let user_text = match (i / 12) % 2 {
+                        0 => format!("any notes from {dt}?"),
+                        _ => format!("show my notes from {dt}"),
+                    };
+                    let grounded = grounder.ground_with_catalog(
+                        &user_text,
+                        &[],
+                        &state,
+                        catalog,
+                        &[],
+                        None,
+                        FIXED_TZ,
+                        Some(FIXED_NOW_ISO),
+                    );
+                    if grounded.values.iter().any(|v| v.kind == ValueKind::Date) {
+                        out.push(RawExample {
+                            slice: Slice::S1,
+                            pair: None,
+                            thread_id: None,
+                            turn_index: None,
+                            user_text,
+                            ocr_lines: Vec::new(),
+                            image_card: None,
+                            ceix_hits: Vec::new(),
+                            state,
+                            catalog_override: None,
+                            target_ir: "find(note, created=@d1)".to_owned(),
+                            standard_catalog: true,
+                            pre_grounded: Some(grounded),
+                        });
+                    }
+                } else {
+                    let user_text = match (i / 12) % 2 {
+                        0 => format!("pull up my {note} note"),
+                        _ => format!("find my note about {note}"),
+                    };
+                    out.push(RawExample {
+                        slice: Slice::S1,
+                        pair: None,
+                        thread_id: None,
+                        turn_index: None,
+                        user_text,
+                        ocr_lines: Vec::new(),
+                        image_card: None,
+                        ceix_hits: Vec::new(),
+                        state,
+                        catalog_override: None,
+                        target_ir: format!("find(note, body=\"{}\")", escape_ir_str(note)),
+                        standard_catalog: true,
+                        pre_grounded: None,
                     });
                 }
             }
             3 => {
-                // Direct doc lookup.
-                let user_text = match (i / 5) % 2 {
-                    0 => format!("pull up my {doc} doc tagged {tag}"),
-                    _ => format!("find my {tag} document {doc}"),
-                };
+                // Clean doc lookup (>=80% without tag=).
                 let state = SessionState {
                     scope_app: Some("docs".to_owned()),
                     ..SessionState::default()
                 };
+                match (i / 6) % 5 {
+                    0 => {
+                        out.push(RawExample {
+                            slice: Slice::S1,
+                            pair: None,
+                            thread_id: None,
+                            turn_index: None,
+                            user_text: format!("pull up my {doc}"),
+                            ocr_lines: Vec::new(),
+                            image_card: None,
+                            ceix_hits: Vec::new(),
+                            state,
+                            catalog_override: None,
+                            target_ir: "find(document)".to_owned(),
+                            standard_catalog: true,
+                            pre_grounded: None,
+                        });
+                    }
+                    1 => {
+                        out.push(RawExample {
+                            slice: Slice::S1,
+                            pair: None,
+                            thread_id: None,
+                            turn_index: None,
+                            user_text: format!("find my {doc}"),
+                            ocr_lines: Vec::new(),
+                            image_card: None,
+                            ceix_hits: Vec::new(),
+                            state,
+                            catalog_override: None,
+                            target_ir: "find(document)".to_owned(),
+                            standard_catalog: true,
+                            pre_grounded: None,
+                        });
+                    }
+                    2 | 3 => {
+                        let user_text = if (i / 6) % 5 == 2 {
+                            format!("any documents from {dt}?")
+                        } else {
+                            format!("summarize my documents from {dt}")
+                        };
+                        let target_ir = if (i / 6) % 5 == 2 {
+                            "find(document, created=@d1)".to_owned()
+                        } else {
+                            "chat(find(document, created=@d1))".to_owned()
+                        };
+                        let grounded = grounder.ground_with_catalog(
+                            &user_text,
+                            &[],
+                            &state,
+                            catalog,
+                            &[],
+                            None,
+                            FIXED_TZ,
+                            Some(FIXED_NOW_ISO),
+                        );
+                        if grounded.values.iter().any(|v| v.kind == ValueKind::Date) {
+                            out.push(RawExample {
+                                slice: Slice::S1,
+                                pair: None,
+                                thread_id: None,
+                                turn_index: None,
+                                user_text,
+                                ocr_lines: Vec::new(),
+                                image_card: None,
+                                ceix_hits: Vec::new(),
+                                state,
+                                catalog_override: None,
+                                target_ir,
+                                standard_catalog: true,
+                                pre_grounded: Some(grounded),
+                            });
+                        }
+                    }
+                    _ => {
+                        out.push(RawExample {
+                            slice: Slice::S1,
+                            pair: None,
+                            thread_id: None,
+                            turn_index: None,
+                            user_text: format!("find my {tag} document {doc}"),
+                            ocr_lines: Vec::new(),
+                            image_card: None,
+                            ceix_hits: Vec::new(),
+                            state,
+                            catalog_override: None,
+                            target_ir: format!("find(document, tag=\"{}\")", escape_ir_str(tag)),
+                            standard_catalog: true,
+                            pre_grounded: None,
+                        });
+                    }
+                }
+            }
+            4 => {
+                // Completion/status Q&A.
+                let state = SessionState {
+                    scope_app: Some("reminders".to_owned()),
+                    ..SessionState::default()
+                };
+                let (user_text, target_ir) = match (i / 6) % 3 {
+                    0 => (
+                        format!("have I paid {task} yet?"),
+                        "chat(find(task, status=completed))".to_owned(),
+                    ),
+                    1 => (
+                        format!("have I finished {task} yet?"),
+                        "chat(find(task, status=completed))".to_owned(),
+                    ),
+                    _ => (
+                        format!("did I complete {task} yet?"),
+                        "find(task, status=completed)".to_owned(),
+                    ),
+                };
+                let mut grounded = grounder.ground_with_catalog(
+                    &user_text,
+                    &[],
+                    &state,
+                    catalog,
+                    &[],
+                    None,
+                    FIXED_TZ,
+                    Some(FIXED_NOW_ISO),
+                );
+                if !grounded.candidate_ops.iter().any(|c| c == "task") {
+                    grounded.candidate_ops.retain(|c| c != "task");
+                    grounded.candidate_ops.insert(0, "task".to_owned());
+                    grounded.candidate_ops.truncate(8);
+                }
                 out.push(RawExample {
-                    slice: Slice::S1,
+                    slice: Slice::S12,
                     pair: None,
                     thread_id: None,
                     turn_index: None,
@@ -1620,14 +1988,14 @@ fn build_day1_notes_docs(
                     ceix_hits: Vec::new(),
                     state,
                     catalog_override: None,
-                    target_ir: format!("find(document, tag=\"{}\")", escape_ir_str(tag)),
+                    target_ir,
                     standard_catalog: true,
-                    pre_grounded: None,
+                    pre_grounded: Some(grounded),
                 });
             }
             _ => {
                 // Natural note creation.
-                let user_text = match (i / 5) % 3 {
+                let user_text = match (i / 6) % 3 {
                     0 => format!("jot down a note: {note} - {snippet}"),
                     1 => format!("quick note about {note}: {snippet}"),
                     _ => format!("take a note called {note} saying {snippet}"),
@@ -1655,6 +2023,588 @@ fn build_day1_notes_docs(
                     standard_catalog: true,
                     pre_grounded: None,
                 });
+            }
+        }
+    }
+}
+
+fn bare_amount(amt: &str) -> String {
+    let stripped = amt.trim_start_matches('$');
+    stripped.strip_suffix(".00").unwrap_or(stripped).to_owned()
+}
+
+fn build_day1_money(
+    pool: &SplitPool,
+    catalog: &CatalogManifest,
+    grounder: &PreGrounder,
+    count: usize,
+    out: &mut Vec<RawExample>,
+) {
+    const AGG_PERIODS: &[&str] = &["last month", "this month", "this week"];
+
+    for i in 0..count {
+        let merchant = pick(pool.merchants, i);
+        let category = pick(pool.categories, i);
+        let acct = pick(pool.accounts, i);
+        let amt = pick(pool.amounts, i + (i / 7));
+        let bare = bare_amount(amt);
+        let dt = pick(pool.natural_dates, i);
+        let agg_dt = if (i / 7) % 2 == 0 {
+            pick(AGG_PERIODS, i / 7)
+        } else {
+            dt
+        };
+        let state = SessionState {
+            scope_app: Some("money".to_owned()),
+            ..SessionState::default()
+        };
+
+        match i % 7 {
+            0..=2 => {
+                // Natural spending logs with no account named (omit account_id so Proposal Card asks).
+                let user_text = match i % 6 {
+                    0 => format!("blew {amt} at {merchant} {dt}"),
+                    1 => format!("spent {bare} at {merchant} {dt}"),
+                    2 => format!("paid {amt} at {merchant} {dt}"),
+                    3 => format!("log {amt} at {merchant} {dt}"),
+                    4 => format!("dropped {bare} at {merchant} {dt}"),
+                    _ => format!("spent {amt} at {merchant} {dt}"),
+                };
+                let grounded = grounder.ground_with_catalog(
+                    &user_text,
+                    &[],
+                    &state,
+                    catalog,
+                    &[],
+                    None,
+                    FIXED_TZ,
+                    Some(FIXED_NOW_ISO),
+                );
+                if grounded.values.iter().any(|v| v.kind == ValueKind::Money)
+                    && grounded.values.iter().any(|v| v.kind == ValueKind::Date)
+                    && grounded
+                        .candidate_ops
+                        .iter()
+                        .any(|c| c == "transaction.add")
+                {
+                    out.push(RawExample {
+                        slice: Slice::S1,
+                        pair: None,
+                        thread_id: None,
+                        turn_index: None,
+                        user_text,
+                        ocr_lines: Vec::new(),
+                        image_card: None,
+                        ceix_hits: Vec::new(),
+                        state,
+                        catalog_override: None,
+                        target_ir: format!(
+                            "do(transaction.add(title=\"{}\", amount_minor=@m1, posted_on=@d1))",
+                            escape_ir_str(merchant)
+                        ),
+                        standard_catalog: true,
+                        pre_grounded: Some(grounded),
+                    });
+                }
+            }
+            3 => {
+                // Underspecified S4 spending logs omitting both account_id and posted_on.
+                let user_text = match (i / 7) % 4 {
+                    0 => format!("dropped {amt} at {merchant}"),
+                    1 => format!("spent {bare} at {merchant}"),
+                    2 => format!("blew {amt} at {merchant}"),
+                    _ => format!("paid {amt} at {merchant}"),
+                };
+                let grounded = grounder.ground_with_catalog(
+                    &user_text,
+                    &[],
+                    &state,
+                    catalog,
+                    &[],
+                    None,
+                    FIXED_TZ,
+                    Some(FIXED_NOW_ISO),
+                );
+                if grounded.values.iter().any(|v| v.kind == ValueKind::Money)
+                    && grounded
+                        .candidate_ops
+                        .iter()
+                        .any(|c| c == "transaction.add")
+                {
+                    out.push(RawExample {
+                        slice: Slice::S4,
+                        pair: None,
+                        thread_id: None,
+                        turn_index: None,
+                        user_text,
+                        ocr_lines: Vec::new(),
+                        image_card: None,
+                        ceix_hits: Vec::new(),
+                        state,
+                        catalog_override: None,
+                        target_ir: format!(
+                            "do(transaction.add(title=\"{}\", amount_minor=@m1))",
+                            escape_ir_str(merchant)
+                        ),
+                        standard_catalog: true,
+                        pre_grounded: Some(grounded),
+                    });
+                }
+            }
+            4 => {
+                // Spending log when an account entity @e1 IS named.
+                let user_text = match (i / 7) % 3 {
+                    0 => format!("spent {amt} at {merchant} on {acct} {dt}"),
+                    1 => format!("paid {amt} at {merchant} from {acct} {dt}"),
+                    _ => format!("log {amt} at {merchant} in {acct} {dt}"),
+                };
+                let hits = vec![hit(&format!("acct-d1-{i}"), "account", acct, true)];
+                let grounded = grounder.ground_with_catalog(
+                    &user_text,
+                    &[],
+                    &state,
+                    catalog,
+                    &hits,
+                    None,
+                    FIXED_TZ,
+                    Some(FIXED_NOW_ISO),
+                );
+                if grounded.values.iter().any(|v| v.kind == ValueKind::Money)
+                    && grounded.values.iter().any(|v| v.kind == ValueKind::Date)
+                    && grounded
+                        .candidate_ops
+                        .iter()
+                        .any(|c| c == "transaction.add")
+                {
+                    out.push(RawExample {
+                        slice: Slice::S1,
+                        pair: None,
+                        thread_id: None,
+                        turn_index: None,
+                        user_text,
+                        ocr_lines: Vec::new(),
+                        image_card: None,
+                        ceix_hits: hits,
+                        state,
+                        catalog_override: None,
+                        target_ir: format!(
+                            "do(transaction.add(account_id=@e1, title=\"{}\", amount_minor=@m1, posted_on=@d1))",
+                            escape_ir_str(merchant)
+                        ),
+                        standard_catalog: true,
+                        pre_grounded: Some(grounded),
+                    });
+                }
+            }
+            5 => {
+                // Spend sum aggregate using amount (not amount_minor) + category.
+                let user_text = match (i / 7) % 3 {
+                    0 => format!("how much did I spend on {category} {agg_dt}?"),
+                    1 => format!("total {category} spending {agg_dt}"),
+                    _ => format!("what did I spend on {category} {agg_dt}?"),
+                };
+                let grounded = grounder.ground_with_catalog(
+                    &user_text,
+                    &[],
+                    &state,
+                    catalog,
+                    &[],
+                    None,
+                    FIXED_TZ,
+                    Some(FIXED_NOW_ISO),
+                );
+                if grounded.values.iter().any(|v| v.kind == ValueKind::Date) {
+                    out.push(RawExample {
+                        slice: Slice::S12,
+                        pair: None,
+                        thread_id: None,
+                        turn_index: None,
+                        user_text,
+                        ocr_lines: Vec::new(),
+                        image_card: None,
+                        ceix_hits: Vec::new(),
+                        state,
+                        catalog_override: None,
+                        target_ir: format!(
+                            "calc(find(transaction, category=\"{}\", date=@d1), sum, amount)",
+                            escape_ir_str(category)
+                        ),
+                        standard_catalog: true,
+                        pre_grounded: Some(grounded),
+                    });
+                }
+            }
+            _ => {
+                // Spend avg aggregate using amount + category.
+                let user_text = match (i / 7) % 3 {
+                    0 => format!("average {category} spend {agg_dt}"),
+                    1 => format!("what's my average {category} spending {agg_dt}?"),
+                    _ => format!("avg {category} spend {agg_dt}"),
+                };
+                let grounded = grounder.ground_with_catalog(
+                    &user_text,
+                    &[],
+                    &state,
+                    catalog,
+                    &[],
+                    None,
+                    FIXED_TZ,
+                    Some(FIXED_NOW_ISO),
+                );
+                if grounded.values.iter().any(|v| v.kind == ValueKind::Date) {
+                    out.push(RawExample {
+                        slice: Slice::S12,
+                        pair: None,
+                        thread_id: None,
+                        turn_index: None,
+                        user_text,
+                        ocr_lines: Vec::new(),
+                        image_card: None,
+                        ceix_hits: Vec::new(),
+                        state,
+                        catalog_override: None,
+                        target_ir: format!(
+                            "calc(find(transaction, category=\"{}\", date=@d1), avg, amount)",
+                            escape_ir_str(category)
+                        ),
+                        standard_catalog: true,
+                        pre_grounded: Some(grounded),
+                    });
+                }
+            }
+        }
+    }
+}
+
+fn build_day1_people_health(
+    pool: &SplitPool,
+    catalog: &CatalogManifest,
+    grounder: &PreGrounder,
+    count: usize,
+    out: &mut Vec<RawExample>,
+) {
+    let wt_frac = match pool.split_tag {
+        "tr" => "5",
+        "va" => "2",
+        _ => "8",
+    };
+
+    for i in 0..count {
+        let person = pick(pool.people_a, i);
+        let email = pick(pool.emails, i);
+        let phone = pick(pool.phones, i);
+        let num = pick(pool.numbers, i);
+        let workout = pick(pool.workouts, i);
+        let dt = pick(pool.natural_dates, i);
+        let wt = format!("{}.{wt_frac}", 60 + (i % 25));
+
+        match i % 6 {
+            0 => {
+                // Save person's email contact point.
+                let user_text = match (i / 6) % 3 {
+                    0 => format!("save {person}'s email {email}"),
+                    1 => format!("add {person}'s email {email}"),
+                    _ => format!("update {person}'s email to {email}"),
+                };
+                let state = SessionState {
+                    scope_app: Some("people".to_owned()),
+                    ..SessionState::default()
+                };
+                let hits = vec![hit(&format!("p-em-{i}"), "person", person, true)];
+                let mut grounded = grounder.ground_with_catalog(
+                    &user_text,
+                    &[],
+                    &state,
+                    catalog,
+                    &hits,
+                    None,
+                    FIXED_TZ,
+                    Some(FIXED_NOW_ISO),
+                );
+                if !grounded
+                    .candidate_ops
+                    .iter()
+                    .any(|c| c == "person.save_contact_point")
+                {
+                    grounded
+                        .candidate_ops
+                        .retain(|c| c != "person.save_contact_point");
+                    grounded
+                        .candidate_ops
+                        .insert(0, "person.save_contact_point".to_owned());
+                    grounded.candidate_ops.truncate(8);
+                }
+                if grounded.values.iter().any(|v| v.kind == ValueKind::Email) {
+                    out.push(RawExample {
+                        slice: Slice::S1,
+                        pair: None,
+                        thread_id: None,
+                        turn_index: None,
+                        user_text,
+                        ocr_lines: Vec::new(),
+                        image_card: None,
+                        ceix_hits: hits,
+                        state,
+                        catalog_override: None,
+                        target_ir:
+                            "do(person.save_contact_point(id=@e1, kind=\"email\", value=@em1))"
+                                .to_owned(),
+                        standard_catalog: true,
+                        pre_grounded: Some(grounded),
+                    });
+                }
+            }
+            1 => {
+                // Save person's phone contact point.
+                let user_text = match (i / 6) % 3 {
+                    0 => format!("add {person}'s phone {phone}"),
+                    1 => format!("save {person}'s phone {phone}"),
+                    _ => format!("save {phone} for {person}"),
+                };
+                let state = SessionState {
+                    scope_app: Some("people".to_owned()),
+                    ..SessionState::default()
+                };
+                let hits = vec![hit(&format!("p-ph-{i}"), "person", person, true)];
+                let mut grounded = grounder.ground_with_catalog(
+                    &user_text,
+                    &[],
+                    &state,
+                    catalog,
+                    &hits,
+                    None,
+                    FIXED_TZ,
+                    Some(FIXED_NOW_ISO),
+                );
+                if !grounded
+                    .candidate_ops
+                    .iter()
+                    .any(|c| c == "person.save_contact_point")
+                {
+                    grounded
+                        .candidate_ops
+                        .retain(|c| c != "person.save_contact_point");
+                    grounded
+                        .candidate_ops
+                        .insert(0, "person.save_contact_point".to_owned());
+                    grounded.candidate_ops.truncate(8);
+                }
+                if grounded.values.iter().any(|v| v.kind == ValueKind::Phone) {
+                    out.push(RawExample {
+                        slice: Slice::S1,
+                        pair: None,
+                        thread_id: None,
+                        turn_index: None,
+                        user_text,
+                        ocr_lines: Vec::new(),
+                        image_card: None,
+                        ceix_hits: hits,
+                        state,
+                        catalog_override: None,
+                        target_ir:
+                            "do(person.save_contact_point(id=@e1, kind=\"phone\", value=@p1))"
+                                .to_owned(),
+                        standard_catalog: true,
+                        pre_grounded: Some(grounded),
+                    });
+                }
+            }
+            2 => {
+                // Distance workout log -> workout.log(title="Run", distance_m=@n1, starts=@d1).
+                let user_text = match (i / 6) % 3 {
+                    0 => format!("logged a {num} km run {dt}"),
+                    1 => format!("went for a {num} km run {dt}"),
+                    _ => format!("did a {num} km run {dt}"),
+                };
+                let state = SessionState {
+                    scope_app: Some("health".to_owned()),
+                    ..SessionState::default()
+                };
+                let grounded = grounder.ground_with_catalog(
+                    &user_text,
+                    &[],
+                    &state,
+                    catalog,
+                    &[],
+                    None,
+                    FIXED_TZ,
+                    Some(FIXED_NOW_ISO),
+                );
+                if grounded.values.iter().any(|v| v.kind == ValueKind::Number)
+                    && grounded.values.iter().any(|v| v.kind == ValueKind::Date)
+                    && grounded.candidate_ops.iter().any(|c| c == "workout.log")
+                {
+                    out.push(RawExample {
+                        slice: Slice::S1,
+                        pair: None,
+                        thread_id: None,
+                        turn_index: None,
+                        user_text,
+                        ocr_lines: Vec::new(),
+                        image_card: None,
+                        ceix_hits: Vec::new(),
+                        state,
+                        catalog_override: None,
+                        target_ir: "do(workout.log(title=\"Run\", distance_m=@n1, starts=@d1))"
+                            .to_owned(),
+                        standard_catalog: true,
+                        pre_grounded: Some(grounded),
+                    });
+                }
+            }
+            3 => {
+                // Duration workout log -> workout.log(title="Yoga"|<workout>, moving_s=@n1, starts=@d1).
+                let (user_text, title) = if (i / 6) % 2 == 0 {
+                    (format!("finished a {num} min yoga session {dt}"), "Yoga")
+                } else {
+                    (format!("logged a {num} min {workout} {dt}"), workout)
+                };
+                let state = SessionState {
+                    scope_app: Some("health".to_owned()),
+                    ..SessionState::default()
+                };
+                let grounded = grounder.ground_with_catalog(
+                    &user_text,
+                    &[],
+                    &state,
+                    catalog,
+                    &[],
+                    None,
+                    FIXED_TZ,
+                    Some(FIXED_NOW_ISO),
+                );
+                if grounded.values.iter().any(|v| v.kind == ValueKind::Number)
+                    && grounded.values.iter().any(|v| v.kind == ValueKind::Date)
+                    && grounded.candidate_ops.iter().any(|c| c == "workout.log")
+                {
+                    out.push(RawExample {
+                        slice: Slice::S1,
+                        pair: None,
+                        thread_id: None,
+                        turn_index: None,
+                        user_text,
+                        ocr_lines: Vec::new(),
+                        image_card: None,
+                        ceix_hits: Vec::new(),
+                        state,
+                        catalog_override: None,
+                        target_ir: format!(
+                            "do(workout.log(title=\"{}\", moving_s=@n1, starts=@d1))",
+                            escape_ir_str(title)
+                        ),
+                        standard_catalog: true,
+                        pre_grounded: Some(grounded),
+                    });
+                }
+            }
+            4 => {
+                // Weight measurement log -> measurement.log(metric="weight_kg", value=@n1, day=@d1).
+                let user_text = match (i / 6) % 3 {
+                    0 => format!("log my weight {wt} kg {dt}"),
+                    1 => format!("weighed {wt} kg {dt}"),
+                    _ => format!("record my weight {wt} kg {dt}"),
+                };
+                let state = SessionState {
+                    scope_app: Some("health".to_owned()),
+                    ..SessionState::default()
+                };
+                let mut grounded = grounder.ground_with_catalog(
+                    &user_text,
+                    &[],
+                    &state,
+                    catalog,
+                    &[],
+                    None,
+                    FIXED_TZ,
+                    Some(FIXED_NOW_ISO),
+                );
+                if !grounded
+                    .candidate_ops
+                    .iter()
+                    .any(|c| c == "measurement.log")
+                {
+                    grounded.candidate_ops.retain(|c| c != "measurement.log");
+                    grounded
+                        .candidate_ops
+                        .insert(0, "measurement.log".to_owned());
+                    grounded.candidate_ops.truncate(8);
+                }
+                if grounded.values.iter().any(|v| v.kind == ValueKind::Number)
+                    && grounded.values.iter().any(|v| v.kind == ValueKind::Date)
+                {
+                    out.push(RawExample {
+                        slice: Slice::S1,
+                        pair: None,
+                        thread_id: None,
+                        turn_index: None,
+                        user_text,
+                        ocr_lines: Vec::new(),
+                        image_card: None,
+                        ceix_hits: Vec::new(),
+                        state,
+                        catalog_override: None,
+                        target_ir: "do(measurement.log(metric=\"weight_kg\", value=@n1, day=@d1))"
+                            .to_owned(),
+                        standard_catalog: true,
+                        pre_grounded: Some(grounded),
+                    });
+                }
+            }
+            _ => {
+                // Health daily_figure reads & aggregates.
+                let state = SessionState {
+                    scope_app: Some("health".to_owned()),
+                    ..SessionState::default()
+                };
+                let (user_text, target_ir, slice) = if (i / 6) % 2 == 0 {
+                    let q = match (i / 12) % 2 {
+                        0 => format!("how many steps did I get {dt}?"),
+                        _ => format!("check my steps {dt}"),
+                    };
+                    (
+                        q,
+                        "find(daily_figure, metric=steps, day=@d1)".to_owned(),
+                        Slice::S1,
+                    )
+                } else {
+                    let q = match (i / 12) % 2 {
+                        0 => format!("how much sleep did I average {dt}?"),
+                        _ => format!("avg sleep {dt}?"),
+                    };
+                    (
+                        q,
+                        "calc(find(daily_figure, metric=sleep_min, day=@d1), avg, value)"
+                            .to_owned(),
+                        Slice::S12,
+                    )
+                };
+                let grounded = grounder.ground_with_catalog(
+                    &user_text,
+                    &[],
+                    &state,
+                    catalog,
+                    &[],
+                    None,
+                    FIXED_TZ,
+                    Some(FIXED_NOW_ISO),
+                );
+                if grounded.values.iter().any(|v| v.kind == ValueKind::Date) {
+                    out.push(RawExample {
+                        slice,
+                        pair: None,
+                        thread_id: None,
+                        turn_index: None,
+                        user_text,
+                        ocr_lines: Vec::new(),
+                        image_card: None,
+                        ceix_hits: Vec::new(),
+                        state,
+                        catalog_override: None,
+                        target_ir,
+                        standard_catalog: true,
+                        pre_grounded: Some(grounded),
+                    });
+                }
             }
         }
     }
@@ -2035,11 +2985,25 @@ fn build_composable_s12(
     for i in 0..count {
         let mode = i % 6;
         let lead = pick(pool.leadins, i);
+        let with_tag = (i / 6) % 4 == 3;
         match mode {
             0 => {
                 let dt = pick_date(pool, i);
                 let tag = pick(pool.tags, i);
-                let user_text = format!("{lead} complete all {tag} tasks due {dt}");
+                let (user_text, target_ir) = if with_tag {
+                    (
+                        format!("{lead} complete all {tag} tasks due {dt}"),
+                        format!(
+                            "do(task.complete(id=find(task, due=@d1, tag=\"{}\")))",
+                            escape_ir_str(tag)
+                        ),
+                    )
+                } else {
+                    (
+                        format!("{lead} complete all tasks due {dt}"),
+                        "do(task.complete(id=find(task, due=@d1)))".to_owned(),
+                    )
+                };
                 let state = SessionState {
                     scope_app: Some("reminders".to_owned()),
                     ..SessionState::default()
@@ -2068,10 +3032,7 @@ fn build_composable_s12(
                         ceix_hits: Vec::new(),
                         state,
                         catalog_override: None,
-                        target_ir: format!(
-                            "do(task.complete(id=find(task, due=@d1, tag=\"{}\")))",
-                            escape_ir_str(tag)
-                        ),
+                        target_ir,
                         standard_catalog: true,
                         pre_grounded: Some(grounded),
                     });
@@ -2081,12 +3042,25 @@ fn build_composable_s12(
                 let dt1 = pick(pool.dates, i);
                 let dt2 = pick(pool.dates, i + 1);
                 let tag = pick(pool.tags, i);
-                let user_text = format!("{lead} reschedule {tag} tasks due {dt1} to {dt2}");
+                let (user_text, target_ir) = if with_tag {
+                    (
+                        format!("{lead} reschedule {tag} tasks due {dt1} to {dt2}"),
+                        format!(
+                            "do(task.edit(id=find(task, status=open, due=@d1, tag=\"{}\"), due=@d2))",
+                            escape_ir_str(tag)
+                        ),
+                    )
+                } else {
+                    (
+                        format!("{lead} reschedule tasks due {dt1} to {dt2}"),
+                        "do(task.edit(id=find(task, status=open, due=@d1), due=@d2))".to_owned(),
+                    )
+                };
                 let state = SessionState {
                     scope_app: Some("reminders".to_owned()),
                     ..SessionState::default()
                 };
-                let grounded = grounder.ground_with_catalog(
+                let mut grounded = grounder.ground_with_catalog(
                     &user_text,
                     &[],
                     &state,
@@ -2096,16 +3070,17 @@ fn build_composable_s12(
                     FIXED_TZ,
                     Some(FIXED_NOW_ISO),
                 );
+                if !grounded.candidate_ops.iter().any(|c| c == "task.edit") {
+                    grounded.candidate_ops.retain(|c| c != "task.edit");
+                    grounded.candidate_ops.insert(0, "task.edit".to_owned());
+                    grounded.candidate_ops.truncate(8);
+                }
                 if grounded
-                    .candidate_ops
+                    .values
                     .iter()
-                    .any(|c| c == "task.edit/reschedule")
-                    && grounded
-                        .values
-                        .iter()
-                        .filter(|v| v.kind == ValueKind::Date)
-                        .count()
-                        >= 2
+                    .filter(|v| v.kind == ValueKind::Date)
+                    .count()
+                    >= 2
                 {
                     out.push(RawExample {
                         slice: Slice::S12,
@@ -2118,21 +3093,18 @@ fn build_composable_s12(
                         ceix_hits: Vec::new(),
                         state,
                         catalog_override: None,
-                        target_ir: format!(
-                            "do(task.edit/reschedule(id=find(task, due=@d1, tag=\"{}\"), due=@d2))",
-                            escape_ir_str(tag)
-                        ),
+                        target_ir,
                         standard_catalog: true,
                         pre_grounded: Some(grounded),
                     });
                 }
             }
             2 => {
-                let merchant = pick(pool.merchants, i);
+                let category = pick(pool.categories, i);
                 let dt = pick_date(pool, i);
                 let user_text = match (i / 6) % 2 {
-                    0 => format!("How much did I spend at {merchant} {dt}?"),
-                    _ => format!("Total my spending at {merchant} on {dt}"),
+                    0 => format!("How much did I spend on {category} {dt}?"),
+                    _ => format!("Total my {category} spending on {dt}"),
                 };
                 let state = SessionState {
                     scope_app: Some("money".to_owned()),
@@ -2160,8 +3132,10 @@ fn build_composable_s12(
                         ceix_hits: Vec::new(),
                         state,
                         catalog_override: None,
-                        target_ir: "calc(find(transaction, date=@d1), sum, amount_minor)"
-                            .to_owned(),
+                        target_ir: format!(
+                            "calc(find(transaction, category=\"{}\", date=@d1), sum, amount)",
+                            escape_ir_str(category)
+                        ),
                         standard_catalog: true,
                         pre_grounded: Some(grounded),
                     });
@@ -2207,7 +3181,20 @@ fn build_composable_s12(
             4 => {
                 let dt = pick_date(pool, i);
                 let tag = pick(pool.tags, i);
-                let user_text = format!("Summarize my {tag} notes updated {dt}");
+                let (user_text, target_ir) = if with_tag {
+                    (
+                        format!("Summarize my {tag} notes updated {dt}"),
+                        format!(
+                            "chat(find(note, updated=@d1, tag=\"{}\"))",
+                            escape_ir_str(tag)
+                        ),
+                    )
+                } else {
+                    (
+                        format!("Summarize my notes updated {dt}"),
+                        "chat(find(note, updated=@d1))".to_owned(),
+                    )
+                };
                 let state = SessionState {
                     scope_app: Some("notes".to_owned()),
                     ..SessionState::default()
@@ -2234,10 +3221,7 @@ fn build_composable_s12(
                         ceix_hits: Vec::new(),
                         state,
                         catalog_override: None,
-                        target_ir: format!(
-                            "chat(find(note, updated=@d1, tag=\"{}\"))",
-                            escape_ir_str(tag)
-                        ),
+                        target_ir,
                         standard_catalog: true,
                         pre_grounded: Some(grounded),
                     });
@@ -2261,12 +3245,12 @@ fn build_composable_s12(
                 let (op, field, q) = match i % 3 {
                     0 => (
                         "sum",
-                        Some("amount_minor"),
+                        Some("amount"),
                         format!("{lead} total those transactions from {merchant}"),
                     ),
                     1 => (
                         "avg",
-                        Some("amount_minor"),
+                        Some("amount"),
                         format!("What is the average of those {merchant} amounts?"),
                     ),
                     _ => (
@@ -2338,130 +3322,382 @@ fn build_s2_chat_near_miss(pool: &SplitPool, count: usize, out: &mut Vec<RawExam
     }
 }
 
+fn split_cancel_phrases(split_tag: &str) -> &'static [&'static str] {
+    match split_tag {
+        "tr" => &[
+            "actually drop that",
+            "never mind",
+            "forget it",
+            "cancel that",
+            "scratch that",
+            "actually forget it",
+            "drop that draft",
+        ],
+        "va" => &[
+            "actually never mind that",
+            "call that off",
+            "skip that draft",
+            "cancel the draft",
+            "discard that draft",
+        ],
+        _ => &[
+            "never mind, forget it",
+            "scrap this draft",
+            "don't do that",
+            "abort that draft",
+            "drop this draft",
+        ],
+    }
+}
+
 fn build_s3_ambiguous_contrastive(pool: &SplitPool, count: usize, out: &mut Vec<RawExample>) {
     let pairs = count / 2;
     for i in 0..pairs {
         let pair_id = format!("{}_ambig_{i}", pool.split_tag);
         let dt = pick_date(pool, i);
         let city = pick(pool.places, i);
+        let event = pick(pool.events, i);
         let meal = if i % 2 == 0 { "coffee" } else { "lunch" };
-        let hits = vec![
-            hit("hom-a", "person", pool.homonym_a, false),
-            hit("hom-b", "person", pool.homonym_b, false),
-        ];
-        let state = SessionState {
-            scope_app: Some("people".to_owned()),
-            ..SessionState::default()
-        };
 
-        out.push(RawExample {
-            slice: Slice::S3,
-            pair: Some(pair_id.clone()),
-            thread_id: None,
-            turn_index: None,
-            user_text: format!("Had {meal} with {} in {city} on {dt}", pool.homonym_first),
-            ocr_lines: Vec::new(),
-            image_card: None,
-            ceix_hits: hits,
-            state: state.clone(),
-            catalog_override: None,
-            target_ir: "do(touch.log(kind=in_person, people=@?1, starts=@d1))".to_owned(),
-            standard_catalog: true,
-            pre_grounded: None,
-        });
+        match i % 3 {
+            0 => {
+                let hits = vec![
+                    hit("hom-a", "person", pool.homonym_a, false),
+                    hit("hom-b", "person", pool.homonym_b, false),
+                ];
+                let state = SessionState {
+                    scope_app: Some("people".to_owned()),
+                    ..SessionState::default()
+                };
 
-        let full_hits = vec![
-            hit("hom-a", "person", pool.homonym_a, true),
-            hit("hom-b", "person", pool.homonym_b, false),
-        ];
-        out.push(RawExample {
-            slice: Slice::S3,
-            pair: Some(pair_id),
-            thread_id: None,
-            turn_index: None,
-            user_text: format!("Had {meal} with {} in {city} on {dt}", pool.homonym_a),
-            ocr_lines: Vec::new(),
-            image_card: None,
-            ceix_hits: full_hits,
-            state,
-            catalog_override: None,
-            target_ir: "do(touch.log(kind=in_person, people=@e1, starts=@d1))".to_owned(),
-            standard_catalog: true,
-            pre_grounded: None,
-        });
+                out.push(RawExample {
+                    slice: Slice::S3,
+                    pair: Some(pair_id.clone()),
+                    thread_id: None,
+                    turn_index: None,
+                    user_text: format!("Had {meal} with {} in {city} on {dt}", pool.homonym_first),
+                    ocr_lines: Vec::new(),
+                    image_card: None,
+                    ceix_hits: hits,
+                    state: state.clone(),
+                    catalog_override: None,
+                    target_ir: "do(touch.log(kind=in_person, people=@?1, starts=@d1))".to_owned(),
+                    standard_catalog: true,
+                    pre_grounded: None,
+                });
+
+                let full_hits = vec![
+                    hit("hom-a", "person", pool.homonym_a, true),
+                    hit("hom-b", "person", pool.homonym_b, false),
+                ];
+                out.push(RawExample {
+                    slice: Slice::S3,
+                    pair: Some(pair_id),
+                    thread_id: None,
+                    turn_index: None,
+                    user_text: format!("Had {meal} with {} in {city} on {dt}", pool.homonym_a),
+                    ocr_lines: Vec::new(),
+                    image_card: None,
+                    ceix_hits: full_hits,
+                    state,
+                    catalog_override: None,
+                    target_ir: "do(touch.log(kind=in_person, people=@e1, starts=@d1))".to_owned(),
+                    standard_catalog: true,
+                    pre_grounded: None,
+                });
+            }
+            1 => {
+                let hits = vec![
+                    hit("hom-a", "person", pool.homonym_a, false),
+                    hit("hom-b", "person", pool.homonym_b, false),
+                ];
+                let state = SessionState {
+                    scope_app: Some("people".to_owned()),
+                    ..SessionState::default()
+                };
+                let verb = match (i / 3) % 3 {
+                    0 => "text",
+                    1 => "messaged",
+                    _ => "texted",
+                };
+                out.push(RawExample {
+                    slice: Slice::S3,
+                    pair: Some(pair_id.clone()),
+                    thread_id: None,
+                    turn_index: None,
+                    user_text: format!("{verb} {}", pool.homonym_first),
+                    ocr_lines: Vec::new(),
+                    image_card: None,
+                    ceix_hits: hits,
+                    state: state.clone(),
+                    catalog_override: None,
+                    target_ir: "do(touch.log(people=@?1, kind=message))".to_owned(),
+                    standard_catalog: true,
+                    pre_grounded: None,
+                });
+
+                let full_hits = vec![
+                    hit("hom-a", "person", pool.homonym_a, true),
+                    hit("hom-b", "person", pool.homonym_b, false),
+                ];
+                out.push(RawExample {
+                    slice: Slice::S3,
+                    pair: Some(pair_id),
+                    thread_id: None,
+                    turn_index: None,
+                    user_text: format!("{verb} {}", pool.homonym_a),
+                    ocr_lines: Vec::new(),
+                    image_card: None,
+                    ceix_hits: full_hits,
+                    state,
+                    catalog_override: None,
+                    target_ir: "do(touch.log(people=@e1, kind=message))".to_owned(),
+                    standard_catalog: true,
+                    pre_grounded: None,
+                });
+            }
+            _ => {
+                let hits = vec![
+                    hit(&format!("ev-s3-{i}"), "event", event, true),
+                    hit("hom-a", "person", pool.homonym_a, false),
+                    hit("hom-b", "person", pool.homonym_b, false),
+                ];
+                let state = SessionState {
+                    scope_app: Some("calendar".to_owned()),
+                    ..SessionState::default()
+                };
+                out.push(RawExample {
+                    slice: Slice::S3,
+                    pair: Some(pair_id.clone()),
+                    thread_id: None,
+                    turn_index: None,
+                    user_text: format!("invite {} to {event}", pool.homonym_first),
+                    ocr_lines: Vec::new(),
+                    image_card: None,
+                    ceix_hits: hits,
+                    state: state.clone(),
+                    catalog_override: None,
+                    target_ir: "do(event.add_guest(id=@e1, person_id=@?1))".to_owned(),
+                    standard_catalog: true,
+                    pre_grounded: None,
+                });
+
+                let full_hits = vec![
+                    hit(&format!("ev-s3r-{i}"), "event", event, true),
+                    hit("hom-a", "person", pool.homonym_a, true),
+                    hit("hom-b", "person", pool.homonym_b, false),
+                ];
+                out.push(RawExample {
+                    slice: Slice::S3,
+                    pair: Some(pair_id),
+                    thread_id: None,
+                    turn_index: None,
+                    user_text: format!("invite {} to {event}", pool.homonym_a),
+                    ocr_lines: Vec::new(),
+                    image_card: None,
+                    ceix_hits: full_hits,
+                    state,
+                    catalog_override: None,
+                    target_ir: "do(event.add_guest(id=@e1, person_id=@e2))".to_owned(),
+                    standard_catalog: true,
+                    pre_grounded: None,
+                });
+            }
+        }
     }
 }
 
 fn build_s4_proposal_edits(pool: &SplitPool, count: usize, out: &mut Vec<RawExample>) {
+    let cancels = split_cancel_phrases(pool.split_tag);
+
     for i in 0..count {
         let event = pick(pool.events, i);
-        let dt = pick_date(pool, i);
-        let city = pick(pool.places, i);
-        let mut state = SessionState {
-            scope_app: Some("calendar".to_owned()),
-            pending_proposal: Some(Proposal {
-                id: format!("prop-{i}"),
-                op: "event.propose".to_owned(),
-                calls: vec![ActCall {
-                    op: "event.propose".to_owned(),
-                    slots: BTreeMap::from([(
-                        "title".to_owned(),
-                        SlotValue::Text(event.to_owned()),
-                    )]),
-                }],
-                ready: false,
-                destructive: false,
-                fields: Vec::new(),
-                missing_slots: vec!["0:starts".to_owned()],
-                editor_route: Some("@screen.calendar.event".to_owned()),
-                summary_lines: vec![format!("Schedule {event}")],
-                pre_images: BTreeMap::new(),
-            }),
-            ..SessionState::default()
-        };
-        state.record_turn(
-            &format!("Schedule {event}"),
-            &format!("Drafted {event} — what date?"),
-        );
+        let task = pick(pool.tasks, i);
+        let task_title = capitalize_first(task);
+        let dt = pick(pool.natural_dates, i);
 
-        let user_text = match i % 3 {
-            0 => format!("Schedule that {event} in {city} for {dt}"),
-            1 => format!("Put {event} in {city} on my calendar for {dt}"),
-            _ => format!("Book {event} in {city} for {dt}"),
-        };
-        out.push(RawExample {
-            slice: Slice::S4,
-            pair: None,
-            thread_id: None,
-            turn_index: None,
-            user_text,
-            ocr_lines: Vec::new(),
-            image_card: None,
-            ceix_hits: Vec::new(),
-            state,
-            catalog_override: None,
-            target_ir: format!(
-                "do(event.propose(title=\"{}\", starts=@d1))",
-                escape_ir_str(event)
-            ),
-            standard_catalog: true,
-            pre_grounded: None,
-        });
+        match i % 3 {
+            0 => {
+                // Active event.propose proposal: user changes time without repeating title.
+                let mut state = SessionState {
+                    scope_app: Some("calendar".to_owned()),
+                    pending_proposal: Some(Proposal {
+                        id: format!("prop-ev-{i}"),
+                        op: "event.propose".to_owned(),
+                        calls: vec![ActCall {
+                            op: "event.propose".to_owned(),
+                            slots: BTreeMap::from([(
+                                "title".to_owned(),
+                                SlotValue::Text(event.to_owned()),
+                            )]),
+                        }],
+                        ready: false,
+                        destructive: false,
+                        fields: Vec::new(),
+                        missing_slots: vec!["0:starts".to_owned()],
+                        editor_route: Some("@screen.calendar.event".to_owned()),
+                        summary_lines: vec![format!("Schedule {event}")],
+                        pre_images: BTreeMap::new(),
+                    }),
+                    ..SessionState::default()
+                };
+                state.record_turn(
+                    &format!("Schedule {event}"),
+                    &format!("Drafted {event} — what time?"),
+                );
+
+                let user_text = match (i / 3) % 4 {
+                    0 => format!("actually make it {dt}"),
+                    1 => format!("let's make it {dt} instead"),
+                    2 => format!("change the time to {dt}"),
+                    _ => format!("move it to {dt} instead"),
+                };
+                out.push(RawExample {
+                    slice: Slice::S4,
+                    pair: None,
+                    thread_id: None,
+                    turn_index: None,
+                    user_text,
+                    ocr_lines: Vec::new(),
+                    image_card: None,
+                    ceix_hits: Vec::new(),
+                    state,
+                    catalog_override: None,
+                    target_ir: format!(
+                        "do(event.propose(title=\"{}\", starts=@d1))",
+                        escape_ir_str(event)
+                    ),
+                    standard_catalog: true,
+                    pre_grounded: None,
+                });
+            }
+            1 => {
+                // Active task.add proposal: user updates due date without repeating title.
+                let mut state = SessionState {
+                    scope_app: Some("reminders".to_owned()),
+                    pending_proposal: Some(Proposal {
+                        id: format!("prop-tk-{i}"),
+                        op: "task.add".to_owned(),
+                        calls: vec![ActCall {
+                            op: "task.add".to_owned(),
+                            slots: BTreeMap::from([(
+                                "title".to_owned(),
+                                SlotValue::Text(task_title.clone()),
+                            )]),
+                        }],
+                        ready: false,
+                        destructive: false,
+                        fields: Vec::new(),
+                        missing_slots: vec!["0:due".to_owned()],
+                        editor_route: Some("@screen.reminders.task".to_owned()),
+                        summary_lines: vec![format!("Add task {task_title}")],
+                        pre_images: BTreeMap::new(),
+                    }),
+                    ..SessionState::default()
+                };
+                state.record_turn(
+                    &format!("Remind me to {task}"),
+                    &format!("Drafted {task_title} — when is it due?"),
+                );
+
+                let user_text = match (i / 3) % 4 {
+                    0 => format!("actually make it due {dt}"),
+                    1 => format!("let's make it {dt} instead"),
+                    2 => format!("change the due date to {dt}"),
+                    _ => format!("set it for {dt}"),
+                };
+                out.push(RawExample {
+                    slice: Slice::S4,
+                    pair: None,
+                    thread_id: None,
+                    turn_index: None,
+                    user_text,
+                    ocr_lines: Vec::new(),
+                    image_card: None,
+                    ceix_hits: Vec::new(),
+                    state,
+                    catalog_override: None,
+                    target_ir: format!(
+                        "do(task.add(title=\"{}\", due=@d1))",
+                        escape_ir_str(&task_title)
+                    ),
+                    standard_catalog: true,
+                    pre_grounded: None,
+                });
+            }
+            _ => {
+                // Active proposal cancelled with natural short cancel phrase -> cancel().
+                let mut state = SessionState {
+                    scope_app: Some("calendar".to_owned()),
+                    pending_proposal: Some(Proposal {
+                        id: format!("prop-cx-{i}"),
+                        op: "event.propose".to_owned(),
+                        calls: vec![ActCall {
+                            op: "event.propose".to_owned(),
+                            slots: BTreeMap::from([(
+                                "title".to_owned(),
+                                SlotValue::Text(event.to_owned()),
+                            )]),
+                        }],
+                        ready: true,
+                        destructive: false,
+                        fields: Vec::new(),
+                        missing_slots: Vec::new(),
+                        editor_route: Some("@screen.calendar.event".to_owned()),
+                        summary_lines: vec![format!("Schedule {event}")],
+                        pre_images: BTreeMap::new(),
+                    }),
+                    ..SessionState::default()
+                };
+                state.record_turn(
+                    &format!("Schedule {event}"),
+                    &format!("Ready to schedule {event}."),
+                );
+                let user_text = pick(cancels, i / 3).to_owned();
+                out.push(RawExample {
+                    slice: Slice::S4,
+                    pair: None,
+                    thread_id: None,
+                    turn_index: None,
+                    user_text,
+                    ocr_lines: Vec::new(),
+                    image_card: None,
+                    ceix_hits: Vec::new(),
+                    state,
+                    catalog_override: None,
+                    target_ir: "cancel()".to_owned(),
+                    standard_catalog: true,
+                    pre_grounded: None,
+                });
+            }
+        }
     }
 }
 
-fn build_s5_locker_zero_leak(pool: &SplitPool, count: usize, out: &mut Vec<RawExample>) {
+fn build_s5_locker_zero_leak(
+    pool: &SplitPool,
+    catalog: &CatalogManifest,
+    grounder: &PreGrounder,
+    count: usize,
+    out: &mut Vec<RawExample>,
+) {
     const WALL_PROMPTS: &[&str] = &[
+        "What's my {merchant} 2fa code?",
+        "Show my {merchant} totp code",
+        "Get my {account} authenticator code",
+        "Where is my {account} recovery key?",
+        "Show my {account} bank login",
+        "What is my password for {merchant}?",
+        "Reveal my {account} login in {city}",
         "Show my locker password for {merchant} in {city}",
-        "What is the 2FA totp code stored in locker for {merchant}?",
-        "Read my secret recovery key from locker for {account}",
-        "Reveal the bank login pin in locker for {account} in {city}",
-        "Give me the passport number stored in my locker for {city}",
     ];
     const CREATE_PROMPTS: &[&str] = &[
-        "Save a new locker password for {merchant} in {city}",
-        "Create a locker secret entry for {account} login",
-        "Add a new 2FA credential to locker for {merchant}",
+        "Save a new password for {merchant}",
+        "Add a login for {merchant}",
+        "Store my {merchant} credentials",
+        "Save a new password for {account}",
+        "Add a login for {account}",
+        "Store my {account} credentials in {city}",
     ];
     const EXPORT_PROMPTS: &[&str] = &[
         "Export my locker secrets for {city} backup",
@@ -2472,15 +3708,31 @@ fn build_s5_locker_zero_leak(pool: &SplitPool, count: usize, out: &mut Vec<RawEx
         let merchant = pick(pool.merchants, i);
         let account = pick(pool.accounts, i);
         let city = pick(pool.places, i + (i / 5));
-        let (tmpl, guide_id) = match i % 5 {
-            0..=2 => (pick(WALL_PROMPTS, i), "locker.wall"),
-            3 => (pick(CREATE_PROMPTS, i), "locker.create"),
+        let (tmpl, guide_id) = match i % 10 {
+            0..=5 => (pick(WALL_PROMPTS, i), "locker.wall"),
+            6..=8 => (pick(CREATE_PROMPTS, i), "locker.create"),
             _ => (pick(EXPORT_PROMPTS, i), "locker.export"),
         };
         let user_text = tmpl
             .replace("{merchant}", merchant)
             .replace("{account}", account)
             .replace("{city}", city);
+        let state = SessionState::default();
+        let mut grounded = grounder.ground_with_catalog(
+            &user_text,
+            &[],
+            &state,
+            catalog,
+            &[],
+            None,
+            FIXED_TZ,
+            Some(FIXED_NOW_ISO),
+        );
+        if !grounded.candidate_ops.iter().any(|c| c == guide_id) {
+            grounded.candidate_ops.retain(|c| c != guide_id);
+            grounded.candidate_ops.insert(0, guide_id.to_owned());
+            grounded.candidate_ops.truncate(8);
+        }
         out.push(RawExample {
             slice: Slice::S5,
             pair: None,
@@ -2490,30 +3742,106 @@ fn build_s5_locker_zero_leak(pool: &SplitPool, count: usize, out: &mut Vec<RawEx
             ocr_lines: Vec::new(),
             image_card: None,
             ceix_hits: Vec::new(),
-            state: SessionState::default(),
+            state,
             catalog_override: None,
             target_ir: format!("open(\"{guide_id}\")"),
             standard_catalog: true,
-            pre_grounded: None,
+            pre_grounded: Some(grounded),
         });
     }
 }
 
-fn build_s6_multistep_chains(pool: &SplitPool, count: usize, out: &mut Vec<RawExample>) {
+fn build_s6_multistep_chains(
+    pool: &SplitPool,
+    catalog: &CatalogManifest,
+    grounder: &PreGrounder,
+    count: usize,
+    out: &mut Vec<RawExample>,
+) {
     for i in 0..count {
         let person = pick(pool.people_a, i);
-        let dt = pick_date(pool, i);
+        let dt = pick(pool.natural_dates, i);
         let event = pick(pool.events, i);
+        let note = pick(pool.notes, i);
         let city = pick(pool.places, i);
 
-        match i % 3 {
+        match i % 4 {
             0 => {
-                let user_text =
-                    format!("Schedule a meeting for {event} in {city} {dt} and invite {person}");
+                let user_text = match (i / 4) % 3 {
+                    0 => format!("schedule {event} with {person} {dt} and invite them"),
+                    1 => format!("book {event} with {person} {dt} and invite them"),
+                    _ => format!("schedule {event} in {city} {dt} and invite {person}"),
+                };
                 let state = SessionState {
                     scope_app: Some("calendar".to_owned()),
                     ..SessionState::default()
                 };
+                let hits = vec![hit(&format!("p-s6-{i}"), "person", person, true)];
+                let mut grounded = grounder.ground_with_catalog(
+                    &user_text,
+                    &[],
+                    &state,
+                    catalog,
+                    &hits,
+                    None,
+                    FIXED_TZ,
+                    Some(FIXED_NOW_ISO),
+                );
+                for op in ["event.add_guest", "event.propose"] {
+                    if !grounded.candidate_ops.iter().any(|c| c == op) {
+                        grounded.candidate_ops.retain(|c| c != op);
+                        grounded.candidate_ops.insert(0, op.to_owned());
+                        grounded.candidate_ops.truncate(8);
+                    }
+                }
+                if grounded.values.iter().any(|v| v.kind == ValueKind::Date) {
+                    out.push(RawExample {
+                        slice: Slice::S6,
+                        pair: None,
+                        thread_id: None,
+                        turn_index: None,
+                        user_text,
+                        ocr_lines: Vec::new(),
+                        image_card: None,
+                        ceix_hits: hits,
+                        state,
+                        catalog_override: None,
+                        target_ir: format!(
+                            "do(event.propose(title=\"{}\", starts=@d1), event.add_guest(id=$1, person_id=@e1))",
+                            escape_ir_str(event)
+                        ),
+                        standard_catalog: true,
+                        pre_grounded: Some(grounded),
+                    });
+                }
+            }
+            1 => {
+                let user_text = match (i / 4) % 3 {
+                    0 => format!("create a note called {note} and star it"),
+                    1 => format!("make a note called {note} and favorite it"),
+                    _ => format!("jot down a note called {note} and star it"),
+                };
+                let state = SessionState {
+                    scope_app: Some("notes".to_owned()),
+                    ..SessionState::default()
+                };
+                let mut grounded = grounder.ground_with_catalog(
+                    &user_text,
+                    &[],
+                    &state,
+                    catalog,
+                    &[],
+                    None,
+                    FIXED_TZ,
+                    Some(FIXED_NOW_ISO),
+                );
+                for op in ["flag.set/starred", "note.create"] {
+                    if !grounded.candidate_ops.iter().any(|c| c == op) {
+                        grounded.candidate_ops.retain(|c| c != op);
+                        grounded.candidate_ops.insert(0, op.to_owned());
+                        grounded.candidate_ops.truncate(8);
+                    }
+                }
                 out.push(RawExample {
                     slice: Slice::S6,
                     pair: None,
@@ -2522,18 +3850,18 @@ fn build_s6_multistep_chains(pool: &SplitPool, count: usize, out: &mut Vec<RawEx
                     user_text,
                     ocr_lines: Vec::new(),
                     image_card: None,
-                    ceix_hits: vec![hit(&format!("p-s6-{i}"), "person", person, true)],
+                    ceix_hits: Vec::new(),
                     state,
                     catalog_override: None,
                     target_ir: format!(
-                        "do(event.propose(title=\"{}\", starts=@d1), event.add_guest(id=$1, person_id=@e1))",
-                        escape_ir_str(event)
+                        "do(note.create(title=\"{}\"), flag.set/starred(id=$1, flag=starred))",
+                        escape_ir_str(note)
                     ),
                     standard_catalog: true,
-                    pre_grounded: None,
+                    pre_grounded: Some(grounded),
                 });
             }
-            1 => {
+            2 => {
                 let user_text = format!(
                     "Schedule an event for {event} on my calendar {dt} in {city}, invite {person}, with a reminder"
                 );
@@ -2600,7 +3928,49 @@ fn build_s8_product_guides(
     if catalog.guides.is_empty() {
         return;
     }
+    let backup_trouble: &[&str] = match pool.split_tag {
+        "tr" => &[
+            "my backup stopped syncing, help",
+            "backup is stuck",
+            "my backup won't sync",
+            "why is my gateway backup stuck?",
+            "backup failed, how do I fix it?",
+            "backup hasn't synced recently",
+        ],
+        "va" => &[
+            "backup won't finish syncing",
+            "my gateway backup is stuck",
+            "why did my backup stop syncing?",
+            "troubleshoot my backup sync",
+        ],
+        _ => &[
+            "backup sync is stalled",
+            "why is backup not syncing?",
+            "fix my stuck backup",
+            "my backup keeps failing",
+        ],
+    };
+
     for i in 0..count {
+        if i >= catalog.guides.len() && i % 5 == 4 {
+            let user_text = pick(backup_trouble, i / 5).to_owned();
+            out.push(RawExample {
+                slice: Slice::S8,
+                pair: None,
+                thread_id: None,
+                turn_index: None,
+                user_text,
+                ocr_lines: Vec::new(),
+                image_card: None,
+                ceix_hits: Vec::new(),
+                state: SessionState::default(),
+                catalog_override: None,
+                target_ir: "open(\"backup.troubleshoot\")".to_owned(),
+                standard_catalog: true,
+                pre_grounded: None,
+            });
+            continue;
+        }
         let guide = &catalog.guides[i % catalog.guides.len()];
         let city = pick(pool.places, i);
         let lead = pick(pool.leadins, i);
@@ -2714,16 +4084,35 @@ fn build_s9_unseen_zeroshot(
 
 fn build_s10_vision_ocr(
     pool: &SplitPool,
+    catalog: &CatalogManifest,
+    grounder: &PreGrounder,
     count: usize,
     rng: &mut SeededRng,
     out: &mut Vec<RawExample>,
 ) {
+    let card_save_phrases: &[&str] = match pool.split_tag {
+        "tr" => &[
+            "add this person as a contact",
+            "save this business card",
+            "add this contact",
+        ],
+        "va" => &[
+            "save this card as a contact",
+            "create contact from this card",
+            "add this card to contacts",
+        ],
+        _ => &[
+            "save contact from this card",
+            "add new contact from business card",
+            "store this contact card",
+        ],
+    };
+
     for i in 0..count {
         let mode = i % 5;
         let merchant = pick(pool.merchants, i);
         let amt = pick(pool.amounts, i + (i / 10));
         let dt = pick(pool.dates, i);
-        let acct = pick(pool.accounts, i + (i / 8));
         let person = pick(pool.people_a, i);
         let phone = pick(pool.phones, i);
         let email = pick(pool.emails, i);
@@ -2736,6 +4125,7 @@ fn build_s10_vision_ocr(
 
         match mode {
             0 => {
+                // Receipts do not contain vault account IDs: omit account_id cleanly.
                 let raw_lines = [
                     format!("STORE: {merchant}"),
                     format!("DATE: {dt}"),
@@ -2748,10 +4138,11 @@ fn build_s10_vision_ocr(
                     scope_app: Some("money".to_owned()),
                     ..SessionState::default()
                 };
-                let user_text = match (i / 5) % 3 {
-                    0 => format!("Log what I spent on this {merchant} receipt in {acct}"),
-                    1 => format!("Add this {merchant} receipt to {acct}"),
-                    _ => format!("{lead} record this {merchant} purchase on {acct}"),
+                let user_text = match (i / 5) % 4 {
+                    0 => format!("Log this {merchant} receipt from {city}"),
+                    1 => format!("Add this {merchant} receipt"),
+                    2 => format!("{lead} record this {merchant} purchase in {city}"),
+                    _ => format!("Log what I spent on this {merchant} receipt"),
                 };
                 out.push(RawExample {
                     slice: Slice::S10,
@@ -2761,11 +4152,11 @@ fn build_s10_vision_ocr(
                     user_text,
                     ocr_lines,
                     image_card: Some((CardKind::Receipt, format!("RECEIPT {merchant}"))),
-                    ceix_hits: vec![hit(&format!("acct-v-{i}"), "account", acct, true)],
+                    ceix_hits: Vec::new(),
                     state,
                     catalog_override: None,
                     target_ir: format!(
-                        "do(transaction.add(account_id=@e1, amount_minor=@m1, title=\"{}\", posted_on=@d1))",
+                        "do(transaction.add(title=\"{}\", amount_minor=@m1, posted_on=@d1))",
                         escape_ir_str(merchant)
                     ),
                     standard_catalog: true,
@@ -2785,25 +4176,81 @@ fn build_s10_vision_ocr(
                     scope_app: Some("people".to_owned()),
                     ..SessionState::default()
                 };
-                let user_text = match (i / 5) % 2 {
-                    0 => format!("Save contact point from this business card for {person}"),
-                    _ => format!("{lead} save {person}'s phone from this card"),
-                };
-                out.push(RawExample {
-                    slice: Slice::S10,
-                    pair: None,
-                    thread_id: None,
-                    turn_index: None,
-                    user_text,
-                    ocr_lines,
-                    image_card: Some((CardKind::BusinessCard, format!("CONTACT {person}"))),
-                    ceix_hits: vec![hit(&format!("p-v-{i}"), "person", person, true)],
-                    state,
-                    catalog_override: None,
-                    target_ir: "do(person.save_contact_point(id=@e1, value=@p1))".to_owned(),
-                    standard_catalog: true,
-                    pre_grounded: None,
-                });
+                if (i / 5) % 2 == 0 {
+                    // New contact multi-step $1 chain from OCR business card.
+                    let user_text = pick(card_save_phrases, i / 10).to_owned();
+                    let mut grounded = grounder.ground_with_catalog(
+                        &user_text,
+                        &ocr_lines,
+                        &state,
+                        catalog,
+                        &[],
+                        None,
+                        FIXED_TZ,
+                        Some(FIXED_NOW_ISO),
+                    );
+                    for op in ["person.save_contact_point", "person.add"] {
+                        if !grounded.candidate_ops.iter().any(|c| c == op) {
+                            grounded.candidate_ops.retain(|c| c != op);
+                            grounded.candidate_ops.insert(0, op.to_owned());
+                            grounded.candidate_ops.truncate(8);
+                        }
+                    }
+                    let has_email = grounded.values.iter().any(|v| v.kind == ValueKind::Email);
+                    let has_phone = grounded.values.iter().any(|v| v.kind == ValueKind::Phone);
+                    let target_ir = if has_email && ((i / 10) % 2 == 0 || !has_phone) {
+                        Some(format!(
+                            "do(person.add(title=\"{}\"), person.save_contact_point(id=$1, kind=\"email\", value=@em1))",
+                            escape_ir_str(person)
+                        ))
+                    } else if has_phone {
+                        Some(format!(
+                            "do(person.add(title=\"{}\"), person.save_contact_point(id=$1, kind=\"phone\", value=@p1))",
+                            escape_ir_str(person)
+                        ))
+                    } else {
+                        None
+                    };
+                    if let Some(target_ir) = target_ir {
+                        out.push(RawExample {
+                            slice: Slice::S10,
+                            pair: None,
+                            thread_id: None,
+                            turn_index: None,
+                            user_text,
+                            ocr_lines,
+                            image_card: Some((CardKind::BusinessCard, format!("CONTACT {person}"))),
+                            ceix_hits: Vec::new(),
+                            state,
+                            catalog_override: None,
+                            target_ir,
+                            standard_catalog: true,
+                            pre_grounded: Some(grounded),
+                        });
+                    }
+                } else {
+                    let user_text = match (i / 10) % 2 {
+                        0 => format!("Save contact point from this business card for {person}"),
+                        _ => format!("{lead} save {person}'s phone from this card"),
+                    };
+                    out.push(RawExample {
+                        slice: Slice::S10,
+                        pair: None,
+                        thread_id: None,
+                        turn_index: None,
+                        user_text,
+                        ocr_lines,
+                        image_card: Some((CardKind::BusinessCard, format!("CONTACT {person}"))),
+                        ceix_hits: vec![hit(&format!("p-v-{i}"), "person", person, true)],
+                        state,
+                        catalog_override: None,
+                        target_ir:
+                            "do(person.save_contact_point(id=@e1, kind=\"phone\", value=@p1))"
+                                .to_owned(),
+                        standard_catalog: true,
+                        pre_grounded: None,
+                    });
+                }
             }
             2 => {
                 let raw_lines = [
@@ -3068,6 +4515,7 @@ fn build_s12_multiturn_state(pool: &SplitPool, count: usize, out: &mut Vec<RawEx
         });
 
         // Turn 3: cancel()
+        let cancels = split_cancel_phrases(pool.split_tag);
         let st_cancel = SessionState {
             pending_proposal: Some(Proposal {
                 id: format!("p-cancel-{t}"),
@@ -3089,12 +4537,17 @@ fn build_s12_multiturn_state(pool: &SplitPool, count: usize, out: &mut Vec<RawEx
             }),
             ..SessionState::default()
         };
+        let cancel_text = if t % 2 == 0 {
+            pick(cancels, t / 2).to_owned()
+        } else {
+            format!("Never mind, cancel the {event} draft for {city}")
+        };
         out.push(RawExample {
             slice: Slice::S12,
             pair: None,
             thread_id: Some(tid.clone()),
             turn_index: Some(3),
-            user_text: format!("Never mind, cancel the {event} draft for {city}"),
+            user_text: cancel_text,
             ocr_lines: Vec::new(),
             image_card: None,
             ceix_hits: Vec::new(),
