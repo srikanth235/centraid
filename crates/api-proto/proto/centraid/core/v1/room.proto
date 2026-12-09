@@ -735,6 +735,8 @@ message RoomRow {
   bool repeats = 81;
   // The row is a rounded block of its own; a hue key tints it ("neutral" is the card colour).
   string box_hue = 82;
+  // The row is the one open now (the chat list's current chat): draw a marker on it.
+  bool current = 84;
 }
 
 message RoomSection {

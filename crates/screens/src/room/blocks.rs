@@ -416,6 +416,12 @@ impl Row {
     }
 
     #[must_use]
+    pub fn current(mut self, current: bool) -> Self {
+        self.0.current = current;
+        self
+    }
+
+    #[must_use]
     pub fn meta(mut self, meta: &str) -> Self {
         self.0.meta = meta.to_owned();
         self
