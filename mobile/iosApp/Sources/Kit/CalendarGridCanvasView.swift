@@ -314,7 +314,7 @@ struct CalendarGridCanvasView: View {
                 Button { onTap(grid.todaySelectorID) } label: {
                     Text(grid.todayLabel.isEmpty ? KitWords.TODAY : grid.todayLabel)
                         .kitType(.row)
-                        .fontWeight(.semibold)
+                        .kitStrong()
                         .foregroundStyle(Surface.ink)
                         .padding(.horizontal, 18)
                         .frame(minHeight: CentraidGeometry.targetMinCoarse)
@@ -344,7 +344,7 @@ struct CalendarGridCanvasView: View {
                         HStack(spacing: 4) {
                             Text(grid.viewLabel)
                                 .kitType(.row)
-                                .fontWeight(.semibold)
+                                .kitStrong()
                                 .foregroundStyle(Surface.ink)
                             CentraidIconView(iconKey: "ChevronDown", tint: Surface.meta, size: 14)
                         }
@@ -405,7 +405,7 @@ struct CalendarGridCanvasView: View {
                     if icon.isEmpty {
                         Text(label)
                             .kitType(.row)
-                            .fontWeight(.semibold)
+                            .kitStrong()
                             .foregroundStyle(Surface.ink)
                             .padding(.horizontal, 14)
                     } else {
@@ -429,7 +429,7 @@ struct CalendarGridCanvasView: View {
                     VStack(spacing: 6) {
                         Text(day.weekdayInitial)
                             .kitType(.badge)
-                            .fontWeight(.semibold)
+                            .kitStrong()
                             .foregroundStyle(day.weekend ? Surface.meta : Surface.ink)
                         stripNumber(day)
                         HStack(spacing: 2) {
@@ -459,7 +459,7 @@ struct CalendarGridCanvasView: View {
         Text(day.numberLabel)
             .kitType(.row)
             .kitHeld()
-            .fontWeight(day.today || day.selected ? .semibold : .regular)
+            .kitStrong(day.today || day.selected)
             .foregroundStyle(
                 day.today
                     ? Color.white
@@ -560,7 +560,7 @@ struct CalendarGridCanvasView: View {
                 itemLeadingMark(item: item, color: color, size: 14)
                 Text(item.title)
                     .kitType(.meta)
-                    .fontWeight(.semibold)
+                    .kitStrong()
                     .strikethrough(item.done)
                     .foregroundStyle(item.done ? Surface.meta : Surface.ink)
                     .fixedSize(horizontal: false, vertical: true)
@@ -595,7 +595,7 @@ struct CalendarGridCanvasView: View {
                         VStack(spacing: 4) {
                             Text(dayLayout.day.weekdayInitial)
                                 .kitType(.badge)
-                                .fontWeight(.semibold)
+                                .kitStrong()
                                 .foregroundStyle(dayLayout.day.weekend ? Surface.meta : Surface.ink)
                             stripNumber(dayLayout.day)
                         }
@@ -845,7 +845,7 @@ struct CalendarGridCanvasView: View {
                         Text(item.title)
                             .kitType(compact ? .badge : .meta)
                             .kitHeld()
-                            .fontWeight(.semibold)
+                            .kitStrong()
                             .strikethrough(item.done)
                             .foregroundStyle(item.done ? Surface.meta : Surface.ink)
                             .lineLimit(compact ? 2 : 3)
@@ -941,7 +941,7 @@ struct CalendarGridCanvasView: View {
             Text(day.numberLabel)
                 .kitType(.row)
                 .kitHeld()
-                .fontWeight(day.today || day.selected ? .semibold : .regular)
+                .kitStrong(day.today || day.selected)
                 .foregroundStyle(
                     day.today
                         ? Color.white

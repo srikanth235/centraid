@@ -67,7 +67,7 @@ struct StatusLineView: View {
                     Button(action: onAct) {
                         Text(status.actionLabel)
                             .kitType(.row)
-                            .fontWeight(.semibold)
+                            .kitStrong()
                             .foregroundStyle(Surface.ink)
                             .frame(minHeight: CentraidGeometry.targetMinCoarse)
                             .contentShape(Rectangle())

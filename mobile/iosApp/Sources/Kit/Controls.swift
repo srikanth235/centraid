@@ -246,7 +246,7 @@ struct KitSegmented<Key: Hashable>: View {
         return Button { onSelect(key) } label: {
             Text(label)
                 .kitType(.row)
-                .fontWeight(active ? .semibold : .regular)
+                .kitStrong(active)
                 .foregroundStyle(active ? Surface.ink : Surface.body)
                 .lineLimit(fills ? 2 : 1)
                 .modifier(HoldWhenSharing(holds: !fills))

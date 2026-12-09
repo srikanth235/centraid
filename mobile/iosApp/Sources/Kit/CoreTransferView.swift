@@ -39,7 +39,7 @@ struct CoreTransferView: View {
                             if !state.headline.isEmpty {
                                 Text(state.headline)
                                     .kitType(.row)
-                                    .fontWeight(.semibold)
+                                    .kitStrong()
                                     .foregroundStyle(Surface.ink)
                                     .accessibilityIdentifier("transfer-headline")
                             }

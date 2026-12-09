@@ -63,7 +63,7 @@ private struct FooterAddPill: View {
                 }
                 Text(item.label)
                     .kitType(.row)
-                    .fontWeight(.semibold)
+                    .kitStrong()
                     .foregroundStyle(Surface.ink)
             }
             .padding(.horizontal, 16)

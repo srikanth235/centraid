@@ -173,7 +173,7 @@ struct PageNoteBanner: View {
                 Button(action: onAction) {
                     Text(note.actionLabel)
                         .kitType(.row)
-                        .fontWeight(.semibold)
+                        .kitStrong()
                         .foregroundStyle(Surface.ink)
                         .padding(.horizontal, 6)
                         .frame(minHeight: CentraidGeometry.targetMinCoarse)
@@ -356,7 +356,7 @@ struct EmptyStateView: View {
                         Button(action: onAction) {
                             Text(empty.actionLabel)
                                 .kitType(.row)
-                                .fontWeight(.semibold)
+                                .kitStrong()
                                 .foregroundStyle(Surface.ink)
                                 .padding(.horizontal, 20)
                                 .frame(minHeight: CentraidGeometry.targetMinCoarse)
@@ -466,7 +466,7 @@ struct KitOutlineButton: View {
                 }
                 Text(label)
                     .kitType(.row)
-                    .fontWeight(.semibold)
+                    .kitStrong()
                     .foregroundStyle(Theme.color(ink, scheme))
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)

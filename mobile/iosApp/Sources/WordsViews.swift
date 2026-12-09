@@ -411,7 +411,7 @@ private struct WordsHeldCard: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(found)
                     .kitType(.row)
-                    .fontWeight(.semibold)
+                    .kitStrong()
                     .foregroundStyle(Surface.ink)
                 if !place.isEmpty {
                     Text(place)
@@ -766,7 +766,7 @@ struct WordsTonalButton: View {
                 }
                 Text(label)
                     .kitType(.row)
-                    .fontWeight(.semibold)
+                    .kitStrong()
             }
             .foregroundStyle(enabled ? accent.text : Surface.meta)
             .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse)
@@ -852,7 +852,7 @@ private struct ShownWords: View {
                         .foregroundStyle(Surface.meta)
                     Text(cell.word)
                         .kitType(.row)
-                        .fontWeight(.semibold)
+                        .kitStrong()
                         .foregroundStyle(Surface.ink)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)

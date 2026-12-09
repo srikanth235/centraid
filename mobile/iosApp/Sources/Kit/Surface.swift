@@ -220,7 +220,7 @@ struct KitPillButton: View {
                 if !iconKey.isEmpty { CentraidIconView(iconKey: iconKey, tint: accent.onFill, size: 16) }
                 Text(label)
                     .kitType(.row)
-                    .fontWeight(.semibold)
+                    .kitStrong()
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }

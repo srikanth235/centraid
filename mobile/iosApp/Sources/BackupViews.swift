@@ -116,7 +116,7 @@ struct BackupHomeView: View {
                         HStack(alignment: .firstTextBaseline, spacing: 12) {
                             Text("\(index + 1)")
                                 .kitType(.meta)
-                                .fontWeight(.semibold)
+                                .kitStrong()
                                 .foregroundStyle(Surface.ink)
                                 .kitScaledSquare(24, relativeTo: .footnote)
                                 .background(Surface.line, in: Circle())
@@ -312,7 +312,7 @@ struct BackupHomeView: View {
                 Button(action: act.run) {
                     Text(act.label)
                         .kitType(.row)
-                        .fontWeight(.semibold)
+                        .kitStrong()
                         .foregroundStyle(AppAccent.shell.text)
                         .padding(.horizontal, 18)
                         .frame(minHeight: 40)
@@ -368,12 +368,12 @@ struct BackupHomeView: View {
             }
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(model.progress).kitType(.meta).fontWeight(.semibold).foregroundStyle(Surface.ink)
+                    Text(model.progress).kitType(.meta).kitStrong().foregroundStyle(Surface.ink)
                     Spacer(minLength: 8)
                     ForEach(waiting, id: \.self) { sentence($0) }
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(model.progress).kitType(.meta).fontWeight(.semibold).foregroundStyle(Surface.ink)
+                    Text(model.progress).kitType(.meta).kitStrong().foregroundStyle(Surface.ink)
                         .fixedSize(horizontal: false, vertical: true)
                     ForEach(waiting, id: \.self) { sentence($0) }
                 }

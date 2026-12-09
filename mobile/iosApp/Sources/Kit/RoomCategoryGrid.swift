@@ -76,7 +76,7 @@ struct RoomCategoryGridBlock: View {
                 CentraidIconView(iconKey: list.glyph.icon, tint: .white, size: 20)
                 Text(list.label)
                     .kitType(.row)
-                    .fontWeight(.semibold)
+                    .kitStrong()
                     .foregroundStyle(.white)
                     .fixedSize(horizontal: false, vertical: true)
                 if !stacked { Spacer(minLength: 8) }

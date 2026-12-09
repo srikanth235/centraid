@@ -65,7 +65,7 @@ struct BackupCheckView: View {
                             } label: {
                                 Text(state.backUpNowLabel)
                                     .kitType(.row)
-                                    .fontWeight(.semibold)
+                                    .kitStrong()
                                     .foregroundStyle(AppAccent("").text)
                                     .frame(minHeight: CentraidGeometry.targetMinCoarse)
                                     .contentShape(Rectangle())
