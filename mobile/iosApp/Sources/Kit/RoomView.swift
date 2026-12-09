@@ -9,6 +9,13 @@ struct BarePaper: View {
     }
 }
 
+private extension Centraid_Core_V1_Room {
+    var isLoading: Bool {
+        if case .loading? = state { return true }
+        return false
+    }
+}
+
 struct RoomHostView: View {
     @ObservedObject var store: RoomStore
 
@@ -19,7 +26,9 @@ struct RoomHostView: View {
             if let shown = store.topRoom {
                 RoomView(shown: shown, store: store)
                     .id(shown.instance)
-                    .onAppear { LaunchHandoff.shared.firstScreenDrawn() }
+                    .onChange(of: shown.room.isLoading, initial: true) { _, loading in
+                        if !loading { LaunchHandoff.shared.firstScreenDrawn() }
+                    }
             } else {
                 BarePaper()
             }

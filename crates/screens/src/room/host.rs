@@ -1124,6 +1124,10 @@ impl Door for CtxDoor<'_> {
         self.ctx.founded()
     }
 
+    fn opening(&self) -> bool {
+        self.ctx.opening()
+    }
+
     fn device_facts(&self) -> Option<wire::RoomDeviceFacts> {
         self.runtime
             .facts

@@ -408,6 +408,12 @@ pub trait Door {
     fn founded(&self) -> bool {
         true
     }
+
+    /// Whether the launch is still opening the vaults: nothing is in front yet, but a vault may
+    /// be, so the first screen is not Welcome.
+    fn opening(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]

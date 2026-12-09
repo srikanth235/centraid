@@ -862,6 +862,9 @@ impl RoomScreen for Home {
             centraid_core::vaults::SHELF_TABLE,
         ]);
         if !b.door.founded() {
+            if b.door.opening() {
+                return room(wire::RoomKind::Home, HOME).loading().build();
+            }
             return first::welcome(b);
         }
         let live_counts = if b.ui.search_open() {

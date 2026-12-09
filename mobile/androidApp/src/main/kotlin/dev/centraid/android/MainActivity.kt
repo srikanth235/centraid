@@ -15,7 +15,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
@@ -47,6 +50,7 @@ import dev.centraid.android.theme.centraidDark
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -202,7 +206,15 @@ public class MainActivity : FragmentActivity() {
                     }
                 }
                 val opened by AppSession.damaged.collectAsState()
-                LaunchOverlay(handoff, ready = session != null || opened)
+                val drawn = rust.firstRoomDrawn()
+                var late by remember { mutableStateOf(false) }
+                LaunchedEffect(session != null) {
+                    if (session != null) {
+                        delay(FIRST_ROOM_WAIT_MS)
+                        late = true
+                    }
+                }
+                LaunchOverlay(handoff, ready = (session != null && (drawn || late)) || opened)
                 }
                 }
             }
@@ -233,6 +245,9 @@ public class MainActivity : FragmentActivity() {
 
         /** The launch extra a debug build reads the chat's device facts from (`ChatDeviceFacts.debugText`). */
         const val DEBUG_FACTS_EXTRA: String = "dev.centraid.DEBUG_FACTS"
+
+        /** How long the launch mark waits for the first room that is not loading, at most. */
+        const val FIRST_ROOM_WAIT_MS: Long = 1500
 
         /** One vault's file in its directory (`vault::files`). */
         const val VAULT_FILE: String = "vault.db"
