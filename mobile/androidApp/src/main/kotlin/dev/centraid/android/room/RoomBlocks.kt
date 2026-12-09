@@ -1,5 +1,6 @@
 package dev.centraid.android.room
 
+import dev.centraid.android.kit.SheetRoom
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -1776,6 +1777,7 @@ internal fun RoomMenuBlock(
                     label = item.label,
                     iconKey = item.icon.takeIf { it.isNotEmpty() },
                     detail = item.secondary,
+                    chevron = item.chevron || item.submenu.isNotEmpty(),
                     destructive = item.destructive,
                     selected = item.checked,
                     enabled = item.enabled,
@@ -1796,6 +1798,14 @@ internal fun RoomDropdownMenu(
     onTap: (String) -> Unit,
 ) {
     var activeSubmenu by remember(expanded) { mutableStateOf<RoomMenuItem?>(null) }
+    if (menu.sheet) {
+        if (expanded) {
+            SheetRoom(title = menu.title, onDismiss = onDismiss, expanded = true) {
+                RoomMenuBlock(menu.copy(title = ""), onTap = { id -> onDismiss(); onTap(id) })
+            }
+        }
+        return
+    }
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = {
@@ -1873,7 +1883,7 @@ private fun RoomDropdownItem(
             item.icon.isNotEmpty() -> ({ CentraidIcon(item.icon, tint = if (item.destructive) StateColor.Red.text else Surface.ink, size = 16.dp) })
             else -> null
         },
-        trailingIcon = if (hasSub) ({ CentraidIcon("ChevronRight", tint = Surface.meta, size = 16.dp) }) else null,
+        trailingIcon = if (hasSub || item.chevron) ({ CentraidIcon("ChevronRight", tint = Surface.meta, size = 16.dp) }) else null,
         enabled = item.enabled,
         onClick = { if (hasSub) onOpenSubmenu() else onTap() },
         modifier = Modifier

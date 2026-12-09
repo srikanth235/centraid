@@ -173,6 +173,7 @@ public fun SheetRow(
     divider: Boolean = true,
     /** A colour dot in the mark's place (a label wears its colour); it replaces the tile. */
     dot: androidx.compose.ui.graphics.Color? = null,
+    chevron: Boolean = false,
 ) {
     val ink = when {
         !enabled -> Surface.meta
@@ -216,6 +217,7 @@ public fun SheetRow(
                 if (detail.isNotEmpty()) KitText(detail, KitType.Meta, Surface.meta)
             }
             if (selected) CentraidIcon(iconKey = "Check", tint = accent.text, size = 16.dp)
+            if (chevron) CentraidIcon(iconKey = "ChevronRight", tint = Surface.meta, size = 16.dp)
         }
         if (divider) {
             Spacer(Modifier.padding(start = if (iconKey != null || dot != null) KitGeometry.GUTTER + 44.dp else KitGeometry.GUTTER).fillMaxWidth().height(KitGeometry.HAIRLINE).background(line))

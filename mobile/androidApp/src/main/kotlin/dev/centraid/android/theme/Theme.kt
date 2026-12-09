@@ -1,5 +1,6 @@
 package dev.centraid.android.theme
 
+import androidx.compose.material3.Typography
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -91,9 +92,26 @@ public fun CentraidTheme(
                     error = tokens.color("danger"),
                 )
             },
+            typography = CentraidMaterialType,
             content = content,
         )
     }
+}
+
+// Material's own slots (menus, bare Text) would otherwise draw Roboto with its wide tracking.
+private val CentraidMaterialType: Typography by lazy {
+    val base = Typography()
+    fun TextStyle.ours() = copy(fontFamily = CentraidSans, letterSpacing = 0.sp)
+    Typography(
+        displayLarge = base.displayLarge.ours(), displayMedium = base.displayMedium.ours(),
+        displaySmall = base.displaySmall.ours(), headlineLarge = base.headlineLarge.ours(),
+        headlineMedium = base.headlineMedium.ours(), headlineSmall = base.headlineSmall.ours(),
+        titleLarge = base.titleLarge.ours(), titleMedium = base.titleMedium.ours(),
+        titleSmall = base.titleSmall.ours(), bodyLarge = base.bodyLarge.ours(),
+        bodyMedium = base.bodyMedium.ours(), bodySmall = base.bodySmall.ours(),
+        labelLarge = base.labelLarge.ours(), labelMedium = base.labelMedium.ours(),
+        labelSmall = base.labelSmall.ours(),
+    )
 }
 
 /**
