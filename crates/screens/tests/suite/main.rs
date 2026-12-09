@@ -21,6 +21,7 @@ mod passes_platform;
 mod permission_words;
 mod promise_support;
 mod room_chat_live;
+mod room_event_places;
 mod room_follow;
 mod room_support;
 mod rooms;
