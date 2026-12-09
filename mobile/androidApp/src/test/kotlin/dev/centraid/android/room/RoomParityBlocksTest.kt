@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import centraid.core.v1.Room
 import centraid.core.v1.RoomAction
@@ -13,11 +14,15 @@ import centraid.core.v1.RoomBlock
 import centraid.core.v1.RoomChip
 import centraid.core.v1.RoomDocCard
 import centraid.core.v1.RoomDocCards
+import centraid.core.v1.RoomField
+import centraid.core.v1.RoomForm
 import centraid.core.v1.RoomGlyph
 import centraid.core.v1.RoomKind
 import centraid.core.v1.RoomNotice
 import centraid.core.v1.RoomPhotoCrop
 import centraid.core.v1.RoomReady
+import centraid.core.v1.RoomText
+import centraid.core.v1.RoomTextKind
 import centraid.core.v1.RoomTags
 import centraid.core.v1.RoomThumb
 import dev.centraid.android.theme.CentraidTheme
@@ -46,6 +51,27 @@ class RoomParityBlocksTest {
                 RoomView(room = room, onTap = taps::add, onChange = {})
             }
         }
+    }
+
+    @Test
+    fun aSearchFieldDrawsAMagnifierAndItsHintAsThePlaceholderWithNoLabel() {
+        show(
+            RoomBlock(
+                form = RoomForm(
+                    fields = listOf(
+                        RoomField(
+                            selector_id = "field/picker_query",
+                            hint = "Search people",
+                            text = RoomText(kind = RoomTextKind.ROOM_TEXT_KIND_SEARCH),
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        rule.onNodeWithTag("field/picker_query").assertIsDisplayed()
+        rule.onNodeWithText("Search people").assertIsDisplayed()
+        rule.onNodeWithTag("form-autosave").assertDoesNotExist()
     }
 
     @Test

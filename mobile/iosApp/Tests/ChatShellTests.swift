@@ -28,9 +28,18 @@ final class ChatShellTests: XCTestCase {
         XCTAssertEqual(all.freeBytes, 200_000_000)
         XCTAssertEqual(all.memoryBytes, 2_000_000_000)
 
-        let some = ChatDeviceFacts.parse("network=satellite,free=lots,colour=red")
+        XCTAssertFalse(all.hold)
+        XCTAssertNil(all.pendingCap)
+
+        let held = ChatDeviceFacts.parse("hold=1,cap=3")
+        XCTAssertTrue(held.hold)
+        XCTAssertEqual(held.pendingCap, 3)
+
+        let some = ChatDeviceFacts.parse("network=satellite,free=lots,hold=0,cap=0,colour=red")
         XCTAssertNil(some.network)
         XCTAssertNil(some.freeBytes)
         XCTAssertNil(some.memoryBytes)
+        XCTAssertFalse(some.hold)
+        XCTAssertNil(some.pendingCap)
     }
 }

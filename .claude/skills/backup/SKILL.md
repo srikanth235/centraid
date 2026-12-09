@@ -16,4 +16,5 @@ The plane is specified by [`contracts/backup/spec.md`](../../../contracts/backup
 | The snapshot, the tree, device state, streaming, the engine, retention, restore, drill, the phone's driver | [phone.md](phone.md) |
 | The gateway crate, its protocol or its store | [gateway.md](gateway.md) |
 | The Backup screens, the line, notices, restore entry | [screens.md](screens.md) |
+| Seeing a Backup screen state on a phone, emulator or simulator (a gateway that answers a named condition) | [harness.md](harness.md) |
 | Changing the vault schema the backup census reads | [change/vault-model.md](../change/vault-model.md) |

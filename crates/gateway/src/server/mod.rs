@@ -33,12 +33,15 @@
 //! | [`sweeps`] | purge hourly, scrub quarterly |
 //! | [`operator`] | `freeze`, `unfreeze`, `undo`, `purge-now`, `delete-vault`: the member's last word |
 //! | [`harness`] | a real gateway on an ephemeral port, for tests in any crate |
+//! | [`fake`] | the harness's gateway answering one named condition, for a person pairing a phone (`cargo xtask backup-fake`) |
 //! | [`addrs`] | the addresses the pairing QR lists |
 //! | [`report`] | what the terminal says: the payload, the safety number, `pairings` |
 //! | [`service`], [`qr`] | the unit files `install` writes, the terminal QR |
 
 pub mod addrs;
 pub mod bonjour;
+#[cfg(feature = "test-harness")]
+pub mod fake;
 #[cfg(feature = "test-harness")]
 pub mod harness;
 pub mod identity;

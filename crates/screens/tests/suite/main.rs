@@ -6,9 +6,11 @@ mod vault_support;
 mod words_support;
 
 mod backup;
+mod backup_fake;
 mod backup_page;
 mod backup_survives_restart;
 mod chat_rename;
+mod chats_error;
 mod courtyard;
 mod golden_apps;
 mod golden_notes_docs;

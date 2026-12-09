@@ -367,17 +367,14 @@ impl RoomScreen for Picker {
             &mut b.sel,
             &mut b.ui.fields,
             SEARCH,
-            &self.tie.search_label(),
-            wire::RoomTextKind::Line,
+            "",
+            wire::RoomTextKind::Search,
             "",
             200,
         )
+        .hint(&self.tie.search_label())
         .build();
-        let mut content = vec![form::form(
-            vec![search],
-            Vec::new(),
-            Save::Autosave(form::autosave(wire::RoomAutosavePhase::Clean, "")),
-        )];
+        let mut content = vec![form::form(vec![search], Vec::new(), Save::None)];
         let rows: Vec<wire::RoomBlock> = found
             .iter()
             .map(|candidate| {

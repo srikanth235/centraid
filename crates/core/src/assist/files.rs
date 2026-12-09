@@ -15,7 +15,7 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_assist::bundle::{
-    AssetPin, BundlePlan, BundleSpec, is_sha256_hex, plan_bundle_transition,
+    AssetPin, BundlePlan, BundleSpec, ModelManifest, is_sha256_hex, plan_bundle_transition,
 };
 use centraid_assist::host::ModelHost;
 use serde::{Deserialize, Serialize};
@@ -437,9 +437,35 @@ pub struct State {
     at_process_start: OnceLock<Option<ActiveBundlePointer>>,
     cellular_ok: AtomicBool,
     models_dir: Mutex<String>,
+    manifest: Mutex<Option<ModelManifest>>,
 }
 
 impl State {
+    /// A state that plans against `manifest` instead of the committed one; always `None` in a
+    /// release build (`dev_manifest`).
+    #[must_use]
+    pub fn with_manifest(manifest: Option<ModelManifest>) -> Self {
+        Self {
+            manifest: Mutex::new(manifest),
+            ..Self::default()
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    pub fn use_manifest(&self, manifest: ModelManifest) {
+        *super::locked(&self.manifest) = Some(manifest);
+    }
+
+    fn bundles(&self) -> (BundleSpec, Vec<BundleSpec>) {
+        match &*super::locked(&self.manifest) {
+            Some(manifest) => (manifest.current.clone(), manifest.compatible.clone()),
+            None => (
+                asset::current_bundle().clone(),
+                asset::compatible_bundles().to_vec(),
+            ),
+        }
+    }
+
     pub fn set_dir(&self, dir: &str) {
         if !dir.is_empty() {
             self.at_process_start
@@ -577,14 +603,8 @@ impl State {
         intent: wire::AssistIntent,
         data: Data,
     ) -> wire::AssistPlan {
-        self.plan_for_spec(
-            asset::current_bundle(),
-            asset::compatible_bundles(),
-            models_dir,
-            facts,
-            intent,
-            data,
-        )
+        let (target, compatible) = self.bundles();
+        self.plan_for_spec(&target, &compatible, models_dir, facts, intent, data)
     }
 
     /// Rechecks a completed download. A running generation retains both its engine and the rollback.
@@ -597,8 +617,8 @@ impl State {
         host: &ModelHost,
     ) -> Result<wire::AssistPlan, String> {
         self.set_dir(models_dir);
-        let target = asset::current_bundle();
-        let compatible = asset::compatible_bundles();
+        let (target, compatible) = self.bundles();
+        let (target, compatible) = (&target, compatible.as_slice());
         let mut plan = self.plan_for_spec(
             target,
             compatible,
@@ -651,13 +671,8 @@ impl State {
                 .map(|_| asked)
                 .map_err(|e| e.to_string());
         }
-        self.load_managed(
-            dir,
-            asset::current_bundle(),
-            asset::compatible_bundles(),
-            host,
-            asked,
-        )
+        let (target, compatible) = self.bundles();
+        self.load_managed(dir, &target, &compatible, host, asked)
     }
 
     fn load_managed(
@@ -950,6 +965,99 @@ mod tests {
             after_reopen.delete,
             vec![asset::digest_file_name(&old_adapter.sha256)]
         );
+    }
+
+    fn wifi() -> Facts {
+        Facts {
+            network: Network::Wifi,
+            free_bytes: 10_000_000_000,
+            memory_bytes: 6_000_000_000,
+        }
+    }
+
+    #[test]
+    fn a_manifest_newer_than_the_working_bundle_offers_an_update_while_chat_keeps_answering() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let base = write_asset(dir.path(), b"base-weights-v1");
+        let mmproj = write_asset(dir.path(), b"mmproj-weights-v1");
+        let held = make_bundle(base, mmproj.clone(), None);
+        let host = ModelHost::new(Box::new(StubLoader {
+            fail_with_adapter: false,
+        }));
+        activate_bundle(dir.path(), &held, &[], &host).expect("the held bundle works");
+
+        let newer_sha = sha256_bytes(b"base-weights-v2");
+        let newer = make_bundle(
+            AssetPin {
+                url: format!(
+                    "https://huggingface.co/x/y/resolve/{}/{newer_sha}.gguf",
+                    "a".repeat(40)
+                ),
+                file_name: asset::digest_file_name(&newer_sha),
+                sha256: newer_sha,
+                bytes: 604_000_000,
+                special_tokens: Vec::new(),
+                special_tokens_source: None,
+            },
+            mmproj,
+            None,
+        );
+        let state = State::with_manifest(Some(ModelManifest {
+            current: newer,
+            compatible: vec![held],
+        }));
+        let plan = state.plan(
+            dir.path().to_str().unwrap(),
+            &wifi(),
+            wire::AssistIntent::Status,
+            Data::Keep,
+        );
+        assert_eq!(plan.stand, wire::AssistStand::UsePrevious as i32);
+        assert_eq!(plan.offer, wire::AssistOffer::Bundle as i32);
+        assert_eq!(plan.offer_bytes, 604_000_000, "only the base is new");
+        assert!(!plan.update_needed);
+        assert!(
+            !plan.load_path.is_empty(),
+            "the held bundle is the one loaded"
+        );
+        assert!(plan.fetch.is_empty(), "a status check starts no download");
+    }
+
+    #[test]
+    fn a_model_the_release_cannot_use_is_an_update_needed_with_the_whole_bundle_to_fetch() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        write_asset(dir.path(), b"a-retired-model");
+        let plan = State::default().plan(
+            dir.path().to_str().unwrap(),
+            &wifi(),
+            wire::AssistIntent::Status,
+            Data::Keep,
+        );
+        assert_eq!(plan.stand, wire::AssistStand::NeedsModel as i32);
+        assert!(plan.update_needed);
+        let current = asset::current_bundle();
+        assert_eq!(plan.offer_bytes, current.base.bytes + current.mmproj.bytes);
+
+        let empty = tempfile::tempdir().expect("tempdir");
+        let first = State::default().plan(
+            empty.path().to_str().unwrap(),
+            &wifi(),
+            wire::AssistIntent::Status,
+            Data::Keep,
+        );
+        assert!(
+            !first.update_needed,
+            "an empty directory is a first download"
+        );
+    }
+
+    #[cfg(not(debug_assertions))]
+    #[test]
+    fn a_release_build_plans_against_the_committed_manifest_only() {
+        assert!(super::super::dev_manifest::wanted().is_none());
+        let (target, compatible) = State::default().bundles();
+        assert_eq!(&target, asset::current_bundle());
+        assert_eq!(compatible.as_slice(), asset::compatible_bundles());
     }
 
     #[test]
