@@ -152,6 +152,30 @@ internal fun RoomFieldView(
     onChange: (RoomChange) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val accessory = field.accessory
+    if (accessory == null) {
+        RoomFieldBody(field, onTap, onChange, modifier)
+        return
+    }
+    Box(modifier) {
+        RoomFieldBody(field, onTap, onChange, Modifier)
+        Box(Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 6.dp)) {
+            KitLink(
+                label = accessory.label,
+                onClick = { onTap(accessory.selector_id) },
+                modifier = Modifier.testTag(accessory.selector_id),
+            )
+        }
+    }
+}
+
+@Composable
+private fun RoomFieldBody(
+    field: RoomField,
+    onTap: (String) -> Unit,
+    onChange: (RoomChange) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     when {
         field.text != null -> RoomTextField(
             field = field,

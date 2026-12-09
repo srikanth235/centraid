@@ -486,7 +486,19 @@ struct RoomActionsBlock: View {
         let layout = pills.stacked ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 12))
         layout {
             ForEach(pills.actions, id: \.selectorID) { action in
-                if action.primary {
+                if action.link {
+                    Button { onTap(action.selectorID) } label: {
+                        Text(action.label)
+                            .kitType(.row)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(action.destructive ? StateColor.red.text : AppAccent.shell.text)
+                            .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!action.enabled)
+                    .accessibilityIdentifier(action.selectorID)
+                } else if action.primary {
                     KitInkButton(label: action.label, identifier: action.selectorID) {
                         onTap(action.selectorID)
                     }
@@ -1627,7 +1639,8 @@ struct RoomFigureBlock: View {
             .accessibilityLabel(figure.value)
         } else if !figure.value.isEmpty {
             Text(figure.value)
-                .kitType(.title)
+                .kitType(figure.compact ? .row : .title)
+                .fontWeight(figure.compact ? .bold : nil)
                 .modifier(RoomFigureDigits(mono: figure.mono))
                 .foregroundStyle(valueColor)
         }
@@ -1680,23 +1693,29 @@ struct RoomFigureBlock: View {
                     KitHairline(inset: 0)
                         .padding(.top, 8)
                 }
-                HStack(alignment: .top, spacing: 8) {
-                    ForEach(Array(figure.columns.enumerated()), id: \.offset) { _, column in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(column.label)
-                                .kitType(.meta)
-                                .foregroundStyle(Surface.meta)
-                            Text(column.value)
-                                .kitType(.row)
-                                .fontWeight(.semibold)
-                                .monospacedDigit()
-                                .foregroundStyle(RoomToneStyle.color(column.tone, scheme: scheme, accent: accent))
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .accessibilityElement(children: .combine)
-                    }
+                let lines = stride(from: 0, to: figure.columns.count, by: figure.grid ? 2 : max(1, figure.columns.count)).map {
+                    Array(figure.columns[$0..<min($0 + (figure.grid ? 2 : figure.columns.count), figure.columns.count)])
                 }
-                .padding(.top, 4)
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                    HStack(alignment: .top, spacing: 8) {
+                        ForEach(Array(line.enumerated()), id: \.offset) { _, column in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(column.label)
+                                    .kitType(.meta)
+                                    .foregroundStyle(Surface.meta)
+                                Text(column.value)
+                                    .kitType(.row)
+                                    .fontWeight(.semibold)
+                                    .monospacedDigit()
+                                    .foregroundStyle(RoomToneStyle.color(column.tone, scheme: scheme, accent: accent))
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityElement(children: .combine)
+                        }
+                        if figure.grid, line.count < 2 { Color.clear.frame(maxWidth: .infinity) }
+                    }
+                    .padding(.top, 4)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

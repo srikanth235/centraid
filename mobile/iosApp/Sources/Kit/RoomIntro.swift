@@ -10,6 +10,7 @@ struct RoomIntroBlock: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            headCard {
             mark
             Text(intro.title)
                 .kitType(.title)
@@ -28,13 +29,24 @@ struct RoomIntroBlock: View {
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            }
+            if intro.carded, !intro.pointsHeading.isEmpty {
+                Text(intro.pointsHeading)
+                    .kitType(.meta)
+                    .foregroundStyle(Surface.meta)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 24)
+                    .padding(.bottom, 6)
+                    .padding(.leading, 4)
+            }
             VStack(alignment: .leading, spacing: 22) {
                 ForEach(Array(intro.points.enumerated()), id: \.offset) { _, point in
                     pointRow(point)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 36)
+            .modifier(IntroPointsCard(carded: intro.carded))
+            .padding(.top, intro.carded ? 0 : 36)
             Spacer(minLength: 32)
             VStack(spacing: 10) {
                 if intro.hasPrimary {
@@ -55,7 +67,7 @@ struct RoomIntroBlock: View {
                 }
             }
         }
-        .padding(.horizontal, 32)
+        .padding(.horizontal, intro.carded ? CentraidGeometry.pageMargin : 32)
         .padding(.top, 40)
         .padding(.bottom, 24)
         .containerRelativeFrame(.vertical, alignment: .top) { height, _ in height }
@@ -90,5 +102,32 @@ struct RoomIntroBlock: View {
             }
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+private extension RoomIntroBlock {
+    @ViewBuilder
+    func headCard<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        if intro.carded {
+            VStack(spacing: 0) { content() }
+                .frame(maxWidth: .infinity)
+                .padding(20)
+                .kitCard()
+        } else {
+            content()
+        }
+    }
+}
+
+private struct IntroPointsCard: ViewModifier {
+    let carded: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if carded {
+            content.padding(16).kitCard()
+        } else {
+            content
+        }
     }
 }

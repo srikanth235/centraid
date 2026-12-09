@@ -112,6 +112,26 @@ struct RoomFieldView: View {
     }
 
     var body: some View {
+        fieldStack
+            .overlay(alignment: .bottomTrailing) {
+                if field.hasAccessory {
+                    Button { callbacks.tap(field.accessory.selectorID) } label: {
+                        Text(field.accessory.label)
+                            .kitType(.meta)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(AppAccent.shell.text)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.trailing, CentraidGeometry.pageMargin - 4)
+                    .accessibilityIdentifier(field.accessory.selectorID)
+                }
+            }
+    }
+
+    private var fieldStack: some View {
         VStack(alignment: .leading, spacing: 4) {
             switch field.input {
             case .text(let text)?:

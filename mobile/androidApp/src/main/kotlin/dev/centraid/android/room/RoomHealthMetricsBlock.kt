@@ -75,7 +75,7 @@ private fun HealthMetricCard(metric: RoomHealthMetric, onTap: (String) -> Unit, 
             Text(
                 metric.label,
                 style = kitTextStyle(KitType.Meta).copy(fontWeight = FontWeight.SemiBold),
-                color = accent.text,
+                color = if (metric.plain_label) Surface.meta else accent.text,
                 maxLines = 1,
                 modifier = Modifier.weight(1f),
             )

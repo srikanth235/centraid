@@ -233,14 +233,16 @@ internal fun RoomMarkView(
             Box(
                 modifier
                     .size(size)
-                    .clip(RoundedCornerShape((size.value * 0.28f).dp))
-                    .background(hue?.copy(alpha = 0.14f) ?: accent.wash(centraidDark()))
+                    .clip(if (glyph.tinted) CircleShape else RoundedCornerShape((size.value * 0.28f).dp))
+                    .background(
+                        if (glyph.filled) (hue ?: accent.fill) else hue?.copy(alpha = 0.14f) ?: accent.wash(centraidDark()),
+                    )
                     .clearAndSetSemantics { },
                 contentAlignment = Alignment.Center,
             ) {
                 CentraidIcon(
                     iconKey = glyph.icon.ifEmpty { "CheckCircle" },
-                    tint = hue ?: accent.text,
+                    tint = if (glyph.filled) Color.White else hue ?: accent.text,
                     size = (size.value * 0.52f).dp,
                 )
             }
@@ -825,6 +827,22 @@ internal fun RoomActionsBlock(
         .testTag("block-actions")
     val pillContent: @Composable (RowScope?) -> Unit = { row ->
         pills.actions.forEach { action ->
+            if (action.link) {
+                Box(
+                    (if (row != null) with(row) { Modifier.weight(1f) } else Modifier.fillMaxWidth())
+                        .heightIn(min = KitGeometry.ROW_MIN)
+                        .clickable(enabled = action.enabled, role = Role.Button) { onTap(action.selector_id) }
+                        .testTag(action.selector_id.ifEmpty { "link" }),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        action.label,
+                        style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                        color = if (action.destructive) StateColor.Red.text else appAccent("").text,
+                    )
+                }
+                return@forEach
+            }
             val filled = action.primary && action.enabled
             val ink = if (filled) appAccent("").onFill else if (action.destructive) StateColor.Red.text else Surface.ink
             Box(
@@ -1260,7 +1278,8 @@ internal fun RoomFigureBlock(
         } else {
             FigureText(
                 figure.value_,
-                kitTextStyle(KitType.Title).let { if (figure.mono) it.copy(fontFamily = FontFamily.Monospace) else it },
+                (if (figure.compact) kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.Bold) else kitTextStyle(KitType.Title))
+                    .let { if (figure.mono) it.copy(fontFamily = FontFamily.Monospace) else it },
                 roomToneColor(figure.tone),
             )
         }
@@ -1282,16 +1301,19 @@ internal fun RoomFigureBlock(
         }
         if (figure.columns.isNotEmpty()) {
             Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(1.dp).background(Surface.line))
-            Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                figure.columns.forEach { column ->
-                    Column(Modifier.weight(1f)) {
-                        KitText(column.label, KitType.Meta, Surface.meta)
-                        FigureText(
-                            column.value_,
-                            kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
-                            roomToneColor(column.tone),
-                        )
+            figure.columns.chunked(if (figure.grid) 2 else figure.columns.size).forEach { line ->
+                Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                    line.forEach { column ->
+                        Column(Modifier.weight(1f)) {
+                            KitText(column.label, KitType.Meta, Surface.meta)
+                            FigureText(
+                                column.value_,
+                                kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                                roomToneColor(column.tone),
+                            )
+                        }
                     }
+                    if (figure.grid) repeat(2 - line.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }

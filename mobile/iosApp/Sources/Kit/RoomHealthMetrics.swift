@@ -49,7 +49,7 @@ private struct RoomHealthMetricCard: View {
                 Text(metric.label)
                     .kitType(.meta)
                     .fontWeight(metric.icon.isEmpty ? .regular : .semibold)
-                    .foregroundStyle(metric.icon.isEmpty ? Surface.meta : accent.text)
+                    .foregroundStyle(metric.icon.isEmpty || metric.plainLabel ? Surface.meta : accent.text)
                     .lineLimit(stacked ? nil : 1)
                     .fixedSize(horizontal: false, vertical: true)
             }

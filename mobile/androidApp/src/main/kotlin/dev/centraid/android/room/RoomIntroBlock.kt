@@ -1,5 +1,6 @@
 package dev.centraid.android.room
 
+import dev.centraid.android.kit.kitCard
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,10 +43,14 @@ internal fun RoomIntroBlock(intro: RoomIntro, onTap: (String) -> Unit, modifier:
     Column(
         modifier
             .fillMaxWidth()
-            .padding(start = 32.dp, end = 32.dp, top = 40.dp, bottom = 24.dp)
+            .padding(start = if (intro.carded) 16.dp else 32.dp, end = if (intro.carded) 16.dp else 32.dp, top = 40.dp, bottom = 24.dp)
             .testTag("block-intro"),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+      Column(
+        Modifier.fillMaxWidth().then(if (intro.carded) Modifier.kitCard().padding(20.dp) else Modifier),
+        horizontalAlignment = Alignment.CenterHorizontally,
+      ) {
         val markShape = RoundedCornerShape(MARK_SIZE * 27f / 120f)
         Box(
             Modifier
@@ -69,10 +74,20 @@ internal fun RoomIntroBlock(intro: RoomIntro, onTap: (String) -> Unit, modifier:
         if (intro.body.isNotEmpty()) {
             Text(intro.body, style = kitTextStyle(KitType.Row), color = Surface.meta, textAlign = TextAlign.Center)
         }
+      }
+        if (intro.carded && intro.points_heading.isNotEmpty()) {
+            Text(
+                intro.points_heading,
+                style = kitTextStyle(KitType.Meta),
+                color = Surface.meta,
+                modifier = Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 6.dp, start = 4.dp),
+            )
+        }
         Column(
             Modifier
                 .fillMaxWidth()
-                .padding(top = 36.dp),
+                .padding(top = if (intro.carded) 0.dp else 36.dp)
+                .then(if (intro.carded) Modifier.kitCard().padding(16.dp) else Modifier),
             verticalArrangement = Arrangement.spacedBy(22.dp),
         ) {
             intro.points.forEach { IntroPoint(it) }
