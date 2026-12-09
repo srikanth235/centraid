@@ -954,7 +954,7 @@ impl RoomScreen for TouchPage {
                 blocks::tile(&mut b.sel, id, &count.to_string(), &label, mark, handler)
             })
             .collect();
-        let mut out = vec![blocks::tiles(tiles)];
+        let mut out = vec![blocks::compact_tiles(tiles)];
 
         let reconnect_rows: Vec<wire::RoomBlock> = due
             .iter()
@@ -1075,7 +1075,8 @@ fn touch_section(
     rows: Vec<wire::RoomBlock>,
     empty: &str,
 ) -> wire::RoomBlock {
-    let mut section = blocks::section(&mut b.sel, id, heading);
+    let mut section =
+        blocks::section(&mut b.sel, id, heading).style(wire::RoomSectionStyle::Eyebrow);
     if count > 0 {
         section = section.count_label(&count.to_string());
     }
@@ -1927,9 +1928,23 @@ impl RoomScreen for PersonDetail {
                     .then_with(|| a.id.cmp(&c.id))
             });
             if !is_self {
-                let reach = reach_actions(&mut b.sel, &points);
+                let mut reach = reach_actions(&mut b.sel, &points);
                 if !reach.is_empty() {
-                    blocks_out.push(blocks::action_pills(reach));
+                    let mut log = blocks::action(
+                        &mut b.sel,
+                        "reach/log",
+                        &words::catch_up(EN),
+                        "Activity",
+                        Handler::Tag("catch_up".to_owned()),
+                    );
+                    log.primary = true;
+                    reach.push(log);
+                    if let Some(wire::room_block::Kind::Hero(hero)) =
+                        blocks_out.first_mut().and_then(|first| first.kind.as_mut())
+                    {
+                        hero.primary = None;
+                    }
+                    blocks_out.push(blocks::round_actions(reach));
                 }
             }
             let facts: Vec<wire::RoomFact> = points

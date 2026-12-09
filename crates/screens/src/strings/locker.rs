@@ -138,6 +138,8 @@ catalog! {
     plain editor_reprompt = ("Ask before showing", "Ask before showing");
     plain reprompt_reason = ("Confirm it's you to view or copy this item.", "Confirm it's you to view or copy this item.");
     plain code_label = ("Verification code", "Verification code");
+    plain fact_show = ("Show", "Show");
+    plain fact_hide = ("Hide", "Hide");
     plain code_copy = ("Copy", "Copy");
     plain code_said = ("{label} {digits}, {seconds} seconds left", "{label} {digits}, {seconds} seconds left");
 

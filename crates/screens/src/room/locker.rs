@@ -1095,7 +1095,12 @@ impl RoomScreen for LockerDetailRoom {
         }
         blocks_out.extend(code_blocks);
         if !own_facts.is_empty() {
-            blocks_out.push(blocks::facts(own_facts));
+            blocks_out.push(blocks::text_key_facts(
+                own_facts,
+                &words::code_copy(EN),
+                &words::fact_show(EN),
+                &words::fact_hide(EN),
+            ));
         }
         if holds_secret {
             blocks_out.push(blocks::prose(&words::item_reveal_hint(EN)));

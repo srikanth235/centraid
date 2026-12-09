@@ -62,7 +62,7 @@ pub fn grid(sel: &mut Sel, locale: Locale, counts: LockerCounts, trash: &str) ->
             "cards",
             words::tile_cards(locale),
             counts.cards,
-            ("Receipt", "violet"),
+            ("Card", "violet"),
             Handler::Tag("type:card".to_owned()),
         ),
         tile(

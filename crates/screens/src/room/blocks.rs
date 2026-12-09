@@ -434,6 +434,12 @@ impl Row {
     }
 
     #[must_use]
+    pub fn current(mut self, current: bool) -> Self {
+        self.0.current = current;
+        self
+    }
+
+    #[must_use]
     pub fn meta(mut self, meta: &str) -> Self {
         self.0.meta = meta.to_owned();
         self
@@ -726,6 +732,24 @@ pub fn inline_facts(facts: Vec<wire::RoomFact>) -> wire::RoomBlock {
     block(B::Facts(wire::RoomFacts {
         facts,
         inline: true,
+        ..wire::RoomFacts::default()
+    }))
+}
+
+/// Facts whose copy, reveal and hide controls are text keys ("Copy", "Show", "Hide").
+#[must_use]
+pub fn text_key_facts(
+    facts: Vec<wire::RoomFact>,
+    copy: &str,
+    reveal: &str,
+    hide: &str,
+) -> wire::RoomBlock {
+    block(B::Facts(wire::RoomFacts {
+        facts,
+        copy_label: copy.to_owned(),
+        reveal_label: reveal.to_owned(),
+        hide_label: hide.to_owned(),
+        ..wire::RoomFacts::default()
     }))
 }
 
@@ -970,7 +994,29 @@ pub fn tile(
 
 #[must_use]
 pub fn tiles(tiles: Vec<wire::RoomTile>) -> wire::RoomBlock {
-    block(B::Tiles(wire::RoomTiles { tiles }))
+    block(B::Tiles(wire::RoomTiles {
+        tiles,
+        compact: false,
+    }))
+}
+
+/// Tiles drawn compact, two to a row.
+#[must_use]
+pub fn compact_tiles(tiles: Vec<wire::RoomTile>) -> wire::RoomBlock {
+    block(B::Tiles(wire::RoomTiles {
+        tiles,
+        compact: true,
+    }))
+}
+
+/// Round glyph buttons with the label beneath; the `primary` one is filled.
+#[must_use]
+pub fn round_actions(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
+    block(B::Actions(wire::RoomActions {
+        actions,
+        stacked: false,
+        round: true,
+    }))
 }
 
 #[must_use]
@@ -1019,6 +1065,7 @@ pub fn action_pills(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
     block(B::Actions(wire::RoomActions {
         actions,
         stacked: false,
+        round: false,
     }))
 }
 
@@ -1028,6 +1075,7 @@ pub fn action_stack(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
     block(B::Actions(wire::RoomActions {
         actions,
         stacked: true,
+        round: false,
     }))
 }
 
