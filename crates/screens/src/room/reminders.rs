@@ -399,7 +399,7 @@ pub(super) fn task_row_full(
             sel,
             &format!("{prefix}/{id}/menu/select"),
             &shared::menu_select(EN),
-            Handler::SelectMode(true),
+            Handler::SelectWith(id.to_owned()),
         ));
     }
     if !extra.sections.is_empty() {

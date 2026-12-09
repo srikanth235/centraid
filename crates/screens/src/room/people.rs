@@ -385,7 +385,7 @@ fn person_row_menu(sel: &mut Sel, id: &str, starred: bool) -> wire::RoomMenu {
             sel,
             &format!("row/{id}/menu/select"),
             &words::menu_select(EN),
-            Handler::SelectMode(true),
+            Handler::SelectWith(id.to_owned()),
         ),
         trash,
     ];

@@ -1023,7 +1023,7 @@ fn selection_row(sel: &mut super::selector::Sel, row: SelectionRow<'_>) -> wire:
             sel,
             &format!("row/{id}/menu/select"),
             &shared::menu_select(EN),
-            Handler::SelectMode(true),
+            Handler::SelectWith(id.to_owned()),
         ));
         let mut trash = blocks::menu_item(
             sel,

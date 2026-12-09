@@ -356,7 +356,7 @@ fn note_row_menu(sel: &mut Sel, prefix: &str, note: &reads::NoteRow) -> wire::Ro
             sel,
             &format!("{prefix}/{id}/menu/select"),
             &words::menu_select(EN),
-            Handler::SelectMode(true),
+            Handler::SelectWith(id.to_owned()),
         ),
         trash,
     ];
@@ -552,12 +552,90 @@ fn snippet_of(head: &str, title: &str) -> String {
                     break;
                 }
             }
-            super::search_view::unlinked(line.trim_start_matches('#').trim())
+            untagged(&super::search_view::unlinked(
+                line.trim_start_matches('#').trim(),
+            ))
         })
         .filter(|line| !line.is_empty())
         .find(|line| line != title.trim())
         .map(|line| line.chars().take(120).collect())
         .unwrap_or_default()
+}
+
+/// A note's search row says why it matched (nothing for its title, which shows it), then when it
+/// was edited and where it is filed.
+fn say_why(b: &mut Build<'_>, content: &mut [wire::RoomBlock], term: &str) {
+    let hits: Vec<centraid_search::Target> = b.ui.search_hits().to_vec();
+    let books = notebook_titles(b);
+    let wanted = term.trim().to_lowercase();
+    for block in content {
+        let Some(wire::room_block::Kind::Section(section)) = block.kind.as_mut() else {
+            continue;
+        };
+        for row in &mut section.blocks {
+            let Some(wire::room_block::Kind::Row(row)) = row.kind.as_mut() else {
+                continue;
+            };
+            let Some(hit) = hits
+                .iter()
+                .find(|hit| hit.entity == "note" && row.selector_id.ends_with(&hit.id))
+            else {
+                continue;
+            };
+            let Some(note) = b
+                .run(&reads::BY_ID, &Args::new().text("id", &hit.id))
+                .ok()
+                .and_then(|answer| answer.rows.into_iter().next())
+            else {
+                continue;
+            };
+            let book = note.parent_id.as_ref().and_then(|id| books.get(id));
+            if hit.in_earlier_version {
+                row.snippet = shared::search_in_earlier_version(EN);
+                row.snippet_highlights.clear();
+            } else if !hit.title_highlights.is_empty() {
+                row.snippet.clear();
+                row.snippet_highlights.clear();
+            } else if row.snippet.is_empty() {
+                let tag = b
+                    .run(&reads::NOTE_TAGS, &Args::new().text("id", &hit.id))
+                    .ok()
+                    .and_then(|answer| {
+                        answer
+                            .rows
+                            .into_iter()
+                            .find(|tag| tag.title.to_lowercase().contains(&wanted))
+                    });
+                row.snippet = match (tag, book) {
+                    (Some(tag), _) => fill(&words::search_tagged(EN), &[("tag", &tag.title)]),
+                    (None, Some(book)) if book.to_lowercase().contains(&wanted) => {
+                        fill(&words::search_in_book(EN), &[("title", book)])
+                    }
+                    _ => String::new(),
+                };
+            }
+            let edited = fill(
+                &words::search_edited(EN),
+                &[("date", &short_day(b.door, &note.updated_at))],
+            );
+            row.meta = match book {
+                Some(book) => format!("{edited} · {book}"),
+                None => edited,
+            };
+        }
+    }
+}
+
+/// The line without its inline `#tags`: they are the note's tags, not its words.
+fn untagged(line: &str) -> String {
+    line.split_whitespace()
+        .filter(|word| {
+            !word
+                .strip_prefix('#')
+                .is_some_and(|tag| tag.starts_with(char::is_alphabetic))
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// How many of the body's checklist items are done, when it has any.
@@ -883,6 +961,7 @@ impl RoomScreen for NotesList {
         let mut content = Vec::new();
         if !term.is_empty() {
             content = search_view::rows(&mut b.sel, b.ui, selecting);
+            say_why(b, &mut content, &term);
             if content.is_empty() {
                 let body = fill(&words::empty_search_body(EN), &[("term", &term)]);
                 content.push(blocks::empty(
@@ -1782,19 +1861,19 @@ impl RoomScreen for JournalEntryForm {
     }
 }
 
-/// The line under a note's title: its notebook and when it was edited, or a journal entry's day
-/// and mood.
-fn editor_line(b: &mut Build<'_>, note: &reads::NoteDetail) -> Option<String> {
-    let line = editor_when(b, note);
-    let about = b
-        .run(&reads::ABOUT, &Args::new().text("id", &note.id))
+/// What the note is about, as the chip above its title.
+fn about_chips(b: &mut Build<'_>, note: &reads::NoteDetail) -> Vec<wire::RoomChip> {
+    b.run(&reads::ABOUT, &Args::new().text("id", &note.id))
         .ok()
         .and_then(|answer| answer.rows.into_iter().next())
-        .map(|about| fill(&words::about_line(EN), &[("title", &about.title)]));
-    match (about, line) {
-        (Some(about), Some(line)) => Some(format!("{about} · {line}")),
-        (about, line) => about.or(line),
-    }
+        .map(|about| {
+            blocks::chip(
+                &fill(&words::about_line(EN), &[("title", &about.title)]),
+                wire::RoomTone::Neutral,
+            )
+        })
+        .into_iter()
+        .collect()
 }
 
 /// The journal day and mood, else the notebook the note is in.
@@ -1840,6 +1919,9 @@ struct NoteEditor {
     conflict: bool,
     trigger: Option<(String, String)>,
     pins: Vec<(String, String)>,
+    /// The page was opened to write a new note, so it keeps asking for the keyboard after its
+    /// first save gives it the note's own key.
+    born_new: bool,
 }
 
 impl NoteEditor {
@@ -1859,6 +1941,7 @@ impl NoteEditor {
             conflict: false,
             trigger: None,
             pins: Vec::new(),
+            born_new: true,
         }
     }
 
@@ -1877,6 +1960,7 @@ impl NoteEditor {
             conflict: false,
             trigger: None,
             pins: Vec::new(),
+            born_new: false,
         }
     }
 }
@@ -1893,6 +1977,7 @@ impl RoomScreen for NoteEditor {
         let mut starred = false;
         let mut counts = MenuCounts::default();
         let mut subtitle: Option<String> = None;
+        let mut chips = Vec::new();
         let mut edited: Option<String> = None;
         let mut assets_blocks = Vec::new();
         let mut footer_blocks = Vec::new();
@@ -1930,7 +2015,8 @@ impl RoomScreen for NoteEditor {
                 self.loaded = true;
             }
             starred = note.starred;
-            subtitle = editor_line(b, &note);
+            subtitle = editor_when(b, &note);
+            chips = about_chips(b, &note);
             edited = Some(super::timeline::edited_when(b.door, &note.updated_at));
             let arrived_label = note.arrived_label;
 
@@ -2011,10 +2097,15 @@ impl RoomScreen for NoteEditor {
             }
         }
 
-        let suggest = self
+        let mut suggest = self
             .trigger
             .clone()
             .map(|(trig, query)| super::mention::sheet(b, "suggest", trig, query));
+        if let (Some(sheet), Some(own)) = (suggest.as_mut(), self.id.as_deref()) {
+            sheet
+                .candidates
+                .retain(|candidate| !candidate.selector_id.ends_with(own));
+        }
 
         let rich = rich_lines(b, self.id.as_deref(), &self.body);
         let editor_sel = blocks::canvas(&mut b.sel, "editor", "editor");
@@ -2025,7 +2116,7 @@ impl RoomScreen for NoteEditor {
             rev: self.rev,
             base_revision_id: base_rev,
             read_only: false,
-            focused: self.body.is_empty(),
+            focused: self.born_new || self.body.is_empty(),
             autosave: Some(wire::RoomAutosave {
                 phase: self.autosave_phase as i32,
                 label: match (self.autosave_phase, &edited) {
@@ -2051,6 +2142,7 @@ impl RoomScreen for NoteEditor {
             assets: assets_blocks,
             rich,
             body_only: false,
+            chips,
         });
 
         let mut blocks_out = vec![editor_block];
@@ -2467,6 +2559,14 @@ impl RoomScreen for NoteAttachmentsSheet {
                     Handler::Tag(format!("asset:{}", asset.id)),
                     "notes",
                 );
+                item.remove_selector_id = b.sel.on(
+                    format!("asset/{}/remove", asset.id),
+                    Handler::Act(Act::new(
+                        "note.asset_remove",
+                        json!({ "id": self.id, "asset_id": asset.id }),
+                    )),
+                );
+                item.remove_label = fill(&shared::link_remove_named(EN), &[("title", &asset.name)]);
                 if image {
                     item.mark = Some(blocks::thumb_mark(&asset.blob, &asset.name, "notes"));
                 }
@@ -2474,9 +2574,14 @@ impl RoomScreen for NoteAttachmentsSheet {
             }
         }
         let add_menu = super::attachments::add_menu(&mut b.sel);
+        let count = items.len() as u64;
+        let mut block = blocks::attachments(items, Some(add_menu));
+        if let Some(wire::room_block::Kind::Attachments(held)) = block.kind.as_mut() {
+            held.heading = shared::footer_attachments_count(EN, count);
+        }
         room(wire::RoomKind::Sheet, &self.key())
             .title(&title)
-            .ready(vec![blocks::attachments(items, Some(add_menu))])
+            .ready(vec![block])
             .build()
     }
 

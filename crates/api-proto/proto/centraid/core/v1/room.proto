@@ -1681,6 +1681,8 @@ message RoomNoteEditor {
   repeated RoomRichLine rich = 11;
   // The words alone, with no title line (a text document, whose name is its file's).
   bool body_only = 12;
+  // Drawn above the title: what the note is about ("About · Maya").
+  repeated RoomChip chips = 13;
 }
 
 enum RoomChartMark {

@@ -280,14 +280,18 @@ fn unlinked_mentions(b: &mut Build<'_>, id: &str) -> Option<wire::RoomBlock> {
         let Some(source) = names.ok().and_then(|answer| answer.rows.into_iter().next()) else {
             continue;
         };
+        let name = if source.title.trim().is_empty() {
+            shared::trash_untitled(EN)
+        } else {
+            source.title
+        };
         rows.push(
             blocks::row(
                 &mut b.sel,
                 &format!("unlinked/{}", source.id),
-                &source.title,
+                &name,
                 Handler::Tag(format!("mention:add:{}", source.id)),
             )
-            .meta(&kind_word(&hit.entity))
             .trailing(&shared::link_it(EN), wire::RoomTone::Accent)
             .build(),
         );
