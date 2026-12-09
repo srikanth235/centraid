@@ -3281,7 +3281,7 @@ fn build_composable_s12(
                     3 => (
                         "calendar",
                         format!("how many meetings are on my calendar {dt}?"),
-                        "calc(find(event, starts=@d1), count)".to_owned(),
+                        "calc(find(event, start=@d1), count)".to_owned(),
                         true,
                     ),
                     4 => (
