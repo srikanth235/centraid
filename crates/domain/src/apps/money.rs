@@ -724,7 +724,13 @@ const BALANCE_PARAMS: &[Param] = &[
     param("account", ParamTy::Id),
     param("after_day", ParamTy::Text),
 ];
+const SPENDING_WINDOW_PARAMS: &[Param] = &[
+    param("account", ParamTy::OptId),
+    param("from_day", ParamTy::Text),
+    param("to_day", ParamTy::Text),
+];
 const SPENDING_PARAMS: &[Param] = &[
+    param("account", ParamTy::OptId),
     param("category", ParamTy::Id),
     param("from_day", ParamTy::Text),
     param("to_day", ParamTy::Text),
@@ -1315,7 +1321,7 @@ pub const SPENDING_BY_CATEGORY: Read<SpendingTotal> = read(
               CROSS JOIN txn t ON t.id = s.txn_id \
               CROSS JOIN entity e ON e.id = t.id \
               WHERE a.currency > :after_currency AND s.category_id = :category \
-                AND t.account_id = a.id \
+                AND t.account_id = a.id AND (:account = x'' OR a.id = :account) \
                 AND t.posted_on >= :from_day AND t.posted_on <= :to_day \
                 AND t.status = 'posted' \
                 AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.outflow_id = t.id) \
@@ -1341,12 +1347,13 @@ pub const SPENDING_UNCATEGORIZED: Read<SpendingTotal> = read(
               CROSS JOIN txn t INDEXED BY txn_by_account_day ON t.account_id = a.id \
               CROSS JOIN entity e ON e.id = t.id \
               WHERE a.currency > :after_currency AND t.posted_on >= :from_day AND t.posted_on <= :to_day \
+                AND (:account = x'' OR a.id = :account) \
                 AND t.status = 'posted' AND t.amount_minor < 0 \
                 AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.outflow_id = t.id) \
                 AND e.deleted_at IS NULL \
                 AND NOT EXISTS (SELECT 1 FROM txn_split s WHERE s.txn_id = t.id) \
               GROUP BY a.currency ORDER BY a.currency ASC LIMIT :n",
-        params: WINDOW_PARAMS,
+        params: SPENDING_WINDOW_PARAMS,
         reads: &["txn", "account", "txn_split", "transfer"],
         across: &["entity"],
         bound: DEFAULT_PAGE,

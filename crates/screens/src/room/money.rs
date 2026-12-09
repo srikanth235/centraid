@@ -557,10 +557,13 @@ fn month_overview(
     ];
     let mut out = vec![blocks::figure_block(figure)];
 
-    if let Ok(uncategorized) = read_all_currency_pages(b, &reads::SPENDING_UNCATEGORIZED, window)
-        && let Some(row) = uncategorized
-            .into_iter()
-            .find(|row| row.currency == currency && row.line_count > 0)
+    if let Ok(uncategorized) = read_all_currency_pages(
+        b,
+        &reads::SPENDING_UNCATEGORIZED,
+        window.text("account", ""),
+    ) && let Some(row) = uncategorized
+        .into_iter()
+        .find(|row| row.currency == currency && row.line_count > 0)
     {
         let amount = fmt_minor(row.total_minor.abs(), &currency);
         out.push(
@@ -1388,6 +1391,7 @@ impl RoomScreen for ActivityRoom {
 #[derive(Default)]
 struct SpendingRoom {
     year_month: Option<(i32, u32)>,
+    account_filter: Option<String>,
 }
 
 impl SpendingRoom {
@@ -1423,6 +1427,11 @@ impl RoomScreen for SpendingRoom {
             Ok(rows) => rows,
             Err(refused) => return failed(b, &refused.0),
         };
+        let accounts = match read_all_app_pages(b, &reads::ACCOUNTS) {
+            Ok(rows) => rows,
+            Err(refused) => return failed(b, &refused.0),
+        };
+        let account = self.account_filter.clone().unwrap_or_default();
         let budgets = match b.run(
             &reads::BUDGETS_FOR_MONTH,
             &Args::new().text("month", ym_string(year, month)),
@@ -1441,13 +1450,14 @@ impl RoomScreen for SpendingRoom {
         let mut groups: BTreeMap<String, CurrencySpend> = BTreeMap::new();
         let Some(budget_total) = budgets
             .iter()
-            .filter(|budget| budget.currency == currency)
+            .filter(|budget| account.is_empty() && budget.currency == currency)
             .try_fold(0_i64, |sum, budget| sum.checked_add(budget.amount_minor))
         else {
             return failed(b, &shared::read_failed(EN));
         };
         groups.entry(currency.clone()).or_default().budget = budget_total;
         let window = Args::new()
+            .text("account", &account)
             .text("from_day", &from_day)
             .text("to_day", &to_day);
         for cat in &categories {
@@ -1607,16 +1617,51 @@ impl RoomScreen for SpendingRoom {
             );
         }
 
-        room(wire::RoomKind::AppPlace, SPENDING)
+        let mut items = vec![blocks::menu_item(
+            &mut b.sel,
+            "filter/account/all",
+            &words::filter_all_accounts(EN),
+            Handler::Tag("filter:account:all".to_owned()),
+        )];
+        items[0].checked = account.is_empty();
+        for acc in &accounts {
+            let mut item = blocks::menu_item(
+                &mut b.sel,
+                &format!("filter/account/{}", acc.id),
+                &acc.title,
+                Handler::Tag(format!("filter:account:{}", acc.id)),
+            );
+            item.checked = acc.id == account;
+            items.push(item);
+        }
+        let menu = blocks::menu(
+            "money/spending/filter",
+            vec![blocks::menu_section(
+                &words::filter_section_account(EN),
+                items,
+            )],
+            &mut b.sel,
+        );
+        let mut frame = room(wire::RoomKind::AppPlace, SPENDING)
             .title(&words::spending_title(EN))
-            .band(money_band(&mut b.sel, SPENDING))
-            .ready(blocks_out)
-            .build()
+            .filter(&mut b.sel, menu, b.ui)
+            .band(money_band(&mut b.sel, SPENDING));
+        if let Some(chosen) = accounts.iter().find(|acc| acc.id == account) {
+            frame = frame.scope(
+                &mut b.sel,
+                &chosen.title,
+                Handler::Tag("filter:account:all".to_owned()),
+            );
+        }
+        frame.ready(blocks_out).build()
     }
 
     fn on(&mut self, _e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         if let Some(outcome) = handle_band_nav(tag) {
             return outcome;
+        }
+        if let Some(id) = tag.strip_prefix("filter:account:") {
+            self.account_filter = (id != "all").then(|| id.to_owned());
         }
         if tag == "month"
             && let Input::Option(value) = input
@@ -1695,6 +1740,7 @@ impl TargetSheet {
             b,
             &reads::SPENDING_BY_CATEGORY,
             Args::new()
+                .text("account", "")
                 .text("category", category_id)
                 .text("from_day", &from_day)
                 .text("to_day", &to_day),
@@ -6098,6 +6144,7 @@ impl RoomScreen for BudgetsRoom {
                     b,
                     &reads::SPENDING_BY_CATEGORY,
                     Args::new()
+                        .text("account", "")
                         .text("category", &bg.category_id)
                         .text("from_day", &from_day)
                         .text("to_day", &to_day),
