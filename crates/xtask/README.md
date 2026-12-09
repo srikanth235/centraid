@@ -13,6 +13,7 @@ cargo xtask release <subcommand>     # classify, matrix, prepare, publish, resta
 cargo xtask design [--check]         # every design artifact from design/tokens.toml (shells, sites, tokens.css, parts, dark mockups); --check fails on any stale file, board finding or site-lint finding
 cargo xtask doc-links                # every relative markdown link and in-repo anchor resolves
 cargo xtask repo-root                # which tree the path-based rules will scan
+cargo xtask backup-fake <condition>  # the real gateway answering one named condition, to pair a phone with (test tooling; .claude/skills/backup/harness.md)
 cargo xtask artifact-key --triple <t>  # the prebuilt core's cache key
 ```
 

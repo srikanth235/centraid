@@ -10,7 +10,7 @@
 //! consult it are each behind the same attribute. `cargo xtask rules` fails if
 //! either is not.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::server::store::StageError;
@@ -45,6 +45,12 @@ pub struct Knobs {
     on_staged: Mutex<Option<StagedHook>>,
     on_committed: Mutex<Option<CommittedHook>>,
     committed: AtomicU64,
+    protocol: AtomicU32,
+    rot_over: AtomicU64,
+    rotted: AtomicBool,
+    refuse_over: AtomicU64,
+    slow_over: AtomicU64,
+    slow_ms: AtomicU64,
 }
 
 impl core::fmt::Debug for Knobs {
@@ -63,6 +69,55 @@ impl Knobs {
     /// Refuse every upload `TOO_LARGE` until told otherwise.
     pub fn pretend_too_large(&self, too_large: bool) {
         self.too_large.store(too_large, Ordering::SeqCst);
+    }
+
+    /// Answer `Info` with `protocol` instead of the gateway's own: an operator who never updated
+    /// this gateway. `0` takes it away.
+    pub fn answer_protocol(&self, protocol: u32) {
+        self.protocol.store(protocol, Ordering::SeqCst);
+    }
+
+    /// The protocol `Info` must carry in place of `real`.
+    pub(crate) fn protocol_or(&self, real: u32) -> u32 {
+        match self.protocol.load(Ordering::SeqCst) {
+            0 => real,
+            pretended => pretended,
+        }
+    }
+
+    /// Flip one bit of the first object of at least `bytes` bytes stored from now, once it is on
+    /// disk: a disk that rots a piece after the gateway said it holds it. `0` takes it away.
+    pub fn rot_first_object_over(&self, bytes: u64) {
+        self.rotted.store(false, Ordering::SeqCst);
+        self.rot_over.store(bytes, Ordering::SeqCst);
+    }
+
+    /// Whether an object of `size` bytes just committed must rot.
+    pub(crate) fn rots(&self, size: u64) -> bool {
+        let over = self.rot_over.load(Ordering::SeqCst);
+        over != 0 && size >= over && !self.rotted.swap(true, Ordering::SeqCst)
+    }
+
+    /// Let `pretend_full` and `pretend_too_large` refuse only frames longer than `bytes`: a disk
+    /// with room for the small ones, a gateway whose limit is below a photo's size. `0` refuses
+    /// every frame.
+    pub fn refuse_frames_over(&self, bytes: u64) {
+        self.refuse_over.store(bytes, Ordering::SeqCst);
+    }
+
+    /// Answer every read of an object longer than `over` bytes only after `delay_ms`: a gateway
+    /// on a slow link, so a restore that takes minutes stays on its screen long enough to look
+    /// at. `delay_ms` of `0` takes it away. A delay, never a wait for a clock a test asserts on.
+    pub fn slow_reads(&self, over: u64, delay_ms: u64) {
+        self.slow_over.store(over, Ordering::SeqCst);
+        self.slow_ms.store(delay_ms, Ordering::SeqCst);
+    }
+
+    /// How long a read of `size` bytes must wait.
+    pub(crate) fn read_delay(&self, size: u64) -> Option<std::time::Duration> {
+        let ms = self.slow_ms.load(Ordering::SeqCst);
+        (ms != 0 && size > self.slow_over.load(Ordering::SeqCst))
+            .then(|| std::time::Duration::from_millis(ms))
     }
 
     /// Make `exists` answer that every name is held, whatever the disk holds:
@@ -146,6 +201,9 @@ impl Knobs {
 
     /// Whether staging must be refused, and how.
     pub(crate) fn refusing(&self, limit: u64) -> Option<StageError> {
+        if limit <= self.refuse_over.load(Ordering::SeqCst) {
+            return None;
+        }
         if self.full.load(Ordering::SeqCst) {
             return Some(StageError::DiskFull);
         }

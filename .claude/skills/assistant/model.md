@@ -33,4 +33,4 @@ On device, bundle activation follows: free-space check -> resumable `.part` down
 
 ## Debug-Only Loaders
 
-Debug builds support `CENTRAID_DEV_MODEL` and `CENTRAID_DEV_CHAT_SCRIPT` solely under `#[cfg(debug_assertions)]`. [`crates/xtask/src/dev_paths.rs`](../../../crates/xtask/src/dev_paths.rs) scans both source and release artifacts to ensure none of those strings can ship in a release build.
+Debug builds support `CENTRAID_DEV_MODEL`, `CENTRAID_DEV_CHAT_SCRIPT` and `CENTRAID_DEV_MODEL_MANIFEST` (a manifest other than `model.json`, see [debug-states.md](debug-states.md)) solely under `#[cfg(debug_assertions)]`. [`crates/xtask/src/dev_paths.rs`](../../../crates/xtask/src/dev_paths.rs) scans both source and release artifacts to ensure none of those strings can ship in a release build.

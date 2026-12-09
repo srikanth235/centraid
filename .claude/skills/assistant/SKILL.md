@@ -1,7 +1,7 @@
 ---
 name: assistant
 description: >-
-  How does the on-device assistant work, and how do I change it? Use for Chat, the Unified Partial IR and Provenance GBNF contract, SQLite SAVEPOINT previews, the unified (base, mmproj, adapter) bundle pin, datagen, Q4_0 Meta-LoRA training, S1-S12 evaluation, and safety rules.
+  How does the on-device assistant work, and how do I change it? Use for Chat, reaching its model states on a debug build, the Unified Partial IR and Provenance GBNF contract, SQLite SAVEPOINT previews, the unified (base, mmproj, adapter) bundle pin, datagen, Q4_0 Meta-LoRA training, S1-S12 evaluation, and safety rules.
 ---
 
 # Assistant
@@ -14,6 +14,7 @@ It runs on the phone (`Qwen3.5-0.8B` via `crates/assist-llama`), previews every 
 | Following a turn, `SAVEPOINT` previews, `@s*` working sets, or chat screens | [runtime.md](runtime.md) |
 | Changing the Unified Partial IR, Provenance GBNF, micro-cards, or `PROTOCOL_HASH` | [contract.md](contract.md) |
 | The unified bundle pin (`model.json`), embedded GGUF lineage, `assist-drift`, or debug loaders | [model.md](model.md) |
+| Reaching a board's state on a debug build (model update, checking, chats error, reminders paused) | [debug-states.md](debug-states.md) |
 | Training data (`crates/datagen`), contrastive/meta-schema diversity, or OCR fixtures | [data.md](data.md) |
 | The `Q4_0` Meta-LoRA trainer (`experiments/adapter-train`) | [training.md](training.md) |
 | `S1`–`S12` scoring, paired `z >= 2.0` comparison, and sensitive-action gates | [eval.md](eval.md) |

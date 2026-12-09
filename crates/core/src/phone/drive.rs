@@ -850,9 +850,18 @@ pub(crate) fn run_cancellable(
                 match retention::collect(&env, &reached.store).map_err(plane_error)? {
                     retention::Collected::Done { .. } => {
                         engine::housekeeping(&env, &[]).map_err(plane_error)?;
+                        let held = super::held_entries(&reached.store).ok();
                         plane.note(&reached.gateway.gateway_id, |notes| {
                             notes.collected_ms = now_ms;
                             notes.manifest_unreadable = false;
+                            if let Some(held) = held {
+                                notes.held_count = u32::try_from(held.len()).unwrap_or(u32::MAX);
+                                notes.held_purge_at_ms = held
+                                    .iter()
+                                    .filter_map(|entry| i64::try_from(entry.purge_after_ms).ok())
+                                    .min()
+                                    .unwrap_or(0);
+                            }
                         });
                     }
                     retention::Collected::Pending { .. } => {}

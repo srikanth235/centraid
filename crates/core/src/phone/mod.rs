@@ -1,5 +1,6 @@
 pub(crate) mod backup_reads;
 pub mod check;
+mod dev_adopt;
 pub mod drive;
 pub mod fetch;
 pub mod link;
@@ -861,6 +862,24 @@ pub fn gateway_tokens(
 /// week, so an Undo is not undone by the next pass.
 const UNDO_KEEP_MS: u64 = centraid_vault::backup::engine::UNDO_KEEP_MS;
 
+/// Every delete a gateway is holding for this vault, in the gateway's order.
+pub(crate) fn held_entries(
+    store: &link::GatewayStore,
+) -> Result<Vec<centraid_vault::backup::store::HeldEntry>> {
+    use centraid_vault::backup::store::Store as _;
+    let mut entries = Vec::new();
+    let mut after = None;
+    loop {
+        let page = store.held(after.as_ref(), 200).map_err(store_error)?;
+        let Some(last) = page.last().map(|entry| entry.name) else {
+            break;
+        };
+        entries.extend(page);
+        after = Some(last);
+    }
+    Ok(entries)
+}
+
 /// **Lift every hold a gateway has for this vault** (`undo_held`, #1191, E6), signed by the vault
 /// key, and remember the names so retention does not delete them again at once.
 ///
@@ -892,16 +911,10 @@ pub fn undo_held(
     let store =
         link::GatewayStore::for_gateway(&row, token, keyring.vault.identity.signing(), runtime)?;
     // THE NAMES FIRST, so retention knows what the Undo restored.
-    let mut names = Vec::new();
-    let mut after = None;
-    loop {
-        let page = store.held(after.as_ref(), 200).map_err(store_error)?;
-        let Some(last) = page.last().map(|entry| entry.name) else {
-            break;
-        };
-        names.extend(page.iter().map(|entry| entry.name));
-        after = Some(last);
-    }
+    let names: Vec<_> = held_entries(&store)?
+        .iter()
+        .map(|entry| entry.name)
+        .collect();
     let restored = store.undo(None).map_err(store_error)?;
     state
         .undone_add(

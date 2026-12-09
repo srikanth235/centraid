@@ -943,6 +943,8 @@ enum RoomTextKind {
   ROOM_TEXT_KIND_PHONE = 4;
   ROOM_TEXT_KIND_URL = 5;
   ROOM_TEXT_KIND_NUMBER = 6;
+  // A search box in a sheet: a magnifier in the box, the field's `hint` as its placeholder, no label.
+  ROOM_TEXT_KIND_SEARCH = 7;
   // A document's own text: monospace, no autocorrect, growing with its lines.
   ROOM_TEXT_KIND_SOURCE = 60;
 }
@@ -1097,6 +1099,7 @@ message RoomExplicitSave {
 message RoomForm {
   repeated RoomField fields = 1;
   repeated RoomRepeat repeats = 2;
+  // Neither set: the fields send as they change and the form draws no save line (a search box).
   oneof save {
     RoomAutosave autosave = 3;
     RoomExplicitSave explicit = 4;

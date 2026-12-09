@@ -182,6 +182,7 @@ fn a_full_gateway_is_named_and_pending_items_resume_when_space_returns() {
         row(&backed, &id).reach,
         wire::WaitReason::Unspecified as i32
     );
+    assert_eq!(row(&backed, &id).refused_limit_bytes, 0);
 }
 
 #[test]
@@ -204,12 +205,108 @@ fn a_refusal_is_read_as_the_reason_the_gateway_gave() {
         wire::WaitReason::TooLarge as i32,
         "a size limit is its own reason: {refused:?}"
     );
+    assert_eq!(
+        row(&refused, &id).refused_limit_bytes,
+        centraid_gateway::rules::limits::MAX_OBJECT_BYTES,
+        "the limit the gateway refuses at is the protocol's largest object"
+    );
     assert!(
         waiting(&refused, wire::WaitReason::TooLarge) > 0,
         "{:?}",
         refused.waiting
     );
     assert_eq!(waiting(&refused, wire::WaitReason::Refused), 0);
+}
+
+/// **THE DELETES A GATEWAY HOLDS ARE READ BACK AFTER A COLLECTION** (#1191, E6): the count and
+/// the earliest purge are the gateway's own, on its clock, and an Undo clears them.
+#[test]
+fn a_collection_notes_the_deletes_the_gateway_is_holding_and_undo_clears_them() {
+    let _guard = backup_memory_lock();
+    const DAY_MS: i64 = 86_400_000;
+    let backup = gateway();
+    let dir = tempfile::tempdir().expect("a directory");
+    let clock = std::sync::Arc::new(centraid_vault::clock::FixedClock::at(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("a clock")
+            .as_millis() as i64,
+    ));
+    let phone = phone_with(dir.path(), |config| {
+        config.with_clock(
+            clock.clone(),
+            std::sync::Arc::new(centraid_vault::clock::ClockIds::new(Box::new(
+                clock.clone(),
+            ))),
+        )
+    });
+    let id = id_of(&phone, &backup);
+    let write = |title: &str| {
+        command(
+            &phone,
+            "note.create",
+            &json!({ "title": title, "body": "a note", "format": "plain" }),
+            &format!("note:{title}"),
+        );
+        drain(&phone, at_home());
+    };
+    write("Tides");
+    write("Currents");
+    let before = row(&status(&phone), &id).clone();
+    assert_eq!((before.held_count, before.held_purge_at_ms), (0, 0));
+
+    backup.spawned.advance_clock(2 * DAY_MS);
+    clock.advance_ms(2 * DAY_MS);
+    state(phone.path())
+        .set_gateway_notes(
+            &id,
+            &centraid_vault::backup::state::GatewayNotesRecord {
+                collected_ms: 1,
+                ..Default::default()
+            },
+        )
+        .expect("the last collection was long ago");
+    write("Moons");
+    let mut passes = 0;
+    while state(phone.path())
+        .gateway_notes(&id)
+        .expect("the notes")
+        .collected_ms
+        == 1
+    {
+        passes += 1;
+        assert!(passes <= 40, "the collection walk finishes");
+        drain(&phone, quietly());
+    }
+
+    let holds: Vec<_> = backup
+        .objects(&vault_id())
+        .into_iter()
+        .filter_map(|object| object.hold)
+        .collect();
+    assert!(
+        !holds.is_empty(),
+        "retention deleted something the gateway now holds"
+    );
+    let held = row(&status(&phone), &id).clone();
+    assert_eq!(held.held_count as usize, holds.len());
+    assert_eq!(
+        held.held_purge_at_ms,
+        holds.iter().map(|hold| hold.purge_after_ms).min().unwrap()
+    );
+    assert_eq!(held.held_undoable, held.held_count);
+
+    let wire::response::Kind::UndoHeld(undone) = ask(
+        &phone,
+        wire::request::Kind::UndoHeld(wire::UndoHeldRequest {
+            gateway_id: id.clone(),
+        }),
+    ) else {
+        panic!("an undo answers")
+    };
+    assert_eq!(undone.restored as usize, holds.len());
+    let cleared = row(&status(&phone), &id).clone();
+    assert_eq!((cleared.held_count, cleared.held_purge_at_ms), (0, 0));
 }
 
 #[test]

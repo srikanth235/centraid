@@ -45,6 +45,8 @@ centraid-gateway = { path = "../gateway", default-features = false }
 centraid-gateway = { path = "../gateway", features = ["test-harness"] }
 # THE DEMO VAULT AS `mobile/scripts/demo-vault.sh` SEEDS IT, opened through the shelf.
 rusqlite.workspace = true
+# A held model and a newer manifest, so the update banner draws over a Chat that answers.
+centraid-assist = { path = "../assist" }
 tokio.workspace = true
 tempfile.workspace = true
 centraid-demo = { path = "../demo" }

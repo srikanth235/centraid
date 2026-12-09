@@ -61,7 +61,7 @@ const LOOK: Duration = Duration::from_millis(20);
 const QUIET_LOOKS: u32 = 50;
 
 /// What a wait sees on one look.
-enum Look<T> {
+pub(crate) enum Look<T> {
     /// What it waited for.
     Ready(T),
     /// Work it can see is still in flight (a pass running, a screen loading): not quiescent.
@@ -73,7 +73,7 @@ enum Look<T> {
 /// Pump the phone, answering the shell's plumbing, until `look` is ready. Bounded by state, never by
 /// time: it fails once the phone is quiescent ([`QUIET_LOOKS`] looks with nothing in flight and
 /// nothing arriving), so a loaded machine only waits longer and a regression fails instead of hanging.
-fn until<T>(phone: &mut Phone, mut look: impl FnMut(&mut Phone) -> Look<T>) -> T {
+pub(crate) fn until<T>(phone: &mut Phone, mut look: impl FnMut(&mut Phone) -> Look<T>) -> T {
     let mut quiet = 0;
     loop {
         let idle = match look(phone) {
@@ -93,7 +93,7 @@ fn until<T>(phone: &mut Phone, mut look: impl FnMut(&mut Phone) -> Look<T>) -> T
 }
 
 /// A keyed phone over `dir` holding `id`, with `shell` as its device and synchronised stores.
-fn launched(dir: &Path, id: &str, shell: FakeShell) -> Phone {
+pub(crate) fn launched(dir: &Path, id: &str, shell: FakeShell) -> Phone {
     let mut phone = Phone::standard(dir);
     phone.shell = shell;
     phone.keep_seed();
@@ -116,7 +116,7 @@ fn call(core: &Handle, kind: wire::request::Kind) -> wire::response::Kind {
         .expect("an answer has a kind")
 }
 
-fn status(core: &Handle) -> wire::BackupStatusResponse {
+pub(crate) fn status(core: &Handle) -> wire::BackupStatusResponse {
     let wire::response::Kind::BackupStatus(status) = call(
         core,
         wire::request::Kind::BackupStatus(wire::BackupStatusRequest {}),
@@ -129,7 +129,7 @@ fn status(core: &Handle) -> wire::BackupStatusResponse {
 /// A drain once the phone's own pass is done. A relaunched phone starts a pass of its own, and a
 /// second pass while one runs is refused, never queued (core-ffi CONTRACT); so a refusal here
 /// pumps the phone and asks again once that pass has had its turn.
-fn drain_when_free(phone: &mut Phone, core: &Handle) -> wire::DrainResponse {
+pub(crate) fn drain_when_free(phone: &mut Phone, core: &Handle) -> wire::DrainResponse {
     let request = wire::request::Kind::Drain(wire::DrainRequest {
         deadline_ms: 0,
         rule: wire::TransferRule::WifiOnly as i32,
@@ -155,7 +155,7 @@ fn drain_when_free(phone: &mut Phone, core: &Handle) -> wire::DrainResponse {
 }
 
 /// Pair through the screen a member uses, and let the shell keep what it asks to keep.
-fn pair(phone: &mut Phone, payload: &str) {
+pub(crate) fn pair(phone: &mut Phone, payload: &str) {
     let page = phone.driver.push("home", routes::laptop());
     let pairing = |phone: &Phone| match &phone.driver.view(page).kind {
         Some(wire::view_state::Kind::PairLaptop(state)) => state.phase,
