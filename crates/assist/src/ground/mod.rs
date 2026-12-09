@@ -238,9 +238,11 @@ impl PreGrounder {
             user_text,
             &combined_ocr,
             &values,
+            &entities,
             focus
                 .and_then(|f| f.app.as_deref())
                 .or(state.scope_app.as_deref()),
+            state.pending_proposal.as_ref().map(|p| p.op.as_str()),
             catalog,
             model,
         );
@@ -493,7 +495,7 @@ mod tests {
             });
         }
         let index = RetrievalIndex::new(&catalog);
-        let ranked = index.retrieve("canine", &[], &[], None, &catalog, Some(&Words));
+        let ranked = index.retrieve("canine", &[], &[], &[], None, None, &catalog, Some(&Words));
         assert_eq!(ranked.first().map(String::as_str), Some("sample.item11"));
         assert!(!index.has_cached_embeddings());
     }

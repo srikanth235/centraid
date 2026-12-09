@@ -271,12 +271,15 @@ impl RetrievalIndex {
         schema
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn retrieve(
         &self,
         user_text: &str,
         ocr_lines: &[String],
         values: &[crate::ground::ExtractedValue],
+        entities: &[crate::state::EntityHandle],
         scope: Option<&str>,
+        pending_op: Option<&str>,
         catalog: &CatalogManifest,
         model: Option<&dyn Model>,
     ) -> Vec<String> {
@@ -292,34 +295,52 @@ impl RetrievalIndex {
             .take(64)
             .collect();
         let query_words: BTreeSet<&str> = q_tokens.iter().map(String::as_str).collect();
-        let wants_read = [
-            "show",
-            "find",
-            "list",
-            "which",
-            "who",
-            "when",
-            "how",
-            "upcoming",
-            "search",
-            "summarize",
-            "total",
-            "spend",
-            "spent",
-        ]
-        .iter()
-        .any(|s| query_words.contains(s));
+        let is_question = user_text.trim_end().ends_with('?')
+            || matches!(
+                q_tokens.first().map(String::as_str),
+                Some(
+                    "did"
+                        | "have"
+                        | "has"
+                        | "is"
+                        | "are"
+                        | "was"
+                        | "were"
+                        | "am"
+                        | "any"
+                        | "what"
+                        | "whats"
+                        | "when"
+                        | "where"
+                        | "who"
+                        | "which"
+                        | "how"
+                )
+            );
+        let wants_read = is_question
+            || [
+                "show",
+                "find",
+                "list",
+                "which",
+                "who",
+                "when",
+                "how",
+                "upcoming",
+                "search",
+                "summarize",
+                "recap",
+                "total",
+                "spend",
+                "average",
+                "pull",
+                "check",
+            ]
+            .iter()
+            .any(|s| query_words.contains(s));
         let wants_write = [
-            "add",
-            "create",
-            "remind",
-            "set",
-            "schedule",
-            "log",
-            "save",
-            "record",
-            "move",
-            "reschedule",
+            "add", "create", "remind", "set", "schedule", "book", "log", "logged", "save",
+            "record", "make", "start", "jot", "put", "spent", "paid", "blew", "dropped",
         ]
         .iter()
         .any(|s| query_words.contains(s));
@@ -331,17 +352,40 @@ impl RetrievalIndex {
             "change",
             "edit",
             "postpone",
+            "push",
+            "bump",
+            "add",
         ]
         .iter()
         .any(|s| query_words.contains(s));
+        let wants_reschedule = ["move", "reschedule", "postpone", "push", "bump", "change"]
+            .iter()
+            .any(|s| query_words.contains(s));
+        let wants_complete = (query_words.contains("mark") && query_words.contains("done"))
+            || query_words.contains("finished")
+            || query_words.contains("completed")
+            || query_words.contains("done");
         let has_money = values
             .iter()
             .any(|v| v.kind == crate::ground::ValueKind::Money && !v.from_prior_reply)
             || query_words.contains("receipt");
-        let q_trigrams = char_trigrams(&query_text);
-        let locker_intent = ["password", "passkey", "locker", "totp", "2fa", "secret"]
+        let has_contact_val = values.iter().any(|v| {
+            matches!(
+                v.kind,
+                crate::ground::ValueKind::Phone | crate::ground::ValueKind::Email
+            )
+        });
+        let linked_kinds: BTreeSet<&str> = entities
             .iter()
-            .any(|s| query_words.contains(s));
+            .filter(|e| !e.deleted)
+            .map(|e| e.kind.as_str())
+            .collect();
+        let q_trigrams = char_trigrams(&query_text);
+        let locker_intent = [
+            "password", "passkey", "locker", "totp", "2fa", "secret", "login",
+        ]
+        .iter()
+        .any(|s| query_words.contains(s));
         let n_docs = self.docs.len();
         let mut query_vector = model.and_then(|model| {
             sif_vector(&q_tokens, &self.df, n_docs, |word| {
@@ -386,6 +430,9 @@ impl RetrievalIndex {
                     .unwrap_or(0.0);
 
                 let mut score = 0.55 * bm25_norm + 0.22 * trigram + 0.23 * sif;
+                if pending_op == Some(doc.id.as_str()) {
+                    score += 1.25;
+                }
                 let cue_hit = centraid_domain::chat::operation_cues(&doc.id)
                     .iter()
                     .chain(
@@ -399,6 +446,8 @@ impl RetrievalIndex {
                     score += 0.7;
                 }
                 let parts: Vec<_> = doc.id.split(['.', '_', '/']).collect();
+                let doc_kind = doc.id.split('.').next().unwrap_or(&doc.id);
+                let entity_kind_match = linked_kinds.contains(doc_kind);
                 let exact_terms = parts
                     .iter()
                     .filter(|part| {
@@ -413,26 +462,79 @@ impl RetrievalIndex {
                 {
                     score += 0.18;
                 }
-                if parts.contains(&"edit")
+                if doc.id == format!("{doc_kind}.edit")
                     && wants_edit
-                    && (exact_terms > 0 || scope == Some(doc.app.as_str()))
+                    && (exact_terms > 0 || entity_kind_match || scope == Some(doc.app.as_str()))
                 {
-                    score += 0.45;
+                    score += if entity_kind_match { 0.85 } else { 0.45 };
+                }
+                if doc.id == "task.edit"
+                    && wants_reschedule
+                    && (query_words.contains("overdue")
+                        || query_words.contains("tasks")
+                        || query_words.contains("task")
+                        || query_words.contains("stuff"))
+                {
+                    score += 0.75;
+                }
+                if doc.id == "task.complete"
+                    && wants_complete
+                    && !is_question
+                    && (entity_kind_match || linked_kinds.contains("task") || exact_terms > 0)
+                {
+                    score += 0.75;
+                }
+                if doc.id == "touch.log"
+                    && linked_kinds.contains("person")
+                    && [
+                        "text", "texted", "call", "called", "coffee", "lunch", "dinner", "met",
+                    ]
+                    .iter()
+                    .any(|w| query_words.contains(w))
+                {
+                    score += 0.85;
+                }
+                if has_contact_val
+                    && matches!(doc.id.as_str(), "person.save_contact_point" | "person.add")
+                {
+                    score += 0.85;
                 }
                 if has_money && doc.app == "money" {
                     score += 0.35;
-                    if wants_write && doc.id == "transaction.add" {
-                        score += 0.45;
+                    if wants_write && !is_question && doc.id == "transaction.add" {
+                        score += 0.65;
+                    }
+                    if wants_edit && doc.id == "transaction.edit" {
+                        score += 0.65;
                     }
                     if wants_read && doc.id == "transaction" {
-                        score += 0.35;
+                        score += 0.45;
                     }
                 }
-                if catalog.read(&doc.id).is_some()
-                    && wants_read
-                    && (exact_terms > 0 || scope == Some(doc.app.as_str()))
-                {
-                    score += 0.23;
+                if catalog.read(&doc.id).is_some() && wants_read {
+                    if entity_kind_match {
+                        score += 0.85;
+                    } else if exact_terms > 0 || scope == Some(doc.app.as_str()) {
+                        score += 0.35;
+                    } else if is_question
+                        && ((doc.id == "event"
+                            && (query_words.contains("book")
+                                || query_words.contains("booked")
+                                || query_words.contains("cancel")
+                                || query_words.contains("cancelled")))
+                            || (doc.id == "transaction"
+                                && (query_words.contains("log")
+                                    || query_words.contains("spend")
+                                    || query_words.contains("spent")
+                                    || query_words.contains("paid")))
+                            || (doc.id == "note"
+                                && (query_words.contains("note")
+                                    || query_words.contains("notes")
+                                    || query_words.contains("jot")
+                                    || query_words.contains("write"))))
+                    {
+                        score += 0.65;
+                    }
                 }
                 if scope == Some(doc.app.as_str()) {
                     score += 0.12;

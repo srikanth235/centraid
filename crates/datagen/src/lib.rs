@@ -599,6 +599,75 @@ mod tests {
             assert_eq!(rec.render.input_ids.len(), rec.render.weights.len());
             assert!(rec.render.weights.contains(&0.0));
             assert!(rec.render.weights.contains(&3.0));
+            let lower = rec.user_text.to_ascii_lowercase();
+            for forbidden in [
+                "[",
+                "):",
+                "#0",
+                "#1",
+                "opening minor",
+                "amount minor",
+                "external ref",
+                "posted on",
+                "arrived label",
+            ] {
+                assert!(
+                    !lower.contains(forbidden),
+                    "synthetic shortcut {forbidden:?} found in {}: {:?}",
+                    rec.id,
+                    rec.user_text
+                );
+            }
+        }
+
+        let val_file =
+            File::open(dir.path().join(TRAIN_REPO_DIR).join("val.jsonl.zst")).expect("val");
+        let val_decoder = zstd::stream::read::Decoder::new(val_file).expect("val zstd");
+        let val_recs: Vec<DatasetRecord> = BufReader::new(val_decoder)
+            .lines()
+            .map(|l| serde_json::from_str(&l.expect("val line")).expect("parse val rec"))
+            .collect();
+        let catalog = CatalogManifest::compiled();
+        let mut seen_actions = BTreeSet::new();
+        let mut seen_reads = BTreeSet::new();
+        let mut seen_guides = BTreeSet::new();
+        for rec in &val_recs {
+            let parsed = parse_ir(&rec.target_ir).expect("valid ir");
+            match parsed.ir {
+                centraid_assist::ir::IntentIr::Do(calls) => {
+                    for call in calls {
+                        seen_actions.insert(call.op);
+                    }
+                }
+                centraid_assist::ir::IntentIr::Find(q) => {
+                    seen_reads.insert(q.kind);
+                }
+                centraid_assist::ir::IntentIr::Open(o) => {
+                    seen_guides.insert(o.id);
+                }
+                _ => {}
+            }
+        }
+        for action in &catalog.actions {
+            assert!(
+                seen_actions.contains(&action.op),
+                "missing catalog action {} in val smoke split",
+                action.op
+            );
+        }
+        for read in &catalog.reads {
+            assert!(
+                seen_reads.contains(&read.kind),
+                "missing catalog read {} in val smoke split",
+                read.kind
+            );
+        }
+        for guide in &catalog.guides {
+            assert!(
+                seen_guides.contains(&guide.id),
+                "missing catalog guide {} in val smoke split",
+                guide.id
+            );
         }
     }
 }
