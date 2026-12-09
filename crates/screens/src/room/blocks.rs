@@ -598,6 +598,15 @@ impl Row {
         self
     }
 
+    /// The menu's items as buttons under the row.
+    #[must_use]
+    pub fn menu_inline(mut self, menu: wire::RoomMenu) -> Self {
+        self.0.menu = Some(menu);
+        self.0.menu_key = true;
+        self.0.menu_inline = true;
+        self
+    }
+
     /// A trailing ✕ that takes the row off its list; `label` is what a screen reader says.
     #[must_use]
     pub fn remove_key(mut self, sel: &mut Sel, id: &str, label: &str, handler: Handler) -> Self {

@@ -721,19 +721,6 @@ fn month_title(stamp: &str) -> String {
     }
 }
 
-/// `8 Aug 2012`: the date a grid's subtitle reads while it is scrolled.
-fn photo_date(day: &str) -> String {
-    let month = day
-        .get(5..7)
-        .and_then(|digits| digits.parse().ok())
-        .map(|month| civil::month_short(EN, month))
-        .unwrap_or_default();
-    match (civil::day_of_month_of(day), day.get(..4)) {
-        (Some(dom), Some(year)) if !month.is_empty() => format!("{dom} {month} {year}"),
-        _ => day.to_owned(),
-    }
-}
-
 fn build_photo_sections(
     sel: &mut Sel,
     rows: &[reads::PhotoTile],
@@ -775,6 +762,7 @@ fn build_photo_sections(
             starred: tile.starred,
             selected: is_picked(id),
             a11y_label: label,
+            existing: false,
         });
     }
     let mut sections: Vec<wire::RoomPhotoSection> = grouped
@@ -795,7 +783,7 @@ fn build_photo_sections(
                     tiles,
                 },
                 _ => wire::RoomPhotoSection {
-                    date: photo_date(&key),
+                    date: month_title(key.get(..7).unwrap_or(&key)),
                     heading: String::new(),
                     tiles,
                 },
@@ -835,6 +823,7 @@ fn detail_tile(
         starred: photo.starred,
         selected,
         a11y_label: label,
+        existing: false,
     }
 }
 
@@ -1703,7 +1692,7 @@ impl RoomScreen for PhotoViewer {
                 )
                 .meta(&place_line)
                 .mark(blocks::glyph_mark("MapPin", "photos"))
-                .menu_key(place_menu)
+                .menu_inline(place_menu)
                 .into_block(),
             );
         }
@@ -2719,6 +2708,7 @@ impl RoomScreen for AddPhotosToAlbum {
                     starred: photo.starred,
                     selected,
                     a11y_label: a11y,
+                    existing: already,
                 });
             }
             let next_page_selector_id = if library.next.is_some() {
@@ -2743,30 +2733,22 @@ impl RoomScreen for AddPhotosToAlbum {
             content.push(blocks::prose(&words::picker_note(EN)));
         }
         let chosen = b.ui.picked_count() as u64;
-        if chosen > 0 {
-            // A sheet draws no selection bar, so the chosen count and Add head the sheet.
+        let frame = room(wire::RoomKind::Sheet, &self.key()).title(&title);
+        let frame = if chosen > 0 {
             let add = blocks::action(
                 &mut b.sel,
                 "picker/add",
                 &words::picker_add(EN, chosen),
-                "Plus",
+                "",
                 Handler::Tag("add".to_owned()),
             );
-            content.insert(
-                0,
-                blocks::section(
-                    &mut b.sel,
-                    "picker/chosen",
-                    &words::picker_chosen(EN, chosen),
-                )
-                .trailing(add)
-                .into_block(),
-            );
-        }
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&title)
-            .ready(content)
-            .build()
+            frame
+                .foot(add)
+                .foot_text(&words::picker_chosen(EN, chosen), &words::picker_note(EN))
+        } else {
+            frame
+        };
+        frame.ready(content).build()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {

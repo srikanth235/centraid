@@ -302,18 +302,16 @@ impl RoomScreen for PhotoEditor {
             )
             .into_block(),
         ];
-        if self.plan.edited() {
-            tools.push(
-                blocks::row(
-                    &mut b.sel,
-                    "edit/reset",
-                    &words::edit_reset(EN),
-                    Handler::Tag("reset".to_owned()),
-                )
-                .mark(blocks::glyph_mark("Reset", "photos"))
-                .into_block(),
-            );
-        }
+        tools.push(
+            blocks::row(
+                &mut b.sel,
+                "edit/reset",
+                &words::edit_reset(EN),
+                Handler::Tag("reset".to_owned()),
+            )
+            .mark(blocks::glyph_mark("Reset", "photos"))
+            .into_block(),
+        );
         content.push(
             blocks::section(&mut b.sel, "edit/tools", "")
                 .blocks(tools)

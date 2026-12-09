@@ -135,6 +135,14 @@ impl Frame {
         self
     }
 
+    /// What the foot says above and under its button.
+    #[must_use]
+    pub fn foot_text(mut self, caption: &str, note: &str) -> Self {
+        self.0.foot_caption = caption.to_owned();
+        self.0.foot_note = note.to_owned();
+        self
+    }
+
     /// A leading chip in place of the title (Calendar's "‹ November").
     #[must_use]
     pub fn lead(mut self, lead: wire::RoomKey) -> Self {
