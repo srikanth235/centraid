@@ -4,7 +4,7 @@ use centraid_domain::read::{Args, Read, Reader};
 
 use super::blocks::{self, Confirm};
 use super::frame::room;
-use super::money::{self, MONEY};
+use super::money;
 use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::selector::{Act, Handler};
 use crate::strings::{Locale, fill, money as words, shared};
@@ -258,7 +258,7 @@ impl RoomScreen for RecurringRoom {
                 })
                 .collect::<Vec<_>>();
             vec![
-                blocks::section(&mut b.sel, "section/recurring", &words::recurring_title(EN))
+                blocks::section(&mut b.sel, "section/recurring", "")
                     .blocks(rows)
                     .into_block(),
             ]
@@ -268,7 +268,6 @@ impl RoomScreen for RecurringRoom {
             .back(&mut b.sel, &words::title(EN))
             .subtitle(&words::recurring_basis(EN))
             .ready(content)
-            .band(money::money_band(&mut b.sel, MONEY))
             .build()
     }
 
@@ -340,8 +339,7 @@ impl RoomScreen for MatchAccountsRoom {
             &self.page,
         )
         .title(&words::match_accounts_title(EN))
-        .back(&mut b.sel, &words::title(EN))
-        .band(money::money_band(&mut b.sel, MONEY));
+        .back(&mut b.sel, &words::title(EN));
         frame.ready(content).build()
     }
 

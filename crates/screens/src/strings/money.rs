@@ -135,12 +135,12 @@ catalog! {
     plain statement_taken = ("Statement value kept", "Statement value kept");
 
     plain field_amount = ("Amount", "Amount");
-    plain field_direction = ("Direction", "Direction");
+    plain field_direction = ("Type", "Type");
     plain direction_expense = ("Expense", "Expense");
     plain direction_income = ("Income", "Income");
     plain field_account = ("Account", "Account");
     plain field_date = ("Date", "Date");
-    plain field_title = ("Payee", "Payee");
+    plain field_title = ("Title", "Title");
     plain field_category = ("Category", "Category");
     plain field_memo = ("Memo", "Memo");
     plain field_check_number = ("Check number", "Check number");
@@ -321,6 +321,12 @@ catalog! {
     plain rule_files_under = ("files under {category}", "files under {category}");
     plain rule_shown_as = ("shown as {name}", "shown as {name}");
     plain rule_amount_limits = ("amount limits", "amount limits");
+    plain rule_position_line = ("{position} · Earlier rules can take priority", "{position} · Earlier rules can take priority");
+    plain rule_edit_subtitle = ("Choose what this rule matches and files", "Choose what this rule matches and files");
+    plain category_edit_subtitle = ("Change its name", "Change its name");
+    plain transfer_not_spending = ("not spending", "not spending");
+    plain csv_import = ("Import", "Import");
+    plain csv_eyebrow = ("Money · Import", "Money · Import");
     plain rule_edit_title = ("Edit rule", "Edit rule");
     plain field_rule_match = ("Match", "Match");
     plain match_contains = ("Contains", "Contains");

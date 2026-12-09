@@ -379,7 +379,10 @@ fn activity_row(
         );
     row = row.chips_inline();
     if txn.transfer {
-        row = row.dimmed();
+        row = row.dimmed().chip(blocks::chip(
+            &words::transfer_not_spending(EN),
+            wire::RoomTone::Neutral,
+        ));
     } else if txn.category_id.is_none() {
         row = row.chip(blocks::chip(
             &words::no_category_chip(EN),
@@ -4348,7 +4351,7 @@ impl RoomScreen for CsvImportRoom {
                         .meta(reason.sentence())
                         .chip(blocks::chip(
                             &words::csv_cant_read(EN),
-                            wire::RoomTone::Warning,
+                            wire::RoomTone::Alert,
                         )),
                         Ok(_) if rows.len() >= CSV_PREVIEW_ROWS => continue,
                         Ok(read) => {
@@ -4417,7 +4420,11 @@ impl RoomScreen for CsvImportRoom {
         let save = Save::Explicit(form::explicit(
             &mut b.sel,
             Explicit {
-                save_label: &words::csv_import_rows(EN, self.import_rows.len() as u64),
+                save_label: &if self.import_rows.is_empty() || !can_import {
+                    words::csv_import(EN)
+                } else {
+                    words::csv_import_rows(EN, self.import_rows.len() as u64)
+                },
                 save: Handler::Tag("csv:import".to_owned()),
                 cancel_label: &words::csv_start_over(EN),
                 cancel: Handler::Tag("csv:reset".to_owned()),
@@ -4426,12 +4433,16 @@ impl RoomScreen for CsvImportRoom {
                 drafted: false,
             },
         ));
-        blocks_out.push(form::form(form_fields, Vec::new(), save));
         blocks_out.push(blocks::prose(&words::csv_nothing_saved(EN)));
+        blocks_out.push(form::form(form_fields, Vec::new(), save));
 
-        room(wire::RoomKind::PushedPage, IMPORT_CSV)
+        let mut frame = room(wire::RoomKind::PushedPage, IMPORT_CSV)
             .title(&words::csv_title(EN))
-            .back(&mut b.sel, &words::title(EN))
+            .back(&mut b.sel, &words::title(EN));
+        if !has_input {
+            frame = frame.subtitle(&words::csv_eyebrow(EN));
+        }
+        frame
             .ready(blocks_out)
             .build()
     }
@@ -6511,16 +6522,16 @@ impl RoomScreen for RulesRoom {
                 .collect();
             blocks_out.push(
                 blocks::section(&mut b.sel, "section/rules", "")
-                    .trailing(blocks::action(
-                        &mut b.sel,
-                        "rules/apply",
-                        &words::apply_rules(EN),
-                        "CheckCircle",
-                        Handler::Act(Act::new("rule.apply", json!({}))),
-                    ))
                     .blocks(rows)
                     .into_block(),
             );
+            blocks_out.push(blocks::action_stack(vec![blocks::action(
+                &mut b.sel,
+                "rules/apply",
+                &words::apply_rules(EN),
+                "CheckCircle",
+                Handler::Act(Act::new("rule.apply", json!({}))),
+            )]));
         }
 
         room(wire::RoomKind::PushedPage, RULES)
@@ -6954,6 +6965,7 @@ impl RoomScreen for CategoryEditForm {
         let form = form::form(vec![name.build()], Vec::new(), save);
         room(wire::RoomKind::Editor, &self.key())
             .title(&words::category_edit_title(EN))
+            .subtitle(&words::category_edit_subtitle(EN))
             .back(&mut b.sel, &words::categories_title(EN))
             .ready(vec![form])
             .build()
@@ -7189,7 +7201,10 @@ impl RoomScreen for RuleEditForm {
                 "section/rule-order",
                 &words::field_rule_position(EN),
             )
-            .block(blocks::prose(&self.position.to_string()))
+            .block(blocks::prose(&fill(
+                &words::rule_position_line(EN),
+                &[("position", &self.position.to_string())],
+            )))
             .block(
                 blocks::row(
                     &mut b.sel,
@@ -7212,6 +7227,7 @@ impl RoomScreen for RuleEditForm {
         );
         room(wire::RoomKind::Editor, &self.key())
             .title(&words::rule_edit_title(EN))
+            .subtitle(&words::rule_edit_subtitle(EN))
             .back(&mut b.sel, &words::rules_title(EN))
             .ready(blocks_out)
             .build()
