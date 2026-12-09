@@ -4,6 +4,7 @@ import androidx.compose.ui.Alignment
 import dev.centraid.android.theme.centraidDark
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -72,11 +73,15 @@ public fun BackupCheckScreen(
             if (state.rows.isNotEmpty()) {
                 item(key = "rows") {
                     Column(Modifier.kitCard()) {
-                        state.rows.forEach { row -> CheckRow(row) }
-                        if (BackupCheckControls.BAR in shown) {
+                        val running = BackupCheckControls.BAR in shown
+                        state.rows.filter { !running || it.name.isNotEmpty() }.forEach { row ->
+                            if (running) RunningRow(row) else CheckRow(row)
+                        }
+                        if (running) {
                             KitProgressBar(
                                 fraction = state.fraction,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp).testTag(BackupCheckControls.BAR),
+                                modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp).testTag(BackupCheckControls.BAR),
+                                height = 6.dp,
                             )
                         }
                     }
@@ -90,26 +95,11 @@ public fun BackupCheckScreen(
             val backUpNowFirst = BackupCheckControls.BACK_UP_NOW in shown
             if (backUpNowFirst) {
                 item(key = "back-up-now") {
-                    val accent = appAccent()
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(top = 14.dp)
-                            .heightIn(min = KitGeometry.ROW_MIN)
-                            .clip(RoundedCornerShape(percent = 50))
-                            .background(accent.tint ?: accent.wash(centraidDark()))
-                            .clickable { onEvent(BackupCheckEvent(back_up_now = BackupCheckEvent.BackUpNow())) }
-                            .testTag(BackupCheckControls.BACK_UP_NOW)
-                            .semantics { role = Role.Button },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            state.back_up_now_label,
-                            style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
-                            color = accent.text,
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
-                        )
-                    }
+                    TonalPill(
+                        label = state.back_up_now_label,
+                        tag = BackupCheckControls.BACK_UP_NOW,
+                        onPress = { onEvent(BackupCheckEvent(back_up_now = BackupCheckEvent.BackUpNow())) },
+                    )
                 }
             }
             if (BackupCheckControls.actionTag(state) != null) {
@@ -125,7 +115,9 @@ public fun BackupCheckScreen(
                         )
                     }
                     val tag = BackupCheckControls.actionTag(state) ?: BackupCheckControls.START
-                    if (backUpNowFirst) {
+                    if (stop) {
+                        TonalPill(label = state.action_label, tag = tag, onPress = press)
+                    } else if (backUpNowFirst) {
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                             Text(
                                 state.action_label,
@@ -150,6 +142,52 @@ public fun BackupCheckScreen(
                 }
             }
         }
+    }
+}
+
+/** The board's soft pill: the app's wash under its text colour (BackupCheck's Back up now, BackupCheckRunning's Stop). */
+@Composable
+private fun TonalPill(label: String, tag: String, onPress: () -> Unit) {
+    val accent = appAccent()
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .padding(top = 14.dp)
+            .heightIn(min = KitGeometry.ROW_MIN)
+            .clip(RoundedCornerShape(percent = 50))
+            .background(accent.tint ?: accent.wash(centraidDark()))
+            .clickable(onClick = onPress)
+            .testTag(tag)
+            .semantics { role = Role.Button },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+            color = accent.text,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+        )
+    }
+}
+
+/** A RUNNING CHECK'S ONE ROW: the device left, "N of M parts" right; the bar under it is the card's. */
+@Composable
+private fun RunningRow(row: BackupCheckRow) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = KitGeometry.ROW_MIN)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .testTag(BackupCheckControls.rowTag(row.gateway_id))
+            .semantics(mergeDescendants = true) {
+                contentDescription = listOf(row.name, row.line, row.detail).filter { it.isNotEmpty() }.joinToString(". ")
+            },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        KitText(row.name, KitType.Row, Surface.ink, modifier = Modifier.weight(1f))
+        val trailing = listOf(row.line, row.detail).filter { it.isNotEmpty() }.joinToString(" ")
+        if (trailing.isNotEmpty()) KitText(trailing, KitType.Meta, Surface.meta)
     }
 }
 
