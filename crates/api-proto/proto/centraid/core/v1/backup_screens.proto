@@ -344,6 +344,17 @@ message BackupHomeData {
   optional BackupDevicePage device = 57;
   // The page was opened for a device that is no longer paired (forgotten): pop it.
   bool close = 58;
+  // The icon key of the status card's round badge: "Check" when whole, "Refresh" while a pass
+  // runs, "Clock" while the backup only waits (a backlog, a device behind or not answering, edits or
+  // photos being found), "AlertCircle" when someone has to act (a device full, refusing, older,
+  // needing an update or not knowing this phone; a damaged vault), "Smartphone" once another phone
+  // took over.
+  string mark = 59;
+  // THE STATUS CARD CARRIES "Back up now" as its own tonal pill (BackupBehind): set only when the
+  // backup needs the member (not up to date, not running, nothing to pair, no "Pair again" on the
+  // card) and a press is possible. A healthy or running card carries none; the page's full-width
+  // "Back up now" at its end is drawn in ink when `ink` is BACK_UP_NOW, tonal otherwise.
+  bool card_back_up_now = 60;
 }
 
 // "Not backed up yet", what it means, and how to pair.

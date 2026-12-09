@@ -186,8 +186,12 @@ orchid = "#D462B2"
 # The four brand colours of the app mark (`design/mockups/CourtyardIcon.dc.html`):
 # four interlocking rooms in a 3×3 courtyard around an open square heart. Zero-grey
 # luminous pigments, brighter than the in-app colours, which stay dark enough for
-# text. Brand colours, not app keys: they draw the mark (the assistant's avatar
-# in Chat, the app icon) and nothing else. They do not change in dark.
+# text. Brand colours, not app keys: they draw the mark or one room of it and nothing
+# else (the assistant's avatar in Chat, the app icon, the launch, Welcome's rows, Home's
+# setup card, a restore stage, a recovery-key group). A room is A teal Apps, B violet
+# Backups, C gold Chat, D rose Data, clockwise from the top
+# (`.claude/skills/product/rulings/courtyard.md`). An unlit room draws `surface.fill`
+# and a dashed outline `surface.border`. They do not change in dark.
 [brand]
 teal = "#00CEBE"
 violet = "#783CFF"

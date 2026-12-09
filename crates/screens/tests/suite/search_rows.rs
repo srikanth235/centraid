@@ -1,0 +1,196 @@
+//! What an app's search draws for its results: Photos says why a photograph is a result when its
+//! title does not (a caption match stays a tile, a label match is a row with one reason, a note is
+//! named only when a live note of the photograph's own carries the words, an earlier-version row
+//! carries the line alone), and Chats lists the chats found as the chats list does.
+
+use centraid_api_proto::core_v1 as wire;
+use centraid_core::Handle;
+use serde_json::json;
+
+use super::promise_support::{
+    command, last, open, phone, rendered, send, stage_bytes, tap, text_change,
+};
+
+const PNG: &[u8] = &[
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+    0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x60, 0x60, 0x60, 0xf8,
+    0x0f, 0x00, 0x01, 0x04, 0x01, 0x00, 0x5f, 0xe5, 0xc3, 0x4b, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+    0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+];
+
+fn add_photo(handle: &Handle, title: &str, salt: u8) -> (String, String) {
+    let mut bytes = PNG.to_vec();
+    bytes.push(salt);
+    let staged = stage_bytes(handle, "image/png", &bytes);
+    let id = command(
+        handle,
+        "photo.add",
+        json!({ "blob": staged.content_hash, "size": staged.byte_size, "media_type": "image/png", "title": title }),
+        &format!("photo-{salt}"),
+    )["id"]
+        .as_str()
+        .expect("a photo id")
+        .to_owned();
+    (id, staged.content_hash)
+}
+
+fn made(handle: &Handle, name: &str, input: serde_json::Value) -> String {
+    command(handle, name, input, name)["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned()
+}
+
+fn searched(handle: &Handle, key: &str, term: &str) -> String {
+    let root = open(handle, key);
+    let field = |shown: &wire::RoomShown| {
+        shown
+            .room
+            .as_ref()
+            .and_then(|room| room.search.as_ref())
+            .expect("the search field")
+            .selector_id
+            .clone()
+    };
+    let opened = last(send(handle, &root, tap(&field(&root))));
+    let input = field(&opened);
+    let mut shown = last(send(handle, &opened, text_change(&input, 1, term)));
+    for _ in 0..200 {
+        let text = rendered(&shown);
+        if text.contains("tile kind") || text.contains("row #search/hit") || text.contains("empty")
+        {
+            break;
+        }
+        match handle.next_event(std::time::Duration::from_secs(10)) {
+            Ok(Some(wire::Event {
+                kind: Some(wire::event::Kind::Room(next)),
+            })) if next.instance == shown.instance => shown = *next,
+            Ok(Some(_)) => {}
+            Ok(None) | Err(_) => break,
+        }
+    }
+    rendered(&shown)
+}
+
+fn row_of<'a>(text: &'a str, title: &str) -> &'a str {
+    text.lines()
+        .find(|line| line.contains(&format!("\"{title}\"")))
+        .unwrap_or_else(|| panic!("no row {title} in {text}"))
+}
+
+#[test]
+fn a_label_or_a_notes_own_words_is_one_reason_and_an_earlier_version_is_the_line_alone() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "photo-search");
+    let (sunset, _) = add_photo(&handle, "Sunset", 1);
+    let (dusk, _) = add_photo(&handle, "Dusk", 2);
+    let (noted, _) = add_photo(&handle, "IMG_0043", 3);
+    let (renamed, _) = add_photo(&handle, "Lisbon dusk", 4);
+
+    let album = made(
+        &handle,
+        "container.create",
+        json!({ "kind": "album", "title": "Lisbon" }),
+    );
+    command(
+        &handle,
+        "edge.add",
+        json!({ "from": album, "rel": "contains", "to": sunset }),
+        "in-album",
+    );
+    command(
+        &handle,
+        "tag.add",
+        json!({ "ids": [dusk], "label": "lisbon" }),
+        "tag",
+    );
+    let note = made(
+        &handle,
+        "note.create",
+        json!({ "title": "Lisbon trip", "body": "We booked flights for Lisbon in May and the hotel by the river.", "format": "plain" }),
+    );
+    command(
+        &handle,
+        "edge.add",
+        json!({ "from": note, "rel": "attached", "to": noted }),
+        "attach",
+    );
+    command(
+        &handle,
+        "entity.retitle",
+        json!({ "id": renamed, "title": "Harbour" }),
+        "rename",
+    );
+
+    let text = searched(&handle, "photos", "lisbon");
+    assert!(
+        row_of(&text, "Sunset").contains("snippet=\"In ⟦Lisbon⟧\""),
+        "{text}"
+    );
+    assert!(
+        row_of(&text, "Dusk").contains("snippet=\"Tagged ⟦lisbon⟧\""),
+        "{text}"
+    );
+    assert!(
+        row_of(&text, "IMG_0043")
+            .contains("snippet=\"Note: …flights for ⟦Lisbon⟧ in May and the…\""),
+        "{text}"
+    );
+    let earlier = row_of(&text, "Harbour");
+    assert!(
+        earlier.contains("meta=\"In an earlier version\""),
+        "{earlier}"
+    );
+    assert!(!earlier.contains("Photo"), "{earlier}");
+}
+
+#[test]
+fn a_caption_only_match_stays_a_tile_with_no_note_reason() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "photo-search");
+    let (captioned, blob) = add_photo(&handle, "IMG_0042", 1);
+    command(
+        &handle,
+        "derivative.write",
+        json!({ "blob": blob, "variant": "caption", "text": "Lisbon harbour at dusk" }),
+        "caption",
+    );
+
+    let text = searched(&handle, "photos", "lisbon");
+    assert!(
+        text.contains(&format!("tile kind=photo #tile/{captioned}")),
+        "{text}"
+    );
+    assert!(
+        !text.contains("Note:") && !text.contains("row #search/hit"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_chat_search_lists_the_chats_as_the_list_does_and_a_miss_says_so() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "chat-search");
+    for (key, question) in [("one", "gym membership question"), ("two", "plan the trip")] {
+        command(
+            &handle,
+            "thread.save_turn",
+            json!({ "turn": { "question": { "text": question }, "answer": { "outcome": "answered", "text": "ok" } } }),
+            key,
+        );
+    }
+
+    let found = searched(&handle, "chat/threads", "gym");
+    let row = row_of(&found, "gym membership question");
+    assert!(row.contains("meta=\"Just now\""), "{found}");
+    assert!(!row.contains("snippet"), "{found}");
+    assert!(
+        !found.contains("section \"Chat\"") && !found.contains("plan the trip"),
+        "{found}"
+    );
+
+    let missed = searched(&handle, "chat/threads", "tax");
+    assert!(missed.contains("No chats match “tax”."), "{missed}");
+    assert!(!missed.contains("row #search/hit"), "{missed}");
+}

@@ -320,10 +320,10 @@ impl<'a> Ctx<'a> {
         &self.env.platform
     }
 
-    /// Whether the platform has a Reminders store to import from: iOS (EventKit) does,
+    /// Whether the platform has a Reminders store to follow: iOS (EventKit) does,
     /// Android has none. The same fact the shell tells `imports.made` at a made vault
     /// (`Made.reminders`), from the one signal the core always has (`Environment.platform`),
-    /// so Agenda's "Import reminders" row is offered only where the import can read.
+    /// so the "Connect your reminders" row is offered only where the store can be read.
     #[must_use]
     pub fn reminders_source(&self) -> bool {
         self.env.platform == "ios"

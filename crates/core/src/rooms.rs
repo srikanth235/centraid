@@ -141,6 +141,10 @@ pub trait RoomCtx {
     /// Whether a vault is in front. A fresh install holds none, and no read can succeed.
     fn founded(&self) -> bool;
 
+    /// Whether the launch is still opening the vaults on this phone: no vault is in front yet,
+    /// but one may be, so a fresh install is not told apart from a returning member.
+    fn opening(&self) -> bool;
+
     /// A read-only door onto the vault file, guarded by the SQLite authorizer.
     ///
     /// # Errors

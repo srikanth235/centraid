@@ -383,6 +383,8 @@ message EffectRequest {
 }
 
 message Effect {
+  reserved 29;
+  reserved "set_app_icon";
   reserved 1704;
   reserved "library_derivatives";
   reserved 19;

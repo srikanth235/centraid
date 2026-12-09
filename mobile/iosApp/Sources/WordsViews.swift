@@ -31,8 +31,11 @@ import UIKit
 // tinted callout, the leave control is a round X, and the answers sit at the foot in one
 // stack: a tonal verb, then the ink one.
 
-/// The three columns the words sit in, numbered across.
-private let wordColumns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 3)
+/// The three columns the words sit in, numbered across; one column from the reflow size, where a
+/// word would otherwise be cut to its first letter.
+private func wordColumns(_ size: DynamicTypeSize) -> [GridItem] {
+    Array(repeating: GridItem(.flexible(), spacing: 8), count: size >= Theme.reflowSize ? 1 : 3)
+}
 
 // MARK: - words.make
 
@@ -53,7 +56,9 @@ struct VaultWordsView: View {
             ) {
                 WordsHead(title: state.title, lead: state.body)
 
-                if !state.words.isEmpty {
+                if !state.groups.isEmpty {
+                    ShownWordGroups(groups: state.groups)
+                } else if !state.words.isEmpty {
                     ShownWords(cells: state.words)
                 }
                 // WHERE THE KEY IS KEPT, in the platform's own words: a state the member should
@@ -117,6 +122,7 @@ struct WordsEntryView: View {
     let send: (Centraid_Core_V1_WordsEnterEvent) -> Void
     let onDone: () -> Void
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.colorScheme) private var scheme
     @State private var focus: UInt32?
     @State private var scanning = false
@@ -140,18 +146,24 @@ struct WordsEntryView: View {
                 dismissesKeyboard: true,
                 focusedID: focus.map { "words-cell-\($0)" }
             ) {
-                WordsHead(title: state.title, lead: state.body)
+                if state.hasCourtyard {
+                    CourtyardMark(state.courtyard, size: 168)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 24)
+                        .accessibilityHidden(true)
+                }
+                WordsHead(title: state.title, lead: state.body, centered: state.hasCourtyard)
 
-                if !state.recordsLabel.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(state.recordsLabel).kitType(.meta).foregroundStyle(Surface.body)
-                        ProgressView(value: Double(min(state.recordsMilli, 1000)), total: 1000)
-                            .tint(AppAccent.shell.fill)
-                        Text(state.recordsValue).kitType(.meta).foregroundStyle(Surface.meta)
-                    }
-                    .padding(.top, 16)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("words-records")
+                if !state.steps.isEmpty {
+                    WordsRestoreSteps(steps: state.steps)
+                }
+                if !state.footer.isEmpty {
+                    Text(state.footer)
+                        .kitType(.meta)
+                        .foregroundStyle(Surface.meta)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity)
+                        .accessibilityIdentifier("words-footer")
                 }
 
                 // A HELD KEY IS ALREADY HERE: say so, and where it came from.
@@ -165,7 +177,7 @@ struct WordsEntryView: View {
                 }
 
                 if !state.cells.isEmpty {
-                    LazyVGrid(columns: wordColumns, spacing: 8) {
+                    LazyVGrid(columns: wordColumns(dynamicTypeSize), spacing: 8) {
                         ForEach(state.cells, id: \.position) { cell in
                             EntryCell(
                                 cell: cell,
@@ -412,12 +424,14 @@ private struct WordsHeldCard: View {
     let found: String
     let place: String
     @Environment(\.colorScheme) private var scheme
+    @ScaledMetric private var tile: CGFloat = 44
 
     var body: some View {
         let accent = AppAccent.shell
-        HStack(spacing: 12) {
-            CentraidIconView(iconKey: "Key", tint: accent.text, size: 20)
-                .frame(width: 44, height: 44)
+        let side = min(tile, 88)
+        HStack(alignment: .top, spacing: 12) {
+            CentraidIconView(iconKey: "Key", tint: accent.text, size: (side * 20 / 44).rounded())
+                .frame(width: side, height: side)
                 .wordsBox(fill: accent.wash(dark: scheme == .dark), border: nil)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
@@ -441,21 +455,77 @@ private struct WordsHeldCard: View {
     }
 }
 
+/// RESTORERECORDS: what is coming back, in order, the running step with its progress bar.
+private struct WordsRestoreSteps: View {
+    let steps: [Centraid_Core_V1_WordsRestoreStep]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(steps.enumerated()), id: \.offset) { at, step in
+                HStack(spacing: 12) {
+                    if step.hasRoom {
+                        CourtyardBar(step.room)
+                            .frame(width: 32)
+                    } else {
+                        CentraidIconView(
+                            iconKey: step.icon,
+                            tint: step.active ? AppAccent.shell.onFill : Surface.ink,
+                            size: 18
+                        )
+                        .frame(width: 32, height: 32)
+                        .wordsBox(fill: step.active ? AppAccent.shell.fill : Surface.fill, border: nil)
+                        .accessibilityHidden(true)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(step.title)
+                            .kitType(.row)
+                            .foregroundStyle(Surface.ink)
+                        if step.bar {
+                            ProgressView(value: Double(min(step.milli, 1000)), total: 1000)
+                                .tint(AppAccent.shell.fill)
+                        }
+                        if !step.detail.isEmpty {
+                            Text(step.detail)
+                                .kitType(.meta)
+                                .foregroundStyle(Surface.meta)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Text(step.badge)
+                        .kitType(.meta)
+                        .foregroundStyle(step.active ? Surface.ink : Surface.meta)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .accessibilityElement(children: .combine)
+                if at < steps.count - 1 {
+                    Rectangle().fill(Surface.line).frame(height: CentraidGeometry.hairline)
+                }
+            }
+        }
+        .kitCard()
+        .padding(.top, 16)
+        .accessibilityIdentifier("words-records")
+    }
+}
+
 /// The vaults on their own recovery key, one white card of rows: an initial, then the name.
 /// The backups a restore found: a check or a cross, the backup device, and what that backup came to.
 private struct WordsOfferRows: View {
     let rows: [Centraid_Core_V1_WordsOfferRow]
+    @ScaledMetric private var tile: CGFloat = 32
 
     var body: some View {
+        let side = min(tile, 64)
         VStack(spacing: 0) {
             ForEach(Array(rows.enumerated()), id: \.offset) { at, row in
-                HStack(spacing: 12) {
+                HStack(alignment: .top, spacing: 12) {
                     CentraidIconView(
                         iconKey: row.opens ? "Check" : "X",
                         tint: row.opens ? StateColor.green.text : StateColor.red.text,
-                        size: 18
+                        size: (side * 18 / 32).rounded()
                     )
-                    .frame(width: 32, height: 32)
+                    .frame(width: side, height: side)
                     .wordsBox(fill: row.opens ? StateColor.green.tint : StateColor.red.tint, border: nil)
                     .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
@@ -522,7 +592,9 @@ struct WordsShowView: View {
             ) {
                 WordsHead(title: state.title, lead: state.body)
 
-                if !state.words.isEmpty {
+                if !state.groups.isEmpty {
+                    ShownWordGroups(groups: state.groups)
+                } else if !state.words.isEmpty {
                     ShownWords(cells: state.words)
                 }
 
@@ -694,14 +766,14 @@ extension View {
 struct WordsHead: View {
     let title: String
     let lead: String
-    /// A badge page (PairDevice, PairCheck) centres its title over the badge; the lead stays
+    /// A badge page (PairDevice, PairDevicePaired) centres its title over the badge; the lead stays
     /// flush left under it.
     var centered = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if !title.isEmpty {
-                // A BADGE PAGE'S TITLE IS THE HERO RUNG (PairDevice, PairCheck): under its badge the
+                // A BADGE PAGE'S TITLE IS THE HERO RUNG (PairDevice, PairDevicePaired): under its badge the
                 // page title's size broke "Pair with your backup device" into three lines.
                 Text(title)
                     .kitType(centered ? .hero : .title)
@@ -854,9 +926,10 @@ extension View {
 /// selection off and no menu — nothing here can put a word on the clipboard.
 private struct ShownWords: View {
     let cells: [Centraid_Core_V1_WordCell]
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        LazyVGrid(columns: wordColumns, spacing: 8) {
+        LazyVGrid(columns: wordColumns(dynamicTypeSize), spacing: 8) {
             ForEach(cells, id: \.position) { cell in
                 HStack(spacing: 6) {
                     Text("\(cell.position)")
@@ -875,6 +948,64 @@ private struct ShownWords: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(cell.accessibilityLabel)
                 .accessibilityIdentifier("words-word-\(cell.position)")
+            }
+        }
+        .textSelection(.disabled)
+        .privacySensitive()
+        .accessibilityIdentifier("words-shown")
+    }
+}
+
+/// THE 24 WORDS IN FOUR ROOMS OF SIX (RecoveryKey): a card a room, its mark small beside "Words 1–6",
+/// the six words in three columns numbered as they are in the key. Same shield as the flat list:
+/// plain text, no selection, nothing a clipboard can take.
+private struct ShownWordGroups: View {
+    let groups: [Centraid_Core_V1_WordsGroup]
+
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var columns: [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: 8), count: typeSize.isAccessibilitySize ? 1 : 3)
+    }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 8) {
+                        CourtyardMark(group.mark, size: 22)
+                        Text(group.label)
+                            .kitType(.meta)
+                            .kitStrong()
+                            .foregroundStyle(Surface.meta)
+                    }
+                    .accessibilityElement(children: .combine)
+                    LazyVGrid(columns: columns, spacing: 0) {
+                        ForEach(group.words, id: \.position) { cell in
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Text("\(cell.position)")
+                                    .centraidType("mono")
+                                    .foregroundStyle(Surface.meta)
+                                    .frame(minWidth: 18, alignment: .trailing)
+                                Text(cell.word)
+                                    .kitType(.row)
+                                    .kitStrong()
+                                    .foregroundStyle(Surface.ink)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.6)
+                            }
+                            .padding(.vertical, 7)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(cell.accessibilityLabel)
+                            .accessibilityIdentifier("words-word-\(cell.position)")
+                        }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .kitBorderedCard()
             }
         }
         .textSelection(.disabled)

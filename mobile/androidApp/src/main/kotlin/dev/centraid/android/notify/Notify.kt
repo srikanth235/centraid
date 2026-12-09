@@ -462,7 +462,7 @@ internal object Notify {
         )
         val backupWarning = item.channel_id == "backup"
         val builder = NotificationCompat.Builder(app, if (backupWarning) BACKUP_CHANNEL else CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_popup_reminder)
+            .setSmallIcon(dev.centraid.android.R.drawable.ic_stat_centraid)
             .setContentTitle(item.title)
             .setContentText(item.body)
             .setWhen(item.fire_at_ms)

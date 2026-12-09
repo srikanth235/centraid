@@ -102,6 +102,7 @@ internal object OwnerPrompt {
         val outcome = CompletableDeferred<OwnerChecked.Outcome>()
         val callback = object : BiometricPrompt.AuthenticationCallback() {
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                CourtyardMoments.doorsOpened()
                 outcome.complete(OwnerChecked.Outcome.OUTCOME_SUCCEEDED)
             }
 

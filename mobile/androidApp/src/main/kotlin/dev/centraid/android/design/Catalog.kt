@@ -481,6 +481,10 @@ public object CentraidCatalog {
         "Pause" to listOf(
             NativeIconPath(d = "M6 5h4v14H6zM14 5h4v14h-4z", filled = true, evenOdd = false),
         ),
+        "PauseCircle" to listOf(
+            NativeIconPath(d = "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z", filled = false, evenOdd = false),
+            NativeIconPath(d = "M10 9v6M14 9v6", filled = false, evenOdd = false),
+        ),
         "PenLine" to listOf(
             NativeIconPath(d = "M12 20h9", filled = false, evenOdd = false),
             NativeIconPath(d = "M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z", filled = false, evenOdd = false),

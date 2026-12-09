@@ -497,6 +497,39 @@ fn a_paired_gateway_with_no_stored_token_offers_the_pairing_action() {
     assert_eq!(data.ink, wire::BackupInk::AddDestination as i32);
 }
 
+/// THE CARD'S "Back up now" is for a backup that needs the member (BackupBehind): a healthy card
+/// carries none and the page's full-width key at its end is the one act (BackupChecked).
+#[test]
+fn the_status_card_carries_back_up_now_only_when_the_backup_needs_the_member() {
+    let mut healthy = Page::over(steady());
+    healthy.send(E::Appeared(wire::Appeared {}));
+    healthy.serve();
+    let data = healthy.data();
+    assert_eq!(data.condition(), wire::BackupCondition::UpToDate);
+    assert!(!data.card_back_up_now);
+    assert!(data.back_up_now_enabled);
+    assert_eq!(data.ink, wire::BackupInk::BackUpNow as i32);
+
+    let mut behind = steady();
+    behind.destinations[0].behind_files = 12;
+    let mut page = Page::over(behind);
+    page.send(E::Appeared(wire::Appeared {}));
+    page.serve();
+    let data = page.data();
+    assert_ne!(data.condition(), wire::BackupCondition::UpToDate);
+    assert_eq!(data.card_back_up_now, data.back_up_now_enabled);
+
+    let mut refused = steady();
+    refused.destinations[0].pair_again = true;
+    let mut page = Page::over(refused);
+    page.send(E::Appeared(wire::Appeared {}));
+    page.serve();
+    assert!(!page.data().card_back_up_now);
+
+    let page = Page::open(status(Vec::new()));
+    assert!(!page.data().card_back_up_now);
+}
+
 /// RULING 28: THE STATUS CARD THAT SAYS "PAIR IT AGAIN" CARRIES THE BUTTON, routed to the pairing page
 /// the row uses; a phone every device knows carries none, and the row keeps its own words.
 #[test]
@@ -1990,15 +2023,15 @@ fn a_class_row_says_what_waits_and_never_more_than_was_acknowledged() {
     );
     assert_eq!(data.apps[1].status, "Backed up");
 
-    // PREVIEWS COUNT THEIR OWN: "1,056 of 1,240 previews", waiting for the device, or for room.
+    // PREVIEWS COUNT THEIR OWN: "1,056 of 1,240 photos", waiting for the device, or for room.
     let previews = Page::open(with_classes(vec![
         class(C::Records, true, 0, 0, &[]),
         class(C::Thumbnails, false, 1_240, 1_056, &[(W::Gateway, 184)]),
         class(C::Originals, false, 1_282, 1_070, &[(W::NoRoom, 212)]),
     ]))
     .data();
-    assert_eq!(previews.apps[1].detail, "1,056 of 1,240 previews");
-    assert_eq!(previews.apps[1].note, "184 waiting for your backup device");
+    assert_eq!(previews.apps[1].detail, "1,056 of 1,240 photos");
+    assert_eq!(previews.apps[1].note, "184 waiting for Home laptop");
     assert_eq!(previews.apps[2].note, "212 waiting for space on this phone");
 }
 
@@ -2025,13 +2058,13 @@ fn the_paired_device_reports_its_missing_files_and_their_reasons() {
     .data();
     assert_eq!(data.apps[0].status, "Backed up");
     let previews = &data.apps[1];
-    assert_eq!(previews.detail, "1,056 of 1,240 previews");
-    assert_eq!(previews.note, "184 waiting for your backup device");
+    assert_eq!(previews.detail, "1,056 of 1,240 photos");
+    assert_eq!(previews.note, "184 waiting for Office Mac");
     assert_eq!(
         (previews.status.as_str(), previews.waiting),
         ("Waiting", true)
     );
-    assert_eq!(data.apps[2].note, "282 waiting for your backup device");
+    assert_eq!(data.apps[2].note, "282 waiting for Office Mac");
 }
 
 #[test]
@@ -2212,8 +2245,8 @@ fn a_backup_device_that_has_not_answered_says_when_it_last_did_and_what_to_check
     );
     // WHAT WAITS IS IN ITS ROW; there is no second list.
     assert_eq!(data.apps.len(), 3);
-    assert_eq!(data.apps[1].note, "184 waiting for your backup device");
-    assert_eq!(data.apps[2].note, "212 waiting for your backup device");
+    assert_eq!(data.apps[1].note, "184 waiting for Studio Mac mini");
+    assert_eq!(data.apps[2].note, "212 waiting for Studio Mac mini");
     // A healthy page carries none of it.
     let calm = Page::open(with_classes(all_held())).data();
     assert_eq!((calm.last_good.as_str(), calm.reason.as_str()), ("", ""));
@@ -2446,13 +2479,37 @@ mod one_device_behind {
             assert!(!behind.ends_with("Up to date"), "{behind}");
             if lagging > 0 {
                 assert!(
-                    behind.starts_with("Holds") && behind.ends_with("212 files behind"),
+                    behind.starts_with("Holds") && behind.ends_with("212 photos behind"),
                     "{behind}"
                 );
             } else {
                 assert!(behind.ends_with("Records waiting"), "{behind}");
             }
         }
+    }
+
+    /// THE CARD'S GLYPH (BackupBehind, BackupBehindFull, BackupBacklog): a clock where the backup
+    /// only waits, an alert where the device's operator has to act.
+    #[test]
+    fn the_status_badge_is_a_clock_while_waiting_and_an_alert_when_someone_must_act() {
+        let behind = Page::open(office(|d| {
+            d.behind_files = 184;
+            d.reach = wire::WaitReason::Gateway as i32;
+        }))
+        .data();
+        assert_eq!(behind.mark, "Clock");
+        let full = Page::open(office(|d| {
+            d.behind_files = 184;
+            d.reach = wire::WaitReason::Refused as i32;
+        }))
+        .data();
+        assert_eq!(full.mark, "AlertCircle");
+        assert_eq!(
+            full.destinations[0].held,
+            "Holds 4.7 GB \u{b7} 184 photos behind \u{b7} Full"
+        );
+        let pair_again = Page::open(office(|d| d.pair_again = true)).data();
+        assert_eq!(pair_again.mark, "AlertCircle");
     }
 
     /// ONE TRUTH ON A ROW: a device that never acknowledged a backup says it is catching up, beside
@@ -2492,8 +2549,8 @@ mod one_device_behind {
                 .ends_with("Check it's awake and on the same network as this phone.")
         );
         let row = &data.destinations[0];
-        assert!(row.held.ends_with("184 files behind"), "{}", row.held);
-        assert_eq!(data.apps[1].note, "184 waiting for your backup device");
+        assert!(row.held.ends_with("184 photos behind"), "{}", row.held);
+        assert_eq!(data.apps[1].note, "184 waiting for Office Mac");
         assert_eq!(data.apps[1].status, "Waiting");
     }
 
@@ -3019,6 +3076,8 @@ mod what_a_member_reads {
             "3 photos not backed up. The oldest was added 3 days ago."
         );
         assert_eq!(warned.waiting[0].sentence, "3 photos waiting for Wi-Fi");
+        // THE CARD'S SECOND LINE SAYS WHEN THE RECORDS WERE BACKED UP, not a byte count (BackupBacklog).
+        assert_eq!(warned.detail, "Records backed up 2 minutes ago");
         // Nothing waiting is never a backlog, whatever the age says.
         waiting_long.content_confirmed = 10;
         assert!(!line::backlog_old(&waiting_long, NOW, false));

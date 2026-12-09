@@ -7,7 +7,10 @@ use centraid_domain::apps::entity as entity_reads;
 use centraid_domain::read::Args;
 use serde_json::json;
 
-use super::promise_support::{command, last, open, phone, read, rendered, send, tap, text_change};
+use super::promise_support::{
+    command, last, open, phone, phone_without_bytes, read, rendered, send, stage_bytes, tap,
+    text_change,
+};
 
 fn note_edit(title: &str, body: &str, seq: u64) -> wire::room_event::Kind {
     wire::room_event::Kind::Canvas(wire::RoomCanvasEvent {
@@ -88,6 +91,53 @@ fn notes_journey_typed_words_survive_leaving_and_stale_saves_are_refused() {
     assert!(
         text.contains("Field notebook") && text.contains("drafted"),
         "{text}"
+    );
+}
+
+#[test]
+fn a_note_edited_somewhere_else_refuses_the_save_says_so_and_reload_reads_it_again() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "note-conflict");
+    let created = send(
+        &handle,
+        &open(&handle, "notes/new"),
+        note_edit("", "First line\nMore words", 1),
+    );
+    let key = created
+        .shown
+        .last()
+        .and_then(|shown| shown.room.as_ref())
+        .expect("the saved note")
+        .key
+        .clone();
+    let id = key.trim_start_matches("notes/note/").to_owned();
+    let editor = open(&handle, &key);
+    let head = read(
+        &handle,
+        &entity_reads::REVISION_HEAD,
+        &Args::new().text("id", &id),
+    )[0]
+    .seq;
+    command(
+        &handle,
+        "note.edit",
+        json!({ "id": id, "title": "Newer title", "body": "Newer words", "expected_rev": head }),
+        "moved-head",
+    );
+
+    let stale = send(&handle, &editor, note_edit("Stale", "Stale words", 2));
+    let conflicted = rendered(&last(stale));
+    assert!(
+        conflicted.contains("This note changed somewhere else.") && conflicted.contains("Reload"),
+        "{conflicted}"
+    );
+
+    let reloaded = rendered(&last(send(&handle, &editor, tap("editor/reload"))));
+    assert!(
+        reloaded.contains("Newer words")
+            && !reloaded.contains("Stale words")
+            && !reloaded.contains("This note changed somewhere else."),
+        "{reloaded}"
     );
 }
 
@@ -173,4 +223,69 @@ fn docs_journey_typed_words_autosave_survive_leaving_and_a_stale_save_is_refused
         !rendered(&open(&handle, "docs/folders/new")).contains("Field folder"),
         "Discard clears the draft"
     );
+}
+
+fn doc_with_bytes(handle: &centraid_core::Handle, title: &str, key: &str) -> String {
+    let staged = stage_bytes(handle, "text/plain", b"Passport\nCharger\n");
+    command(
+        handle,
+        "document.add",
+        json!({ "title": title, "blob": staged.content_hash, "size": staged.byte_size, "media_type": "text/plain" }),
+        key,
+    )["id"]
+        .as_str()
+        .expect("a document id")
+        .to_owned()
+}
+
+fn bar_ids(rendered: &str) -> Vec<String> {
+    rendered
+        .lines()
+        .skip_while(|line| line.trim() != "action_bar")
+        .skip(1)
+        .take_while(|line| line.trim_start().starts_with("key "))
+        .filter_map(|line| line.split('#').nth(1))
+        .map(|id| id.split_whitespace().next().unwrap_or_default().to_owned())
+        .collect()
+}
+
+#[test]
+fn a_document_whose_bytes_are_here_offers_share_and_one_that_is_not_offers_download_instead() {
+    let here_dir = tempfile::tempdir().expect("tempdir");
+    let here = phone(here_dir.path(), "docs-here");
+    let id = doc_with_bytes(&here, "Packing list.txt", "doc-here");
+    let page = rendered(&open(&here, &format!("docs/doc/{id}")));
+    assert_eq!(
+        bar_ids(&page),
+        ["bar/share", "bar/star", "bar/organize", "bar/trash"],
+        "{page}"
+    );
+    assert!(page.contains("header/menu/share"), "{page}");
+
+    let gone_dir = tempfile::tempdir().expect("tempdir");
+    let gone = phone_without_bytes(gone_dir.path(), "docs-gone");
+    let id = command(
+        &gone,
+        "document.add",
+        json!({ "title": "Packing list.txt", "blob": "a".repeat(64), "size": 122, "media_type": "text/plain" }),
+        "doc-gone",
+    )["id"]
+        .as_str()
+        .expect("a document id")
+        .to_owned();
+    let page = rendered(&open(&gone, &format!("docs/doc/{id}")));
+    assert!(
+        page.contains("This document isn't on this phone yet."),
+        "{page}"
+    );
+    assert_eq!(
+        bar_ids(&page),
+        ["bar/download", "bar/star", "bar/organize", "bar/trash"],
+        "{page}"
+    );
+    assert!(
+        page.contains("key #bar/download \"Download original\""),
+        "{page}"
+    );
+    assert!(!page.contains("header/menu/share"), "{page}");
 }

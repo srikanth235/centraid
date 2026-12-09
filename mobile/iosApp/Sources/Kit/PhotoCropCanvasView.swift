@@ -54,6 +54,9 @@ struct PhotoCropCanvasView: View {
                 Text(crop.hint)
                     .kitType(.meta)
                     .foregroundStyle(Surface.meta)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, CentraidGeometry.pageMargin)
             }
             GeometryReader { proxy in
                 let frame = fitted(in: proxy.size)

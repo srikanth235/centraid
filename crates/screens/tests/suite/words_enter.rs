@@ -82,22 +82,102 @@ fn a_restore_asks_the_owner_check_before_it_starts_and_only_a_pass_starts_it() {
 }
 
 #[test]
-fn a_running_restore_says_how_many_megabytes_of_records_are_back() {
+fn a_running_restore_lists_the_key_records_previews_and_photos_with_the_records_progress() {
     use wire::owner_checked::Outcome as C;
     let mut phone = filled(routes::restore(), Some(CODE));
     phone.send_enter(K::Primary(wire::WordsPrimary {}));
     phone.driver.answer_effect(owner_checked(C::Unavailable));
     phone.serve();
-    assert!(phone.enter().records_value.is_empty());
+    let before = phone.enter();
+    assert_eq!(before.title, "Restore your vault");
+    assert!(before.steps.is_empty(), "the key is still being checked");
+    assert!(!before.progress.is_empty(), "the lookup is still said");
     phone.send_enter(K::RestoreBytes(wire::WordsRestoreBytes {
         done: 38_000_000,
         total: 120_000_000,
     }));
     phone.serve();
     let shown = phone.enter();
-    assert_eq!(shown.records_label, "Records");
-    assert_eq!(shown.records_value, "38 of 120 MB");
-    assert_eq!(shown.records_milli, 316);
+    assert_eq!(shown.title, "Restoring your vault");
+    assert_eq!(
+        shown.body,
+        "Your courtyard is coming back, room by room. Keep the app open."
+    );
+    assert_eq!(
+        shown.footer,
+        "Your vault opens when your records are back. Photos come after."
+    );
+    assert_eq!(
+        shown.courtyard.as_ref().map(|mark| (mark.lit, mark.coming)),
+        Some((1, 2)),
+        "the recovery key is in, the records are coming back"
+    );
+    assert!(shown.progress.is_empty(), "the list says it from here");
+    let steps: Vec<(&str, &str, &str, &str, bool, bool)> = shown
+        .steps
+        .iter()
+        .map(|step| {
+            (
+                step.title.as_str(),
+                step.detail.as_str(),
+                step.badge.as_str(),
+                step.icon.as_str(),
+                step.active,
+                step.bar,
+            )
+        })
+        .collect();
+    assert_eq!(
+        steps,
+        [
+            ("Recovery key", "", "Opened", "Key", false, false),
+            (
+                "Records",
+                "38 of 120 MB",
+                "Restoring",
+                "FileText",
+                true,
+                true
+            ),
+            (
+                "Photo previews",
+                "Small versions, for browsing.",
+                "Next",
+                "Grid",
+                false,
+                false
+            ),
+            (
+                "Photos and files",
+                "Newest first, in the background.",
+                "Then",
+                "Image",
+                false,
+                false
+            ),
+        ]
+    );
+    assert_eq!(shown.steps[1].milli, 316);
+    let rooms: Vec<(u32, u32, u32)> = shown
+        .steps
+        .iter()
+        .map(|step| {
+            let room = step.room.as_ref().expect("every stage is a room's bar");
+            assert!(room.bar, "a step's room is a bar");
+            (room.lit, room.coming, room.room)
+        })
+        .collect();
+    assert_eq!(
+        rooms,
+        [(1, 0, 1), (0, 2, 2), (0, 0, 4), (0, 0, 8)],
+        "the key is done, the records are the room coming, the rest are neutral"
+    );
+}
+
+#[test]
+fn no_step_list_is_drawn_before_or_after_the_restore_runs() {
+    let phone = filled(routes::restore(), Some(CODE));
+    assert!(phone.enter().steps.is_empty());
 }
 
 fn valid_words() -> String {
@@ -891,8 +971,9 @@ fn a_stopped_restore_names_a_device_without_a_label_by_its_host() {
     assert_eq!(phone.enter().offer_rows[0].title, "192.168.1.20");
 }
 
-/// **RestoreWorking (BA-9).** While the restore looks for the backup device the form is gone:
-/// the title, the promise that nothing changes before the key is checked, and what is happening.
+/// **RestoreWorking (BA-9).** Until the first byte count arrives (RestoreRecords then takes over),
+/// the form is gone: the title, the promise that nothing changes before the key is checked, and
+/// what is happening.
 #[test]
 fn a_working_restore_draws_no_form() {
     let mut phone = filled(routes::restore(), Some(CODE));

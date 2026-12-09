@@ -697,6 +697,8 @@ private fun PhotoViewerCanvas(
             videoPath = resolver.resolveVideo(ref)
         }
     }
+    val video = videoPath?.let { rememberPhotoVideo(it) }
+    val showTransport = video != null && !viewer.slideshow && (!chromeHidden || detailsOpen)
 
     Column(
         modifier
@@ -876,8 +878,8 @@ private fun PhotoViewerCanvas(
                     ),
                 contentAlignment = Alignment.Center,
             ) {
-                if (videoPath != null) {
-                    PhotoVideoStage(videoPath!!, current?.thumb?.alt.orEmpty())
+                if (video != null) {
+                    PhotoVideoStage(video, current?.thumb?.alt.orEmpty())
                 } else if (imagePath != null) {
                     ContentImage(imagePath, fit = true)
                 } else {
@@ -890,7 +892,7 @@ private fun PhotoViewerCanvas(
                 }
             }
 
-            if (current != null && current.duration_label.isNotEmpty()) {
+            if (current != null && current.duration_label.isNotEmpty() && !showTransport) {
                 Box(
                     Modifier
                         .align(Alignment.BottomEnd)
@@ -902,6 +904,10 @@ private fun PhotoViewerCanvas(
                     KitText(current.duration_label, KitType.Badge, Color.White)
                 }
             }
+        }
+
+        if (video != null && showTransport) {
+            PhotoVideoTransport(video, current?.thumb?.alt.orEmpty())
         }
 
         if (!viewer.slideshow && !chromeHidden && viewer.strip.size > 1) {

@@ -41,6 +41,7 @@ use super::enrollment::{Env, Job, Out, Progress, Refusal, Rekeyed, Restored, Run
 use super::keeper::{Absent, Keeper, KeeperSlot};
 use super::secrets::{VaultSecrets, WORDS};
 use crate::kit::owner::{Answer, Leaving, NoPasscode, OwnerGate};
+use crate::room::blocks::{ROOM_A, ROOM_B, ROOM_C, ROOM_D, courtyard, room_bar};
 use crate::screen::{Ctx, Screen};
 use crate::strings::{Locale, custody as words, fill};
 
@@ -745,6 +746,62 @@ impl Enter {
         fill(&words::offer_action(self.locale), &[("date", day)])
     }
 
+    fn restore_steps(&self) -> Vec<wire::WordsRestoreStep> {
+        let locale = self.locale;
+        let (detail, milli) = match self.records {
+            Some((done, total)) => (
+                fill(
+                    &words::restore_records_value(locale),
+                    &[
+                        ("done", &(done / 1_000_000).to_string()),
+                        ("total", &total.div_ceil(1_000_000).to_string()),
+                    ],
+                ),
+                if total > 0 {
+                    u32::try_from(done.saturating_mul(1000) / total).unwrap_or(1000)
+                } else {
+                    0
+                },
+            ),
+            None => (String::new(), 0),
+        };
+        vec![
+            wire::WordsRestoreStep {
+                title: words::restore_key_label(locale),
+                badge: words::restore_key_opened(locale),
+                icon: "Key".to_owned(),
+                room: Some(room_bar(ROOM_A, true, false)),
+                ..wire::WordsRestoreStep::default()
+            },
+            wire::WordsRestoreStep {
+                title: words::restore_records_label(locale),
+                detail,
+                badge: words::restore_step_now(locale),
+                icon: "FileText".to_owned(),
+                active: true,
+                bar: true,
+                milli,
+                room: Some(room_bar(ROOM_B, false, true)),
+            },
+            wire::WordsRestoreStep {
+                title: words::restore_previews_label(locale),
+                detail: words::restore_previews_detail(locale),
+                badge: words::restore_step_next(locale),
+                icon: "Grid".to_owned(),
+                room: Some(room_bar(ROOM_C, false, false)),
+                ..wire::WordsRestoreStep::default()
+            },
+            wire::WordsRestoreStep {
+                title: words::restore_originals_label(locale),
+                detail: words::restore_originals_detail(locale),
+                badge: words::restore_step_then(locale),
+                icon: "Image".to_owned(),
+                room: Some(room_bar(ROOM_D, false, false)),
+                ..wire::WordsRestoreStep::default()
+            },
+        ]
+    }
+
     fn offer_rows(&self) -> Vec<wire::WordsOfferRow> {
         let Some(offer) = self.offers.first() else {
             return Vec::new();
@@ -877,6 +934,8 @@ impl Enter {
             words::rekeyed_title(locale)
         } else if rekey {
             words::rekey_title(locale)
+        } else if restoring_now && self.records.is_some() {
+            words::restoring_records_title(locale)
         } else if held || restoring_now {
             words::restore_held_title(locale)
         } else {
@@ -898,6 +957,8 @@ impl Enter {
             words::rekey_pair_body(locale)
         } else if rekey {
             words::rekey_body(locale)
+        } else if restoring_now && self.records.is_some() {
+            words::restoring_records_body(locale)
         } else if restoring_now {
             words::restoring_body(locale)
         } else if held {
@@ -927,6 +988,12 @@ impl Enter {
             self.notice_text()
         };
         wire::WordsEnterState {
+            courtyard: (restoring_now && self.records.is_some()).then(|| courtyard(ROOM_A, ROOM_B)),
+            footer: if restoring_now && self.records.is_some() {
+                words::restoring_records_footer(locale)
+            } else {
+                String::new()
+            },
             phase: phase as i32,
             origin: if rekey {
                 self.origin as i32
@@ -978,26 +1045,10 @@ impl Enter {
                 None if offering => self.offer_rows(),
                 None => Vec::new(),
             },
-            records_label: if restoring_now && self.records.is_some() {
-                words::restore_records_label(locale)
+            steps: if restoring_now && self.records.is_some() {
+                self.restore_steps()
             } else {
-                String::new()
-            },
-            records_value: match self.records {
-                Some((done, total)) if restoring_now => fill(
-                    &words::restore_records_value(locale),
-                    &[
-                        ("done", &(done / 1_000_000).to_string()),
-                        ("total", &total.div_ceil(1_000_000).to_string()),
-                    ],
-                ),
-                _ => String::new(),
-            },
-            records_milli: match self.records {
-                Some((done, total)) if restoring_now && total > 0 => {
-                    u32::try_from(done.saturating_mul(1000) / total).unwrap_or(1000)
-                }
-                _ => 0,
+                Vec::new()
             },
             another_label: if offering || stopped.is_some_and(|why| why != Stopped::Newer) {
                 words::offer_another(locale)
@@ -1011,7 +1062,7 @@ impl Enter {
             } else {
                 String::new()
             },
-            progress: if phase == Phase::Working {
+            progress: if phase == Phase::Working && !(restoring_now && self.records.is_some()) {
                 if rekey {
                     words::rekeying(locale)
                 } else {

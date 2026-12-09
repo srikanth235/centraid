@@ -830,7 +830,9 @@ fn detail_tile(
     }
 }
 
-/// Why a photo is a result when its picture and its name do not say so.
+/// Why a photo is a result when its picture and its name do not say so: the album, tag or live note
+/// that carries the searched word. A photograph whose own words matched has no reason and stays a
+/// tile.
 fn match_reason(b: &mut Build<'_>, hit: &centraid_search::Target, term: &str) -> Option<String> {
     let needle = term.to_lowercase();
     let says = |text: &str| text.to_lowercase().contains(&needle);
@@ -838,20 +840,71 @@ fn match_reason(b: &mut Build<'_>, hit: &centraid_search::Target, term: &str) ->
         return None;
     }
     let id = Args::new().text("id", &hit.id);
-    if let Ok(albums) = b.run(&reads::PHOTO_ALBUMS, &id)
-        && let Some(album) = albums.rows.iter().find(|album| says(&album.title))
-    {
-        return Some(fill(
-            &words::search_in_album(EN),
-            &[("title", &album.title)],
-        ));
+    let albums = b.run(&reads::PHOTO_ALBUMS, &id).map(|answer| answer.rows);
+    let tags = b
+        .run(&centraid_domain::apps::notes::NOTE_TAGS, &id)
+        .map(|answer| answer.rows);
+    let notes = b.run(&reads::NOTES_ABOUT, &id).map(|answer| answer.rows);
+    let album = albums
+        .iter()
+        .flatten()
+        .find(|album| says(&album.title))
+        .map(|album| album.title.as_str());
+    let tag = tags
+        .iter()
+        .flatten()
+        .find(|tag| says(&tag.title))
+        .map(|tag| tag.title.as_str());
+    let note = notes
+        .iter()
+        .flatten()
+        .find(|note| says(&note.title) || says(&note.body));
+    let snippet = hit.snippet.to_lowercase();
+    let label_matched = |title: &str| says(title) && snippet.contains(&title.to_lowercase());
+    let by_label = album.is_some_and(label_matched)
+        || tag.is_some_and(label_matched)
+        || note.is_some_and(|note| label_matched(&note.title));
+    if says(&hit.snippet) && !by_label {
+        return None;
     }
-    if let Ok(tags) = b.run(&centraid_domain::apps::notes::NOTE_TAGS, &id)
-        && let Some(tag) = tags.rows.iter().find(|tag| says(&tag.title))
-    {
-        return Some(fill(&words::search_tagged(EN), &[("title", &tag.title)]));
+    if let Some(title) = album {
+        return Some(fill(&words::search_in_album(EN), &[("title", title)]));
     }
-    says(&hit.snippet).then(|| fill(&words::search_note(EN), &[("text", &hit.snippet)]))
+    if let Some(title) = tag {
+        return Some(fill(&words::search_tagged(EN), &[("title", title)]));
+    }
+    let note = note?;
+    let text = excerpt(&note.body, &needle).unwrap_or_else(|| note.title.clone());
+    Some(fill(&words::search_note(EN), &[("text", &text)]))
+}
+
+/// The words around the first match of `needle` in `body`, cut at word edges and marked with an
+/// ellipsis where the body goes on.
+fn excerpt(body: &str, needle: &str) -> Option<String> {
+    const AROUND: usize = 18;
+    let chars: Vec<char> = body.chars().collect();
+    let lowered: Vec<char> = body.to_lowercase().chars().collect();
+    let wanted: Vec<char> = needle.chars().collect();
+    if lowered.len() != chars.len() || wanted.is_empty() {
+        return None;
+    }
+    let at = (0..=lowered.len().checked_sub(wanted.len())?)
+        .find(|&at| lowered[at..at + wanted.len()] == wanted[..])?;
+    let mut start = at.saturating_sub(AROUND);
+    let mut end = (at + wanted.len() + AROUND).min(chars.len());
+    while start > 0 && start < at && !chars[start - 1].is_whitespace() {
+        start += 1;
+    }
+    while end < chars.len() && end > at + wanted.len() && !chars[end].is_whitespace() {
+        end -= 1;
+    }
+    let words: String = chars[start..end].iter().collect();
+    let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    Some(format!(
+        "{}{words}{}",
+        if start > 0 { "…" } else { "" },
+        if end < chars.len() { "…" } else { "" },
+    ))
 }
 
 /// The matched word in a reason line, bold: every case-insensitive occurrence of `term`, in UTF-16
@@ -921,14 +974,16 @@ fn search_content(b: &mut Build<'_>, term: &str, selecting: bool) -> Vec<wire::R
             super::home::route_for_entity(&hit.entity, &hit.id)
         };
         if !search_view::is_container(&hit.entity) {
-            rows.push(blocks::block(wire::room_block::Kind::Row(Box::new(
-                search_view::result_row(
-                    &mut b.sel,
-                    hit,
-                    &format!("search/hit/{}", hit.id),
-                    Handler::OpenSearchResult(route),
-                ),
-            ))));
+            let mut row = search_view::result_row(
+                &mut b.sel,
+                hit,
+                &format!("search/hit/{}", hit.id),
+                Handler::OpenSearchResult(route),
+            );
+            if hit.entity == "photo" && hit.in_earlier_version {
+                row.meta = shared::search_in_earlier_version(EN);
+            }
+            rows.push(blocks::block(wire::room_block::Kind::Row(Box::new(row))));
         }
     }
     let has_more = b.ui.search_next().is_some();

@@ -64,8 +64,7 @@ catalog! {
     plain device_older_reason = ("It holds an older backup than this phone sent. Back up now to bring it up to date.", "It holds an older backup than this phone sent. Back up now to bring it up to date.");
     plain device_catching_up = ("{name} is catching up. Back up now to send what it is missing.", "{name} is catching up. Back up now to send what it is missing.");
     plain row_up_to_date = ("Up to date", "Up to date");
-    plain row_behind_one = ("1 file behind", "1 file behind");
-    plain row_behind_many = ("{n} files behind", "{n} files behind");
+    counted row_behind = ("{count} photo behind", "{count} photos behind");
     plain device_waiting = ("{count} waiting for {name}", "{count} waiting for {name}");
     plain row_catching_up = ("Catching up", "Catching up");
     plain row_records_waiting = ("Records waiting", "Records waiting");

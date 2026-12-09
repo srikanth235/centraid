@@ -75,7 +75,7 @@ pub fn registry() -> Registry {
                 ..NotesList::default()
             })
         })
-        .exact(NOTEBOOKS, || Box::new(NotebooksList))
+        .exact(NOTEBOOKS, || Box::new(NotebooksList::default()))
         .exact(JOURNAL, || Box::new(JournalList::default()))
         .exact(TAGS, || Box::new(TagsList))
         .exact(NEW_NOTE, || Box::new(NoteEditor::new_note(None, None)))
@@ -296,7 +296,7 @@ fn handle_more_or_nav(tag: &str) -> Option<Outcome> {
             "import:notes:result",
             wire::shell_effect::Kind::PickFile(wire::ShellPickFile {
                 types: vec!["text/markdown".to_owned(), "text/plain".to_owned()],
-                multiple: false,
+                multiple: true,
             }),
         )),
         "more:export" => Some(super::export::ask(
@@ -771,7 +771,7 @@ struct NotesList {
     loaded: usize,
     sort: &'static str,
     select_on_open: bool,
-    pending_import: Option<PendingNotesImport>,
+    import: ImportHold,
 }
 
 struct PendingNotesImport {
@@ -780,7 +780,124 @@ struct PendingNotesImport {
     report: serde_json::Value,
 }
 
-fn import_page(b: &mut Build<'_>, pending: &PendingNotesImport) -> wire::Room {
+const IMPORT_FILES: usize = 200;
+const IMPORT_FILE_BYTES: usize = 60_000;
+const IMPORT_READ_BYTES: u64 = 1_048_576;
+const IMPORT_TOTAL_BYTES: usize = 4 * 1_048_576;
+
+/// The Import row lives in the band every notes tab shares, so each tab holds the picked file's
+/// preview and answers the same events.
+#[derive(Default)]
+struct ImportHold {
+    pending: Option<PendingNotesImport>,
+}
+
+fn readable_files(e: &mut Event<'_>, picked: &wire::ShellPicked) -> Vec<(String, String)> {
+    let mut total = 0_usize;
+    let mut files = Vec::new();
+    for file in picked.items.iter().take(IMPORT_FILES) {
+        let Some(staged) = file.stage_handle.as_ref() else {
+            continue;
+        };
+        let Ok(bytes) = e.door.held_bytes(&staged.content_hash, IMPORT_READ_BYTES) else {
+            continue;
+        };
+        let Ok(text) = String::from_utf8(bytes) else {
+            continue;
+        };
+        total = total.saturating_add(text.len());
+        if text.len() > IMPORT_FILE_BYTES || total > IMPORT_TOTAL_BYTES {
+            continue;
+        }
+        files.push((picked_name(&file.name), text));
+    }
+    files
+}
+
+impl ImportHold {
+    fn page(&self, b: &mut Build<'_>, key: &str) -> Option<wire::Room> {
+        self.pending
+            .as_ref()
+            .map(|pending| import_page(b, pending, key))
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
+        if tag == "more:import" {
+            self.pending = None;
+        }
+        if tag == "import:confirm"
+            && let Some(pending) = self.pending.take()
+        {
+            return Some(
+                match e.door.act(&Act::new("note.import", pending.input.clone())) {
+                    Ok(done) => {
+                        let notes = done
+                            .output
+                            .as_ref()
+                            .and_then(|output| output["notes"].as_u64())
+                            .unwrap_or_default();
+                        Outcome::done(&words::import_done(EN, notes), done.undo)
+                    }
+                    Err(_) => {
+                        self.pending = Some(pending);
+                        Outcome::refuse(&words::import_failed(EN))
+                    }
+                },
+            );
+        }
+        if tag == "import:notes:result" {
+            return Some(self.picked(e, input));
+        }
+        if let Some(out) = super::export::handle(e, tag, input) {
+            return Some(out);
+        }
+        handle_more_or_nav(tag)
+    }
+
+    fn picked(&mut self, e: &mut Event<'_>, input: &Input) -> Outcome {
+        let Input::Effect(result) = input else {
+            return Outcome::default();
+        };
+        let picked = match result.outcome.as_ref() {
+            Some(wire::shell_effect_result::Outcome::Failed(failed)) if failed.cancelled => {
+                return Outcome::default();
+            }
+            Some(wire::shell_effect_result::Outcome::Picked(picked)) => picked,
+            _ => return Outcome::refuse(&words::import_failed(EN)),
+        };
+        if picked.items.is_empty() {
+            return Outcome::default();
+        }
+        let files = readable_files(e, picked);
+        let Some((first, _)) = files.first() else {
+            return Outcome::refuse(&words::import_failed(EN));
+        };
+        let label = if files.len() == 1 {
+            first.clone()
+        } else {
+            words::import_files(EN, files.len() as u64)
+        };
+        let mut input = json!({
+            "arrived_via": "markdown",
+            "arrived_label": label,
+            "files": files
+                .iter()
+                .map(|(path, text)| json!({"path": path, "text": text}))
+                .collect::<Vec<_>>(),
+            "dry_run": true,
+        });
+        match e.door.command_result("note.import", &input) {
+            Ok(report) => {
+                input["dry_run"] = json!(false);
+                self.pending = Some(PendingNotesImport { input, report });
+                Outcome::default()
+            }
+            Err(_) => Outcome::refuse(&words::import_failed(EN)),
+        }
+    }
+}
+
+fn import_page(b: &mut Build<'_>, pending: &PendingNotesImport, key: &str) -> wire::Room {
     let count = |key: &str| pending.report[key].as_u64().unwrap_or_default();
     let rows: Vec<wire::RoomBlock> = [
         ("notes", words::import_count_notes(EN)),
@@ -820,8 +937,8 @@ fn import_page(b: &mut Build<'_>, pending: &PendingNotesImport) -> wire::Room {
             .into_block(),
         blocks::action_stack(vec![confirm, again]),
     ];
-    let band = notes_band(&mut b.sel, NOTES);
-    room(wire::RoomKind::AppPlace, NOTES)
+    let band = notes_band(&mut b.sel, key);
+    room(wire::RoomKind::AppPlace, key)
         .title(&words::import_title(EN))
         .band(band)
         .ready(content)
@@ -834,7 +951,7 @@ impl Default for NotesList {
             loaded: 50,
             sort: SORT_UPDATED,
             select_on_open: false,
-            pending_import: None,
+            import: ImportHold::default(),
         }
     }
 }
@@ -845,8 +962,8 @@ impl RoomScreen for NotesList {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        if let Some(pending) = &self.pending_import {
-            return import_page(b, pending);
+        if let Some(page) = self.import.page(b, NOTES) {
+            return page;
         }
         if std::mem::take(&mut self.select_on_open) {
             b.ui.select_mode(true);
@@ -1115,78 +1232,7 @@ impl RoomScreen for NotesList {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if tag == "more:import" {
-            self.pending_import = None;
-        }
-        if tag == "import:confirm"
-            && let Some(pending) = self.pending_import.take()
-        {
-            return match e.door.act(&Act::new("note.import", pending.input.clone())) {
-                Ok(done) => {
-                    let notes = done
-                        .output
-                        .as_ref()
-                        .and_then(|output| output["notes"].as_u64())
-                        .unwrap_or_default();
-                    Outcome::done(&words::import_done(EN, notes), done.undo)
-                }
-                Err(_) => {
-                    self.pending_import = Some(pending);
-                    Outcome::refuse(&words::import_failed(EN))
-                }
-            };
-        }
-        if tag == "import:notes:result" {
-            return match input {
-                Input::Effect(result) => match result.outcome.as_ref() {
-                    Some(wire::shell_effect_result::Outcome::Failed(failed))
-                        if failed.cancelled =>
-                    {
-                        Outcome::default()
-                    }
-                    Some(wire::shell_effect_result::Outcome::Picked(picked)) => {
-                        let Some(file) = picked.items.first() else {
-                            return Outcome::default();
-                        };
-                        let Some(staged) = file.stage_handle.as_ref() else {
-                            return Outcome::refuse(&words::import_failed(EN));
-                        };
-                        let bytes = match e.door.held_bytes(&staged.content_hash, 1_048_576) {
-                            Ok(bytes) => bytes,
-                            Err(_) => return Outcome::refuse(&words::import_failed(EN)),
-                        };
-                        let text = match String::from_utf8(bytes) {
-                            Ok(text) => text,
-                            Err(_) => return Outcome::refuse(&words::import_failed(EN)),
-                        };
-                        if text.len() > 60_000 {
-                            return Outcome::refuse(&words::import_failed(EN));
-                        }
-                        let name = picked_name(&file.name);
-                        let mut input = json!({
-                            "arrived_via": "markdown",
-                            "arrived_label": name,
-                            "files": [{"path": name, "text": text}],
-                            "dry_run": true,
-                        });
-                        match e.door.command_result("note.import", &input) {
-                            Ok(report) => {
-                                input["dry_run"] = json!(false);
-                                self.pending_import = Some(PendingNotesImport { input, report });
-                                Outcome::default()
-                            }
-                            Err(_) => Outcome::refuse(&words::import_failed(EN)),
-                        }
-                    }
-                    _ => Outcome::refuse(&words::import_failed(EN)),
-                },
-                _ => Outcome::default(),
-            };
-        }
-        if let Some(out) = super::export::handle(e, tag, input) {
-            return out;
-        }
-        if let Some(out) = handle_more_or_nav(tag) {
+        if let Some(out) = self.import.on(e, tag, input) {
             return out;
         }
         if tag == SORT_UPDATED {
@@ -1220,7 +1266,10 @@ impl RoomScreen for NotesList {
     }
 }
 
-struct NotebooksList;
+#[derive(Default)]
+struct NotebooksList {
+    import: ImportHold,
+}
 
 impl RoomScreen for NotebooksList {
     fn key(&self) -> String {
@@ -1228,6 +1277,9 @@ impl RoomScreen for NotebooksList {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        if let Some(page) = self.import.page(b, NOTEBOOKS) {
+            return page;
+        }
         let books = match b.run(&reads::NOTEBOOKS, &Args::new()) {
             Ok(answer) => answer.rows,
             Err(err) => {
@@ -1332,8 +1384,8 @@ impl RoomScreen for NotebooksList {
             .build()
     }
 
-    fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        handle_more_or_nav(tag).unwrap_or_default()
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        self.import.on(e, tag, input).unwrap_or_default()
     }
 }
 
@@ -1686,11 +1738,15 @@ impl RoomScreen for TrashNotebookConfirm {
 
 struct JournalList {
     loaded: usize,
+    import: ImportHold,
 }
 
 impl Default for JournalList {
     fn default() -> Self {
-        Self { loaded: 50 }
+        Self {
+            loaded: 50,
+            import: ImportHold::default(),
+        }
     }
 }
 
@@ -1700,6 +1756,9 @@ impl RoomScreen for JournalList {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        if let Some(page) = self.import.page(b, JOURNAL) {
+            return page;
+        }
         let notebooks = notebook_titles(b);
         let answer = match load_pages(b, &reads::JOURNAL, &Args::new(), self.loaded) {
             Ok(answer) => answer,
@@ -1773,8 +1832,8 @@ impl RoomScreen for JournalList {
             .build()
     }
 
-    fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        if let Some(out) = handle_more_or_nav(tag) {
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(out) = self.import.on(e, tag, input) {
             return out;
         }
         if tag.starts_with("next:") {

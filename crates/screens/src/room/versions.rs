@@ -10,10 +10,11 @@ use serde_json::{Value, json};
 use super::blocks::{self, glyph};
 use super::door::Door;
 use super::frame::room;
+use super::reminders;
 use super::screen::{Build, Event, Input, Nav, Outcome, RoomScreen, Status};
 use super::selector::{Act, Handler};
 use crate::kit::civil;
-use crate::strings::{Locale, fill, money as money_words, shared};
+use crate::strings::{Locale, fill, money as money_words, reminders as words, shared};
 
 const EN: Locale = Locale::En;
 
@@ -180,8 +181,8 @@ fn scheduled_summary(door: &dyn Door, state: &Value, current_title: &str) -> Opt
     };
     let title = title_of(state);
     let title = (title != current_title).then_some(title);
-    let parts = if let Some(row) = state.get("event").and_then(Value::as_object) {
-        [
+    let parts: Vec<String> = if let Some(row) = state.get("event").and_then(Value::as_object) {
+        vec![
             span(
                 door,
                 &text(row, "starts"),
@@ -192,14 +193,25 @@ fn scheduled_summary(door: &dyn Door, state: &Value, current_title: &str) -> Opt
         ]
     } else if let Some(row) = state.get("task").and_then(Value::as_object) {
         let rule = text(row, "rule");
-        [
+        let day_only = text(row, "due_timing") == "all-day";
+        let priority = row.get("priority").and_then(Value::as_i64).unwrap_or(0);
+        let leads = state.get("reminder").and_then(Value::as_array);
+        let mut parts = vec![
             span(door, &text(row, "due"), "", &text(row, "due_timing")),
-            if rule.is_empty() {
-                String::new()
+            if priority == 0 {
+                words::version_no_priority(EN)
             } else {
-                super::schedule_words::repeat(EN, &rule)
+                reminders::priority_label(priority)
             },
-        ]
+        ];
+        parts.extend(leads.into_iter().flatten().filter_map(|lead| {
+            let minutes = lead.get("offset_min")?.as_i64()?;
+            Some(reminders::alert_label(minutes, day_only))
+        }));
+        if !rule.is_empty() {
+            parts.push(super::schedule_words::repeat(EN, &rule));
+        }
+        parts
     } else {
         return None;
     };
@@ -287,9 +299,18 @@ fn current_state(b: &mut Build<'_>, id: &str, kind_of: &Value) -> Option<Value> 
         .rows
         .into_iter()
         .next()?;
+    let leads: Vec<Value> = b
+        .run(&task_reads::REMINDERS, &Args::new().text("task_id", id))
+        .ok()?
+        .rows
+        .into_iter()
+        .map(|alert| json!({ "offset_min": alert.offset_min }))
+        .collect();
     Some(json!({
         "entity": { "title": row.title },
-        "task": { "due": row.due, "due_timing": row.due_timing, "rule": row.rule },
+        "task": { "due": row.due, "due_timing": row.due_timing, "rule": row.rule,
+                  "priority": row.priority },
+        "reminder": leads,
     }))
 }
 

@@ -106,10 +106,16 @@ struct BackupHomeView: View {
                         .accessibilityAddTraits(.isHeader)
                     sentence(unpaired.body)
                         .multilineTextAlignment(.center)
-                    KitInkButton(label: unpaired.actionLabel, identifier: "backup-add-destination") {
+                    let pair = KitInkButton(label: unpaired.actionLabel, identifier: "backup-add-destination") {
                         open(model.addDestination)
                     }
-                    .fixedSize(horizontal: true, vertical: false)
+                    // THE BUTTON HUGS ITS LABEL WHILE THE LABEL FITS ONE LINE, and takes the card's width
+                    // (the label wrapping inside it) once it does not: forced to its one-line width it
+                    // pushed the whole page wider than the screen at the largest text.
+                    ViewThatFits(in: .horizontal) {
+                        pair.fixedSize(horizontal: true, vertical: false)
+                        pair
+                    }
                     .padding(.top, 6)
                 }
                 .frame(maxWidth: .infinity)
@@ -213,10 +219,20 @@ struct BackupHomeView: View {
                             .padding(.horizontal, 16)
                     }
                     if !model.backUpNowLabel.isEmpty {
-                        KitInkButton(label: model.backUpNowLabel) { send(event { $0.backUpNow = .init() }) }
-                            .disabled(!model.backUpNowEnabled)
-                            .accessibilityIdentifier("backup-now")
-                            .padding(.top, 16)
+                        // THE ONE INK KEY when Rust names it the page's act, tonal beside another
+                        // (a key warning's "Show recovery key").
+                        Group {
+                            if model.ink == .backUpNow {
+                                KitInkButton(label: model.backUpNowLabel) { send(event { $0.backUpNow = .init() }) }
+                                    .accessibilityIdentifier("backup-now")
+                            } else {
+                                WordsTonalButton(label: model.backUpNowLabel, identifier: "backup-now") {
+                                    send(event { $0.backUpNow = .init() })
+                                }
+                            }
+                        }
+                        .disabled(!model.backUpNowEnabled)
+                        .padding(.top, 16)
                     }
                     recoveryKey(model)
                     if !model.restoreLabel.isEmpty {
@@ -248,14 +264,6 @@ struct BackupHomeView: View {
 
     // MARK: the status card
 
-    private func markKey(_ model: Centraid_Core_V1_BackupHomeData) -> String {
-        switch model.condition {
-        case .upToDate: return "Check"
-        case .running, .catchingUp: return "Refresh"
-        default: return "AlertCircle"
-        }
-    }
-
     private func tint(_ model: Centraid_Core_V1_BackupHomeData) -> Color {
         switch model.condition {
         case .upToDate: return StateColor.green.text
@@ -266,8 +274,8 @@ struct BackupHomeView: View {
     }
 
     /// THE CARD'S ONE ACT, a compact pill in the shell's wash (BackupBehind, BackupPairAgain): only
-    /// when the backup needs the member. A healthy or running card carries none; "Back up now" also
-    /// stands at the page's end.
+    /// when the backup needs the member, which Rust says (`cardBackUpNow`). A healthy or running card
+    /// carries none; "Back up now" also stands at the page's end.
     private func cardAct(_ model: Centraid_Core_V1_BackupHomeData) -> (label: String, id: String, run: () -> Void)? {
         if !model.pairAgainLabel.isEmpty {
             return (model.pairAgainLabel, "backup-card-pair-again", { open(model.pairAgain) })
@@ -275,11 +283,7 @@ struct BackupHomeView: View {
         if model.destinations.isEmpty, !model.addDestinationLabel.isEmpty {
             return (model.addDestinationLabel, "backup-card-add-destination", { open(model.addDestination) })
         }
-        switch model.condition {
-        case .upToDate, .running, .unpaired, .moved: return nil
-        default: break
-        }
-        guard !model.backUpNowLabel.isEmpty, model.backUpNowEnabled else { return nil }
+        guard model.cardBackUpNow else { return nil }
         return (model.backUpNowLabel, "backup-card-now", { send(event { $0.backUpNow = .init() }) })
     }
 
@@ -339,7 +343,7 @@ struct BackupHomeView: View {
 
     /// THE STATE'S MARK: a round badge in the state's pale ground, its glyph in the state's colour.
     private func mark(_ model: Centraid_Core_V1_BackupHomeData, size: CGFloat) -> some View {
-        CentraidIconView(iconKey: markKey(model), tint: tint(model), size: size * markScale / 2)
+        CentraidIconView(iconKey: model.mark, tint: tint(model), size: size * markScale / 2)
             .frame(width: size * markScale, height: size * markScale)
             .background(tint(model).opacity(0.14), in: Circle())
             .accessibilityHidden(true)
@@ -398,15 +402,16 @@ struct BackupHomeView: View {
     private func asks(_ model: Centraid_Core_V1_BackupHomeData) -> some View {
         if model.hasKeyPrompt {
             VStack(alignment: .leading, spacing: 8) {
-                Text(model.keyPrompt.title).kitType(.section).foregroundStyle(Surface.ink)
+                Text(model.keyPrompt.title).kitType(.section).foregroundStyle(Surface.ink).fixedSize(horizontal: false, vertical: true)
                 sentence(model.keyPrompt.body)
-                HStack(spacing: 16) {
+                askKeys {
                     Button {
                         send(event { $0.keyPromptAnswered = .init() })
                         open(model.keyPrompt.save)
                     } label: {
                         Text(model.keyPrompt.saveLabel).kitType(.row).foregroundStyle(AppAccent.shell.text)
                             .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("backup-key-prompt-save")
@@ -415,6 +420,7 @@ struct BackupHomeView: View {
                     } label: {
                         Text(model.keyPrompt.notNowLabel).kitType(.row).foregroundStyle(Surface.meta)
                             .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("backup-key-prompt-not-now")
@@ -426,14 +432,15 @@ struct BackupHomeView: View {
         }
         if model.hasNotifyAsk {
             VStack(alignment: .leading, spacing: 8) {
-                Text(model.notifyAsk.title).kitType(.section).foregroundStyle(Surface.ink)
+                Text(model.notifyAsk.title).kitType(.section).foregroundStyle(Surface.ink).fixedSize(horizontal: false, vertical: true)
                 sentence(model.notifyAsk.body)
-                HStack(spacing: 16) {
+                askKeys {
                     Button {
                         send(event { $0.notifyAllow = .init() })
                     } label: {
                         Text(model.notifyAsk.allowLabel).kitType(.row).foregroundStyle(AppAccent.shell.text)
                             .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("backup-notify-allow")
@@ -442,6 +449,7 @@ struct BackupHomeView: View {
                     } label: {
                         Text(model.notifyAsk.notNowLabel).kitType(.row).foregroundStyle(Surface.meta)
                             .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("backup-notify-not-now")
@@ -460,6 +468,7 @@ struct BackupHomeView: View {
                     } label: {
                         Text(model.notifySettingsLabel).kitType(.row).foregroundStyle(AppAccent.shell.text)
                             .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("backup-notify-settings")
@@ -467,6 +476,14 @@ struct BackupHomeView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    /// THE CARD'S TWO ANSWERS: side by side, one under the other once the text is large.
+    private func askKeys<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        let layout = dynamicTypeSize >= Theme.reflowSize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            : AnyLayout(HStackLayout(spacing: 16))
+        return layout { content() }
     }
 
     // MARK: groups
@@ -599,7 +616,7 @@ struct BackupHomeView: View {
                         if !row.backedUp.isEmpty { deviceText(row.backedUp, rung: .meta, ink: row.attention ? StateColor.amber.text : Surface.meta) }
                         if !row.detail.isEmpty { deviceText(row.detail, rung: .meta, ink: row.attention ? StateColor.amber.text : Surface.meta) }
                         ForEach(Array(row.notes.enumerated()), id: \.offset) { _, note in
-                            deviceText(note, rung: .meta, ink: Surface.meta)
+                            deviceText(note, rung: .meta, ink: StateColor.amber.text)
                         }
                     }
                     .accessibilityElement(children: .ignore)
@@ -631,8 +648,9 @@ struct BackupHomeView: View {
         if !model.addDestinationLabel.isEmpty { addDevice(model) }
     }
 
-    /// A DEVICE ON THE LIST IS A KEY WITH A CHEVRON (BackupDevice): its name, what it holds at the right;
-    /// its own page carries the rest, Forget included.
+    /// A DEVICE ON THE LIST IS A KEY WITH A CHEVRON (BackupDevice): its name, what it holds and how it
+    /// stands, and its notes in amber (BackupDeviceNotes, BackupHeld); its own page carries the rest,
+    /// Undo and Forget included.
     private func deviceKey(_ row: Centraid_Core_V1_BackupDestinationRow) -> some View {
         VStack(spacing: 0) {
             Button { open(row.open) } label: {
@@ -640,14 +658,15 @@ struct BackupHomeView: View {
                     KitTile(iconKey: "Monitor", size: 32)
                     VStack(alignment: .leading, spacing: 1) {
                         deviceText(row.label, rung: .row, ink: Surface.ink)
+                        if !row.held.isEmpty { deviceText(row.held, rung: .meta, ink: Surface.meta) }
                         if !row.backedUp.isEmpty {
                             deviceText(row.backedUp, rung: .meta, ink: row.attention ? StateColor.amber.text : Surface.meta)
                         }
+                        ForEach(Array(row.notes.enumerated()), id: \.offset) { _, note in
+                            deviceText(note, rung: .meta, ink: StateColor.amber.text)
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    if !row.held.isEmpty, !dynamicTypeSize.isAccessibilitySize {
-                        Text(row.held).kitType(.meta).foregroundStyle(Surface.meta)
-                    }
                     CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 16)
                 }
                 .padding(.horizontal, 12)
@@ -675,12 +694,13 @@ struct BackupHomeView: View {
                         if !row.backedUp.isEmpty { deviceText(row.backedUp, rung: .meta, ink: row.attention ? StateColor.amber.text : Surface.meta) }
                         if !row.detail.isEmpty { deviceText(row.detail, rung: .meta, ink: row.attention ? StateColor.amber.text : Surface.meta) }
                         ForEach(Array(row.notes.enumerated()), id: \.offset) { _, note in
-                            deviceText(note, rung: .meta, ink: Surface.meta)
+                            deviceText(note, rung: .meta, ink: StateColor.amber.text)
                         }
                         if !row.undoLabel.isEmpty {
-                            KitLink(label: row.undoLabel, dense: true, identifier: "backup-undo-\(row.gatewayID)") {
+                            WordsTonalButton(label: row.undoLabel, identifier: "backup-undo-\(row.gatewayID)") {
                                 send(event { $0.undoHeld = .with { $0.gatewayID = row.gatewayID } })
                             }
+                            .padding(.top, 8)
                         }
                     }
                     .padding(14)

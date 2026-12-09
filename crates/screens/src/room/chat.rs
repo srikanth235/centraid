@@ -313,6 +313,46 @@ fn thread_block(
     )))
 }
 
+/// The chats a search found, as the chats list draws them: the title and when it last moved.
+fn thread_hits(b: &mut Build<'_>) -> Vec<wire::RoomBlock> {
+    let hits: Vec<_> = b.ui.search_hits().to_vec();
+    let mut rows = Vec::new();
+    for hit in hits.iter().filter(|hit| hit.entity == "thread") {
+        let Ok(found) = b.run(&reads::THREAD_BY_ID, &Args::new().text("id", &hit.id)) else {
+            continue;
+        };
+        let Some(thread) = found.rows.into_iter().next() else {
+            continue;
+        };
+        let meta = ago(b.door, &thread.updated_at);
+        let mut row = blocks::row(
+            &mut b.sel,
+            &format!("search/hit/{}", hit.id),
+            &thread.title,
+            Handler::OpenSearchResult(format!("chat/{}", hit.id)),
+        )
+        .meta(&meta)
+        .build();
+        row.title_highlights = hit
+            .title_highlights
+            .iter()
+            .map(|r| wire::RoomHighlight {
+                start: r.start,
+                length: r.length,
+            })
+            .collect();
+        rows.push(blocks::block(wire::room_block::Kind::Row(Box::new(row))));
+    }
+    if rows.is_empty() {
+        return Vec::new();
+    }
+    let mut section = blocks::section(&mut b.sel, "search/section/rows", "").blocks(rows);
+    if b.ui.search_next().is_some() {
+        section = section.next_page(&mut b.sel, "search/more");
+    }
+    vec![section.into_block()]
+}
+
 #[derive(Default)]
 struct ThreadsListRoom {
     loaded: usize,
@@ -344,7 +384,7 @@ impl RoomScreen for ThreadsListRoom {
                     .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
                     .build();
             }
-            let mut content = search_view::rows(&mut b.sel, b.ui, false);
+            let mut content = thread_hits(b);
             if content.is_empty() {
                 content.push(blocks::empty(
                     glyph("History", ""),

@@ -55,7 +55,16 @@ struct RoomTextField: View {
     @Environment(\.roomCardField) private var inCard
     @Environment(\.appAccent) private var accent
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var lastSent = ""
+
+    private var wrapsLine: Bool {
+        guard dynamicTypeSize >= Theme.reflowSize else { return false }
+        switch text.kind {
+        case .line, .unspecified, .UNRECOGNIZED: return true
+        default: return false
+        }
+    }
 
     private var spokenLabel: String {
         let visibleLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -157,6 +166,11 @@ struct RoomTextField: View {
             if focusedOnAppear { isFocused = true }
         }
         .onChange(of: typed) { _, next in
+            if wrapsLine, next.contains("\n") {
+                typed = next.replacingOccurrences(of: "\n", with: "")
+                submit()
+                return
+            }
             let limited = applyLimit(next)
             if limited != next {
                 typed = limited
@@ -268,7 +282,12 @@ struct RoomTextField: View {
             TextField("", text: $typed, prompt: accessiblePrompt)
                 .keyboardType(.decimalPad)
         case .line, .unspecified, .UNRECOGNIZED:
-            TextField("", text: $typed, prompt: accessiblePrompt)
+            if wrapsLine {
+                TextField("", text: $typed, prompt: accessiblePrompt, axis: .vertical)
+                    .lineLimit(1...6)
+            } else {
+                TextField("", text: $typed, prompt: accessiblePrompt)
+            }
         }
     }
 

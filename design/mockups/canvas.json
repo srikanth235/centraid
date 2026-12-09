@@ -937,22 +937,6 @@
       "x": 1880,
       "y": 75360
     },
-    "BackupVaultDamaged.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "4 · This phone’s vault is damaged (#1191)",
-      "w": 390,
-      "x": 7520,
-      "y": 24440
-    },
-    "BackupVaultDamagedDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "4 · This phone’s vault is damaged (#1191) · dark",
-      "w": 390,
-      "x": 7520,
-      "y": 24440
-    },
     "BackupVaultDamagedOpen.dc.html": {
       "h": 844,
       "page": "light",
@@ -1649,6 +1633,14 @@
       "x": 2560,
       "y": 0
     },
+    "Courtyard.dc.html": {
+      "h": 1500,
+      "page": "icon",
+      "title": "The courtyard · every moment",
+      "w": 1280,
+      "x": 0,
+      "y": 1160
+    },
     "CourtyardIcon.dc.html": {
       "h": 1060,
       "page": "icon",
@@ -1712,22 +1704,6 @@
       "w": 390,
       "x": 1880,
       "y": 3480
-    },
-    "DocEditorUnavailable.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Docs · Editor unavailable",
-      "w": 390,
-      "x": 3290,
-      "y": 70840
-    },
-    "DocEditorUnavailableDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Docs · Editor unavailable · dark",
-      "w": 390,
-      "x": 3290,
-      "y": 70840
     },
     "DocPreview.dc.html": {
       "h": 844,
@@ -2449,22 +2425,6 @@
       "x": 470,
       "y": 0
     },
-    "ImportReminders.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "15 · Import reminders (iOS)",
-      "w": 390,
-      "x": 6580,
-      "y": 3480
-    },
-    "ImportRemindersDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "15 · Import reminders (iOS) · dark",
-      "w": 390,
-      "x": 6580,
-      "y": 3480
-    },
     "LargeText.dc.html": {
       "h": 844,
       "page": "light",
@@ -2624,6 +2584,22 @@
       "w": 390,
       "x": 2820,
       "y": 19720
+    },
+    "LaunchScreen.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "0 · Launch screen",
+      "w": 390,
+      "x": 1880,
+      "y": 0
+    },
+    "LaunchScreenDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "0 · Launch screen · dark",
+      "w": 390,
+      "x": 1880,
+      "y": 0
     },
     "List.dc.html": {
       "h": 844,
@@ -3825,22 +3801,6 @@
       "x": 1410,
       "y": 3480
     },
-    "PairCheck.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "3 · Check the safety number",
-      "w": 390,
-      "x": 940,
-      "y": 2320
-    },
-    "PairCheckDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "3 · Check the safety number · dark",
-      "w": 390,
-      "x": 940,
-      "y": 2320
-    },
     "PairDevice.dc.html": {
       "h": 844,
       "page": "light",
@@ -3855,6 +3815,38 @@
       "title": "2 · Pair with your backup device · dark",
       "w": 390,
       "x": 470,
+      "y": 2320
+    },
+    "PairDevicePaired.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "3 · Paired with your backup device",
+      "w": 390,
+      "x": 940,
+      "y": 2320
+    },
+    "PairDevicePairedDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "3 · Paired with your backup device · dark",
+      "w": 390,
+      "x": 940,
+      "y": 2320
+    },
+    "PairDeviceText.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "2b · Pair with the full pairing text",
+      "w": 390,
+      "x": 1880,
+      "y": 2320
+    },
+    "PairDeviceTextDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "2b · Pair with the full pairing text · dark",
+      "w": 390,
+      "x": 1880,
       "y": 2320
     },
     "PartAttachments.dc.html": {
@@ -4432,6 +4424,22 @@
       "w": 390,
       "x": 1880,
       "y": 4147
+    },
+    "PartSetup.dc.html": {
+      "h": 1000,
+      "page": "parts",
+      "title": "Part · Setup",
+      "w": 390,
+      "x": 1410,
+      "y": 6100
+    },
+    "PartSetupDark.dc.html": {
+      "h": 1000,
+      "page": "dark",
+      "title": "Part · Setup · dark",
+      "w": 390,
+      "x": 1410,
+      "y": 6100
     },
     "PartStatusLine.dc.html": {
       "h": 800,
@@ -6796,7 +6804,9 @@
     "CradlePalettes.dc.html",
     "QuartersIcon.dc.html",
     "CourtyardIcon.dc.html",
+    "Courtyard.dc.html",
     "Backup.dc.html",
+    "LaunchScreen.dc.html",
     "Welcome.dc.html",
     "HomeWidgets.dc.html",
     "BackupSettings.dc.html",
@@ -6812,7 +6822,8 @@
     "BackupKeyMove.dc.html",
     "BackupDevice.dc.html",
     "PairDevice.dc.html",
-    "PairCheck.dc.html",
+    "PairDeviceText.dc.html",
+    "PairDevicePaired.dc.html",
     "BackupRunning.dc.html",
     "Calendar.dc.html",
     "CalendarMonth.dc.html",
@@ -6838,7 +6849,6 @@
     "EventOccurrenceEdit.dc.html",
     "EventCancelConfirm.dc.html",
     "EventInvite.dc.html",
-    "ImportReminders.dc.html",
     "Locker.dc.html",
     "LockerItem.dc.html",
     "People.dc.html",
@@ -6949,7 +6959,6 @@
     "FirstImportsDark.dc.html",
     "BackupSettingsEndDark.dc.html",
     "PairDeviceDark.dc.html",
-    "PairCheckDark.dc.html",
     "BackupRunningDark.dc.html",
     "CalendarDark.dc.html",
     "CalendarMonthDark.dc.html",
@@ -6966,7 +6975,6 @@
     "CustomRepeatDark.dc.html",
     "EventEditorRowsDark.dc.html",
     "EventMentionDark.dc.html",
-    "ImportRemindersDark.dc.html",
     "LockerDark.dc.html",
     "LockerItemDark.dc.html",
     "PeopleDark.dc.html",
@@ -7176,7 +7184,6 @@
     "BackupTooOld.dc.html",
     "BackupHeld.dc.html",
     "BackupDeviceNotes.dc.html",
-    "BackupVaultDamaged.dc.html",
     "BackupVaultDamagedOpen.dc.html",
     "BackupChecked.dc.html",
     "RestoreAsk.dc.html",
@@ -7197,8 +7204,6 @@
     "PhotoRemoteDark.dc.html",
     "DocsMissing.dc.html",
     "DocsMissingDark.dc.html",
-    "DocEditorUnavailable.dc.html",
-    "DocEditorUnavailableDark.dc.html",
     "PhotoRemoteFailure.dc.html",
     "PhotoRemoteFailureDark.dc.html",
     "FirstOpenCalendar.dc.html",

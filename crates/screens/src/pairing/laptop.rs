@@ -17,7 +17,7 @@
 use centraid_api_proto::core_v1 as wire;
 use wire::pair_laptop_state::Phase;
 
-use super::door::{self, Answer, Refusal, Verdict};
+use super::door::{self, Answer, Refusal, Source, Verdict};
 use crate::custody::secrets::{self, VaultSecrets};
 use crate::screen::{Ctx, Screen};
 use crate::strings::{Locale, fill, pairing as words, shared};
@@ -41,7 +41,13 @@ pub fn build(_route: &wire::Route, secrets: &VaultSecrets) -> Option<Box<dyn Scr
 /// printed: this type has no `Debug`.
 struct Laptop {
     phase: Phase,
-    payload: String,
+    /// The pairing-code field: the 8-character short code.
+    code: String,
+    /// The full pairing text, from its own field or a scan.
+    text: String,
+    text_open: bool,
+    /// What the last attempt sent, kept so a grant round trip repeats it.
+    source: Option<Source>,
     answer: Option<Answer>,
     /// Where the token a pairing mints is kept (E12).
     secrets: VaultSecrets,
@@ -64,7 +70,10 @@ impl Default for Laptop {
     fn default() -> Self {
         Self {
             phase: Phase::Unspecified,
-            payload: String::new(),
+            code: String::new(),
+            text: String::new(),
+            text_open: false,
+            source: None,
             answer: None,
             secrets: VaultSecrets::default(),
             writes: Vec::new(),
@@ -91,6 +100,28 @@ pub fn ticket_of(payload: &str) -> String {
         }
         _ => trimmed.to_owned(),
     }
+}
+
+/// THE CODE AS THE CORE WILL READ IT: 8 letters and numbers, spaces and a hyphen dropped.
+/// Which 8 characters are a real code is the core's to judge; this only tells a code from
+/// something else a member pasted, so no sentence has to name the wrong form's contents.
+fn code_of(typed: &str) -> Option<String> {
+    let kept: Vec<char> = typed
+        .chars()
+        .filter(|c| *c != '-' && !c.is_whitespace())
+        .collect();
+    if kept.len() == 8 && kept.iter().all(char::is_ascii_alphanumeric) {
+        let mut code: String = kept.iter().map(char::to_ascii_uppercase).collect();
+        code.insert(4, '-');
+        Some(code)
+    } else {
+        None
+    }
+}
+
+/// The full pairing text is a JSON object; a pasted one belongs in its own field.
+fn is_text(typed: &str) -> bool {
+    ticket_of(typed).starts_with('{')
 }
 
 /// Whether the foreground vault can pair.
@@ -138,15 +169,33 @@ impl Laptop {
 
     fn pair(&mut self, ctx: &Ctx) {
         let locale = ctx.locale();
-        let ticket = ticket_of(&self.payload);
-        if ticket.is_empty() {
+        let text = ticket_of(&self.text);
+        let source = if !text.is_empty() {
+            if !text.starts_with('{') {
+                self.phase = Phase::Waiting;
+                self.notice = words::text_malformed(locale);
+                return;
+            }
+            Source::Text(text)
+        } else if self.code.trim().is_empty() {
             self.phase = Phase::Waiting;
             self.notice = words::empty(locale);
             return;
-        }
+        } else if let Some(code) = code_of(&self.code) {
+            Source::Code(code)
+        } else {
+            self.phase = Phase::Waiting;
+            self.notice = words::code_malformed(locale);
+            return;
+        };
+        self.send(ctx, source);
+    }
+
+    fn send(&mut self, ctx: &Ctx, source: Source) {
         self.phase = Phase::Pairing;
         self.notice.clear();
-        door::pair(ctx, &ticket, Vec::new());
+        door::pair(ctx, &source, Vec::new());
+        self.source = Some(source);
     }
 
     fn answered(&mut self, ctx: &Ctx, locale: Locale, verdict: Verdict) -> Vec<wire::Effect> {
@@ -187,7 +236,9 @@ impl Laptop {
                     Vec::new()
                 } else {
                     self.phase = Phase::Paired;
-                    self.payload.clear();
+                    self.code.clear();
+                    self.text.clear();
+                    self.source = None;
                     // THE TOKEN IS KEPT IN THE DEVICE STORE (E12): the core holds it in memory only,
                     // so a process that dies after this would otherwise ask to pair again.
                     let writes = self.secrets.token_writes(&answer.tokens);
@@ -226,10 +277,28 @@ impl Laptop {
     }
 
     fn typed(&mut self, text: String) {
+        if !self.waiting() {
+            return;
+        }
+        self.phase = Phase::Waiting;
+        self.notice.clear();
+        if is_text(&text) {
+            self.text = text;
+            self.text_open = true;
+            self.code.clear();
+        } else {
+            if !self.text_open {
+                self.text.clear();
+            }
+            self.code = text;
+        }
+    }
+
+    fn text_typed(&mut self, text: String) {
         if self.waiting() {
             self.phase = Phase::Waiting;
-            self.payload = text;
             self.notice.clear();
+            self.text = text;
         }
     }
 
@@ -244,8 +313,8 @@ impl Laptop {
             self.notice = words::photo_unread(ctx.locale());
         } else {
             // A SCAN IS A DELIBERATE ACT: it pairs at once.
-            self.payload = text;
-            self.pair(ctx);
+            self.text = text;
+            self.send(ctx, Source::Text(ticket_of(&self.text)));
         }
     }
 }
@@ -273,6 +342,8 @@ impl Screen for Laptop {
             Some(E::Appeared(_)) => self.assess(ctx),
             Some(E::PairLaptop(event)) => match event.kind {
                 Some(P::Typed(typed)) => self.typed(typed.text),
+                Some(P::TextTyped(typed)) => self.text_typed(typed.text),
+                Some(P::TextOpened(_)) if self.waiting() => self.text_open = true,
                 // `ScanTapped` is an intent: the shell reads a code, and the
                 // machine moves only on what comes back.
                 Some(P::Scan(_)) if self.waiting() => {
@@ -307,7 +378,9 @@ impl Screen for Laptop {
                     match grants.answered(&self.secrets, answers) {
                         secrets::GrantStep::Store(ops) => return vec![secrets::effect(ops)],
                         secrets::GrantStep::Ready(tokens) => {
-                            door::pair(ctx, &ticket_of(&self.payload), tokens)
+                            if let Some(source) = &self.source {
+                                door::pair(ctx, source, tokens);
+                            }
                         }
                         secrets::GrantStep::Failed => {
                             self.phase = Phase::Failed;
@@ -389,16 +462,43 @@ impl Laptop {
             .collect::<Vec<_>>()
             .join(". ");
         wire::PairLaptopState {
+            joined: (phase == Phase::Paired)
+                .then(|| crate::room::blocks::courtyard(crate::room::blocks::ROOM_B, 0)),
+            joined_device: match (&phase, &self.answer) {
+                (Phase::Paired, Some(answer)) => device_label(locale, answer),
+                _ => String::new(),
+            },
             phase: phase as i32,
             title,
             body,
             payload: if entering {
-                self.payload.clone()
+                self.code.clone()
             } else {
                 String::new()
             },
             payload_label: if entering {
                 words::paste_label(locale)
+            } else {
+                String::new()
+            },
+            payload_placeholder: if entering {
+                words::code_example(locale)
+            } else {
+                String::new()
+            },
+            text: if entering && self.text_open {
+                self.text.clone()
+            } else {
+                String::new()
+            },
+            text_label: if entering && self.text_open {
+                words::text_label(locale)
+            } else {
+                String::new()
+            },
+            text_open: entering && self.text_open,
+            text_link_label: if entering && !self.text_open {
+                words::text_link(locale)
             } else {
                 String::new()
             },
@@ -419,7 +519,7 @@ impl Laptop {
             },
             notice: self.notice.clone(),
             primary_enabled: if entering {
-                !ticket_of(&self.payload).is_empty()
+                !ticket_of(&self.text).is_empty() || !self.code.trim().is_empty()
             } else {
                 !primary.is_empty()
             },
@@ -467,16 +567,21 @@ impl Laptop {
     }
 }
 
+/// The backup device's own name, or "your backup device" when it has none.
+fn device_label(locale: Locale, answer: &Answer) -> String {
+    if answer.label.trim().is_empty() {
+        words::paired_who(locale)
+    } else {
+        answer.label.clone()
+    }
+}
+
 /// **THE COMPARISON IS THE MEMBER'S** (#1029 §5, #1080 A7). A safety number a
 /// member is shown but never asked to compare is decoration. The sentence says
 /// what to do with it and what it means, and it says the second half plainly:
 /// matching numbers mean nobody is in the middle.
 fn paired_line(locale: Locale, answer: &Answer) -> String {
-    let who = if answer.label.trim().is_empty() {
-        words::paired_who(locale)
-    } else {
-        answer.label.clone()
-    };
+    let who = device_label(locale, answer);
     let place = if answer.address.trim().is_empty() {
         who.clone()
     } else {

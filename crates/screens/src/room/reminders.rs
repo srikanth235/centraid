@@ -1160,7 +1160,7 @@ impl RoomScreen for SmartListPage {
             page = page.filter_select(&mut b.sel, only, b.ui);
         }
         if self.capturing {
-            content.push(capture_row(b));
+            content.extend(capture_row(b));
         }
         if self.landing().is_some() {
             page = capture_key(page, &mut b.sel, self.capturing);
@@ -1274,7 +1274,7 @@ impl RoomScreen for InboxList {
             content.push(section.into_block());
         }
         if self.capturing {
-            content.push(capture_row(b));
+            content.extend(capture_row(b));
         }
         let selection = task_selection_actions(&mut b.sel, &picked, unstar);
         let selected_count = shared::selected_count(EN, picked.len() as u64);
@@ -1342,7 +1342,7 @@ enum Landing<'a> {
 
 /// The row + opens at the end of a list (owner, 2026-12-04): Return adds it and opens the next,
 /// (i) opens it in full, and a trailing "tomorrow" or date is previewed before it is added.
-fn capture_row(b: &mut Build<'_>) -> wire::RoomBlock {
+fn capture_row(b: &mut Build<'_>) -> [wire::RoomBlock; 2] {
     let today = b.door.today();
     let tomorrow = b.door.shift_day(&today, 1);
     let mut field = form::text(
@@ -1370,7 +1370,7 @@ fn capture_row(b: &mut Build<'_>) -> wire::RoomBlock {
     );
     let typed = b.ui.fields.value(QUICK).unwrap_or("").to_owned();
     if let Some((clean, _, iso)) = extract_typed_date(&typed, &today, &tomorrow) {
-        let day = civil::short_day(EN, &iso[..10]);
+        let day = civil::relative_day(EN, &iso[..10], &today);
         field = field.note(&match iso.get(11..) {
             Some(time) => fill(
                 &words::quick_add_understood(EN),
@@ -1385,6 +1385,7 @@ fn capture_row(b: &mut Build<'_>) -> wire::RoomBlock {
             None => fill(&words::quick_add_preview(EN), &[("date", &day)]),
         });
     }
+    let understood = extract_typed_date(&typed, &today, &tomorrow).is_some();
     let mut fields = vec![field.build()];
     fields.extend(staged::fields(b));
     let row = form::form(
@@ -1392,11 +1393,12 @@ fn capture_row(b: &mut Build<'_>) -> wire::RoomBlock {
         Vec::new(),
         Save::Autosave(form::autosave(wire::RoomAutosavePhase::Clean, "")),
     );
-    let under = staged::blocks_under(b);
-    blocks::section(&mut b.sel, "section/capture", "")
+    let matches = staged::matches(b);
+    let capture = blocks::section(&mut b.sel, "section/capture", "")
         .block(row)
-        .blocks_after(under)
-        .into_block()
+        .blocks_after(matches)
+        .into_block();
+    [capture, staged::keys(b, understood)]
 }
 
 /// The header's + while no row is open, and Done while one is.
@@ -1702,18 +1704,20 @@ impl RoomScreen for TaskListDetail {
                 .into_block(),
             );
         }
-        content.push(if self.capturing {
-            capture_row(b)
+        if self.capturing {
+            content.extend(capture_row(b));
         } else {
-            blocks::row(
-                &mut b.sel,
-                "list/new",
-                &words::add_task(EN),
-                Handler::Tag(CAPTURE_OPEN.to_owned()),
-            )
-            .mark(blocks::glyph_mark("Plus", ""))
-            .into_block()
-        });
+            content.push(
+                blocks::row(
+                    &mut b.sel,
+                    "list/new",
+                    &words::add_task(EN),
+                    Handler::Tag(CAPTURE_OPEN.to_owned()),
+                )
+                .mark(blocks::glyph_mark("Plus", ""))
+                .into_block(),
+            );
+        }
         if done_count > 0 {
             let toggle = blocks::action(
                 &mut b.sel,
@@ -2874,8 +2878,11 @@ impl RoomScreen for TaskDetailRoom {
                 .iter()
                 .map(|sub| task_row(&mut b.sel, sub, &today, "sub", false, false))
                 .collect();
+            let mut pinned = None;
             if self.capturing {
-                sub_blocks.push(capture_row(b));
+                let [row, keys] = capture_row(b);
+                sub_blocks.push(row);
+                pinned = Some(keys);
             }
             let add_sub = blocks::action(
                 &mut b.sel,
@@ -2890,6 +2897,7 @@ impl RoomScreen for TaskDetailRoom {
                     .blocks(sub_blocks)
                     .into_block(),
             );
+            content.extend(pinned);
         }
 
         if series_rows.len() > 1 {
@@ -2929,23 +2937,12 @@ impl RoomScreen for TaskDetailRoom {
         }
 
         if let Ok(connected) = super::link_picker::connected(b, &self.id) {
-            let mut linked = connected
-                .linked
-                .unwrap_or_else(|| blocks::linked(Vec::new()));
-            if let Some(wire::room_block::Kind::Linked(held)) = linked.kind.as_mut() {
-                held.heading = words::section_linked(EN);
+            if let Some(mut linked) = connected.linked {
+                if let Some(wire::room_block::Kind::Linked(held)) = linked.kind.as_mut() {
+                    held.heading = words::section_linked(EN);
+                }
+                content.push(linked);
             }
-            content.push(linked);
-            content.push(
-                blocks::row(
-                    &mut b.sel,
-                    "linked/add",
-                    &words::link_add_row(EN),
-                    Handler::Open(super::person_links::add_route(&self.id)),
-                )
-                .mark(blocks::glyph_mark("Plus", ""))
-                .into_block(),
-            );
             content.extend(connected.mentioned);
             content.extend(connected.unlinked);
             content.extend(connected.around);
@@ -3122,7 +3119,7 @@ fn valid_due(value: &str) -> bool {
         || (value.len() == 16 && centraid_vault::time::zone::parse_wall_iso(value).is_some())
 }
 
-fn priority_label(p: i64) -> String {
+pub(super) fn priority_label(p: i64) -> String {
     match p {
         1..=3 => words::priority_high(EN),
         4..=6 => words::priority_medium(EN),
@@ -3472,7 +3469,7 @@ fn repeat_label(code: &str) -> String {
 
 /// A lead as the member reads it. A reminder for a day with no time sounds at the vault's day alert
 /// time, so its "at due time" is "On the day, 09:00".
-fn alert_label(minutes: i64, day_only: bool) -> String {
+pub(super) fn alert_label(minutes: i64, day_only: bool) -> String {
     match minutes {
         0 if day_only => fill(
             &words::alert_on_the_day(EN),

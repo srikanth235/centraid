@@ -21,4 +21,13 @@
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
+
+    <!--
+      THE LAUNCH THEME (#1273): the window the system draws while the process starts, the assembled
+      mark on the page colour. `MainActivity` swaps to `Theme.Centraid` before it draws anything.
+      Android 12 and later replace this window with the animated splash of `values-v31`.
+    -->
+    <style name="Theme.Centraid.Starting" parent="Theme.Centraid">
+        <item name="android:windowBackground">@drawable/launch_window_background</item>
+    </style>
 </resources>

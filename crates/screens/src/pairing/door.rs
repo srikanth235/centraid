@@ -52,15 +52,27 @@ pub enum Verdict {
     Refused(Refusal),
 }
 
+/// What the member gave the screen: the 8-character short code, resolved by the core over
+/// discovery, or the full pairing text.
+#[derive(Clone)]
+pub enum Source {
+    Code(String),
+    Text(String),
+}
+
 /// Ask the core to pair with the gateway the code names. Answered as
 /// `OffThreadDone` under [`super::laptop::PAIR_TAG`].
-pub fn pair(ctx: &Ctx, ticket: &str, saved: Vec<wire::GatewayToken>) {
+pub fn pair(ctx: &Ctx, source: &Source, saved: Vec<wire::GatewayToken>) {
+    let (payload, short_code) = match source {
+        Source::Code(code) => (String::new(), code.clone()),
+        Source::Text(text) => (text.clone(), String::new()),
+    };
     ctx.vault_async(
         super::laptop::PAIR_TAG,
         VaultRequest::PairPhone(wire::PairRequest {
             credentials: Some(wire::WriterCredentials { saved }),
-            payload: ticket.to_owned(),
-            short_code: String::new(),
+            payload,
+            short_code,
         }),
     );
 }

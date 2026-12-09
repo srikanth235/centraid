@@ -6,6 +6,7 @@ struct RoomCallbacks {
     let scrolled: (String, UInt32) -> Void
     let canvas: (Centraid_Core_V1_RoomCanvasEvent) -> Void
     let photoPaths: (@MainActor ([String]) async -> [String: String])?
+    let videoPath: (@MainActor (String) async -> String?)?
     let documentFile: (@MainActor (String) async -> String?)?
     let photoScope: String
 }
@@ -80,6 +81,8 @@ struct RoomBlockView: View {
             RoomDocCardsBlock(cards: cards, callbacks: callbacks)
         case .actions(let pills)?:
             RoomActionsBlock(pills: pills, onTap: callbacks.tap)
+        case .setup(let setup)?:
+            RoomSetupBlock(setup: setup, onTap: callbacks.tap)
         case .healthMetrics(let metrics)?:
             RoomHealthMetricsBlock(metrics: metrics, onTap: callbacks.tap)
         case .trash(let trash)?:
@@ -232,14 +235,18 @@ struct RoomMarkView: View {
     var initialsIdentifier: String = ""
 
     @Environment(\.colorScheme) private var scheme
+    @ScaledMetric private var scaleBase: CGFloat = 1
 
     var body: some View {
         switch mark.kind {
         case .glyph(let glyph)?:
             let fill: Color? = KitHue.color(glyph.hueKey, scheme: scheme)
-            if glyph.tinted, let fill {
-                CentraidIconView(iconKey: glyph.icon, tint: fill, size: (size * 0.5).rounded())
-                    .frame(width: size, height: size)
+            if glyph.hasMark {
+                CourtyardMark(glyph.mark, size: size)
+            } else if glyph.tinted, let fill {
+                let side = size * min(scaleBase, 2)
+                CentraidIconView(iconKey: glyph.icon, tint: fill, size: (side * 0.5).rounded())
+                    .frame(width: side, height: side)
                     .background(fill.opacity(0.16), in: Circle())
                     .accessibilityHidden(true)
             } else {
@@ -638,6 +645,9 @@ struct RoomSectionBlock: View {
     let section: Centraid_Core_V1_RoomSection
     let callbacks: RoomCallbacks
 
+    @Environment(\.isLargestText) private var largestText
+    @ScaledMetric(relativeTo: .body) private var headingIcon: CGFloat = 16
+
     private func headingInk(_ ordinary: Color) -> Color {
         section.tone == .alert ? StateColor.red.text : ordinary
     }
@@ -647,7 +657,7 @@ struct RoomSectionBlock: View {
     private var heading: some View {
         HStack(spacing: 6) {
             if !section.icon.isEmpty {
-                CentraidIconView(iconKey: section.icon, tint: section.icon == "Star" ? StateColor.amber.text : headingInk(Surface.ink), size: 16)
+                CentraidIconView(iconKey: section.icon, tint: section.icon == "Star" ? StateColor.amber.text : headingInk(Surface.ink), size: min(headingIcon, 32))
             }
             headingText
         }
@@ -747,12 +757,17 @@ struct RoomSectionBlock: View {
     private var plainBody: some View {
         VStack(alignment: .leading, spacing: 0) {
             if showsHeading || !section.countLabel.isEmpty || section.hasTrailing {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                // AT THE LARGEST TEXT THE HEADING AND WHAT SITS BESIDE IT STACK, the heading's words are not
+                // squeezed into a column beside "against your own typical".
+                let layout = largestText
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                    : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 6))
+                layout {
                     if showsHeading {
                         heading
                             .modifier(OptionalIdentifier(identifier: headingIdentifier))
                     }
-                    Spacer(minLength: 0)
+                    if !largestText { Spacer(minLength: 0) }
                     if !section.countLabel.isEmpty {
                         Text(section.countLabel)
                             .kitType(section.style == .day ? .row : .meta)
@@ -1821,6 +1836,53 @@ struct RoomFigureBlock: View {
         }
     }
 
+    @Environment(\.isLargestText) private var largestText
+
+    private func figureColumn(_ column: Centraid_Core_V1_RoomFigureColumn) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(column.label)
+                .kitType(.meta)
+                .foregroundStyle(Surface.meta)
+            Text(column.value)
+                .kitType(.row)
+                .kitStrong()
+                .monospacedDigit()
+                .foregroundStyle(RoomToneStyle.color(column.tone, scheme: scheme, accent: accent))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// AT THE LARGEST TEXT THE COLUMNS STACK, one to a line, the figure beside its name or, when the two
+    /// do not share a line, under it: a figure is never cut across lines (the Money month's In, Out, Net).
+    private func figureColumnStacked(_ column: Centraid_Core_V1_RoomFigureColumn) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                columnName(column)
+                Spacer(minLength: 8)
+                columnValue(column)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                columnName(column)
+                columnValue(column)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func columnName(_ column: Centraid_Core_V1_RoomFigureColumn) -> some View {
+        Text(column.label).kitType(.meta).foregroundStyle(Surface.meta)
+    }
+
+    private func columnValue(_ column: Centraid_Core_V1_RoomFigureColumn) -> some View {
+        Text(column.value)
+            .kitType(.row)
+            .kitStrong()
+            .monospacedDigit()
+            .foregroundStyle(RoomToneStyle.color(column.tone, scheme: scheme, accent: accent))
+    }
+
     var body: some View {
         let stack = VStack(alignment: .leading, spacing: 4) {
             if !figure.label.isEmpty {
@@ -1846,15 +1908,28 @@ struct RoomFigureBlock: View {
                     .padding(.top, 6)
             }
             if !figure.caption.isEmpty || !figure.trailing.isEmpty {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(figure.caption)
-                        .kitType(.meta)
-                        .foregroundStyle(Surface.meta)
-                    Spacer(minLength: 8)
-                    if !figure.trailing.isEmpty {
-                        Text(figure.trailing)
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(figure.caption)
                             .kitType(.meta)
                             .foregroundStyle(Surface.meta)
+                        Spacer(minLength: 8)
+                        if !figure.trailing.isEmpty {
+                            Text(figure.trailing)
+                                .kitType(.meta)
+                                .foregroundStyle(Surface.meta)
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(figure.caption)
+                            .kitType(.meta)
+                            .foregroundStyle(Surface.meta)
+                        if !figure.trailing.isEmpty {
+                            Text(figure.trailing)
+                                .kitType(.meta)
+                                .foregroundStyle(Surface.meta)
+                        }
                     }
                 }
             }
@@ -1872,24 +1947,22 @@ struct RoomFigureBlock: View {
                     Array(figure.columns[$0..<min($0 + (figure.grid ? 2 : figure.columns.count), figure.columns.count)])
                 }
                 ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                    HStack(alignment: .top, spacing: 8) {
-                        ForEach(Array(line.enumerated()), id: \.offset) { _, column in
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(column.label)
-                                    .kitType(.meta)
-                                    .foregroundStyle(Surface.meta)
-                                Text(column.value)
-                                    .kitType(.row)
-                                    .kitStrong()
-                                    .monospacedDigit()
-                                    .foregroundStyle(RoomToneStyle.color(column.tone, scheme: scheme, accent: accent))
+                    if largestText {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(Array(line.enumerated()), id: \.offset) { _, column in
+                                figureColumnStacked(column)
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .accessibilityElement(children: .combine)
                         }
-                        if figure.grid, line.count < 2 { Color.clear.frame(maxWidth: .infinity) }
+                        .padding(.top, 4)
+                    } else {
+                        HStack(alignment: .top, spacing: 8) {
+                            ForEach(Array(line.enumerated()), id: \.offset) { _, column in
+                                figureColumn(column)
+                            }
+                            if figure.grid, line.count < 2 { Color.clear.frame(maxWidth: .infinity) }
+                        }
+                        .padding(.top, 4)
                     }
-                    .padding(.top, 4)
                 }
             }
         }
@@ -2206,16 +2279,22 @@ struct RoomProgressBlock: View {
                         .foregroundStyle(Surface.meta)
                 }
             }
-            GeometryReader { proxy in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Surface.fill)
-                    Capsule()
-                        .fill(accent.fill)
-                        .frame(width: proxy.size.width * fraction)
+            if progress.courtyard {
+                CourtyardLoader(size: 44)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityHidden(true)
+            } else {
+                GeometryReader { proxy in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Surface.fill)
+                        Capsule()
+                            .fill(accent.fill)
+                            .frame(width: proxy.size.width * fraction)
+                    }
                 }
+                .frame(height: 6)
+                .accessibilityHidden(true)
             }
-            .frame(height: 6)
-            .accessibilityHidden(true)
             if progress.hasCancel, !progress.cancel.label.isEmpty {
                 KitOutlineButton(
                     label: progress.cancel.label,
@@ -2261,14 +2340,12 @@ struct RoomWallBlock: View {
     let wall: Centraid_Core_V1_RoomWall
     let onTap: (String) -> Void
 
-    @Environment(\.appAccent) private var accent
-    @Environment(\.colorScheme) private var scheme
+    @ScaledMetric(relativeTo: .title) private var lockTile: CGFloat = 64
 
     var body: some View {
+        let side = min(lockTile, 112)
         VStack(alignment: .leading, spacing: 0) {
-            CentraidIconView(iconKey: "Lock", tint: accent.text, size: 30)
-                .frame(width: 64, height: 64)
-                .background(accent.wash(dark: scheme == .dark), in: Circle())
+            DoorsMark(size: side)
                 .accessibilityHidden(true)
             Text(wall.title)
                 .kitType(.section)
