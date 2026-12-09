@@ -827,6 +827,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     ),
                     ("", q(&empty.title)),
                     ("body", q(&empty.body)),
+                    ("hint", q(&empty.hint)),
                 ],
             );
             if let Some(action) = &empty.action {

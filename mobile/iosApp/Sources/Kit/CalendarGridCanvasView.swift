@@ -543,7 +543,7 @@ struct CalendarGridCanvasView: View {
                 }
             }
         }
-        .frame(maxHeight: CentraidGeometry.targetMinCoarse * 3)
+        .frame(maxHeight: CentraidGeometry.targetMinCoarse * 4.5)
         .contentShape(Rectangle())
         .onLongPressGesture(minimumDuration: 0.45) {
             emitCreate(day: day, minute: 0, allDay: true)
@@ -739,6 +739,7 @@ struct CalendarGridCanvasView: View {
         Text(title)
             .kitType(.row)
             .foregroundStyle(Surface.ink)
+            .lineLimit(dynamicTypeSize >= Theme.reflowSize ? nil : 1)
             .fixedSize(horizontal: false, vertical: true)
     }
 
