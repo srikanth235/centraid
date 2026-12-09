@@ -814,6 +814,7 @@ private fun RoomKeyButton(key: RoomKey, onTap: (String) -> Unit) {
             else -> IconKey(
                 iconKey = key.icon.ifEmpty { "MoreHoriz" },
                 bordered = key.role != RoomKeyRole.ROOM_KEY_ROLE_TOOL,
+                grows = key.role == RoomKeyRole.ROOM_KEY_ROLE_TOOL,
                 label = key.label.ifEmpty { KitWords.BAND_MORE },
                 testTag = key.selector_id.ifEmpty { "header-key" },
                 enabled = key.enabled,

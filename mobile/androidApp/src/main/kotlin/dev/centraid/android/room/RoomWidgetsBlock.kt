@@ -1,5 +1,6 @@
 package dev.centraid.android.room
 
+import dev.centraid.android.kit.textGrowth
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -267,7 +268,7 @@ private fun WidgetHeader(widget: RoomWidget, trailing: String = "") {
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         widget.glyph?.icon?.takeIf { it.isNotEmpty() }?.let {
-            CentraidIcon(iconKey = it, tint = accent.text, size = 16.dp)
+            CentraidIcon(iconKey = it, tint = accent.text, size = 16.dp * textGrowth())
         }
         WText(widget.name, accent.text, strong = true, modifier = Modifier.weight(1f))
         if (trailing.isNotEmpty()) WText(trailing, Surface.meta, strong = true)

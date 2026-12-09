@@ -1,5 +1,6 @@
 package dev.centraid.android.kit
 
+import androidx.compose.ui.platform.LocalDensity
 import androidx.activity.compose.BackHandler
 import kotlinx.coroutines.delay
 import dev.centraid.design.CentraidGeometry
@@ -892,8 +893,11 @@ public fun IconKey(
     bordered: Boolean = true,
     enabled: Boolean = true,
     tint: Color? = null,
+    /** The key grows with the text, as iOS's does: Home's vault gear. */
+    grows: Boolean = false,
     onPress: () -> Unit,
 ) {
+    val factor = if (grows) textGrowth() else 1f
     // A KEY IS A TONAL CIRCLE (#1173): Material 3 Expressive draws elevation as tone, so the key
     // is the card colour on a hairline, never a shadow.
     val card = Surface.card
@@ -901,7 +905,7 @@ public fun IconKey(
     val ink = if (enabled) tint ?: Surface.ink else Surface.meta
     Box(
         modifier
-            .size(KitGeometry.ROW_MIN)
+            .size(KitGeometry.ROW_MIN * factor)
             .clip(CircleShape)
             .clickable(enabled = enabled, onClick = onPress)
             .testTag(testTag)
@@ -914,7 +918,7 @@ public fun IconKey(
     ) {
         Box(
             Modifier
-                .size(38.dp)
+                .size(38.dp * factor)
                 .then(
                     if (bordered) {
                         Modifier.clip(CircleShape).background(card).border(KitGeometry.HAIRLINE, border, CircleShape)
@@ -924,7 +928,7 @@ public fun IconKey(
                 ),
             contentAlignment = Alignment.Center,
         ) {
-            CentraidIcon(iconKey = iconKey, tint = ink, size = 18.dp)
+            CentraidIcon(iconKey = iconKey, tint = ink, size = 18.dp * factor)
         }
     }
 }
@@ -958,3 +962,7 @@ internal fun HeaderVerb(action: RoomAction) {
         IconKey(action.iconKey, action.label, action.testTag, onPress = action.onPress)
     }
 }
+
+/** How much a glyph grows beside its text: with the font scale, to at most 1.75 times. */
+@Composable
+internal fun textGrowth(): Float = LocalDensity.current.fontScale.coerceIn(1f, 1.75f)
