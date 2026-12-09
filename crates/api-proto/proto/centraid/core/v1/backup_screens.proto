@@ -350,6 +350,11 @@ message BackupHomeData {
   // needing an update or not knowing this phone; a damaged vault), "Smartphone" once another phone
   // took over.
   string mark = 59;
+  // THE STATUS CARD CARRIES "Back up now" as its own tonal pill (BackupBehind): set only when the
+  // backup needs the member (not up to date, not running, nothing to pair, no "Pair again" on the
+  // card) and a press is possible. A healthy or running card carries none; the page's full-width
+  // "Back up now" at its end is drawn in ink when `ink` is BACK_UP_NOW, tonal otherwise.
+  bool card_back_up_now = 60;
 }
 
 // "Not backed up yet", what it means, and how to pair.

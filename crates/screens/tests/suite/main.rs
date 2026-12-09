@@ -8,6 +8,7 @@ mod words_support;
 mod backup;
 mod backup_page;
 mod backup_survives_restart;
+mod chat_rename;
 mod golden_apps;
 mod golden_notes_docs;
 mod icon_keys;

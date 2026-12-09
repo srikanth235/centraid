@@ -1048,6 +1048,16 @@ impl Backup {
             words::backup_key_summary_phone(locale)
         };
         let status_line = line::line(locale, self.reading(), frozen, self.backing_up_now, now);
+        let card_back_up_now = !back_up_now_label.is_empty()
+            && self.can_back_up_now()
+            && !any_pair_again
+            && !matches!(
+                condition,
+                wire::BackupCondition::UpToDate
+                    | wire::BackupCondition::Running
+                    | wire::BackupCondition::Unpaired
+                    | wire::BackupCondition::Moved
+            );
         wire::BackupHomeData {
             title: words::backup_title(locale),
             apps_heading: if class_rows.is_empty() {
@@ -1057,6 +1067,7 @@ impl Backup {
             },
             apps: class_rows,
             mark: self.mark(condition, &status_line).to_owned(),
+            card_back_up_now,
             line: Some(status_line),
             devices_heading: if destinations.is_empty() {
                 String::new()

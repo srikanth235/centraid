@@ -497,6 +497,39 @@ fn a_paired_gateway_with_no_stored_token_offers_the_pairing_action() {
     assert_eq!(data.ink, wire::BackupInk::AddDestination as i32);
 }
 
+/// THE CARD'S "Back up now" is for a backup that needs the member (BackupBehind): a healthy card
+/// carries none and the page's full-width key at its end is the one act (BackupChecked).
+#[test]
+fn the_status_card_carries_back_up_now_only_when_the_backup_needs_the_member() {
+    let mut healthy = Page::over(steady());
+    healthy.send(E::Appeared(wire::Appeared {}));
+    healthy.serve();
+    let data = healthy.data();
+    assert_eq!(data.condition(), wire::BackupCondition::UpToDate);
+    assert!(!data.card_back_up_now);
+    assert!(data.back_up_now_enabled);
+    assert_eq!(data.ink, wire::BackupInk::BackUpNow as i32);
+
+    let mut behind = steady();
+    behind.destinations[0].behind_files = 12;
+    let mut page = Page::over(behind);
+    page.send(E::Appeared(wire::Appeared {}));
+    page.serve();
+    let data = page.data();
+    assert_ne!(data.condition(), wire::BackupCondition::UpToDate);
+    assert_eq!(data.card_back_up_now, data.back_up_now_enabled);
+
+    let mut refused = steady();
+    refused.destinations[0].pair_again = true;
+    let mut page = Page::over(refused);
+    page.send(E::Appeared(wire::Appeared {}));
+    page.serve();
+    assert!(!page.data().card_back_up_now);
+
+    let page = Page::open(status(Vec::new()));
+    assert!(!page.data().card_back_up_now);
+}
+
 /// RULING 28: THE STATUS CARD THAT SAYS "PAIR IT AGAIN" CARRIES THE BUTTON, routed to the pairing page
 /// the row uses; a phone every device knows carries none, and the row keeps its own words.
 #[test]

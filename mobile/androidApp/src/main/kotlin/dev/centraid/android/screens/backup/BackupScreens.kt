@@ -51,6 +51,8 @@ import dev.centraid.android.kit.Surface
 import dev.centraid.android.kit.appAccent
 import dev.centraid.android.kit.tokenSp
 import dev.centraid.android.screens.words.WordsCallout
+import dev.centraid.android.screens.words.WordsTonalButton
+import dev.centraid.android.theme.centraidDark
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -60,6 +62,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -359,17 +362,15 @@ private fun BackupPage(
                 }
             }
             if (model.notice.isNotEmpty()) Sentence(model.notice, "backup-notice")
-            if (model.back_up_now_label.isNotEmpty()) {
-                if (model.ink == BackupInk.BACKUP_INK_BACK_UP_NOW && model.back_up_now_enabled) {
-                    KitPillButton(label = model.back_up_now_label, testTag = "backup-now", onPress = onBackUpNow)
-                }
-            } else if (model.destinations.isEmpty() && model.add_destination_label.isNotEmpty()) {
-                KitPillButton(label = model.add_destination_label, testTag = "backup-add-destination", onPress = onAddDestination)
+            if (model.card_back_up_now) {
+                CardPill(label = model.back_up_now_label, testTag = "backup-card-now", onPress = onBackUpNow)
+            } else if (model.back_up_now_label.isEmpty() && model.destinations.isEmpty() && model.add_destination_label.isNotEmpty()) {
+                CardPill(label = model.add_destination_label, testTag = "backup-add-destination", onPress = onAddDestination)
             }
             // A DEVICE THAT NO LONGER KNOWS THIS PHONE (ruling 28): the card that says "Pair it again" carries
             // the way back, the same pairing page as the row below.
             if (model.pair_again_label.isNotEmpty()) {
-                KitPillButton(label = model.pair_again_label, testTag = "backup-card-pair-again", onPress = { model.pair_again?.let(onOpen) })
+                CardPill(label = model.pair_again_label, testTag = "backup-card-pair-again", onPress = { model.pair_again?.let(onOpen) })
             }
         }
         if (model.apps.isNotEmpty()) Group(model.apps_heading) { Apps(model.apps) }
@@ -433,9 +434,14 @@ private fun BackupPage(
                 }
             }
         }
-        // The card holds the key only when it is the page's one act; otherwise it closes the settings.
-        if (model.back_up_now_label.isNotEmpty() && model.back_up_now_enabled && model.ink != BackupInk.BACKUP_INK_BACK_UP_NOW) {
-            OutlineButton(label = model.back_up_now_label, testTag = "backup-now", modifier = Modifier.fillMaxWidth(), onPress = onBackUpNow)
+        // THE PAGE'S FULL-WIDTH "Back up now" (BackupSettingsEnd): the one ink key when Rust names it the
+        // page's act, tonal beside another (a key warning's "Show recovery key").
+        if (model.back_up_now_label.isNotEmpty() && model.back_up_now_enabled) {
+            if (model.ink == BackupInk.BACKUP_INK_BACK_UP_NOW) {
+                InkButton(label = model.back_up_now_label, testTag = "backup-now", onPress = onBackUpNow)
+            } else {
+                WordsTonalButton(label = model.back_up_now_label, testTag = "backup-now", onPress = onBackUpNow)
+            }
         }
         if (model.key_heading.isNotEmpty() || model.restore_label.isNotEmpty() || model.check_label.isNotEmpty()) {
             Group(model.recovery_heading.ifEmpty { model.key_heading }) {
@@ -666,6 +672,25 @@ private fun Sentence(text: String, testTag: String? = null, centred: Boolean = f
     }
 }
 
+/** THE CARD'S ONE ACT: a compact pill in the shell's wash (BackupBehind, BackupPairAgain). */
+@Composable
+private fun CardPill(label: String, testTag: String, onPress: () -> Unit) {
+    val accent = appAccent("")
+    Box(
+        Modifier
+            .heightIn(min = CentraidGeometry.TARGET_MIN_COARSE.dp)
+            .clip(CircleShape)
+            .background(accent.wash(centraidDark()))
+            .clickable(onClick = onPress)
+            .padding(horizontal = 18.dp)
+            .testTag(testTag)
+            .semantics { role = Role.Button },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(label, style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold), color = accent.text)
+    }
+}
+
 @Composable
 private fun AddDevice(label: String, onAddDestination: () -> Unit) {
     Row(
@@ -707,9 +732,9 @@ private fun BackupDevicePageView(parentTitle: String, device: BackupDevicePage, 
                 if (row.held.isNotEmpty()) Text(row.held, style = centraidType("body"), color = Surface.ink)
                 if (row.backed_up.isNotEmpty()) Sentence(row.backed_up, amber = row.attention)
                 if (row.detail.isNotEmpty()) Sentence(row.detail, amber = row.attention)
-                row.notes.forEach { note -> Sentence(note) }
+                row.notes.forEach { note -> Sentence(note, amber = true) }
                 if (row.undo_label.isNotEmpty()) {
-                    OutlineButton(label = row.undo_label, testTag = "backup-undo-" + row.gateway_id) {
+                    WordsTonalButton(label = row.undo_label, testTag = "backup-undo-" + row.gateway_id) {
                         onEvent(BackupHomeEvent(undo_held = BackupHomeEvent.UndoHeld(gateway_id = row.gateway_id)))
                     }
                 }
@@ -743,7 +768,7 @@ private fun BackupDevicePageView(parentTitle: String, device: BackupDevicePage, 
     }
 }
 
-/** A DEVICE ON THE LIST IS A KEY WITH A CHEVRON (BackupDevice): what it holds at the right; its own page carries Forget. */
+/** A DEVICE ON THE LIST IS A KEY WITH A CHEVRON (BackupDevice): its name, what it holds and how it stands, its notes in amber (BackupDeviceNotes, BackupHeld); its own page carries Undo and Forget. */
 @Composable
 private fun DeviceKey(row: BackupDestinationRow, onOpen: (Route) -> Unit) {
     val stacked = rememberLargestText()
@@ -761,9 +786,10 @@ private fun DeviceKey(row: BackupDestinationRow, onOpen: (Route) -> Unit) {
         KitTile(iconKey = "Monitor", size = 32.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             if (stacked) WholeTokensText(row.label, centraidType("body"), Surface.ink) else Text(row.label, style = centraidType("body"), color = Surface.ink)
+            if (row.held.isNotEmpty()) Sentence(row.held)
             if (row.backed_up.isNotEmpty()) Sentence(row.backed_up, amber = row.attention)
+            row.notes.forEach { note -> Sentence(note, amber = true) }
         }
-        if (row.held.isNotEmpty() && !stacked) Sentence(row.held)
         CentraidIcon(iconKey = "ChevronRight", tint = Surface.meta, size = 16.dp)
     }
     RowRule()
@@ -815,7 +841,7 @@ private fun Destinations(model: BackupHomeData, onEvent: (BackupHomeEvent) -> Un
                 if (row.held.isNotEmpty()) Sentence(row.held)
                 if (row.backed_up.isNotEmpty()) Sentence(row.backed_up, amber = row.attention)
                 if (row.detail.isNotEmpty()) Sentence(row.detail, amber = row.attention)
-                row.notes.forEach { note -> Sentence(note) }
+                row.notes.forEach { note -> Sentence(note, amber = true) }
             }
         }
         Row(
