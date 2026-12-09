@@ -29,8 +29,11 @@ struct BackupCheckView: View {
                             .accessibilityIdentifier(BackupCheckControls.intro)
                         if shown.contains(BackupCheckControls.heading) {
                             Text(state.heading)
-                                .kitType(.row)
+                                .kitType(.group)
                                 .foregroundStyle(Surface.meta)
+                                .padding(.leading, 4)
+                                .padding(.bottom, -6)
+                                .accessibilityAddTraits(.isHeader)
                                 .accessibilityIdentifier(BackupCheckControls.heading)
                         }
                         if !state.rows.isEmpty {
@@ -50,11 +53,20 @@ struct BackupCheckView: View {
                         }
                         if let tag = BackupCheckControls.actionTag(state) {
                             let stop = tag == BackupCheckControls.stop
-                            KitPillButton(label: state.actionLabel) {
+                            Button {
                                 var event = Centraid_Core_V1_BackupCheckEvent()
                                 if stop { event.stop = .init() } else { event.start = .init() }
                                 send(event)
+                            } label: {
+                                Text(state.actionLabel)
+                                    .kitType(.row)
+                                    .kitStrong()
+                                    .foregroundStyle(Surface.ink)
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                                    .background(AppAccent.shell.tint ?? Surface.fill, in: KitPillShape())
+                                    .contentShape(KitPillShape())
                             }
+                            .buttonStyle(.plain)
                             .accessibilityIdentifier(tag)
                         }
                         if shown.contains(BackupCheckControls.backUpNow) {
@@ -66,8 +78,8 @@ struct BackupCheckView: View {
                                 Text(state.backUpNowLabel)
                                     .kitType(.row)
                                     .kitStrong()
-                                    .foregroundStyle(AppAccent("").text)
-                                    .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                                    .foregroundStyle(Surface.ink)
+                                    .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse)
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
@@ -96,11 +108,30 @@ private struct CheckRowView: View {
         }
     }
 
+    private var mark: some View {
+        let tone = BackupCheckControls.ink(row.tone)
+        let fill: Color = tone == "bad" ? StateColor.red.fill : tone == "ok" ? StateColor.green.fill : Surface.meta
+        return ZStack {
+            RoundedRectangle(cornerRadius: 8, style: .continuous).fill(fill)
+            if tone == "quiet" {
+                Capsule().fill(.white).frame(width: 12, height: 2)
+            } else {
+                CentraidIconView(iconKey: tone == "bad" ? "X" : "Check", tint: .white, size: 14)
+            }
+        }
+        .frame(width: 32, height: 32)
+        .accessibilityHidden(true)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(row.name).kitType(.row).foregroundStyle(Surface.ink)
-            if !row.line.isEmpty { Text(row.line).kitType(.row).foregroundStyle(ink) }
-            if !row.detail.isEmpty { Text(row.detail).kitType(.row).foregroundStyle(Surface.meta) }
+        HStack(alignment: .center, spacing: 12) {
+            mark
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.name).kitType(.row).foregroundStyle(Surface.ink)
+                if !row.line.isEmpty { Text(row.line).kitType(.meta).foregroundStyle(ink) }
+                if !row.detail.isEmpty { Text(row.detail).kitType(.meta).foregroundStyle(Surface.meta) }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)

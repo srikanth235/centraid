@@ -666,15 +666,9 @@ struct BackupHomeView: View {
     private func devicePage(_ model: Centraid_Core_V1_BackupHomeData) -> some View {
         let device = model.device
         let row = device.row
-        return PushedPage(
-            title: row.label,
-            parentTitle: model.title,
-            onBack: onBack,
-            meta: ""
-        ) {
-            EmptyView()
-        } content: {
+        return VStack(spacing: 0) {
             ScrollView {
+                KitHeader(title: row.label)
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 4) {
                         if !row.held.isEmpty { deviceText(row.held, rung: .row, ink: Surface.ink) }
@@ -706,7 +700,22 @@ struct BackupHomeView: View {
                     }
                 }
                 .padding(.horizontal, CentraidGeometry.pageMargin)
-                .padding(.bottom, 24)
+                .padding(.bottom, 120)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background(Surface.page.ignoresSafeArea())
+        .navigationBarBackButtonHidden(true)
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button(action: onBack) {
+                    HStack(spacing: 4) {
+                        CentraidIconView(iconKey: "ChevronLeft", tint: Surface.ink, size: 16)
+                        Text(model.title).kitType(.row).foregroundStyle(Surface.ink).lineLimit(1)
+                    }
+                }
+                .accessibilityLabel(KitWords.backTo(parent: model.title))
+                .accessibilityIdentifier("kit-pushed-back")
             }
         }
         .sheet(isPresented: $confirmingForget) {
