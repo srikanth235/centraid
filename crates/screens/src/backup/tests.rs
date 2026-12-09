@@ -816,7 +816,15 @@ fn a_read_draws_the_line_the_gateways_and_the_controls_every_word_finished() {
     assert_eq!(data.devices_heading, words::backup_devices_heading(EN));
     assert!(data.add_destination_label.is_empty());
     assert!(data.add_destination.is_none());
-    assert_eq!(data.forget_label, words::backup_forget(EN));
+    assert_eq!(
+        data.forget_label, "",
+        "Forget lives on the device's own page"
+    );
+    assert_eq!(
+        data.destinations[0].open,
+        Some(routes::device("gw-1")),
+        "the row is a key that opens the device page"
+    );
     assert_eq!(
         data.rule_choices
             .iter()
@@ -949,7 +957,6 @@ fn a_vault_that_moved_offers_no_forget_no_add_and_a_forget_sent_anyway_asks_noth
         ..paired()
     });
     let data = page.data();
-    assert_eq!(data.forget_label, "");
     assert_eq!(data.add_destination_label, "");
     assert_eq!(data.add_destination, None);
     page.say(wire::backup_home_event::Kind::ForgetDestination(
@@ -958,10 +965,44 @@ fn a_vault_that_moved_offers_no_forget_no_add_and_a_forget_sent_anyway_asks_noth
         },
     ));
     assert!(page.jobs.is_empty());
+    assert_eq!(page.data().device, None);
     let live = Page::open(paired()).data();
-    assert_eq!(live.forget_label, words::backup_forget(EN));
     assert!(live.add_destination_label.is_empty());
     assert!(live.add_destination.is_none());
+}
+
+#[test]
+fn a_device_page_holds_forget_behind_a_confirm_and_closes_when_the_device_is_gone() {
+    let mut page = Page::open(paired());
+    page.screen = home::build(&routes::device("gw-1"), &page.secrets).expect("the screen builds");
+    page.send(E::Appeared(wire::Appeared {}));
+    page.serve();
+    let data = page.data();
+    let device = data.device.expect("the device page is drawn");
+    assert_eq!(device.row.expect("its row").gateway_id, "gw-1");
+    assert_eq!(device.forget_label, words::backup_forget(EN));
+    let confirm = device.forget_confirm.expect("a confirm");
+    assert!(confirm.destructive);
+    assert!(confirm.title.starts_with("Forget "));
+    assert!(!data.close);
+
+    let mut gone = Page::open(paired());
+    gone.screen = home::build(&routes::device("gw-9"), &gone.secrets).expect("the screen builds");
+    gone.send(E::Appeared(wire::Appeared {}));
+    gone.serve();
+    let data = gone.data();
+    assert!(data.device.is_none());
+    assert!(data.close, "a page for a device that is not paired pops");
+
+    let frozen_status = wire::BackupStatusResponse {
+        frozen: true,
+        ..paired()
+    };
+    let mut moved = Page::open(frozen_status);
+    moved.screen = home::build(&routes::device("gw-1"), &moved.secrets).expect("the screen builds");
+    moved.send(E::Appeared(wire::Appeared {}));
+    moved.serve();
+    assert_eq!(moved.data().device.expect("a page").forget_label, "");
 }
 
 #[test]

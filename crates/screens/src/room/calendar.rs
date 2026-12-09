@@ -4406,7 +4406,7 @@ impl RepeatSheet {
                 &mut b.sel,
                 "repeat_ends",
                 &words::field_repeat_ends(EN),
-                wire::RoomChoiceStyle::List,
+                wire::RoomChoiceStyle::Radio,
                 vec![
                     blocks::option("never", &words::ends_never(EN), self.ends == "never"),
                     blocks::option("on", &words::ends_on_date(EN), self.ends == "on"),

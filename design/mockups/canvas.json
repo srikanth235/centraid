@@ -553,6 +553,22 @@
       "x": 7520,
       "y": 25380
     },
+    "BackupDevice.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "1 · Backup device, where it is forgotten",
+      "w": 390,
+      "x": 520,
+      "y": 77880
+    },
+    "BackupDeviceDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "1 · Backup device, where it is forgotten · dark",
+      "w": 390,
+      "x": 520,
+      "y": 77880
+    },
     "BackupDeviceNotes.dc.html": {
       "h": 844,
       "page": "light",
@@ -6794,6 +6810,7 @@
     "FirstImports.dc.html",
     "BackupSettingsEnd.dc.html",
     "BackupKeyMove.dc.html",
+    "BackupDevice.dc.html",
     "PairDevice.dc.html",
     "PairCheck.dc.html",
     "BackupRunning.dc.html",

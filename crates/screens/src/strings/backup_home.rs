@@ -32,6 +32,8 @@ catalog! {
     plain key_saved_ios = ("Saved in iCloud Keychain. Sign in to iCloud on a new iPhone to restore your vault.", "Saved in iCloud Keychain. Sign in to iCloud on a new iPhone to restore your vault.");
     plain key_saved_ios_off = ("iCloud Keychain is off, so your recovery key is only on this iPhone. Save a copy.", "iCloud Keychain is off, so your recovery key is only on this iPhone. Save a copy.");
     plain key_saved_android = ("Backed up with Google. It returns when you restore this phone's backup while setting up a new one. If you skip that step, you'll need your recovery key.", "Backed up with Google. It returns when you restore this phone's backup while setting up a new one. If you skip that step, you'll need your recovery key.");
+    plain forget_confirm_title = ("Forget {name}?", "Forget {name}?");
+    plain forget_confirm_body = ("This phone stops backing up to {name} and its access to it is revoked. What it already holds stays on it.", "This phone stops backing up to {name} and its access to it is revoked. What it already holds stays on it.");
     plain key_saved_unknown = ("Can't tell whether your recovery key is saved elsewhere. Save a copy.", "Can't tell whether your recovery key is saved elsewhere. Save a copy.");
 
     // WHY THE PHONE WILL NOT WAKE CENTRAID when the platform refused every window.
