@@ -530,6 +530,8 @@ message RoomActions {
   repeated RoomAction actions = 1;
   // One full-width pill per line, in order, instead of side by side.
   bool stacked = 2;
+  // Round glyph buttons with the label beneath, in a row; the action marked `primary` is filled.
+  bool round = 3;
 }
 
 message RoomAction {
@@ -813,6 +815,10 @@ message RoomFacts {
   // A card of attributes: each fact on one line, its label leading and its value trailing as meta.
   // A fact with an open action and no value is a link line. Otherwise the label sits over the value.
   bool inline = 60;
+  // Each line's copy, reveal and hide controls are text keys with these labels, not glyphs (Locker).
+  string copy_label = 61;
+  string reveal_label = 62;
+  string hide_label = 63;
 }
 
 message RoomOption {
@@ -1186,6 +1192,8 @@ message RoomTile {
 
 message RoomTiles {
   repeated RoomTile tiles = 1;
+  // Compact tiles, two to a row, the number and its label only.
+  bool compact = 2;
 }
 
 // HOME'S WIDGETS: a grid of one widget per app (two for Calendar and Reminders), like the phone's own.
