@@ -702,6 +702,15 @@ private struct PhotoViewerView: View {
     @State private var dragStartOffset: CGSize = .zero
     @State private var dismissDrag: CGFloat = 0
     @State private var chromeHidden = false
+    @State private var video: PhotoVideoModel?
+
+    private var currentRef: String {
+        viewer.hasCurrent && viewer.current.hasThumb ? viewer.current.thumb.ref : ""
+    }
+
+    private var showsTransport: Bool {
+        video != nil && !viewer.slideshow && (!chromeHidden || detailsOpen)
+    }
 
     private var effectiveScale: CGFloat {
         PhotoGridMath.clampZoomScale(zoomScale * gestureScale)
@@ -732,6 +741,7 @@ private struct PhotoViewerView: View {
                             VStack(spacing: 0) {
                                 mediaStage(in: geo.size)
                                     .frame(height: geo.size.height * 0.4)
+                                videoTransport
                                 PhotoViewerInfoPanel(viewer: viewer, callbacks: callbacks)
                             }
                         }
@@ -739,6 +749,8 @@ private struct PhotoViewerView: View {
                         mediaStage(in: geo.size)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .offset(y: dismissDrag)
+
+                        videoTransport
 
                         if !viewer.slideshow, !chromeHidden, viewer.strip.count > 1 {
                             PhotoStrip(
@@ -763,6 +775,18 @@ private struct PhotoViewerView: View {
             .onChange(of: detailsOpen) { _, open in
                 if open { chromeHidden = false }
             }
+            .task(id: "\(callbacks.photoScope)|\(viewer.hasCurrent && viewer.current.kind == .video)|\(currentRef)") {
+                releaseVideo()
+                guard viewer.hasCurrent, viewer.current.kind == .video, !currentRef.isEmpty,
+                      let resolve = callbacks.videoPath,
+                      let path = await resolve(currentRef), !Task.isCancelled
+                else { return }
+                video = PhotoVideoModel(path: path)
+            }
+            .onDisappear { releaseVideo() }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+                video?.pause()
+            }
             .task(id: PhotoGridMath.slideshowTaskID(enabled: viewer.slideshow, index: viewer.index)) {
                 guard viewer.slideshow, viewer.count > 1 else { return }
                 while !Task.isCancelled {
@@ -774,6 +798,19 @@ private struct PhotoViewerView: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private var videoTransport: some View {
+        if let video, showsTransport {
+            PhotoVideoTransport(video: video, label: viewer.hasCurrent && viewer.current.hasThumb ? viewer.current.thumb.alt : "")
+                .padding(.vertical, 4)
+        }
+    }
+
+    private func releaseVideo() {
+        video?.teardown()
+        video = nil
     }
 
     private func mediaStage(in size: CGSize) -> some View {
@@ -795,7 +832,9 @@ private struct PhotoViewerView: View {
                 } else {
                     Surface.fill
                 }
-                if let imagePath {
+                if let video {
+                    PhotoVideoSurface(player: video.player)
+                } else if let imagePath {
                     ContentImage(path: imagePath)
                 } else if viewer.hasCurrent {
                     CentraidIconView(iconKey: mediaIcon(viewer.current.kind), tint: Surface.meta, size: 36)
@@ -874,6 +913,16 @@ private struct PhotoViewerView: View {
                         }
                     }
             )
+            if let video, !video.playing {
+                Button { video.toggle() } label: {
+                    CentraidIconView(iconKey: "Play", tint: .white, size: 28)
+                        .frame(width: 64, height: 64)
+                        .background(Theme.color("stage", scheme).opacity(0.5), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(alt.isEmpty ? KitWords.PHOTO_KIND_VIDEO : alt)
+                .accessibilityIdentifier("photo-video-play")
+            }
         }
     }
 

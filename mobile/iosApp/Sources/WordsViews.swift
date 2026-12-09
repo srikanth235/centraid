@@ -142,16 +142,8 @@ struct WordsEntryView: View {
             ) {
                 WordsHead(title: state.title, lead: state.body)
 
-                if !state.recordsLabel.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(state.recordsLabel).kitType(.meta).foregroundStyle(Surface.body)
-                        ProgressView(value: Double(min(state.recordsMilli, 1000)), total: 1000)
-                            .tint(AppAccent.shell.fill)
-                        Text(state.recordsValue).kitType(.meta).foregroundStyle(Surface.meta)
-                    }
-                    .padding(.top, 16)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityIdentifier("words-records")
+                if !state.steps.isEmpty {
+                    WordsRestoreSteps(steps: state.steps)
                 }
 
                 // A HELD KEY IS ALREADY HERE: say so, and where it came from.
@@ -438,6 +430,55 @@ private struct WordsHeldCard: View {
         .kitCard()
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("words-held-found")
+    }
+}
+
+/// RESTORERECORDS: what is coming back, in order, the running step with its progress bar.
+private struct WordsRestoreSteps: View {
+    let steps: [Centraid_Core_V1_WordsRestoreStep]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(steps.enumerated()), id: \.offset) { at, step in
+                HStack(spacing: 12) {
+                    CentraidIconView(
+                        iconKey: step.icon,
+                        tint: step.active ? AppAccent.shell.onFill : Surface.ink,
+                        size: 18
+                    )
+                    .frame(width: 32, height: 32)
+                    .wordsBox(fill: step.active ? AppAccent.shell.fill : Surface.fill, border: nil)
+                    .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(step.title)
+                            .kitType(.row)
+                            .foregroundStyle(Surface.ink)
+                        if step.bar {
+                            ProgressView(value: Double(min(step.milli, 1000)), total: 1000)
+                                .tint(AppAccent.shell.fill)
+                        }
+                        if !step.detail.isEmpty {
+                            Text(step.detail)
+                                .kitType(.meta)
+                                .foregroundStyle(Surface.meta)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    Text(step.badge)
+                        .kitType(.meta)
+                        .foregroundStyle(step.active ? Surface.ink : Surface.meta)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .accessibilityElement(children: .combine)
+                if at < steps.count - 1 {
+                    Rectangle().fill(Surface.line).frame(height: CentraidGeometry.hairline)
+                }
+            }
+        }
+        .kitCard()
+        .padding(.top, 16)
+        .accessibilityIdentifier("words-records")
     }
 }
 

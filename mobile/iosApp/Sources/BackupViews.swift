@@ -248,14 +248,6 @@ struct BackupHomeView: View {
 
     // MARK: the status card
 
-    private func markKey(_ model: Centraid_Core_V1_BackupHomeData) -> String {
-        switch model.condition {
-        case .upToDate: return "Check"
-        case .running, .catchingUp: return "Refresh"
-        default: return "AlertCircle"
-        }
-    }
-
     private func tint(_ model: Centraid_Core_V1_BackupHomeData) -> Color {
         switch model.condition {
         case .upToDate: return StateColor.green.text
@@ -339,7 +331,7 @@ struct BackupHomeView: View {
 
     /// THE STATE'S MARK: a round badge in the state's pale ground, its glyph in the state's colour.
     private func mark(_ model: Centraid_Core_V1_BackupHomeData, size: CGFloat) -> some View {
-        CentraidIconView(iconKey: markKey(model), tint: tint(model), size: size * markScale / 2)
+        CentraidIconView(iconKey: model.mark, tint: tint(model), size: size * markScale / 2)
             .frame(width: size * markScale, height: size * markScale)
             .background(tint(model).opacity(0.14), in: Circle())
             .accessibilityHidden(true)

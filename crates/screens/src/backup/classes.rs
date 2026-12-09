@@ -4,7 +4,7 @@ use wire::BackupClass as Class;
 use super::claim::bytes;
 use super::line::grouped;
 use super::reading::{ClassRow, Destination, Reading};
-use crate::strings::{Locale, backup as words, fill};
+use crate::strings::{Locale, backup as words, backup_home, fill};
 
 /// The rows, or none while nothing is paired, the vault moved or the core named no classes.
 #[must_use]
@@ -112,7 +112,7 @@ fn row(
         )
     };
     let mut notes = if media && !all {
-        waiting_notes(locale, &aggregate)
+        waiting_notes(locale, &aggregate, fed)
     } else {
         Vec::new()
     };
@@ -173,7 +173,10 @@ fn counted(locale: Locale, class: Class, count: u64) -> String {
     fill(&template, &[("count", &grouped(count))])
 }
 
-fn waiting_notes(locale: Locale, aggregate: &ClassRow) -> Vec<String> {
+/// What waits and why. A wait on the backup device, or on its refusal, names the device the member
+/// gave it ("184 waiting for Office Mac"); the card's callout says what to do about it.
+fn waiting_notes(locale: Locale, aggregate: &ClassRow, fed: &[&Destination]) -> Vec<String> {
+    use wire::WaitReason as R;
     let mut reasons: Vec<&(i32, u64)> = aggregate
         .waiting
         .iter()
@@ -183,10 +186,22 @@ fn waiting_notes(locale: Locale, aggregate: &ClassRow) -> Vec<String> {
     reasons
         .into_iter()
         .map(|(reason, count)| {
-            fill(
-                &super::line::row_words(locale, *reason),
-                &[("count", &grouped(*count))],
-            )
+            let count = grouped(*count);
+            match (R::try_from(*reason), fed.first()) {
+                (Ok(R::Gateway | R::Refused | R::RefusedOther | R::TooLarge), Some(device)) => {
+                    fill(
+                        &backup_home::device_waiting(locale),
+                        &[
+                            ("count", &count),
+                            ("name", &super::line::device_name(locale, device)),
+                        ],
+                    )
+                }
+                _ => fill(
+                    &super::line::row_words(locale, *reason),
+                    &[("count", &count)],
+                ),
+            }
         })
         .collect()
 }

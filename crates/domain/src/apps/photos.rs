@@ -573,6 +573,54 @@ pub const PHOTO_ALBUMS: Read<Titled> = read(
     Titled::of,
 );
 
+/// A live note written about one item: its title and its opening words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AboutNote {
+    pub title: String,
+    pub body: String,
+}
+
+impl AboutNote {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            title: row.get("title")?,
+            body: row.get("body")?,
+        })
+    }
+}
+
+/// The live notes that are about one photo or hold it (an `about` or `attached` edge from the note),
+/// never a note that only mentions it: what a search says when a note's words are why the photo
+/// matched.
+pub const NOTES_ABOUT: Read<AboutNote> = read(
+    ReadDecl {
+        name: "photos.notes_about",
+        shape: Shape::BoundedChild,
+        sql: "SELECT title, body FROM ( \
+                SELECT e.title AS title, substr(n.body, 1, 600) AS body \
+                FROM edge x INDEXED BY edge_reverse \
+                CROSS JOIN entity e ON e.id = x.from_id CROSS JOIN note n ON n.id = e.id \
+                WHERE x.rel = 'about' AND x.to_id = :id \
+                  AND e.kind = 'note' AND e.deleted_at IS NULL \
+                ORDER BY x.from_id LIMIT 21 \
+              ) UNION ALL \
+              SELECT title, body FROM ( \
+                SELECT e.title AS title, substr(n.body, 1, 600) AS body \
+                FROM edge x INDEXED BY edge_reverse \
+                CROSS JOIN entity e ON e.id = x.from_id CROSS JOIN note n ON n.id = e.id \
+                WHERE x.rel = 'attached' AND x.to_id = :id \
+                  AND e.kind = 'note' AND e.deleted_at IS NULL \
+                ORDER BY x.from_id LIMIT 21 \
+              ) LIMIT 21",
+        params: &[param("id", ParamTy::Id)],
+        reads: &["edge", "entity", "note"],
+        across: &[],
+        bound: 20,
+        cursor: &[],
+    },
+    AboutNote::of,
+);
+
 pub const ALBUM_MEMBERS: Read<PhotoTile> = read(
     ReadDecl {
         name: "photos.album_members",
@@ -836,6 +884,7 @@ pub const READS: &[ReadDecl] = &[
     SHELF_COUNTS.decl,
     ALBUM_COUNTS.decl,
     PHOTO_ALBUMS.decl,
+    NOTES_ABOUT.decl,
     ALBUM_MEMBERS.decl,
     PLACES.decl,
     PLACE_BY_ID.decl,

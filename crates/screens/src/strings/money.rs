@@ -116,9 +116,6 @@ catalog! {
     plain set_category = ("Set a category", "Set a category");
     plain set_with = ("Set who it was with", "Set who it was with");
     plain category_sheet_title = ("Category", "Category");
-    plain with_sheet_title = ("Who it was with", "Who it was with");
-    plain with_empty = ("No people yet.", "No people yet.");
-    plain with_set = ("Saved who it was with", "Saved who it was with");
     plain txn_renamed = ("Renamed", "Renamed");
     plain category_set = ("Category set", "Category set");
     plain money_out = ("Money out", "Money out");

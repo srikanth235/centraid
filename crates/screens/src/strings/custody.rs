@@ -71,10 +71,19 @@ catalog! {
     plain restore_primary = ("Restore", "Restore");
     plain restore_title = ("Restore with your recovery key", "Restore with your recovery key");
     plain restore_unreachable = ("Couldn’t reach your backup device. Check it is on and connected, or paste a new pairing code.", "Couldn’t reach your backup device. Check it is on and connected, or paste a new pairing code.");
-    // THE RESTORE IS RUNNING (BA-9): the form is gone, and nothing changes before the key is checked.
+    // THE RESTORE IS RUNNING: first the key is checked (RestoreWorking), then the records come back (RestoreRecords).
+    plain restoring_body = ("Your recovery key is checked before anything on this phone changes.", "Your recovery key is checked before anything on this phone changes.");
+    plain restoring_records_title = ("Restoring your vault", "Restoring your vault");
+    plain restoring_records_body = ("Your vault opens when your records are back. Photos come after.", "Your vault opens when your records are back. Photos come after.");
     plain restore_records_label = ("Records", "Records");
     plain restore_records_value = ("{done} of {total} MB", "{done} of {total} MB");
-    plain restoring_body = ("Your recovery key is checked before anything on this phone changes.", "Your recovery key is checked before anything on this phone changes.");
+    plain restore_previews_label = ("Photo previews", "Photo previews");
+    plain restore_previews_detail = ("Small versions, for browsing.", "Small versions, for browsing.");
+    plain restore_originals_label = ("Photos and files", "Photos and files");
+    plain restore_originals_detail = ("Newest first, in the background.", "Newest first, in the background.");
+    plain restore_step_now = ("Restoring", "Restoring");
+    plain restore_step_next = ("Next", "Next");
+    plain restore_step_then = ("Then", "Then");
     // A RESTORE THAT STOPPED WITH NOTHING TO TAKE (RestoreNone, RestoreNewer, RestoreUnfinished).
     plain stopped_none_title = ("No backup here will open", "No backup here will open");
     plain stopped_none_body = ("This version of Centraid can’t open this backup. Another backup device may hold one that opens.", "This version of Centraid can’t open this backup. Another backup device may hold one that opens.");

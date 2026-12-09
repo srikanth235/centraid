@@ -480,30 +480,7 @@ private fun RoomStandardLayout(
                 when {
                     room.selection?.on == true -> RoomSelectionSlot(room.selection!!, onTap)
                     room.search?.open_ == true -> RoomSearchSlot(room.search!!, onTap, onChange)
-                    room.foot != null -> Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-                        if (room.foot_caption.isNotEmpty()) {
-                            KitText(
-                                room.foot_caption,
-                                KitType.Meta,
-                                Surface.meta,
-                                Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("room-foot-caption"),
-                            )
-                        }
-                        InkButton(
-                            label = room.foot!!.label,
-                            enabled = room.foot!!.enabled,
-                            testTag = room.foot!!.selector_id,
-                            onPress = { onTap(room.foot!!.selector_id) },
-                        )
-                        if (room.foot_note.isNotEmpty()) {
-                            KitText(
-                                room.foot_note,
-                                KitType.Meta,
-                                Surface.meta,
-                                Modifier.fillMaxWidth().padding(top = 8.dp).testTag("room-foot-note"),
-                            )
-                        }
-                    }
+                    room.foot != null -> RoomFoot(room, onTap)
                     room.action_bar != null -> RoomActionBarSlot(room.action_bar!!, onTap)
                     showBand -> {
                         val zoom = room.ready?.blocks?.firstOrNull()?.photo_grid
@@ -599,6 +576,35 @@ internal fun RoomSheetModal(
 }
 
 @Composable
+internal fun RoomFoot(room: Room, onTap: (String) -> Unit) {
+    val foot = room.foot ?: return
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        if (room.foot_caption.isNotEmpty()) {
+            KitText(
+                room.foot_caption,
+                KitType.Meta,
+                Surface.meta,
+                Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("room-foot-caption"),
+            )
+        }
+        InkButton(
+            label = foot.label,
+            enabled = foot.enabled,
+            testTag = foot.selector_id,
+            onPress = { onTap(foot.selector_id) },
+        )
+        if (room.foot_note.isNotEmpty()) {
+            KitText(
+                room.foot_note,
+                KitType.Meta,
+                Surface.meta,
+                Modifier.fillMaxWidth().padding(top = 8.dp).testTag("room-foot-note"),
+            )
+        }
+    }
+}
+
+@Composable
 internal fun RoomSheetBody(
     room: Room,
     onTap: (String) -> Unit,
@@ -638,6 +644,7 @@ internal fun RoomSheetBody(
                 RoomBlockView(block, onTap = onTap, onChange = onChange, onCanvas = onCanvas)
             }
         }
+        RoomFoot(room, onTap)
         room.status_line?.let { RoomStatusLineSlot(it, onTap) }
     }
 }

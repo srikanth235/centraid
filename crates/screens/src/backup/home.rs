@@ -830,6 +830,50 @@ impl Backup {
         }
     }
 
+    /// The status card's glyph (BackupBacklog, BackupBehindFull, BackupMovedOn): a clock where the
+    /// backup only waits, an alert where the member or the device's operator has to act.
+    fn mark(
+        &self,
+        condition: wire::BackupCondition,
+        status_line: &wire::BackupLine,
+    ) -> &'static str {
+        use crate::backup::reading::Footing as F;
+        use wire::BackupCondition as C;
+        match condition {
+            C::UpToDate => "Check",
+            C::Running | C::Unpaired => "Refresh",
+            C::Moved => "Smartphone",
+            C::CatchingUp | C::NotReached => "Clock",
+            C::Attention | C::Unspecified => {
+                let footing = self
+                    .reading()
+                    .and_then(|reading| {
+                        line::worst(reading).filter(|_| line::names_a_device(reading, false))
+                    })
+                    .map(|device| device.footing());
+                if footing == Some(F::Paused) {
+                    "PauseCircle"
+                } else if status_line.tone() == wire::backup_line::Tone::Urgent
+                    || matches!(
+                        footing,
+                        Some(
+                            F::Full
+                                | F::TooLarge
+                                | F::Refusing
+                                | F::PairAgain
+                                | F::RolledBack
+                                | F::TooOld
+                        )
+                    )
+                {
+                    "AlertCircle"
+                } else {
+                    "Clock"
+                }
+            }
+        }
+    }
+
     /// BEFORE PAIRING (BackupUnpaired): the card, the two steps and the footnote.
     fn unpaired(locale: Locale) -> wire::BackupUnpaired {
         let step = |sentence: String| {
@@ -1003,6 +1047,7 @@ impl Backup {
         } else {
             words::backup_key_summary_phone(locale)
         };
+        let status_line = line::line(locale, self.reading(), frozen, self.backing_up_now, now);
         wire::BackupHomeData {
             title: words::backup_title(locale),
             apps_heading: if class_rows.is_empty() {
@@ -1011,13 +1056,8 @@ impl Backup {
                 words::backup_classes_heading(locale)
             },
             apps: class_rows,
-            line: Some(line::line(
-                locale,
-                self.reading(),
-                frozen,
-                self.backing_up_now,
-                now,
-            )),
+            mark: self.mark(condition, &status_line).to_owned(),
+            line: Some(status_line),
             devices_heading: if destinations.is_empty() {
                 String::new()
             } else {

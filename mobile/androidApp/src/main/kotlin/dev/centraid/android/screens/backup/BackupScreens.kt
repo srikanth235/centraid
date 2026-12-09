@@ -307,7 +307,7 @@ private fun BackupPage(
                     Modifier.size(40.dp).clip(CircleShape).background(tint.copy(alpha = 0.14f)).clearAndSetSemantics { },
                     contentAlignment = Alignment.Center,
                 ) {
-                    CentraidIcon(iconKey = conditionMark(model), tint = tint, size = 20.dp)
+                    CentraidIcon(iconKey = model.mark, tint = tint, size = 20.dp)
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
@@ -553,13 +553,6 @@ private fun conditionTint(model: BackupHomeData) = when (model.condition) {
     BackupCondition.BACKUP_CONDITION_RUNNING, BackupCondition.BACKUP_CONDITION_CATCHING_UP -> Surface.meta
     BackupCondition.BACKUP_CONDITION_NOT_REACHED, BackupCondition.BACKUP_CONDITION_ATTENTION -> StateColor.Amber.text
     else -> if (model.line?.tone == BackupLine.Tone.TONE_URGENT) StateColor.Red.text else StateColor.Amber.text
-}
-
-/** The badge's glyph: a tick only for a backup that is whole and warns of nothing (iOS `markKey`). */
-private fun conditionMark(model: BackupHomeData): String = when (model.condition) {
-    BackupCondition.BACKUP_CONDITION_UP_TO_DATE -> "Check"
-    BackupCondition.BACKUP_CONDITION_RUNNING, BackupCondition.BACKUP_CONDITION_CATCHING_UP -> "Refresh"
-    else -> "AlertCircle"
 }
 
 /**

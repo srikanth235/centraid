@@ -1,0 +1,212 @@
+//! One picker links an item to a person (and a Locker item to an account, a place or a person):
+//! a tap adds the link, a tap on one already linked takes it off, and the search narrows the list.
+
+use centraid_core::rooms::RoomCtx as _;
+use centraid_domain::apps::entity as entity_reads;
+use centraid_domain::read::Args;
+use centraid_vault::commands::locker::field_id_of;
+use serde_json::json;
+
+use super::room_support::{
+    add_login, change_text, command, first, open, passed, phone, reader, tap, text, unlock_wall,
+};
+
+const DOC: &str = "01900000-0000-7000-8000-000000000501";
+const ITEM: &str = "019a1111-1111-7111-8111-111111111112";
+
+fn person(handle: &centraid_core::Handle, title: &str) -> String {
+    command(
+        handle,
+        "person.add",
+        json!({ "title": title }),
+        &format!("add-{title}"),
+    )["id"]
+        .as_str()
+        .expect("the new person's id")
+        .to_owned()
+}
+
+fn people_on(handle: &centraid_core::Handle, id: &str, rel: &str) -> Vec<String> {
+    reader(handle)
+        .run(
+            &entity_reads::PEOPLE_ON,
+            &Args::new().text("id", id).text("rel", rel),
+        )
+        .expect("people on")
+        .rows
+        .into_iter()
+        .map(|(person, _)| person)
+        .collect()
+}
+
+#[test]
+fn the_person_picker_searches_adds_and_takes_a_link_off_with_one_tap() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "person-picker");
+    handle
+        .open_own_bytes(dir.path().join("vault.bytes"))
+        .expect("the byte store opens");
+    command(
+        &handle,
+        "document.create_text",
+        json!({ "id": DOC, "title": "Lease", "body_text": "Terms.", "media_type": "text/plain" }),
+        "create-doc",
+    );
+    let maya = person(&handle, "Maya");
+    let ravi = person(&handle, "Ravi");
+    let route = format!("person-link/about/{DOC}");
+
+    let picker = open(&handle, &route, false);
+    let drawn = text(&picker);
+    assert!(
+        drawn.contains("Search people") && drawn.contains("Maya") && drawn.contains("Ravi"),
+        "{drawn}"
+    );
+    assert!(!drawn.contains("selected"), "nobody is linked yet: {drawn}");
+
+    let narrowed = first(change_text(
+        &handle,
+        picker.instance,
+        "field/picker_query",
+        "Rav",
+    ));
+    let drawn = text(&narrowed);
+    assert!(
+        drawn.contains("Ravi") && !drawn.contains("Maya"),
+        "the search narrows the list: {drawn}"
+    );
+
+    let picker = open(&handle, &route, false);
+    tap(&handle, picker.instance, &format!("pick/{maya}"));
+    assert_eq!(people_on(&handle, DOC, "about"), vec![maya.clone()]);
+
+    let picker = open(&handle, &route, false);
+    let drawn = text(&picker);
+    assert!(
+        drawn.contains("selected"),
+        "a person already linked wears a mark: {drawn}"
+    );
+    tap(&handle, picker.instance, &format!("pick/{maya}"));
+    assert!(
+        people_on(&handle, DOC, "about").is_empty(),
+        "a tap on a linked person takes the link off"
+    );
+    assert!(!people_on(&handle, DOC, "about").contains(&ravi));
+}
+
+#[test]
+fn a_locker_item_is_linked_by_hand_to_an_account_a_place_or_a_person() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "locker-picker");
+    handle.locker_unlock().expect("unlock to seed");
+    add_login(
+        &handle,
+        ITEM,
+        "Amex login",
+        &field_id_of(ITEM, "password"),
+        "never-render-this-secret",
+    );
+    handle.locker_lock().expect("lock");
+    let priya = person(&handle, "Priya");
+    let home = command(&handle, "place.add", json!({ "title": "Home" }), "add-home")["id"]
+        .as_str()
+        .expect("the new place's id")
+        .to_owned();
+
+    let wall = open(&handle, "locker", true);
+    unlock_wall(&handle, &wall, passed());
+    let detail = open(&handle, &format!("locker/item/{ITEM}"), false);
+    let drawn = text(&detail);
+    assert!(
+        drawn.contains("Linked to") && drawn.contains("Add link"),
+        "{drawn}"
+    );
+
+    let route = format!("person-link/linked/{ITEM}");
+    let picker = open(&handle, &route, false);
+    let drawn = text(&picker);
+    assert!(
+        drawn.contains("Priya") && drawn.contains("Home") && drawn.contains("Link to"),
+        "{drawn}"
+    );
+    tap(&handle, picker.instance, &format!("pick/{priya}"));
+    let picker = open(&handle, &route, false);
+    tap(&handle, picker.instance, &format!("pick/{home}"));
+
+    let linked = reader(&handle)
+        .run(&entity_reads::LINKED, &Args::new().text("id", ITEM))
+        .expect("linked")
+        .rows;
+    assert!(
+        linked.contains(&priya) && linked.contains(&home),
+        "{linked:?}"
+    );
+
+    let picker = open(&handle, &route, false);
+    tap(&handle, picker.instance, &format!("pick/{priya}"));
+    let linked = reader(&handle)
+        .run(&entity_reads::LINKED, &Args::new().text("id", ITEM))
+        .expect("linked")
+        .rows;
+    assert!(
+        !linked.contains(&priya) && linked.contains(&home),
+        "a tap on a linked row takes it off: {linked:?}"
+    );
+}
+
+#[test]
+fn not_them_lasts_only_until_the_transaction_page_is_opened_again() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "not-them");
+    person(&handle, "Priya R");
+    let account = command(
+        &handle,
+        "account.add",
+        json!({ "title": "Amex", "type": "checking", "currency": "INR" }),
+        "add-account",
+    )["id"]
+        .as_str()
+        .expect("the account id")
+        .to_owned();
+    let txn = command(
+        &handle,
+        "txn.add",
+        json!({ "account_id": account, "posted_on": "2026-11-04", "amount_minor": -120_000, "title": "UPI PRIYA R 4412" }),
+        "add-txn",
+    )["id"]
+        .as_str()
+        .expect("the transaction id")
+        .to_owned();
+    let route = format!("money/txn/{txn}");
+
+    let page = open(&handle, &route, false);
+    assert!(
+        text(&page).contains("With Priya?"),
+        "the payee's name is proposed: {}",
+        text(&page)
+    );
+    let refused = first(tap(&handle, page.instance, "with/not-them"));
+    assert!(
+        !text(&refused).contains("With Priya?"),
+        "Not them hides the proposal on this page: {}",
+        text(&refused)
+    );
+
+    let again = open(&handle, &route, false);
+    assert!(
+        text(&again).contains("With Priya?"),
+        "opened again, the page proposes again: {}",
+        text(&again)
+    );
+}
+
+#[test]
+fn an_empty_touch_tab_keeps_its_filter_key_beside_add() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "touch-empty");
+    let drawn = text(&open(&handle, "people/touch", true));
+    assert!(
+        drawn.contains("filter clear=#filter/clear") && drawn.contains("Add person"),
+        "{drawn}"
+    );
+}

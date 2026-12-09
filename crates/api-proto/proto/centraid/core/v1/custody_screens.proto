@@ -178,11 +178,13 @@ message WordsEnterState {
   // 31 was `restore_rows`: the working screen draws no form and no rows (BA-9, RestoreWorking).
   reserved 31;
   reserved "restore_rows";
-  // WHILE THE RECORDS COME BACK: "Records", "38 of 120 MB", and the share done in thousandths.
-  // Empty until the first byte count arrives.
-  string records_label = 32;
-  string records_value = 33;
-  uint32 records_milli = 34;
+  // 32-34 were `records_label`, `records_value` and `records_milli`: the records are now the first of
+  // `steps`.
+  reserved 32, 33, 34;
+  reserved "records_label", "records_value", "records_milli";
+  // WHILE A RESTORE RUNS (RestoreRecords): the three things coming back, in order: Records, Photo
+  // previews, Photos and files.
+  repeated WordsRestoreStep steps = 35;
 
   enum Phase {
     PHASE_UNSPECIFIED = 0;
@@ -195,6 +197,21 @@ message WordsEnterState {
     // made it, or the claim landed and keeping it failed. `offer_rows` names the device.
     PHASE_STOPPED = 5;
   }
+}
+
+message WordsRestoreStep {
+  string title = 1;
+  // "38 of 120 MB" for the records once a byte count arrives, a sentence for the others; may be empty.
+  string detail = 2;
+  // "Restoring", "Next" or "Then".
+  string badge = 3;
+  // Icon key of the mark.
+  string icon = 4;
+  // The step running now: its mark is drawn in the ink fill and its badge in bold.
+  bool active = 5;
+  // Draw a progress bar under the title, filled `milli` thousandths.
+  bool bar = 6;
+  uint32 milli = 7;
 }
 
 message WordsOfferRow {

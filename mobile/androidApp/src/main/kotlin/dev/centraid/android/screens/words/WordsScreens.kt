@@ -2,6 +2,7 @@ package dev.centraid.android.screens.words
 
 import androidx.compose.material3.LinearProgressIndicator
 import centraid.core.v1.WordsDismissed
+import centraid.core.v1.WordsRestoreStep
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.DisposableEffect
 import dev.centraid.android.kit.SecureWindow
@@ -333,20 +334,7 @@ internal fun WordsEntryScreen(
         },
     ) {
         WordsHead(state.title, state.body)
-        if (state.records_label.isNotEmpty()) {
-            Column(Modifier.fillMaxWidth().padding(top = 16.dp).testTag("words-records"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                KitText(state.records_label, KitType.Meta, Surface.body)
-                LinearProgressIndicator(
-                    progress = { state.records_milli.coerceIn(0, 1000) / 1000f },
-                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
-                    color = appAccent().fill,
-                    trackColor = Surface.border,
-                    gapSize = 0.dp,
-                    drawStopIndicator = {},
-                )
-                KitText(state.records_value, KitType.Meta, Surface.meta)
-            }
-        }
+        if (state.steps.isNotEmpty()) WordsRestoreSteps(state.steps)
         // A HELD KEY IS ALREADY HERE: say so, and where it came from.
         if (held) WordsHeldCard(state.held_found, state.held_place)
         // OFFER: which backup opens and which does not, one card of rows.
@@ -499,6 +487,44 @@ private fun WordsHeldCard(found: String, place: String) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(found, style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold), color = Surface.ink)
             if (place.isNotEmpty()) KitText(place, KitType.Meta, Surface.meta)
+        }
+    }
+}
+
+/** RestoreRecords: what is coming back, in order, the running step with its progress bar. */
+@Composable
+private fun WordsRestoreSteps(steps: List<WordsRestoreStep>) {
+    val accent = appAccent()
+    Column(Modifier.fillMaxWidth().padding(top = 16.dp).kitCard().testTag("words-records")) {
+        for ((at, step) in steps.withIndex()) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp).semantics(mergeDescendants = true) { },
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier.size(32.dp).wordsBox(fill = if (step.active) accent.fill else Surface.fill, border = null).clearAndSetSemantics { },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CentraidIcon(iconKey = step.icon, tint = if (step.active) accent.onFill else Surface.ink, size = 18.dp)
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    KitText(step.title, KitType.Row, Surface.ink)
+                    if (step.bar) {
+                        LinearProgressIndicator(
+                            progress = { step.milli.coerceIn(0, 1000) / 1000f },
+                            modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
+                            color = accent.fill,
+                            trackColor = Surface.fill,
+                            gapSize = 0.dp,
+                            drawStopIndicator = {},
+                        )
+                    }
+                    if (step.detail.isNotEmpty()) KitText(step.detail, KitType.Meta, Surface.meta)
+                }
+                KitText(step.badge, KitType.Meta, if (step.active) Surface.ink else Surface.meta)
+            }
+            if (at < steps.size - 1) Box(Modifier.fillMaxWidth().height(KitGeometry.HAIRLINE).background(Surface.line))
         }
     }
 }

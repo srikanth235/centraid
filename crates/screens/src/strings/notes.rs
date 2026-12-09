@@ -148,7 +148,7 @@ catalog! {
     plain import_note = ("Choose Markdown files to import.", "Choose Markdown files to import.");
     counted import_done = ("Imported 1 note.", "Imported {n} notes.");
     plain import_title = ("Import notes", "Import notes");
-    plain import_intro = ("Markdown or text files, or a folder. Links and tags come along.", "Markdown or text files, or a folder. Links and tags come along.");
+    plain import_intro = ("Markdown or text files. Links and tags come along.", "Markdown or text files. Links and tags come along.");
     plain import_ready = ("Ready to import", "Ready to import");
     plain import_count_notes = ("Notes", "Notes");
     plain import_count_links = ("Links", "Links");
@@ -157,6 +157,7 @@ catalog! {
     plain import_count_unresolved = ("Links to nothing yet", "Links to nothing yet");
     plain import_count_skipped = ("Already here", "Already here");
     counted import_confirm = ("Import 1 note", "Import {n} notes");
+    counted import_files = ("1 file", "{n} files");
     plain import_again = ("Choose again", "Choose again");
     plain import_failed = ("This file could not be imported.", "This file could not be imported.");
 

@@ -344,6 +344,12 @@ message BackupHomeData {
   optional BackupDevicePage device = 57;
   // The page was opened for a device that is no longer paired (forgotten): pop it.
   bool close = 58;
+  // The icon key of the status card's round badge: "Check" when whole, "Refresh" while a pass
+  // runs, "Clock" while the backup only waits (a backlog, a device behind or not answering, edits or
+  // photos being found), "AlertCircle" when someone has to act (a device full, refusing, older,
+  // needing an update or not knowing this phone; a damaged vault), "Smartphone" once another phone
+  // took over.
+  string mark = 59;
 }
 
 // "Not backed up yet", what it means, and how to pair.

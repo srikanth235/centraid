@@ -208,6 +208,7 @@ struct RoomView: View {
                 store.sendCanvas(instance: shown.instance, event: event)
             },
             photoPaths: { refs in await store.photoContentPaths(refs, instance: shown.instance) },
+            videoPath: { ref in await store.photoVideoPath(ref, instance: shown.instance) },
             documentFile: { hash in await store.documentFile(hash) },
             photoScope: "\(store.photoContentScope.uuidString):\(shown.instance)"
         )
@@ -409,6 +410,9 @@ struct RoomView: View {
                     .environment(\.saveInHeader, headerSave != nil)
             }
 
+            if room.hasFoot {
+                roomFoot
+            }
             if room.hasStatusLine, !room.statusLine.sentence.isEmpty {
                 RoomStatusLineView(status: room.statusLine, onTap: callbacks.tap)
                     .padding(.bottom, 12)
@@ -573,6 +577,30 @@ struct RoomView: View {
     }
 
     @ViewBuilder
+    private var roomFoot: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !room.footCaption.isEmpty {
+                Text(room.footCaption)
+                    .kitType(.meta)
+                    .foregroundStyle(Surface.meta)
+                    .accessibilityIdentifier("room-foot-caption")
+            }
+            KitInkButton(label: room.foot.label, identifier: room.foot.selectorID) {
+                callbacks.tap(room.foot.selectorID)
+            }
+            .disabled(!room.foot.enabled)
+            if !room.footNote.isEmpty {
+                Text(room.footNote)
+                    .kitType(.meta)
+                    .foregroundStyle(Surface.meta)
+                    .accessibilityIdentifier("room-foot-note")
+            }
+        }
+        .padding(.horizontal, CentraidGeometry.pageMargin)
+        .padding(.vertical, 12)
+    }
+
+    @ViewBuilder
     private var roomBottomChrome: some View {
         VStack(spacing: 0) {
             if case .ready(let ready)? = room.state {
@@ -598,26 +626,7 @@ struct RoomView: View {
             } else if room.hasActionBar {
                 RoomActionBarView(bar: room.actionBar, onTap: callbacks.tap)
             } else if room.hasFoot {
-                VStack(alignment: .leading, spacing: 8) {
-                    if !room.footCaption.isEmpty {
-                        Text(room.footCaption)
-                            .kitType(.meta)
-                            .foregroundStyle(Surface.meta)
-                            .accessibilityIdentifier("room-foot-caption")
-                    }
-                    KitInkButton(label: room.foot.label, identifier: room.foot.selectorID) {
-                        callbacks.tap(room.foot.selectorID)
-                    }
-                    .disabled(!room.foot.enabled)
-                    if !room.footNote.isEmpty {
-                        Text(room.footNote)
-                            .kitType(.meta)
-                            .foregroundStyle(Surface.meta)
-                            .accessibilityIdentifier("room-foot-note")
-                    }
-                }
-                .padding(.horizontal, CentraidGeometry.pageMargin)
-                .padding(.vertical, 12)
+                roomFoot
             } else if room.hasSearch, room.search.open {
                 RoomSearchBar(search: room.search, callbacks: callbacks)
                     .id(room.search.selectorID)

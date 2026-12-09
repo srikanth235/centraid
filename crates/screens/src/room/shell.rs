@@ -499,16 +499,17 @@ impl RoomScreen for Downloads {
             options,
             "rule",
         ));
+        let mut done = blocks::action(
+            &mut b.sel,
+            "downloads/done",
+            &shared::kit_done(EN),
+            "",
+            Handler::Tag("done".to_owned()),
+        );
+        done.primary = true;
         room(wire::RoomKind::Sheet, SETTINGS_DOWNLOADS)
             .title(&settings_words::settings_downloads(EN))
-            .key(
-                &mut b.sel,
-                "header/done",
-                wire::RoomKeyRole::Verb,
-                "",
-                &shared::kit_done(EN),
-                Handler::Tag("done".to_owned()),
-            )
+            .foot(done)
             .ready(vec![
                 blocks::prose(&settings_words::settings_downloads_note(EN)),
                 choice,
