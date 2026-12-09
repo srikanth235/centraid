@@ -152,8 +152,8 @@ message RoomKey {
   string label = 4;
   bool enabled = 5;
   RoomMenu menu = 6;
-  // Drawn as an outlined round button, not the solid ink key (People's add key).
-  bool outlined = 7;
+  reserved 7;
+  reserved "outlined";
 }
 
 message RoomBand {
