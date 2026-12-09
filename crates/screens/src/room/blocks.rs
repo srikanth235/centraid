@@ -89,6 +89,7 @@ pub fn thumb_mark(reference: &str, alt: &str, hue_key: &str) -> wire::RoomMark {
             r#ref: reference.to_owned(),
             alt: alt.to_owned(),
             hue_key: hue_key.to_owned(),
+            ..Default::default()
         })),
     }
 }
@@ -595,6 +596,15 @@ impl Row {
     pub fn menu_key(mut self, menu: wire::RoomMenu) -> Self {
         self.0.menu = Some(menu);
         self.0.menu_key = true;
+        self
+    }
+
+    /// The menu's items as buttons under the row.
+    #[must_use]
+    pub fn menu_inline(mut self, menu: wire::RoomMenu) -> Self {
+        self.0.menu = Some(menu);
+        self.0.menu_key = true;
+        self.0.menu_inline = true;
         self
     }
 

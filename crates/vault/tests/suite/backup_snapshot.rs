@@ -30,6 +30,26 @@ fn restore_taken(
 use std::collections::BTreeMap;
 
 #[test]
+fn restoring_the_records_counts_bytes_up_to_the_whole_file() {
+    let rig = Rig::new("records-progress");
+    rig.grow(40, "progress");
+    let store = MemoryStore::new("desk");
+    rig.pair(&store);
+    let taken = rig.snapshot(T0);
+    let out = tempfile::tempdir().expect("directory");
+    let restore = Restore::open(&rig.keys, &[&store], &taken.root.name).expect("opens");
+    let mut seen = Vec::new();
+    let report = restore
+        .records_with(&out.path().join("restored.db"), &mut |done, total| {
+            seen.push((done, total));
+        })
+        .expect("restores");
+    assert_eq!(seen.first().map(|first| first.0), Some(0));
+    assert_eq!(seen.last(), Some(&(report.bytes, report.bytes)));
+    assert!(seen.windows(2).all(|pair| pair[0].0 <= pair[1].0));
+}
+
+#[test]
 fn first_snapshot_streams_every_range_without_a_disk_spool() {
     let rig = Rig::new("first-v7");
     rig.grow(40, "first");

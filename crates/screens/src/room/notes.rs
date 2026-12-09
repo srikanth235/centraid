@@ -2105,6 +2105,7 @@ impl RoomScreen for NoteEditor {
                             r#ref: asset.blob,
                             alt: asset.name.clone(),
                             hue_key: "notes".to_owned(),
+                            ..Default::default()
                         },
                         Handler::Tag(format!("asset:{}", asset.id)),
                     );

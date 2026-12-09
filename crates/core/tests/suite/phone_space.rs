@@ -31,6 +31,7 @@ fn review_live_first() {
 
 #[test]
 fn review_release_total_includes_items_outside_the_page() {
+    let _alone = crate::common::backup_memory_lock();
     check_shared_still(["plain#still", "live#still"], true);
 }
 

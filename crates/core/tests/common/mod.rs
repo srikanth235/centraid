@@ -753,51 +753,111 @@ pub fn chunk_of(
     centraid_gateway::rules::ids::Name::from_bytes(*name.as_bytes())
 }
 
-static POOL_GATE: std::sync::RwLock<()> = std::sync::RwLock::new(());
+/// Readers and at most one writer, with no queue between them: a reader is turned away only while a
+/// writer holds the gate, never because one is waiting. A helper that holds the shared side while
+/// another thread of the same test takes it too therefore cannot deadlock against a waiting writer,
+/// which a writer-preferring lock would.
+struct Gate {
+    state: std::sync::Mutex<(usize, bool)>,
+    changed: std::sync::Condvar,
+}
+
+static POOL_GATE: Gate = Gate {
+    state: std::sync::Mutex::new((0, false)),
+    changed: std::sync::Condvar::new(),
+};
+
+impl Gate {
+    fn lock(&self) -> std::sync::MutexGuard<'_, (usize, bool)> {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn wait<'a>(
+        &self,
+        held: std::sync::MutexGuard<'a, (usize, bool)>,
+    ) -> std::sync::MutexGuard<'a, (usize, bool)> {
+        self.changed
+            .wait(held)
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn read(&self) {
+        let mut held = self.lock();
+        while held.1 {
+            held = self.wait(held);
+        }
+        held.0 += 1;
+    }
+
+    fn write(&self) {
+        let mut held = self.lock();
+        while held.1 || held.0 > 0 {
+            held = self.wait(held);
+        }
+        held.1 = true;
+    }
+
+    fn release_read(&self) {
+        self.lock().0 -= 1;
+        self.changed.notify_all();
+    }
+
+    fn release_write(&self) {
+        self.lock().1 = false;
+        self.changed.notify_all();
+    }
+}
+
 std::thread_local! {
     static EXCLUSIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static READ_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-pub struct MemoryLockGuard(Option<std::sync::RwLockWriteGuard<'static, ()>>);
+pub struct MemoryLockGuard(bool);
 
 impl Drop for MemoryLockGuard {
     fn drop(&mut self) {
-        self.0.take();
+        if self.0 {
+            POOL_GATE.release_write();
+        }
         EXCLUSIVE.with(|flag| flag.set(false));
     }
 }
 
-pub struct MemoryPoolReadGuard(Option<std::sync::RwLockReadGuard<'static, ()>>);
+pub struct MemoryPoolReadGuard(bool);
 
 impl Drop for MemoryPoolReadGuard {
     fn drop(&mut self) {
-        if self.0.take().is_some() {
+        if self.0 {
+            POOL_GATE.release_read();
             READ_DEPTH.with(|depth| depth.set(0));
         }
     }
 }
 
 /// Serializes `core` backup tests whose assertions depend on uncontended access
-/// to the process-global 16 MiB backup `MemoryPool` (`drain`/`restore`/`stage`/`ask` helpers hold a shared
-/// read lock, while exclusive tests take the write lock without re-entrant deadlock).
+/// to the process-global 16 MiB backup `MemoryPool` (`drain`/`restore`/`stage`/`ask` helpers hold the
+/// shared side, while exclusive tests take the write side without re-entrant deadlock).
 pub fn backup_memory_lock() -> MemoryLockGuard {
-    let guard = POOL_GATE
-        .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    POOL_GATE.write();
     EXCLUSIVE.with(|flag| flag.set(true));
-    MemoryLockGuard(Some(guard))
+    MemoryLockGuard(true)
+}
+
+/// A thread a test spawns while it holds [`backup_memory_lock`] works under that same lock.
+pub fn join_exclusive() {
+    EXCLUSIVE.with(|flag| flag.set(true));
 }
 
 fn enter_memory_pool() -> MemoryPoolReadGuard {
     if EXCLUSIVE.with(std::cell::Cell::get) || READ_DEPTH.with(std::cell::Cell::get) > 0 {
-        MemoryPoolReadGuard(None)
+        MemoryPoolReadGuard(false)
     } else {
-        let guard = POOL_GATE
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        POOL_GATE.read();
         READ_DEPTH.with(|depth| depth.set(1));
-        MemoryPoolReadGuard(Some(guard))
+        MemoryPoolReadGuard(true)
     }
 }
 

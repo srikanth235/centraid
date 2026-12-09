@@ -399,6 +399,7 @@ impl Home {
                 r#ref: id,
                 alt: title,
                 hue_key: "photos".to_owned(),
+                ..Default::default()
             })
             .collect();
         let total = live_counts

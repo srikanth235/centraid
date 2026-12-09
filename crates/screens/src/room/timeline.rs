@@ -787,6 +787,7 @@ impl RoomScreen for VersionPage {
                     r#ref: String::new(),
                     alt: entry.title.clone(),
                     hue_key: "docs".to_owned(),
+                    ..Default::default()
                 };
                 let mut card = blocks::media(
                     &mut b.sel,

@@ -199,6 +199,11 @@ message Response {
   }
 }
 
+message RestoreBytes {
+  uint64 done = 1;
+  uint64 total = 2;
+}
+
 message Event {
   // 3 was `connectivity`, retired with the seat plane.
   reserved 3;
@@ -223,6 +228,8 @@ message Event {
     ScheduleNotifications notify = 9;
     // What the core asks a shell to do on the phone: `room.proto`, app-plane §17.
     ShellEffect effect = 10;
+    // How many bytes of the records a restore has brought back, while it runs.
+    RestoreBytes restore_bytes = 11;
   }
 }
 

@@ -7,6 +7,7 @@ use serde_json::json;
 
 #[test]
 fn background_records_are_acknowledged_while_a_media_bundle_waits_for_ack() {
+    let _alone = crate::common::backup_memory_lock();
     use std::sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -54,7 +55,10 @@ fn background_records_are_acknowledged_while_a_media_bundle_waits_for_ack() {
             }
         })));
     let uploader = phone.clone();
-    let upload = std::thread::spawn(move || drain(&uploader, at_home()));
+    let upload = std::thread::spawn(move || {
+        crate::common::join_exclusive();
+        drain(&uploader, at_home())
+    });
     entered_rx.recv().expect("media frame reached the gateway");
     let bundles_before = home.spawned.shared().store().knobs().bundle_calls();
     command(

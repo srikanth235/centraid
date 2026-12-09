@@ -10,6 +10,7 @@ use super::form;
 use super::frame::room;
 use super::screen::{Build, Event, Input, Nav, Outcome, Registry, RoomScreen};
 use super::selector::Handler;
+use crate::backup::rule::TransferRule;
 use crate::backup::{line, reading};
 use crate::strings::{
     Locale, home as home_words, room as words, settings as settings_words, shared,
@@ -19,6 +20,7 @@ pub const HOME: &str = "home";
 pub const SETTINGS: &str = "settings";
 pub const SETTINGS_RECOVERY: &str = "settings/recovery-key";
 pub const SETTINGS_DETAILS: &str = "settings/details";
+pub const SETTINGS_DOWNLOADS: &str = "settings/downloads";
 
 const EN: Locale = Locale::En;
 
@@ -46,6 +48,7 @@ pub fn registry() -> Registry {
         .exact(SETTINGS, || Box::new(Settings))
         .exact(SETTINGS_RECOVERY, || Box::new(RecoveryKeyConfirm))
         .exact(SETTINGS_DETAILS, || Box::new(ShowDetails))
+        .exact(SETTINGS_DOWNLOADS, || Box::new(Downloads))
         .merge(super::follow::registry())
         .merge(super::people::registry())
         .merge(super::money::registry())
@@ -209,8 +212,9 @@ impl RoomScreen for Settings {
             &mut b.sel,
             "row/download",
             &settings_words::settings_download_settings(EN),
-            Handler::Tag(OPEN_BACKUP.to_owned()),
+            Handler::Open(SETTINGS_DOWNLOADS.to_owned()),
         )
+        .meta(&rule_of(b.door).short(EN))
         .mark(blocks::glyph_mark("Download", "slate"))
         .chevron()
         .into_block();
@@ -229,6 +233,11 @@ impl RoomScreen for Settings {
             &settings_words::settings_show_recovery_key(EN),
             Handler::Open(SETTINGS_RECOVERY.to_owned()),
         )
+        .meta(&if key_prompt_answered(b.door) {
+            String::new()
+        } else {
+            settings_words::settings_recovery_only_here(EN)
+        })
         .mark(blocks::glyph_mark("Key", "amber"))
         .chevron()
         .into_block();
@@ -455,6 +464,72 @@ impl RoomScreen for ShowDetails {
             if *on { "on" } else { "off" },
             &settings_words::settings_details_refused(EN),
         )
+    }
+}
+
+fn rule_of(door: &dyn super::door::Door) -> TransferRule {
+    TransferRule::of(door.device_get(crate::backup::rule::RULE_KEY).as_deref())
+}
+
+fn key_prompt_answered(door: &dyn super::door::Door) -> bool {
+    door.device_get(crate::backup::rule::KEY_PROMPT_KEY)
+        .is_some_and(|text| !text.is_empty())
+}
+
+/// The transfer rule as a sheet: one radio list, set per phone.
+struct Downloads;
+
+impl RoomScreen for Downloads {
+    fn key(&self) -> String {
+        SETTINGS_DOWNLOADS.to_owned()
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let current = rule_of(b.door);
+        let options = TransferRule::ALL
+            .into_iter()
+            .map(|rule| blocks::option(rule.stored(), &rule.sentence(EN), rule == current))
+            .collect();
+        let choice = blocks::choice_block(blocks::choice(
+            &mut b.sel,
+            "downloads/rule",
+            "",
+            wire::RoomChoiceStyle::List,
+            false,
+            options,
+            "rule",
+        ));
+        room(wire::RoomKind::Sheet, SETTINGS_DOWNLOADS)
+            .title(&settings_words::settings_downloads(EN))
+            .key(
+                &mut b.sel,
+                "header/done",
+                wire::RoomKeyRole::Verb,
+                "",
+                &shared::kit_done(EN),
+                Handler::Tag("done".to_owned()),
+            )
+            .ready(vec![
+                blocks::prose(&settings_words::settings_downloads_note(EN)),
+                choice,
+            ])
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        match (tag, input) {
+            ("done", _) => Outcome {
+                nav: Nav::Pop,
+                ..Outcome::default()
+            },
+            ("rule", Input::Option(choice)) => {
+                match e.door.device_put(crate::backup::rule::RULE_KEY, choice) {
+                    Ok(()) => Outcome::default(),
+                    Err(_) => Outcome::refuse(&settings_words::settings_downloads_refused(EN)),
+                }
+            }
+            _ => Outcome::default(),
+        }
     }
 }
 
