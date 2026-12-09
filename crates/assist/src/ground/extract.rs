@@ -1,0 +1,781 @@
+use jiff::civil::{Date, DateTime, Time, Weekday};
+use jiff::{ToSpan, Zoned};
+
+use crate::ground::{ExtractedValue, ValueKind};
+use crate::state::SessionState;
+
+pub(crate) fn extract_values(
+    user_text: &str,
+    ocr_lines: &[String],
+    state: &SessionState,
+    tz: &str,
+    now_iso: Option<&str>,
+    event_anchor: Option<&str>,
+) -> Vec<ExtractedValue> {
+    let mut out = Vec::new();
+    let mut email_idx = 1usize;
+    let mut phone_idx = 1usize;
+    let mut money_idx = 1usize;
+    let mut date_idx = 1usize;
+    let mut num_idx = 1usize;
+
+    let mut texts: Vec<&str> = Vec::with_capacity(1 + ocr_lines.len());
+    texts.push(user_text);
+    for line in ocr_lines {
+        texts.push(line.as_str());
+    }
+
+    let anchor_dt = resolve_anchor_datetime(tz, now_iso);
+    let focus_date = state.date_focus.as_deref().and_then(parse_iso_date_prefix);
+    let event_dt = event_anchor.and_then(parse_iso_datetime_or_date);
+
+    for text in texts {
+        let mut consumed: Vec<(usize, usize)> = Vec::new();
+
+        for (start, end, raw) in find_emails(text) {
+            consumed.push((start, end));
+            out.push(ExtractedValue {
+                handle: format!("@em{email_idx}"),
+                kind: ValueKind::Email,
+                raw: raw.to_owned(),
+                normalized: raw.to_ascii_lowercase(),
+                from_prior_reply: false,
+            });
+            email_idx += 1;
+        }
+
+        for (start, end, raw, norm) in find_money(text, &consumed) {
+            consumed.push((start, end));
+            out.push(ExtractedValue {
+                handle: format!("@m{money_idx}"),
+                kind: ValueKind::Money,
+                raw,
+                normalized: norm,
+                from_prior_reply: false,
+            });
+            money_idx += 1;
+        }
+
+        for (start, end, raw, norm) in
+            find_dates_and_times(text, anchor_dt, focus_date, event_dt, &consumed)
+        {
+            consumed.push((start, end));
+            out.push(ExtractedValue {
+                handle: format!("@d{date_idx}"),
+                kind: ValueKind::Date,
+                raw,
+                normalized: norm,
+                from_prior_reply: false,
+            });
+            date_idx += 1;
+        }
+
+        for (start, end, raw, norm) in find_phones(text, &consumed) {
+            consumed.push((start, end));
+            out.push(ExtractedValue {
+                handle: format!("@p{phone_idx}"),
+                kind: ValueKind::Phone,
+                raw,
+                normalized: norm,
+                from_prior_reply: false,
+            });
+            phone_idx += 1;
+        }
+
+        for (start, end, raw, norm) in find_numbers(text, &consumed) {
+            consumed.push((start, end));
+            out.push(ExtractedValue {
+                handle: format!("@n{num_idx}"),
+                kind: ValueKind::Number,
+                raw,
+                normalized: norm,
+                from_prior_reply: false,
+            });
+            num_idx += 1;
+        }
+    }
+
+    for prev in &state.prev_money {
+        out.push(ExtractedValue {
+            handle: format!("@m{money_idx}"),
+            kind: ValueKind::Money,
+            raw: prev.clone(),
+            normalized: prev.clone(),
+            from_prior_reply: true,
+        });
+        money_idx += 1;
+    }
+
+    out
+}
+
+pub(crate) fn prior_money(text: &str) -> Vec<String> {
+    find_money(text, &[])
+        .into_iter()
+        .map(|(_, _, _, normalized)| normalized)
+        .collect()
+}
+
+fn overlaps(start: usize, end: usize, spans: &[(usize, usize)]) -> bool {
+    spans.iter().any(|(s, e)| start < *e && end > *s)
+}
+
+fn find_emails(text: &str) -> Vec<(usize, usize, &str)> {
+    let mut found = Vec::new();
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'@' {
+            let mut start = i;
+            while start > 0 && is_email_local(bytes[start - 1]) {
+                start -= 1;
+            }
+            let mut end = i + 1;
+            while end < bytes.len() && is_email_domain(bytes[end]) {
+                end += 1;
+            }
+            while end > i + 1 && matches!(bytes[end - 1], b'.' | b',' | b';' | b')') {
+                end -= 1;
+            }
+            if start < i && end > i + 3 {
+                let candidate = &text[start..end];
+                let domain = &text[i + 1..end];
+                if domain.contains('.') && !domain.starts_with('.') && !domain.ends_with('.') {
+                    found.push((start, end, candidate));
+                    i = end;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+    found
+}
+
+fn is_email_local(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'%' | b'+' | b'-')
+}
+
+fn is_email_domain(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-')
+}
+
+fn currency_word(word: &str) -> Option<String> {
+    let lower = word.to_ascii_lowercase();
+    let code = match lower.as_str() {
+        "usd" | "dollar" | "dollars" | "buck" | "bucks" => "USD",
+        "eur" | "euro" | "euros" => "EUR",
+        "gbp" | "pound" | "pounds" => "GBP",
+        "inr" | "rupee" | "rupees" => "INR",
+        "jpy" | "yen" => "JPY",
+        "cad" | "aud" | "cny" | "chf" | "nzd" | "sgd" | "hkd" | "aed" | "sar" => {
+            return Some(lower.to_ascii_uppercase());
+        }
+        _ if word.len() == 3 && word.bytes().all(|b| b.is_ascii_uppercase()) => word,
+        _ if word.len() == 3
+            && centraid_domain::money::minor_units(&word.to_ascii_uppercase()) != 2 =>
+        {
+            return Some(word.to_ascii_uppercase());
+        }
+        _ => return None,
+    };
+    Some(code.to_owned())
+}
+
+fn currency_symbol(ch: char) -> Option<&'static str> {
+    match ch {
+        '$' => Some("USD"),
+        '€' => Some("EUR"),
+        '£' => Some("GBP"),
+        '₹' => Some("INR"),
+        '₩' => Some("KRW"),
+        _ => None,
+    }
+}
+
+fn exact_amount(raw: &str, currency: &str, negative: bool) -> Option<String> {
+    let places = usize::from(centraid_domain::money::minor_units(currency));
+    let (mut integer, mut fraction) = raw.split_once('.').unwrap_or((raw, ""));
+    if !raw.contains('.') && raw.matches(',').count() == 1 && places > 0 {
+        let (left, right) = raw.split_once(',')?;
+        if !right.is_empty() && right.len() <= places && right.len() != 3 {
+            integer = left;
+            fraction = right;
+        }
+    }
+    let groups: Vec<_> = integer.split(',').collect();
+    if groups.len() > 1 {
+        let after_first = &groups[1..];
+        let western = after_first.iter().all(|g| g.len() == 3);
+        let indian = currency == "INR"
+            && groups[0].len() <= 2
+            && after_first.last().is_some_and(|g| g.len() == 3)
+            && after_first[..after_first.len() - 1]
+                .iter()
+                .all(|g| g.len() == 2);
+        if groups[0].is_empty() || groups[0].len() > 3 || (!western && !indian) {
+            return None;
+        }
+    }
+    if !groups.iter().all(|g| g.bytes().all(|c| c.is_ascii_digit()))
+        || !fraction.bytes().all(|c| c.is_ascii_digit())
+        || fraction.len() > places
+        || (integer.is_empty() && fraction.is_empty())
+    {
+        return None;
+    }
+    let whole = groups.concat();
+    let whole = whole.trim_start_matches('0');
+    let whole = if whole.is_empty() { "0" } else { whole };
+    let sign = if negative { "-" } else { "" };
+    if places == 0 {
+        Some(format!("{sign}{whole} {currency}"))
+    } else {
+        Some(format!("{sign}{whole}.{fraction:0<places$} {currency}"))
+    }
+}
+
+fn find_money(text: &str, consumed: &[(usize, usize)]) -> Vec<(usize, usize, String, String)> {
+    let mut found = Vec::new();
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if !(bytes[i].is_ascii_digit()
+            || bytes[i] == b'.' && bytes.get(i + 1).is_some_and(u8::is_ascii_digit))
+        {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < bytes.len() && (bytes[i].is_ascii_digit() || matches!(bytes[i], b'.' | b',')) {
+            i += 1;
+        }
+        let number_end = text[..i].trim_end_matches(['.', ',']).len();
+        if text[..start]
+            .chars()
+            .next_back()
+            .is_some_and(char::is_alphanumeric)
+        {
+            continue;
+        }
+        let before = text[..start].trim_end();
+        let before_currency = before.trim_end_matches(['+', '-']).trim_end();
+        let mut negative = before.ends_with('-');
+        let prefix = before_currency.chars().next_back().and_then(|ch| {
+            if let Some(code) = currency_symbol(ch) {
+                return Some((before_currency.len() - ch.len_utf8(), code.to_owned()));
+            }
+            let begin = before_currency
+                .trim_end_matches(|c: char| c.is_ascii_alphabetic())
+                .len();
+            let word = &before_currency[begin..];
+            (!word.is_empty())
+                .then(|| currency_word(word))
+                .flatten()
+                .map(|code| (begin, code))
+        });
+        let after = text[number_end..].trim_start();
+        let after_start = text.len() - after.len();
+        let suffix = after.chars().next().and_then(|ch| {
+            if let Some(code) = currency_symbol(ch) {
+                return Some((after_start + ch.len_utf8(), code.to_owned()));
+            }
+            let len = after.bytes().take_while(u8::is_ascii_alphabetic).count();
+            currency_word(&after[..len]).map(|code| (after_start + len, code))
+        });
+        let (mut span_start, span_end, currency) = match (prefix, suffix) {
+            (Some((s, code)), Some((e, end_code))) if code == end_code => (s, e, code),
+            (Some((s, code)), _) => (s, number_end, code),
+            (None, Some((e, code))) => (
+                if before.ends_with(['+', '-']) {
+                    before.len() - 1
+                } else {
+                    start
+                },
+                e,
+                code,
+            ),
+            _ => continue,
+        };
+        if let Some(sign) = text[..span_start]
+            .chars()
+            .next_back()
+            .filter(|c| matches!(c, '+' | '-'))
+        {
+            negative |= sign == '-';
+            span_start -= sign.len_utf8();
+        }
+        if !overlaps(span_start, span_end, consumed)
+            && let Some(normalized) = exact_amount(&text[start..number_end], &currency, negative)
+        {
+            found.push((
+                span_start,
+                span_end,
+                text[span_start..span_end].to_owned(),
+                normalized,
+            ));
+            i = span_end;
+        }
+    }
+    found
+}
+
+fn resolve_anchor_datetime(tz: &str, now_iso: Option<&str>) -> DateTime {
+    if let Some(iso) = now_iso
+        && let Some(dt) = parse_iso_datetime_or_date(iso)
+    {
+        return dt;
+    }
+    if let Ok(zoned) = Zoned::now().in_tz(tz) {
+        return zoned.datetime();
+    }
+    Zoned::now().datetime()
+}
+
+fn parse_iso_date_prefix(s: &str) -> Option<Date> {
+    if s.len() < 10 {
+        return None;
+    }
+    let y: i16 = s.get(0..4)?.parse().ok()?;
+    if s.as_bytes().get(4) != Some(&b'-') || s.as_bytes().get(7) != Some(&b'-') {
+        return None;
+    }
+    let m: i8 = s.get(5..7)?.parse().ok()?;
+    let d: i8 = s.get(8..10)?.parse().ok()?;
+    Date::new(y, m, d).ok()
+}
+
+fn parse_iso_datetime_or_date(s: &str) -> Option<DateTime> {
+    let date = parse_iso_date_prefix(s)?;
+    if s.len() >= 16 && matches!(s.as_bytes().get(10), Some(b'T' | b' ')) {
+        let hh: i8 = s.get(11..13)?.parse().ok()?;
+        let mm: i8 = s.get(14..16)?.parse().ok()?;
+        if let Ok(t) = Time::new(hh, mm, 0, 0) {
+            return Some(date.to_datetime(t));
+        }
+    }
+    Some(date.to_datetime(Time::new(9, 0, 0, 0).expect("valid time")))
+}
+
+fn find_dates_and_times(
+    text: &str,
+    anchor: DateTime,
+    focus_date: Option<Date>,
+    event_dt: Option<DateTime>,
+    consumed: &[(usize, usize)],
+) -> Vec<(usize, usize, String, String)> {
+    let mut found: Vec<(usize, usize, String, String)> = Vec::new();
+    let lower = text.to_ascii_lowercase();
+    let bytes = text.as_bytes();
+
+    let mut i = 0;
+    while i + 10 <= bytes.len() {
+        if bytes[i].is_ascii_digit()
+            && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric())
+            && bytes[i + 4] == b'-'
+            && bytes[i + 7] == b'-'
+        {
+            let mut end = i + 10;
+            if end + 6 <= bytes.len()
+                && bytes[end] == b'T'
+                && bytes[end + 3] == b':'
+                && bytes[end + 1].is_ascii_digit()
+                && bytes[end + 2].is_ascii_digit()
+                && bytes[end + 4].is_ascii_digit()
+                && bytes[end + 5].is_ascii_digit()
+            {
+                end += 6;
+            }
+            if !overlaps(i, end, consumed)
+                && text.get(i..end).and_then(parse_iso_date_prefix).is_some()
+            {
+                let raw = text[i..end].to_owned();
+                found.push((i, end, raw.clone(), raw));
+                i = end;
+                continue;
+            }
+        }
+        i += 1;
+    }
+
+    let ref_date = event_dt
+        .map(DateTime::date)
+        .or(focus_date)
+        .unwrap_or_else(|| anchor.date());
+    let ref_dt = event_dt.unwrap_or_else(|| {
+        focus_date.map_or(anchor, |d| {
+            d.to_datetime(Time::new(9, 0, 0, 0).expect("valid time"))
+        })
+    });
+
+    for (phrase, days_offset) in [
+        ("the next day", 1i64),
+        ("next day", 1i64),
+        ("that day", 0i64),
+        ("tomorrow", 1i64),
+        ("yesterday", -1i64),
+        ("today", 0i64),
+        ("overdue", 0i64),
+    ] {
+        let mut search_from = 0;
+        while let Some(pos) = lower[search_from..].find(phrase) {
+            let start = search_from + pos;
+            let end = start + phrase.len();
+            let left_ok = start == 0 || !lower.as_bytes()[start - 1].is_ascii_alphanumeric();
+            let right_ok = end == lower.len() || !lower.as_bytes()[end].is_ascii_alphanumeric();
+            if left_ok
+                && right_ok
+                && !overlaps(start, end, consumed)
+                && !found.iter().any(|(s, e, _, _)| start < *e && end > *s)
+            {
+                let base = if phrase == "that day" || phrase.contains("next day") {
+                    ref_date
+                } else {
+                    anchor.date()
+                };
+                if let Ok(resolved) = base.checked_add(days_offset.days()) {
+                    found.push((
+                        start,
+                        end,
+                        text[start..end].to_owned(),
+                        resolved.to_string(),
+                    ));
+                }
+            }
+            search_from = end;
+        }
+    }
+
+    let today = anchor.date();
+    let period_phrases: [(&str, String); 6] = [
+        ("last month", shift_month_iso(today, -1)),
+        (
+            "this month",
+            format!("{:04}-{:02}", today.year(), today.month()),
+        ),
+        ("next month", shift_month_iso(today, 1)),
+        (
+            "last week",
+            today
+                .checked_add((-7i64).days())
+                .map_or_else(|_| today.to_string(), |d| d.to_string()),
+        ),
+        ("this week", today.to_string()),
+        (
+            "next week",
+            today
+                .checked_add(7i64.days())
+                .map_or_else(|_| today.to_string(), |d| d.to_string()),
+        ),
+    ];
+    for (phrase, norm) in period_phrases {
+        let mut search_from = 0;
+        while let Some(pos) = lower[search_from..].find(phrase) {
+            let start = search_from + pos;
+            let end = start + phrase.len();
+            let left_ok = start == 0 || !lower.as_bytes()[start - 1].is_ascii_alphanumeric();
+            let right_ok = end == lower.len() || !lower.as_bytes()[end].is_ascii_alphanumeric();
+            if left_ok
+                && right_ok
+                && !overlaps(start, end, consumed)
+                && !found.iter().any(|(s, e, _, _)| start < *e && end > *s)
+            {
+                found.push((start, end, text[start..end].to_owned(), norm.clone()));
+            }
+            search_from = end;
+        }
+    }
+
+    for (unit, multiplier_mins) in [
+        ("hours later", 60i64),
+        ("hour later", 60i64),
+        ("minutes later", 1i64),
+        ("minute later", 1i64),
+        ("mins later", 1i64),
+    ] {
+        let mut pos = 0;
+        while let Some(hit) = lower[pos..].find(unit) {
+            let unit_start = pos + hit;
+            let unit_end = unit_start + unit.len();
+            let prefix = lower[..unit_start].trim_end();
+            let num_start = prefix
+                .rfind(|c: char| !c.is_ascii_digit())
+                .map_or(0, |p| p + 1);
+            if num_start < prefix.len()
+                && let Ok(n) = prefix[num_start..].parse::<i64>()
+                && !overlaps(num_start, unit_end, consumed)
+                && !found
+                    .iter()
+                    .any(|(s, e, _, _)| num_start < *e && unit_end > *s)
+                && let Ok(shifted) = ref_dt.checked_add((n * multiplier_mins).minutes())
+            {
+                let norm = format!(
+                    "{}T{:02}:{:02}",
+                    shifted.date(),
+                    shifted.hour(),
+                    shifted.minute()
+                );
+                found.push((
+                    num_start,
+                    unit_end,
+                    text[num_start..unit_end].to_owned(),
+                    norm,
+                ));
+            }
+            pos = unit_end;
+        }
+    }
+
+    for (name, wd) in [
+        ("next monday", Weekday::Monday),
+        ("next tuesday", Weekday::Tuesday),
+        ("next wednesday", Weekday::Wednesday),
+        ("next thursday", Weekday::Thursday),
+        ("next friday", Weekday::Friday),
+        ("next saturday", Weekday::Saturday),
+        ("next sunday", Weekday::Sunday),
+        ("monday", Weekday::Monday),
+        ("tuesday", Weekday::Tuesday),
+        ("wednesday", Weekday::Wednesday),
+        ("thursday", Weekday::Thursday),
+        ("friday", Weekday::Friday),
+        ("saturday", Weekday::Saturday),
+        ("sunday", Weekday::Sunday),
+    ] {
+        let mut search_from = 0;
+        while let Some(pos) = lower[search_from..].find(name) {
+            let start = search_from + pos;
+            let end = start + name.len();
+            let left_ok = start == 0 || !lower.as_bytes()[start - 1].is_ascii_alphanumeric();
+            let right_ok = end == lower.len() || !lower.as_bytes()[end].is_ascii_alphanumeric();
+            if left_ok
+                && right_ok
+                && !overlaps(start, end, consumed)
+                && !found.iter().any(|(s, e, _, _)| start < *e && end > *s)
+            {
+                let mut d = anchor.date();
+                for step in 1..=7i64 {
+                    if let Ok(cand) = d.checked_add(step.days())
+                        && cand.weekday() == wd
+                    {
+                        d = cand;
+                        break;
+                    }
+                }
+                found.push((start, end, text[start..end].to_owned(), d.to_string()));
+            }
+            search_from = end;
+        }
+    }
+
+    let mut ti = 0;
+    while ti < bytes.len() {
+        if bytes[ti].is_ascii_digit() && (ti == 0 || !bytes[ti - 1].is_ascii_alphanumeric()) {
+            let start = ti;
+            let mut p = ti;
+            while p < bytes.len() && bytes[p].is_ascii_digit() {
+                p += 1;
+            }
+            let hour_str = &text[start..p];
+            let mut min_val = 0i8;
+            let mut has_colon = false;
+            if p < bytes.len() && bytes[p] == b':' {
+                let mstart = p + 1;
+                if mstart + 2 <= bytes.len()
+                    && bytes[mstart].is_ascii_digit()
+                    && bytes[mstart + 1].is_ascii_digit()
+                    && let Ok(m) = text[mstart..mstart + 2].parse::<i8>()
+                {
+                    min_val = m;
+                    p = mstart + 2;
+                    has_colon = true;
+                }
+            }
+            let mut ampm_p = p;
+            while ampm_p < bytes.len() && bytes[ampm_p] == b' ' {
+                ampm_p += 1;
+            }
+            let mut ampm = None;
+            if let Some(tag) = text.get(ampm_p..ampm_p.saturating_add(2)) {
+                let tag = tag.to_ascii_lowercase();
+                if (tag == "am" || tag == "pm")
+                    && (ampm_p + 2 == bytes.len() || !bytes[ampm_p + 2].is_ascii_alphanumeric())
+                {
+                    ampm = Some(tag);
+                    p = ampm_p + 2;
+                }
+            }
+            if (has_colon || ampm.is_some())
+                && let Ok(mut hour) = hour_str.parse::<i8>()
+            {
+                if let Some(tag) = ampm {
+                    if tag == "pm" && hour < 12 {
+                        hour += 12;
+                    } else if tag == "am" && hour == 12 {
+                        hour = 0;
+                    }
+                }
+                if (0..=23).contains(&hour)
+                    && (0..=59).contains(&min_val)
+                    && !overlaps(start, p, consumed)
+                    && !found.iter().any(|(s, e, _, _)| start < *e && p > *s)
+                {
+                    found.push((
+                        start,
+                        p,
+                        text[start..p].to_owned(),
+                        format!("{ref_date}T{hour:02}:{min_val:02}"),
+                    ));
+                    ti = p;
+                    continue;
+                }
+            }
+            ti = p.max(ti + 1);
+        } else {
+            ti += 1;
+        }
+    }
+
+    found.sort_by_key(|(s, _, _, _)| *s);
+    found
+}
+
+fn shift_month_iso(date: Date, delta: i32) -> String {
+    let total = i32::from(date.year()) * 12 + (i32::from(date.month()) - 1) + delta;
+    let year = total.div_euclid(12);
+    let month = total.rem_euclid(12) + 1;
+    format!("{year:04}-{month:02}")
+}
+
+fn find_phones(text: &str, consumed: &[(usize, usize)]) -> Vec<(usize, usize, String, String)> {
+    let mut found = Vec::new();
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if (bytes[i] == b'+' || bytes[i] == b'(' || bytes[i].is_ascii_digit())
+            && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric())
+        {
+            let start = i;
+            let mut end = i;
+            let mut digits = 0usize;
+            let mut has_sep = false;
+            while end < bytes.len() {
+                let b = bytes[end];
+                if b.is_ascii_digit() {
+                    digits += 1;
+                    end += 1;
+                } else if matches!(b, b'-' | b' ' | b'(' | b')' | b'.')
+                    || (b == b'+' && end == start)
+                {
+                    if b != b'+' {
+                        has_sep = true;
+                    }
+                    end += 1;
+                } else {
+                    break;
+                }
+            }
+            while end > start && !bytes[end - 1].is_ascii_digit() {
+                end -= 1;
+            }
+            let raw = &text[start..end];
+            if (7..=15).contains(&digits)
+                && (has_sep || raw.starts_with('+'))
+                && !overlaps(start, end, consumed)
+            {
+                let mut norm = String::new();
+                if raw.starts_with('+') {
+                    norm.push('+');
+                }
+                for c in raw.chars() {
+                    if c.is_ascii_digit() {
+                        norm.push(c);
+                    }
+                }
+                found.push((start, end, raw.to_owned(), norm));
+                i = end;
+                continue;
+            }
+            i = end.max(i + 1);
+        } else {
+            i += 1;
+        }
+    }
+    found
+}
+
+fn find_numbers(text: &str, consumed: &[(usize, usize)]) -> Vec<(usize, usize, String, String)> {
+    let mut found = Vec::new();
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_digit() && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric()) {
+            let start = i;
+            let mut end = i;
+            while end < bytes.len()
+                && (bytes[end].is_ascii_digit() || bytes[end] == b'.' || bytes[end] == b',')
+            {
+                end += 1;
+            }
+            while end > start && matches!(bytes[end - 1], b'.' | b',') {
+                end -= 1;
+            }
+            if !overlaps(start, end, consumed) {
+                let num_clean = text[start..end].replace(',', "");
+                if num_clean.parse::<f64>().is_ok() {
+                    let mut full_end = end;
+                    let mut unit = String::new();
+                    let mut ws = end;
+                    while ws < bytes.len() && bytes[ws] == b' ' {
+                        ws += 1;
+                    }
+                    let mut wend = ws;
+                    while wend < bytes.len()
+                        && (bytes[wend].is_ascii_alphabetic() || bytes[wend] == b'%')
+                    {
+                        wend += 1;
+                    }
+                    if wend > ws {
+                        let cand = text[ws..wend].to_ascii_lowercase();
+                        if matches!(
+                            cand.as_str(),
+                            "km" | "mi"
+                                | "miles"
+                                | "mile"
+                                | "min"
+                                | "mins"
+                                | "minutes"
+                                | "hr"
+                                | "hrs"
+                                | "hour"
+                                | "hours"
+                                | "kg"
+                                | "lb"
+                                | "lbs"
+                                | "days"
+                                | "day"
+                                | "ml"
+                                | "oz"
+                                | "%"
+                        ) {
+                            unit = cand;
+                            full_end = wend;
+                        }
+                    }
+                    let norm = if unit.is_empty() {
+                        num_clean
+                    } else {
+                        format!("{num_clean} {unit}")
+                    };
+                    found.push((start, full_end, text[start..full_end].to_owned(), norm));
+                    i = full_end;
+                    continue;
+                }
+            }
+            i = end.max(i + 1);
+        } else {
+            i += 1;
+        }
+    }
+    found
+}

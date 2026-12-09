@@ -13,8 +13,7 @@ mod hashes {
 #[path = "src/manifest.rs"]
 mod manifest;
 
-// Invariant v0 meta-protocol descriptor: strictly decoupled from CATALOG_HASH.
-const PROTOCOL_SPEC: &str = "centraid-assist/v0|ir:act,query,guide,chat|handles:@d,@m,@n,@p,@em,@e,@?,@s,@p0,@u0,@reply1,@d_focus,$1,$2|escape:zwsp-after-first-char/v2-doubled-own";
+const PROTOCOL_SPEC: &str = "centraid-assist/v0|ir:do,find,more,calc,chat,open,undo,cancel|handles:@d,@m,@n,@p,@em,@e,@?,@s,@reply,$1,$2|escape:zwsp-after-first-char/v2-doubled-own";
 
 fn main() {
     let protocol_hash = blake3::hash(PROTOCOL_SPEC.as_bytes()).to_hex().to_string();

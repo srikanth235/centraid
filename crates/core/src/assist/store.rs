@@ -460,10 +460,16 @@ mod tests {
         .expect("turn saves");
 
         // Cold reopen into a fresh session state.
-        live.pending_proposal = Some(centraid_assist::state::PendingProposal {
-            pending_id: "p1".to_owned(),
+        live.pending_proposal = Some(centraid_assist::state::Proposal {
+            id: "p1".to_owned(),
+            op: String::new(),
             calls: Vec::new(),
+            ready: true,
             destructive: false,
+            fields: Vec::new(),
+            missing_slots: Vec::new(),
+            editor_route: None,
+            summary_lines: Vec::new(),
             pre_images: std::collections::BTreeMap::new(),
         });
         let reopened = reopen(&handle, &saved.thread_id)

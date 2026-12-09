@@ -2,14 +2,15 @@
 
 ## End-to-End Turn Flow
 
-1. **Pre-Grounder** ([`crates/assist/src/ground.rs`](../../../crates/assist/src/ground.rs)): extracts `VALUES` (`@d*`, `@m*`, `@n*`, `@p*`, `@em*` from user text, OS OCR `ocr_lines` with 2-turn image retention, and `@m_prev*`/`@reply1`), `ENTITIES` (`CEIX`, screen focus, 8-item salience ring `[#1..#6]`, `[EXACT]`, `@?*`, `[LAST_COMMITTED]`, revalidated against SQLite with `[DELETED]` guard), and `STATE` (`@p0`, `@u0`, `@s*`, `@d_focus`, last 2 turns).
-2. **Engine Decode** ([`crates/assist-llama`](../../../crates/assist-llama/src/lib.rs)): evaluates over a disk-backed KV-Cartridge static prefix (`0` prefill tokens per turn) with `lora_scale = 1.0` and Provenance GBNF (~14 output tokens), polling cancel across `mtmd`, prefill, and decode.
+1. **Pre-Grounder** ([`crates/assist/src/ground/mod.rs`](../../../crates/assist/src/ground/mod.rs)): extracts `VALUES` (`@d*`, `@m*`, `@n*`, `@p*`, `@em*`, `@reply` over verbatim user text and OS OCR `ocr_lines` with 2-turn image retention), `ENTITIES` (`CEIX`, screen focus, 8-item salience ring `[#1..#6]`, `[EXACT]`, `@?*`, `[LAST_COMMITTED]`, revalidated against SQLite with `[DELETED]` guard), and `STATE` (active `Proposal`, `@s*`, `@d0`, last 2 turns).
+2. **Warm Engine Decode** ([`crates/assist-llama`](../../../crates/assist-llama/src/lib.rs)): keeps one warm `LlamaContext` with dual in-RAM static-prefix snapshots (`prefix_lora_on` / `prefix_lora_off`, disk KV-Cartridge on cold load), single-encode `ImageCache`, and mid-stream decision `beam=2` over Provenance GBNF (`max_tokens = 144`), polling cancel across `mtmd`, prefill, and decode.
 3. **Vault Execution** ([`crates/core/src/assist/mod.rs`](../../../crates/core/src/assist/mod.rs)):
-   - **`act`**: executes real [`crates/domain`](../../../crates/domain/src/lib.rs) handlers inside SQLite `SAVEPOINT assist_preview` (no shadow-world simulator), captures validation errors, row diffs, pre-image digests, and `ActInverse` undo, then rolls back. Emits `AssistPending` (confirm card) or `PendingDraft` + Quick-Tap `AssistChip`s. On `AssistConfirmRequest`, re-checks pre-images and commits atomically, promoting touched rows to `[LAST_COMMITTED]` and `@u0`.
-   - **`query`**: runs indexed SQLite queries (<2 ms), creating/advancing an `@s*` working set (SQL predicate + sort + count + keyset cursor + up to 1,000 16-byte IDs), returning up to 6 `AssistCard`s and a 0-ms `[Show more]` chip when more rows remain.
-   - **`guide`**: emits a guide card with `@screen.*` deep-link route.
-   - **`chat`**: streams stock `Qwen3.5-0.8B` at `lora_scale = 0.0`.
-4. **0-ms Chip Handling** (`AssistChipTapRequest`): merges `PendingDraft` slot selections or advances `@s*` pagination cursors directly in Rust without re-invoking the model.
+   - **`do(...)`**: runs real [`crates/domain`](../../../crates/domain/src/lib.rs) handlers through unified `CoreDoor::execute_steps` (`SAVEPOINT assist_preview` dry-run + commit), supporting inline `find(...)`/`@s*` bulk expansion, pre-image digests, and `ActInverse` undo. Emits a unified `AssistPending` Proposal Card (`ready = true` when complete, or `ready = false` with tappable field pills and quick-tap choices).
+   - **`find(...)` / `more(@s*)` / `calc(...)`**: runs indexed SQLite queries, creating/advancing an `@s*` working set, returning up to 6 `AssistCard`s, data-rich summaries, and a 0-ms `[Show more]` chip when more rows remain.
+   - **`open(...)`**: emits a guide card whose title, copy, and `@screen.*` route are owned by Rust.
+   - **`chat(...)`**: fetches grounded vault rows when scoped, then streams stock `Qwen3.5-0.8B` at `lora_scale = 0.0`.
+   - **`undo()` / `cancel()`**: 1-token session control.
+4. **0-ms Chip & Proposal Pill Handling** (`AssistChipTapRequest`): updates Proposal fields (`field_name`/`value`) in place (immediately promoting complete proposals via `SAVEPOINT` preview) or advances `@s*` pagination cursors directly in Rust without re-invoking the model.
 5. **Persistence**: commits the turn and serialized `turn_context BLOB` (`SESSION_STATE`) in the vault chat tables (`001_baseline.sql`).
 
 ## Screens & Native Shells

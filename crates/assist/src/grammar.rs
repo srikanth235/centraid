@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use crate::ground::{GroundedTurn, ValueKind};
 use crate::manifest::{ActionCard, CatalogManifest, FieldCard, FieldType, ReadCard};
 use crate::state::SessionState;
@@ -12,141 +14,111 @@ pub fn compile_provenance_gbnf_with_state(
     let mut rules = Vec::new();
     let mut root_alts = Vec::new();
 
-    let candidate_actions: Vec<&ActionCard> = select_actions(grounded, catalog);
-    let candidate_reads: Vec<&ReadCard> = select_reads(grounded, catalog);
+    let candidate_actions = select_actions(grounded, catalog, state);
+    let candidate_reads = select_reads(grounded, catalog, &candidate_actions);
+    let has_find = !candidate_reads.is_empty();
 
-    let mut write_forms = Vec::new();
+    if has_find {
+        let mut find_alts = Vec::new();
+        for (idx, card) in candidate_reads.iter().enumerate() {
+            let rname = format!("find-op-{idx}");
+            rules.push(build_find_rule(&rname, card, &handles));
+            find_alts.push(rname);
+        }
+        rules.push(format!("find-expr ::= {}", find_alts.join(" | ")));
+        root_alts.push("find-expr");
+    }
+
     if !candidate_actions.is_empty() {
-        write_forms.push("write-steps".to_owned());
         let mut step1_alts = Vec::new();
         let mut step2_alts = Vec::new();
         let mut step3_alts = Vec::new();
 
         for (idx, card) in candidate_actions.iter().enumerate() {
-            let r1 = format!("act-s1-{idx}");
-            let r2 = format!("act-s2-{idx}");
-            let r3 = format!("act-s3-{idx}");
-            rules.push(build_action_rule(&r1, card, &handles, 0));
-            rules.push(build_action_rule(&r2, card, &handles, 1));
-            rules.push(build_action_rule(&r3, card, &handles, 2));
+            let r1 = format!("do-s1-{idx}");
+            let r2 = format!("do-s2-{idx}");
+            let r3 = format!("do-s3-{idx}");
+            rules.push(build_action_rule(&r1, card, &handles, 0, has_find));
+            rules.push(build_action_rule(&r2, card, &handles, 1, has_find));
+            rules.push(build_action_rule(&r3, card, &handles, 2, has_find));
             step1_alts.push(r1);
             step2_alts.push(r2);
             step3_alts.push(r3);
         }
 
-        rules.push(format!("act-step-1 ::= {}", step1_alts.join(" | ")));
-        rules.push(format!("act-step-2 ::= {}", step2_alts.join(" | ")));
-        rules.push(format!("act-step-3 ::= {}", step3_alts.join(" | ")));
+        rules.push(format!("do-step-1 ::= {}", step1_alts.join(" | ")));
+        rules.push(format!("do-step-2 ::= {}", step2_alts.join(" | ")));
+        rules.push(format!("do-step-3 ::= {}", step3_alts.join(" | ")));
         rules.push(
-            "write-steps ::= \"act [\" act-step-1 (\"; \" act-step-2 (\"; \" act-step-3)?)? \"]\""
+            "do-call ::= \"do(\" do-step-1 (\", \" do-step-2 (\", \" do-step-3)?)? \")\""
                 .to_owned(),
         );
+        root_alts.push("do-call");
     }
 
-    if let Some(pending) = state.pending_calls() {
-        write_forms.push(r#""act [proposal.retract(id=@p0)]""#.to_owned());
-        for (step, call) in pending.iter().enumerate() {
-            let Some(card) = catalog.action(&call.op) else {
-                continue;
-            };
-            let Some((kind, _)) = call.op.split_once('.') else {
-                continue;
-            };
-            let fields = card
-                .fields
-                .iter()
-                .filter(|f| f.name != "id")
-                .filter_map(|field| {
-                    field_value_gbnf(field, &handles, 0)
-                        .map(|value| format!("\"{}=\" {value}", gbnf_escape(&field.name)))
-                })
-                .collect::<Vec<_>>();
-            if !fields.is_empty() {
-                let rule = format!("pending-edit-{step}");
-                let mut prefixes = vec![format!(
-                    "\"act [proposal.revise(id=@p0, step={}, \"",
-                    step + 1
-                )];
-                if pending
-                    .iter()
-                    .filter(|other| other.op.split('.').next() == Some(kind))
-                    .count()
-                    == 1
-                {
-                    prefixes.push(format!("\"act [{}.edit(id=@p0, \"", gbnf_escape(kind)));
-                }
-                rules.push(format!(
-                    "{rule} ::= ({}) ({}) (\", \" ({}))* \")]\"",
-                    prefixes.join(" | "),
-                    fields.join(" | "),
-                    fields.join(" | ")
-                ));
-                write_forms.push(rule);
-            }
-        }
-    }
-    if !state.last_undo_calls.is_empty() {
-        write_forms.push(r#""act [undo(id=@u0)]""#.to_owned());
-    }
-    if !write_forms.is_empty() {
-        root_alts.push("act");
-        rules.push(format!("act ::= {}", write_forms.join(" | ")));
-    }
-    let mut query_alts = Vec::new();
-    for (idx, card) in candidate_reads.iter().enumerate() {
-        let rname = format!("query-op-{idx}");
-        rules.push(build_read_rule(&rname, card, &handles));
-        query_alts.push(rname);
-    }
     if !handles.sets.is_empty() {
-        rules.push(
-            "query-page ::= \"page(set=\" set-handle \", dir=\" (\"next\" | \"prev\") (\", limit=\" [0-9]+)? \")\""
-                .to_owned(),
-        );
-        rules.push(
-            "query-aggregate ::= \"aggregate(set=\" set-handle \", op=\" (\"sum\" | \"count\" | \"avg\") (\", field=\" [a-z_]+)? \")\""
-                .to_owned(),
-        );
-        query_alts.push("query-page".to_owned());
-        query_alts.push("query-aggregate".to_owned());
+        rules.push("more-call ::= \"more(\" set-handle \")\"".to_owned());
+        root_alts.push("more-call");
     }
-    if !query_alts.is_empty() {
-        root_alts.push("query");
-        rules.push(format!(
-            "query ::= \"query [\" ({}) \"]\"",
-            query_alts.join(" | ")
-        ));
+
+    if has_find || !handles.sets.is_empty() {
+        let mut calc_srcs = Vec::new();
+        if has_find {
+            calc_srcs.push("find-expr");
+        }
+        if !handles.sets.is_empty() {
+            calc_srcs.push("set-handle");
+        }
+        rules.push(format!("calc-src ::= {}", calc_srcs.join(" | ")));
+        rules.push(
+            "calc-call ::= \"calc(\" calc-src \", \" (\"sum\" | \"avg\" | \"count\") (\", \" [a-z_]+)? \")\""
+                .to_owned(),
+        );
+        root_alts.push("calc-call");
     }
 
     let guide_alts: Vec<_> = grounded
         .candidate_ops
         .iter()
         .filter_map(|op| catalog.guide(op))
-        .map(|g| {
-            format!(
-                "\"guide {} route={}\"",
-                gbnf_escape(&g.id),
-                gbnf_escape(&g.route)
-            )
-        })
+        .map(|g| format!("\"open(\\\"{}\\\")\"", gbnf_escape(&g.id)))
         .collect();
     if !guide_alts.is_empty() {
-        root_alts.push("guide");
-        rules.push(format!("guide ::= {}", guide_alts.join(" | ")));
+        root_alts.push("open-call");
+        rules.push(format!("open-call ::= {}", guide_alts.join(" | ")));
     }
 
-    root_alts.push("chat");
+    if !state.last_undo_calls.is_empty() {
+        rules.push("undo-call ::= \"undo()\"".to_owned());
+        root_alts.push("undo-call");
+    }
+
+    if state.pending_proposal.is_some() {
+        rules.push("cancel-call ::= \"cancel()\"".to_owned());
+        root_alts.push("cancel-call");
+    }
+
+    root_alts.push("chat-call");
     let mut chat_ctx = Vec::new();
     chat_ctx.extend(handles.sets.iter().cloned());
     chat_ctx.extend(handles.entities.iter().cloned());
-    if chat_ctx.is_empty() {
-        rules.push("chat ::= \"chat\"".to_owned());
-    } else {
+    let mut chat_arg_alts = Vec::new();
+    if !chat_ctx.is_empty() {
         rules.push(format!("chat-ctx ::= {}", alt_literals(&chat_ctx)));
-        rules.push("chat ::= \"chat\" (\"(context=\" chat-ctx \")\")?".to_owned());
+        chat_arg_alts.push("chat-ctx");
+    }
+    if has_find {
+        chat_arg_alts.push("find-expr");
+    }
+    if chat_arg_alts.is_empty() {
+        rules.push("chat-call ::= \"chat()\"".to_owned());
+    } else {
+        rules.push(format!(
+            "chat-call ::= \"chat(\" ({})? \")\"",
+            chat_arg_alts.join(" | ")
+        ));
     }
 
-    // Shared provenance-locked handle nonterminals.
     if !handles.money.is_empty() {
         rules.push(format!("money-handle ::= {}", alt_literals(&handles.money)));
     }
@@ -175,9 +147,8 @@ pub fn compile_provenance_gbnf_with_state(
         rules.push(format!("set-handle ::= {}", alt_literals(&handles.sets)));
     }
 
-    // Entity references per chain step (step 0: no $1/$2; step 1: $1; step 2: $1|$2).
     for step in 0..=2usize {
-        let mut refs = handles.entity_atoms(step);
+        let refs = handles.entity_atoms(step);
         if !refs.is_empty() {
             let atom_rule = format!("entity-atom-{step}");
             rules.push(format!("{atom_rule} ::= {}", alt_literals(&refs)));
@@ -185,7 +156,6 @@ pub fn compile_provenance_gbnf_with_state(
             rules.push(format!(
                 "{list_rule} ::= {atom_rule} | \"[\" {atom_rule} (\",\" \" \"? {atom_rule})* \"]\""
             ));
-            refs.clear();
         }
     }
 
@@ -201,7 +171,7 @@ pub fn compile_provenance_gbnf_with_state(
     }
 
     if handles.has_reply {
-        rules.push("text-val ::= \"@reply1\" | quoted-str".to_owned());
+        rules.push("text-val ::= \"@reply\" | quoted-str".to_owned());
     } else {
         rules.push("text-val ::= quoted-str".to_owned());
     }
@@ -245,10 +215,10 @@ impl LiveHandles {
                 ValueKind::Email => emails.push(val.handle.clone()),
             }
         }
-        if state.date_focus.is_some() && !dates.iter().any(|d| d == "@d_focus") {
-            dates.push("@d_focus".to_owned());
+        if state.date_focus.is_some() && !dates.iter().any(|d| d == "@d0") {
+            dates.push("@d0".to_owned());
         }
-        let ambiguous_rows: std::collections::BTreeSet<_> = grounded
+        let ambiguous_rows: BTreeSet<_> = grounded
             .ambiguous
             .iter()
             .flat_map(|group| group.candidates.iter().map(|row| row.handle.as_str()))
@@ -300,20 +270,52 @@ impl LiveHandles {
 fn select_actions<'a>(
     grounded: &GroundedTurn,
     catalog: &'a CatalogManifest,
+    state: &SessionState,
 ) -> Vec<&'a ActionCard> {
-    grounded
-        .candidate_ops
-        .iter()
-        .filter_map(|op| catalog.action(op))
-        .collect()
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for op in &grounded.candidate_ops {
+        if let Some(card) = catalog.action(op)
+            && seen.insert(card.op.as_str())
+        {
+            out.push(card);
+        }
+    }
+    if let Some(pending) = state.pending_calls() {
+        for call in pending {
+            if let Some(card) = catalog.action(&call.op)
+                && seen.insert(card.op.as_str())
+            {
+                out.push(card);
+            }
+        }
+    }
+    out
 }
 
-fn select_reads<'a>(grounded: &GroundedTurn, catalog: &'a CatalogManifest) -> Vec<&'a ReadCard> {
-    grounded
-        .candidate_ops
-        .iter()
-        .filter_map(|op| catalog.read(op))
-        .collect()
+fn select_reads<'a>(
+    grounded: &GroundedTurn,
+    catalog: &'a CatalogManifest,
+    candidate_actions: &[&ActionCard],
+) -> Vec<&'a ReadCard> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for op in &grounded.candidate_ops {
+        if let Some(card) = catalog.read(op)
+            && seen.insert(card.kind.as_str())
+        {
+            out.push(card);
+        }
+    }
+    for action in candidate_actions {
+        let kind = action.op.split('.').next().unwrap_or(&action.op);
+        if let Some(card) = catalog.read(kind)
+            && seen.insert(card.kind.as_str())
+        {
+            out.push(card);
+        }
+    }
+    out
 }
 
 fn build_action_rule(
@@ -321,10 +323,11 @@ fn build_action_rule(
     card: &ActionCard,
     handles: &LiveHandles,
     step: usize,
+    allow_find: bool,
 ) -> String {
     let mut slot_exprs = Vec::new();
     for field in &card.fields {
-        if let Some(val_expr) = field_value_gbnf(field, handles, step) {
+        if let Some(val_expr) = field_value_gbnf(field, handles, step, allow_find) {
             slot_exprs.push(format!("\"{}=\" {val_expr}", gbnf_escape(&field.name)));
         }
     }
@@ -339,7 +342,7 @@ fn build_action_rule(
     }
 }
 
-fn build_read_rule(rule_name: &str, card: &ReadCard, handles: &LiveHandles) -> String {
+fn build_find_rule(rule_name: &str, card: &ReadCard, handles: &LiveHandles) -> String {
     let mut slot_exprs = Vec::new();
     for field in &card.fields {
         if field.name == "within" {
@@ -354,22 +357,27 @@ fn build_read_rule(rule_name: &str, card: &ReadCard, handles: &LiveHandles) -> S
             }
             continue;
         }
-        if let Some(val_expr) = field_value_gbnf(field, handles, 0) {
+        if let Some(val_expr) = field_value_gbnf(field, handles, 0, false) {
             slot_exprs.push(format!("\"{}=\" {val_expr}", gbnf_escape(&field.name)));
         }
     }
     if slot_exprs.is_empty() {
-        format!("{rule_name} ::= \"{}()\"", gbnf_escape(&card.kind))
+        format!("{rule_name} ::= \"find({})\"", gbnf_escape(&card.kind))
     } else {
         let joined = slot_exprs.join(" | ");
         format!(
-            "{rule_name} ::= \"{}(\" (({joined}) (\", \" ({joined}))*)? \")\"",
+            "{rule_name} ::= \"find({}\" (\", \" ({joined}))* \")\"",
             gbnf_escape(&card.kind)
         )
     }
 }
 
-fn field_value_gbnf(field: &FieldCard, handles: &LiveHandles, step: usize) -> Option<String> {
+fn field_value_gbnf(
+    field: &FieldCard,
+    handles: &LiveHandles,
+    step: usize,
+    allow_find: bool,
+) -> Option<String> {
     match &field.field_type {
         FieldType::Money => (!handles.money.is_empty()).then(|| "money-handle".to_owned()),
         FieldType::Number => (!handles.numbers.is_empty()).then(|| "number-handle".to_owned()),
@@ -386,9 +394,37 @@ fn field_value_gbnf(field: &FieldCard, handles: &LiveHandles, step: usize) -> Op
             }
             Some(format!("({})", alternatives.join(" | ")))
         }
-        FieldType::Set => (!handles.sets.is_empty()).then(|| "set-handle".to_owned()),
+        FieldType::Set => {
+            let mut alts = Vec::new();
+            if !handles.sets.is_empty() {
+                alts.push("set-handle");
+            }
+            if allow_find {
+                alts.push("find-expr");
+            }
+            if alts.is_empty() {
+                None
+            } else if alts.len() == 1 {
+                Some(alts[0].to_owned())
+            } else {
+                Some(format!("({})", alts.join(" | ")))
+            }
+        }
         FieldType::EntityRef => {
-            (!handles.entity_atoms(step).is_empty()).then(|| format!("entity-ref-{step}"))
+            let mut alts = Vec::new();
+            if !handles.entity_atoms(step).is_empty() {
+                alts.push(format!("entity-ref-{step}"));
+            }
+            if allow_find {
+                alts.push("find-expr".to_owned());
+            }
+            if alts.is_empty() {
+                None
+            } else if alts.len() == 1 {
+                Some(alts.remove(0))
+            } else {
+                Some(format!("({})", alts.join(" | ")))
+            }
         }
         FieldType::Bool => Some("bool-val".to_owned()),
         FieldType::Text => Some("text-val".to_owned()),
@@ -449,14 +485,14 @@ mod tests {
         );
         g.candidate_ops = vec![
             "person.save_contact_point".into(),
-            "txn.add".into(),
+            "transaction.add".into(),
             "note.create".into(),
         ];
         let grammar = compile_provenance_gbnf_with_state(&g, catalog, &state);
         assert!(grammar.contains("\"value=\" (text-val | phone-handle | email-handle)"));
         assert!(grammar.contains("\"posted_on=\" date-handle"));
         assert!(grammar.contains("\"amount_minor=\" money-handle"));
-        assert!(grammar.contains("text-val ::= \"@reply1\" | quoted-str"));
+        assert!(grammar.contains("text-val ::= \"@reply\" | quoted-str"));
     }
 
     #[test]
@@ -498,11 +534,15 @@ mod tests {
         assert!(gbnf.contains("money-handle ::= \"@m1\""));
         assert!(gbnf.contains("date-handle ::= \"@d1\""));
         assert!(gbnf.contains("set-handle ::= \"@s1\""));
-        assert!(gbnf.contains("query-page ::="));
-        assert!(gbnf.contains("query-aggregate ::="));
-        assert!(gbnf.contains("\"@reply1\""));
+        assert!(gbnf.contains("more-call ::="));
+        assert!(gbnf.contains("calc-call ::="));
+        assert!(gbnf.contains("\"@reply\""));
         assert!(gbnf.contains("\"$1\""));
         assert!(!gbnf.contains("phone-handle ::="));
         assert!(!gbnf.contains("email-handle ::="));
+        assert!(!gbnf.contains("@p0"));
+        assert!(!gbnf.contains("@u0"));
+        assert!(!gbnf.contains("@d_focus"));
+        assert!(!gbnf.contains("route="));
     }
 }

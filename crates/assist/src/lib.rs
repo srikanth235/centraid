@@ -2,12 +2,12 @@
 //!
 //! Architecture:
 //! 1. [`manifest`]: compiled domain micro-cards, `PROTOCOL_HASH`, and `CATALOG_HASH`.
-//! 2. [`ground`]: Rust + on-device OCR pre-grounder emitting pointer-only handles (`@d*`, `@m*`,
-//!    `@n*`, `@p*`, `@em*`, `@e*`, `@?*`, `@s*`).
-//! 3. [`grammar`]: Provenance GBNF compiler restricting typed slots to live handles.
-//! 4. [`ir`]: unified partial IR (`act`, `query`, `guide`, `chat`) parser + [`ir::AstGuard`].
-//! 5. [`state`]: O(1) session state (`@s*`, `@p0`, `@u0`, `@reply1`, `@d_focus`, salience ring).
-//! 6. [`turn`]: turn engine & [`turn::VaultDoor`] (`SAVEPOINT` dry-run, commit, query, revalidate).
+//! 2. [`ground`]: pre-grounder (`extract`, `retrieve`, `prompt`) emitting 7 handle classes (`@e*`,
+//!    `@?*`, `@s*`, `$1/$2`, `@d*`, `@m*`, `@n*`, `@p*`, `@em*`, `@reply`).
+//! 3. [`grammar`]: Provenance GBNF compiler restricting typed slots to live handles and depth-1 `find()`.
+//! 4. [`ir`]: composable Python-native IR (`do`, `find`, `more`, `calc`, `chat`, `open`, `undo`, `cancel`) + [`ir::AstGuard`].
+//! 5. [`state`]: O(1) session state (`@s*`, `@d0`, `@reply`, salience ring, unified [`state::Proposal`]).
+//! 6. [`turn`]: turn engine & [`turn::VaultDoor`] (`SAVEPOINT` dry-run, 0-ms proposal field edits, commit, query).
 //! 7. [`bundle`]: cadence-agnostic unified `(base, mmproj, adapter)` bundle manifest & planner.
 //! 8. [`escape`]: zero-width token-breaking confinement for vault and OCR text.
 //! 9. [`model`] & [`host`]: engine trait (`LoraMode`, `KvCartridgeKey`, `VisionInput`) & lifecycle host.

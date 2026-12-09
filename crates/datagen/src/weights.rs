@@ -56,8 +56,10 @@ fn tokenize_target_with_weights(target_ir: &str) -> Vec<(String, f32)> {
     let mut out = Vec::new();
     let bytes = target_ir.as_bytes();
     let mut i = 0usize;
-    let mut expecting_op = false;
     let mut expecting_value = false;
+    let mut expecting_find_kind = false;
+    let mut in_open = false;
+    let mut in_calc = false;
 
     while i < bytes.len() {
         let ch = target_ir[i..].chars().next().unwrap_or(' ');
@@ -66,7 +68,6 @@ fn tokenize_target_with_weights(target_ir: &str) -> Vec<(String, f32)> {
             continue;
         }
 
-        // Quoted string spans get 1.0 weight.
         if ch == '"' {
             let start = i;
             i += 1;
@@ -83,14 +84,19 @@ fn tokenize_target_with_weights(target_ir: &str) -> Vec<(String, f32)> {
                 }
             }
             let span = &target_ir[start..i];
+            let weight = if in_open {
+                in_open = false;
+                DECISION_WEIGHT
+            } else {
+                STRING_SPAN_WEIGHT
+            };
             for part in span.split_whitespace() {
-                out.push((part.to_owned(), STRING_SPAN_WEIGHT));
+                out.push((part.to_owned(), weight));
             }
             expecting_value = false;
             continue;
         }
 
-        // Handles (`@*`, `$*`) always get 3.0 decision weight.
         if ch == '@' || ch == '$' {
             let start = i;
             i += 1;
@@ -107,7 +113,6 @@ fn tokenize_target_with_weights(target_ir: &str) -> Vec<(String, f32)> {
             continue;
         }
 
-        // Identifiers (root verb, action/kind/guide name, slot keys, enum/bool values).
         if ch.is_ascii_alphanumeric() || ch == '_' {
             let start = i;
             while i < bytes.len() {
@@ -119,17 +124,32 @@ fn tokenize_target_with_weights(target_ir: &str) -> Vec<(String, f32)> {
                 }
             }
             let tok = &target_ir[start..i];
-            let is_root = out.is_empty() && matches!(tok, "act" | "query" | "guide" | "chat");
+            let followed_by_paren = target_ir[i..].trim_start().starts_with('(');
+            let is_root = out.is_empty()
+                && matches!(
+                    tok,
+                    "do" | "find" | "more" | "calc" | "chat" | "open" | "undo" | "cancel"
+                );
             let weight = if is_root {
-                if tok == "guide" {
-                    expecting_op = true;
+                if tok == "find" {
+                    expecting_find_kind = true;
+                } else if tok == "open" {
+                    in_open = true;
+                } else if tok == "calc" {
+                    in_calc = true;
                 }
                 DECISION_WEIGHT
-            } else if expecting_op {
-                expecting_op = false;
-                DECISION_WEIGHT
-            } else if expecting_value {
+            } else if tok == "find" && followed_by_paren {
+                expecting_find_kind = true;
                 expecting_value = false;
+                DECISION_WEIGHT
+            } else if expecting_find_kind {
+                expecting_find_kind = false;
+                DECISION_WEIGHT
+            } else if followed_by_paren || expecting_value {
+                expecting_value = false;
+                DECISION_WEIGHT
+            } else if in_calc && !target_ir[i..].trim_start().starts_with('=') {
                 DECISION_WEIGHT
             } else {
                 STRING_SPAN_WEIGHT
@@ -138,11 +158,7 @@ fn tokenize_target_with_weights(target_ir: &str) -> Vec<(String, f32)> {
             continue;
         }
 
-        // Punctuation / structural delimiters.
         match ch {
-            '[' | ';' => {
-                expecting_op = !expecting_value;
-            }
             '=' => {
                 expecting_value = true;
             }
@@ -164,8 +180,8 @@ mod tests {
 
     #[test]
     fn assigns_zero_prompt_three_decision_and_one_string_weights() {
-        let prompt = "<|im_start|>system\nhi<|im_end|>\n<|im_start|>user\nlog coffee<|im_end|>\n<|im_start|>assistant\n";
-        let target = r#"act [touch.log(kind=in_person, people=[@e1, @e2], note="great coffee")]"#;
+        let prompt = "<|im_start|>system\nhi<|im_end|>\n<|im_start|>user\nlog coffee<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
+        let target = r#"do(touch.log(kind=in_person, people=[@e1, @e2], note="great coffee"))"#;
         let rendered = render_weighted_tokens(prompt, target).expect("valid tokenizer");
         assert_eq!(rendered.input_ids.last(), Some(&248046));
         assert_eq!(rendered.input_ids.len(), rendered.weights.len());
@@ -174,7 +190,7 @@ mod tests {
         assert!(rendered.weights[..prompt_len].iter().all(|&w| w == 0.0));
 
         let target_pairs = tokenize_target_with_weights(target);
-        assert_eq!(target_pairs[0], ("act".to_owned(), 3.0));
+        assert_eq!(target_pairs[0], ("do".to_owned(), 3.0));
         assert!(
             target_pairs
                 .iter()
@@ -191,6 +207,27 @@ mod tests {
             target_pairs
                 .iter()
                 .any(|(t, w)| t == "\"great" && *w == 1.0)
+        );
+    }
+
+    #[test]
+    fn weights_composable_calc_find_and_open_decisions() {
+        let calc = r#"calc(find(transaction, payee="Blue Bottle"), sum, amount_minor)"#;
+        let pairs = tokenize_target_with_weights(calc);
+        assert_eq!(pairs[0], ("calc".to_owned(), 3.0));
+        assert!(pairs.iter().any(|(t, w)| t == "find" && *w == 3.0));
+        assert!(pairs.iter().any(|(t, w)| t == "transaction" && *w == 3.0));
+        assert!(pairs.iter().any(|(t, w)| t == "sum" && *w == 3.0));
+        assert!(pairs.iter().any(|(t, w)| t == "amount_minor" && *w == 3.0));
+        assert!(pairs.iter().any(|(t, w)| t == "\"Blue" && *w == 1.0));
+
+        let open = r#"open("locker.wall")"#;
+        let open_pairs = tokenize_target_with_weights(open);
+        assert_eq!(open_pairs[0], ("open".to_owned(), 3.0));
+        assert!(
+            open_pairs
+                .iter()
+                .any(|(t, w)| t == "\"locker.wall\"" && *w == 3.0)
         );
     }
 }

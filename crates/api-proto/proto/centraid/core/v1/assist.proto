@@ -304,12 +304,15 @@ message AssistAttachment {
   repeated string ocr_lines = 5;
 }
 
-// 0-ms Rust execution of a quick-tap chip (PendingDraft slot merge or [Show more] pagination).
+// 0-ms Rust execution of a quick-tap chip or Proposal pill edit ([Show more], slot fill, route).
 message AssistChipTapRequest {
   uint64 session_id = 1;
   uint64 turn_id = 2;
   string chip_id = 3;
   string tz = 4;
+  // Optional direct field override from tapping a Proposal pill.
+  string field_name = 5;
+  string value = 6;
 }
 
 // A photograph in the vault's Photos, by asset id. The core reads its preview
@@ -519,6 +522,24 @@ message AssistToken {
 // The pending write: a card, and the tap that makes it (#1088).
 // ---------------------------------------------------------------------------
 
+// One quick-tap candidate choice for a missing or ambiguous Proposal field.
+message AssistProposalOption {
+  string id = 1;
+  string label = 2;
+  string value = 3;
+}
+
+// One editable or missing field pill on an interactive Proposal Card.
+message AssistProposalField {
+  string name = 1;
+  string label = 2;
+  string display_value = 3;
+  bool missing = 4;
+  bool ambiguous = 5;
+  string question = 6;
+  repeated AssistProposalOption options = 7;
+}
+
 // A write waiting for the member's tap. Nothing has been written.
 message AssistPending {
   // What a `confirm` or a `dismiss` names. Minted by the core; one is waiting
@@ -535,6 +556,14 @@ message AssistPending {
   // Rows the write changes beyond the `steps` listed (a bulk write shows its
   // first twelve): "and N more" is the shell's to say.
   uint32 more = 5;
+  // True when every required slot is bound and SAVEPOINT preview succeeded; false disables Confirm.
+  bool ready = 6;
+  // Tappable filled and missing/ambiguous field pills for the unified Proposal Card.
+  repeated AssistProposalField fields = 7;
+  // Optional editor route for "[Open in Editor]" in 0 ms.
+  string editor_route = 8;
+  // Canonical operation name (e.g. "transaction.add").
+  string op = 9;
 }
 
 // ONE ROW A WRITE CHANGES, as one line the member reads before tapping.

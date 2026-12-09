@@ -109,18 +109,18 @@ fn route(asked: &str) -> String {
         } else {
             title
         };
-        return format!("act [task.add(title=\"{title}\")]");
+        return format!("do(task.add(title=\"{title}\"))");
     }
     if asked.contains("plumber") {
-        return "query [event(title=\"plumber\")]".to_owned();
+        return "find(event, title=\"plumber\")".to_owned();
     }
     if asked.contains("due") {
-        return "query [task(status=open)]".to_owned();
+        return "find(task, status=open)".to_owned();
     }
     if asked.contains("weather") {
         return "no tool fits".to_owned();
     }
-    "chat".to_owned()
+    "chat()".to_owned()
 }
 
 #[cfg(test)]
@@ -137,10 +137,10 @@ mod tests {
     fn each_set_prompt_routes_to_its_turn() {
         assert_eq!(
             route("remind me to bring ana a card."),
-            "act [task.add(title=\"bring ana a card\")]"
+            "do(task.add(title=\"bring ana a card\"))"
         );
-        assert!(route("when did i last see the plumber?").starts_with("query [event"));
-        assert!(route("what is due this week?").starts_with("query [task"));
-        assert_eq!(route("hello"), "chat");
+        assert!(route("when did i last see the plumber?").starts_with("find(event"));
+        assert!(route("what is due this week?").starts_with("find(task"));
+        assert_eq!(route("hello"), "chat()");
     }
 }
