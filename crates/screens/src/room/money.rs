@@ -7688,9 +7688,8 @@ impl RoomScreen for CategoryMergeConfirm {
             } else {
                 blocks_out.push(blocks::prose(&words::category_merge_unresolved(EN)));
             }
-            return room(wire::RoomKind::Sheet, &self.key())
+            return room(wire::RoomKind::PushedPage, &self.key())
                 .title(&words::category_merge_budget_title(EN))
-                .subtitle(&currency)
                 .back(&mut b.sel, &words::categories_title(EN))
                 .ready(blocks_out)
                 .build();
