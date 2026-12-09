@@ -611,6 +611,7 @@ internal fun RoomRowBlock(
                 KitRowAction(
                     id = swipe.selector_id,
                     label = swipe.label,
+                    icon = swipe.icon,
                     tone = if (index == 0) KitRowAction.Tone.Neutral else KitRowAction.Tone.Amber,
                     onPress = { onTap(swipe.selector_id) },
                 ),
@@ -621,6 +622,7 @@ internal fun RoomRowBlock(
                 KitRowAction(
                     id = swipe.selector_id.ifEmpty { "trash" },
                     label = swipe.label.ifEmpty { KitWords.DELETE },
+                    icon = swipe.icon,
                     tone = KitRowAction.Tone.Red,
                     fullSwipe = swipe.selector_id.isNotEmpty(),
                     onPress = { onTap(swipe.selector_id) },
@@ -825,6 +827,32 @@ internal fun RoomActionsBlock(
         .fillMaxWidth()
         .padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)
         .testTag("block-actions")
+    if (!pills.stacked && pills.actions.size > 3 && pills.actions.all { it.icon.isNotEmpty() }) {
+        // FIVE LABELLED PILLS DO NOT FIT ONE LINE: a bar of that many keys is a row of glyph keys, the words kept for TalkBack.
+        Row(pillModifier, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            pills.actions.forEach { action ->
+                val filled = action.primary && action.enabled
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .heightIn(min = KitGeometry.ROW_MIN)
+                        .clip(CircleShape)
+                        .background(if (filled) appAccent("").fill else Surface.card, CircleShape)
+                        .border(1.dp, Surface.border, CircleShape)
+                        .clickable(enabled = action.enabled) { onTap(action.selector_id) }
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = action.label
+                        }
+                        .testTag(action.selector_id.ifEmpty { "pill" }),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CentraidIcon(iconKey = action.icon, tint = if (filled) appAccent("").onFill else Surface.ink, size = 20.dp)
+                }
+            }
+        }
+        return
+    }
     val pillContent: @Composable (RowScope?) -> Unit = { row ->
         pills.actions.forEach { action ->
             if (action.link) {
@@ -1712,6 +1740,9 @@ internal fun RoomEmptyBlock(
             }
         }
         if (hintBelow) body()
+        if (empty.hint.isNotEmpty()) {
+            Text(empty.hint, style = kitTextStyle(KitType.Meta), color = Surface.meta, textAlign = TextAlign.Center)
+        }
     }
 }
 

@@ -134,9 +134,8 @@ internal class RustRoot {
         }
         val runtime = screens ?: return
         val tab = activeTab()
-        if (route.sheet) {
-            sheetDepth = runtime.navigation.value?.tabs?.firstOrNull { it.tab == tab }?.entries?.size ?: -1
-        }
+        // A page pushed from a sheet takes the sheet's place in the stack (Rust drops it), so it is not drawn as one.
+        sheetDepth = if (route.sheet) runtime.navigation.value?.tabs?.firstOrNull { it.tab == tab }?.entries?.size ?: -1 else -1
         scope?.launch { runtime.navigate(NavEvent(push = NavPush(tab = tab, route = route))) }
     }
 

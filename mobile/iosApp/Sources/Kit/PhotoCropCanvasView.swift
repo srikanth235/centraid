@@ -50,12 +50,11 @@ struct PhotoCropCanvasView: View {
 
     private var cropStage: some View {
         VStack(spacing: 12) {
-            if !crop.sliderOnly, !crop.hint.isEmpty {
+            if !crop.hint.isEmpty {
                 Text(crop.hint)
                     .kitType(.meta)
                     .foregroundStyle(Surface.meta)
             }
-            if !crop.sliderOnly {
             GeometryReader { proxy in
                 let frame = fitted(in: proxy.size)
                 let live = liveCrop(in: frame)
