@@ -1,5 +1,6 @@
 package dev.centraid.android.kit
 
+import dev.centraid.android.R
 import androidx.compose.foundation.background
 import dev.centraid.android.theme.centraidDark
 import androidx.compose.foundation.clickable
@@ -351,6 +352,20 @@ public fun rememberFollowedText(value: String): EditorText {
  */
 @Composable
 public fun hueColor(key: String): Color {
+    val shared = when (key.removePrefix("app.")) {
+        "blue" -> R.color.centraid_list_blue
+        "mustard" -> R.color.centraid_list_mustard
+        "petrol" -> R.color.centraid_list_petrol
+        "graphite" -> R.color.centraid_list_graphite
+        "raspberry" -> R.color.centraid_list_raspberry
+        "orchid" -> R.color.centraid_list_orchid
+        else -> null
+    }
+    if (shared != null) return centraidResource(shared)
+    if (key == "red") return StateColor.Red.text
+    if (key == "green") return StateColor.Green.text
+    val app = key.removePrefix("app.")
+    if (app in APP_HUES) return appAccent(app).text
     val role = when {
         key in PARTY_ROLES -> key
         key in PARTY_HUES -> "c" + key.replaceFirstChar { it.uppercase() }
@@ -358,6 +373,9 @@ public fun hueColor(key: String): Color {
     }
     return centraidColor(role)
 }
+
+private val APP_HUES: Set<String> =
+    setOf("calendar", "docs", "health", "locker", "money", "notes", "people", "photos", "reminders")
 
 /** The eight party hues (`IDENTITY_HUE_KEYS` in `crates/design`). */
 private val PARTY_HUES: Set<String> =
