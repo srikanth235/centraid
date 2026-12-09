@@ -44,7 +44,7 @@ internal fun RoomHealthMetricsBlock(metrics: RoomHealthMetrics, onTap: (String) 
     Column(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp)
+            .padding(horizontal = if (LocalBlockInCard.current) 8.dp else KitGeometry.GUTTER, vertical = 4.dp)
             .testTag("block-health-metrics"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {

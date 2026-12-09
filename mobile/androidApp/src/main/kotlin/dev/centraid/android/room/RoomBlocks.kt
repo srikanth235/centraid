@@ -780,8 +780,7 @@ internal fun RoomFactsBlock(
     Column(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = KitGeometry.GUTTER)
-            .kitCard()
+            .then(if (LocalBlockInCard.current) Modifier else Modifier.padding(horizontal = KitGeometry.GUTTER).kitCard())
             .testTag("block-facts"),
     ) {
         facts.facts.forEachIndexed { index, fact ->
@@ -806,8 +805,12 @@ internal fun RoomFactsBlock(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Column(Modifier.weight(1f)) {
-                    if (fact.label.isNotEmpty()) {
+                val beside = facts.inline_ && !rememberLargestText()
+                if (beside && fact.label.isNotEmpty()) {
+                    KitText(fact.label, KitType.Row, Surface.ink, Modifier.padding(end = 6.dp))
+                }
+                Column(Modifier.weight(1f), horizontalAlignment = if (beside) Alignment.End else Alignment.Start) {
+                    if (fact.label.isNotEmpty() && !beside) {
                         KitText(fact.label, KitType.Meta, Surface.meta)
                     }
                     Text(
@@ -815,7 +818,7 @@ internal fun RoomFactsBlock(
                         style = kitTextStyle(KitType.Row).copy(
                             fontFamily = if (mono) FontFamily.Monospace else kitTextStyle(KitType.Row).fontFamily,
                         ),
-                        color = Surface.ink,
+                        color = if (beside) Surface.meta else Surface.ink,
                     )
                 }
                 if (fact.reveal_selector_id.isNotEmpty()) {
