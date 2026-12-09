@@ -1,17 +1,14 @@
 """A data version on the private Hugging Face dataset repo, pinned to a revision: `hf://datasets/<owner>/<repo>@<revision>`.
 
-    hf://datasets/srikanth235/centraid-assist-data@v0.2
+    hf://datasets/srikanth235/centraid-assist-data@v0
 
-One tag per data version (`cargo run -p centraid-datagen -- build --version vN`, published by its own command). The data repo holds
-`manifest.json`, `contract/`, `data/{train,val,noise}.jsonl.zst`, `data/subsets/train-<n>.jsonl.zst`, `worlds/{train,val}/` and `reports/`.
-The test split and the LLM cache live in a second, held-out repo this module never names. **ONLY `train` AND `val` ARE EVER REQUESTED.**
+One tag per data version (`cargo run -p centraid-datagen -- build --version v0`, published by `scripts/publish_dataset.py`). The data repo holds
+`manifest.json`, `train.jsonl.zst`, `val.jsonl.zst`, and `val.inputs.jsonl.zst` at the repo root.
+The test split lives in a second, held-out repo this module never names. **ONLY `train` AND `val` ARE EVER REQUESTED.**
 The test split is not in this repo and is never fetched (`FILES` has no other keys, and a test asserts the fetcher is never asked for it).
 
 The revision is pinned: a moving branch (`main`, `master`, `HEAD`) is refused. The token is read from `HF_TOKEN` (the platform's secret
 mechanism) inside `https_fetch` and nowhere else; it is never in the job file, a log line, an exception message or the run record.
-
-`fetch_version` is the one function that knows the layout: when Part H settles it, this is what changes. It takes a `fetch` callable so
-the tests (and any offline run) read a local directory in the same layout.
 """
 from __future__ import annotations
 
@@ -29,9 +26,7 @@ from .config import ConfigError
 REF = re.compile(r"^hf://datasets/([A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.-]*)@([A-Za-z0-9][\w./-]*)$")
 MOVING = {"main", "master", "HEAD", "refs/heads/main"}
 MANIFEST = "manifest.json"
-SUBSET = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$")
-FORBIDDEN_SUBSETS = {"test", "noise", "val", "train"}  # the test split is never named; val is a flag; plain train is the default
-FILES = {"train": "data/train.jsonl.zst", "val": "data/val.jsonl.zst"}  # the test split is not here, on purpose
+FILES = {"train": "train.jsonl.zst", "val": "val.jsonl.zst"}  # the test split is not here, on purpose
 TOKEN_ENV = "HF_TOKEN"
 SECRET_ENV = "HF_TOKEN_SECRET_ID"  # AWS: the id (name or ARN) of a Secrets Manager secret holding the token; the request carries this, never the token
 MAX_MANIFEST_KEPT = 1 << 16  # a manifest bigger than this is hashed, not copied into the run record
@@ -46,16 +41,6 @@ def parse(ref: str) -> tuple[str, str]:
     if revision in MOVING:
         raise ConfigError("data.hf: revision %r moves; pin a data version's tag or commit" % revision)
     return repo, revision
-
-
-def train_path(subset: str | None = None) -> str:
-    """The repo path of the training file: `data/train.jsonl.zst`, or a named nested subset (a learning curve's 1,000 or 2,500 sessions) at
-    `data/subsets/<subset>.jsonl.zst`. THE ONE PLACE the subset layout is written down; Part H's published names go in the job file, not here."""
-    if subset is None:
-        return FILES["train"]
-    if not SUBSET.match(subset) or subset in FORBIDDEN_SUBSETS:
-        raise ConfigError("data.subset %r is not a train subset name (letters, digits, '.', '_', '-'; not train, val, test or noise)" % (subset,))
-    return "data/subsets/%s.jsonl.zst" % subset
 
 
 def token(env=None, secrets_client=None) -> str:
@@ -114,7 +99,23 @@ def local_fetch(root):
     return fetch
 
 
-def fetch_version(ref: str, dest, *, with_val: bool = True, subset: str | None = None, fetch=https_fetch) -> dict:
+def _verify_blake3(path: Path, expected: str | None) -> None:
+    if not expected:
+        return
+    try:
+        import blake3  # noqa: PLC0415
+    except ImportError:
+        return
+    h = blake3.blake3()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    actual = h.hexdigest()
+    if actual != expected:
+        raise ConfigError("%s: blake3 mismatch (manifest %s, got %s)" % (path.name, expected, actual))
+
+
+def fetch_version(ref: str, dest, *, with_val: bool = True, fetch=https_fetch) -> dict:
     """Fetch the manifest and the train (and val) file of the version `ref` names into `dest`.
 
     Returns `{"paths": {"train": Path, "val": Path}, "source": {...}}`; `source` is what the run record keeps: the repo, the revision, the
@@ -128,11 +129,14 @@ def fetch_version(ref: str, dest, *, with_val: bool = True, subset: str | None =
         manifest = json.loads(raw)
     except json.JSONDecodeError as e:
         raise ConfigError("%s@%s: manifest.json is not JSON: %s" % (repo, revision, e)) from e
-    remote = {"train": train_path(subset), "val": FILES["val"]}
+    expected_hashes = manifest.get("file_blake3") if isinstance(manifest, dict) else None
     paths = {}
     for key in ("train", "val") if with_val else ("train",):
-        paths[key] = dest / remote[key]
-        fetch(repo, revision, remote[key], paths[key])
+        remote = FILES[key]
+        paths[key] = dest / remote
+        fetch(repo, revision, remote, paths[key])
+        if isinstance(expected_hashes, dict):
+            _verify_blake3(paths[key], expected_hashes.get(remote))
     source = {"repo": repo, "revision": revision, "manifest_sha256": hashlib.sha256(raw).hexdigest(),
-              "manifest": manifest if len(raw) <= MAX_MANIFEST_KEPT else None, "files": {k: remote[k] for k in paths}}
+              "manifest": manifest if len(raw) <= MAX_MANIFEST_KEPT else None, "files": {k: FILES[k] for k in paths}}
     return {"paths": paths, "source": source}

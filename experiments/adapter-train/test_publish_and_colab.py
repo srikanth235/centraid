@@ -22,38 +22,58 @@ from launchers import colab  # noqa: E402
 
 
 def _make_dummy_dataset(root: Path) -> None:
-    (root / "images").mkdir(parents=True, exist_ok=True)
-    for split in ("train", "val", "test"):
-        (root / f"{split}.jsonl").write_text(
-            json.dumps({"id": f"{split}_S1_0001", "split": split}) + "\n",
-            encoding="utf-8",
-        )
-        (root / f"{split}.inputs.jsonl").write_text(
-            json.dumps({"id": f"{split}_S1_0001", "prompt": "p", "grammar": "root ::= \"chat()\""})
-            + "\n",
-            encoding="utf-8",
-        )
-        (root / "images" / f"{split}_S10_0001.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    train_dir = root / "train-repo"
+    heldout_dir = root / "heldout-repo"
+    train_dir.mkdir(parents=True, exist_ok=True)
+    heldout_dir.mkdir(parents=True, exist_ok=True)
 
-    sha_map = {}
-    for name in (
-        "train.jsonl",
-        "val.jsonl",
-        "test.jsonl",
-        "train.inputs.jsonl",
-        "val.inputs.jsonl",
-        "test.inputs.jsonl",
-    ):
-        sha_map[name] = publish_dataset.sha256_file(root / name)
+    (train_dir / "train.jsonl.zst").write_bytes(b"zst-train")
+    (train_dir / "val.jsonl.zst").write_bytes(b"zst-val")
+    (train_dir / "val.inputs.jsonl.zst").write_bytes(b"zst-val-inputs")
+    (train_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "repo": "train",
+                "version": "v0-test",
+                "git_commit": "deadbeef",
+                "protocol_hash": "a" * 64,
+                "catalog_hash": "b" * 64,
+                "master_seed": 42,
+                "split_counts": {"train": 1, "val": 1},
+                "slice_counts": {"S1": 2},
+                "file_blake3": {
+                    "train.jsonl.zst": "1" * 64,
+                    "val.jsonl.zst": "2" * 64,
+                    "val.inputs.jsonl.zst": "3" * 64,
+                },
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
 
-    manifest = {
-        "version": "v0.1-test",
-        "protocol_hash": "a" * 64,
-        "catalog_hash": "b" * 64,
-        "split_counts": {"train": 1, "val": 1, "test": 1},
-        "file_sha256": sha_map,
-    }
-    (root / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    (heldout_dir / "test.jsonl.zst").write_bytes(b"zst-test")
+    (heldout_dir / "test.inputs.jsonl.zst").write_bytes(b"zst-test-inputs")
+    (heldout_dir / "manifest.json").write_text(
+        json.dumps(
+            {
+                "repo": "heldout",
+                "version": "v0-test",
+                "git_commit": "deadbeef",
+                "protocol_hash": "a" * 64,
+                "catalog_hash": "b" * 64,
+                "master_seed": 42,
+                "split_counts": {"test": 1},
+                "slice_counts": {"S1": 1},
+                "file_blake3": {
+                    "test.jsonl.zst": "4" * 64,
+                    "test.inputs.jsonl.zst": "5" * 64,
+                },
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
 
 
 class FakeRef:
@@ -69,8 +89,14 @@ class FakeRefs:
 class FakeHfApi:
     def __init__(self, existing_tags: dict[str, list[str]] | None = None):
         self.existing_tags = existing_tags or {}
+        self.created_repos: list[tuple[str, bool]] = []
         self.uploads: list[tuple[str, str]] = []
         self.created_tags: list[tuple[str, str]] = []
+
+    def create_repo(
+        self, repo_id: str, repo_type: str = "dataset", private: bool = True, exist_ok: bool = True
+    ):
+        self.created_repos.append((repo_id, private))
 
     def list_repo_refs(self, repo_id: str, repo_type: str = "dataset"):
         return FakeRefs(self.existing_tags.get(repo_id, []))
@@ -87,36 +113,33 @@ class PublishDatasetTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             _make_dummy_dataset(root)
-            plan = publish_dataset.build_publish_plan(root, "v0.1")
+            plan = publish_dataset.build_publish_plan(root, "v0")
 
-            data_files = [f["local"] for f in plan["repos"]["data"]["files"]]
-            heldout_files = [f["local"] for f in plan["repos"]["heldout"]["files"]]
+            data_files = plan["repos"]["data"]["files"]
+            heldout_files = plan["repos"]["heldout"]["files"]
 
-            self.assertIn("train.jsonl", data_files)
-            self.assertIn("val.jsonl", data_files)
-            self.assertIn("images/train_S10_0001.png", data_files)
-            self.assertIn("images/val_S10_0001.png", data_files)
-            for item in data_files:
-                self.assertNotIn("test", item)
-
-            self.assertIn("test.jsonl", heldout_files)
-            self.assertIn("images/test_S10_0001.png", heldout_files)
-            self.assertNotIn("train.jsonl", heldout_files)
-            self.assertNotIn("val.jsonl", heldout_files)
+            self.assertEqual(
+                data_files,
+                ["manifest.json", "train.jsonl.zst", "val.inputs.jsonl.zst", "val.jsonl.zst"],
+            )
+            self.assertEqual(
+                heldout_files,
+                ["manifest.json", "test.inputs.jsonl.zst", "test.jsonl.zst"],
+            )
 
             buf = io.StringIO()
             with redirect_stdout(buf):
-                rc = publish_dataset.main(["--in", str(root), "--tag", "v0.1", "--dry-run"])
+                rc = publish_dataset.main(["--in", str(root), "--tag", "v0", "--dry-run"])
             self.assertEqual(rc, 0)
             payload = json.loads(buf.getvalue())
             self.assertTrue(payload["dry_run"])
             self.assertEqual(
                 payload["repos"]["data"]["ref"],
-                "hf://datasets/srikanth235/centraid-assist-data@v0.1",
+                "hf://datasets/srikanth235/centraid-assist-data@v0",
             )
             self.assertEqual(
                 payload["repos"]["heldout"]["ref"],
-                "hf://datasets/srikanth235/centraid-assist-heldout@v0.1",
+                "hf://datasets/srikanth235/centraid-assist-heldout@v0",
             )
 
     def test_refuses_moving_branch_and_existing_immutable_tag(self):
@@ -126,12 +149,12 @@ class PublishDatasetTests(unittest.TestCase):
             with self.assertRaises(publish_dataset.PublishError):
                 publish_dataset.build_publish_plan(root, "main")
 
-            plan = publish_dataset.build_publish_plan(root, "v0.1")
+            plan = publish_dataset.build_publish_plan(root, "v0")
             fake_api = FakeHfApi(
-                existing_tags={"srikanth235/centraid-assist-data": ["v0.1"]}
+                existing_tags={"srikanth235/centraid-assist-data": ["v0"]}
             )
             with self.assertRaises(publish_dataset.PublishError) as ctx:
-                publish_dataset.publish_to_hf(root, plan, api=fake_api)
+                publish_dataset.publish_to_hf(plan, api=fake_api)
             self.assertIn("immutable tag", str(ctx.exception))
             self.assertEqual(fake_api.uploads, [])
 

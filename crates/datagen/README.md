@@ -7,7 +7,7 @@ Deterministic offline dataset generator for Centraid Assist v0 (`Qwen3.5-0.8B` M
 - **No legacy `nativetools` or `CONTRACT_V3`**: reads live micro-cards and `PROTOCOL_HASH` / `CATALOG_HASH` directly from [`crates/assist`](../assist/README.md) (`centraid_assist::manifest`).
 - **Contrastive & Meta-Schema Diversity**: generates contrastive pairs, 40% meta-schema randomization (renaming ops/fields/enums to train zero-retrain schema-mutation generalization), 15% synthetic PNG + OS OCR turns (`src/vision.rs`), and multi-turn working-set (`@s*`) + draft (`@p0`) + undo (`@u0`) sessions (`S12`).
 - **3x Decision Token Weights** (`src/weights.rs`): emphasizes decision tokens (IR form, op name, slot keys, pointer handles, enum values) over scaffolding tokens during LoRA training.
-- **Deterministic Seeding** (`src/rng.rs`): identical `(git_commit, CATALOG_HASH, seed)` produces byte-identical JSONL and SHA-256 digests stamped into adapter lineage.
+- **Deterministic Seeding & Two-Repo Output** (`src/rng.rs`, `src/lib.rs`): identical `(git_commit, CATALOG_HASH, seed)` produces byte-identical zstd-compressed JSONL and BLAKE3 digests across two isolated, ready-to-upload repo directories (`train-repo/` with `train.jsonl.zst`, `val.jsonl.zst`, `val.inputs.jsonl.zst`, `manifest.json`; and `heldout-repo/` with `test.jsonl.zst`, `test.inputs.jsonl.zst`, `manifest.json`). Vision PNGs are inlined as base64 `image_png` inside S10 rows so every split is self-contained.
 - **Safety**: English-only, 100% synthetic, zero Locker secrets (all Locker prompts route to `guide locker.* route=@screen.locker`), and strict split isolation so held-out sets never overlap training worlds.
 
 ## Lineage & Verification

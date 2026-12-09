@@ -1,7 +1,3 @@
-use std::fs::{self, File};
-use std::io::BufWriter;
-use std::path::Path;
-
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::{ColorType, ImageBuffer, ImageEncoder, Rgb, RgbImage};
 
@@ -50,20 +46,15 @@ pub fn inject_ocr_noise(line: &str, rng: &mut SeededRng) -> String {
     }
 }
 
-/// Deterministically renders a compact synthetic PNG image for S10 vision/OCR training examples.
+/// Deterministically renders a compact synthetic PNG image in memory for S10 vision/OCR examples.
 ///
 /// # Errors
-/// Returns an error if parent directories cannot be created or PNG encoding fails.
-pub fn render_synthetic_card_png(
-    path: &Path,
+/// Returns an error if PNG encoding fails.
+pub fn render_synthetic_card_png_bytes(
     kind: CardKind,
     title: &str,
     ocr_lines: &[String],
-) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("create dir {}: {e}", parent.display()))?;
-    }
-
+) -> Result<Vec<u8>, String> {
     let width = 480u32;
     let height = 224u32;
     let (bg, header, ink) = kind.palette();
@@ -110,12 +101,13 @@ pub fn render_synthetic_card_png(
         draw_text(&mut img, line, 12, y, ink);
     }
 
-    let file = File::create(path).map_err(|e| format!("create PNG {}: {e}", path.display()))?;
-    let writer = BufWriter::new(file);
-    let encoder = PngEncoder::new_with_quality(writer, CompressionType::Fast, FilterType::NoFilter);
+    let mut bytes = Vec::new();
+    let encoder =
+        PngEncoder::new_with_quality(&mut bytes, CompressionType::Default, FilterType::Adaptive);
     encoder
         .write_image(img.as_raw(), width, height, ColorType::Rgb8.into())
-        .map_err(|e| format!("encode PNG {}: {e}", path.display()))
+        .map_err(|e| format!("encode PNG: {e}"))?;
+    Ok(bytes)
 }
 
 fn draw_text(img: &mut RgbImage, text: &str, x0: u32, y0: u32, color: Rgb<u8>) {
