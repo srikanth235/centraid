@@ -108,6 +108,8 @@ pub fn registry() -> Registry {
                         expected_rev: None,
                         reply_to: None,
                         reply_failed: String::new(),
+                        share_title: String::new(),
+                        share_text: String::new(),
                         attachment_urls: BTreeMap::new(),
                     }));
                 }
@@ -125,6 +127,8 @@ pub fn registry() -> Registry {
                     expected_rev: None,
                     reply_to: None,
                     reply_failed: String::new(),
+                    share_title: String::new(),
+                    share_text: String::new(),
                     attachment_urls: BTreeMap::new(),
                 }));
             }
@@ -1873,7 +1877,7 @@ impl RoomScreen for CalendarRoot {
         } else {
             words::app_title(EN)
         });
-        if chrome::has_calendar_header(&lens) {
+        if chrome::has_calendar_header(&lens) || !holds {
             let lead = chrome::month_chip(&mut b.sel, EN, &anchor);
             let layout = view_menu(&mut b.sel, "key/view/menu");
             frame = frame.lead(lead).menu_key_icon(
@@ -2715,6 +2719,8 @@ struct EventDetailRoom {
     /// What "Reply in Calendar" opens for an invite from the phone's calendar, or "Reply in Mail"
     /// opens (the organizer's `mailto:`) for any other invite.
     reply_to: Option<String>,
+    share_title: String,
+    share_text: String,
     /// What the status line says when the phone cannot open it.
     reply_failed: String,
     attachment_urls: BTreeMap<String, String>,
@@ -3409,10 +3415,40 @@ impl RoomScreen for EventDetailRoom {
             }
         }
 
+        let share = blocks::action(
+            &mut b.sel,
+            "event/share",
+            &words::action_share(EN),
+            "Share",
+            Handler::Tag("event:share".to_owned()),
+        );
+        let mut remove = blocks::action(
+            &mut b.sel,
+            "event/trash",
+            &shared::trash_move(EN),
+            "Trash",
+            Handler::Tag("event:trash".to_owned()),
+        );
+        remove.destructive = true;
+        content.push(blocks::action_stack(vec![share, remove]));
+        self.share_text = [
+            Some(event.title.clone()),
+            Some(when_text.clone()),
+            event.location.clone(),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+        self.share_title.clone_from(&event.title);
+
+        let band = calendar_band(b, CALENDAR);
         room(wire::RoomKind::PushedPage, &self.key())
-            .title(&words::app_title(EN))
+            .title(&event.title)
             .back(&mut b.sel, &words::app_title(EN))
             .menu_key(&mut b.sel, "key/menu", &shared::kit_details(EN), page_menu)
+            .band(band)
             .ready(content)
             .build()
     }
@@ -3449,6 +3485,17 @@ impl RoomScreen for EventDetailRoom {
                 }
                 _ => Outcome::default(),
             };
+        }
+        if tag == "event:share" {
+            return super::export::share(
+                &self.share_title,
+                "event",
+                Some(&self.share_text),
+                &words::event_shared(EN),
+            );
+        }
+        if let Some(outcome) = handle_band_tag(e, tag) {
+            return outcome;
         }
         if tag == "event:trash" {
             let act = Act::new("entity.trash", json!({ "ids": [self.id] }));

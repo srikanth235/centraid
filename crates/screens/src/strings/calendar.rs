@@ -157,6 +157,8 @@ catalog! {
     plain action_edit = ("Edit", "Edit");
     plain action_star = ("Star", "Star");
     plain action_unstar = ("Unstar", "Unstar");
+    plain action_share = ("Share", "Share");
+    plain event_shared = ("Event shared", "Event shared");
     plain action_snooze = ("Snooze", "Snooze");
     plain action_split = ("This and following", "This and following");
     plain action_cancel_event = ("Cancel event", "Cancel event");

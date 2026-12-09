@@ -695,7 +695,7 @@ impl RoomScreen for RemindersRoot {
             let card = if by_hand {
                 first::FirstOpen {
                     app: "reminders",
-                    icon: "Check",
+                    icon: "ListChecks",
                     hue: "",
                     sentence: home_words::first_open_reminders_by_hand(EN),
                     action: None,
@@ -705,7 +705,7 @@ impl RoomScreen for RemindersRoot {
             } else {
                 first::FirstOpen {
                     app: "reminders",
-                    icon: "Check",
+                    icon: "ListChecks",
                     hue: "",
                     sentence: home_words::first_open_reminders(EN),
                     action: Some((
