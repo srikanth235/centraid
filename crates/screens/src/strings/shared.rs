@@ -220,6 +220,7 @@ catalog! {
     counted export_more = ("and {n} more", "and {n} more");
     plain export_entry = ("Export", "Export");
     plain export_failed = ("Could not export", "Could not export");
+    plain footer_attachments = ("Attachments", "Attachments");
     counted footer_attachments_count = ("Attachments · 1", "Attachments · {n}");
     plain people_about = ("About", "About");
     plain people_in_photo = ("People in this photo", "People in this photo");
