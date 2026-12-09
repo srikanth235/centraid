@@ -852,17 +852,8 @@ private fun RoomKeyButton(key: RoomKey, onTap: (String) -> Unit) {
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                if (key.outlined) {
-                    Box(
-                        Modifier.size(38.dp).clip(CircleShape).border(1.5.dp, Surface.ink, CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CentraidIcon(key.icon.ifEmpty { "Plus" }, tint = Surface.ink, size = 18.dp)
-                    }
-                } else {
-                    Box(Modifier.size(38.dp).clip(CircleShape).background(ink.fill), contentAlignment = Alignment.Center) {
-                        CentraidIcon(key.icon.ifEmpty { "Plus" }, tint = ink.onFill, size = 18.dp)
-                    }
+                Box(Modifier.size(38.dp).clip(CircleShape).background(ink.fill), contentAlignment = Alignment.Center) {
+                    CentraidIcon(key.icon.ifEmpty { "Plus" }, tint = ink.onFill, size = 18.dp)
                 }
             }
             RoomKeyRole.ROOM_KEY_ROLE_VERB -> KitPillButton(
