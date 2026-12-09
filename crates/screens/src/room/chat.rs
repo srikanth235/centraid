@@ -212,9 +212,14 @@ impl RoomScreen for ChatRootRoom {
                 &[("question", &question)],
             )));
         }
-        blocks_out.push(thread_block(&mut self.assist, b, Vec::new()));
+        let thread = thread_block(&mut self.assist, b, Vec::new());
+        let setting_up = matches!(
+            &thread.kind,
+            Some(wire::room_block::Kind::ChatThread(chat)) if chat.setup.is_some()
+        );
+        blocks_out.push(thread);
 
-        room(wire::RoomKind::PushedPage, CHAT)
+        let mut frame = room(wire::RoomKind::PushedPage, CHAT)
             .title(&words::new_chat(EN))
             .back_to(
                 &mut b.sel,
@@ -228,17 +233,18 @@ impl RoomScreen for ChatRootRoom {
                 "Clock",
                 &words::threads_title(EN),
                 Handler::Open(THREADS.to_owned()),
-            )
-            .key(
+            );
+        if !setting_up {
+            frame = frame.key(
                 &mut b.sel,
                 "key/new",
                 wire::RoomKeyRole::Tool,
                 "NewChat",
                 &words::new_chat(EN),
                 Handler::Tag("chat:new".to_owned()),
-            )
-            .ready(blocks_out)
-            .build()
+            );
+        }
+        frame.ready(blocks_out).build()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
