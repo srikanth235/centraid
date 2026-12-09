@@ -4225,6 +4225,24 @@ impl RoomScreen for TaskForm {
                 drafted: false,
             },
         );
+        form::iconed(
+            &mut fields,
+            "reminders",
+            &[
+                ("all_day", "Sun"),
+                ("due", "Calendar"),
+                ("repeat", "Repeat"),
+                ("alert", "Bell"),
+                ("alert2", "Bell"),
+                ("parent_id", "List"),
+                ("priority", "Flag"),
+                ("url", "Link"),
+                ("location_name", "MapPin"),
+                ("notes", "Lines"),
+                ("more", "MoreHoriz"),
+            ],
+            &["all_day", "parent_id"],
+        );
         let form_block = form::form(fields, Vec::new(), Save::Explicit(save_spec));
         let mut room_blocks = vec![form_block];
         if self.alert != "none" && !b.ui.fields.value("due").unwrap_or("").is_empty() {

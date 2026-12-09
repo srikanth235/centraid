@@ -5311,6 +5311,28 @@ impl RoomScreen for EventForm {
             &words::add_attachment(EN),
             Handler::Tag("att:add".to_owned()),
         );
+        form::iconed(
+            &mut fields,
+            "calendar",
+            &[
+                ("all_day", "Sun"),
+                ("starts", "Clock"),
+                ("ends", "Clock"),
+                ("repeat", "Repeat"),
+                ("calendar", "Calendar"),
+                ("guest", "Users"),
+                ("location", "MapPin"),
+                ("alert", "Bell"),
+                ("alert2", "Bell"),
+                ("busy", "Eye"),
+                ("zone", "Globe"),
+                ("travel", "Footprints"),
+                ("url", "Link"),
+                ("conference_url", "Video"),
+                ("notes", "Lines"),
+            ],
+            &["all_day", "alert"],
+        );
         let form_block = form::form(fields, vec![att_repeat], Save::Explicit(save_spec));
         let title_str = match &self.heading {
             Some(title) => title.clone(),

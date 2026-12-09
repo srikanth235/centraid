@@ -914,6 +914,10 @@ message RoomField {
   bool inline_with_previous = 64;
   // The mark the name being typed will wear, drawn beside the input.
   RoomGlyph preview = 65;
+  // The glyph tile leading the row in an icon-card editor.
+  RoomGlyph icon = 66;
+  // The field opens a new card.
+  bool starts_group = 67;
 }
 
 message RoomFieldGroup {
