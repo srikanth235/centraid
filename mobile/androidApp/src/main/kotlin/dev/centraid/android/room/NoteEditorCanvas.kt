@@ -283,94 +283,94 @@ internal fun NoteEditorCanvas(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         FillScroll {
-        editor.autosave?.let { autosave ->
-            NoteAutosaveStrip(autosave = autosave, onTap = onTap)
-        }
-
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = KitGeometry.GUTTER),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            editor.chips.forEach { chip -> dev.centraid.android.kit.StatusChipView(chip) }
-            if (editor.read_only) {
-                if (!bodyOnly && editor.title.isNotEmpty()) {
-                    KitText(
-                        text = editor.title,
-                        rung = KitType.Hero,
-                        color = Surface.ink,
-                        modifier = Modifier
-                            .testTag("$selectorId-title")
-                            .semantics { heading() },
-                    )
-                }
-                NoteReadOnlyBody(body = editor.body)
-            } else {
-                if (!bodyOnly) {
-                    Box(Modifier.fillMaxWidth()) {
-                        if (titleValue.text.isEmpty()) {
-                            KitText(KitWords.NOTE_EDITOR_TITLE, KitType.Hero, Surface.meta)
-                        }
-                        BasicTextField(
-                            value = titleValue,
-                            onValueChange = { incoming ->
-                                titleValue = incoming
-                                emitEdit(incoming.text, bodyValue.text)
-                            },
-                            singleLine = true,
-                            textStyle = kitTextStyle(KitType.Hero).copy(color = Surface.ink),
-                            cursorBrush = SolidColor(notesAccent.fill),
-                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("$selectorId-title")
-                                .semantics { contentDescription = KitWords.NOTE_EDITOR_TITLE },
-                        )
-                    }
-                }
-
-                Box(Modifier.fillMaxWidth().heightIn(min = 140.dp).bringIntoViewRequester(caretReveal)) {
-                    if (bodyValue.text.isEmpty()) {
-                        KitText(KitWords.NOTE_EDITOR_BODY_HINT, KitType.Row, Surface.meta)
-                    }
-                    BasicTextField(
-                        value = bodyValue,
-                        onValueChange = { incoming ->
-                            val edited = incoming.text != bodyValue.text
-                            bodyValue = incoming
-                            emitEdit(titleValue.text, incoming.text)
-                            if (incoming.composition == null) {
-                                checkTrigger(incoming, afterEdit = edited)
-                            }
-                        },
-                        textStyle = kitTextStyle(KitType.Row).copy(color = Surface.ink),
-                        onTextLayout = { bodyLayout = it },
-                        cursorBrush = SolidColor(notesAccent.fill),
-                        visualTransformation = markdownTransformation,
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(bodyFocus)
-                            .testTag("$selectorId-body")
-                            .semantics { contentDescription = KitWords.NOTE_EDITOR_BODY },
-                    )
-                }
+            editor.autosave?.let { autosave ->
+                NoteAutosaveStrip(autosave = autosave, onTap = onTap)
             }
-        }
 
-        if (editor.assets.isNotEmpty()) {
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .testTag("$selectorId-assets"),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(horizontal = KitGeometry.GUTTER),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                editor.assets.forEach { asset ->
-                    RoomMediaBlock(media = asset, onTap = onTap)
+                editor.chips.forEach { chip -> dev.centraid.android.kit.StatusChipView(chip) }
+                if (editor.read_only) {
+                    if (!bodyOnly && editor.title.isNotEmpty()) {
+                        KitText(
+                            text = editor.title,
+                            rung = KitType.Hero,
+                            color = Surface.ink,
+                            modifier = Modifier
+                                .testTag("$selectorId-title")
+                                .semantics { heading() },
+                        )
+                    }
+                    NoteReadOnlyBody(body = editor.body)
+                } else {
+                    if (!bodyOnly) {
+                        Box(Modifier.fillMaxWidth()) {
+                            if (titleValue.text.isEmpty()) {
+                                KitText(KitWords.NOTE_EDITOR_TITLE, KitType.Hero, Surface.meta)
+                            }
+                            BasicTextField(
+                                value = titleValue,
+                                onValueChange = { incoming ->
+                                    titleValue = incoming
+                                    emitEdit(incoming.text, bodyValue.text)
+                                },
+                                singleLine = true,
+                                textStyle = kitTextStyle(KitType.Hero).copy(color = Surface.ink),
+                                cursorBrush = SolidColor(notesAccent.fill),
+                                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("$selectorId-title")
+                                    .semantics { contentDescription = KitWords.NOTE_EDITOR_TITLE },
+                            )
+                        }
+                    }
+
+                    Box(Modifier.fillMaxWidth().heightIn(min = 140.dp).bringIntoViewRequester(caretReveal)) {
+                        if (bodyValue.text.isEmpty()) {
+                            KitText(KitWords.NOTE_EDITOR_BODY_HINT, KitType.Row, Surface.meta)
+                        }
+                        BasicTextField(
+                            value = bodyValue,
+                            onValueChange = { incoming ->
+                                val edited = incoming.text != bodyValue.text
+                                bodyValue = incoming
+                                emitEdit(titleValue.text, incoming.text)
+                                if (incoming.composition == null) {
+                                    checkTrigger(incoming, afterEdit = edited)
+                                }
+                            },
+                            textStyle = kitTextStyle(KitType.Row).copy(color = Surface.ink),
+                            onTextLayout = { bodyLayout = it },
+                            cursorBrush = SolidColor(notesAccent.fill),
+                            visualTransformation = markdownTransformation,
+                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(bodyFocus)
+                                .testTag("$selectorId-body")
+                                .semantics { contentDescription = KitWords.NOTE_EDITOR_BODY },
+                        )
+                    }
                 }
             }
-        }
+
+            if (editor.assets.isNotEmpty()) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag("$selectorId-assets"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    editor.assets.forEach { asset ->
+                        RoomMediaBlock(media = asset, onTap = onTap)
+                    }
+                }
+            }
         }
 
         val suggest = editor.suggest
@@ -402,6 +402,9 @@ private fun NoteAutosaveStrip(
     val isAlert = autosave.refused ||
         autosave.phase == RoomAutosavePhase.ROOM_AUTOSAVE_PHASE_REFUSED ||
         autosave.phase == RoomAutosavePhase.ROOM_AUTOSAVE_PHASE_CONFLICT
+
+    // The header already says a plain save; the strip is for a refusal or a reload.
+    if (LocalCanvasFills.current && !isAlert && autosave.reload_label.isEmpty()) return
 
     Row(
         Modifier
@@ -796,26 +799,25 @@ private class MarkdownHighlightTransformation(
     private val codeBg: Color,
 ) : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
+        val markup = NoteMarkup(text.text)
+        val raw = text.text
+        fun AnnotatedString.Builder.span(style: SpanStyle, from: Int, until: Int) =
+            addStyle(style, markup.originalToTransformed(from), markup.originalToTransformed(until))
         val styled = buildAnnotatedString {
-            append(text.text)
-            val raw = text.text
+            append(markup.shown)
             var lineStart = 0
             raw.split("\n").forEach { line ->
                 val lineEnd = lineStart + line.length
                 if (line.startsWith("# ")) {
-                    addStyle(SpanStyle(fontWeight = FontWeight.Bold, color = ink), lineStart, lineEnd)
+                    span(SpanStyle(fontWeight = FontWeight.Bold, color = ink), lineStart, lineEnd)
                 } else if (line.startsWith("- [x] ") || line.startsWith("- [X] ")) {
-                    addStyle(
-                        SpanStyle(color = meta, textDecoration = TextDecoration.LineThrough),
-                        lineStart + 6,
-                        lineEnd,
-                    )
+                    span(SpanStyle(color = meta, textDecoration = TextDecoration.LineThrough), lineStart + 6, lineEnd)
                 }
                 lineStart = lineEnd + 1
             }
-            applyMarkdownSpans(raw, accentText, accentTint, codeBg)
+            applyMarkdownSpans(raw, accentText, accentTint, codeBg) { style, from, until -> span(style, from, until) }
         }
-        return TransformedText(styled, OffsetMapping.Identity)
+        return TransformedText(styled, markup)
     }
 }
 
@@ -829,33 +831,18 @@ private fun AnnotatedString.Builder.applyMarkdownSpans(
     accentText: Color,
     accentTint: Color,
     codeBg: Color,
+    place: (SpanStyle, Int, Int) -> Unit = { style, from, until -> addStyle(style, from, until) },
 ) {
     WIKI_LINK_REGEX.findAll(raw).forEach { match ->
-        addStyle(
-            SpanStyle(color = accentText, background = accentTint, fontWeight = FontWeight.SemiBold),
-            match.range.first,
-            match.range.last + 1,
-        )
+        place(SpanStyle(color = accentText, background = accentTint, fontWeight = FontWeight.SemiBold), match.range.first, match.range.last + 1)
     }
     MENTION_REGEX.findAll(raw).forEach { match ->
-        addStyle(
-            SpanStyle(color = accentText, fontWeight = FontWeight.SemiBold),
-            match.range.first,
-            match.range.last + 1,
-        )
+        place(SpanStyle(color = accentText, fontWeight = FontWeight.SemiBold), match.range.first, match.range.last + 1)
     }
     BOLD_REGEX.findAll(raw).forEach { match ->
-        addStyle(
-            SpanStyle(fontWeight = FontWeight.Bold),
-            match.range.first,
-            match.range.last + 1,
-        )
+        place(SpanStyle(fontWeight = FontWeight.Bold), match.range.first, match.range.last + 1)
     }
     CODE_REGEX.findAll(raw).forEach { match ->
-        addStyle(
-            SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg),
-            match.range.first,
-            match.range.last + 1,
-        )
+        place(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg), match.range.first, match.range.last + 1)
     }
 }

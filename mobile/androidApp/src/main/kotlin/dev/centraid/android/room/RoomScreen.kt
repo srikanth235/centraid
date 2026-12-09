@@ -299,8 +299,11 @@ private fun RoomStandardLayout(
                 if (headerSave != null) {
                     RoomSheetHeader(header.title, headerSave, header.back?.selector_id.orEmpty(), onTap)
                 } else {
+                    val writing = readyBlocks.firstNotNullOfOrNull { it.note_editor }?.takeIf { !it.read_only && !it.body_only }
                     val shown = room.selection?.takeIf { it.on && it.done_selector_id.isNotEmpty() }
-                        ?.let { selectingHeader(header, it) } ?: header
+                        ?.let { selectingHeader(header, it) }
+                        ?: writing?.let { header.copy(title = "", subtitle = it.autosave?.label.orEmpty()) }
+                        ?: header
                     RoomHeaderSlot(
                         kind = room.kind,
                         header = if (photoLibrary && photoAway.value && photoDate.value.isNotEmpty()) {

@@ -585,81 +585,81 @@ private fun CalendarWeekView(
         }
 
         FillScroll {
-        Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp)) {
-            HoldGridText {
-                Column(Modifier.width(34.dp)) {
-                    hours.forEach { hour ->
-                        Box(
-                            Modifier
-                                .height(COMPACT_HOUR_ROW_HEIGHT)
-                                .fillMaxWidth()
-                                .padding(end = 4.dp),
-                            contentAlignment = Alignment.TopEnd,
-                        ) {
-                            CalendarHourMarkText(hourMarks[hour])
-                        }
-                    }
-                }
-            }
-
-            Row(Modifier.weight(1f).height(totalHeight)) {
-                days.forEach { day ->
-                    val timed = day.items.filter { !it.all_day }
-                    val layouts = layoutTimedItems(timed)
-                    BoxWithConstraints(
-                        Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .border(width = 0.5.dp, color = Surface.line),
-                    ) {
-                        val colWidth = maxWidth
-                        Column(Modifier.fillMaxWidth()) {
-                            hours.forEach { hour ->
-                                Box(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .height(COMPACT_HOUR_ROW_HEIGHT)
-                                        .combinedClickable(
-                                            onClick = { onPickDay(day.day) },
-                                            onLongClick = { onCreateAt(day.day, hour * 60, false) },
-                                        )
-                                        .testTag("calendar-slot-${day.day}-$hour"),
-                                ) {
-                                    RoomHairline()
-                                }
+            Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp)) {
+                HoldGridText {
+                    Column(Modifier.width(34.dp)) {
+                        hours.forEach { hour ->
+                            Box(
+                                Modifier
+                                    .height(COMPACT_HOUR_ROW_HEIGHT)
+                                    .fillMaxWidth()
+                                    .padding(end = 4.dp),
+                                contentAlignment = Alignment.TopEnd,
+                            ) {
+                                CalendarHourMarkText(hourMarks[hour])
                             }
                         }
+                    }
+                }
 
-                        layouts.forEach { placed ->
-                            val topDp = minuteToDp(placed.item.start_minute, startHour, COMPACT_HOUR_ROW_HEIGHT)
-                            val durationMin = max(placed.item.end_minute - placed.item.start_minute, 30)
-                            val heightDp = (COMPACT_HOUR_ROW_HEIGHT * (durationMin / 60f)).coerceAtLeast(24.dp)
-                            val laneW = colWidth / placed.laneCount
-                            val leftDp = laneW * placed.lane
+                Row(Modifier.weight(1f).height(totalHeight)) {
+                    days.forEach { day ->
+                        val timed = day.items.filter { !it.all_day }
+                        val layouts = layoutTimedItems(timed)
+                        BoxWithConstraints(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .border(width = 0.5.dp, color = Surface.line),
+                        ) {
+                            val colWidth = maxWidth
+                            Column(Modifier.fillMaxWidth()) {
+                                hours.forEach { hour ->
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .height(COMPACT_HOUR_ROW_HEIGHT)
+                                            .combinedClickable(
+                                                onClick = { onPickDay(day.day) },
+                                                onLongClick = { onCreateAt(day.day, hour * 60, false) },
+                                            )
+                                            .testTag("calendar-slot-${day.day}-$hour"),
+                                    ) {
+                                        RoomHairline()
+                                    }
+                                }
+                            }
 
-                            CalendarTimedBlock(
-                                item = placed.item,
-                                compact = true,
-                                onTap = onTap,
-                                modifier = Modifier
-                                    .offset(x = leftDp, y = topDp)
-                                    .width((laneW - 2.dp).coerceAtLeast(14.dp))
-                                    .height(heightDp),
-                            )
-                        }
+                            layouts.forEach { placed ->
+                                val topDp = minuteToDp(placed.item.start_minute, startHour, COMPACT_HOUR_ROW_HEIGHT)
+                                val durationMin = max(placed.item.end_minute - placed.item.start_minute, 30)
+                                val heightDp = (COMPACT_HOUR_ROW_HEIGHT * (durationMin / 60f)).coerceAtLeast(24.dp)
+                                val laneW = colWidth / placed.laneCount
+                                val leftDp = laneW * placed.lane
 
-                        if (day.today && grid.now_minute in (startHour * 60)..(endHour * 60)) {
-                            val nowY = minuteToDp(grid.now_minute, startHour, COMPACT_HOUR_ROW_HEIGHT)
-                            CalendarNowLine(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .offset(y = (nowY - 4.dp).coerceAtLeast(0.dp)),
-                            )
+                                CalendarTimedBlock(
+                                    item = placed.item,
+                                    compact = true,
+                                    onTap = onTap,
+                                    modifier = Modifier
+                                        .offset(x = leftDp, y = topDp)
+                                        .width((laneW - 2.dp).coerceAtLeast(14.dp))
+                                        .height(heightDp),
+                                )
+                            }
+
+                            if (day.today && grid.now_minute in (startHour * 60)..(endHour * 60)) {
+                                val nowY = minuteToDp(grid.now_minute, startHour, COMPACT_HOUR_ROW_HEIGHT)
+                                CalendarNowLine(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .offset(y = (nowY - 4.dp).coerceAtLeast(0.dp)),
+                                )
+                            }
                         }
                     }
                 }
             }
-        }
         }
     }
 }
