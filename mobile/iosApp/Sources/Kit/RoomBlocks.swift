@@ -237,7 +237,7 @@ struct RoomMarkView: View {
                 state: checkState(check.state),
                 label: "",
                 identifier: check.selectorID,
-                round: true,
+                round: !check.square,
                 tint: check.hueKey.isEmpty ? nil : KitHue.color(check.hueKey, scheme: scheme),
                 action: { onTap(check.selectorID) }
             )
@@ -371,11 +371,13 @@ struct RoomHeroBlock: View {
     let hero: Centraid_Core_V1_RoomHero
     let onTap: (String) -> Void
 
+    @Environment(\.appAccent) private var accent
+
     /// Under the title, as `PartHero` draws it: the noun and the first line together ("Login · last used
     /// today"), then any further lines.
     private var heroLines: [String] {
         var lines = hero.lines
-        if !hero.noun.isEmpty {
+        if !hero.noun.isEmpty, !hero.carded {
             if lines.isEmpty {
                 lines = [hero.noun]
             } else {
@@ -394,7 +396,10 @@ struct RoomHeroBlock: View {
     }
 
     var body: some View {
-        VStack(alignment: hero.leading ? .leading : .center, spacing: 10) {
+        VStack(alignment: hero.leading || hero.carded ? .leading : .center, spacing: 10) {
+            if hero.carded, !hero.noun.isEmpty {
+                Text(hero.noun).kitType(.meta).foregroundStyle(accent.text)
+            }
             if hero.hasMark {
                 RoomMarkView(mark: hero.mark, onTap: onTap, size: 56)
             }
@@ -598,6 +603,15 @@ struct RoomSectionBlock: View {
                         )
                         .disabled(!section.trailing.enabled)
                     }
+                    if section.hasTrailingAfter {
+                        KitLink(
+                            label: section.trailingAfter.label,
+                            dense: true,
+                            identifier: section.trailingAfter.selectorID,
+                            action: { callbacks.tap(section.trailingAfter.selectorID) }
+                        )
+                        .disabled(!section.trailingAfter.enabled)
+                    }
                 }
                 .padding(.horizontal, CentraidGeometry.pageMargin)
                 .padding(.top, section.style == .title ? 20 : 16)
@@ -608,6 +622,7 @@ struct RoomSectionBlock: View {
                     ForEach(Array(section.blocks.enumerated()), id: \.offset) { index, block in
                         RoomBlockView(block: block, callbacks: callbacks)
                             .environment(\.rowInCard, index < section.blocks.count - 1 ? .middle : .last)
+                            .modifier(RoomRowDrag(rows: section.blocks.map(\.row), index: index, callbacks: callbacks))
                     }
                 }
                 .background(Surface.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -658,6 +673,22 @@ struct RoomRowBlock: View {
 
     /// A chevron only where the board draws one, which the core says per row.
     private var opens: Bool { row.chevron && !row.selected }
+
+    private var titleRuns: AttributedString {
+        var runs = searchHighlighted(row.title, row.titleHighlights)
+        guard row.titleAlertChars > 0 else { return runs }
+        let end = runs.index(runs.startIndex, offsetByCharacters: min(Int(row.titleAlertChars), row.title.count))
+        runs[runs.startIndex..<end].foregroundColor = StateColor.red.text
+        return runs
+    }
+
+    private func personTinted(_ text: String) -> AttributedString {
+        var runs = AttributedString(text)
+        if !row.metaPerson.isEmpty, let found = runs.range(of: row.metaPerson) {
+            runs[found].foregroundColor = AppAccent("people").text
+        }
+        return runs
+    }
 
     var body: some View {
         let content = Group {
@@ -767,7 +798,7 @@ struct RoomRowBlock: View {
             }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(searchHighlighted(row.title, row.titleHighlights))
+                    Text(titleRuns)
                         .kitType(.row)
                         .foregroundStyle(row.destructive ? StateColor.red.text : (row.dimmed ? Surface.meta : Surface.ink))
                         .kitLineLimit(2, wide: 6)
@@ -793,7 +824,7 @@ struct RoomRowBlock: View {
                         : row.meta
                     HStack(spacing: 6) {
                         if !metaText.isEmpty || !row.metaAccent.isEmpty {
-                            (Text(metaText.replacingOccurrences(of: " · ", with: "\u{00A0}· "))
+                            (Text(personTinted(metaText.replacingOccurrences(of: " · ", with: "\u{00A0}· ")))
                                 .foregroundColor(row.metaTone == .alert ? StateColor.red.text : Surface.meta)
                                 + Text(row.metaAccent.isEmpty ? "" : (metaText.isEmpty ? "" : "\u{00A0}· ") + row.metaAccent)
                                 .foregroundColor(accent.text))
@@ -1109,6 +1140,7 @@ private extension Centraid_Core_V1_RoomFact {
 }
 
 struct RoomFactsBlock: View {
+    @Environment(\.blockInCard) private var blockInCard
     let facts: Centraid_Core_V1_RoomFacts
     let onTap: (String) -> Void
 
@@ -1123,8 +1155,7 @@ struct RoomFactsBlock: View {
                 }
             }
         }
-        .kitCard()
-        .padding(.horizontal, CentraidGeometry.pageMargin)
+        .modifier(OwnCard(inCard: blockInCard))
         .padding(.vertical, 6)
     }
 
@@ -1251,6 +1282,7 @@ struct RoomFactsBlock: View {
 // MARK: - Choice
 
 struct RoomChoiceBlock: View {
+    @Environment(\.choiceInline) private var choiceInline
     let choice: Centraid_Core_V1_RoomChoice
     let callbacks: RoomCallbacks
 
@@ -1387,6 +1419,7 @@ struct RoomChoiceBlock: View {
                 }
                 .kitCard()
                 .padding(.horizontal, CentraidGeometry.pageMargin)
+                if let choiceInline { choiceInline }
             }
         }
         .padding(.vertical, 4)
@@ -2329,6 +2362,51 @@ private struct RoomDocCardView: View {
             let loaded = await resolve([card.thumb.ref])
             guard !Task.isCancelled else { return }
             thumbPath = loaded[card.thumb.ref]
+        }
+    }
+}
+
+private struct OwnCard: ViewModifier {
+    let inCard: Bool
+
+    func body(content: Content) -> some View {
+        if inCard {
+            content
+        } else {
+            content.kitCard().padding(.horizontal, CentraidGeometry.pageMargin)
+        }
+    }
+}
+
+/// Where a dragged row lands: the movable row it now stands before, "" when it is last.
+enum RoomReorder {
+    static func before(rows: [Centraid_Core_V1_RoomRow], over target: Int, lowerHalf: Bool) -> String {
+        rows.dropFirst(target + (lowerHalf ? 1 : 0)).first { !$0.moveSelectorID.isEmpty }?.selectorID ?? ""
+    }
+}
+
+private struct RoomRowDrag: ViewModifier {
+    let rows: [Centraid_Core_V1_RoomRow]
+    let index: Int
+    let callbacks: RoomCallbacks
+
+    @State private var height: CGFloat = 0
+    @State private var seq: UInt64 = 0
+
+    func body(content: Content) -> some View {
+        if index < rows.count, !rows[index].moveSelectorID.isEmpty {
+            content
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+                .draggable(rows[index].moveSelectorID)
+                .dropDestination(for: String.self) { dropped, location in
+                    guard let moved = dropped.first, moved != rows[index].moveSelectorID else { return false }
+                    let before = RoomReorder.before(rows: rows, over: index, lowerHalf: location.y > height / 2)
+                    seq &+= 1
+                    callbacks.change(moved, seq, .option(before))
+                    return true
+                }
+        } else {
+            content
         }
     }
 }

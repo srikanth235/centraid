@@ -8,8 +8,11 @@ struct RoomFormBlock: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            ForEach(Array(form.fields.enumerated()), id: \.offset) { _, field in
-                RoomFieldView(field: field, callbacks: callbacks)
+            ForEach(Array(form.fields.enumerated()), id: \.offset) { index, field in
+                if !field.inlineWithPrevious || index == 0 {
+                    RoomFieldView(field: field, callbacks: callbacks)
+                        .environment(\.choiceInline, inside(index))
+                }
             }
             ForEach(Array(form.repeats.enumerated()), id: \.offset) { _, rep in
                 RoomRepeatView(repeatGroup: rep, callbacks: callbacks)
@@ -26,6 +29,23 @@ struct RoomFormBlock: View {
             }
         }
         .padding(.vertical, 8)
+    }
+
+    /// The field drawn under the list above it ("On a date  Thursday 31 December").
+    private func inside(_ index: Int) -> AnyView? {
+        guard index + 1 < form.fields.count, form.fields[index + 1].inlineWithPrevious else { return nil }
+        return AnyView(RoomFieldView(field: form.fields[index + 1], callbacks: callbacks).environment(\.choiceInline, nil))
+    }
+}
+
+private struct ChoiceInlineKey: EnvironmentKey {
+    static var defaultValue: AnyView? { nil }
+}
+
+extension EnvironmentValues {
+    var choiceInline: AnyView? {
+        get { self[ChoiceInlineKey.self] }
+        set { self[ChoiceInlineKey.self] = newValue }
     }
 }
 
@@ -65,6 +85,8 @@ struct RoomFieldView: View {
                     onEdit: { nextSeq, value in
                         callbacks.change(field.selectorID, nextSeq, .text(value))
                     },
+                    suffix: field.suffix,
+                    preview: field.hasPreview ? field.preview : nil,
                     onTap: callbacks.tap
                 )
                 .padding(.horizontal, CentraidGeometry.pageMargin)

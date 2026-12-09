@@ -508,6 +508,13 @@ struct RoomView: View {
     @ViewBuilder
     private var roomBottomChrome: some View {
         VStack(spacing: 0) {
+            if case .ready(let ready)? = room.state {
+                ForEach(Array(ready.blocks.enumerated()), id: \.offset) { _, block in
+                    if case .section(let section)? = block.kind, section.pinned {
+                        RoomBlockView(block: block, callbacks: callbacks)
+                    }
+                }
+            }
             if room.hasStatusLine, !room.statusLine.sentence.isEmpty {
                 RoomStatusLineView(status: room.statusLine, onTap: callbacks.tap)
             }
@@ -643,11 +650,41 @@ private struct RoomReadyContent: View {
     @ViewBuilder private var columnContent: some View {
         if let head { head }
         if let search { RoomSearchResultsHeader(search: search, onTap: callbacks.tap) }
-        ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+        ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
             let anchor = blockAnchor(block)
-            RoomBlockView(block: block, callbacks: callbacks)
+            if isPinned(block) || (isFacts(block) && index > 0 && isCardedHead(blocks[index - 1])) {
+                EmptyView()
+            } else if isCardedHead(block) {
+                VStack(spacing: 0) {
+                    RoomBlockView(block: block, callbacks: callbacks)
+                    if index + 1 < blocks.count, isFacts(blocks[index + 1]) {
+                        RoomBlockView(block: blocks[index + 1], callbacks: callbacks)
+                    }
+                }
+                .environment(\.blockInCard, true)
+                .kitCard()
+                .padding(.horizontal, CentraidGeometry.pageMargin)
                 .id(anchor)
+            } else {
+                RoomBlockView(block: block, callbacks: callbacks)
+                    .id(anchor)
+            }
         }
+    }
+
+    private func isCardedHead(_ block: Centraid_Core_V1_RoomBlock) -> Bool {
+        if case .hero(let hero)? = block.kind { return hero.carded }
+        return false
+    }
+
+    private func isFacts(_ block: Centraid_Core_V1_RoomBlock) -> Bool {
+        if case .facts? = block.kind { return true }
+        return false
+    }
+
+    private func isPinned(_ block: Centraid_Core_V1_RoomBlock) -> Bool {
+        if case .section(let section)? = block.kind { return section.pinned }
+        return false
     }
 
     private var fixedControlSections: Bool {

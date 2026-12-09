@@ -44,6 +44,8 @@ struct RoomTextField: View {
     let focusedOnAppear: Bool
     let text: Centraid_Core_V1_RoomText
     let onEdit: (UInt64, String) -> Void
+    var suffix: String = ""
+    var preview: Centraid_Core_V1_RoomGlyph?
     let onTap: (String) -> Void
 
     @State private var typed = ""
@@ -80,6 +82,13 @@ struct RoomTextField: View {
                 }
             }
             HStack(spacing: 8) {
+            if let preview {
+                CentraidIconView(iconKey: preview.icon, tint: .white, size: 20)
+                    .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
+                    .background(KitHue.color(preview.hueKey, scheme: colorScheme) ?? accent.fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .accessibilityHidden(true)
+            }
+            HStack(spacing: 8) {
                 inputControl
                     .accessibilityIdentifier(selectorID)
                     .accessibilityLabel(spokenLabel)
@@ -113,6 +122,11 @@ struct RoomTextField: View {
                             lineWidth: CentraidGeometry.hairline
                         )
                 )
+                .frame(maxWidth: suffix.isEmpty ? .infinity : 88)
+            if !suffix.isEmpty {
+                Text(suffix).kitType(.row).foregroundStyle(Surface.ink)
+            }
+            }
             if text.hasSuggest, (!text.suggest.candidates.isEmpty || !text.suggest.unavailable.isEmpty) {
                 mentionSheet(text.suggest)
             }

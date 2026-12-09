@@ -316,6 +316,11 @@ struct NoteEditorCanvasView: View {
                     autosaveStrip(editor.autosave)
                 }
 
+                ForEach(Array(editor.chips.enumerated()), id: \.offset) { _, chip in
+                    RoomChipView(chip: chip, onTap: onTap)
+                        .padding(.horizontal, CentraidGeometry.pageMargin)
+                }
+
                 if editor.readOnly {
                     readOnlyContent
                 } else {
