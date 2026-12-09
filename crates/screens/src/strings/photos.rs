@@ -27,6 +27,10 @@ catalog! {
     plain verb_archive = ("Archive", "Archive");
     plain verb_unarchive = ("Unarchive", "Unarchive");
     plain shelf_archived = ("Archived", "Archived");
+    plain search_title = ("Search", "Search");
+    plain search_in_album = ("In {title}", "In {title}");
+    plain search_tagged = ("Tagged {title}", "Tagged {title}");
+    plain search_note = ("Note: {text}", "Note: {text}");
     plain search_matched = ("Matched {term}", "Matched {term}");
     plain picker_title = ("Add to “{title}”", "Add to “{title}”");
     plain picker_already = ("Already in this album", "Already in this album");
@@ -176,7 +180,6 @@ catalog! {
     plain free_up_space_eligibility = ("Only backed-up photos older than 30 days and not kept in an album are eligible. A full photo opens when a backup device is reachable.", "Only backed-up photos older than 30 days and not kept in an album are eligible. A full photo opens when a backup device is reachable.");
     plain free_up_space_batch = ("{count}, {size} in this review batch", "{count}, {size} in this review batch");
     plain free_up_space_empty = ("No photos are ready to free up.", "No photos are ready to free up.");
-    plain free_up_space_review = ("Review the next eligible photos", "Review the next eligible photos");
     plain free_up_space_done = ("Freed {size} from this phone.", "Freed {size} from this phone.");
     plain free_up_space_failed = ("Couldn't free up space. Try again.", "Couldn't free up space. Try again.");
     plain keep_section = ("Always keep on this phone", "Always keep on this phone");

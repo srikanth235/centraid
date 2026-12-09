@@ -725,6 +725,7 @@ impl Backup {
             backed_up,
             notes,
             undo_label,
+            attention: destination.pair_again,
         }
     }
 

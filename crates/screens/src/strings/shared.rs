@@ -220,6 +220,7 @@ catalog! {
     counted export_more = ("and {n} more", "and {n} more");
     plain export_entry = ("Export", "Export");
     plain export_failed = ("Could not export", "Could not export");
+    plain footer_attachments = ("Attachments", "Attachments");
     counted footer_attachments_count = ("Attachments · 1", "Attachments · {n}");
     plain people_about = ("About", "About");
     plain people_in_photo = ("People in this photo", "People in this photo");
@@ -279,11 +280,11 @@ catalog! {
     plain version_when = ("{day} · {time}", "{day} · {time}");
     plain version_as_it_was = ("As it was on {when}", "As it was on {when}");
     plain version_changed_on = ("Changed on {when}", "Changed on {when}");
+    plain version_changed_to = ("Changed on {when} to {values}", "Changed on {when} to {values}");
     plain version_read_only = ("Read only. Nothing here is saved until you restore it.", "Read only. Nothing here is saved until you restore it.");
     plain version_close = ("Close", "Close");
     plain version_restore_this = ("Restore this version", "Restore this version");
     plain version_restored = ("Earlier version restored", "Earlier version restored");
-    counted versions_summary = ("1 earlier version", "{n} earlier versions");
     counted undo_partial = ("{n} change was not undone", "{n} changes were not undone");
     plain undo_stale = ("This changed again, so it was not undone", "This changed again, so it was not undone");
     plain undone = ("Undone", "Undone");

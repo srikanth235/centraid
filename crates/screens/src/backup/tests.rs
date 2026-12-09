@@ -2183,7 +2183,7 @@ fn wi_fi_and_cellular_lists_the_three_rules_inline_with_one_picked() {
     let mut page = Page::open(paired());
     let data = page.data();
     assert_eq!(data.travel_heading, "Wi-Fi and cellular");
-    assert_eq!(data.recovery_heading, "Recovery");
+    assert_eq!(data.recovery_heading, "Recovery key");
     assert_eq!(data.rule_choices.len(), 3);
     assert!(data.rule_choices[0].picked, "Wi-Fi only is the default");
     // The three short words are the rule's, one for each sentence a member can pick.

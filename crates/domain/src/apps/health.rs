@@ -382,6 +382,40 @@ pub const WORKOUT_BY_ID: Read<WorkoutDetail> = read(
     WorkoutDetail::of,
 );
 
+/// What a workout is named from, trashed or not.
+pub const WORKOUT_NAMING: Read<WorkoutNaming> = read(
+    ReadDecl {
+        name: "health.workout_naming",
+        shape: Shape::ByKey,
+        sql: "SELECT entity.title AS title, workout.type_id AS type_id, workout.starts AS starts \
+              FROM workout JOIN entity ON entity.id = workout.id \
+              WHERE workout.id = :id",
+        params: &[param("id", ParamTy::Id)],
+        reads: &["workout"],
+        across: &["entity"],
+        bound: 1,
+        cursor: &[],
+    },
+    WorkoutNaming::of,
+);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkoutNaming {
+    pub title: String,
+    pub type_id: String,
+    pub starts: String,
+}
+
+impl WorkoutNaming {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            title: row.get("title")?,
+            type_id: id(row, "type_id")?,
+            starts: instant(row, "starts")?,
+        })
+    }
+}
+
 pub const READINGS_BY_METRIC: Read<ReadingRow> = read(
     ReadDecl {
         name: "health.readings_by_metric",
@@ -540,6 +574,7 @@ pub const READS: &[ReadDecl] = &[
     WORKOUTS.decl,
     WORKOUTS_IN_RANGE.decl,
     WORKOUT_BY_ID.decl,
+    WORKOUT_NAMING.decl,
     READINGS_BY_METRIC.decl,
     READING_BY_ID.decl,
     WORKOUT_KINDS.decl,

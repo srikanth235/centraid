@@ -42,6 +42,10 @@ catalog! {
     plain modified_month = ("Past month", "Past month");
     plain modified_year = ("Past year", "Past year");
     plain tag_any = ("Any tag", "Any tag");
+    plain no_text_to_edit = ("This document has no text to edit.", "This document has no text to edit.");
+    plain filter_section_view = ("View", "View");
+    plain view_list = ("List", "List");
+    plain view_grid = ("Grid", "Grid");
     plain filter_section_sort = ("Sort", "Sort");
     plain sort_changed_newest = ("Date changed · Newest first", "Date changed · Newest first");
     plain sort_changed_oldest = ("Date changed · Oldest first", "Date changed · Oldest first");
@@ -72,7 +76,6 @@ catalog! {
     counted docs_count = ("1 document", "{n} documents");
     counted folders_count = ("1 folder", "{n} folders");
     counted selected_count = ("1 selected", "{n} selected");
-    counted versions_summary = ("1 earlier version", "{n} earlier versions");
 
     plain menu_more = ("More", "More");
     plain menu_open = ("Open", "Open");
@@ -81,7 +84,7 @@ catalog! {
     plain menu_share = ("Share", "Share");
     plain menu_select = ("Select", "Select");
     plain menu_download = ("Download original", "Download original");
-    plain menu_versions = ("Earlier versions", "Earlier versions");
+    plain menu_versions = ("History", "History");
 
     plain fact_changed = ("Changed {day}", "Changed {day}");
     plain fact_created = ("Created", "Created");

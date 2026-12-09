@@ -2270,7 +2270,6 @@ impl RoomScreen for PersonDetail {
             let n32 = u32::try_from(count).unwrap_or(u32::MAX);
             blocks_out.push(blocks::earlier_versions(
                 &mut b.sel,
-                &shared::versions_title(EN),
                 n32,
                 Handler::Open(format!("person/{}/versions", self.id)),
             ));

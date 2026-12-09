@@ -68,6 +68,13 @@ fn load_inner(
             if kinds == ["locker_item"] {
                 batch.scope = "locker".to_owned();
             }
+            for hit in &mut batch.page.rows {
+                if hit.entity == "workout"
+                    && let Some(name) = super::health::name_of(door, &hit.id)
+                {
+                    hit.title = name;
+                }
+            }
             ui.accept_search(batch);
         }
         centraid_search::runner::Status::Ready(Err(_)) => {

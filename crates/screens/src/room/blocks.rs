@@ -416,6 +416,14 @@ impl Row {
         self
     }
 
+    #[must_use]
+    pub fn trailing_key(mut self, sel: &mut Sel, id: &str, text: &str, handler: Handler) -> Self {
+        self.0.trailing = text.to_owned();
+        self.0.trailing_tone = wire::RoomTone::Accent as i32;
+        self.0.trailing_selector_id = sel.on(id, handler);
+        self
+    }
+
     /// A switch at the trailing edge; flipping it is the row's tap.
     #[must_use]
     pub fn toggle(mut self, on: bool) -> Self {
@@ -1052,10 +1060,12 @@ pub fn confirm(sel: &mut Sel, spec: Confirm<'_>) -> wire::RoomBlock {
 
 #[must_use]
 pub fn attachments(items: Vec<wire::RoomRow>, add: Option<wire::RoomMenu>) -> wire::RoomBlock {
-    let heading = if items.is_empty() {
-        String::new()
-    } else {
+    let heading = if !items.is_empty() {
         shared::footer_attachments_count(EN, items.len() as u64)
+    } else if add.is_some() {
+        shared::footer_attachments(EN)
+    } else {
+        String::new()
     };
     block(B::Attachments(wire::RoomAttachments {
         heading,
@@ -1120,14 +1130,9 @@ pub fn says(
     }))
 }
 
-pub fn earlier_versions(
-    sel: &mut Sel,
-    summary: &str,
-    count: u32,
-    open: Handler,
-) -> wire::RoomBlock {
+pub fn earlier_versions(sel: &mut Sel, count: u32, open: Handler) -> wire::RoomBlock {
     block(B::EarlierVersions(wire::RoomEarlierVersions {
-        summary: summary.to_owned(),
+        summary: shared::versions_title(crate::strings::Locale::En),
         count,
         selector_id: sel.on("earlier", open),
     }))

@@ -838,11 +838,51 @@ fn detail_tile(
     }
 }
 
+/// Why a photo is a result when its picture and its name do not say so.
+fn match_reason(b: &mut Build<'_>, hit: &centraid_search::Target, term: &str) -> Option<String> {
+    let needle = term.to_lowercase();
+    let says = |text: &str| text.to_lowercase().contains(&needle);
+    if says(&hit.title) {
+        return None;
+    }
+    let id = Args::new().text("id", &hit.id);
+    if let Ok(albums) = b.run(&reads::PHOTO_ALBUMS, &id)
+        && let Some(album) = albums.rows.iter().find(|album| says(&album.title))
+    {
+        return Some(fill(
+            &words::search_in_album(EN),
+            &[("title", &album.title)],
+        ));
+    }
+    if let Ok(tags) = b.run(&centraid_domain::apps::notes::NOTE_TAGS, &id)
+        && let Some(tag) = tags.rows.iter().find(|tag| says(&tag.title))
+    {
+        return Some(fill(&words::search_tagged(EN), &[("title", &tag.title)]));
+    }
+    says(&hit.snippet).then(|| fill(&words::search_note(EN), &[("text", &hit.snippet)]))
+}
+
 fn search_content(b: &mut Build<'_>, term: &str, selecting: bool) -> Vec<wire::RoomBlock> {
     let hits: Vec<_> = b.ui.search_hits().to_vec();
     let mut tiles = Vec::new();
     let mut rows = Vec::new();
     for hit in &hits {
+        let reason = (hit.entity == "photo" && !hit.in_earlier_version && !selecting)
+            .then(|| match_reason(b, hit, term))
+            .flatten();
+        if let Some(reason) = reason {
+            let mut row = search_view::result_row(
+                &mut b.sel,
+                hit,
+                &format!("search/hit/{}", hit.id),
+                Handler::OpenSearchResult(format!("photos/photo/{}", hit.id)),
+            );
+            row.meta = reason;
+            row.snippet = String::new();
+            row.snippet_highlights.clear();
+            rows.push(blocks::block(wire::room_block::Kind::Row(row)));
+            continue;
+        }
         if hit.entity == "photo" && !hit.in_earlier_version {
             let Ok(answer) = b.run(&reads::BY_ID, &Args::new().text("id", &hit.id)) else {
                 continue;
@@ -979,7 +1019,7 @@ fn utilities(b: &mut Build<'_>) -> wire::RoomBlock {
             blocks::row(
                 sel,
                 "collections/free-space",
-                &words::free_up_space_review(EN),
+                &words::free_up_space_title(EN),
                 Handler::Open(FREE_SPACE.to_owned()),
             )
             .mark(blocks::glyph_mark("Archive", "slate"))
@@ -1280,19 +1320,25 @@ impl RoomScreen for LibraryPage {
         let sel_label = words::selected_count(EN, picked.len() as u64);
         let band = photos_band(b, PHOTOS);
 
-        let mut built = room(wire::RoomKind::AppPlace, PHOTOS)
-            .title(&words::title(EN))
-            .subtitle(&count_line)
-            .filter(&mut b.sel, filter_menu, b.ui)
-            .filter_icon("Menu")
-            .key(
-                &mut b.sel,
-                "header/select",
-                wire::RoomKeyRole::Verb,
-                "",
-                &shared::menu_select(EN),
-                Handler::SelectMode(true),
-            )
+        let mut frame = room(wire::RoomKind::AppPlace, PHOTOS);
+        frame = if term.is_empty() {
+            frame
+                .title(&words::title(EN))
+                .subtitle(&count_line)
+                .filter(&mut b.sel, filter_menu, b.ui)
+                .filter_icon("Menu")
+                .key(
+                    &mut b.sel,
+                    "header/select",
+                    wire::RoomKeyRole::Verb,
+                    "",
+                    &shared::menu_select(EN),
+                    Handler::SelectMode(true),
+                )
+        } else {
+            frame.title(&words::search_title(EN))
+        };
+        let mut built = frame
             .band(band)
             .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
             .selection(&mut b.sel, b.ui, &sel_label, Vec::new())
@@ -1765,7 +1811,6 @@ impl RoomScreen for PhotoViewer {
         {
             details_blocks.push(blocks::earlier_versions(
                 &mut b.sel,
-                &shared::versions_summary(EN, head.count as u64),
                 u32::try_from(head.count).unwrap_or(u32::MAX),
                 Handler::Open(format!("photos/photo/{}/versions", self.id)),
             ));
@@ -1820,6 +1865,12 @@ impl RoomScreen for PhotoViewer {
                 Handler::Tag("edited-copy".to_owned()),
             ));
         }
+        menu_items.push(blocks::menu_item(
+            &mut b.sel,
+            "viewer/menu/slideshow",
+            &words::menu_slideshow(EN),
+            Handler::Open(format!("photos/slideshow/{}", self.id)),
+        ));
         menu_items.push(blocks::menu_item(
             &mut b.sel,
             "viewer/menu/download",
@@ -2123,7 +2174,7 @@ impl RoomScreen for EditedCopyPage {
         let photo = match b.run(&reads::BY_ID, &Args::new().text("id", &self.source_id)) {
             Ok(answer) => answer.rows.into_iter().next(),
             Err(refused) => {
-                return room(wire::RoomKind::Sheet, &self.key())
+                return room(wire::RoomKind::PushedPage, &self.key())
                     .title(&words::edited_copy_title(EN))
                     .back(&mut b.sel, &words::title(EN))
                     .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
@@ -2131,14 +2182,14 @@ impl RoomScreen for EditedCopyPage {
             }
         };
         let Some(photo) = photo else {
-            return room(wire::RoomKind::Sheet, &self.key())
+            return room(wire::RoomKind::PushedPage, &self.key())
                 .title(&words::edited_copy_title(EN))
                 .back(&mut b.sel, &words::title(EN))
                 .failed(&mut b.sel, &words::not_found(EN), &shared::kit_done(EN))
                 .build();
         };
         if photo.form != "photo" {
-            return room(wire::RoomKind::Sheet, &self.key())
+            return room(wire::RoomKind::PushedPage, &self.key())
                 .title(&words::edited_copy_title(EN))
                 .back(&mut b.sel, &words::title(EN))
                 .ready(vec![blocks::prose(&words::edited_copy_source_invalid(EN))])
@@ -2151,7 +2202,7 @@ impl RoomScreen for EditedCopyPage {
             Handler::Tag("choose".to_owned()),
         )
         .into_block();
-        room(wire::RoomKind::Sheet, &self.key())
+        room(wire::RoomKind::PushedPage, &self.key())
             .title(&words::edited_copy_title(EN))
             .subtitle(&photo.title)
             .back(&mut b.sel, &words::title(EN))
