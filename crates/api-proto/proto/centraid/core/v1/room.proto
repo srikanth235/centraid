@@ -600,6 +600,11 @@ message RoomThumb {
   string ref = 1;
   string alt = 2;
   string hue_key = 3;
+  // A document's preview: the shell fetches the blob by `content_hash` (hex) and draws it with its
+  // own renderer for `media_type` (the image decoder, the PDF renderer, plain text). Empty on a
+  // photo, whose `ref` names it.
+  string content_hash = 4;
+  string media_type = 5;
 }
 
 enum RoomCheckState {

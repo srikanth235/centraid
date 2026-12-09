@@ -89,6 +89,7 @@ pub fn thumb_mark(reference: &str, alt: &str, hue_key: &str) -> wire::RoomMark {
             r#ref: reference.to_owned(),
             alt: alt.to_owned(),
             hue_key: hue_key.to_owned(),
+            ..Default::default()
         })),
     }
 }

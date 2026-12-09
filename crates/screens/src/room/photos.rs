@@ -189,6 +189,7 @@ fn strip_items(position: &Position) -> Vec<wire::RoomPhotoStripItem> {
                     ],
                 ),
                 hue_key: "photos".to_owned(),
+                ..Default::default()
             }),
             index: u32::try_from(*at).unwrap_or(u32::MAX),
             current: *at == position.index,
@@ -757,6 +758,7 @@ fn build_photo_sections(
                 r#ref: tile.id.clone(),
                 alt: label.clone(),
                 hue_key: "photos".to_owned(),
+                ..Default::default()
             }),
             duration_label: format_duration(tile.duration_s),
             starred: tile.starred,
@@ -818,6 +820,7 @@ fn detail_tile(
             r#ref: photo.id.clone(),
             alt: label.clone(),
             hue_key: "photos".to_owned(),
+            ..Default::default()
         }),
         duration_label: format_duration(photo.duration_s),
         starred: photo.starred,
@@ -1892,6 +1895,7 @@ impl RoomScreen for PhotoViewer {
                 r#ref: photo.id.clone(),
                 alt: photo.title.clone(),
                 hue_key: "photos".to_owned(),
+                ..Default::default()
             },
             Handler::Tag("details:toggle".to_owned()),
         );
@@ -2259,6 +2263,7 @@ impl RoomScreen for SlideshowStage {
                 r#ref: photo.id.clone(),
                 alt: photo.title.clone(),
                 hue_key: "photos".to_owned(),
+                ..Default::default()
             },
             Handler::Back,
         );
@@ -2703,6 +2708,7 @@ impl RoomScreen for AddPhotosToAlbum {
                         r#ref: photo.id.clone(),
                         alt: label,
                         hue_key: "photos".to_owned(),
+                        ..Default::default()
                     }),
                     duration_label: format_duration(photo.duration_s),
                     starred: photo.starred,
@@ -3105,6 +3111,7 @@ fn shelf(
             r#ref: reference.to_owned(),
             alt: title.to_owned(),
             hue_key: "photos".to_owned(),
+            ..Default::default()
         }),
         glyph: Some(mark),
         ..Default::default()

@@ -247,6 +247,7 @@ impl RoomScreen for PhotoEditor {
                 r#ref: photo.id.clone(),
                 alt: photo.title.clone(),
                 hue_key: "photos".to_owned(),
+                ..Default::default()
             }),
             aspect_milli: turned_aspect,
             quarters: self.plan.quarters % 4,

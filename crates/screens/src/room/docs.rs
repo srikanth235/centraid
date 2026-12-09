@@ -469,16 +469,16 @@ fn build_doc_row(
                     ("size", &format_bytes(doc.size)),
                 ],
             ))
-            .mark(blocks::glyph_mark(glyph, "docs"))
+            .mark(preview_mark(doc, glyph))
         }
         RowStyle::InFolder => row
             .trailing(
                 &kind_size(&doc.media_type, &doc.title, doc.size),
                 wire::RoomTone::Neutral,
             )
-            .mark(blocks::glyph_mark(
+            .mark(preview_mark(
+                doc,
                 kind_icon(super::doc_kind::kind_of(&doc.media_type, &doc.title)),
-                "docs",
             )),
     };
     if !selecting {
@@ -525,11 +525,32 @@ fn build_doc_card(
         glyph: Some(blocks::glyph(mark, "docs")),
         selected,
         menu: (!selecting).then(|| doc_row_menu(sel, prefix, doc)),
-        thumb: kind.drawn_whole().then(|| wire::RoomThumb {
-            r#ref: id.clone(),
+        thumb: preview(doc),
+    }
+}
+
+const PREVIEW_MAX_BYTES: i64 = 25 * 1024 * 1024;
+
+fn preview(doc: &reads::DocRow) -> Option<wire::RoomThumb> {
+    let kind = super::doc_kind::kind_of(&doc.media_type, &doc.title);
+    let text = doc.media_type.starts_with("text/");
+    ((kind.drawn_whole() || text) && doc.size <= PREVIEW_MAX_BYTES && !doc.blob.is_empty()).then(
+        || wire::RoomThumb {
+            r#ref: doc.id.clone(),
             alt: doc.title.clone(),
             hue_key: "docs".to_owned(),
-        }),
+            content_hash: doc.blob.clone(),
+            media_type: doc.media_type.clone(),
+        },
+    )
+}
+
+fn preview_mark(doc: &reads::DocRow, fallback: &str) -> wire::RoomMark {
+    match preview(doc) {
+        Some(thumb) => wire::RoomMark {
+            kind: Some(wire::room_mark::Kind::Thumb(thumb)),
+        },
+        None => blocks::glyph_mark(fallback, "docs"),
     }
 }
 
@@ -2261,6 +2282,8 @@ impl RoomScreen for DocDetail {
                 r#ref: self.id.clone(),
                 alt: doc.title.clone(),
                 hue_key: "docs".to_owned(),
+                content_hash: doc.blob.clone(),
+                media_type: doc.media_type.clone(),
             };
             content.push(blocks::media_block(blocks::media(
                 &mut b.sel,
