@@ -389,6 +389,14 @@ impl Row {
         self
     }
 
+    #[must_use]
+    pub fn trailing_key(mut self, sel: &mut Sel, id: &str, text: &str, handler: Handler) -> Self {
+        self.0.trailing = text.to_owned();
+        self.0.trailing_tone = wire::RoomTone::Accent as i32;
+        self.0.trailing_selector_id = sel.on(id, handler);
+        self
+    }
+
     /// A switch at the trailing edge; flipping it is the row's tap.
     #[must_use]
     pub fn toggle(mut self, on: bool) -> Self {

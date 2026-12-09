@@ -271,6 +271,7 @@ catalog! {
     plain version_when = ("{day} · {time}", "{day} · {time}");
     plain version_as_it_was = ("As it was on {when}", "As it was on {when}");
     plain version_changed_on = ("Changed on {when}", "Changed on {when}");
+    plain version_changed_to = ("Changed on {when} to {values}", "Changed on {when} to {values}");
     plain version_read_only = ("Read only. Nothing here is saved until you restore it.", "Read only. Nothing here is saved until you restore it.");
     plain version_close = ("Close", "Close");
     plain version_restore_this = ("Restore this version", "Restore this version");

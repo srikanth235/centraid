@@ -674,6 +674,8 @@ message RoomRow {
   string info_label = 69;
   // The title in state red: the row's tap ends something, behind a confirm (Disconnect Photos).
   bool destructive = 72;
+  // The trailing words as their own control (a version row's Restore); the row's tap is `selector_id`.
+  string trailing_selector_id = 77;
   repeated RoomHighlight title_highlights = 70;
   repeated RoomHighlight snippet_highlights = 71;
   // The meta line's tone (a past-due date is ALERT).
