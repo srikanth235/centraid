@@ -1,5 +1,10 @@
 package dev.centraid.android.room
 
+import dev.centraid.android.kit.rememberLargestText
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.layout.statusBarsPadding
 import dev.centraid.android.kit.AppMark
 import centraid.core.v1.RoomChip
@@ -403,6 +408,13 @@ private fun RoomStandardLayout(
                         }
                     }
                 }
+            }
+            val lead = recents.size + containers.size
+            val letters = readyBlocks.mapIndexedNotNull { index, block ->
+                block.section?.takeIf { it.rail }?.let { it.heading to lead + index }
+            }
+            if (letters.size > 1 && !rememberLargestText()) {
+                RoomIndexRail(letters, listState, Modifier.align(Alignment.CenterEnd))
             }
             if (photoLibrary) {
                 Box(
@@ -1294,5 +1306,30 @@ private fun RoomNamedBack(back: RoomBack, onTap: (String) -> Unit) {
     ) {
         CentraidIcon("ChevronLeft", tint = Surface.ink, size = 20.dp)
         KitText(back.shown, KitType.Row, Surface.ink, maxLines = 1)
+    }
+}
+
+/** People's A to Z: a letter per section down the trailing edge; a tap or a drag scrolls to it. */
+@Composable
+private fun RoomIndexRail(letters: List<Pair<String, Int>>, list: LazyListState, modifier: Modifier = Modifier) {
+    val scope = rememberCoroutineScope()
+    var height by remember { mutableIntStateOf(0) }
+    val jump: (Float) -> Unit = { y ->
+        if (height > 0) {
+            val at = (y / height * letters.size).toInt().coerceIn(0, letters.lastIndex)
+            scope.launch { list.scrollToItem(letters[at].second) }
+        }
+    }
+    Column(
+        modifier
+            .onSizeChanged { height = it.height }
+            .pointerInput(letters) { detectTapGestures { jump(it.y) } }
+            .pointerInput(letters) { detectVerticalDragGestures { change, _ -> jump(change.position.y) } }
+            .padding(horizontal = 4.dp)
+            .testTag("room-index-rail")
+            .clearAndSetSemantics { },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        letters.forEach { (letter, _) -> KitText(letter, KitType.Badge, appAccent().text, maxLines = 1) }
     }
 }
