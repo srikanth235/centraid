@@ -475,6 +475,9 @@ pub fn behind_reason(locale: Locale, zone: &str, reading: &Reading, now_ms: i64)
 /// "Friday" within the week, else "Friday 30 October".
 fn since(locale: Locale, zone: &str, at_ms: i64, now_ms: i64) -> String {
     let day = super::stale::since_day(locale, zone, at_ms);
+    if day == super::stale::since_day(locale, zone, now_ms) {
+        return crate::strings::shared::today(locale).to_lowercase();
+    }
     if now_ms - at_ms < 6 * DAY_MS {
         day.split(' ').next().unwrap_or_default().to_owned()
     } else {

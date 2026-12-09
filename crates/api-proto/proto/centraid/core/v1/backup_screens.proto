@@ -142,6 +142,8 @@ message BackupDestinationRow {
   // "Undo": set only while this phone has deletes held there that it may undo. Pressing it sends
   // `UndoHeld` for this row; the row's notes then lose the held sentence.
   string undo_label = 9;
+  // This device waits on the member (it no longer knows this phone): the row's standing is amber.
+  bool attention = 10;
 }
 
 // ONE CLASS'S PART OF THE BACKUP (#1209), finished: "In this backup" draws one per class, in
