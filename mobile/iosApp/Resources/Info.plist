@@ -75,7 +75,12 @@
 		<string>processing</string>
 	</array>
 	<key>UILaunchScreen</key>
-	<dict/>
+	<dict>
+		<key>UIColorName</key>
+		<string>CentraidSurfacePage</string>
+		<key>UIImageName</key>
+		<string>LaunchMark</string>
+	</dict>
 	<key>UTImportedTypeDeclarations</key>
 	<array>
 		<dict>

@@ -2521,6 +2521,12 @@ final class RoomStore: ObservableObject {
             UIApplication.shared.open(url, options: [:]) { [weak self] opened in
                 self?.answer(effect, instance: instance, done: opened)
             }
+        case .setAppIcon(let icon)?:
+            switch await AppIconPerformer.set(icon.name) {
+            case .done: answer(effect, instance: instance, done: true)
+            case .unsupported: answer(effect, instance: instance, failed: EffectReason.unsupported)
+            case .failed: answer(effect, instance: instance, failed: EffectReason.failed)
+            }
         case .openURL(let open)?:
             let dials = open.url.hasPrefix("tel:") || open.url.hasPrefix("sms:")
             guard let url = URL(string: dials ? open.url.replacingOccurrences(of: " ", with: "") : open.url),
@@ -2636,6 +2642,7 @@ final class RoomStore: ObservableObject {
                     else { return }
                     self.ownerContext = nil
                     self.activeOwnerCheck = nil
+                    if passed { CourtyardMoments.shared.doorsOpened() }
                     self.answer(effect, instance: instance, outcome: Self.ownerCheckOutcome(
                         available: true, errorCode: (error as? LAError)?.code.rawValue, passed: passed
                     ))

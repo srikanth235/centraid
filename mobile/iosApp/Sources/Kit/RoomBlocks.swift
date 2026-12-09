@@ -81,6 +81,8 @@ struct RoomBlockView: View {
             RoomDocCardsBlock(cards: cards, callbacks: callbacks)
         case .actions(let pills)?:
             RoomActionsBlock(pills: pills, onTap: callbacks.tap)
+        case .setup(let setup)?:
+            RoomSetupBlock(setup: setup, onTap: callbacks.tap)
         case .healthMetrics(let metrics)?:
             RoomHealthMetricsBlock(metrics: metrics, onTap: callbacks.tap)
         case .trash(let trash)?:
@@ -238,7 +240,9 @@ struct RoomMarkView: View {
         switch mark.kind {
         case .glyph(let glyph)?:
             let fill: Color? = KitHue.color(glyph.hueKey, scheme: scheme)
-            if glyph.tinted, let fill {
+            if glyph.hasMark {
+                CourtyardMark(glyph.mark, size: size)
+            } else if glyph.tinted, let fill {
                 CentraidIconView(iconKey: glyph.icon, tint: fill, size: (size * 0.5).rounded())
                     .frame(width: size, height: size)
                     .background(fill.opacity(0.16), in: Circle())
@@ -2207,16 +2211,22 @@ struct RoomProgressBlock: View {
                         .foregroundStyle(Surface.meta)
                 }
             }
-            GeometryReader { proxy in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Surface.fill)
-                    Capsule()
-                        .fill(accent.fill)
-                        .frame(width: proxy.size.width * fraction)
+            if progress.courtyard {
+                CourtyardLoader(size: 44)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityHidden(true)
+            } else {
+                GeometryReader { proxy in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Surface.fill)
+                        Capsule()
+                            .fill(accent.fill)
+                            .frame(width: proxy.size.width * fraction)
+                    }
                 }
+                .frame(height: 6)
+                .accessibilityHidden(true)
             }
-            .frame(height: 6)
-            .accessibilityHidden(true)
             if progress.hasCancel, !progress.cancel.label.isEmpty {
                 KitOutlineButton(
                     label: progress.cancel.label,
@@ -2262,14 +2272,9 @@ struct RoomWallBlock: View {
     let wall: Centraid_Core_V1_RoomWall
     let onTap: (String) -> Void
 
-    @Environment(\.appAccent) private var accent
-    @Environment(\.colorScheme) private var scheme
-
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            CentraidIconView(iconKey: "Lock", tint: accent.text, size: 30)
-                .frame(width: 64, height: 64)
-                .background(accent.wash(dark: scheme == .dark), in: Circle())
+            DoorsMark(size: 64)
                 .accessibilityHidden(true)
             Text(wall.title)
                 .kitType(.section)

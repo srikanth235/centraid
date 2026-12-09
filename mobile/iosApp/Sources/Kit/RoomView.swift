@@ -19,6 +19,7 @@ struct RoomHostView: View {
             if let shown = store.topRoom {
                 RoomView(shown: shown, store: store)
                     .id(shown.instance)
+                    .onAppear { LaunchHandoff.shared.firstScreenDrawn() }
             } else {
                 BarePaper()
             }
@@ -86,6 +87,11 @@ struct RoomView: View {
     private var room: Centraid_Core_V1_Room { shown.room }
 
     private var lockedUp: Bool { room.hasHeader && room.header.hasLockup }
+
+    private var hasSetupCard: Bool {
+        guard case .ready(let ready)? = room.state else { return false }
+        return ready.blocks.contains { if case .setup? = $0.kind { true } else { false } }
+    }
 
     /// A pushed page draws its title large at the top of its content, under the round back key, and
     /// scrolls it away with the content; a hero first (a person, a workout) is the title itself.
@@ -282,6 +288,7 @@ struct RoomView: View {
             }
         }
         .environment(\.proseCard, room.kind == .home)
+        .modifier(CourtyardLanding(selector: room.hasHeader && room.header.hasLockup ? room.header.lockup.landedSelectorID : "", hasCard: hasSetupCard, onTap: callbacks.tap))
         .background((room.kind == .systemPlace || room.plainPage ? Surface.plainPage : Surface.page).ignoresSafeArea())
         .navigationTitle(room.header.title)
         .navigationBarTitleDisplayMode(.inline)
@@ -537,7 +544,8 @@ struct RoomView: View {
                 restore: room.hasRestore ? room.restore : nil,
                 restoredAnchor: $restoredAnchor,
                 readable: readable,
-                callbacks: callbacks
+                callbacks: callbacks,
+                pullsMark: lockedUp
             )
         } else if let search {
             ScrollView {
@@ -681,6 +689,7 @@ private struct RoomReadyContent: View {
     @Binding var restoredAnchor: String
     let readable: Bool
     let callbacks: RoomCallbacks
+    var pullsMark = false
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -733,7 +742,9 @@ private struct RoomReadyContent: View {
                     }
                     .readableColumn(readable)
                     .padding(.bottom, 16)
+                    .modifier(PullToTurn(on: pullsMark))
                 }
+                .coordinateSpace(name: PullToTurn.space)
                 .scrollDismissesKeyboard(.interactively)
                 .contentMargins(.bottom, 12, for: .scrollContent)
                 .softBottomScrollEdge()
@@ -859,6 +870,7 @@ private struct RoomReadyContent: View {
     private func blockAnchor(_ block: Centraid_Core_V1_RoomBlock) -> String {
         switch block.kind {
         case .row(let row)?: return row.selectorID
+        case .setup?: return "room-setup"
         case .section(let section)?: return section.selectorID
         case .figure(let figure)?: return figure.selectorID
         case .choice(let choice)?: return choice.selectorID

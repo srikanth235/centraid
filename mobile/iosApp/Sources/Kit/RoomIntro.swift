@@ -6,37 +6,44 @@ struct RoomIntroBlock: View {
     let intro: Centraid_Core_V1_RoomIntro
     let onTap: (String) -> Void
 
-    private static let markSize: CGFloat = 104
+    private static let markSize: CGFloat = 72
+
+    @Environment(\.launchHandoff) private var handoff
+    @State private var pageHeight: CGFloat = 0
 
     var body: some View {
-        VStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
             mark
             Text(intro.title)
                 .kitType(.title)
                 .foregroundStyle(Surface.ink)
-                .multilineTextAlignment(.center)
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
+                .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("kit-header-title")
-                .padding(.top, 28)
-                .padding(.bottom, 8)
+                .padding(.top, 22)
             if !intro.body.isEmpty {
                 Text(intro.body)
                     .kitType(.row)
-                    .foregroundStyle(Surface.meta)
-                    .multilineTextAlignment(.center)
+                    .foregroundStyle(Surface.body)
                     .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 10)
             }
-            VStack(alignment: .leading, spacing: 22) {
-                ForEach(Array(intro.points.enumerated()), id: \.offset) { _, point in
+            VStack(spacing: 0) {
+                ForEach(Array(intro.points.enumerated()), id: \.offset) { index, point in
+                    if index > 0 {
+                        Rectangle()
+                            .fill(Surface.line)
+                            .frame(height: CentraidGeometry.hairline)
+                            .padding(.leading, 60)
+                    }
                     pointRow(point)
+                        .modifier(CourtyardRise(index: index))
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 36)
+            .kitBorderedCard()
+            .padding(.top, 30)
             Spacer(minLength: 32)
-            VStack(spacing: 10) {
+            VStack(spacing: 8) {
                 if intro.hasPrimary {
                     KitInkButton(label: intro.primary.label, identifier: intro.primary.selectorID) {
                         onTap(intro.primary.selectorID)
@@ -47,7 +54,7 @@ struct RoomIntroBlock: View {
                         Text(intro.secondary.label)
                             .centraidType("sheetKey")
                             .foregroundStyle(Surface.ink)
-                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .frame(maxWidth: .infinity, minHeight: 48)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -55,40 +62,46 @@ struct RoomIntroBlock: View {
                 }
             }
         }
-        .padding(.horizontal, 32)
+        .padding(.horizontal, 24)
         .padding(.top, 40)
         .padding(.bottom, 24)
-        .containerRelativeFrame(.vertical, alignment: .top) { height, _ in height }
+        .frame(minHeight: pageHeight, alignment: .top)
+        .background {
+            Color.clear
+                .containerRelativeFrame(.vertical)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pageHeight = $0 }
+        }
     }
 
     private var mark: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: Self.markSize * 27 / 120)
-                .fill(Surface.card)
-            RoundedRectangle(cornerRadius: Self.markSize * 27 / 120)
-                .strokeBorder(Surface.border, lineWidth: 1.5)
-            CentraidMark(size: Self.markSize * 92 / 120)
-        }
-        .frame(width: Self.markSize, height: Self.markSize)
-        .accessibilityElement()
-        .accessibilityLabel("Centraid")
+        CentraidMark(size: Self.markSize)
+            .opacity(handoff.hidesTarget ? 0 : 1)
+            .launchTarget(isMark: true)
+            .accessibilityElement()
+            .accessibilityLabel("Centraid")
     }
 
     private func pointRow(_ point: Centraid_Core_V1_RoomIntroPoint) -> some View {
-        HStack(alignment: .top, spacing: 16) {
-            CentraidIconView(iconKey: point.glyph.icon, tint: Surface.ink, size: 20)
-                .frame(width: 40, height: 40)
-                .background(Surface.fill, in: RoundedRectangle(cornerRadius: 12))
+        HStack(spacing: 14) {
+            if point.glyph.hasMark {
+                CourtyardMark(point.glyph.mark, size: 30)
+            } else {
+                CentraidIconView(iconKey: point.glyph.icon, tint: Surface.ink, size: 20)
+                    .frame(width: 30, height: 30)
+            }
             VStack(alignment: .leading, spacing: 2) {
                 Text(point.title)
                     .centraidType("sheetKey")
                     .foregroundStyle(Surface.ink)
                 Text(point.body)
-                    .kitType(.row)
+                    .kitType(.meta)
                     .foregroundStyle(Surface.meta)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 13)
         .accessibilityElement(children: .combine)
     }
 }
