@@ -1020,6 +1020,7 @@ private struct PhotoViewerView: View {
                 Color.clear.frame(width: CentraidGeometry.targetMinCoarse, height: 1)
             }
         }
+        .dynamicTypeSize(...Theme.reflowSize)
         .padding(.horizontal, 20)
         .padding(.top, 8)
         .padding(.bottom, 8)

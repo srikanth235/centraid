@@ -685,6 +685,32 @@ fn a_restored_vaults_own_directory_is_a_holding_keyed_at_the_restores_index() {
 }
 
 #[test]
+fn a_restored_vault_is_marked_welcomed_so_a_restore_never_ends_on_welcome() {
+    let dir = scratch();
+    let id = lay_down(&dir, "0a1b2c3d4e5f6071", "Restored");
+    let shelf_dir = dir.join("shelf");
+    std::fs::create_dir_all(&shelf_dir).expect("a shelf directory");
+    let mut phone = Phone::on(&shelf_dir, None);
+    phone.keep_seed();
+    phone.launch();
+    let laid = phone.dir.join("0a1b2c3d4e5f6071");
+    std::fs::rename(dir.join("0a1b2c3d4e5f6071"), &laid).expect("moved in");
+    let flag = laid
+        .join(format!("{}.device", files::VAULT_FILE))
+        .join("welcome.seen");
+    assert!(!flag.exists(), "a backup carries no device store");
+    let path = laid.join(files::VAULT_FILE).to_string_lossy().into_owned();
+    let adopted = phone.adopt_restored(&[Restored {
+        path,
+        index: 0,
+        own: None,
+    }]);
+    assert_eq!(adopted.value, 1);
+    assert_eq!(phone.ids(), [id]);
+    assert!(flag.exists(), "the restored vault is shown Home, not Welcome");
+}
+
+#[test]
 fn a_restored_vault_this_phone_already_holds_is_not_added_twice() {
     let dir = scratch();
     let id = lay_down(&dir, "a", "A");
