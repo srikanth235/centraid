@@ -547,7 +547,7 @@ struct CalendarGridCanvasView: View {
                 }
             }
         }
-        .frame(maxHeight: dynamicTypeSize >= Theme.reflowSize ? .infinity : CentraidGeometry.targetMinCoarse * 4.5)
+        .frame(maxHeight: CentraidGeometry.targetMinCoarse * (dynamicTypeSize >= Theme.reflowSize ? 3 : 4.5))
         .contentShape(Rectangle())
         .onLongPressGesture(minimumDuration: 0.45) {
             emitCreate(day: day, minute: 0, allDay: true)
@@ -703,9 +703,9 @@ struct CalendarGridCanvasView: View {
             .padding(.horizontal, CentraidGeometry.pageMargin)
             .padding(.top, 8)
             .padding(.bottom, 2)
-            if grid.overdue.count > Self.overdueRowsShown {
+            if grid.overdue.count > overdueRowsShown {
                 ScrollView { VStack(spacing: 0) { rows } }
-                    .frame(height: overdueRowHeight * CGFloat(Self.overdueRowsShown))
+                    .frame(height: overdueRowHeight * CGFloat(overdueRowsShown))
                     .clipped()
             } else {
                 rows
@@ -714,7 +714,9 @@ struct CalendarGridCanvasView: View {
         .overlay(alignment: .bottom) { KitHairline() }
     }
 
-    private static let overdueRowsShown = 3
+    /// AT THE LARGEST TEXT THE LANE SHOWS TWO ROWS' HEIGHT and scrolls (a wrapped row whole, the next one
+    /// peeking), so the hours keep a share of the screen.
+    private var overdueRowsShown: Int { dynamicTypeSize >= Theme.reflowSize ? 2 : 3 }
     @ScaledMetric(relativeTo: .body) private var overdueRowHeight: CGFloat = 40
 
     private func overdueRow(item: Centraid_Core_V1_RoomCalendarItem) -> some View {

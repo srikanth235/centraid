@@ -36,7 +36,7 @@ struct ChatComposerView: View {
                         .disabled(!enabled)
                 }
                 TextField(words.placeholder, text: $text, axis: .vertical)
-                    .font(.system(size: 16))
+                    .kitScaledFont(16)
                     .foregroundStyle(Surface.ink)
                     .lineLimit(1...6)
                     .focused($focused)

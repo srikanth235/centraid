@@ -30,6 +30,8 @@ struct RoomCategoryGridBlock: View {
         .padding(.bottom, 12)
     }
 
+    @ScaledMetric(relativeTo: .subheadline) private var chip: CGFloat = 30
+
     private func fill(_ list: Centraid_Core_V1_RoomCategoryTile) -> Color {
         CanvasHue.color(for: list.glyph.hueKey, scheme: scheme, accent: accent)
     }
@@ -40,8 +42,8 @@ struct RoomCategoryGridBlock: View {
                 HStack(alignment: .top) {
                     Circle()
                         .fill(fill(list))
-                        .frame(width: 30, height: 30)
-                        .overlay(CentraidIconView(iconKey: list.glyph.icon, tint: .white, size: 15))
+                        .frame(width: min(chip, 60), height: min(chip, 60))
+                        .overlay(CentraidIconView(iconKey: list.glyph.icon, tint: .white, size: (min(chip, 60) / 2).rounded()))
                     Spacer(minLength: 4)
                     Text(list.countLabel)
                         .font(.system(.title2, design: .default).weight(.bold))

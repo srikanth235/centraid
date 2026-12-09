@@ -33,6 +33,7 @@ private struct RoomHealthMetricCard: View {
     let onTap: (String) -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .footnote) private var glyphSide: CGFloat = 14
 
     private var accent: AppAccent { AppAccent("health") }
 
@@ -44,7 +45,7 @@ private struct RoomHealthMetricCard: View {
         return layout {
             HStack(spacing: 6) {
                 if !metric.icon.isEmpty {
-                    CentraidIconView(iconKey: metric.icon, tint: accent.text, size: metric.wide ? 16 : 14)
+                    CentraidIconView(iconKey: metric.icon, tint: accent.text, size: min(glyphSide + (metric.wide ? 2 : 0), 32))
                 }
                 Text(metric.label)
                     .kitType(.meta)

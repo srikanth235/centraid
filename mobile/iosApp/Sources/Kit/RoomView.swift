@@ -67,9 +67,11 @@ struct RoomView: View {
     @Environment(\.dynamicTypeSize) private var bandTypeSize
 
     /// AT THE LARGEST TEXT AN APP'S BAND FOLDS to the current tab and More, the other tabs in the sheet
-    /// (owner, #1273: the board's Docs and Health at the largest size).
+    /// (owner, #1273: the board's Docs and Health at the largest size). Home's own band has no Home
+    /// key and keeps Home, Chat and Backup, as `LargeTextHome` draws it.
     private var bandFolded: Bool {
         bandTypeSize >= Theme.reflowSize && room.hasBand && room.band.tabs.count > 2
+            && !room.band.homeSelectorID.isEmpty
             && !(room.band.homeSelectorID.isEmpty && room.band.searchSelectorID.isEmpty
                 && !room.band.hasMore && room.band.moreSelectorID.isEmpty)
     }
@@ -735,6 +737,7 @@ private struct RoomReadyContent: View {
                 .overlay(alignment: .trailing) {
                     if !railSections.isEmpty {
                         IndexRail(letters: railSections) { proxy.scrollTo($0, anchor: .top) }
+                            .dynamicTypeSize(...Theme.reflowSize)
                     }
                 }
             }
