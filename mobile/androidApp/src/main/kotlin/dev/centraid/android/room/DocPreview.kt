@@ -41,6 +41,8 @@ internal fun rememberDocPreview(thumb: RoomThumb?): DocPreview? {
     val cache = LocalContext.current.cacheDir
     val hash = thumb?.content_hash.orEmpty()
     val type = thumb?.media_type.orEmpty()
+    val lines = thumb?.text.orEmpty()
+    if (lines.isNotEmpty()) return DocPreview.Lines(lines)
     var preview by remember(hash, type) { mutableStateOf<DocPreview?>(null) }
     LaunchedEffect(hash, type) {
         if (hash.isEmpty()) return@LaunchedEffect

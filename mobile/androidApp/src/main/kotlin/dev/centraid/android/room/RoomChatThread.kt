@@ -423,8 +423,11 @@ private fun ChatMessage(message: RoomChatMessage, onTap: (String) -> Unit) {
             modifier = Modifier.fillMaxWidth(),
         )
     }
-    if (!message.mine && message.actions.isNotEmpty()) {
-        Row(Modifier.fillMaxWidth().offset(x = (-12).dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    if (message.actions.isNotEmpty()) {
+        Row(
+            Modifier.fillMaxWidth().offset(x = if (message.mine) 12.dp else (-12).dp),
+            horizontalArrangement = if (message.mine) Arrangement.spacedBy(4.dp, Alignment.End) else Arrangement.spacedBy(4.dp),
+        ) {
             message.actions.forEach { action ->
                 Box(
                     Modifier
