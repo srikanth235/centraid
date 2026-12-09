@@ -6,6 +6,7 @@ struct RoomCallbacks {
     let scrolled: (String, UInt32) -> Void
     let canvas: (Centraid_Core_V1_RoomCanvasEvent) -> Void
     let photoPaths: (@MainActor ([String]) async -> [String: String])?
+    let documentFile: (@MainActor (String) async -> String?)?
     let photoScope: String
 }
 
@@ -295,8 +296,9 @@ struct RoomThumbMark: View {
                 if let path {
                     ContentImage(path: path)
                 } else {
-                    CentraidIconView(iconKey: "Image", tint: Surface.meta, size: size * 0.5)
+                    CentraidIconView(iconKey: thumb.contentHash.isEmpty ? "Image" : "File", tint: Surface.meta, size: size * 0.5)
                 }
+                if !thumb.contentHash.isEmpty { DocPreviewView(thumb: thumb) }
             }
             .clipShape(shape)
             .accessibilityLabel(thumb.alt)
@@ -313,6 +315,10 @@ private struct RoomPageTitleKey: EnvironmentKey {
     static let defaultValue = ""
 }
 
+private struct RoomDocumentFileKey: EnvironmentKey {
+    static let defaultValue: (@MainActor (String) async -> String?)? = nil
+}
+
 private struct RoomPhotoPathsKey: EnvironmentKey {
     static let defaultValue: (@MainActor ([String]) async -> [String: String])? = nil
 }
@@ -322,6 +328,11 @@ extension EnvironmentValues {
     var roomPageTitle: String {
         get { self[RoomPageTitleKey.self] }
         set { self[RoomPageTitleKey.self] = newValue }
+    }
+
+    var roomDocumentFile: (@MainActor (String) async -> String?)? {
+        get { self[RoomDocumentFileKey.self] }
+        set { self[RoomDocumentFileKey.self] = newValue }
     }
 
     /// How a row's photo finds its content path (the room's own resolver).
@@ -816,11 +827,26 @@ struct RoomRowBlock: View {
             }
         }
 
-        if markSelectorID.isEmpty {
-            content
-        } else {
-            content.accessibilityAction(named: Text(KitWords.toggleMark(label: row.title))) {
-                onTap(markSelectorID)
+        VStack(alignment: .leading, spacing: 0) {
+            if markSelectorID.isEmpty {
+                content
+            } else {
+                content.accessibilityAction(named: Text(KitWords.toggleMark(label: row.title))) {
+                    onTap(markSelectorID)
+                }
+            }
+            if row.menuInline, row.hasMenu {
+                KitWrapLayout(spacing: 8, lineSpacing: 8) {
+                    ForEach(Array(row.menu.sections.flatMap(\.items).enumerated()), id: \.offset) { _, item in
+                        KitOutlineButton(label: item.label, tone: item.destructive ? "net" : "text") {
+                            onTap(item.selectorID)
+                        }
+                        .disabled(!item.enabled)
+                        .accessibilityIdentifier(item.selectorID)
+                    }
+                }
+                .padding(.horizontal, CentraidGeometry.pageMargin)
+                .padding(.bottom, 12)
             }
         }
     }
@@ -1912,6 +1938,7 @@ struct RoomMediaBlock: View {
                         .aspectRatio(ratio, contentMode: .fit)
                         .overlay {
                             CentraidIconView(iconKey: mediaIcon, tint: Surface.meta, size: 28)
+                            if !media.thumb.contentHash.isEmpty { DocPreviewView(thumb: media.thumb) }
                         }
                 }
                 if !media.durationLabel.isEmpty {
@@ -2383,6 +2410,7 @@ private struct RoomDocCardView: View {
                                 size: 28
                             )
                         }
+                        if card.hasThumb { DocPreviewView(thumb: card.thumb) }
                     }
                     .clipShape(shape)
                     .overlay(alignment: .bottomLeading) {

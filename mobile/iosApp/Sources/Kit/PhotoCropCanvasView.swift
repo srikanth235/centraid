@@ -31,11 +31,12 @@ struct PhotoCropCanvasView: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            if !crop.hint.isEmpty {
+            if !crop.sliderOnly, !crop.hint.isEmpty {
                 Text(crop.hint)
                     .kitType(.meta)
                     .foregroundStyle(Surface.meta)
             }
+            if !crop.sliderOnly {
             GeometryReader { proxy in
                 let frame = fitted(in: proxy.size)
                 let live = liveCrop(in: frame)
@@ -57,6 +58,8 @@ struct PhotoCropCanvasView: View {
                 .accessibilityIdentifier(crop.selectorID)
             }
             .frame(minHeight: 240)
+            }
+            if !crop.straightenLabel.isEmpty {
             VStack(spacing: 4) {
                 Text(crop.straightenLabel)
                     .kitType(.meta)
@@ -70,6 +73,7 @@ struct PhotoCropCanvasView: View {
                 .accessibilityIdentifier("\(crop.selectorID)-straighten")
             }
             .padding(.horizontal, CentraidGeometry.pageMargin)
+            }
         }
         .padding(.vertical, 8)
         .onAppear { straighten = Double(crop.straighten) }

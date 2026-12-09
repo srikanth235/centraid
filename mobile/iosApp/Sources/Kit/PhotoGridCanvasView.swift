@@ -598,7 +598,7 @@ private struct PhotoTileView: View {
 
     var body: some View {
         Button {
-            if !tile.selectorID.isEmpty {
+            if !tile.selectorID.isEmpty, !tile.existing {
                 onTap(tile.selectorID)
             }
         } label: {
@@ -611,6 +611,7 @@ private struct PhotoTileView: View {
             }
             .frame(width: item.side, height: item.side)
             .clipped()
+            .overlay { if tile.existing { Surface.page.opacity(0.55) } }
             .overlay(alignment: .bottomLeading) {
                 if tile.starred {
                     CentraidIconView(iconKey: "Star", tint: Color.white, size: 12, solid: true)
@@ -629,6 +630,11 @@ private struct PhotoTileView: View {
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(Color.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                    if tile.existing {
+                        CentraidIconView(iconKey: "Check", tint: Surface.page, size: 12)
+                            .frame(width: 22, height: 22)
+                            .background(Surface.meta, in: Circle())
                     }
                     if tile.selected {
                         CentraidIconView(iconKey: "Check", tint: accent.onFill, size: 12)

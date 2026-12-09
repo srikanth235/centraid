@@ -142,6 +142,18 @@ struct WordsEntryView: View {
             ) {
                 WordsHead(title: state.title, lead: state.body)
 
+                if !state.recordsLabel.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(state.recordsLabel).kitType(.meta).foregroundStyle(Surface.body)
+                        ProgressView(value: Double(min(state.recordsMilli, 1000)), total: 1000)
+                            .tint(AppAccent.shell.fill)
+                        Text(state.recordsValue).kitType(.meta).foregroundStyle(Surface.meta)
+                    }
+                    .padding(.top, 16)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("words-records")
+                }
+
                 // A HELD KEY IS ALREADY HERE: say so, and where it came from.
                 if held {
                     WordsHeldCard(found: state.heldFound, place: state.heldPlace)
