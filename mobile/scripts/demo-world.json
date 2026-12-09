@@ -422,7 +422,7 @@
     {"run": "thread.save_turn", "key": "chat3", "bind": "/thread_id", "at": "today-2T08:00", "input": {"scope_app": "health", "turn": {"question": {"text": "How did I sleep this week?"}, "answer": {"outcome": "answered", "text": "You averaged 7 hours 15 minutes, a little above your typical week.", "cards": []}}}},
     {"run": "locker.add_item", "key": "dropbox", "as": "locker item", "id_field": "item_id", "at": "today-2T09:00", "input": {"type": "login", "title": "Dropbox", "fields": [{"field_key": "username", "value": "sara.reid@example.com"}, {"field_key": "password", "value": "Shared-Pass#2026"}, {"field_key": "url", "value": "https://dropbox.example.com"}]}},
     {"run": "locker.add_item", "key": "notion", "as": "locker item", "id_field": "item_id", "at": "today-2T09:05", "input": {"type": "login", "title": "Notion", "fields": [{"field_key": "username", "value": "sara.reid@example.com"}, {"field_key": "password", "value": "Shared-Pass#2026"}, {"field_key": "url", "value": "https://notion.example.com"}]}},
-    {"run": "container.create", "key": "f_taxes_proofs", "as": "folder", "at": "today-60T09:30", "input": {"kind": "folder", "title": "Proofs", "parent_id": "@f_taxes"}},
+    {"run": "container.create", "key": "f_taxes_proofs", "as": "folder", "at": "today-60T09:30", "input": {"kind": "folder", "title": "Proofs", "parent": "@f_taxes"}},
     {"run": "document.add", "key": "proof_80c", "as": "document", "at": "today-59T10:00", "input": {"title": "80C proof", "blob": {"$blob": {"pdf": {"title": "80C proof", "size": 61440}}}, "folder_id": "@f_taxes_proofs"}},
     {"run": "entity.retitle", "at": "today-20T10:00", "input": {"id": "@proof_80c", "title": "80C investment proof"}}
   ]
