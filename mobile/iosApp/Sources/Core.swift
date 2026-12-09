@@ -79,6 +79,8 @@ actor Core {
     private nonisolated let changeSink: AsyncStream<Centraid_Core_V1_ChangeEvent>.Continuation
     nonisolated let notifyUpdates: AsyncStream<Centraid_Core_V1_ScheduleNotifications>
     private nonisolated let notifySink: AsyncStream<Centraid_Core_V1_ScheduleNotifications>.Continuation
+    nonisolated let restoreBytes: AsyncStream<Centraid_Core_V1_RestoreBytes>
+    private nonisolated let restoreSink: AsyncStream<Centraid_Core_V1_RestoreBytes>.Continuation
 
     private init(raw: Raw) {
         self.raw = raw
@@ -97,6 +99,9 @@ actor Core {
         let notify = AsyncStream<Centraid_Core_V1_ScheduleNotifications>.makeStream()
         notifyUpdates = notify.stream
         notifySink = notify.continuation
+        let restore = AsyncStream<Centraid_Core_V1_RestoreBytes>.makeStream()
+        restoreBytes = restore.stream
+        restoreSink = restore.continuation
     }
 
     /// Open the front core over the vault directory. Blocking: call from a
@@ -195,6 +200,7 @@ actor Core {
         let effectStream = self.effectSink
         let changeStream = self.changeSink
         let notifySink = self.notifySink
+        let restoreSink = self.restoreSink
         let stopping = stoppingPump
         let pending = pendingCalls
         pending.enter()
@@ -223,6 +229,8 @@ actor Core {
                         changeStream.yield(change)
                     case .notify(let schedule)?:
                         notifySink.yield(schedule)
+                    case .restoreBytes(let bytes)?:
+                        restoreSink.yield(bytes)
                     default:
                         break
                     }
@@ -233,6 +241,7 @@ actor Core {
             effectStream.finish()
             changeStream.finish()
             notifySink.finish()
+            restoreSink.finish()
         }
         thread.name = "dev.centraid.core.events"
         thread.start()

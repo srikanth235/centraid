@@ -480,13 +480,30 @@ private fun RoomStandardLayout(
                 when {
                     room.selection?.on == true -> RoomSelectionSlot(room.selection!!, onTap)
                     room.search?.open_ == true -> RoomSearchSlot(room.search!!, onTap, onChange)
-                    room.foot != null -> InkButton(
-                        label = room.foot!!.label,
-                        enabled = room.foot!!.enabled,
-                        testTag = room.foot!!.selector_id,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                        onPress = { onTap(room.foot!!.selector_id) },
-                    )
+                    room.foot != null -> Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        if (room.foot_caption.isNotEmpty()) {
+                            KitText(
+                                room.foot_caption,
+                                KitType.Meta,
+                                Surface.meta,
+                                Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("room-foot-caption"),
+                            )
+                        }
+                        InkButton(
+                            label = room.foot!!.label,
+                            enabled = room.foot!!.enabled,
+                            testTag = room.foot!!.selector_id,
+                            onPress = { onTap(room.foot!!.selector_id) },
+                        )
+                        if (room.foot_note.isNotEmpty()) {
+                            KitText(
+                                room.foot_note,
+                                KitType.Meta,
+                                Surface.meta,
+                                Modifier.fillMaxWidth().padding(top = 8.dp).testTag("room-foot-note"),
+                            )
+                        }
+                    }
                     room.action_bar != null -> RoomActionBarSlot(room.action_bar!!, onTap)
                     showBand -> {
                         val zoom = room.ready?.blocks?.firstOrNull()?.photo_grid
@@ -688,7 +705,10 @@ internal fun RoomHeaderSlot(
             Spacer(Modifier.weight(1f))
         } else {
             if (appMark in APP_MARKS) AppMark(appMark, size = 28.dp)
-            Column(Modifier.weight(1f)) {
+            Column(
+                Modifier.weight(1f),
+                horizontalAlignment = if (kind == RoomKind.ROOM_KIND_EDITOR) Alignment.CenterHorizontally else Alignment.Start,
+            ) {
             val overMedia = LocalOverMedia.current
             if (header.title.isNotEmpty()) {
                 KitText(

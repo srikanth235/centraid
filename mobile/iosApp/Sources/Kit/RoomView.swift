@@ -197,6 +197,7 @@ struct RoomView: View {
                 store.sendCanvas(instance: shown.instance, event: event)
             },
             photoPaths: { refs in await store.photoContentPaths(refs, instance: shown.instance) },
+            documentFile: { hash in await store.documentFile(hash) },
             photoScope: "\(store.photoContentScope.uuidString):\(shown.instance)"
         )
     }
@@ -208,6 +209,7 @@ struct RoomView: View {
         .privacySensitive(room.secure)
         .appAccent(room.hueKey)
         .environment(\.roomPhotoPaths, callbacks.photoPaths)
+        .environment(\.roomDocumentFile, callbacks.documentFile)
         .environment(\.photoScroll, photoScroll)
         .environment(\.overMedia, photoLibrary)
         .environment(\.roomPageTitle, titleInContent && !heroFirst ? room.header.title : "")
@@ -551,10 +553,24 @@ struct RoomView: View {
             } else if room.hasActionBar {
                 RoomActionBarView(bar: room.actionBar, onTap: callbacks.tap)
             } else if room.hasFoot {
-                KitInkButton(label: room.foot.label, identifier: room.foot.selectorID) {
-                    callbacks.tap(room.foot.selectorID)
+                VStack(alignment: .leading, spacing: 8) {
+                    if !room.footCaption.isEmpty {
+                        Text(room.footCaption)
+                            .kitType(.meta)
+                            .foregroundStyle(Surface.meta)
+                            .accessibilityIdentifier("room-foot-caption")
+                    }
+                    KitInkButton(label: room.foot.label, identifier: room.foot.selectorID) {
+                        callbacks.tap(room.foot.selectorID)
+                    }
+                    .disabled(!room.foot.enabled)
+                    if !room.footNote.isEmpty {
+                        Text(room.footNote)
+                            .kitType(.meta)
+                            .foregroundStyle(Surface.meta)
+                            .accessibilityIdentifier("room-foot-note")
+                    }
                 }
-                .disabled(!room.foot.enabled)
                 .padding(.horizontal, CentraidGeometry.pageMargin)
                 .padding(.vertical, 12)
             } else if room.hasSearch, room.search.open {

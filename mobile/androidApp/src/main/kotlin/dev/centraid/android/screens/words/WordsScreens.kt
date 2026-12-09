@@ -1,5 +1,6 @@
 package dev.centraid.android.screens.words
 
+import androidx.compose.material3.LinearProgressIndicator
 import centraid.core.v1.WordsDismissed
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.DisposableEffect
@@ -332,6 +333,20 @@ internal fun WordsEntryScreen(
         },
     ) {
         WordsHead(state.title, state.body)
+        if (state.records_label.isNotEmpty()) {
+            Column(Modifier.fillMaxWidth().padding(top = 16.dp).testTag("words-records"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                KitText(state.records_label, KitType.Meta, Surface.body)
+                LinearProgressIndicator(
+                    progress = { state.records_milli.coerceIn(0, 1000) / 1000f },
+                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                    color = appAccent().fill,
+                    trackColor = Surface.border,
+                    gapSize = 0.dp,
+                    drawStopIndicator = {},
+                )
+                KitText(state.records_value, KitType.Meta, Surface.meta)
+            }
+        }
         // A HELD KEY IS ALREADY HERE: say so, and where it came from.
         if (held) WordsHeldCard(state.held_found, state.held_place)
         // OFFER: which backup opens and which does not, one card of rows.

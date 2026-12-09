@@ -512,7 +512,7 @@ pub(super) fn task_row_full(
     }
     if !selecting {
         row = row
-            .mark(blocks::check_mark(
+            .mark(blocks::round_hued_check_mark(
                 sel,
                 &format!("{prefix}/{id}/check"),
                 if is_done {
@@ -520,6 +520,7 @@ pub(super) fn task_row_full(
                 } else {
                     wire::RoomCheckState::Off
                 },
+                "app.reminders",
                 Handler::Act(check_act),
             ))
             .menu(menu)
@@ -527,12 +528,14 @@ pub(super) fn task_row_full(
                 sel,
                 &format!("{prefix}/{id}/swipe/details"),
                 &shared::kit_details(EN),
+                "Info",
                 Handler::Open(format!("reminders/task/{id}")),
             )
             .swipe_before(
                 sel,
                 &format!("{prefix}/{id}/swipe/star"),
                 &star_label,
+                "Star",
                 Handler::Act(star_act),
             )
             .swipe(

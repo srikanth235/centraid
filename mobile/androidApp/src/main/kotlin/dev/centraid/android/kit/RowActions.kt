@@ -27,6 +27,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -58,6 +60,8 @@ public data class KitRowAction(
     val menuOnly: Boolean = false,
     /** A full swipe performs it: only the move to the trash, which Undo and the trash cover. */
     val fullSwipe: Boolean = false,
+    /** The glyph drawn above the label on the swipe key; empty draws the label alone. */
+    val icon: String = "",
     val onPress: () -> Unit,
 ) {
     public enum class Tone {
@@ -142,7 +146,10 @@ public fun KitSwipeRow(
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(action.label, style = kitTextStyle(KitType.Meta), color = Color.White, maxLines = 2, textAlign = TextAlign.Center)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        if (action.icon.isNotEmpty()) CentraidIcon(iconKey = action.icon, tint = Color.White, size = 20.dp)
+                        Text(action.label, style = kitTextStyle(KitType.Meta), color = Color.White, maxLines = 2, textAlign = TextAlign.Center)
+                    }
                 }
             }
         }

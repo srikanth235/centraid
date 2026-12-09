@@ -130,6 +130,8 @@ struct KitChipFace: View {
     let selected: Bool
     var chevron: Bool = false
     var trailingIcon: String = ""
+    /// Hugs its label with a short margin, for a row of equal chips that must share one line.
+    var tight = false
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isEnabled) private var enabled
@@ -162,7 +164,7 @@ struct KitChipFace: View {
                 CentraidIconView(iconKey: trailingIcon, tint: faint, size: 10)
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, tight ? 4 : 12)
         .frame(minHeight: 32)
         .background(Capsule().fill(Theme.color(selected ? "bgSunken" : "bg", scheme)))
         .overlay(
@@ -184,13 +186,15 @@ struct KitChip: View {
     var count: String = ""
     let selected: Bool
     var chevron: Bool = false
+    var tight = false
     var spoken: String = ""
     var identifier: String = ""
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            KitChipFace(label: label, count: count, selected: selected, chevron: chevron)
+            KitChipFace(label: label, count: count, selected: selected, chevron: chevron, tight: tight)
+                .frame(maxWidth: tight ? .infinity : nil)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(spoken.isEmpty ? label : spoken)
@@ -225,7 +229,13 @@ struct KitSegmented<Key: Hashable>: View {
     private var stacked: Bool { fills && dynamicTypeSize >= Theme.reflowSize }
 
     var body: some View {
-        let layout = stacked ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 2))
+        // FOUR OR MORE CHOICES STACK TWO TO A ROW (LargeTextHealth): a range picker stays a compact
+        // card, so the chart under it is still on screen.
+        let layout = stacked
+            ? (options.count >= 4
+                ? AnyLayout(TwoUpLayout(spacing: 2))
+                : AnyLayout(VStackLayout(spacing: 2)))
+            : AnyLayout(HStackLayout(spacing: 2))
         layout {
             ForEach(Array(options.enumerated()), id: \.offset) { _, option in
                 segment(option.key, option.label)
@@ -535,5 +545,41 @@ struct KitProgressBar: View {
         .clipShape(shape)
         .accessibilityElement(children: .ignore)
         .accessibilityValue("\(Int((clamped * 100).rounded())) percent")
+    }
+}
+
+/// Children in rows of two, each as wide as half the row.
+private struct TwoUpLayout: Layout {
+    let spacing: CGFloat
+
+    private func cell(_ width: CGFloat) -> CGFloat { max(0, (width - spacing) / 2) }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 320
+        let each = cell(width)
+        var height: CGFloat = 0
+        for start in stride(from: 0, to: subviews.count, by: 2) {
+            let row = subviews[start..<min(start + 2, subviews.count)]
+            let tall = row.map { $0.sizeThatFits(ProposedViewSize(width: each, height: nil)).height }.max() ?? 0
+            height += tall + (start == 0 ? 0 : spacing)
+        }
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let each = cell(bounds.width)
+        var y = bounds.minY
+        for start in stride(from: 0, to: subviews.count, by: 2) {
+            let row = Array(subviews[start..<min(start + 2, subviews.count)])
+            let tall = row.map { $0.sizeThatFits(ProposedViewSize(width: each, height: nil)).height }.max() ?? 0
+            for (offset, view) in row.enumerated() {
+                view.place(
+                    at: CGPoint(x: bounds.minX + CGFloat(offset) * (each + spacing), y: y),
+                    anchor: .topLeading,
+                    proposal: ProposedViewSize(width: each, height: tall)
+                )
+            }
+            y += tall + spacing
+        }
     }
 }

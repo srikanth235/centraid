@@ -233,14 +233,16 @@ internal fun RoomMarkView(
             Box(
                 modifier
                     .size(size)
-                    .clip(RoundedCornerShape((size.value * 0.28f).dp))
-                    .background(hue?.copy(alpha = 0.14f) ?: accent.wash(centraidDark()))
+                    .clip(if (glyph.tinted) CircleShape else RoundedCornerShape((size.value * 0.28f).dp))
+                    .background(
+                        if (glyph.filled) (hue ?: accent.fill) else hue?.copy(alpha = 0.14f) ?: accent.wash(centraidDark()),
+                    )
                     .clearAndSetSemantics { },
                 contentAlignment = Alignment.Center,
             ) {
                 CentraidIcon(
                     iconKey = glyph.icon.ifEmpty { "CheckCircle" },
-                    tint = hue ?: accent.text,
+                    tint = if (glyph.filled) Color.White else hue ?: accent.text,
                     size = (size.value * 0.52f).dp,
                 )
             }
@@ -255,7 +257,11 @@ internal fun RoomMarkView(
                     .semantics { if (thumb.alt.isNotEmpty()) contentDescription = thumb.alt },
                 contentAlignment = Alignment.Center,
             ) {
-                CentraidIcon(iconKey = "Image", tint = Surface.meta, size = (size.value * 0.5f).dp)
+                CentraidIcon(iconKey = if (thumb.content_hash.isNotEmpty()) "FileText" else "Image", tint = Surface.meta, size = (size.value * 0.5f).dp)
+                val docPreview = rememberDocPreview(thumb)
+                if (docPreview is DocPreview.Picture) {
+                    ContentImage(docPreview.path, maxDimension = with(LocalDensity.current) { size.roundToPx() })
+                }
                 LocalSearchPhotoPaths.current[thumb.ref]?.let { path ->
                     ContentImage(path, maxDimension = with(LocalDensity.current) { size.roundToPx() })
                 }
@@ -605,6 +611,7 @@ internal fun RoomRowBlock(
                 KitRowAction(
                     id = swipe.selector_id,
                     label = swipe.label,
+                    icon = swipe.icon,
                     tone = if (index == 0) KitRowAction.Tone.Neutral else KitRowAction.Tone.Amber,
                     onPress = { onTap(swipe.selector_id) },
                 ),
@@ -615,13 +622,14 @@ internal fun RoomRowBlock(
                 KitRowAction(
                     id = swipe.selector_id.ifEmpty { "trash" },
                     label = swipe.label.ifEmpty { KitWords.DELETE },
+                    icon = swipe.icon,
                     tone = KitRowAction.Tone.Red,
                     fullSwipe = swipe.selector_id.isNotEmpty(),
                     onPress = { onTap(swipe.selector_id) },
                 ),
             )
         }
-        row.menu?.sections?.forEach { section ->
+        if (!row.menu_inline) row.menu?.sections?.forEach { section ->
             section.items.filterNot { item -> any { it.label == item.label } }.forEach { item ->
                 add(
                     KitRowAction(
@@ -736,6 +744,30 @@ internal fun RoomRowBlock(
             }
         }
     }
+    val withInline: @Composable () -> Unit = {
+        Column {
+            content()
+            val inline = if (row.menu_inline) row.menu?.sections?.flatMap { it.items }.orEmpty() else emptyList()
+            if (inline.isNotEmpty()) {
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    inline.forEach { item ->
+                        OutlineButton(
+                            label = item.label,
+                            enabled = item.enabled,
+                            testTag = item.selector_id,
+                            ink = if (item.destructive) "red" else "text",
+                            onPress = { onTap(item.selector_id) },
+                        )
+                    }
+                }
+            }
+        }
+    }
     // A boxed row is a rounded block of its own, tinted by its hue.
     val ground = when (row.box_hue) {
         "" -> null
@@ -755,10 +787,10 @@ internal fun RoomRowBlock(
                 onTap = tap,
                 modifier = modifier.fillMaxWidth(),
                 lift = lift,
-                content = content,
+                content = withInline,
             )
         } else {
-            Box(modifier.fillMaxWidth()) { content() }
+            Box(modifier.fillMaxWidth()) { withInline() }
         }
     }
 }
@@ -795,8 +827,50 @@ internal fun RoomActionsBlock(
         .fillMaxWidth()
         .padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)
         .testTag("block-actions")
+    if (!pills.stacked && pills.actions.size > 3 && pills.actions.all { it.icon.isNotEmpty() }) {
+        // FIVE LABELLED PILLS DO NOT FIT ONE LINE: a bar of that many keys is a row of glyph keys, the words kept for TalkBack.
+        Row(pillModifier, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            pills.actions.forEach { action ->
+                val filled = action.primary && action.enabled
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .heightIn(min = KitGeometry.ROW_MIN)
+                        .clip(CircleShape)
+                        .background(if (filled) appAccent("").fill else Surface.card, CircleShape)
+                        .border(1.dp, Surface.border, CircleShape)
+                        .clickable(enabled = action.enabled) { onTap(action.selector_id) }
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = action.label
+                        }
+                        .testTag(action.selector_id.ifEmpty { "pill" }),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CentraidIcon(iconKey = action.icon, tint = if (filled) appAccent("").onFill else Surface.ink, size = 20.dp)
+                }
+            }
+        }
+        return
+    }
     val pillContent: @Composable (RowScope?) -> Unit = { row ->
         pills.actions.forEach { action ->
+            if (action.link) {
+                Box(
+                    (if (row != null) with(row) { Modifier.weight(1f) } else Modifier.fillMaxWidth())
+                        .heightIn(min = KitGeometry.ROW_MIN)
+                        .clickable(enabled = action.enabled, role = Role.Button) { onTap(action.selector_id) }
+                        .testTag(action.selector_id.ifEmpty { "link" }),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        action.label,
+                        style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                        color = if (action.destructive) StateColor.Red.text else appAccent("").text,
+                    )
+                }
+                return@forEach
+            }
             val filled = action.primary && action.enabled
             val ink = if (filled) appAccent("").onFill else if (action.destructive) StateColor.Red.text else Surface.ink
             Box(
@@ -1232,7 +1306,8 @@ internal fun RoomFigureBlock(
         } else {
             FigureText(
                 figure.value_,
-                kitTextStyle(KitType.Title).let { if (figure.mono) it.copy(fontFamily = FontFamily.Monospace) else it },
+                (if (figure.compact) kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.Bold) else kitTextStyle(KitType.Title))
+                    .let { if (figure.mono) it.copy(fontFamily = FontFamily.Monospace) else it },
                 roomToneColor(figure.tone),
             )
         }
@@ -1254,16 +1329,19 @@ internal fun RoomFigureBlock(
         }
         if (figure.columns.isNotEmpty()) {
             Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(1.dp).background(Surface.line))
-            Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                figure.columns.forEach { column ->
-                    Column(Modifier.weight(1f)) {
-                        KitText(column.label, KitType.Meta, Surface.meta)
-                        FigureText(
-                            column.value_,
-                            kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
-                            roomToneColor(column.tone),
-                        )
+            figure.columns.chunked(if (figure.grid) 2 else figure.columns.size).forEach { line ->
+                Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                    line.forEach { column ->
+                        Column(Modifier.weight(1f)) {
+                            KitText(column.label, KitType.Meta, Surface.meta)
+                            FigureText(
+                                column.value_,
+                                kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                                roomToneColor(column.tone),
+                            )
+                        }
                     }
+                    if (figure.grid) repeat(2 - line.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }
@@ -1508,6 +1586,7 @@ internal fun RoomMediaBlock(
 ) {
     val ratio = (media.aspect_milli.takeIf { it > 0 } ?: 1500) / 1000f
     val path = rememberResolvedPath(media.thumb?.ref)
+    val docPreview = rememberDocPreview(media.thumb)
     val icon = when (media.kind) {
         RoomMediaKind.ROOM_MEDIA_KIND_VIDEO -> "Play"
         RoomMediaKind.ROOM_MEDIA_KIND_SCAN, RoomMediaKind.ROOM_MEDIA_KIND_FILE -> "FileText"
@@ -1530,7 +1609,11 @@ internal fun RoomMediaBlock(
         } else {
             Modifier
         }
-        if (path != null) {
+        if (docPreview != null) {
+            Box(Modifier.fillMaxWidth().heightIn(max = 520.dp).then(tap), contentAlignment = Alignment.Center) {
+                DocPreviewFill(docPreview, fit = true)
+            }
+        } else if (path != null) {
             Box(Modifier.fillMaxWidth().heightIn(max = 520.dp).then(tap), contentAlignment = Alignment.Center) {
                 ContentImage(path = path, fit = true)
             }
@@ -1657,6 +1740,9 @@ internal fun RoomEmptyBlock(
             }
         }
         if (hintBelow) body()
+        if (empty.hint.isNotEmpty()) {
+            Text(empty.hint, style = kitTextStyle(KitType.Meta), color = Surface.meta, textAlign = TextAlign.Center)
+        }
     }
 }
 

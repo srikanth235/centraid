@@ -1,5 +1,6 @@
 package dev.centraid.android.room
 
+import okio.ByteString.Companion.decodeHex
 import android.os.Build
 import centraid.core.v1.DeviceGet
 import centraid.core.v1.DeviceRequest
@@ -218,10 +219,11 @@ internal class RoomClient internal constructor(
         scopeKey: String,
         refs: List<String>,
         accepts: (String) -> Boolean = ::drawsWhole,
+        supersedes: Boolean = true,
     ): Map<String, String> {
         val revision = synchronized(photoResolutionLock) {
             val state = activePhotoResolutionScopes[scopeKey] ?: return emptyMap()
-            ++state.requestRevision
+            if (supersedes) ++state.requestRevision
             state.scopeRevision to state.requestRevision
         }
         val paths = linkedMapOf<String, String>()
@@ -246,7 +248,7 @@ internal class RoomClient internal constructor(
             } ?: break
 
             currentCoroutineContext().ensureActive()
-            if (!isCurrentPhotoResolution(scopeKey, revision.first, revision.second)) return emptyMap()
+            if (!isCurrentPhotoResolution(scopeKey, revision.first, revision.second, supersedes)) return emptyMap()
             val asked = batch.toHashSet()
             response.urls.forEach { url ->
                 if (url.content_id !in asked || !url.embeddable ||
@@ -263,7 +265,25 @@ internal class RoomClient internal constructor(
                 }
             }
         }
-        return if (isCurrentPhotoResolution(scopeKey, revision.first, revision.second)) paths else emptyMap()
+        return if (isCurrentPhotoResolution(scopeKey, revision.first, revision.second, supersedes)) paths else emptyMap()
+    }
+
+    /** The file a document preview draws from: the blob named by its hex hash, fetched into the Store when it is not there. */
+    suspend fun documentFile(contentHash: String): String? {
+        if (contentHash.length != 64 || !contentHash.all { it in "0123456789abcdefABCDEF" }) return null
+        val outcome = callCore(
+            Envelope(
+                request_id = 0,
+                request = Request(
+                    fetch_original = centraid.core.v1.FetchOriginalRequest(content_hash = contentHash.lowercase().decodeHex()),
+                ),
+            ),
+        )
+        val response = (outcome as? CoreOutcome.Answered)?.value?.response?.fetch_original ?: return null
+        val landed = response.outcome == centraid.core.v1.FetchOutcome.FETCH_OUTCOME_LANDED ||
+            response.outcome == centraid.core.v1.FetchOutcome.FETCH_OUTCOME_ALREADY_HELD
+        if (!landed || response.path.isEmpty()) return null
+        return withContext(Dispatchers.IO) { File(response.path).takeIf { it.isAbsolute && it.isFile }?.absolutePath }
     }
 
     fun activatePhotoResolutionScope(scopeKey: String) {
@@ -284,10 +304,10 @@ internal class RoomClient internal constructor(
         }
     }
 
-    private fun isCurrentPhotoResolution(scopeKey: String, scopeRevision: Long, requestRevision: Long): Boolean =
+    private fun isCurrentPhotoResolution(scopeKey: String, scopeRevision: Long, requestRevision: Long, supersedes: Boolean = true): Boolean =
         synchronized(photoResolutionLock) {
             val state = activePhotoResolutionScopes[scopeKey]
-            state != null && state.scopeRevision == scopeRevision && state.requestRevision == requestRevision
+            state != null && state.scopeRevision == scopeRevision && (!supersedes || state.requestRevision == requestRevision)
         }
 
     private class PhotoResolutionState(val scopeRevision: Long) {

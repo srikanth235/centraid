@@ -1,7 +1,13 @@
 package dev.centraid.android.screens
 
-import centraid.core.v1.WordsEnterPurpose
-import centraid.core.v1.WordsEnterRoute
+import kotlinx.coroutines.flow.first
+import centraid.core.v1.HomeEvent
+import centraid.core.v1.WordsRestoreBytes
+import centraid.core.v1.WordsEnterEvent
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.platform.LocalConfiguration
 import dev.centraid.android.kit.BandSearchKey
 import android.app.Activity
 import androidx.activity.compose.BackHandler
@@ -67,20 +73,42 @@ internal class RustRoot {
     private var screens: Screens? by mutableStateOf(null)
     private var rooms: RoomClient? by mutableStateOf(null)
 
+    /** The stack depth of a page Rust said opens as a sheet (`Route.sheet`), over the page that asked for it. */
+    private var sheetDepth by mutableStateOf(-1)
+
     fun attach(open: AppSession.Open, scope: CoroutineScope) {
         this.session = open
         this.scope = scope
         screens = open.screens
         rooms = open.rooms
+        scope.launch {
+            open.core.events.collect { event ->
+                val bytes = event.restore_bytes ?: return@collect
+                val runtime = screens ?: return@collect
+                runtime.views.value.forEach { (instance, view) ->
+                    if (view.words_enter != null) {
+                        runtime.send(
+                            instance,
+                            ScreenEvent(
+                                words_enter = WordsEnterEvent(
+                                    restore_bytes = WordsRestoreBytes(done = bytes.done, total = bytes.total),
+                                ),
+                            ),
+                        )
+                    }
+                }
+            }
+        }
         // A damaged vault was reopened to be restored: go straight to the restore entry, as iOS does.
         if (AppSession.restoreAsked.value) {
             AppSession.restoreAskTold()
-            push(
-                Route(
-                    screen = "words.enter",
-                    words_enter = WordsEnterRoute(purpose = WordsEnterPurpose.WORDS_ENTER_PURPOSE_RESTORE),
-                ),
-            )
+            scope.launch {
+                val runtime = screens ?: return@launch
+                val home = runtime.navigation.first { nav ->
+                    nav?.tabs?.firstOrNull { it.tab == TAB }?.entries?.isNotEmpty() == true
+                }!!.tabs.first { it.tab == TAB }.entries.first().instance
+                runtime.send(home, ScreenEvent(home = HomeEvent(restore = HomeEvent.RestorePressed())))
+            }
         }
     }
 
@@ -106,6 +134,8 @@ internal class RustRoot {
         }
         val runtime = screens ?: return
         val tab = activeTab()
+        // A page pushed from a sheet takes the sheet's place in the stack (Rust drops it), so it is not drawn as one.
+        sheetDepth = if (route.sheet) runtime.navigation.value?.tabs?.firstOrNull { it.tab == tab }?.entries?.size ?: -1 else -1
         scope?.launch { runtime.navigate(NavEvent(push = NavPush(tab = tab, route = route))) }
     }
 
@@ -181,6 +211,20 @@ internal class RustRoot {
                 Box(Modifier.weight(1f)) { Page(runtime, view, top.instance) }
                 navigation?.band?.let { band -> HomeBand(band.tabs, ::select, searchKey = homeSearchKey()) }
             }
+        } else if (sheetDepth == entries.size - 1 && entries.size >= 2) {
+            val under = entries[entries.size - 2]
+            val underView = views[under.instance]
+            if (underView != null && hasScreenView(underView)) Page(runtime, underView, under.instance)
+            dev.centraid.android.kit.SheetRoom(
+                title = "",
+                onDismiss = { pop(top.instance) },
+                expanded = true,
+                scrolls = false,
+            ) {
+                Box(Modifier.fillMaxWidth().height((LocalConfiguration.current.screenHeightDp * 0.85f).dp)) {
+                    Page(runtime, view, top.instance)
+                }
+            }
         } else {
             Page(runtime, view, top.instance)
         }
@@ -228,8 +272,10 @@ internal class RustRoot {
             RoomPhotoContentResolver(
                 scopeKey = photoScopeKey,
                 resolve = { refs -> roomClient.resolvePhotoPaths(photoScopeKey, refs) },
+                documentFile = roomClient::documentFile,
+                coversResolver = { refs -> roomClient.resolvePhotoPaths(photoScopeKey, refs, supersedes = false) },
                 resolveVideo = { ref ->
-                    roomClient.resolvePhotoPaths(photoScopeKey, listOf(ref)) { it.startsWith("video/") }[ref]
+                    roomClient.resolvePhotoPaths(photoScopeKey, listOf(ref), accepts = { it.startsWith("video/") })[ref]
                 },
             )
         }

@@ -536,6 +536,29 @@ final class RoomStore: ObservableObject {
         return Task.isCancelled || !isActivePhotoRoom(instance) ? [:] : paths
     }
 
+    /// The file a document preview draws from: the blob named by its hex hash, fetched into the Store when it is not there.
+    func documentFile(_ hash: String) async -> String? {
+        guard hash.count == 64, hash.allSatisfy(\.isHexDigit) else { return nil }
+        var bytes = Data()
+        var index = hash.startIndex
+        while index < hash.endIndex {
+            let next = hash.index(index, offsetBy: 2)
+            guard let byte = UInt8(hash[index..<next], radix: 16) else { return nil }
+            bytes.append(byte)
+            index = next
+        }
+        var request = Centraid_Core_V1_Request()
+        request.fetchOriginal = .with { $0.contentHash = bytes }
+        guard
+            let response = try? await core.call(request),
+            case .fetchOriginal(let answer)? = response.kind,
+            answer.outcome == .landed || answer.outcome == .alreadyHeld,
+            !answer.path.isEmpty,
+            FileManager.default.fileExists(atPath: answer.path)
+        else { return nil }
+        return answer.path
+    }
+
     private func isActivePhotoRoom(_ instance: UInt64) -> Bool {
         topRoom?.instance == instance || sheet?.instance == instance || stage?.instance == instance
     }

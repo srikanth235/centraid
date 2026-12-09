@@ -54,7 +54,7 @@ internal fun RoomPhotoShelvesBlock(strip: RoomPhotoShelves, onTap: (String) -> U
     }
     var resolved by remember(resolver.scopeKey, refs) { mutableStateOf<Map<String, String>>(emptyMap()) }
     LaunchedEffect(resolver.scopeKey, refs) {
-        if (resolver.scopeKey.isNotEmpty() && refs.isNotEmpty()) resolved = resolver.resolve(refs)
+        if (resolver.scopeKey.isNotEmpty() && refs.isNotEmpty()) resolved = resolver.resolveCovers(refs)
     }
     val side = if (LocalBlockInCard.current) 14.dp else KitGeometry.GUTTER
     if (strip.layout == RoomPhotoShelvesLayout.ROOM_PHOTO_SHELVES_LAYOUT_GRID && !rememberLargestText()) {

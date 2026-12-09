@@ -21,6 +21,7 @@ struct BackupHomeView: View {
     let open: (Centraid_Core_V1_Route) -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.colorScheme) private var scheme
+    @ScaledMetric(relativeTo: .title3) private var markScale: CGFloat = 1
 
     private func event(_ build: (inout Centraid_Core_V1_BackupHomeEvent) -> Void) -> Centraid_Core_V1_BackupHomeEvent {
         var event = Centraid_Core_V1_BackupHomeEvent()
@@ -105,6 +106,7 @@ struct BackupHomeView: View {
                     KitInkButton(label: unpaired.actionLabel, identifier: "backup-add-destination") {
                         open(model.addDestination)
                     }
+                    .fixedSize(horizontal: true, vertical: false)
                     .padding(.top, 6)
                 }
                 .frame(maxWidth: .infinity)
@@ -332,8 +334,8 @@ struct BackupHomeView: View {
 
     /// THE STATE'S MARK: a round badge in the state's pale ground, its glyph in the state's colour.
     private func mark(_ model: Centraid_Core_V1_BackupHomeData, size: CGFloat) -> some View {
-        CentraidIconView(iconKey: markKey(model), tint: tint(model), size: size / 2)
-            .frame(width: size, height: size)
+        CentraidIconView(iconKey: markKey(model), tint: tint(model), size: size * markScale / 2)
+            .frame(width: size * markScale, height: size * markScale)
             .background(tint(model).opacity(0.14), in: Circle())
             .accessibilityHidden(true)
     }

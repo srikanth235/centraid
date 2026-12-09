@@ -6,11 +6,9 @@ struct RoomLockupBar: View {
     let header: Centraid_Core_V1_RoomHeader
     let onTap: (String) -> Void
 
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.isLargestText) private var largestText
-    @ScaledMetric(relativeTo: .footnote) private var dotSize: CGFloat = 4.5
-    @ScaledMetric(relativeTo: .footnote) private var dotLift: CGFloat = 4.5
-    @ScaledMetric(relativeTo: .footnote) private var markSide: CGFloat = 36
+    private let dotSize: CGFloat = 4.5
+    private let dotLift: CGFloat = 4.5
+    private let markSide: CGFloat = 36
 
     private var lockup: Centraid_Core_V1_RoomLockup { header.lockup }
 
@@ -31,24 +29,18 @@ struct RoomLockupBar: View {
     }
 
     private var statusLine: some View {
-        let stacked = dynamicTypeSize.isAccessibilitySize
-        let layout = stacked
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-            : AnyLayout(HStackLayout(spacing: 6))
-        return Button {
+        Button {
             if !lockup.statusSelectorID.isEmpty { onTap(lockup.statusSelectorID) }
         } label: {
-            layout {
+            HStack(spacing: 6) {
                 statusText
                     .fixedSize(horizontal: false, vertical: true)
                 if !lockup.statusVerb.isEmpty {
-                    if !stacked {
-                        Text("·")
-                            .centraidType("mono")
-                            .foregroundStyle(Surface.meta)
-                            .accessibilityHidden(true)
-                            .accessibilityIdentifier("home-status-separator")
-                    }
+                    Text("·")
+                        .centraidType("mono")
+                        .foregroundStyle(Surface.meta)
+                        .accessibilityHidden(true)
+                        .accessibilityIdentifier("home-status-separator")
                     Text(lockup.statusVerb)
                         .centraidType("mono")
                         .kitStrong()
@@ -69,8 +61,7 @@ struct RoomLockupBar: View {
             Text(header.title)
                 .centraidType("sheetKey")
                 .foregroundStyle(Surface.ink)
-                .lineLimit(largestText ? nil : 1)
-                .fixedSize(horizontal: false, vertical: true)
+                .lineLimit(1)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("kit-header-title")
             if !lockup.status.isEmpty { statusLine }
@@ -80,11 +71,11 @@ struct RoomLockupBar: View {
 
     private var markView: some View {
         Text(lockup.initial)
-            .centraidType("smallStrong", scales: !largestText)
+            .centraidType("smallStrong")
             .foregroundStyle(mark.ink)
             .lineLimit(1)
             .minimumScaleFactor(0.5)
-            .frame(width: largestText ? 36 : markSide, height: largestText ? 36 : markSide)
+            .frame(width: markSide, height: markSide)
             .background(mark.ground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .accessibilityHidden(true)
             .accessibilityIdentifier("home-vault-mark")
@@ -110,11 +101,12 @@ struct RoomLockupBar: View {
     }
 
     var body: some View {
-        RoomLockupLayout(stacked: largestText) {
+        RoomLockupLayout {
             markView
-            text.accessibilitySortPriority(largestText ? 0 : 1)
-            keys.accessibilitySortPriority(largestText ? 1 : 0)
+            text.accessibilitySortPriority(1)
+            keys.accessibilitySortPriority(0)
         }
+        .dynamicTypeSize(...Theme.reflowSize)
         .padding(.horizontal, CentraidGeometry.widgetInset)
         .padding(.top, 12)
         .padding(.bottom, 8)
@@ -122,8 +114,6 @@ struct RoomLockupBar: View {
 }
 
 private struct RoomLockupLayout: Layout {
-    let stacked: Bool
-
     private func arrangement(width: CGFloat?, subviews: Subviews) -> (size: CGSize, frames: [CGRect]) {
         guard subviews.count == 3 else { return (.zero, []) }
         let mark = subviews[0].sizeThatFits(.unspecified)
@@ -133,21 +123,10 @@ private struct RoomLockupLayout: Layout {
             total = max(0, width)
         } else {
             let text = subviews[1].sizeThatFits(.unspecified)
-            total = stacked ? max(mark.width + 10 + keys.width, text.width) : mark.width + text.width + keys.width + 20
+            total = mark.width + text.width + keys.width + 20
         }
-        let textWidth = stacked ? total : max(0, total - mark.width - keys.width - 20)
+        let textWidth = max(0, total - mark.width - keys.width - 20)
         let text = subviews[1].sizeThatFits(ProposedViewSize(width: textWidth, height: nil))
-        if stacked {
-            let top = max(mark.height, keys.height)
-            return (
-                CGSize(width: total, height: top + 6 + text.height),
-                [
-                    CGRect(x: 0, y: (top - mark.height) / 2, width: mark.width, height: mark.height),
-                    CGRect(x: 0, y: top + 6, width: textWidth, height: text.height),
-                    CGRect(x: total - keys.width, y: (top - keys.height) / 2, width: keys.width, height: keys.height),
-                ]
-            )
-        }
         let height = max(mark.height, max(text.height, keys.height))
         return (
             CGSize(width: total, height: height),
