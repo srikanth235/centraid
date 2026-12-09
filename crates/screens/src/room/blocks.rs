@@ -425,6 +425,12 @@ impl Row {
 
     /// The meta line ends in a run drawn in the app's colour.
     #[must_use]
+    pub fn repeats(mut self) -> Self {
+        self.0.repeats = true;
+        self
+    }
+
+    #[must_use]
     pub fn title_alert(mut self, chars: usize) -> Self {
         self.0.title_alert_chars = u32::try_from(chars).unwrap_or(0);
         self

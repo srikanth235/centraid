@@ -260,18 +260,30 @@ fn move_task(e: &mut Event<'_>, order: &[(String, f64)], id: &str, before: &str)
     }
 }
 
-fn starred_chip(page: super::frame::Frame, sel: &mut Sel) -> super::frame::Frame {
-    page.kept_filter(
-        sel,
-        &words::filter_starred_only(EN),
-        Handler::Tag("view:clear".to_owned()),
-    )
+/// The chip and "Clear filters" while the view hides or adds rows against its default.
+fn view_chip(
+    page: super::frame::Frame,
+    sel: &mut Sel,
+    shown: view::View,
+    completed_by_default: bool,
+) -> super::frame::Frame {
+    let label = if shown.starred {
+        words::filter_starred_only(EN)
+    } else if shown.completed != completed_by_default {
+        words::filter_completed(EN)
+    } else {
+        return page;
+    };
+    page.kept_filter(sel, &label, Handler::Tag("view:clear".to_owned()))
 }
 
 fn store_view(door: &dyn Door, scope: &str, completed_by_default: bool, tag: &str) -> bool {
     let mut chosen = view::load(door, scope, completed_by_default);
     if !view::apply(tag, &mut chosen) {
         return false;
+    }
+    if tag == "view:clear" {
+        chosen.completed = completed_by_default;
     }
     view::save(door, scope, chosen);
     true
@@ -542,6 +554,9 @@ pub(super) fn task_row_full(
     if starred {
         row = row.starred();
     }
+    if task.rule.as_deref().is_some_and(|rule| !rule.is_empty()) {
+        row = row.repeats();
+    }
     if extra.indent {
         row = row.indent();
     }
@@ -793,16 +808,17 @@ impl RoomScreen for RemindersRoot {
         )
         .mark(blocks::glyph_mark("Plus", ""))
         .into_block();
-        content.push(list_section.block(add_list).into_block());
+        if holds || !lists.is_empty() || inbox_count > 0 {
+            content.push(list_section.into_block());
+            content.push(add_list);
+        }
 
         let every = view::load(b.door, view::EVERY_LIST, false);
         let funnel = view::funnel(&mut b.sel, every);
         let mut home = room(wire::RoomKind::AppPlace, REMINDERS)
             .title(&words::app_title(EN))
             .filter(&mut b.sel, funnel, b.ui);
-        if every.starred {
-            home = starred_chip(home, &mut b.sel);
-        }
+        home = view_chip(home, &mut b.sel, every, false);
         home.key(
             &mut b.sel,
             "key/add",
@@ -924,7 +940,7 @@ impl RoomScreen for SmartListPage {
         let mut content = Vec::new();
         let mut subtitle = String::new();
         let mut funnel = None;
-        let mut starred_on = false;
+        let mut today_shown = None;
         let done_today = if smart == "today" {
             done_today(b, &today)
         } else {
@@ -1071,7 +1087,7 @@ impl RoomScreen for SmartListPage {
                 );
             }
             funnel = Some(view::funnel(&mut b.sel, today_view));
-            starred_on = today_view.starred;
+            today_shown = Some(today_view);
         } else {
             let rows: Vec<wire::RoomBlock> = filtered
                 .iter()
@@ -1101,8 +1117,8 @@ impl RoomScreen for SmartListPage {
             .back(&mut b.sel, &words::app_title(EN));
         if let Some(funnel) = funnel {
             page = page.filter_select(&mut b.sel, funnel, b.ui);
-            if starred_on {
-                page = starred_chip(page, &mut b.sel);
+            if let Some(shown) = today_shown {
+                page = view_chip(page, &mut b.sel, shown, true);
             }
         } else if !filtered.is_empty() {
             let only = view::select_only(&mut b.sel);
@@ -1774,9 +1790,7 @@ impl RoomScreen for TaskListDetail {
             .title(&list.title)
             .back(&mut b.sel, &words::app_title(EN))
             .filter_select(&mut b.sel, funnel, b.ui);
-        if shown.starred {
-            page = starred_chip(page, &mut b.sel);
-        }
+        page = view_chip(page, &mut b.sel, shown, false);
         page = if self.capturing {
             capture_key(page, &mut b.sel, true)
         } else {
