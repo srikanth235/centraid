@@ -110,11 +110,19 @@ struct RoomView: View {
         guard titleInContent else { return nil }
         let title = heroFirst ? "" : room.header.title
         let chip = room.header.filter.hasChip
-        guard !title.isEmpty || !shownHeader.subtitle.isEmpty || chip else { return nil }
+        guard !title.isEmpty || !shownHeader.subtitle.isEmpty || !shownHeader.crumbs.isEmpty || chip else { return nil }
         return AnyView(
             VStack(alignment: .leading, spacing: 0) {
+                if !shownHeader.crumbs.isEmpty {
+                    RoomCrumbBar(crumbs: shownHeader.crumbs, onTap: callbacks.tap)
+                }
                 KitHeader(title: title)
-                if !shownHeader.subtitle.isEmpty {
+                if !shownHeader.crumbs.isEmpty {
+                    Text(shownHeader.crumbsCaption)
+                        .kitType(.meta)
+                        .foregroundStyle(Surface.meta)
+                        .padding(.horizontal, CentraidGeometry.pageMargin)
+                } else if !shownHeader.subtitle.isEmpty {
                     RoomSubtitleBar(header: shownHeader, onTap: callbacks.tap)
                 }
                 if chip {
@@ -764,6 +772,30 @@ private struct RoomReadyContent: View {
         case .earlierVersions(let earlier)?: return earlier.selectorID
         case .origin(let origin)?: return origin.selectorID
         default: return ""
+        }
+    }
+}
+
+/// Where the page sits, outermost first; every crumb but this page goes there.
+private struct RoomCrumbBar: View {
+    let crumbs: [Centraid_Core_V1_RoomCrumb]
+    let onTap: (String) -> Void
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 2) {
+                ForEach(Array(crumbs.enumerated()), id: \.offset) { index, crumb in
+                    if index > 0 {
+                        Text("›").kitType(.meta).foregroundStyle(Surface.meta).accessibilityHidden(true)
+                    }
+                    if crumb.selectorID.isEmpty {
+                        Text(crumb.label).kitType(.meta).foregroundStyle(Surface.ink)
+                    } else {
+                        KitLink(label: crumb.label, dense: true, identifier: crumb.selectorID, action: { onTap(crumb.selectorID) })
+                    }
+                }
+            }
+            .padding(.horizontal, CentraidGeometry.pageMargin)
         }
     }
 }

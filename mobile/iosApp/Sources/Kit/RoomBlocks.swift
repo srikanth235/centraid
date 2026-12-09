@@ -720,6 +720,11 @@ struct RoomRowBlock: View {
         .overlay(alignment: .trailing) {
             // A TRAILING ✕ THAT TAKES THE ROW OFF ITS LIST (a hand-made link, a mention): visible, so no
             // verb lives only on a long-press, and its own element, so it is read as "Remove link to X".
+            if !row.trailingSelectorID.isEmpty {
+                // Its own control beside the row's: a version row's Restore.
+                KitLink(label: row.trailing, dense: true, identifier: row.trailingSelectorID, action: { onTap(row.trailingSelectorID) })
+                    .padding(.trailing, inCard == .no ? CentraidGeometry.pageMargin - 12 : 2)
+            }
             if !row.removeSelectorID.isEmpty {
                 Button { onTap(row.removeSelectorID) } label: {
                     CentraidIconView(iconKey: "X", tint: Surface.meta, size: 14)
@@ -843,7 +848,7 @@ struct RoomRowBlock: View {
             if !stacked { Spacer(minLength: 8) }
             if !row.trailing.isEmpty || (!row.chips.isEmpty && !row.chipsInline) {
                 VStack(alignment: stacked ? .leading : .trailing, spacing: 4) {
-                    if !row.trailing.isEmpty {
+                    if !row.trailing.isEmpty, row.trailingSelectorID.isEmpty {
                         Text(row.trailing)
                             .centraidType(row.trailingFigure ? "smallStrong" : "small")
                             .monospacedDigit()
