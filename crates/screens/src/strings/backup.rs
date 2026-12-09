@@ -37,7 +37,6 @@ catalog! {
     plain backup_class_originals_part = ("{held} of {total} backed up", "{held} of {total} backed up");
     plain backup_class_previews_part = ("{held} of {total} photos", "{held} of {total} photos");
     plain backup_class_detail = ("{what} \u{b7} {size}", "{what} \u{b7} {size}");
-    plain backup_class_wait_no_room = ("{count} waiting for space on this phone", "{count} waiting for space on this phone");
     counted backup_class_left_out = ("{count} video, {size}, left out", "{count} videos, {size}, left out");
     counted backup_class_left_out_count = ("{count} video left out", "{count} videos left out");
     plain backup_battery = ("Battery saving can pause backups while Centraid is closed.", "Battery saving can pause backups while Centraid is closed.");
@@ -116,7 +115,6 @@ catalog! {
     plain backup_wait_gateway = ("{count} waiting for your backup device", "{count} waiting for your backup device");
     plain backup_wait_icloud = ("{count} waiting in iCloud", "{count} waiting in iCloud");
     plain backup_wait_pair_again = ("{count} waiting. Pair your backup device again.", "{count} waiting. Pair your backup device again.");
-    plain backup_wait_no_room = ("{count} waiting. This phone is too full to back up. Free some space.", "{count} waiting. This phone is too full to back up. Free some space.");
     plain backup_wait_refused = ("{count} waiting. Your backup device is full.", "{count} waiting. Your backup device is full.");
     plain backup_wait_refused_other = ("{count} waiting. Your backup device is refusing the backup.", "{count} waiting. Your backup device is refusing the backup.");
     plain backup_wait_too_large = ("{count} waiting. Your backup device refused a file as too large.", "{count} waiting. Your backup device refused a file as too large.");

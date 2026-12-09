@@ -182,6 +182,34 @@ fn an_old_phone_learns_it_moved_at_its_first_contact() {
     assert_eq!(again.code(), wire::ErrorCode::VaultMoved, "{again}");
 }
 
+/// **A CLAIM THAT LANDED AND AN INSTALL THAT FAILED IS SAID AS BOTH, AND THE NEXT RESTORE FINISHES
+/// IT** (`RestoreUnfinished`, `.claude/skills/backup/harness.md`). The debug-only marker file in the
+/// shelf fails the install on the phone's own disk; the claim on the gateway is real.
+#[test]
+fn a_claim_that_landed_with_the_install_refused_is_unfinished_and_a_second_restore_finishes_it() {
+    let gateway = gateway();
+    let old_dir = tempfile::tempdir().expect("a directory");
+    let old = phone(old_dir.path());
+    pair(&old, &gateway);
+    note(&old, "Before", "written before the move");
+    drain(&old, at_home());
+    let new_dir = tempfile::tempdir().expect("a directory");
+    let marker = new_dir.path().join("centraid-dev-restore-adopt-fail");
+    std::fs::write(&marker, b"").expect("the marker is written");
+
+    let unfinished = restore(new_dir.path(), &gateway);
+    assert!(unfinished.vaults.is_empty(), "{unfinished:?}");
+    assert_eq!(unfinished.unclaimed.len(), 1, "{unfinished:?}");
+    assert!(unfinished.unclaimed[0].claimed, "{unfinished:?}");
+    assert_eq!(gateway.writer(&vault_id()).0, 2, "the claim landed");
+    assert!(published_vaults(new_dir.path()).is_empty());
+
+    std::fs::remove_file(&marker).expect("the marker goes");
+    let finished = restore(new_dir.path(), &gateway);
+    assert_eq!(finished.vaults.len(), 1, "{finished:?}");
+    assert!(finished.unclaimed.is_empty(), "{finished:?}");
+}
+
 fn published_vaults(dir: &std::path::Path) -> Vec<String> {
     let mut found = Vec::new();
     for entry in std::fs::read_dir(dir).expect("lists") {

@@ -63,7 +63,6 @@ fn reason_of(name: &str) -> wire::WaitReason {
         "gateway" => wire::WaitReason::Gateway,
         "refused" => wire::WaitReason::Refused,
         "too_large" => wire::WaitReason::TooLarge,
-        "no_room" => wire::WaitReason::NoRoom,
         other => panic!("the fixture names a reason this test does not know: {other}"),
     }
 }

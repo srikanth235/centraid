@@ -455,29 +455,6 @@ fn a_gateway_that_refused_for_room_and_one_that_forgot_this_phone_have_rows_of_t
     );
 }
 
-#[test]
-fn a_phone_with_no_room_to_copy_its_vault_says_so_in_a_row_of_its_own() {
-    let line = lined(
-        &wire::BackupStatusResponse {
-            content_confirmed: 1_200,
-            waiting: waiting(&[(wire::WaitReason::NoRoom, 212)]),
-            ..steady()
-        },
-        false,
-    );
-    assert_eq!(
-        line.waiting
-            .iter()
-            .map(|row| row.sentence.as_str())
-            .collect::<Vec<_>>(),
-        vec!["212 waiting. This phone is too full to back up. Free some space."]
-    );
-    assert_eq!(
-        wire::backup_waiting_row::Reason::NoRoom as i32,
-        wire::WaitReason::NoRoom as i32
-    );
-}
-
 /// A PAIRED GATEWAY WHOSE TOKEN THIS PHONE LACKS (an upgrade) must be able to pair again: the page's one
 /// action is the pairing route, and "Back up now", which would do nothing, is not offered.
 #[test]
@@ -2023,16 +2000,16 @@ fn a_class_row_says_what_waits_and_never_more_than_was_acknowledged() {
     );
     assert_eq!(data.apps[1].status, "Backed up");
 
-    // PREVIEWS COUNT THEIR OWN: "1,056 of 1,240 photos", waiting for the device, or for room.
+    // PREVIEWS COUNT THEIR OWN: "1,056 of 1,240 photos", waiting for the device or for Wi-Fi.
     let previews = Page::open(with_classes(vec![
         class(C::Records, true, 0, 0, &[]),
         class(C::Thumbnails, false, 1_240, 1_056, &[(W::Gateway, 184)]),
-        class(C::Originals, false, 1_282, 1_070, &[(W::NoRoom, 212)]),
+        class(C::Originals, false, 1_282, 1_070, &[(W::Wifi, 212)]),
     ]))
     .data();
     assert_eq!(previews.apps[1].detail, "1,056 of 1,240 photos");
     assert_eq!(previews.apps[1].note, "184 waiting for Home laptop");
-    assert_eq!(previews.apps[2].note, "212 waiting for space on this phone");
+    assert_eq!(previews.apps[2].note, "212 waiting for Wi-Fi");
 }
 
 #[test]
@@ -2463,17 +2440,17 @@ mod one_device_behind {
         assert!(data.reason.is_empty());
     }
 
-    /// **"UP TO DATE" IS SAID ONLY OF A DEVICE NOTHING WAITS FOR** (#1188, NB1): a phone too full to
-    /// copy its vault leaves every device that lacks something with its count behind, state first,
-    /// and no row reads "Up to date" while it does.
+    /// **"UP TO DATE" IS SAID ONLY OF A DEVICE NOTHING WAITS FOR** (#1188, NB1): items waiting for
+    /// any reason leave every device that lacks something with its count behind, state first, and
+    /// no row reads "Up to date" while it does.
     #[test]
-    fn no_room_with_items_waiting_never_yields_up_to_date_on_a_row_that_waits() {
+    fn items_waiting_never_yield_up_to_date_on_a_row_that_waits() {
         for lagging in [212_u64, 0] {
             let mut status = office(|d| {
                 d.behind_files = lagging;
                 d.records_behind = lagging == 0;
             });
-            status.waiting = waiting(&[(wire::WaitReason::NoRoom, 212)]);
+            status.waiting = waiting(&[(wire::WaitReason::Wifi, 212)]);
             let data = Page::open(status).data();
             let behind = &data.destinations[0].held;
             assert!(!behind.ends_with("Up to date"), "{behind}");

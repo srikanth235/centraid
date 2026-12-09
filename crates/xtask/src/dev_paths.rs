@@ -1,8 +1,10 @@
 //! THE DEBUG-ONLY LOADERS CANNOT SHIP (#1188). The chat has three ways to be pointed at something a
 //! member never chose: a scripted model (`CENTRAID_DEV_CHAT_SCRIPT`, and the file an Android debug
 //! build is pushed), a model named by repo and commit (`CENTRAID_DEV_MODEL`) and a model manifest
-//! other than the committed one (`CENTRAID_DEV_MODEL_MANIFEST`, likewise pushed on Android). Each
-//! exists only under `debug_assertions`. A test that only runs under a release profile proves nothing in a
+//! other than the committed one (`CENTRAID_DEV_MODEL_MANIFEST`, likewise pushed on Android). A
+//! restore can also be made to fail its install on the phone's own disk, after its claim landed,
+//! by a file named `centraid-dev-restore-adopt-fail` in the shelf. Each exists only under
+//! `debug_assertions`. A test that only runs under a release profile proves nothing in a
 //! gate that has none, so the proof is made of what the gate does run:
 //!
 //! * the release build's linked outputs (the core's shared and static libraries and binaries; not
@@ -15,13 +17,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// What a release build must not contain.
-pub const NEEDLES: [&str; 6] = [
+pub const NEEDLES: [&str; 7] = [
     "CENTRAID_DEV_CHAT_SCRIPT",
     "CENTRAID_DEV_MODEL",
     "centraid-dev-chat-script.json",
     "CENTRAID_DEV_MODEL_SHA256",
     "CENTRAID_DEV_MODEL_MANIFEST",
     "centraid-dev-model-manifest.json",
+    "centraid-dev-restore-adopt-fail",
 ];
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {

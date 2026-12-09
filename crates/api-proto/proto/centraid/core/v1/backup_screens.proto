@@ -59,8 +59,8 @@ message BackupWaitingRow {
     REASON_REFUSED = 9;
     // The gateway no longer knows this phone's token: pair it again.
     REASON_PAIR_AGAIN = 10;
-    // This phone has too little free space to copy its vault.
-    REASON_NO_ROOM = 11;
+    reserved 11;
+    reserved "REASON_NO_ROOM";
     // The gateway refused a part as over its size limit.
     REASON_TOO_LARGE = 12;
     // The gateway refused a write for a reason that is neither full nor too large.

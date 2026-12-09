@@ -272,6 +272,11 @@ pub fn backup_status(
         row.reach = refusal
             .or_else(|| wait_reason_of(gateway.reach))
             .unwrap_or(wire::WaitReason::Unspecified) as i32;
+        row.refused_limit_bytes = if row.reach == wire::WaitReason::TooLarge as i32 {
+            centraid_gateway::rules::limits::MAX_OBJECT_BYTES
+        } else {
+            0
+        };
         row.classes = classes.clone();
         destinations.push(row);
     }
