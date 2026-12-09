@@ -1467,7 +1467,6 @@ private fun RoomMarkedLines(lines: List<RoomRichLine>, modifier: Modifier = Modi
             val lead = when (line.kind) {
                 RoomRichLineKind.ROOM_RICH_LINE_KIND_BULLET -> "• "
                 RoomRichLineKind.ROOM_RICH_LINE_KIND_NUMBERED -> "${line.marker} "
-                RoomRichLineKind.ROOM_RICH_LINE_KIND_CHECK -> if (line.done) "☑ " else "☐ "
                 else -> ""
             }
             val heading = line.kind == RoomRichLineKind.ROOM_RICH_LINE_KIND_HEADING
@@ -1483,14 +1482,19 @@ private fun RoomMarkedLines(lines: List<RoomRichLine>, modifier: Modifier = Modi
                     withStyle(style) { append(span.text) }
                 }
             }
-            Text(
-                text = text,
-                style = kitTextStyle(KitType.Row),
-                color = Surface.ink,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = (line.depth * 20).dp),
-            )
+            Row(Modifier.fillMaxWidth().padding(start = (line.depth * 20).dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (line.kind == RoomRichLineKind.ROOM_RICH_LINE_KIND_CHECK) {
+                    Box(
+                        Modifier.padding(top = 3.dp).size(20.dp).clip(CircleShape)
+                            .then(if (line.done) Modifier.background(appAccent().fill) else Modifier.border(1.5.dp, Surface.border, CircleShape))
+                            .clearAndSetSemantics { },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (line.done) CentraidIcon("Check", tint = appAccent().onFill, size = 12.dp)
+                    }
+                }
+                Text(text = text, style = kitTextStyle(KitType.Row), color = Surface.ink, modifier = Modifier.weight(1f))
+            }
         }
     }
 }

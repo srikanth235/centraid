@@ -262,8 +262,8 @@ public fun KitCheckBox(
 @Composable
 public fun kitSwitchColors(): SwitchColors = SwitchDefaults.colors(
     checkedThumbColor = centraidColor("onAccent"),
-    checkedTrackColor = appAccent("").fill,
-    checkedBorderColor = appAccent("").fill,
+    checkedTrackColor = appAccent().fill,
+    checkedBorderColor = appAccent().fill,
     uncheckedThumbColor = centraidColor("textSoft"),
     uncheckedTrackColor = centraidColor("bgSunken"),
     uncheckedBorderColor = centraidColor("lineStrong"),
