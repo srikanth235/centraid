@@ -1004,6 +1004,8 @@ struct SelectionRow<'a> {
     selected: bool,
     selecting: bool,
     hue: &'a str,
+    /// A reminder's own row, which carries its circle.
+    task: Option<&'a task_reads::TaskSummary>,
 }
 
 fn selection_row(sel: &mut super::selector::Sel, row: SelectionRow<'_>) -> wire::RoomBlock {
@@ -1015,6 +1017,7 @@ fn selection_row(sel: &mut super::selector::Sel, row: SelectionRow<'_>) -> wire:
         selected,
         selecting,
         hue,
+        task,
     } = row;
     let mut menu_items = vec![blocks::menu_item(
         sel,
@@ -1056,6 +1059,21 @@ fn selection_row(sel: &mut super::selector::Sel, row: SelectionRow<'_>) -> wire:
     .meta(meta)
     .selected(selected)
     .mark(blocks::dot_mark(hue));
+    if let Some(task) = task.filter(|_| !selecting) {
+        let state = if task.status == "done" {
+            wire::RoomCheckState::On
+        } else {
+            wire::RoomCheckState::Off
+        };
+        row = row.mark(wire::RoomMark {
+            kind: Some(wire::room_mark::Kind::Check(wire::RoomCheck {
+                selector_id: task_check(sel, "list", task),
+                state: state as i32,
+                hue_key: hue.to_owned(),
+                square: false,
+            })),
+        });
+    }
     if selecting {
         row = row.picking(selected);
     } else {
@@ -1344,7 +1362,6 @@ impl RoomScreen for CalendarRoot {
                         title: task.title.clone(),
                         time_label: ago,
                         all_day: true,
-                        overdue: true,
                         a11y_label,
                         hue_key: task_hue(task),
                         check_selector_id: task_check(&mut b.sel, "overdue", task),
@@ -1801,7 +1818,7 @@ impl RoomScreen for CalendarRoot {
         let selected_count = shared::selected_count(EN, picked.len() as u64);
         list_rows.sort_by(|a, b| (&a.0, &a.3).cmp(&(&b.0, &b.3)));
         let mut day_sections: Vec<(String, Vec<wire::RoomBlock>)> = Vec::new();
-        for ((date, _), id, _kind, title, meta, open, hue) in list_rows {
+        for ((date, _), id, kind, title, meta, open, hue) in list_rows {
             if day_sections.last().is_none_or(|(day, _)| *day != date) {
                 day_sections.push((date.clone(), Vec::new()));
             }
@@ -1818,6 +1835,7 @@ impl RoomScreen for CalendarRoot {
                     selected: b.ui.is_picked(&id),
                     selecting,
                     hue: &hue,
+                    task: tasks.iter().find(|task| kind == "task" && task.id == id),
                 },
             ));
         }
@@ -3132,6 +3150,7 @@ impl RoomScreen for EventDetailRoom {
                 })
                 .collect();
             let sec = blocks::section(&mut b.sel, "section/guests", &words::section_guests(EN))
+                .style(wire::RoomSectionStyle::Eyebrow)
                 .blocks(guest_rows);
             content.push(sec.into_block());
         }

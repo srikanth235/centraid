@@ -1320,6 +1320,7 @@ fn capture_row(b: &mut Build<'_>) -> wire::RoomBlock {
         MAX_TEXT,
     )
     .hint(&words::add_task(EN))
+    .preview(blocks::glyph("CheckCircle", "slate"))
     .focused()
     .on_return(
         &mut b.sel,
