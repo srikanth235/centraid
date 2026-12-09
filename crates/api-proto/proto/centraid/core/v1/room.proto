@@ -58,6 +58,8 @@ message Room {
   // Said above the foot button ("3 chosen") and under it (a note).
   string foot_caption = 62;
   string foot_note = 63;
+  // The page is drawn on the plain page colour, the chat canvas, not the card page's.
+  bool plain_page = 64;
 }
 
 message RoomActionBar {
@@ -765,6 +767,8 @@ message RoomRow {
   string box_hue = 82;
   // The row is the one open now (the chat list's current chat): draw a marker on it.
   bool current = 84;
+  // The title is drawn in the monospace face (a rule's match text).
+  bool title_mono = 85;
 }
 
 message RoomSection {

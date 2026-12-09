@@ -380,6 +380,12 @@ impl Frame {
     }
 
     #[must_use]
+    pub fn plain_page(mut self) -> Self {
+        self.0.plain_page = true;
+        self
+    }
+
+    #[must_use]
     pub fn secure(mut self) -> Self {
         self.0.secure = true;
         self
