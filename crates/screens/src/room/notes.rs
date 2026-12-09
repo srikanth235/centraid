@@ -411,10 +411,12 @@ fn build_note_row(
         .meta(&meta)
         .selected(selected);
     if let Some(about) = labels.about.get(id) {
-        row = row.chip(blocks::chip(
-            &fill(&words::about_line(EN), &[("title", about)]),
-            wire::RoomTone::Neutral,
-        ));
+        row = row
+            .chip(blocks::chip(
+                &fill(&words::about_line(EN), &[("title", about)]),
+                wire::RoomTone::Accent,
+            ))
+            .chips_inline();
     }
     if let Some((done, total)) = tally_of(&note.head) {
         row = row.trailing(
@@ -590,6 +592,7 @@ fn say_why(b: &mut Build<'_>, content: &mut [wire::RoomBlock], term: &str) {
                 continue;
             };
             let book = note.parent_id.as_ref().and_then(|id| books.get(id));
+            row.mark = None;
             if hit.in_earlier_version {
                 row.snippet = shared::search_in_earlier_version(EN);
                 row.snippet_highlights.clear();
@@ -735,6 +738,18 @@ fn about_titles(b: &mut Build<'_>, rows: &[reads::NoteRow]) -> BTreeMap<String, 
             Some((row.id.clone(), about.title))
         })
         .collect()
+}
+
+/// The same menu with its glyphs, in the order its rows were written.
+fn with_glyphs(mut menu: wire::RoomMenu, icons: &[&str]) -> wire::RoomMenu {
+    let items = menu
+        .sections
+        .iter_mut()
+        .flat_map(|section| section.items.iter_mut());
+    for (item, icon) in items.zip(icons) {
+        item.icon = (*icon).to_owned();
+    }
+    menu
 }
 
 fn first_open_card(b: &mut Build<'_>) -> wire::RoomBlock {
@@ -1006,6 +1021,7 @@ impl RoomScreen for NotesList {
             content.push(
                 blocks::section(&mut b.sel, "section/starters", &words::section_starters(EN))
                     .style(wire::RoomSectionStyle::Eyebrow)
+                    .style(wire::RoomSectionStyle::Eyebrow)
                     .blocks(starters)
                     .into_block(),
             );
@@ -1038,6 +1054,7 @@ impl RoomScreen for NotesList {
                     .collect();
                 content.push(
                     blocks::section(&mut b.sel, "section/starred", &words::section_starred(EN))
+                        .icon("Star")
                         .blocks(blocks_starred)
                         .into_block(),
                 );
@@ -1247,27 +1264,30 @@ impl RoomScreen for NotebooksList {
                         Handler::Open(format!("notes/notebook/{id}/trash-confirm")),
                     );
                     trash.destructive = true;
-                    let menu = blocks::menu(
-                        &format!("book/{id}/menu"),
-                        vec![blocks::menu_section(
-                            "",
-                            vec![
-                                blocks::menu_item(
-                                    &mut b.sel,
-                                    &format!("book/{id}/menu/open"),
-                                    &words::menu_open(EN),
-                                    Handler::Open(format!("notes/notebook/{id}")),
-                                ),
-                                blocks::menu_item(
-                                    &mut b.sel,
-                                    &format!("book/{id}/menu/rename"),
-                                    &words::menu_rename(EN),
-                                    Handler::Open(format!("notes/notebook/{id}/rename")),
-                                ),
-                                trash,
-                            ],
-                        )],
-                        &mut b.sel,
+                    let menu = with_glyphs(
+                        blocks::menu(
+                            &format!("book/{id}/menu"),
+                            vec![blocks::menu_section(
+                                "",
+                                vec![
+                                    blocks::menu_item(
+                                        &mut b.sel,
+                                        &format!("book/{id}/menu/open"),
+                                        &words::menu_open(EN),
+                                        Handler::Open(format!("notes/notebook/{id}")),
+                                    ),
+                                    blocks::menu_item(
+                                        &mut b.sel,
+                                        &format!("book/{id}/menu/rename"),
+                                        &words::menu_rename(EN),
+                                        Handler::Open(format!("notes/notebook/{id}/rename")),
+                                    ),
+                                    trash,
+                                ],
+                            )],
+                            &mut b.sel,
+                        ),
+                        &["ArrowRight", "Pencil", "Trash"],
                     );
                     let held = held_notes(b, id);
                     blocks::row(
@@ -1430,27 +1450,30 @@ impl RoomScreen for NotebookDetail {
             Handler::Open(format!("notes/notebook/{}/trash-leave", self.id)),
         );
         trash.destructive = true;
-        let menu = blocks::menu(
-            "header/menu",
-            vec![blocks::menu_section(
-                "",
-                vec![
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "header/menu/add",
-                        &words::add_note(EN),
-                        Handler::Open(new_in_book),
-                    ),
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "header/menu/rename",
-                        &words::menu_rename(EN),
-                        Handler::Open(format!("notes/notebook/{}/rename", self.id)),
-                    ),
-                    trash,
-                ],
-            )],
-            &mut b.sel,
+        let menu = with_glyphs(
+            blocks::menu(
+                "header/menu",
+                vec![blocks::menu_section(
+                    "",
+                    vec![
+                        blocks::menu_item(
+                            &mut b.sel,
+                            "header/menu/add",
+                            &words::add_note(EN),
+                            Handler::Open(new_in_book),
+                        ),
+                        blocks::menu_item(
+                            &mut b.sel,
+                            "header/menu/rename",
+                            &words::menu_rename(EN),
+                            Handler::Open(format!("notes/notebook/{}/rename", self.id)),
+                        ),
+                        trash,
+                    ],
+                )],
+                &mut b.sel,
+            ),
+            &["Plus", "Pencil", "Trash"],
         );
 
         room(wire::RoomKind::PushedPage, &self.key())
@@ -1728,7 +1751,11 @@ impl RoomScreen for JournalList {
         let journal_menu = blocks::menu("journal-filter-menu", Vec::new(), &mut b.sel);
         room(wire::RoomKind::AppPlace, JOURNAL)
             .title(&words::title(EN))
-            .subtitle(&count_str)
+            .subtitle(if answer.rows.is_empty() {
+                ""
+            } else {
+                &count_str
+            })
             .filter_select(&mut b.sel, journal_menu, b.ui)
             .key(
                 &mut b.sel,
@@ -1876,6 +1903,36 @@ fn about_chips(b: &mut Build<'_>, note: &reads::NoteDetail) -> Vec<wire::RoomChi
         .collect()
 }
 
+/// The note's tags, each with its remove, then the chip that adds one.
+fn tag_chips(b: &mut Build<'_>, id: &str) -> Vec<wire::RoomChip> {
+    let tags = b
+        .run(&reads::NOTE_TAGS, &Args::new().text("id", id))
+        .map(|answer| answer.rows)
+        .unwrap_or_default();
+    let mut chips: Vec<wire::RoomChip> = tags
+        .into_iter()
+        .map(|tag| {
+            let mut chip = blocks::chip(&tag.title, wire::RoomTone::Neutral);
+            chip.remove_selector_id = b.sel.on(
+                format!("editor/tag/{}/remove", tag.id),
+                Handler::Act(Act::new(
+                    "tag.remove",
+                    json!({ "ids": [id], "label": tag.title }),
+                )),
+            );
+            chip
+        })
+        .collect();
+    let mut add = blocks::chip(&shared::add_tag(EN), wire::RoomTone::Neutral);
+    add.icon = "Plus".to_owned();
+    add.selector_id = b.sel.on(
+        "editor/tag/add",
+        Handler::Open(super::organize::route(&[id])),
+    );
+    chips.push(add);
+    chips
+}
+
 /// The journal day and mood, else the notebook the note is in.
 fn editor_when(b: &mut Build<'_>, note: &reads::NoteDetail) -> Option<String> {
     if let Some(day) = note.journal_on.as_deref() {
@@ -2017,6 +2074,7 @@ impl RoomScreen for NoteEditor {
             starred = note.starred;
             subtitle = editor_when(b, &note);
             chips = about_chips(b, &note);
+            chips.extend(tag_chips(b, &id));
             edited = Some(super::timeline::edited_when(b.door, &note.updated_at));
             let arrived_label = note.arrived_label;
 
@@ -2143,6 +2201,7 @@ impl RoomScreen for NoteEditor {
             rich,
             body_only: false,
             chips,
+            starred,
         });
 
         let mut blocks_out = vec![editor_block];
@@ -2162,9 +2221,7 @@ impl RoomScreen for NoteEditor {
 
         let page_title = note_display_title(&self.title, &self.body);
 
-        let mut frame = room(wire::RoomKind::Editor, &self.key())
-            .title(&page_title)
-            .back_from(b, &words::title(EN));
+        let mut frame = room(wire::RoomKind::Editor, &self.key()).back_from(b, &words::title(EN));
 
         if let Some(line) = subtitle.or_else(|| self.journal_on.clone()) {
             frame = frame.subtitle(&line);
@@ -2751,33 +2808,36 @@ impl RoomScreen for TagsList {
                 .iter()
                 .map(|tag| {
                     let id = &tag.id;
-                    let menu = blocks::menu(
-                        &format!("tag/{id}/menu"),
-                        vec![blocks::menu_section(
-                            "",
-                            vec![
-                                blocks::menu_item(
-                                    &mut b.sel,
-                                    &format!("tag/{id}/menu/open"),
-                                    &words::menu_open(EN),
-                                    Handler::Open(format!("notes/tag/{id}")),
-                                ),
-                                blocks::menu_item(
-                                    &mut b.sel,
-                                    &format!("tag/{id}/menu/rename"),
-                                    &words::menu_rename(EN),
-                                    Handler::Open(format!("notes/tag/{id}/rename")),
-                                ),
-                                blocks::menu_item(
-                                    &mut b.sel,
-                                    &format!("tag/{id}/menu/merge"),
-                                    &words::menu_merge(EN),
-                                    Handler::Open(format!("notes/tag/{id}/merge")),
-                                ),
-                                delete_tag(&mut b.sel, &format!("tag/{id}/menu/delete"), id),
-                            ],
-                        )],
-                        &mut b.sel,
+                    let menu = with_glyphs(
+                        blocks::menu(
+                            &format!("tag/{id}/menu"),
+                            vec![blocks::menu_section(
+                                "",
+                                vec![
+                                    blocks::menu_item(
+                                        &mut b.sel,
+                                        &format!("tag/{id}/menu/open"),
+                                        &words::menu_open(EN),
+                                        Handler::Open(format!("notes/tag/{id}")),
+                                    ),
+                                    blocks::menu_item(
+                                        &mut b.sel,
+                                        &format!("tag/{id}/menu/rename"),
+                                        &words::menu_rename(EN),
+                                        Handler::Open(format!("notes/tag/{id}/rename")),
+                                    ),
+                                    blocks::menu_item(
+                                        &mut b.sel,
+                                        &format!("tag/{id}/menu/merge"),
+                                        &words::menu_merge(EN),
+                                        Handler::Open(format!("notes/tag/{id}/merge")),
+                                    ),
+                                    delete_tag(&mut b.sel, &format!("tag/{id}/menu/delete"), id),
+                                ],
+                            )],
+                            &mut b.sel,
+                        ),
+                        &["ArrowRight", "Pencil", "GitBranch", "Trash"],
                     );
                     blocks::row(
                         &mut b.sel,
@@ -2962,27 +3022,30 @@ impl RoomScreen for TagDetail {
             }
             content.push(sec.into_block());
         }
-        let menu = blocks::menu(
-            "header/menu",
-            vec![blocks::menu_section(
-                "",
-                vec![
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "header/menu/rename",
-                        &words::menu_rename(EN),
-                        Handler::Open(format!("notes/tag/{}/rename", self.id)),
-                    ),
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "header/menu/merge",
-                        &words::menu_merge(EN),
-                        Handler::Open(format!("notes/tag/{}/merge", self.id)),
-                    ),
-                    delete_tag(&mut b.sel, "header/menu/delete", &self.id),
-                ],
-            )],
-            &mut b.sel,
+        let menu = with_glyphs(
+            blocks::menu(
+                "header/menu",
+                vec![blocks::menu_section(
+                    "",
+                    vec![
+                        blocks::menu_item(
+                            &mut b.sel,
+                            "header/menu/rename",
+                            &words::menu_rename(EN),
+                            Handler::Open(format!("notes/tag/{}/rename", self.id)),
+                        ),
+                        blocks::menu_item(
+                            &mut b.sel,
+                            "header/menu/merge",
+                            &words::menu_merge(EN),
+                            Handler::Open(format!("notes/tag/{}/merge", self.id)),
+                        ),
+                        delete_tag(&mut b.sel, "header/menu/delete", &self.id),
+                    ],
+                )],
+                &mut b.sel,
+            ),
+            &["Pencil", "GitBranch", "Trash"],
         );
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&tag.title)
@@ -3424,7 +3487,7 @@ impl RoomScreen for EmptyTrashConfirm {
         if tag == "confirm" {
             let act = Act::new(
                 "entity.empty_trash",
-                json!({ "kinds": ["note", "notebook", "list"] }),
+                json!({ "kinds": ["note", "notebook"] }),
             );
             return match e.door.act(&act) {
                 Ok(done) => {

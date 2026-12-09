@@ -191,6 +191,7 @@ impl RoomScreen for Organizer {
                                 centraid_design::identity_hue_key(&container.id),
                                 false,
                             ))
+                            .chevron()
                             .into_block(),
                         );
                     }
@@ -223,6 +224,7 @@ impl RoomScreen for Organizer {
                         &shared::move_to_top(EN),
                         Handler::Act(Act::new("entity.move", json!({ "ids": &self.ids }))),
                     )
+                    .chevron()
                     .into_block(),
                 );
             }
@@ -280,6 +282,7 @@ impl RoomScreen for Organizer {
                         Some(color) => row.mark(blocks::dot_mark(color)),
                         None => row,
                     }
+                    .chevron()
                     .into_block()
                 })
                 .collect();

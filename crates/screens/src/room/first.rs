@@ -210,7 +210,7 @@ pub fn first_open(b: &mut Build<'_>, card: FirstOpen<'_>) -> wire::RoomBlock {
             &mut b.sel,
             &format!("first/{}/action", card.app),
             &label,
-            "",
+            "Download",
             handler,
         )
     });

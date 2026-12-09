@@ -2120,6 +2120,7 @@ impl DocDetail {
             rich: Vec::new(),
             body_only: true,
             chips: Vec::new(),
+            starred: false,
         });
         Some(
             room(wire::RoomKind::Editor, &format!("{}/editing", self.key()))

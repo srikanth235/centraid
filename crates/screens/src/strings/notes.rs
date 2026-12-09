@@ -124,6 +124,9 @@ catalog! {
     plain format_bullet_list = ("Bulleted list", "Bulleted list");
     plain format_code = ("Code", "Code");
     plain format_link = ("Link", "Link");
+    plain format_style = ("Text style", "Text style");
+    plain format_add_tag = ("Add a tag", "Add a tag");
+    plain format_hide_keyboard = ("Hide keyboard", "Hide keyboard");
     plain format_mention = ("Mention", "Mention");
     plain field_journal_on = ("Journal date", "Journal date");
     plain search_edited = ("Edited {date}", "Edited {date}");

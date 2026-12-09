@@ -135,6 +135,7 @@ pub fn chip(label: &str, tone: wire::RoomTone) -> wire::RoomChip {
         tone: tone as i32,
         remove_selector_id: String::new(),
         icon: String::new(),
+        selector_id: String::new(),
     }
 }
 
@@ -145,6 +146,7 @@ pub fn removable_chip(sel: &mut Sel, id: &str, label: &str, handler: Handler) ->
         tone: wire::RoomTone::Neutral as i32,
         remove_selector_id: sel.on(id, handler),
         icon: String::new(),
+        selector_id: String::new(),
     }
 }
 
@@ -328,6 +330,12 @@ impl Section {
     }
 
     #[must_use]
+    pub fn icon(mut self, icon: &str) -> Self {
+        self.0.icon = icon.to_owned();
+        self
+    }
+
+    #[must_use]
     pub fn pinned(mut self) -> Self {
         self.0.pinned = true;
         self
@@ -432,6 +440,18 @@ impl Row {
     }
 
     /// The meta line ends in a run drawn in the app's colour.
+    #[must_use]
+    pub fn boxed(mut self, hue: &str) -> Self {
+        self.0.box_hue = hue.to_owned();
+        self
+    }
+
+    #[must_use]
+    pub fn repeats(mut self) -> Self {
+        self.0.repeats = true;
+        self
+    }
+
     #[must_use]
     pub fn title_alert(mut self, chars: usize) -> Self {
         self.0.title_alert_chars = u32::try_from(chars).unwrap_or(0);
@@ -743,6 +763,15 @@ pub fn prose(text: &str) -> wire::RoomBlock {
         text: text.to_owned(),
         spans: Vec::new(),
         rich: Vec::new(),
+        ..Default::default()
+    }))
+}
+
+#[must_use]
+pub fn footer(text: &str) -> wire::RoomBlock {
+    block(B::Prose(wire::RoomProse {
+        text: text.to_owned(),
+        centred: true,
         ..Default::default()
     }))
 }

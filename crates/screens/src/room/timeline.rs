@@ -759,11 +759,13 @@ impl RoomScreen for VersionPage {
         let mut content = Vec::new();
         match self.kind {
             Kind::Note => {
-                content.push(blocks::rich_prose("", vec![legend()]));
-                content.push(blocks::rich_prose(
-                    &note_text(entry),
-                    marked_lines(entry, older),
-                ));
+                let words = blocks::rich_prose(&note_text(entry), marked_lines(entry, older));
+                for (id, held) in [
+                    ("section/legend", blocks::rich_prose("", vec![legend()])),
+                    ("section/words", words),
+                ] {
+                    content.push(blocks::section(&mut b.sel, id, "").block(held).into_block());
+                }
             }
             Kind::Doc => {
                 let newer = at.checked_sub(1).map(|newer| &loaded.entries[newer]);

@@ -192,6 +192,7 @@ impl Frame {
                 tone: wire::RoomTone::Unspecified as i32,
                 remove_selector_id: clear_selector_id.clone(),
                 icon: String::new(),
+                selector_id: String::new(),
             }
         });
         self.header().filter = Some(wire::RoomFilterMenu {
@@ -218,6 +219,7 @@ impl Frame {
                 tone: wire::RoomTone::Unspecified as i32,
                 remove_selector_id: clear_item.selector_id.clone(),
                 icon: String::new(),
+                selector_id: String::new(),
             });
             if let Some(menu) = filter.menu.as_mut() {
                 menu.sections
@@ -266,6 +268,7 @@ impl Frame {
         refused: bool,
     ) -> Self {
         self.0.status_line = Some(wire::RoomStatusLine {
+            icon: String::new(),
             sentence: sentence.to_owned(),
             action_label: undo_label.to_owned(),
             action_selector_id: if undo_label.is_empty() {

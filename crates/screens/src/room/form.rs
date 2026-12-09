@@ -427,6 +427,23 @@ pub enum Save {
     Explicit(wire::RoomExplicitSave),
 }
 
+/// Dresses an icon-card editor: each named field gets its glyph tile, and a name in `cards`
+/// opens a new card.
+pub fn iconed(fields: &mut [wire::RoomField], hue: &str, icons: &[(&str, &str)], cards: &[&str]) {
+    for field in fields {
+        let named = |name: &str| {
+            field
+                .selector_id
+                .strip_prefix("field/")
+                .is_some_and(|rest| rest.split('/').next() == Some(name))
+        };
+        if let Some((_, icon)) = icons.iter().find(|(name, _)| named(name)) {
+            field.icon = Some(super::blocks::glyph(icon, hue));
+        }
+        field.starts_group = cards.iter().any(|name| named(name));
+    }
+}
+
 #[must_use]
 pub fn form(
     fields: Vec<wire::RoomField>,
