@@ -76,6 +76,7 @@ struct RoomView: View {
 
     let shown: Centraid_Core_V1_RoomShown
     @ObservedObject var store: RoomStore
+    var isOverlay = false
 
     @Environment(\.colorScheme) private var scheme
     @State private var restoredAnchor = ""
@@ -223,6 +224,20 @@ struct RoomView: View {
         .environment(\.photoScroll, photoScroll)
         .environment(\.overMedia, photoLibrary)
         .environment(\.roomPageTitle, titleInContent && !heroFirst ? room.header.title : "")
+        .sheet(
+            isPresented: Binding(
+                get: { !isOverlay && store.overlays[shown.instance] != nil },
+                set: { presented in if !presented { store.dismissOverlay(shown.instance) } }
+            )
+        ) {
+            if let over = store.overlays[shown.instance] {
+                RoomView(shown: over, store: store, isOverlay: true)
+                    .modifier(RoutedSheetDetents(fits: over.room.isStandaloneConfirm || over.room.isCompactSheet))
+                    .presentationDragIndicator(.visible)
+                    .sheetPageGround()
+                    .kitRootTint()
+            }
+        }
     }
 
     @ViewBuilder
@@ -359,7 +374,7 @@ struct RoomView: View {
                 )
             } else if !hasStandaloneConfirm {
                 HStack(spacing: 8) {
-                    if room.hasHeader, !room.header.title.isEmpty {
+                    if room.hasHeader, !room.header.title.isEmpty, !heroFirst {
                         Text(room.header.title)
                             .kitType(.section)
                             .foregroundStyle(Surface.ink)
