@@ -43,6 +43,9 @@ const MODIFIED_FILTERS: [(&str, i64); 3] = [
     ("modified/year", 365),
 ];
 const LABEL_FILTER: &str = "label/";
+const VIEW_KEY: &str = "docs.view";
+const VIEW_LIST: &str = "view/list";
+const VIEW_GRID: &str = "view/grid";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Sort {
@@ -602,6 +605,10 @@ fn choice(sel: &mut Sel, id: &str, label: &str, on: bool) -> wire::RoomMenuItem 
     item
 }
 
+fn as_list(door: &dyn Door) -> bool {
+    door.device_get(VIEW_KEY).as_deref() == Some(VIEW_LIST)
+}
+
 struct DocsList {
     loaded: usize,
     sort: Sort,
@@ -677,6 +684,18 @@ impl DocsList {
                 item
             })
             .collect();
+        let list = as_list(b.door);
+        let views = [
+            (VIEW_LIST, words::view_list(EN), list),
+            (VIEW_GRID, words::view_grid(EN), !list),
+        ]
+        .into_iter()
+        .map(|(id, label, on)| {
+            let mut item = blocks::menu_item(&mut b.sel, id, &label, Handler::Tag(id.to_owned()));
+            item.checked = on;
+            item
+        })
+        .collect();
         blocks::menu(
             "docs-filter-menu",
             vec![
@@ -710,6 +729,7 @@ impl DocsList {
                     ],
                 ),
                 blocks::menu_section(&words::filter_section_sort(EN), sorts),
+                blocks::menu_section(&words::filter_section_view(EN), views),
             ],
             &mut b.sel,
         )
@@ -838,15 +858,24 @@ impl RoomScreen for DocsList {
                 },
             ));
         } else {
-            let cards: Vec<_> = rows
-                .iter()
-                .map(|row| {
-                    let on = b.ui.is_picked(&row.id);
-                    build_doc_card(b.door, &mut b.sel, row, selecting, on)
-                })
-                .collect();
-            let mut sec = blocks::section(&mut b.sel, "section/documents", "")
-                .blocks(vec![blocks::doc_cards(cards)]);
+            let documents: Vec<wire::RoomBlock> = if as_list(b.door) {
+                rows.iter()
+                    .map(|row| {
+                        let on = b.ui.is_picked(&row.id);
+                        build_doc_row(b.door, &mut b.sel, row, RowStyle::Library, selecting, on)
+                    })
+                    .collect()
+            } else {
+                let cards = rows
+                    .iter()
+                    .map(|row| {
+                        let on = b.ui.is_picked(&row.id);
+                        build_doc_card(b.door, &mut b.sel, row, selecting, on)
+                    })
+                    .collect();
+                vec![blocks::doc_cards(cards)]
+            };
+            let mut sec = blocks::section(&mut b.sel, "section/documents", "").blocks(documents);
             if answer.next.is_some() {
                 sec = sec.next_page(&mut b.sel, "section/documents/more");
             }
@@ -883,6 +912,12 @@ impl RoomScreen for DocsList {
             self.pick(e, id);
             self.loaded = 50;
             return Outcome::default();
+        }
+        if tag == VIEW_LIST || tag == VIEW_GRID {
+            return match e.door.device_put(VIEW_KEY, tag) {
+                Ok(()) => Outcome::default(),
+                Err(refused) => Outcome::refuse(&refused.0),
+            };
         }
         if let Some(sort) = Sort::ALL.into_iter().find(|sort| sort.id() == tag) {
             self.sort = sort;

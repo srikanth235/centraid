@@ -42,6 +42,9 @@ catalog! {
     plain modified_month = ("Past month", "Past month");
     plain modified_year = ("Past year", "Past year");
     plain tag_any = ("Any tag", "Any tag");
+    plain filter_section_view = ("View", "View");
+    plain view_list = ("List", "List");
+    plain view_grid = ("Grid", "Grid");
     plain filter_section_sort = ("Sort", "Sort");
     plain sort_changed_newest = ("Date changed · Newest first", "Date changed · Newest first");
     plain sort_changed_oldest = ("Date changed · Oldest first", "Date changed · Oldest first");
