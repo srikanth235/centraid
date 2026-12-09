@@ -506,8 +506,7 @@ pub const EXPIRING: Read<ExpiringDocRow> = read(
     ReadDecl {
         name: "docs.expiring",
         shape: Shape::PagedList,
-        sql: "SELECT d.id, e.title, e.parent_id, d.expires_on, d.blob, d.media_type, b.size,\
-   (SELECT substr(text, 1, 400) FROM derivative WHERE blob = d.blob AND variant = 'text') AS lead_text \
+        sql: "SELECT d.id, e.title, e.parent_id, d.expires_on, d.blob, d.media_type, b.size \
               FROM document d INDEXED BY document_by_expires_on \
               JOIN entity e ON e.id = d.id JOIN blob b ON b.hash = d.blob \
               WHERE d.expires_on IS NOT NULL AND e.deleted_at IS NULL \
