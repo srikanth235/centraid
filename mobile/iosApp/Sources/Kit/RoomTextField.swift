@@ -46,11 +46,13 @@ struct RoomTextField: View {
     let onEdit: (UInt64, String) -> Void
     var suffix: String = ""
     var preview: Centraid_Core_V1_RoomGlyph?
+    var prominent = false
     let onTap: (String) -> Void
 
     @State private var typed = ""
     @State private var sync = RoomTextSync()
     @FocusState private var isFocused: Bool
+    @Environment(\.roomCardField) private var inCard
     @Environment(\.appAccent) private var accent
     @Environment(\.colorScheme) private var colorScheme
     @State private var lastSent = ""
@@ -66,11 +68,11 @@ struct RoomTextField: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: inCard ? 2 : 6) {
             if !label.isEmpty {
                 Text(label)
                     .kitType(.meta)
-                    .foregroundStyle(Surface.body)
+                    .foregroundStyle(inCard ? Surface.meta : Surface.body)
             }
             if !text.chips.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -109,19 +111,26 @@ struct RoomTextField: View {
                     .accessibilityIdentifier(infoSelectorID)
                 }
             }
-                .kitType(.row)
+                .kitType(inCard && prominent ? .section : .row)
+                .fontWeight(inCard && prominent ? .bold : nil)
                 .foregroundStyle(Surface.ink)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .frame(minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
-                .background(Surface.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(
-                            error.isEmpty ? Surface.border : StateColor.red.text,
-                            lineWidth: CentraidGeometry.hairline
-                        )
-                )
+                .padding(.horizontal, inCard ? 0 : 12)
+                .padding(.vertical, inCard ? 2 : 10)
+                .frame(minHeight: inCard ? 0 : CentraidGeometry.targetMinCoarse, alignment: .leading)
+                .background {
+                    if !inCard {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Surface.card)
+                    }
+                }
+                .overlay {
+                    if !inCard {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(
+                                error.isEmpty ? Surface.border : StateColor.red.text,
+                                lineWidth: CentraidGeometry.hairline
+                            )
+                    }
+                }
                 .frame(maxWidth: suffix.isEmpty ? .infinity : 88)
             if !suffix.isEmpty {
                 Text(suffix).kitType(.row).foregroundStyle(Surface.ink)

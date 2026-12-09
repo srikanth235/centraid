@@ -181,6 +181,8 @@ public fun SheetRow(
     /** A colour dot in the mark's place (a label wears its colour); it replaces the tile. */
     dot: androidx.compose.ui.graphics.Color? = null,
     chevron: Boolean = false,
+    /** A figure at the row's end, before the chevron. */
+    value: String = "",
 ) {
     val ink = when {
         !enabled -> Surface.meta
@@ -198,7 +200,7 @@ public fun SheetRow(
                 .padding(horizontal = KitGeometry.GUTTER, vertical = 6.dp)
                 .testTag(testTag)
                 .clearAndSetSemantics {
-                    contentDescription = if (detail.isEmpty()) label else "$label, $detail"
+                    contentDescription = listOf(label, detail, value).filter { it.isNotEmpty() }.joinToString(", ")
                     role = Role.Button
                     if (!enabled) disabled()
                     this.selected = selected
@@ -224,6 +226,7 @@ public fun SheetRow(
                 if (detail.isNotEmpty()) KitText(detail, KitType.Meta, Surface.meta)
             }
             if (selected) CentraidIcon(iconKey = "Check", tint = accent.text, size = 16.dp)
+            if (value.isNotEmpty()) KitText(value, KitType.Row, Surface.meta, Modifier.padding(start = 8.dp, end = if (chevron) 6.dp else 0.dp))
             if (chevron) CentraidIcon(iconKey = "ChevronRight", tint = Surface.meta, size = 16.dp)
         }
         if (divider) {

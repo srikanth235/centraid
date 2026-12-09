@@ -456,6 +456,17 @@ pub fn iconed(fields: &mut [wire::RoomField], hue: &str, icons: &[(&str, &str)],
     }
 }
 
+/// Opens a new card at each field named, with no glyph tile added.
+pub fn cards(fields: &mut [wire::RoomField], starts: &[&str]) {
+    for field in fields {
+        let name = field
+            .selector_id
+            .strip_prefix("field/")
+            .and_then(|rest| rest.split('/').next());
+        field.starts_group = name.is_some_and(|name| starts.contains(&name));
+    }
+}
+
 #[must_use]
 pub fn form(
     fields: Vec<wire::RoomField>,

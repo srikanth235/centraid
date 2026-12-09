@@ -71,6 +71,7 @@ import dev.centraid.android.kit.IconKey
 import dev.centraid.android.kit.InkButton
 import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.kit.KitLink
+import dev.centraid.android.kit.KitChip
 import dev.centraid.android.kit.KitText
 import dev.centraid.android.kit.KitType
 import dev.centraid.android.kit.KitWords
@@ -323,7 +324,28 @@ private fun RoomMomentField(
         if (field.label.isNotEmpty()) {
             KitText(field.label, KitType.Meta, Surface.meta)
         }
-        Row(
+        if (moment.chips) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                KitChip(
+                    label = moment.day_label,
+                    selected = moment.value_.isNotEmpty(),
+                    onClick = { showDate = true },
+                    modifier = Modifier.testTag("${field.selector_id}-day"),
+                )
+                KitChip(
+                    label = moment.time_label,
+                    selected = moment.value_.isNotEmpty(),
+                    onClick = { showTime = true },
+                    modifier = Modifier.testTag("${field.selector_id}-time"),
+                )
+                if (moment.clearable && moment.value_.isNotEmpty()) {
+                    IconKey("X", KitWords.DISMISS, "${field.selector_id}-clear", bordered = false) {
+                        seq += 1L
+                        onChange(RoomChange(selector_id = field.selector_id, seq = seq, moment = ""))
+                    }
+                }
+            }
+        } else Row(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = KitGeometry.ROW_MIN)

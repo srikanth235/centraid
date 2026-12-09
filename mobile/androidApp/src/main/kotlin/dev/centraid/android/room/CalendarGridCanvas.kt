@@ -347,7 +347,17 @@ private fun CalendarDayView(
                     .testTag("calendar-overdue-group"),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                KitText(grid.overdue_label, KitType.Group, StateColor.Red.text, Modifier.semantics { heading() })
+                KitText(
+                    grid.overdue_label,
+                    KitType.Group,
+                    StateColor.Red.text,
+                    Modifier
+                        .semantics { heading() }
+                        .then(
+                            if (grid.overdue_selector_id.isEmpty()) Modifier
+                            else Modifier.clickable { onTap(grid.overdue_selector_id) }.testTag(grid.overdue_selector_id),
+                        ),
+                )
                 grid.overdue.forEachIndexed { idx, item ->
                     CalendarItemRow(item = item, onTap = onTap)
                     if (idx < grid.overdue.lastIndex) RoomHairline()

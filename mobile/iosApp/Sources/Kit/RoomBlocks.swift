@@ -214,10 +214,11 @@ private struct RoomInitialsMark: View {
         .frame(width: side, height: side)
         .overlay {
             Text(initials.text)
-                .font(.system(size: side * 0.42, weight: .bold))
+                .font(.system(size: side * (initials.text.count > 2 ? 0.3 : 0.42), weight: .bold))
                 .foregroundStyle(letter)
                 .lineLimit(1)
-                .minimumScaleFactor(0.6)
+                .minimumScaleFactor(initials.text.count > 2 ? 0.5 : 0.6)
+                .padding(.horizontal, 3)
                 .modifier(OptionalIdentifier(identifier: identifier))
         }
         .accessibilityHidden(true)
@@ -427,13 +428,34 @@ struct RoomHeroBlock: View {
         }
     }
 
+    /// A person's page: the round initials in their own hue, large, on a wash of that hue that fades
+    /// into the page.
+    private var heroWash: Color? {
+        guard hero.hasMark, case .initials(let initials)? = hero.mark.kind, initials.round else { return nil }
+        return KitHue.color(initials.hueKey, scheme: scheme)
+    }
+
+    @Environment(\.colorScheme) private var scheme
+
     var body: some View {
+        heroBody
+            .background(alignment: .top) {
+                if let hue = heroWash {
+                    LinearGradient(colors: [hue.opacity(0.16), Surface.page], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 330)
+                        .padding(.top, -200)
+                        .ignoresSafeArea(edges: .horizontal)
+                }
+            }
+    }
+
+    private var heroBody: some View {
         VStack(alignment: hero.leading || hero.carded ? .leading : .center, spacing: 10) {
             if hero.carded, !hero.noun.isEmpty {
                 Text(hero.noun).kitType(.meta).foregroundStyle(accent.text)
             }
             if hero.hasMark {
-                RoomMarkView(mark: hero.mark, onTap: onTap, size: 56)
+                RoomMarkView(mark: hero.mark, onTap: onTap, size: heroWash == nil ? 56 : 96)
             }
             if hero.leading, !hero.chips.isEmpty {
                 chipRow
@@ -587,6 +609,7 @@ struct RoomActionsBlock: View {
             }
         }
         .environment(\.inChoiceStack, pills.stacked)
+        .environment(\.inChoiceRow, !pills.stacked && pills.actions.count > 2)
         .padding(.horizontal, CentraidGeometry.pageMargin)
         .padding(.vertical, 8)
     }
@@ -650,8 +673,11 @@ struct RoomSectionBlock: View {
 
     @Environment(\.roomPageTitle) private var pageTitle
 
-    /// The page's own title again as a heading says nothing new under the large title.
-    private var showsHeading: Bool { !section.heading.isEmpty && section.heading != pageTitle }
+    /// The page's own title again as a heading says nothing new under the large title, unless the
+    /// section carries a count among its siblings (Today's own group between Overdue and Morning).
+    private var showsHeading: Bool {
+        !section.heading.isEmpty && (section.heading != pageTitle || !section.countLabel.isEmpty)
+    }
 
     private var headingIdentifier: String {
         section.rail && section.selectorID.hasPrefix("section/letter/")
@@ -1241,7 +1267,9 @@ private struct RoomTrailingSwipe: ViewModifier {
                 }
             }
             .background(reach > 0 ? (inCard == .no ? Surface.page : Surface.card) : .clear)
-            .offset(x: -reach * toward)
+            .mask(alignment: direction == .rightToLeft ? .trailing : .leading) {
+                Rectangle().frame(width: reach > 0 ? max(rowWidth - reach, 0) : nil)
+            }
             .background(alignment: .trailing) {
                 if reach > 0 {
                     HStack(spacing: 0) {
@@ -1494,6 +1522,9 @@ struct RoomChoiceBlock: View {
     let callbacks: RoomCallbacks
 
     @Environment(\.appAccent) private var accent
+    @Environment(\.roomCardField) private var inCard
+
+    private var margin: CGFloat { inCard ? 0 : CentraidGeometry.pageMargin }
 
     @State private var seq: UInt64 = 0
 
@@ -1503,7 +1534,7 @@ struct RoomChoiceBlock: View {
                 Text(choice.label)
                     .kitType(.meta)
                     .foregroundStyle(Surface.meta)
-                    .padding(.horizontal, CentraidGeometry.pageMargin)
+                    .padding(.horizontal, margin)
             }
             switch choice.style {
             case .segmented:
@@ -1516,7 +1547,7 @@ struct RoomChoiceBlock: View {
                     segmentID: { id, _ in id },
                     onSelect: { pick($0) }
                 )
-                .padding(.horizontal, CentraidGeometry.pageMargin)
+                .padding(.horizontal, margin)
 
             case .menu:
                 let current = choice.options.first(where: \.selected)?.label ?? ""
@@ -1537,9 +1568,9 @@ struct RoomChoiceBlock: View {
                         Text(current)
                             .kitType(.row)
                             .foregroundStyle(Surface.meta)
-                        CentraidIconView(iconKey: "ChevronDown", tint: Surface.meta, size: 12)
+                        CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 14)
                     }
-                    .padding(.horizontal, CentraidGeometry.pageMargin)
+                    .padding(.horizontal, margin)
                     .frame(minHeight: CentraidGeometry.targetMinCoarse)
                     .contentShape(Rectangle())
                 }
@@ -1563,7 +1594,7 @@ struct RoomChoiceBlock: View {
                         CentraidIconView(iconKey: "ChevronDown", tint: Surface.ink, size: 12)
                     }
                     .foregroundStyle(Surface.ink)
-                    .padding(.horizontal, CentraidGeometry.pageMargin)
+                    .padding(.horizontal, margin)
                     .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
                     .contentShape(Rectangle())
                 }
@@ -1578,6 +1609,7 @@ struct RoomChoiceBlock: View {
                                 label: option.label,
                                 selected: option.selected,
                                 tight: true,
+                                filled: true,
                                 identifier: "\(choice.selectorID)-\(option.id)",
                                 action: { pick(option.id) }
                             )
@@ -1590,6 +1622,7 @@ struct RoomChoiceBlock: View {
                             KitChip(
                                 label: option.label,
                                 selected: option.selected,
+                                filled: true,
                                 identifier: "\(choice.selectorID)-\(option.id)",
                                 action: { pick(option.id) }
                             )
@@ -1610,7 +1643,7 @@ struct RoomChoiceBlock: View {
                 }
                 .padding(14)
                 .kitCard()
-                .padding(.horizontal, CentraidGeometry.pageMargin)
+                .padding(.horizontal, margin)
 
             case .glyphs:
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 8)], alignment: .leading, spacing: 8) {
@@ -1624,7 +1657,7 @@ struct RoomChoiceBlock: View {
                 }
                 .padding(14)
                 .kitCard()
-                .padding(.horizontal, CentraidGeometry.pageMargin)
+                .padding(.horizontal, margin)
 
             case .list, .radio, .unspecified, .UNRECOGNIZED:
                 VStack(spacing: 0) {
@@ -1638,7 +1671,7 @@ struct RoomChoiceBlock: View {
                     }
                 }
                 .kitCard()
-                .padding(.horizontal, CentraidGeometry.pageMargin)
+                .padding(.horizontal, margin)
                 if let choiceInline { choiceInline }
             }
         }
@@ -2482,6 +2515,7 @@ struct RoomMenuBlock: View {
                                     iconKey: item.icon,
                                     label: item.label,
                                     detail: item.secondary,
+                                    value: item.value,
                                     destructive: item.destructive,
                                     selected: item.checked,
                                     chevron: item.chevron,

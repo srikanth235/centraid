@@ -64,6 +64,10 @@ pub fn registry() -> Registry {
         .exact(NEW_EVENT, || Box::new(EventForm::new_event(None)))
         .exact(NEW_CALENDAR, || Box::new(NewCalendarForm::default()))
         .exact(IMPORT_ICS, || Box::new(ImportIcsRoom::default()))
+        .exact(
+            super::reminders::CALENDAR_TODAY,
+            super::reminders::calendar_today,
+        )
         .exact(TRASH, || Box::new(CalendarTrash))
         .exact("calendar/trash/empty", || Box::new(EmptyTrashConfirm))
         .with(Box::new(|key| {
@@ -1716,6 +1720,14 @@ impl RoomScreen for CalendarRoot {
             } else {
                 words::overdue_heading(EN)
             },
+            overdue_selector_id: if overdue_items.is_empty() {
+                String::new()
+            } else {
+                b.sel.on(
+                    "overdue/open",
+                    Handler::Open(super::reminders::CALENDAR_TODAY.to_owned()),
+                )
+            },
             overdue: overdue_items,
             today_label: shared::today(EN),
         };
@@ -1923,17 +1935,21 @@ impl RoomScreen for CalendarRoot {
         } else if holds && !year_view {
             frame = frame.subtitle(&period.scope);
         }
-        let mut frame = frame
-            .key(
+        if !year_view {
+            frame = frame.key(
                 &mut b.sel,
                 "key/add",
                 wire::RoomKeyRole::Add,
                 "Plus",
                 &words::add_event(EN),
                 Handler::Open(format!("calendar/new/{anchor}")),
-            )
-            .band(calendar_band(b, CALENDAR))
-            .search(&mut b.sel, b.ui, &words::search_placeholder(EN));
+            );
+        }
+        let mut frame = frame.band(calendar_band(b, CALENDAR)).search(
+            &mut b.sel,
+            b.ui,
+            &words::search_placeholder(EN),
+        );
         if list_view {
             frame = frame.selection(&mut b.sel, b.ui, &selected_count, selection);
         }
@@ -5323,7 +5339,7 @@ impl RoomScreen for EventForm {
                 ("starts", "Clock"),
                 ("ends", "Clock"),
                 ("repeat", "Repeat"),
-                ("calendar", "Calendar"),
+                ("calendar_id", "Calendar"),
                 ("guest", "Users"),
                 ("location", "MapPin"),
                 ("alert", "Bell"),
@@ -6074,8 +6090,26 @@ impl RoomScreen for CalendarTrash {
             let rows: Vec<wire::RoomTrashRow> = rows
                 .iter()
                 .map(|row| {
+                    let events = if row.kind == "calendar" {
+                        b.run(
+                            &reads::TRASHED_CALENDAR_EVENTS,
+                            &Args::new().text("calendar_id", &row.id),
+                        )
+                        .ok()
+                        .and_then(|answer| answer.rows.into_iter().next())
+                        .filter(|count| *count > 0)
+                        .map(|count| {
+                            format!(
+                                "{} · ",
+                                words::trash_calendar_events(EN, count.unsigned_abs())
+                            )
+                        })
+                        .unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
                     let meta = format!(
-                        "{} {} · {} {}",
+                        "{events}{} {} · {} {}",
                         shared::trash_deleted(EN),
                         crate::kit::civil::day_month(
                             EN,

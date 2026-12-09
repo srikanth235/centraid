@@ -727,7 +727,7 @@ impl<'a> SqliteDoor<'a> {
                 parameters.push(format!("{}*", tokens[0]).into());
                 ("AND folded_title GLOB ?2", "folded_title, kind, rowid")
             } else {
-                ("", "touched_at DESC, rowid DESC")
+                ("", "(kind = 'person') DESC, touched_at DESC, rowid DESC")
             };
             let sql = format!(
                 "SELECT id,kind,display_title,summary_json FROM search_entry
