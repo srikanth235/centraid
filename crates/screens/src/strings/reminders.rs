@@ -55,6 +55,16 @@ catalog! {
     plain ambiguous_date_review = ("That date wording is unclear. Enter one date as YYYY-MM-DD before adding this reminder.", "That date wording is unclear. Enter one date as YYYY-MM-DD before adding this reminder.");
     plain quick_add_confirm = ("Add reminder", "Add reminder");
     plain quick_add_title = ("New reminder", "New reminder");
+    plain capture_notes = ("Notes", "Notes");
+    plain capture_date = ("Date", "Date");
+    plain capture_tag = ("Tag", "Tag");
+    plain capture_star = ("Star", "Star");
+    plain capture_link = ("Link", "Link");
+    plain capture_photo = ("Photo", "Photo");
+    plain capture_next_week = ("Next week", "Next week");
+    plain capture_link_kind = ("Link · {kind}", "Link · {kind}");
+    plain completed_clear_short = ("Clear", "Clear");
+    plain quick_add_understood = ("{when} · understood from “{typed}”", "{when} · understood from “{typed}”");
     plain quick_add_preview = ("Review before adding · due {date}", "Review before adding · due {date}");
     plain field_scheduled = ("Scheduled", "Scheduled");
     plain field_list = ("List", "List");

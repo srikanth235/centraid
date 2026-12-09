@@ -52,6 +52,7 @@ catalog! {
     plain edit_calendar = ("Edit calendar", "Edit calendar");
     plain edit_event = ("Edit event", "Edit event");
     plain edit_occurrence_day = ("Edit this day", "Edit this day");
+    plain all_day_no_time = ("No time set", "No time set");
     plain occurrence_timing_scope = ("Time changes for this day only. Guests, reminders, links, and calendar stay with the series.", "Time changes for this day only. Guests, reminders, links, and calendar stay with the series.");
     plain save_occurrence_day = ("Save this day", "Save this day");
     plain occurrence_not_found = ("That event day is no longer available.", "That event day is no longer available.");
@@ -98,12 +99,9 @@ catalog! {
     plain field_url = ("Link", "Link");
     plain field_notes = ("Notes", "Notes");
     plain field_repeat = ("Repeat", "Repeat");
-    plain field_guest = ("Guest", "Guest");
-    plain field_guest_hint = ("Invite by email address", "Invite by email address");
-    plain field_guest_person_search = ("Find a person", "Find a person");
+    plain field_guest_hint = ("Name or email address", "Name or email address");
     plain section_guest_people = ("People", "People");
     plain guest_no_people_found = ("No people found", "No people found");
-    plain guest_selected_person = ("Person", "Person");
     plain guest_add_by_address = ("Or enter an email address", "Or enter an email address");
     plain field_ics = ("Calendar file (.ics)", "Calendar file (.ics)");
     plain field_ics_hint = ("Paste .ics text", "Paste .ics text");

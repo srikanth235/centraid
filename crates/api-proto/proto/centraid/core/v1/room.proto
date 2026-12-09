@@ -596,6 +596,8 @@ message RoomCheck {
   RoomCheckState state = 2;
   // A colour key the tick is drawn in (a calendar's colour on Calendars); empty draws the app's.
   string hue_key = 3;
+  // A square box (a thing shown or hidden) rather than a round tick.
+  bool square = 4;
 }
 
 message RoomMark {
@@ -684,6 +686,9 @@ message RoomRow {
   repeated RoomSwipe swipe_before = 75;
   // When set, the row's switch fires this and the rest of the row keeps `selector_id`.
   string toggle_selector_id = 76;
+  // Set when the row can be dragged to a new place: a `RoomChange` on it carries in `option` the
+  // `selector_id` of the row it now stands before ("" = last).
+  string move_selector_id = 78;
 }
 
 message RoomSection {
@@ -700,6 +705,10 @@ message RoomSection {
   bool rail = 60;
   // The heading's tone (Overdue is ALERT).
   RoomTone tone = 61;
+  // Held at the foot of the page, above the keyboard and the system bar.
+  bool pinned = 62;
+  // A second heading key after `trailing`: "2 completed  Show · Clear".
+  RoomAction trailing_after = 63;
 }
 
 // How a section's heading reads. UNSPECIFIED: the small caps group label. TITLE: a page heading in
@@ -883,6 +892,12 @@ message RoomField {
     RoomFilePick file = 16;
     RoomSecret secret = 17;
   }
+  // A unit drawn after the input, on the label's line: "Every [2] weeks".
+  string suffix = 63;
+  // Drawn inside the selected row of the choice above it ("On a date  Thursday 31 December").
+  bool inline_with_previous = 64;
+  // The mark the name being typed will wear, drawn beside the input.
+  RoomGlyph preview = 65;
 }
 
 message RoomFieldGroup {

@@ -2325,6 +2325,7 @@ impl RoomScreen for NewCalendarForm {
             MAX_TEXT,
         )
         .hint(&words::field_calendar_name_hint(EN))
+        .preview(blocks::glyph(&self.mark, &self.color))
         .required()
         .focused();
         if let Some(err) = &self.error {
@@ -3853,7 +3854,8 @@ impl RoomScreen for OccurrenceTimeForm {
             "all_day",
             &words::field_all_day(EN),
             self.all_day,
-        );
+        )
+        .hint(&words::all_day_no_time(EN));
         let starts_value = b.ui.fields.value("starts").unwrap_or("");
         let starts_day = starts_value.get(..10).unwrap_or(starts_value);
         let starts_display = if self.all_day {
@@ -4385,12 +4387,12 @@ impl RepeatSheet {
             &mut b.sel,
             &mut b.ui.fields,
             "interval",
-            &format!("{} · {unit}", words::field_every(EN)),
+            &words::field_every(EN),
             wire::RoomTextKind::Number,
             "",
             3,
         )
-        .hint(&unit);
+        .suffix(&unit);
         let mut fields = vec![freq.build(), every.build()];
         if self.freq == "weekly" {
             let short = [
@@ -4447,6 +4449,7 @@ impl RepeatSheet {
                             ..wire::RoomMoment::default()
                         },
                     )
+                    .inline_with_previous()
                     .build(),
                 );
             }
@@ -4462,12 +4465,13 @@ impl RepeatSheet {
                         &mut b.sel,
                         &mut b.ui.fields,
                         "count",
-                        &format!("{} · {times}", words::ends_after(EN)),
+                        &words::ends_after(EN),
                         wire::RoomTextKind::Number,
                         "",
                         4,
                     )
-                    .hint(&times)
+                    .suffix(&times)
+                    .inline_with_previous()
                     .build(),
                 );
             }
@@ -5094,33 +5098,27 @@ impl RoomScreen for EventForm {
             );
         }
         if self.editing_id.is_none() {
-            let query =
-                b.ui.fields
-                    .value("guest_query")
-                    .unwrap_or("")
-                    .trim()
-                    .to_owned();
+            let query = if self.guest_person_id.is_some() {
+                String::new()
+            } else {
+                b.ui.fields.value("guest").unwrap_or("").trim().to_owned()
+            };
             if query != self.guest_search_query {
                 self.guest_search_query.clone_from(&query);
                 self.guest_search_after = None;
                 self.guest_search_next = None;
             }
-            if let Some(person) = self.guest_person_title.as_deref() {
-                additional_blocks.push(blocks::prose(&fill(
-                    &words::guest_selected_person(EN),
-                    &[("person", person)],
-                )));
-            }
             fields.push(
                 form::text(
                     &mut b.sel,
                     &mut b.ui.fields,
-                    "guest_query",
-                    &words::field_guest_person_search(EN),
+                    "guest",
+                    &words::section_guests(EN),
                     wire::RoomTextKind::Line,
                     "",
                     MAX_TEXT,
                 )
+                .hint(&words::field_guest_hint(EN))
                 .build(),
             );
             let mut guest_people: Vec<wire::RoomBlock> = Vec::new();
@@ -5172,19 +5170,6 @@ impl RoomScreen for EventForm {
                         .into_block(),
                 );
             }
-            fields.push(
-                form::text(
-                    &mut b.sel,
-                    &mut b.ui.fields,
-                    "guest",
-                    &words::field_guest(EN),
-                    wire::RoomTextKind::Line,
-                    "",
-                    MAX_TEXT,
-                )
-                .hint(&words::field_guest_hint(EN))
-                .build(),
-            );
         }
         let location_sheet = super::mention::take(b, "location");
         fields.push(
@@ -5542,16 +5527,6 @@ impl RoomScreen for EventForm {
                 self.save_draft(e);
                 Outcome::default()
             }
-            "guest_query" => {
-                if let Input::Text(query) = input
-                    && query != &self.guest_search_query
-                {
-                    self.guest_search_query.clone_from(query);
-                    self.guest_search_after = None;
-                    self.guest_search_next = None;
-                }
-                Outcome::default()
-            }
             "guest/people/next" => {
                 if let Some(next) = self.guest_search_next.take() {
                     self.guest_search_after = Some(next);
@@ -5568,7 +5543,7 @@ impl RoomScreen for EventForm {
                     self.guest_person_id = Some(id.to_owned());
                     self.guest_person_title = Some(title.clone());
                     if let Some(address) = e.ui.fields.get_mut("guest") {
-                        address.set("");
+                        address.set(title);
                     }
                     self.save_draft(e);
                 }
