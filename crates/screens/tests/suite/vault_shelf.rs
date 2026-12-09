@@ -707,7 +707,10 @@ fn a_restored_vault_is_marked_welcomed_so_a_restore_never_ends_on_welcome() {
     }]);
     assert_eq!(adopted.value, 1);
     assert_eq!(phone.ids(), [id]);
-    assert!(flag.exists(), "the restored vault is shown Home, not Welcome");
+    assert!(
+        flag.exists(),
+        "the restored vault is shown Home, not Welcome"
+    );
 }
 
 #[test]
