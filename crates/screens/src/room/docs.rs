@@ -1314,6 +1314,29 @@ impl RoomScreen for FolderDetail {
 
         let count = docs_in(b, &self.id);
         let trail = breadcrumb(path.iter().map(|(_, name)| name.as_str()));
+        let mut crumbs = vec![wire::RoomCrumb {
+            label: words::title(EN),
+            selector_id: b.sel.on("crumb/docs", Handler::Open(DOCS.to_owned())),
+        }];
+        for (index, (id, name)) in path.iter().enumerate() {
+            let selector_id = if index + 1 == path.len() {
+                String::new()
+            } else {
+                b.sel.on(
+                    format!("crumb/{id}"),
+                    Handler::Open(format!("docs/folder/{id}")),
+                )
+            };
+            crumbs.push(wire::RoomCrumb {
+                label: name.clone(),
+                selector_id,
+            });
+        }
+        let caption = if subfolders.is_empty() && docs.rows.is_empty() {
+            String::new()
+        } else {
+            words::docs_count(EN, count)
+        };
         let subtitle = if subfolders.is_empty() && docs.rows.is_empty() {
             trail
         } else {
@@ -1325,6 +1348,7 @@ impl RoomScreen for FolderDetail {
         let page = room(wire::RoomKind::PushedPage, &self.key())
             .title(&title)
             .subtitle(&subtitle)
+            .crumbs(crumbs, &caption)
             .back(&mut b.sel, &parent);
         add_key(page, &mut b.sel, add_in_folder)
             .ready(content)
@@ -1965,7 +1989,7 @@ impl DocDetail {
             .and_then(|answer| answer.rows.first().map(|row| row.seq));
         let Some(doc) = doc.filter(|doc| doc.media_type.to_ascii_lowercase().starts_with("text/"))
         else {
-            return Outcome::refuse(&shared::read_failed(EN));
+            return Outcome::refuse(&words::no_text_to_edit(EN));
         };
         self.editing = Some(TextEdit {
             body: doc.body_text.unwrap_or_default(),

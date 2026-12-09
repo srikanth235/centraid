@@ -42,6 +42,7 @@ catalog! {
     plain modified_month = ("Past month", "Past month");
     plain modified_year = ("Past year", "Past year");
     plain tag_any = ("Any tag", "Any tag");
+    plain no_text_to_edit = ("This document has no text to edit.", "This document has no text to edit.");
     plain filter_section_view = ("View", "View");
     plain view_list = ("List", "List");
     plain view_grid = ("Grid", "Grid");

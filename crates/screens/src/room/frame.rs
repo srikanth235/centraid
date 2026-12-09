@@ -34,6 +34,14 @@ impl Frame {
         self
     }
 
+    #[must_use]
+    pub fn crumbs(mut self, crumbs: Vec<wire::RoomCrumb>, caption: &str) -> Self {
+        let header = self.header();
+        header.crumbs = crumbs;
+        header.crumbs_caption = caption.to_owned();
+        self
+    }
+
     /// Home's vault lockup: the mark and the line under the name. The title is the vault's name.
     #[must_use]
     pub fn lockup(mut self, lockup: wire::RoomLockup) -> Self {
