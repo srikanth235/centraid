@@ -2375,7 +2375,10 @@ struct RoomDocCardsBlock: View {
             spacing: 16
         ) {
             ForEach(Array(cards.cards.enumerated()), id: \.offset) { _, card in
+                // ONE COLUMN AT THE LARGEST TEXT: a small centred card, so two documents stay in view.
                 RoomDocCardView(card: card, callbacks: callbacks)
+                    .frame(maxWidth: dynamicTypeSize >= Theme.reflowSize ? 180 : .infinity)
+                    .frame(maxWidth: .infinity)
             }
         }
         .padding(.horizontal, CentraidGeometry.pageMargin)
