@@ -21,6 +21,7 @@ struct RoomSetupBlock: View {
 
     @Environment(\.courtyardBackedUp) private var backedUp
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var pulse = 1.0
     @State private var folding = false
     @State private var folded = false
@@ -49,15 +50,20 @@ struct RoomSetupBlock: View {
             .accessibilityIdentifier("home-setup")
     }
 
+    private var headerLayout: AnyLayout {
+        typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+            : AnyLayout(HStackLayout(spacing: 16))
+    }
+
     private var card: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 16) {
+            headerLayout {
                 CourtyardMark(
                     face: face,
                     size: 84,
                     poses: Array(repeating: CourtyardPose(scale: pulse), count: 4),
-                    celebrates: true,
-                    label: setup.markLabel
+                    celebrates: true
                 )
                 VStack(alignment: .leading, spacing: 4) {
                     Text(setup.title)
@@ -69,6 +75,13 @@ struct RoomSetupBlock: View {
                         .kitType(.meta)
                         .foregroundStyle(Surface.body)
                         .fixedSize(horizontal: false, vertical: true)
+                    if !setup.markLabel.isEmpty {
+                        Text(setup.markLabel)
+                            .kitType(.meta)
+                            .foregroundStyle(Surface.meta)
+                            .padding(.top, 2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }

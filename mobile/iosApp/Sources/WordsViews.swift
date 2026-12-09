@@ -953,7 +953,11 @@ private struct ShownWords: View {
 private struct ShownWordGroups: View {
     let groups: [Centraid_Core_V1_WordsGroup]
 
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 3)
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var columns: [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: 8), count: typeSize.isAccessibilitySize ? 1 : 3)
+    }
 
     var body: some View {
         VStack(spacing: 10) {

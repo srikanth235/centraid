@@ -135,7 +135,7 @@ fn home_opens_on_the_setup_card_with_every_room_still_to_set_up() {
     assert_eq!(
         drawn,
         [
-            r#"    setup "Finish your courtyard" body="Each room you set up fills in the mark." mark=coming:A label="0 of 4 rooms ready""#,
+            r#"    setup "Finish your courtyard" body="Each room you set up fills in the mark." mark=coming:A/outline label="0 of 4 rooms ready""#,
             r#"      step "Apps connected" room=coming:A/bar:A"#,
             r#"      step "Backed up" room=bar:B"#,
             r#"      step "Chat assistant" room=bar:C"#,

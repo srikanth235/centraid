@@ -248,7 +248,7 @@ private struct PairJoinedGraphic: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var joinedUp = false
 
-    @ScaledMetric(relativeTo: .title) private var side: CGFloat = 64
+    @ScaledMetric(relativeTo: .title) private var side: CGFloat = 72
 
     private var face: CourtyardFace {
         var face = CourtyardFace(joined)
@@ -257,23 +257,17 @@ private struct PairJoinedGraphic: View {
     }
 
     var body: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 0) {
-                CourtyardMark(face: face, size: side)
-                Capsule()
-                    .fill(Surface.border)
-                    .frame(width: joinedUp || reduceMotion ? 40 : 0, height: 2)
-                    .frame(width: 40, alignment: .leading)
-                CentraidIconView(iconKey: "Monitor", tint: Surface.ink, size: 28)
-                    .frame(width: side, height: side)
-                    .kitBorderedCard()
-            }
-            if !device.isEmpty {
-                Text(device)
-                    .kitType(.meta)
-                    .foregroundStyle(Surface.meta)
-                    .lineLimit(1)
-            }
+        HStack(spacing: 0) {
+            CourtyardMark(face: face, size: side * 0.61)
+                .frame(width: side, height: side)
+                .kitBorderedCard()
+            Capsule()
+                .fill(CourtyardPalette.brand(.backups))
+                .frame(width: joinedUp || reduceMotion ? 56 : 0, height: 3)
+                .frame(width: 56, alignment: .leading)
+            CentraidIconView(iconKey: "Monitor", tint: Surface.ink, size: 30)
+                .frame(width: side, height: side)
+                .kitBorderedCard()
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)

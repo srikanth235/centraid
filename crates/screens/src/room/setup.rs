@@ -111,7 +111,10 @@ pub fn block(b: &mut Build<'_>, state: &State) -> wire::RoomBlock {
             title,
             detail,
             done: done[at],
-            action: action.filter(|_| !done[at]),
+            action: action.filter(|_| !done[at]).map(|mut action| {
+                action.quiet = next != Some(at);
+                action
+            }),
         }
     };
     let download = blocks::action(
@@ -151,7 +154,10 @@ pub fn block(b: &mut Build<'_>, state: &State) -> wire::RoomBlock {
         } else {
             words::setup_body(EN)
         },
-        mark: Some(blocks::courtyard(lit, coming)),
+        mark: Some(wire::CourtyardMark {
+            outline: true,
+            ..blocks::courtyard(lit, coming)
+        }),
         mark_label: fill(&words::setup_rooms_ready(EN), &[("n", &ready.to_string())]),
         steps,
         settle_selector_id: if complete {
@@ -276,6 +282,20 @@ mod tests {
             .filter_map(|step| step.action.as_ref().map(|action| action.label.as_str()))
             .collect();
         assert_eq!(verbs, ["Download", "Import"], "A and B have no verb");
+        assert!(card.mark.as_ref().is_some_and(|mark| mark.outline));
+        let quiet: Vec<bool> = card
+            .steps
+            .iter()
+            .filter_map(|step| step.action.as_ref().map(|action| action.quiet))
+            .collect();
+        assert_eq!(quiet, [true, true], "only the next step's verb is filled");
+        let card = drawn(&Phone::default(), [true, true, false, false]);
+        let quiet: Vec<bool> = card
+            .steps
+            .iter()
+            .filter_map(|step| step.action.as_ref().map(|action| action.quiet))
+            .collect();
+        assert_eq!(quiet, [false, true]);
     }
 
     #[test]

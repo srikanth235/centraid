@@ -744,7 +744,6 @@ private struct RoomReadyContent: View {
                     .padding(.bottom, 16)
                     .modifier(PullToTurn(on: pullsMark))
                 }
-                .coordinateSpace(name: PullToTurn.space)
                 .scrollDismissesKeyboard(.interactively)
                 .contentMargins(.bottom, 12, for: .scrollContent)
                 .softBottomScrollEdge()

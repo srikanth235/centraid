@@ -92,33 +92,56 @@ extension EnvironmentValues {
     }
 }
 
-private struct PullOffsetKey: PreferenceKey {
-    static var defaultValue: CGFloat { 0 }
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
+private struct PullReader: UIViewRepresentable {
+    let onPull: (CGFloat) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        context.coordinator.onPull = onPull
+        DispatchQueue.main.async { context.coordinator.attach(to: view) }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        var onPull: (CGFloat) -> Void = { _ in }
+        private weak var scroll: UIScrollView?
+
+        deinit {
+            MainActor.assumeIsolated { scroll?.removeObserver(self, forKeyPath: "contentOffset") }
+        }
+
+        func attach(to view: UIView) {
+            var up = view.superview
+            while let candidate = up, !(candidate is UIScrollView) { up = candidate.superview }
+            guard let found = up as? UIScrollView, found !== scroll else { return }
+            scroll?.removeObserver(self, forKeyPath: "contentOffset")
+            scroll = found
+            found.addObserver(self, forKeyPath: "contentOffset", options: [.new], context: nil)
+        }
+
+        override func observeValue(forKeyPath keyPath: String?, of object: Any?, change: [NSKeyValueChangeKey: Any]?, context: UnsafeMutableRawPointer?) {
+            guard let scroll = object as? UIScrollView else { return }
+            onPull(max(0, -(scroll.contentOffset.y + scroll.adjustedContentInset.top)))
+        }
     }
 }
 
 struct PullToTurn: ViewModifier {
-    static let space = "room-scroll"
     let on: Bool
 
     @State private var pull: CGFloat = 0
-    @State private var rest: CGFloat?
 
     func body(content: Content) -> some View {
         if on {
             content
-                .background(
-                    GeometryReader { proxy in
-                        Color.clear.preference(key: PullOffsetKey.self, value: proxy.frame(in: .named(Self.space)).minY)
-                    }
-                )
-                .onPreferenceChange(PullOffsetKey.self) { offset in
-                    let base = rest ?? offset
-                    if rest == nil { rest = offset }
-                    pull = max(0, offset - base)
-                }
+                .background(PullReader { pull = $0 })
                 .environment(\.courtyardPull, pull)
         } else {
             content
