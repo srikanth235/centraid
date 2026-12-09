@@ -136,6 +136,8 @@ private fun DocCard(card: RoomDocCard, onTap: (String) -> Unit, modifier: Modifi
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-        if (menu != null) RoomDropdownMenu(menu, expanded = menuOpen, onDismiss = { menuOpen = false }, onTap = onTap)
+        if (menu != null) {
+            RoomDropdownMenu(menu, expanded = menuOpen, onDismiss = { menuOpen = false }, onTap = { menuOpen = false; onTap(it) })
+        }
     }
 }

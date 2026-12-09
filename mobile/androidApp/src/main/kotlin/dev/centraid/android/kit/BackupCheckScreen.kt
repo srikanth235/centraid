@@ -144,7 +144,7 @@ private fun CheckRow(row: BackupCheckRow) {
                 .padding(horizontal = 14.dp, vertical = 10.dp)
                 .testTag(BackupCheckControls.rowTag(row.gateway_id))
                 .semantics(mergeDescendants = true) {
-                    contentDescription = listOf(row.name, row.line, row.detail).filter { it.isNotEmpty() }.joinToString(". ")
+                    contentDescription = listOf(row.name, row.line, row.detail).filter { it.isNotEmpty() }.joinToString(". ") { it.removeSuffix(".") }
                 },
         ) {
             KitText(row.name, KitType.Row, Surface.ink)

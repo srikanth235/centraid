@@ -1,5 +1,6 @@
 package dev.centraid.android.screens.backup
 
+import androidx.compose.foundation.layout.FlowRow
 import dev.centraid.android.kit.KitGeometry
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
@@ -175,7 +176,9 @@ private fun BackupUnpairedPage(model: BackupHomeData, onOpen: (Route) -> Unit) {
                     Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text("${index + 1}", style = centraidType("annotLabel"), color = Surface.meta, modifier = Modifier.width(22.dp))
+                    Box(Modifier.size(24.dp).background(Surface.fill, CircleShape), contentAlignment = Alignment.Center) {
+                        Text("${index + 1}", style = centraidType("annotLabel"), color = Surface.ink)
+                    }
                     Text(
                         androidx.compose.ui.text.buildAnnotatedString {
                             append(step.before)
@@ -307,6 +310,8 @@ private fun BackupPage(
             }
             // WHY THE DEVICE IS NOT ANSWERING is an amber callout of its own, not a quiet line.
             if (model.reason.isNotEmpty()) WordsCallout(model.reason, StateColor.Amber, testTag = "backup-reason")
+            val waiting = line?.waiting.orEmpty().map { it.sentence }.filter { it.isNotEmpty() }
+            val besideBar = model.progress.isNotEmpty() && model.progress_known
             if (model.progress.isNotEmpty()) {
                 if (model.progress_known) {
                     // THE RUN'S BAR (BackupRunning): what a gateway has acknowledged of the whole,
@@ -316,11 +321,14 @@ private fun BackupPage(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         KitProgressBar(model.progress_fraction, height = 6.dp, fill = appAccent("").text)
-                        Text(
-                            model.progress,
-                            style = kitTextStyle(KitType.Meta).copy(fontWeight = FontWeight.SemiBold),
-                            color = appAccent("").text,
-                        )
+                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(
+                                model.progress,
+                                style = kitTextStyle(KitType.Meta).copy(fontWeight = FontWeight.SemiBold),
+                                color = appAccent("").text,
+                            )
+                            waiting.forEach { Text(it, style = kitTextStyle(KitType.Meta), color = Surface.meta) }
+                        }
                     }
                 } else {
                     Row(
@@ -330,7 +338,7 @@ private fun BackupPage(
                     ) { KitSpinner(model.progress) }
                 }
             }
-            line?.waiting.orEmpty().map { it.sentence }.filter { it.isNotEmpty() }.forEach { Sentence(it) }
+            if (!besideBar) waiting.forEach { Sentence(it) }
             if (model.background_notice.isNotEmpty()) Sentence(model.background_notice, "backup-background-notice")
             if (batteryHeld) {
                 Sentence(model.battery_sentence)

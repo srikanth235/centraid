@@ -743,7 +743,7 @@ internal fun RoomRowBlock(
     }
 }
 
-/** The round box that leads a row while its room is selecting: ink with a tick when picked. */
+/** The round box that leads a row while its room is selecting: the app's colour with a tick when picked. */
 @Composable
 private fun RoomPickBox(on: Boolean, modifier: Modifier = Modifier) {
     Box(
@@ -752,7 +752,7 @@ private fun RoomPickBox(on: Boolean, modifier: Modifier = Modifier) {
             .clip(CircleShape)
             .then(
                 if (on) {
-                    Modifier.background(appAccent("").fill)
+                    Modifier.background(appAccent().fill)
                 } else {
                     Modifier.border(1.5.dp, Surface.border, CircleShape)
                 },
@@ -760,7 +760,7 @@ private fun RoomPickBox(on: Boolean, modifier: Modifier = Modifier) {
             .clearAndSetSemantics { },
         contentAlignment = Alignment.Center,
     ) {
-        if (on) CentraidIcon("Check", tint = appAccent("").onFill, size = 14.dp)
+        if (on) CentraidIcon("Check", tint = appAccent().onFill, size = 14.dp)
     }
 }
 

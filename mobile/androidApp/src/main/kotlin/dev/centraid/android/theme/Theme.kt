@@ -77,6 +77,12 @@ public fun CentraidTheme(
                 darkColorScheme(
                     primary = tokens.color("accent"),
                     onPrimary = tokens.color("accentText"),
+                    // Dialogs, menus and sheets take these; unset they are Material's lavender.
+                    surfaceContainerLowest = tokens.color("bgElev"),
+                    surfaceContainerLow = tokens.color("bgElev"),
+                    surfaceContainer = tokens.color("bgElev"),
+                    surfaceContainerHigh = tokens.color("bgElev"),
+                    surfaceContainerHighest = tokens.color("bgElev"),
                     background = tokens.color("bg"),
                     surface = tokens.color("bgElev"),
                     onSurface = tokens.color("text"),
@@ -86,6 +92,12 @@ public fun CentraidTheme(
                 lightColorScheme(
                     primary = tokens.color("accent"),
                     onPrimary = tokens.color("accentText"),
+                    // Dialogs, menus and sheets take these; unset they are Material's lavender.
+                    surfaceContainerLowest = tokens.color("bgElev"),
+                    surfaceContainerLow = tokens.color("bgElev"),
+                    surfaceContainer = tokens.color("bgElev"),
+                    surfaceContainerHigh = tokens.color("bgElev"),
+                    surfaceContainerHighest = tokens.color("bgElev"),
                     background = tokens.color("bg"),
                     surface = tokens.color("bgElev"),
                     onSurface = tokens.color("text"),

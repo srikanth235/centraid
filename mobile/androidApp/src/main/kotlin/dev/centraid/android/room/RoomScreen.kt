@@ -1185,9 +1185,9 @@ internal fun RoomSearchSlot(
     }
 }
 
-/** While selecting, the count takes the subtitle's place and the keys are "…" (Select all) and Done. */
+/** While selecting, the keys are "…" (Select all) and Done; an icon bar's count is said in the bar alone. */
 private fun selectingHeader(header: RoomHeader, selection: RoomSelection): RoomHeader = header.copy(
-    subtitle = selection.label.takeIf { it.isNotEmpty() && it != header.title } ?: header.subtitle,
+    subtitle = selection.label.takeIf { !selection.icon_bar && it.isNotEmpty() && it != header.title } ?: header.subtitle,
     filter = null,
     keys = listOfNotNull(
         selection.more?.let { more ->
@@ -1222,6 +1222,8 @@ internal fun RoomSelectionSlot(
                 .fillMaxWidth()
                 .padding(horizontal = BandPolicy.BAND_INSET.dp, vertical = 6.dp)
                 .bandFloor()
+                .bandGround(RoundedCornerShape(BandPolicy.BAND_RADIUS.dp))
+                .padding(horizontal = 8.dp)
                 .testTag("room-selection"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1247,8 +1249,7 @@ internal fun RoomSelectionSlot(
         }
         return
     }
-    // The count is the header's scope line, so the bar holds verbs only: each its glyph over its
-    // word, the kept ones leading and Move to trash apart at the trailing edge.
+    // The count leads, then each verb's glyph over its word, with Move to trash at the trailing edge.
     Row(
         modifier
             .fillMaxWidth()
@@ -1261,6 +1262,13 @@ internal fun RoomSelectionSlot(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         val (away, keep) = selection.actions.partition { it.destructive }
+        Text(
+            selection.label,
+            style = kitTextStyle(KitType.Meta).copy(fontWeight = FontWeight.SemiBold),
+            color = Surface.ink,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 6.dp),
+        )
         keep.forEach { SelectionVerb(it, onTap) }
         Spacer(Modifier.weight(1f))
         away.forEach { SelectionVerb(it, onTap) }
