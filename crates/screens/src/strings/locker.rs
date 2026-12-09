@@ -42,7 +42,6 @@ catalog! {
     plain wall_body_passcode = ("Items stay hidden until you unlock with your passcode.", "Items stay hidden until you unlock with your passcode.");
     plain wall_unlock_passcode = ("Unlock with your passcode", "Unlock with your passcode");
     plain unlocked_subtitle = ("Unlocked · locks after 5 minutes idle", "Unlocked · locks after 5 minutes idle");
-    plain locked_subtitle = ("Locked", "Locked");
     plain lock_action = ("Lock", "Lock");
     plain lock_now = ("Lock now", "Lock now");
     plain starred_note = ("Secrets stay hidden until you reveal them", "Secrets stay hidden until you reveal them");

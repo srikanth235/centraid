@@ -658,7 +658,7 @@ impl Row {
 
     #[must_use]
     pub fn into_block(self) -> wire::RoomBlock {
-        block(B::Row(self.0))
+        block(B::Row(Box::new(self.0)))
     }
 }
 
