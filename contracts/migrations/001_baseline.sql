@@ -401,6 +401,7 @@ CREATE TABLE blob (
   hash BLOB PRIMARY KEY CHECK (length(hash) = 32),
   size INTEGER NOT NULL CHECK (size >= 0)
 ) STRICT, WITHOUT ROWID;
+CREATE UNIQUE INDEX blob_by_size ON blob(size, hash);
 
 -- A1: a variant is a lookup row; whether it is a file or text is its `has_out` attribute, and the
 -- row's own shape says which it is (`has_out` is generated from `out`), so the key checks the pair.
@@ -1150,7 +1151,8 @@ CREATE TABLE document (
   library_hidden INTEGER NOT NULL DEFAULT 0 CHECK (library_hidden IN (0, 1)),
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE
 ) STRICT;
-CREATE INDEX document_by_blob ON document(blob);
+CREATE INDEX document_by_blob ON document(blob, id);
+CREATE INDEX document_by_media_type ON document(media_type, id) WHERE library_hidden = 0;
 CREATE INDEX document_by_expires_on ON document(expires_on, id) WHERE expires_on IS NOT NULL;
 CREATE TRIGGER document_edit_clears_its_snooze AFTER UPDATE OF expires_on ON document
   WHEN new.expires_on IS NOT old.expires_on

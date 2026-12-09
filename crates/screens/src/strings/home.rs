@@ -47,6 +47,7 @@ catalog! {
     plain app_reminders = ("Reminders", "Reminders");
 
     // ---- the tiles ----
+    plain tile_docs_added = ("Added {date}", "Added {date}");
     plain tile_docs_count_one = ("document", "document");
     plain tile_docs_count_many = ("documents", "documents");
     plain tile_notes_count_one = ("note", "note");
@@ -57,7 +58,7 @@ catalog! {
     plain tile_empty_calendar = ("Connect your calendar", "Connect your calendar");
     plain tile_empty_docs = ("Add a document", "Add a document");
     plain tile_empty_health = ("Connect Apple Health", "Connect Apple Health");
-    plain tile_empty_health_connect = ("Connect health data", "Connect health data");
+    plain tile_empty_health_connect = ("Connect Health", "Connect Health");
     plain tile_empty_locker = ("Set up Locker", "Set up Locker");
     plain tile_empty_money = ("Import a statement", "Import a statement");
     plain tile_empty_notes = ("Write your first note", "Write your first note");
@@ -89,6 +90,7 @@ catalog! {
 
     // ---- first open and refused ----
     plain first_open_calendar = ("Your events and invitations, day by day.", "Your events and invitations, day by day.");
+    plain first_open_touch = ("Who to reconnect with, and what is coming up.", "Who to reconnect with, and what is coming up.");
     plain first_open_people = ("The people you know, and what you write about them.", "The people you know, and what you write about them.");
     plain first_open_reminders = ("Things to do, by day and by list.", "Things to do, by day and by list.");
     plain first_open_reminders_by_hand = ("Add the first thing you must not forget.", "Add the first thing you must not forget.");
@@ -98,6 +100,10 @@ catalog! {
     plain first_open_money = ("Your statements, sorted and searchable.", "Your statements, sorted and searchable.");
     plain first_open_health = ("Steps, sleep and workouts, read from Apple Health.", "Steps, sleep and workouts, read from Apple Health.");
     plain first_open_health_connect = ("Steps, sleep and workouts, read from Health Connect.", "Steps, sleep and workouts, read from Health Connect.");
+    plain first_open_health_trends = ("Your week and month, read from Apple Health.", "Your week and month, read from Apple Health.");
+    plain first_open_health_trends_connect = ("Your week and month, read from Health Connect.", "Your week and month, read from Health Connect.");
+    plain first_open_health_workouts = ("Your workouts, read from Apple Health.", "Your workouts, read from Apple Health.");
+    plain first_open_health_workouts_connect = ("Your workouts, read from Health Connect.", "Your workouts, read from Health Connect.");
     plain health_connect_rationale_title = ("Health Connect", "Health Connect");
     plain health_connect_rationale_continue = ("Continue", "Continue");
     plain first_open_or_write = ("Or tap + to write one.", "Or tap + to write one.");

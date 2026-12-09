@@ -637,6 +637,20 @@ impl Enter {
             .iter()
             .filter(|cell| !cell.trim().is_empty())
             .count();
+        // A word with no suggestions cannot still be mid-typing, so it is named at once.
+        let dead_end = self
+            .cells
+            .iter()
+            .zip(&verdict.cells)
+            .position(|(typed, cell)| {
+                !typed.trim().is_empty() && !cell.known && cell.suggestions.is_empty()
+            });
+        if let (Judged::Incomplete, Some(at)) = (verdict.verdict, dead_end) {
+            return fill(
+                &words::unknown_word(locale),
+                &[("n", &(at + 1).to_string())],
+            );
+        }
         match verdict.verdict {
             Judged::Valid => String::new(),
             Judged::Incomplete => match filled {

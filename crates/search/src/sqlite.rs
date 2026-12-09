@@ -621,7 +621,7 @@ impl<'a> SqliteDoor<'a> {
             .enumerate()
             .map(|(index, (c, score))| {
                 let excerpt = if index < visible {
-                    crate::snippet::snippet_of(&c.body, &tokens)
+                    crate::snippet::snippet_of(&crate::snippet::unheaded(&c.body), &tokens)
                         .or_else(|| {
                             if c.kind == "txn" {
                                 serde_json::from_str::<serde_json::Value>(&c.summary)
@@ -631,7 +631,7 @@ impl<'a> SqliteDoor<'a> {
                                             .and_then(serde_json::Value::as_str)
                                             .and_then(|t| crate::snippet::snippet_of(t, &tokens))
                                     })
-                            } else if c.kind == "photo" {
+                            } else if matches!(c.kind.as_str(), "photo" | "event") {
                                 None
                             } else {
                                 crate::snippet::snippet_of(&c.facets, &tokens)

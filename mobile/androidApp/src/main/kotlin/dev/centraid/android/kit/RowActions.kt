@@ -1,5 +1,9 @@
 package dev.centraid.android.kit
 
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -34,6 +38,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -51,6 +56,8 @@ public data class KitRowAction(
     val tone: Tone = Tone.Neutral,
     /** In the long-press menu only, not behind the swipe (Move up, Move down, Move to project). */
     val menuOnly: Boolean = false,
+    /** A full swipe performs it: only the move to the trash, which Undo and the trash cover. */
+    val fullSwipe: Boolean = false,
     val onPress: () -> Unit,
 ) {
     public enum class Tone {
@@ -65,12 +72,19 @@ public data class KitRowAction(
     }
 }
 
+/** A row a long press lifts, to drag it to a new place. */
+public class RowLift(val onDrag: (Float) -> Unit, val onDrop: () -> Unit)
+
 private val ACTION_WIDTH = 76.dp
+private const val FULL_SWIPE = 0.6f
+
+/** The ground a row slides over: white in a card, tonal in Android's grouped lists. */
+public val LocalRowGround: androidx.compose.runtime.ProvidableCompositionLocal<Color?> =
+    androidx.compose.runtime.compositionLocalOf { null }
 
 /**
- * A ROW WITH ITS ACTIONS BEHIND IT. Dragging toward the start edge REVEALS them and never
- * performs one: no full swipe, so a slip never deletes (the same rule as iOS's
- * `allowsFullSwipe: false`). A long press opens the same actions as a menu. A row with no
+ * A ROW WITH ITS ACTIONS BEHIND IT. A short drag toward the start edge reveals them; a drag most
+ * of the way across moves the row to the trash (behaviour.md; iOS does the same). A long press opens the same actions as a menu. A row with no
  * actions is drawn as it is.
  */
 @OptIn(ExperimentalFoundationApi::class)
@@ -81,6 +95,8 @@ public fun KitSwipeRow(
     onTap: (() -> Unit)? = null,
     /** False where a long press does something else (it lifts a row to reorder it). */
     menuOnLongPress: Boolean = true,
+    /** Long press and drag moves the row; long press alone still opens the menu. */
+    lift: RowLift? = null,
     content: @Composable () -> Unit,
 ) {
     if (actions.isEmpty()) {
@@ -91,12 +107,14 @@ public fun KitSwipeRow(
     val density = LocalDensity.current
     val reveal = with(density) { (ACTION_WIDTH * swipeActions.size).toPx() }
     val offset = remember { Animatable(0f) }
+    var width by remember { mutableIntStateOf(0) }
+    val full = swipeActions.lastOrNull { it.fullSwipe }
     // THE SETTLE under a finger lifted or a row tapped shut: a spring, or a snap with animations off.
     val settle = motion(spring<Float>())
     val scope = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
     val graphite = appAccent("locker").fill
-    Box(modifier) {
+    Box(modifier.onSizeChanged { width = it.width }) {
         // THE ACTIONS sit behind the row, at the end edge; Delete is the one nearest it.
         Row(Modifier.align(Alignment.CenterEnd).fillMaxHeight()) {
             swipeActions.forEach { action ->
@@ -124,31 +142,62 @@ public fun KitSwipeRow(
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(action.label, style = kitTextStyle(KitType.Meta), color = Color.White, maxLines = 1)
+                    Text(action.label, style = kitTextStyle(KitType.Meta), color = Color.White, maxLines = 2, textAlign = TextAlign.Center)
                 }
             }
         }
         Box(
             Modifier
                 .offset { IntOffset(offset.value.roundToInt(), 0) }
-                .background(Surface.card)
+                .background(LocalRowGround.current ?: Surface.card)
                 // EVERY ACTION BY NAME FOR A SCREEN READER: the swipe is a gesture it does not make.
                 .semantics { customActions = actions.map { action -> CustomAccessibilityAction(action.label) { action.onPress(); true } } }
                 .draggable(
                     orientation = Orientation.Horizontal,
                     enabled = swipeActions.isNotEmpty(),
                     state = rememberDraggableState { delta ->
-                        scope.launch { offset.snapTo((offset.value + delta).coerceIn(-reveal, 0f)) }
+                        val limit = if (full == null) reveal else maxOf(reveal, width.toFloat())
+                        scope.launch { offset.snapTo((offset.value + delta).coerceIn(-limit, 0f)) }
                     },
                     onDragStopped = {
-                        scope.launch { offset.animateTo(if (offset.value < -reveal / 2) -reveal else 0f, settle) }
+                        if (full != null && width > 0 && offset.value < -maxOf(width * FULL_SWIPE, reveal)) {
+                            scope.launch { offset.animateTo(0f, settle) }
+                            full.onPress()
+                        } else {
+                            scope.launch { offset.animateTo(if (offset.value < -reveal / 2) -reveal else 0f, settle) }
+                        }
                     },
                 )
-                .combinedClickable(
-                    onClick = {
-                        if (offset.value != 0f) scope.launch { offset.animateTo(0f, settle) } else onTap?.invoke()
+                .then(
+                    if (lift == null) {
+                        Modifier.combinedClickable(
+                            onClick = {
+                                if (offset.value != 0f) scope.launch { offset.animateTo(0f, settle) } else onTap?.invoke()
+                            },
+                            onLongClick = if (menuOnLongPress) ({ menu = true }) else null,
+                        )
+                    } else {
+                        Modifier
+                            .clickable {
+                                if (offset.value != 0f) scope.launch { offset.animateTo(0f, settle) } else onTap?.invoke()
+                            }
+                            .pointerInput(lift) {
+                                var moved = 0f
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = { moved = 0f },
+                                    onDrag = { change, amount ->
+                                        change.consume()
+                                        moved += kotlin.math.abs(amount.y)
+                                        lift.onDrag(amount.y)
+                                    },
+                                    onDragEnd = {
+                                        lift.onDrop()
+                                        if (moved < viewConfiguration.touchSlop) menu = true
+                                    },
+                                    onDragCancel = { lift.onDrop() },
+                                )
+                            }
                     },
-                    onLongClick = if (menuOnLongPress) ({ menu = true }) else null,
                 ),
         ) {
             content()

@@ -105,6 +105,7 @@ pub fn check_mark(
             selector_id: sel.on(id, handler),
             state: state as i32,
             hue_key: String::new(),
+            square: false,
         })),
     }
 }
@@ -122,6 +123,7 @@ pub fn hued_check_mark(
             selector_id: sel.on(id, handler),
             state: state as i32,
             hue_key: hue_key.to_owned(),
+            square: true,
         })),
     }
 }
@@ -133,6 +135,7 @@ pub fn chip(label: &str, tone: wire::RoomTone) -> wire::RoomChip {
         tone: tone as i32,
         remove_selector_id: String::new(),
         icon: String::new(),
+        selector_id: String::new(),
     }
 }
 
@@ -143,6 +146,7 @@ pub fn removable_chip(sel: &mut Sel, id: &str, label: &str, handler: Handler) ->
         tone: wire::RoomTone::Neutral as i32,
         remove_selector_id: sel.on(id, handler),
         icon: String::new(),
+        selector_id: String::new(),
     }
 }
 
@@ -160,6 +164,7 @@ pub fn action(
         enabled: true,
         destructive: false,
         primary: false,
+        quiet: false,
     }
 }
 
@@ -260,6 +265,12 @@ impl Hero {
     }
 
     #[must_use]
+    pub fn carded(mut self) -> Self {
+        self.0.carded = true;
+        self
+    }
+
+    #[must_use]
     pub fn primary(mut self, action: wire::RoomAction) -> Self {
         self.0.primary = Some(action);
         self
@@ -309,6 +320,37 @@ impl Section {
     #[must_use]
     pub fn trailing(mut self, action: wire::RoomAction) -> Self {
         self.0.trailing = Some(action);
+        self
+    }
+
+    /// Adds `blocks` after what the section already holds.
+    #[must_use]
+    pub fn blocks_after(mut self, blocks: Vec<wire::RoomBlock>) -> Self {
+        self.0.blocks.extend(blocks);
+        self
+    }
+
+    #[must_use]
+    pub fn icon(mut self, icon: &str) -> Self {
+        self.0.icon = icon.to_owned();
+        self
+    }
+
+    #[must_use]
+    pub fn pinned(mut self) -> Self {
+        self.0.pinned = true;
+        self
+    }
+
+    #[must_use]
+    pub fn trailing_after(mut self, action: wire::RoomAction) -> Self {
+        self.0.trailing_after = Some(action);
+        self
+    }
+
+    #[must_use]
+    pub fn tone(mut self, tone: wire::RoomTone) -> Self {
+        self.0.tone = tone as i32;
         self
     }
 
@@ -383,6 +425,14 @@ impl Row {
         self
     }
 
+    #[must_use]
+    pub fn trailing_key(mut self, sel: &mut Sel, id: &str, text: &str, handler: Handler) -> Self {
+        self.0.trailing = text.to_owned();
+        self.0.trailing_tone = wire::RoomTone::Accent as i32;
+        self.0.trailing_selector_id = sel.on(id, handler);
+        self
+    }
+
     /// A switch at the trailing edge; flipping it is the row's tap.
     #[must_use]
     pub fn toggle(mut self, on: bool) -> Self {
@@ -391,6 +441,30 @@ impl Row {
     }
 
     /// The meta line ends in a run drawn in the app's colour.
+    #[must_use]
+    pub fn boxed(mut self, hue: &str) -> Self {
+        self.0.box_hue = hue.to_owned();
+        self
+    }
+
+    #[must_use]
+    pub fn repeats(mut self) -> Self {
+        self.0.repeats = true;
+        self
+    }
+
+    #[must_use]
+    pub fn title_alert(mut self, chars: usize) -> Self {
+        self.0.title_alert_chars = u32::try_from(chars).unwrap_or(0);
+        self
+    }
+
+    #[must_use]
+    pub fn meta_person(mut self, run: &str) -> Self {
+        self.0.meta_person = run.to_owned();
+        self
+    }
+
     #[must_use]
     pub fn meta_accent(mut self, run: &str) -> Self {
         self.0.meta_accent = run.to_owned();
@@ -413,6 +487,41 @@ impl Row {
     }
 
     /// A star after the title.
+    #[must_use]
+    pub fn meta_tone(mut self, tone: wire::RoomTone) -> Self {
+        self.0.meta_tone = tone as i32;
+        self
+    }
+
+    /// A drag to a new place arrives as `field`, naming the row this one now stands before.
+    #[must_use]
+    pub fn movable(mut self, sel: &mut Sel, id: &str, field: &str) -> Self {
+        self.0.move_selector_id = sel.on(id, Handler::Field(field.to_owned()));
+        self
+    }
+
+    #[must_use]
+    pub fn indent(mut self) -> Self {
+        self.0.indent = true;
+        self
+    }
+
+    #[must_use]
+    pub fn swipe_before(mut self, sel: &mut Sel, id: &str, label: &str, handler: Handler) -> Self {
+        self.0.swipe_before.push(wire::RoomSwipe {
+            selector_id: sel.on(id, handler),
+            label: label.to_owned(),
+        });
+        self
+    }
+
+    #[must_use]
+    pub fn toggle_key(mut self, sel: &mut Sel, id: &str, on: bool, handler: Handler) -> Self {
+        self.0.toggle = Some(wire::RoomToggle { on });
+        self.0.toggle_selector_id = sel.on(id, handler);
+        self
+    }
+
     #[must_use]
     pub fn starred(mut self) -> Self {
         self.0.starred = true;
@@ -655,6 +764,15 @@ pub fn prose(text: &str) -> wire::RoomBlock {
         text: text.to_owned(),
         spans: Vec::new(),
         rich: Vec::new(),
+        ..Default::default()
+    }))
+}
+
+#[must_use]
+pub fn footer(text: &str) -> wire::RoomBlock {
+    block(B::Prose(wire::RoomProse {
+        text: text.to_owned(),
+        centred: true,
         ..Default::default()
     }))
 }
@@ -972,10 +1090,12 @@ pub fn confirm(sel: &mut Sel, spec: Confirm<'_>) -> wire::RoomBlock {
 
 #[must_use]
 pub fn attachments(items: Vec<wire::RoomRow>, add: Option<wire::RoomMenu>) -> wire::RoomBlock {
-    let heading = if items.is_empty() {
-        String::new()
-    } else {
+    let heading = if !items.is_empty() {
         shared::footer_attachments_count(EN, items.len() as u64)
+    } else if add.is_some() {
+        shared::footer_attachments(EN)
+    } else {
+        String::new()
     };
     block(B::Attachments(wire::RoomAttachments {
         heading,
@@ -1040,14 +1160,9 @@ pub fn says(
     }))
 }
 
-pub fn earlier_versions(
-    sel: &mut Sel,
-    summary: &str,
-    count: u32,
-    open: Handler,
-) -> wire::RoomBlock {
+pub fn earlier_versions(sel: &mut Sel, count: u32, open: Handler) -> wire::RoomBlock {
     block(B::EarlierVersions(wire::RoomEarlierVersions {
-        summary: summary.to_owned(),
+        summary: shared::versions_title(crate::strings::Locale::En),
         count,
         selector_id: sel.on("earlier", open),
     }))

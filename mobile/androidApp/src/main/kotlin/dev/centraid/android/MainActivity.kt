@@ -1,5 +1,11 @@
 package dev.centraid.android
 
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.WindowInsets
+import dev.centraid.android.kit.Surface
 import android.content.Intent
 import android.os.Bundle
 import android.util.Log
@@ -9,7 +15,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -101,9 +106,10 @@ public class MainActivity : FragmentActivity() {
         ClipboardDeadline.sweep(applicationContext)
         // A TAP ON A NOTIFICATION launched this: reported once the session is up (below).
         NotifyTaps.note(intent)
-        // EDGE TO EDGE: the page ground is the emitted `bg` and reaches the notch; the insets are paid
-        // back by `safeDrawingPadding` below, the only place this shell knows a system bar exists.
         enableEdgeToEdge()
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
         RoomClient.biometry = OwnerPrompt.biometryWord(this)
         // Demo databases are developer fixtures, never content in a member's vault. Release may
         // have been built from a checkout that contains ignored local fixture assets.
@@ -151,12 +157,13 @@ public class MainActivity : FragmentActivity() {
                 // SLIDESHOW AND PHOTO EDITING use stage ground and light system-bar icons.
                 // The ordinary photo viewer follows its page ground and the selected appearance.
                 val onStage = rust.onStage()
+                val underStatusBar = rust.underStatusBar()
                 val view = LocalView.current
                 val darkScheme = centraidDark()
                 SideEffect {
                     WindowCompat.getInsetsController(window, view).apply {
                         val light = !onStage && !darkScheme
-                        isAppearanceLightStatusBars = light
+                        isAppearanceLightStatusBars = light && !underStatusBar
                         isAppearanceLightNavigationBars = light
                     }
                 }
@@ -166,8 +173,14 @@ public class MainActivity : FragmentActivity() {
                         // EVERY TEST TAG IS A RESOURCE ID (#1128, Q-1128-2), so Maestro's `id:`
                         // selectors see the Compose `testTag`s as they see iOS identifiers.
                         .semantics { testTagsAsResourceId = true }
-                        .background(centraidColor(if (onStage) "stage" else "bg"))
-                        .safeDrawingPadding(),
+                        .background(if (onStage) centraidColor("stage") else Surface.page)
+                        .windowInsetsPadding(
+                            if (underStatusBar) {
+                                WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+                            } else {
+                                WindowInsets.safeDrawing
+                            },
+                        ),
                 ) {
                     val damaged by AppSession.damaged.collectAsState()
                     if (session != null) {

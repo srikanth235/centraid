@@ -43,7 +43,8 @@ import kotlinx.coroutines.withContext
  * to ask for, the system picker hands back only the one image chosen.
  */
 @Composable
-internal fun WordsEnterPage(state: WordsEnterState, onEvent: (WordsEnterEvent) -> Unit) {
+internal fun WordsEnterPage(state: WordsEnterState, onEvent: (WordsEnterEvent) -> Unit, onDone: () -> Unit) {
+    LaunchedEffect(state.finished) { if (state.finished) onDone() }
     val latestState = rememberUpdatedState(state)
     val latestEvent = rememberUpdatedState(onEvent)
     DisposableEffect(Unit) {

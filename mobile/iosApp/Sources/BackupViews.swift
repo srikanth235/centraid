@@ -586,8 +586,8 @@ struct BackupHomeView: View {
                     VStack(alignment: .leading, spacing: 1) {
                         deviceText(row.label, rung: .row, ink: Surface.ink)
                         if !row.held.isEmpty { deviceText(row.held, rung: .meta, ink: Surface.meta) }
-                        if !row.backedUp.isEmpty { deviceText(row.backedUp, rung: .meta, ink: Surface.meta) }
-                        if !row.detail.isEmpty { deviceText(row.detail, rung: .meta, ink: Surface.meta) }
+                        if !row.backedUp.isEmpty { deviceText(row.backedUp, rung: .meta, ink: row.attention ? StateColor.amber.text : Surface.meta) }
+                        if !row.detail.isEmpty { deviceText(row.detail, rung: .meta, ink: row.attention ? StateColor.amber.text : Surface.meta) }
                         ForEach(Array(row.notes.enumerated()), id: \.offset) { _, note in
                             deviceText(note, rung: .meta, ink: Surface.meta)
                         }

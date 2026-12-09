@@ -4,6 +4,10 @@ catalog! {
     plain calendar_day_summary = ("{day}. {items}{more}", "{day}. {items}{more}");
     counted calendar_more_items = (" and 1 more", " and {n} more");
     plain month_more = ("+{n}", "+{n}");
+    counted calendars_count = ("1 calendar", "{n} calendars");
+    plain calendars_hidden = ("{n} hidden", "{n} hidden");
+    plain calendars_on_phone = ("On this phone", "On this phone");
+    plain calendars_hidden_note = ("A calendar ticked off is hidden in Day, Week, Month, List and Year until you tick it again.", "A calendar ticked off is hidden in Day, Week, Month, List and Year until you tick it again.");
     plain calendars_show_all = ("Show all", "Show all");
     plain calendars_hide_all = ("Hide all", "Hide all");
     plain calendar_info = ("{name} details", "{name} details");
@@ -48,7 +52,8 @@ catalog! {
     plain edit_calendar = ("Edit calendar", "Edit calendar");
     plain edit_event = ("Edit event", "Edit event");
     plain edit_occurrence_day = ("Edit this day", "Edit this day");
-    plain occurrence_timing_scope = ("Time changes for this day only. Guests, reminders, links, and calendar stay with the series.", "Time changes for this day only. Guests, reminders, links, and calendar stay with the series.");
+    plain all_day_no_time = ("No time set", "No time set");
+    plain occurrence_timing_scope = ("Time and video call change for this day only. Guests, reminders, links, and calendar stay with the series.", "Time and video call change for this day only. Guests, reminders, links, and calendar stay with the series.");
     plain save_occurrence_day = ("Save this day", "Save this day");
     plain occurrence_not_found = ("That event day is no longer available.", "That event day is no longer available.");
     plain recurring_time_edit_blocked = ("Choose an event day to change its time.", "Choose an event day to change its time.");
@@ -94,12 +99,9 @@ catalog! {
     plain field_url = ("Link", "Link");
     plain field_notes = ("Notes", "Notes");
     plain field_repeat = ("Repeat", "Repeat");
-    plain field_guest = ("Guest", "Guest");
-    plain field_guest_hint = ("Invite by email address", "Invite by email address");
-    plain field_guest_person_search = ("Find a person", "Find a person");
+    plain field_guest_hint = ("Name or email address", "Name or email address");
     plain section_guest_people = ("People", "People");
     plain guest_no_people_found = ("No people found", "No people found");
-    plain guest_selected_person = ("Person", "Person");
     plain guest_add_by_address = ("Or enter an email address", "Or enter an email address");
     plain field_ics = ("Calendar file (.ics)", "Calendar file (.ics)");
     plain field_ics_hint = ("Paste .ics text", "Paste .ics text");
@@ -155,6 +157,8 @@ catalog! {
     plain action_edit = ("Edit", "Edit");
     plain action_star = ("Star", "Star");
     plain action_unstar = ("Unstar", "Unstar");
+    plain action_share = ("Share", "Share");
+    plain event_shared = ("Event shared", "Event shared");
     plain action_snooze = ("Snooze", "Snooze");
     plain action_split = ("This and following", "This and following");
     plain action_cancel_event = ("Cancel event", "Cancel event");
@@ -216,9 +220,6 @@ catalog! {
     plain field_conference_url = ("Video call", "Video call");
     plain conference_url_hint = ("Video call link", "Video call link");
     plain field_coordinates = ("Coordinates", "Coordinates");
-    plain field_lat = ("Latitude", "Latitude");
-    plain field_lon = ("Longitude", "Longitude");
-    plain error_coordinates_invalid = ("Enter valid latitude and longitude.", "Enter valid latitude and longitude.");
     plain section_attachments = ("Attachments", "Attachments");
     plain repeat_attachments = ("Attachments", "Attachments");
     plain add_attachment = ("Add attachment link", "Add attachment link");

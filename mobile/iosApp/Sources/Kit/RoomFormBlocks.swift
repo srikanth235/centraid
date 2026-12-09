@@ -8,8 +8,33 @@ struct RoomFormBlock: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            ForEach(Array(form.fields.enumerated()), id: \.offset) { _, field in
-                RoomFieldView(field: field, callbacks: callbacks)
+            if form.fields.contains(where: \.hasIcon) {
+                ForEach(Array(Self.iconCards(form.fields).enumerated()), id: \.offset) { _, card in
+                    VStack(spacing: 0) {
+                        ForEach(Array(card.enumerated()), id: \.offset) { at, index in
+                            HStack(alignment: .top, spacing: 12) {
+                                Group {
+                                    if form.fields[index].hasIcon {
+                                        RoomMarkView(mark: mark(form.fields[index].icon), onTap: callbacks.tap, size: 32)
+                                    } else {
+                                        Color.clear
+                                    }
+                                }
+                                .frame(width: 32, height: 32)
+                                line(index)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            if at < card.count - 1 { KitHairline().padding(.leading, 56) }
+                        }
+                    }
+                    .kitCard()
+                    .padding(.horizontal, CentraidGeometry.pageMargin)
+                }
+            } else {
+                ForEach(Array(form.fields.enumerated()), id: \.offset) { index, field in
+                    if !field.inlineWithPrevious || index == 0 { line(index) }
+                }
             }
             ForEach(Array(form.repeats.enumerated()), id: \.offset) { _, rep in
                 RoomRepeatView(repeatGroup: rep, callbacks: callbacks)
@@ -26,6 +51,44 @@ struct RoomFormBlock: View {
             }
         }
         .padding(.vertical, 8)
+    }
+
+    private func line(_ index: Int) -> some View {
+        RoomFieldView(field: form.fields[index], callbacks: callbacks)
+            .environment(\.choiceInline, inside(index))
+    }
+
+    private func mark(_ glyph: Centraid_Core_V1_RoomGlyph) -> Centraid_Core_V1_RoomMark {
+        var mark = Centraid_Core_V1_RoomMark()
+        mark.glyph = glyph
+        return mark
+    }
+
+    /// The fields' cards: each one that starts a group opens the next.
+    static func iconCards(_ fields: [Centraid_Core_V1_RoomField]) -> [[Int]] {
+        var cards: [[Int]] = []
+        for index in fields.indices where index == 0 || !fields[index].inlineWithPrevious {
+            if cards.isEmpty || fields[index].startsGroup { cards.append([]) }
+            cards[cards.count - 1].append(index)
+        }
+        return cards
+    }
+
+    /// The field drawn under the list above it ("On a date  Thursday 31 December").
+    private func inside(_ index: Int) -> AnyView? {
+        guard index + 1 < form.fields.count, form.fields[index + 1].inlineWithPrevious else { return nil }
+        return AnyView(RoomFieldView(field: form.fields[index + 1], callbacks: callbacks).environment(\.choiceInline, nil))
+    }
+}
+
+private struct ChoiceInlineKey: EnvironmentKey {
+    static var defaultValue: AnyView? { nil }
+}
+
+extension EnvironmentValues {
+    var choiceInline: AnyView? {
+        get { self[ChoiceInlineKey.self] }
+        set { self[ChoiceInlineKey.self] = newValue }
     }
 }
 
@@ -65,6 +128,8 @@ struct RoomFieldView: View {
                     onEdit: { nextSeq, value in
                         callbacks.change(field.selectorID, nextSeq, .text(value))
                     },
+                    suffix: field.suffix,
+                    preview: field.hasPreview ? field.preview : nil,
                     onTap: callbacks.tap
                 )
                 .padding(.horizontal, CentraidGeometry.pageMargin)
@@ -76,8 +141,8 @@ struct RoomFieldView: View {
                     error: field.error,
                     focusedOnAppear: field.focused,
                     money: money,
-                    onMinor: { nextSeq, minor in
-                        callbacks.change(field.selectorID, nextSeq, .integer(minor))
+                    onEntry: { nextSeq, entry in
+                        callbacks.change(field.selectorID, nextSeq, .text(entry))
                     }
                 )
                 .padding(.horizontal, CentraidGeometry.pageMargin)

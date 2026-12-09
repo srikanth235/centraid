@@ -1,5 +1,6 @@
 package dev.centraid.android.kit
 
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -43,7 +44,7 @@ public fun BackupCheckScreen(
         title = state.title,
         parentTitle = state.back_label,
         onBack = onBack,
-        statusLine = { StatusLine(state.status) },
+
     ) {
         LazyColumn(Modifier.padding(horizontal = KitGeometry.GUTTER)) {
             item(key = "intro") {
@@ -74,6 +75,11 @@ public fun BackupCheckScreen(
                     }
                 }
             }
+            state.status?.sentence?.takeIf { it.isNotEmpty() }?.let { sentence ->
+                item(key = "status") {
+                    KitText(sentence, KitType.Meta, Surface.meta, modifier = Modifier.padding(top = 8.dp).testTag("room-status-line"))
+                }
+            }
             if (BackupCheckControls.actionTag(state) != null) {
                 item(key = "action") {
                     val stop = state.action == BackupCheckAction.BACKUP_CHECK_ACTION_STOP
@@ -88,7 +94,7 @@ public fun BackupCheckScreen(
                                 },
                             )
                         },
-                        modifier = Modifier.padding(top = 14.dp),
+                        modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
                         testTag = BackupCheckControls.actionTag(state) ?: BackupCheckControls.START,
                     )
                 }
@@ -120,19 +126,31 @@ private fun CheckRow(row: BackupCheckRow) {
         else -> Surface.meta
     }
     Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+        CentraidIcon(
+            when (BackupCheckControls.ink(row.tone)) {
+                "bad" -> "AlertCircle"
+                "ok" -> "Check"
+                else -> "Clock"
+            },
+            ink,
+            size = 18.dp,
+            modifier = Modifier.padding(start = 14.dp),
+        )
         Column(
             Modifier
-                .fillMaxWidth()
+                .weight(1f)
                 .heightIn(min = KitGeometry.ROW_MIN)
                 .padding(horizontal = 14.dp, vertical = 10.dp)
                 .testTag(BackupCheckControls.rowTag(row.gateway_id))
                 .semantics(mergeDescendants = true) {
-                    contentDescription = listOf(row.name, row.line, row.detail).filter { it.isNotEmpty() }.joinToString(". ")
+                    contentDescription = listOf(row.name, row.line, row.detail).filter { it.isNotEmpty() }.joinToString(". ") { it.removeSuffix(".") }
                 },
         ) {
             KitText(row.name, KitType.Row, Surface.ink)
             if (row.line.isNotEmpty()) KitText(row.line, KitType.Row, ink)
             if (row.detail.isNotEmpty()) KitText(row.detail, KitType.Row, Surface.meta)
+        }
         }
         Spacer(Modifier.fillMaxWidth().height(KitGeometry.HAIRLINE).background(Surface.line))
     }

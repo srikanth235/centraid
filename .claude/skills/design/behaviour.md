@@ -82,6 +82,8 @@ Calendar follows Apple's: a dated reminder is a row of its day, and the day is w
 | Overdue in Reminders | the Today list opens with an Overdue section at the top, its Catch up verb leading to the Catch up page; the Catch up page stays where it is | a separate "You were away" notice: Apple has none, so there is none |
 | The Reminders home | the smart lists, My Lists, the Inbox's count (the true total of open reminders in it, never the board window's), and the filter funnel, which stays | a count that stops at 100 |
 
+The hour gutter of Day and Week follows the phone's 12 or 24-hour setting (2026-12-09).
+
 An event's alerts are shown **longest lead first** (owner, 2026-11-13): the first alert is the one that fires first (1440 then 60; 30 then 10), the editor's Reminder holds the longer lead and Second reminder the shorter, whatever order the member typed them. The order typed is not kept; the vault holds a set.
 
 A task's alerts (owner, 2026-11-18): a timed reminder alerts at its time by default, and "Early reminder" adds one earlier alert beside it; the editor offers None, 10 minutes, 30 minutes, 1 hour and 1 day, and None means the alert at the time alone.

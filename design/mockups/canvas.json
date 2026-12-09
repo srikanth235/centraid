@@ -1697,22 +1697,6 @@
       "x": 1880,
       "y": 3480
     },
-    "DocEditor.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "4 · Edit document",
-      "w": 390,
-      "x": 1410,
-      "y": 13920
-    },
-    "DocEditorDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "4 · Edit document · dark",
-      "w": 390,
-      "x": 1410,
-      "y": 13920
-    },
     "DocEditorUnavailable.dc.html": {
       "h": 844,
       "page": "light",
@@ -6866,7 +6850,6 @@
     "TaskEditor.dc.html",
     "PersonEditor.dc.html",
     "LockerEditor.dc.html",
-    "DocEditor.dc.html",
     "PhotoEditor.dc.html",
     "PhotoEditedCopy.dc.html",
     "MoneyTransaction.dc.html",
@@ -6979,7 +6962,6 @@
     "TaskEditorDark.dc.html",
     "PersonEditorDark.dc.html",
     "LockerEditorDark.dc.html",
-    "DocEditorDark.dc.html",
     "PhotoEditorDark.dc.html",
     "MoneyTransactionDark.dc.html",
     "ChatListDark.dc.html",

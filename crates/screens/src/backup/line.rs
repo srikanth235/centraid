@@ -100,7 +100,10 @@ pub fn warns(reading: &Reading, now_ms: i64, running: bool) -> bool {
         || unreached(reading, now_ms)
         || reading.waiting_for(wire::WaitReason::Untrusted) > 0
         || reading.destinations.iter().any(|d| d.pair_again)
-        || worst(reading).is_some()
+        || reading
+            .destinations
+            .iter()
+            .any(|d| d.footing() != Footing::Current)
         || backlog_old(reading, now_ms, running)
 }
 
@@ -179,18 +182,28 @@ pub fn line(
     // up. One gateway among several refusing is not that: the others carry the
     // backup, and only the tone earns a look.
     if reading.destinations.iter().all(|d| d.pair_again) {
+        let name = worst(reading).map_or_else(String::new, |d| device_name(locale, d));
         return finish(wire::BackupLine {
             waiting,
-            sentence: words::backup_line_pair_again(locale),
+            sentence: fill(&words_home::device_unknown(locale), &[("name", &name)]),
             status: words::backup_status_pair_again(locale),
             // NO "ALL 901 KB IS BACKED UP" BESIDE "PAIR IT AGAIN": a device that does not know this
-            // phone confirms nothing, so the line makes no claim about what it holds.
-            detail: String::new(),
+            // phone confirms nothing, so the line says only when it last did.
+            detail: last_backup(locale, reading.last_ack_ms, now_ms),
             tone: Tone::Attention as i32,
             ..Default::default()
         });
     }
-    let detail = detail(locale, reading);
+    // "17.8 MB, none of it backed up yet" beside records that are held reads as no backup at all.
+    let detail = if reading.records_held()
+        && reading.total_bytes > 0
+        && reading.confirmed_bytes == 0
+        && !waiting.is_empty()
+    {
+        String::new()
+    } else {
+        detail(locale, reading)
+    };
     let Some(acked) = reading.last_ack_ms else {
         return finish(wire::BackupLine {
             waiting,
@@ -286,10 +299,21 @@ pub fn line(
         ..Default::default()
     };
     if names_a_device(reading, running) {
+        let mut built = built;
+        built.detail = last_backup(locale, reading.last_ack_ms, now_ms);
         finish(name_the_one_behind(locale, reading, built))
     } else {
         finish(built)
     }
+}
+
+fn last_backup(locale: Locale, acked: Option<i64>, now_ms: i64) -> String {
+    acked.map_or_else(String::new, |at| {
+        fill(
+            &words::backup_dest_acked(locale),
+            &[("when", &ago(locale, at, now_ms))],
+        )
+    })
 }
 
 /// "Restoring previews. 312 of 1,240 back." while previews are missing, then "Restoring photos. 410
@@ -334,13 +358,19 @@ pub fn names_a_device(reading: &Reading, running: bool) -> bool {
     worst(reading).is_some_and(|d| !(running && d.footing() == Footing::Behind))
 }
 
-/// The device furthest from current (rolled back, then full, then behind), if any is not current.
+/// The device furthest from current (rolled back, then full, then silent), if any needs naming.
+/// One that is only behind and has reported nothing wrong is waiting for the member's own transfer
+/// rule or the next pass: the waiting rows say that, and it is not named.
 #[must_use]
 pub fn worst(reading: &Reading) -> Option<&super::reading::Destination> {
     reading
         .destinations
         .iter()
-        .filter(|d| d.footing() != Footing::Current)
+        .filter(|d| match d.footing() {
+            Footing::Current => false,
+            Footing::Behind => d.reach != 0,
+            _ => true,
+        })
         .max_by_key(|d| d.footing())
 }
 
@@ -367,7 +397,8 @@ fn name_the_one_behind(
         Footing::Moved => words_home::device_moved(locale),
         _ => words_home::device_behind(locale),
     };
-    // The headline and the status both name it; what the others hold is `last_good`.
+    // The headline and the status both name it; what the others hold is `last_good`. Under a named
+    // device the second line is when, never a count of what is backed up.
     line.status = fill(&title, &[("name", &name)]);
     line.sentence = line.status.clone();
     line.tone = Tone::Attention as i32;
@@ -404,10 +435,6 @@ pub fn behind_last_good(locale: Locale, reading: &Reading, now_ms: i64) -> Strin
 /// on. No sentence names a command.
 #[must_use]
 pub fn behind_reason(locale: Locale, zone: &str, reading: &Reading, now_ms: i64) -> Option<String> {
-    // EVERY DEVICE REFUSING THIS PHONE is the headline already: said once, never twice.
-    if !reading.destinations.is_empty() && reading.destinations.iter().all(|d| d.pair_again) {
-        return None;
-    }
     let worst = worst(reading)?;
     let name = device_name(locale, worst);
     Some(match worst.footing() {
@@ -448,6 +475,9 @@ pub fn behind_reason(locale: Locale, zone: &str, reading: &Reading, now_ms: i64)
 /// "Friday" within the week, else "Friday 30 October".
 fn since(locale: Locale, zone: &str, at_ms: i64, now_ms: i64) -> String {
     let day = super::stale::since_day(locale, zone, at_ms);
+    if day == super::stale::since_day(locale, zone, now_ms) {
+        return crate::strings::shared::today(locale).to_lowercase();
+    }
     if now_ms - at_ms < 6 * DAY_MS {
         day.split(' ').next().unwrap_or_default().to_owned()
     } else {
@@ -547,7 +577,7 @@ pub fn waiting_rows(locale: Locale, reading: &Reading) -> Vec<wire::BackupWaitin
     REASONS
         .iter()
         .filter_map(|reason| {
-            let count = reading.waiting_for(*reason);
+            let count = photos_waiting(reading, *reason);
             (count > 0).then(|| wire::BackupWaitingRow {
                 reason: row_reason(*reason) as i32,
                 count,
@@ -558,6 +588,23 @@ pub fn waiting_rows(locale: Locale, reading: &Reading) -> Vec<wire::BackupWaitin
             })
         })
         .collect()
+}
+
+/// A preview is not a second photo: they are counted only when nothing else waits for `reason`.
+fn photos_waiting(reading: &Reading, reason: wire::WaitReason) -> u64 {
+    let all = reading.waiting_for(reason);
+    let previews: u64 = reading
+        .classes
+        .iter()
+        .filter(|row| row.class == wire::BackupClass::Thumbnails as i32)
+        .flat_map(|row| &row.waiting)
+        .filter(|(why, _)| *why == reason as i32)
+        .map(|(_, count)| count)
+        .sum();
+    match all.saturating_sub(previews) {
+        0 => all,
+        photos => photos,
+    }
 }
 
 fn waiting_words(locale: Locale, reason: wire::WaitReason, count: u64) -> String {

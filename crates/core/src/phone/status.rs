@@ -262,13 +262,14 @@ pub fn backup_status(
         row.sample_checked = notes.sample_checked;
         row.sample_of = notes.sample_of;
         row.manifest_unreadable = notes.manifest_unreadable;
-        row.reach_state = if notes.refusal.is_some() {
+        // A pause is newer news than a refusal noted by an earlier pass.
+        let refusal = notes.refusal.filter(|_| gateway.reach != Reach::Frozen);
+        row.reach_state = if refusal.is_some() {
             wire::DestinationReach::Refused
         } else {
             reach_state_of(gateway.reach, notes.damaged)
         } as i32;
-        row.reach = notes
-            .refusal
+        row.reach = refusal
             .or_else(|| wait_reason_of(gateway.reach))
             .unwrap_or(wire::WaitReason::Unspecified) as i32;
         row.classes = classes.clone();

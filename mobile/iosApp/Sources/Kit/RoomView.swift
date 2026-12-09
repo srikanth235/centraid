@@ -103,6 +103,14 @@ struct RoomView: View {
         return header
     }
 
+    private var noteStarred: Bool {
+        guard case .ready(let ready)? = room.state else { return false }
+        return ready.blocks.contains {
+            if case .noteEditor(let editor)? = $0.kind { return editor.starred }
+            return false
+        }
+    }
+
     private var contentHead: AnyView? {
         if lockedUp {
             return AnyView(RoomLockupBar(header: room.header, onTap: callbacks.tap))
@@ -110,12 +118,20 @@ struct RoomView: View {
         guard titleInContent else { return nil }
         let title = heroFirst ? "" : room.header.title
         let chip = room.header.filter.hasChip
-        guard !title.isEmpty || !shownHeader.subtitle.isEmpty || chip else { return nil }
+        guard !title.isEmpty || !shownHeader.subtitle.isEmpty || !shownHeader.crumbs.isEmpty || chip else { return nil }
         return AnyView(
             VStack(alignment: .leading, spacing: 0) {
+                if !shownHeader.crumbs.isEmpty {
+                    RoomCrumbBar(crumbs: shownHeader.crumbs, onTap: callbacks.tap)
+                }
                 KitHeader(title: title)
-                if !shownHeader.subtitle.isEmpty {
-                    RoomSubtitleBar(header: shownHeader, onTap: callbacks.tap)
+                if !shownHeader.crumbs.isEmpty {
+                    Text(shownHeader.crumbsCaption)
+                        .kitType(.meta)
+                        .foregroundStyle(Surface.meta)
+                        .padding(.horizontal, CentraidGeometry.pageMargin)
+                } else if !shownHeader.subtitle.isEmpty {
+                    RoomSubtitleBar(header: shownHeader, onTap: callbacks.tap, starred: noteStarred)
                 }
                 if chip {
                     RoomFilterChipBar(chip: room.header.filter.chip, onTap: callbacks.tap)
@@ -213,7 +229,7 @@ struct RoomView: View {
     private func standardRoom(largeLeadingTitle: Bool, readable: Bool) -> some View {
         VStack(spacing: 0) {
             if room.hasHeader, !lockedUp, !titleInContent, !photoLibrary, !shownHeader.subtitle.isEmpty {
-                RoomSubtitleBar(header: shownHeader, onTap: callbacks.tap)
+                RoomSubtitleBar(header: shownHeader, onTap: callbacks.tap, starred: noteStarred)
                     .readableColumn(readable, alignment: .leading)
             }
             if room.hasHeader, !lockedUp, !titleInContent, room.header.filter.hasChip {
@@ -508,6 +524,13 @@ struct RoomView: View {
     @ViewBuilder
     private var roomBottomChrome: some View {
         VStack(spacing: 0) {
+            if case .ready(let ready)? = room.state {
+                ForEach(Array(ready.blocks.enumerated()), id: \.offset) { _, block in
+                    if case .section(let section)? = block.kind, section.pinned {
+                        RoomBlockView(block: block, callbacks: callbacks)
+                    }
+                }
+            }
             if room.hasStatusLine, !room.statusLine.sentence.isEmpty {
                 RoomStatusLineView(status: room.statusLine, onTap: callbacks.tap)
             }
@@ -643,11 +666,41 @@ private struct RoomReadyContent: View {
     @ViewBuilder private var columnContent: some View {
         if let head { head }
         if let search { RoomSearchResultsHeader(search: search, onTap: callbacks.tap) }
-        ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+        ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
             let anchor = blockAnchor(block)
-            RoomBlockView(block: block, callbacks: callbacks)
+            if isPinned(block) || (isFacts(block) && index > 0 && isCardedHead(blocks[index - 1])) {
+                EmptyView()
+            } else if isCardedHead(block) {
+                VStack(spacing: 0) {
+                    RoomBlockView(block: block, callbacks: callbacks)
+                    if index + 1 < blocks.count, isFacts(blocks[index + 1]) {
+                        RoomBlockView(block: blocks[index + 1], callbacks: callbacks)
+                    }
+                }
+                .environment(\.blockInCard, true)
+                .kitCard()
+                .padding(.horizontal, CentraidGeometry.pageMargin)
                 .id(anchor)
+            } else {
+                RoomBlockView(block: block, callbacks: callbacks)
+                    .id(anchor)
+            }
         }
+    }
+
+    private func isCardedHead(_ block: Centraid_Core_V1_RoomBlock) -> Bool {
+        if case .hero(let hero)? = block.kind { return hero.carded }
+        return false
+    }
+
+    private func isFacts(_ block: Centraid_Core_V1_RoomBlock) -> Bool {
+        if case .facts? = block.kind { return true }
+        return false
+    }
+
+    private func isPinned(_ block: Centraid_Core_V1_RoomBlock) -> Bool {
+        if case .section(let section)? = block.kind { return section.pinned }
+        return false
     }
 
     private var fixedControlSections: Bool {
@@ -731,12 +784,40 @@ private struct RoomReadyContent: View {
     }
 }
 
-private struct RoomSubtitleBar: View {
-    let header: Centraid_Core_V1_RoomHeader
+/// Where the page sits, outermost first; every crumb but this page goes there.
+private struct RoomCrumbBar: View {
+    let crumbs: [Centraid_Core_V1_RoomCrumb]
     let onTap: (String) -> Void
 
     var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 2) {
+                ForEach(Array(crumbs.enumerated()), id: \.offset) { index, crumb in
+                    if index > 0 {
+                        Text("›").kitType(.meta).foregroundStyle(Surface.meta).accessibilityHidden(true)
+                    }
+                    if crumb.selectorID.isEmpty {
+                        Text(crumb.label).kitType(.meta).foregroundStyle(Surface.ink)
+                    } else {
+                        KitLink(label: crumb.label, dense: true, identifier: crumb.selectorID, action: { onTap(crumb.selectorID) })
+                    }
+                }
+            }
+            .padding(.horizontal, CentraidGeometry.pageMargin)
+        }
+    }
+}
+
+private struct RoomSubtitleBar: View {
+    let header: Centraid_Core_V1_RoomHeader
+    let onTap: (String) -> Void
+    var starred = false
+
+    var body: some View {
         HStack(spacing: 6) {
+            if starred {
+                CentraidIconView(iconKey: "Star", tint: Surface.meta, size: 12)
+            }
             Text(header.subtitle)
                 .kitType(.meta)
                 .foregroundStyle(Surface.meta)
@@ -887,7 +968,8 @@ private struct RoomStatusLineView: View {
         return StatusLineView(
             status: kitStatus,
             identifier: status.actionSelectorID.isEmpty ? "status-action" : status.actionSelectorID,
-            onAct: status.actionSelectorID.isEmpty ? nil : { onTap(status.actionSelectorID) }
+            onAct: status.actionSelectorID.isEmpty ? nil : { onTap(status.actionSelectorID) },
+            icon: status.icon
         )
     }
 }

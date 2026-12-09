@@ -358,6 +358,19 @@ impl CtxDoor<'_> {
 }
 
 impl Door for CtxDoor<'_> {
+    fn alert_facts(&self) -> crate::kit::permission::AlertFacts {
+        self.ctx
+            .notify_facts()
+            .map(|scheduled| crate::kit::permission::AlertFacts::of(&scheduled))
+            .unwrap_or_default()
+    }
+
+    fn want_alerts(&self) {
+        if self.alert_facts().permission != Some(wire::NotificationPermission::Granted) {
+            self.ctx.notify_ask_permission();
+        }
+    }
+
     fn undo_generation(&self) -> u64 {
         self.runtime.undo_generation.load(Ordering::Acquire)
     }
@@ -569,7 +582,11 @@ impl Door for CtxDoor<'_> {
             .and_then(|ids| ids[0].as_str())
             .map(str::to_owned);
         let trashed_title = (decl.verb == "trash")
-            .then(|| only_id.as_deref().and_then(|id| live_title(self.ctx, id)))
+            .then(|| {
+                only_id.as_deref().and_then(|id| {
+                    super::health::name_of(self, id).or_else(|| live_title(self.ctx, id))
+                })
+            })
             .flatten();
         let outcome = if act.quiet {
             Self::settle(
@@ -936,7 +953,9 @@ impl Door for CtxDoor<'_> {
             ),
             "restore" => named(
                 crate::strings::shared::trash_restored(Locale::En),
-                only_id.as_deref().and_then(|id| live_title(self.ctx, id)),
+                only_id.as_deref().and_then(|id| {
+                    super::health::name_of(self, id).or_else(|| live_title(self.ctx, id))
+                }),
                 words::act_restored(Locale::En),
             ),
             _ => words::act_done(Locale::En),

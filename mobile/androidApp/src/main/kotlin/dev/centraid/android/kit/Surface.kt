@@ -1,5 +1,7 @@
 package dev.centraid.android.kit
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -231,6 +233,7 @@ public fun KitPillButton(
     modifier: Modifier = Modifier,
     testTag: String = "kit-pill",
     enabled: Boolean = true,
+    iconKey: String = "",
 ) {
     Box(
         modifier
@@ -246,11 +249,10 @@ public fun KitPillButton(
             },
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            label,
-            style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
-            color = if (enabled) appAccent("").onFill else Surface.meta,
-            maxLines = 1,
-        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            val ink = if (enabled) appAccent("").onFill else Surface.meta
+            if (iconKey.isNotEmpty()) CentraidIcon(iconKey, tint = ink, size = 16.dp)
+            Text(label, style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold), color = ink, maxLines = 1)
+        }
     }
 }

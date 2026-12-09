@@ -595,7 +595,14 @@ impl RoomScreen for StopConfirm {
         let name = self.name(b.door);
         let holes = [("store", name.as_str())];
         let title = fill(&words::stop_title(EN), &holes);
-        let body = fill(&words::stop_body(EN), &holes);
+        let body = fill(
+            &if self.origin.is_some() {
+                words::stop_folder_body(EN)
+            } else {
+                words::stop_body(EN)
+            },
+            &holes,
+        );
         let confirm = blocks::confirm(
             &mut b.sel,
             Confirm {

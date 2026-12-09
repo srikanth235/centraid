@@ -1,5 +1,10 @@
 package dev.centraid.android.room
 
+import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.draw.drawBehind
 import android.os.Build
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -164,17 +169,6 @@ internal fun CalendarGridCanvas(
             )
         }
     }
-    if (grid.view_label.isEmpty() && grid.today_selector_id.isNotEmpty()) {
-        CalendarRoundKey(
-            label = grid.today_label.ifEmpty { KitWords.TODAY },
-            icon = "",
-            selectorId = grid.today_selector_id,
-            onTap = onTap,
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(start = KitGeometry.GUTTER, bottom = 12.dp),
-        )
-    }
     }
 }
 
@@ -230,14 +224,19 @@ private fun CalendarControlStrip(
                     )
                 }
             }
-            Spacer(Modifier.weight(1f))
+            // The year's hint ("Tap a month to open it") sits beside the view control.
+            if (grid.view == RoomCalendarView.ROOM_CALENDAR_VIEW_YEAR && grid.range_label.isNotEmpty()) {
+                KitText(grid.range_label, KitType.Meta, Surface.meta, Modifier.weight(1f).padding(horizontal = 8.dp), maxLines = 2)
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
             if (grid.today_selector_id.isNotEmpty()) {
                 CalendarRoundKey(grid.today_label.ifEmpty { KitWords.TODAY }, "", grid.today_selector_id, onTap)
             }
             CalendarRoundKey(grid.prev_label, "ChevronLeft", grid.prev_selector_id, onTap)
             CalendarRoundKey(grid.next_label, "ChevronRight", grid.next_selector_id, onTap)
         }
-        if (grid.range_label.isNotEmpty()) {
+        if (grid.range_label.isNotEmpty() && grid.view != RoomCalendarView.ROOM_CALENDAR_VIEW_YEAR) {
             KitText(grid.range_label, KitType.Meta, Surface.meta, maxLines = 1)
         }
         if (grid.days.isEmpty() && grid.empty_line.isNotEmpty()) {
@@ -247,7 +246,7 @@ private fun CalendarControlStrip(
 }
 
 @Composable
-private fun CalendarRoundKey(
+internal fun CalendarRoundKey(
     label: String,
     icon: String,
     selectorId: String,
@@ -356,15 +355,17 @@ private fun CalendarDayView(
             }
         }
 
-        CalendarSingleDayTimeGrid(
-            day = activeDay,
-            timedItems = timedItems,
-            startHour = startHour,
-            endHour = endHour,
-            nowMinute = if (activeDay.today) grid.now_minute else null,
-            onTap = onTap,
-            onCreateAt = onCreateAt,
-        )
+        FillScroll {
+            CalendarSingleDayTimeGrid(
+                day = activeDay,
+                timedItems = timedItems,
+                startHour = startHour,
+                endHour = endHour,
+                nowMinute = if (activeDay.today) grid.now_minute else null,
+                onTap = onTap,
+                onCreateAt = onCreateAt,
+            )
+        }
     }
 }
 
@@ -527,7 +528,8 @@ private fun CalendarSingleDayTimeGrid(
                 CalendarNowLine(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .offset(y = (nowY - 4.dp).coerceAtLeast(0.dp)),
+                        .offset(y = (nowY - 8.dp).coerceAtLeast(0.dp)),
+                    minute = nowMinute,
                 )
             }
         }
@@ -587,76 +589,78 @@ private fun CalendarWeekView(
             }
         }
 
-        Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp)) {
-            HoldGridText {
-                Column(Modifier.width(34.dp)) {
-                    hours.forEach { hour ->
-                        Box(
-                            Modifier
-                                .height(COMPACT_HOUR_ROW_HEIGHT)
-                                .fillMaxWidth()
-                                .padding(end = 4.dp),
-                            contentAlignment = Alignment.TopEnd,
-                        ) {
-                            CalendarHourMarkText(hourMarks[hour])
+        FillScroll {
+            Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp)) {
+                HoldGridText {
+                    Column(Modifier.width(34.dp)) {
+                        hours.forEach { hour ->
+                            Box(
+                                Modifier
+                                    .height(COMPACT_HOUR_ROW_HEIGHT)
+                                    .fillMaxWidth()
+                                    .padding(end = 4.dp),
+                                contentAlignment = Alignment.TopEnd,
+                            ) {
+                                CalendarHourMarkText(hourMarks[hour])
+                            }
                         }
                     }
                 }
-            }
 
-            Row(Modifier.weight(1f).height(totalHeight)) {
-                days.forEach { day ->
-                    val timed = day.items.filter { !it.all_day }
-                    val layouts = layoutTimedItems(timed)
-                    BoxWithConstraints(
-                        Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .border(width = 0.5.dp, color = Surface.line),
-                    ) {
-                        val colWidth = maxWidth
-                        Column(Modifier.fillMaxWidth()) {
-                            hours.forEach { hour ->
-                                Box(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .height(COMPACT_HOUR_ROW_HEIGHT)
-                                        .combinedClickable(
-                                            onClick = { onPickDay(day.day) },
-                                            onLongClick = { onCreateAt(day.day, hour * 60, false) },
-                                        )
-                                        .testTag("calendar-slot-${day.day}-$hour"),
-                                ) {
-                                    RoomHairline()
+                Row(Modifier.weight(1f).height(totalHeight)) {
+                    days.forEach { day ->
+                        val timed = day.items.filter { !it.all_day }
+                        val layouts = layoutTimedItems(timed)
+                        BoxWithConstraints(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .border(width = 0.5.dp, color = Surface.line),
+                        ) {
+                            val colWidth = maxWidth
+                            Column(Modifier.fillMaxWidth()) {
+                                hours.forEach { hour ->
+                                    Box(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .height(COMPACT_HOUR_ROW_HEIGHT)
+                                            .combinedClickable(
+                                                onClick = { onPickDay(day.day) },
+                                                onLongClick = { onCreateAt(day.day, hour * 60, false) },
+                                            )
+                                            .testTag("calendar-slot-${day.day}-$hour"),
+                                    ) {
+                                        RoomHairline()
+                                    }
                                 }
                             }
-                        }
 
-                        layouts.forEach { placed ->
-                            val topDp = minuteToDp(placed.item.start_minute, startHour, COMPACT_HOUR_ROW_HEIGHT)
-                            val durationMin = max(placed.item.end_minute - placed.item.start_minute, 30)
-                            val heightDp = (COMPACT_HOUR_ROW_HEIGHT * (durationMin / 60f)).coerceAtLeast(24.dp)
-                            val laneW = colWidth / placed.laneCount
-                            val leftDp = laneW * placed.lane
+                            layouts.forEach { placed ->
+                                val topDp = minuteToDp(placed.item.start_minute, startHour, COMPACT_HOUR_ROW_HEIGHT)
+                                val durationMin = max(placed.item.end_minute - placed.item.start_minute, 30)
+                                val heightDp = (COMPACT_HOUR_ROW_HEIGHT * (durationMin / 60f)).coerceAtLeast(24.dp)
+                                val laneW = colWidth / placed.laneCount
+                                val leftDp = laneW * placed.lane
 
-                            CalendarTimedBlock(
-                                item = placed.item,
-                                compact = true,
-                                onTap = onTap,
-                                modifier = Modifier
-                                    .offset(x = leftDp, y = topDp)
-                                    .width((laneW - 2.dp).coerceAtLeast(14.dp))
-                                    .height(heightDp),
-                            )
-                        }
+                                CalendarTimedBlock(
+                                    item = placed.item,
+                                    compact = true,
+                                    onTap = onTap,
+                                    modifier = Modifier
+                                        .offset(x = leftDp, y = topDp)
+                                        .width((laneW - 2.dp).coerceAtLeast(14.dp))
+                                        .height(heightDp),
+                                )
+                            }
 
-                        if (day.today && grid.now_minute in (startHour * 60)..(endHour * 60)) {
-                            val nowY = minuteToDp(grid.now_minute, startHour, COMPACT_HOUR_ROW_HEIGHT)
-                            CalendarNowLine(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .offset(y = (nowY - 4.dp).coerceAtLeast(0.dp)),
-                            )
+                            if (day.today && grid.now_minute in (startHour * 60)..(endHour * 60)) {
+                                val nowY = minuteToDp(grid.now_minute, startHour, COMPACT_HOUR_ROW_HEIGHT)
+                                CalendarNowLine(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .offset(y = (nowY - 4.dp).coerceAtLeast(0.dp)),
+                                )
+                            }
                         }
                     }
                 }
@@ -836,6 +840,9 @@ private fun CalendarYearView(
                 .testTag("calendar-view-year"),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            months.firstOrNull()?.value?.firstOrNull()?.let { first ->
+                KitText(first.day.take(4), KitType.Section, Surface.ink, Modifier.semantics { heading() })
+            }
             months.chunked(monthsPerRow).forEach { rowMonths ->
                 Row(
                     Modifier.fillMaxWidth(),
@@ -865,6 +872,13 @@ private fun CalendarYearView(
                                 rung = KitType.Badge,
                                 color = if (hasToday) accent.text else Surface.ink,
                             )
+                            Row(Modifier.fillMaxWidth().clearAndSetSemantics { }) {
+                                grid.weekday_header.forEach { initial ->
+                                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                                        KitText(initial, KitType.Badge, Surface.meta, maxLines = 1)
+                                    }
+                                }
+                            }
                             calendarWeeks(monthDays.sortedBy { it.day }, grid.first_weekday).forEach { week ->
                                 Row(Modifier.fillMaxWidth()) {
                                     week.forEach dayCell@{ day ->
@@ -946,7 +960,7 @@ private fun CalendarTimedBlock(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 if (isTask) {
-                    CalendarTaskCircle(done = item.done, color = if (item.overdue) StateColor.Red.fill else itemColor)
+                    CalendarTaskCircle(item, if (item.overdue) StateColor.Red.fill else itemColor, onTap)
                 } else if (item.kind == RoomCalendarItemKind.ROOM_CALENDAR_ITEM_KIND_PERSON_DATE) {
                     CentraidIcon("Gift", tint = itemColor, size = 11.dp)
                 }
@@ -957,7 +971,7 @@ private fun CalendarTimedBlock(
                         textDecoration = if (item.done) TextDecoration.LineThrough else TextDecoration.None,
                     ),
                     color = if (item.done) Surface.meta else Surface.ink,
-                    maxLines = if (compact || isShort) 1 else 3,
+                    maxLines = if (isShort) 1 else 3,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
@@ -1008,7 +1022,7 @@ private fun CalendarAllDayChip(
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         if (isTask) {
-            CalendarTaskCircle(done = item.done, color = if (item.overdue) StateColor.Red.fill else itemColor)
+            CalendarTaskCircle(item, if (item.overdue) StateColor.Red.fill else itemColor, onTap)
         } else if (item.kind == RoomCalendarItemKind.ROOM_CALENDAR_ITEM_KIND_PERSON_DATE) {
             CentraidIcon("Gift", tint = itemColor, size = 12.dp)
         } else {
@@ -1047,7 +1061,7 @@ private fun CalendarCompactPill(
             text = item.title,
             style = kitTextStyle(KitType.Badge),
             color = Surface.ink,
-            maxLines = 1,
+            maxLines = if (rememberLargestText()) 4 else 1,
             overflow = TextOverflow.Ellipsis,
         )
     }
@@ -1076,8 +1090,9 @@ private fun CalendarItemRow(
     ) {
         when {
             isTask -> CalendarTaskCircle(
-                done = item.done,
-                color = if (item.overdue) StateColor.Red.fill else itemColor,
+                item,
+                if (item.overdue) StateColor.Red.fill else itemColor,
+                onTap,
                 size = 18.dp,
             )
             item.kind == RoomCalendarItemKind.ROOM_CALENDAR_ITEM_KIND_PERSON_DATE ->
@@ -1100,18 +1115,17 @@ private fun CalendarItemRow(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (item.time_label.isNotEmpty()) {
+            val under = listOf(item.time_label, item.detail).filter { it.isNotEmpty() }.joinToString(" · ")
+            if (under.isNotEmpty()) {
                 KitText(
-                    text = item.time_label,
+                    text = under,
                     rung = KitType.Meta,
                     color = if (item.overdue) StateColor.Red.text else Surface.meta,
                     maxLines = 1,
                 )
             }
         }
-        if (item.overdue && !item.done) {
-            KitBadge(label = KitWords.CALENDAR_STATE_OVERDUE, state = StateColor.Red)
-        } else if (item.tentative) {
+        if (item.tentative) {
             KitBadge(label = KitWords.CALENDAR_STATE_TENTATIVE, state = StateColor.Amber)
         }
     }
@@ -1119,19 +1133,42 @@ private fun CalendarItemRow(
 
 @Composable
 private fun CalendarTaskCircle(
-    done: Boolean,
+    item: RoomCalendarItem,
     color: Color,
+    onTap: (String) -> Unit,
     size: Dp = 14.dp,
 ) {
+    val done = item.done
+    val target = if (item.projected) item.selector_id else item.check_selector_id
     Box(
         Modifier
+            .then(
+                if (target.isEmpty()) {
+                    Modifier
+                } else {
+                    Modifier
+                        .clickable(role = Role.Checkbox) { onTap(target) }
+                        .testTag(item.check_selector_id.ifEmpty { "calendar-projected-${item.title}" })
+                        .semantics {
+                            contentDescription = item.title
+                            toggleableState = ToggleableState(done)
+                        }
+                },
+            )
             .size(size)
             .clip(CircleShape)
             .then(
-                if (done) {
-                    Modifier.background(color)
-                } else {
-                    Modifier.border(1.5.dp, color, CircleShape)
+                when {
+                    done -> Modifier.background(color)
+                    item.projected -> Modifier.drawBehind {
+                        val width = 1.5.dp.toPx()
+                        drawCircle(
+                            color,
+                            radius = (this.size.minDimension - width) / 2,
+                            style = Stroke(width, pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 2.dp.toPx()))),
+                        )
+                    }
+                    else -> Modifier.border(1.5.dp, color, CircleShape)
                 },
             ),
         contentAlignment = Alignment.Center,
@@ -1143,23 +1180,26 @@ private fun CalendarTaskCircle(
 }
 
 @Composable
-private fun CalendarNowLine(modifier: Modifier = Modifier) {
+private fun CalendarNowLine(modifier: Modifier = Modifier, minute: Int? = null) {
+    val ink = appAccent("calendar")
     Row(
         modifier.testTag("calendar-now-line"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .background(StateColor.Red.fill),
-        )
-        Box(
-            Modifier
-                .weight(1f)
-                .height(1.5.dp)
-                .background(StateColor.Red.fill),
-        )
+        if (minute != null) {
+            val hours = minute / 60
+            val shown = if (android.text.format.DateFormat.is24HourFormat(LocalContext.current)) hours else (hours + 11) % 12 + 1
+            KitText(
+                "%d:%02d".format(shown, minute % 60),
+                KitType.Badge,
+                ink.onFill,
+                Modifier.clip(CircleShape).background(ink.fill).padding(horizontal = 6.dp),
+                maxLines = 1,
+            )
+        } else {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(ink.fill))
+        }
+        Box(Modifier.weight(1f).height(1.5.dp).background(ink.fill))
     }
 }
 

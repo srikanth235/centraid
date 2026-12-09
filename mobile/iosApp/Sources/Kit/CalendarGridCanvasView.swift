@@ -710,6 +710,7 @@ struct CalendarGridCanvasView: View {
                 Circle()
                     .strokeBorder(ring, lineWidth: 1.6)
                     .frame(width: 18, height: 18)
+                    .modifier(CalendarCheckTap(item: item, onTap: onTap))
                 if dynamicTypeSize >= Theme.reflowSize {
                     VStack(alignment: .leading, spacing: 4) {
                         overdueTitle(item.title)
@@ -1053,8 +1054,9 @@ struct CalendarGridCanvasView: View {
                         .foregroundStyle(item.done ? Surface.meta : Surface.ink)
                         .kitLineLimit(2, wide: 6)
                         .fixedSize(horizontal: false, vertical: true)
-                    if !item.timeLabel.isEmpty {
-                        Text(item.timeLabel)
+                    let under = [item.timeLabel, item.detail].filter { !$0.isEmpty }.joined(separator: " · ")
+                    if !under.isEmpty {
+                        Text(under)
                             .kitType(.meta)
                             .foregroundStyle(item.overdue ? StateColor.red.text : Surface.meta)
                             .kitLineLimit(1, wide: 3)
@@ -1089,10 +1091,14 @@ struct CalendarGridCanvasView: View {
                     CentraidIconView(iconKey: "Check", tint: .white, size: size * 0.65)
                 } else {
                     Circle()
-                        .strokeBorder(item.overdue ? StateColor.red.text : color, lineWidth: 1.6)
+                        .strokeBorder(
+                            item.overdue ? StateColor.red.text : color,
+                            style: StrokeStyle(lineWidth: 1.6, dash: item.projected ? [3, 2] : [])
+                        )
                 }
             }
             .frame(width: size, height: size)
+            .modifier(CalendarCheckTap(item: item, onTap: onTap))
         case .personDate:
             CentraidIconView(iconKey: "Gift", tint: color, size: size)
         case .event, .unspecified, .UNRECOGNIZED:
@@ -1236,5 +1242,24 @@ private struct CalendarHourMarkView: View {
         .fixedSize()
         .kitHeld()
         .foregroundStyle(Surface.meta)
+    }
+}
+
+/// A reminder's circle ticks it; a repeating reminder's later occurrence only opens.
+private struct CalendarCheckTap: ViewModifier {
+    let item: Centraid_Core_V1_RoomCalendarItem
+    let onTap: (String) -> Void
+
+    func body(content: Content) -> some View {
+        let target = item.projected ? item.selectorID : item.checkSelectorID
+        if target.isEmpty {
+            content
+        } else {
+            content
+                .contentShape(Rectangle().inset(by: -10))
+                .highPriorityGesture(TapGesture().onEnded { onTap(target) })
+                .accessibilityAddTraits(.isButton)
+                .accessibilityIdentifier(target)
+        }
     }
 }

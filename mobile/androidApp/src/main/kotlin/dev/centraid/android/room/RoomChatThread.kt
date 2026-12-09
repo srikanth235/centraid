@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -426,7 +427,7 @@ private fun ChatMessage(message: RoomChatMessage, onTap: (String) -> Unit) {
         )
     }
     if (!message.mine && message.actions.isNotEmpty()) {
-        Row(Modifier.fillMaxWidth().padding(start = (-12).dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth().offset(x = (-12).dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             message.actions.forEach { action ->
                 Box(
                     Modifier
@@ -667,8 +668,9 @@ private fun ChatSetup(setup: RoomChatSetup, onTap: (String) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (setup.icon.isNotEmpty()) {
-            Box(Modifier.size(56.dp).clip(CircleShape).background(Surface.fill), contentAlignment = Alignment.Center) {
-                CentraidIcon(iconKey = setup.icon, tint = Surface.ink, size = 24.dp)
+            val warn = setup.icon == "AlertTriangle"
+            Box(Modifier.size(56.dp).clip(CircleShape).background(if (warn) StateColor.Amber.tint else Surface.fill), contentAlignment = Alignment.Center) {
+                CentraidIcon(iconKey = setup.icon, tint = if (warn) StateColor.Amber.text else Surface.ink, size = 24.dp)
             }
         }
         if (setup.phase == RoomChatPhase.ROOM_CHAT_PHASE_CHECKING) CircularProgressIndicator(color = Surface.meta)

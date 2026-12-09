@@ -49,6 +49,14 @@ pub trait RoomCtx {
     /// The mounted vault's clock, in milliseconds.
     fn now_ms(&self) -> i64;
 
+    /// What the phone last said about notifications, if it has answered.
+    fn notify_facts(&self) -> Option<centraid_api_proto::core_v1::NotificationsScheduled> {
+        None
+    }
+
+    /// Ask for notification permission through the one scheduler.
+    fn notify_ask_permission(&self) {}
+
     /// Run one vault command under `invoke_key`, through the one write path.
     ///
     /// # Errors

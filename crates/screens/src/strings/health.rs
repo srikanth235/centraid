@@ -81,7 +81,7 @@ catalog! {
     plain connect_resting_hr = ("One reading a day", "One reading a day");
     plain connect_weight = ("Your latest each day", "Your latest each day");
     plain connect_workouts = ("Each one: kind, time, distance", "Each one: kind, time, distance");
-    plain connect_note = ("{store} asks about each one next. Change this any time in More.", "{store} asks about each one next. Change this any time in More.");
+    plain connect_note = ("{store} asks about each one next. Change this any time in More. Health starts with a year of days and 90 days of workouts.", "{store} asks about each one next. Change this any time in More. Health starts with a year of days and 90 days of workouts.");
     plain connect_action = ("Connect to {store}", "Connect to {store}");
     plain follow_health_note = ("Connect your phone's health data to read it here.", "Connect your phone's health data to read it here.");
     plain export_title = ("Export health data", "Export health data");
@@ -184,6 +184,5 @@ catalog! {
     plain discard_body = ("Your unsaved edits will be lost.", "Your unsaved edits will be lost.");
     plain discard_confirm = ("Discard", "Discard");
     plain discard_keep = ("Keep editing", "Keep editing");
-    plain earlier_versions_summary = ("Earlier versions", "Earlier versions");
     plain mentioned_heading = ("Mentioned in", "Mentioned in");
 }

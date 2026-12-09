@@ -16,7 +16,6 @@ const EN: Locale = Locale::En;
 const KEY_PREFIX: &str = "view.reminders.";
 /// The Reminders home's funnel: what every list shows until it has a choice of its own.
 pub(super) const EVERY_LIST: &str = "all";
-pub(super) const STARRED_ONLY: &str = "starred";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Sort {
@@ -56,6 +55,7 @@ impl Sort {
 pub(super) struct View {
     pub sort: Sort,
     pub completed: bool,
+    pub starred: bool,
 }
 
 fn key(scope: &str) -> String {
@@ -78,6 +78,10 @@ fn stored(door: &dyn Door, scope: &str) -> Option<View> {
             .get("completed")
             .and_then(Value::as_bool)
             .unwrap_or(false),
+        starred: value
+            .get("starred")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
     })
 }
 
@@ -92,18 +96,33 @@ pub(super) fn load(door: &dyn Door, scope: &str, completed_by_default: bool) -> 
         .unwrap_or(View {
             sort: Sort::Manual,
             completed: completed_by_default,
+            starred: false,
         })
 }
 
 pub(super) fn save(door: &dyn Door, scope: &str, view: View) {
-    let payload = json!({ "v": 1, "sort": view.sort.code(), "completed": view.completed });
+    let payload = json!({
+        "v": 1,
+        "sort": view.sort.code(),
+        "completed": view.completed,
+        "starred": view.starred,
+    });
     let _ = door.device_put(&key(scope), &payload.to_string());
 }
 
-/// A funnel tag (`view:sort:<code>`, `view:completed`) applied to `view`; false when it is not one.
+/// A funnel tag (`view:sort:<code>`, `view:completed`, `view:starred`) applied to `view`; false
+/// when it is not one.
 pub(super) fn apply(tag: &str, view: &mut View) -> bool {
     if tag == "view:completed" {
         view.completed = !view.completed;
+        return true;
+    }
+    if tag == "view:starred" {
+        view.starred = !view.starred;
+        return true;
+    }
+    if tag == "view:clear" {
+        view.starred = false;
         return true;
     }
     if let Some(sort) = tag.strip_prefix("view:sort:").and_then(Sort::of) {
@@ -113,19 +132,16 @@ pub(super) fn apply(tag: &str, view: &mut View) -> bool {
     false
 }
 
-/// The funnel: Show (Starred only where the page filters, Completed), then Sort.
-pub(super) fn funnel(sel: &mut Sel, view: View, starred: Option<bool>) -> wire::RoomMenu {
-    let mut show = Vec::new();
-    if let Some(on) = starred {
-        let mut item = blocks::menu_item(
-            sel,
-            "reminders-filter-show-starred",
-            &words::filter_starred_only(EN),
-            Handler::Filter(STARRED_ONLY.to_owned()),
-        );
-        item.checked = on;
-        show.push(item);
-    }
+/// The funnel: Show (Starred only, Completed), then Sort.
+pub(super) fn funnel(sel: &mut Sel, view: View) -> wire::RoomMenu {
+    let mut starred = blocks::menu_item(
+        sel,
+        "reminders-filter-show-starred",
+        &words::filter_starred_only(EN),
+        Handler::Tag("view:starred".to_owned()),
+    );
+    starred.checked = view.starred;
+    let mut show = vec![starred];
     let mut completed = blocks::menu_item(
         sel,
         "reminders-filter-show-completed",
@@ -182,7 +198,7 @@ fn due_key(task: &reads::TaskSummary) -> Option<String> {
 
 fn by(sort: Sort, a: &reads::TaskSummary, b: &reads::TaskSummary) -> Ordering {
     match sort {
-        Sort::Manual => Ordering::Equal,
+        Sort::Manual => a.position.total_cmp(&b.position),
         Sort::Due => match (due_key(a), due_key(b)) {
             (Some(x), Some(y)) => x.cmp(&y),
             (Some(_), None) => Ordering::Less,
@@ -197,7 +213,7 @@ fn by(sort: Sort, a: &reads::TaskSummary, b: &reads::TaskSummary) -> Ordering {
     }
 }
 
-/// The page's rows in the chosen order; Manual keeps the vault's order.
+/// The page's rows in the chosen order; Manual is the member's own, oldest first until they drag.
 pub(super) fn sort(tasks: &mut [&reads::TaskSummary], sort: Sort) {
     tasks.sort_by(|a, b| by(sort, a, b));
 }
@@ -262,6 +278,7 @@ mod tests {
             series_id: None,
             section_id: None,
             starred_at: None,
+            position: 0.0,
             at: String::new(),
         }
     }

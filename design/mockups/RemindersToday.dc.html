@@ -23,7 +23,12 @@ button{font:inherit;color:inherit}
   </div>
 <h1 style="margin: 12px 20px 0; font-size: 34px; font-weight: 700; letter-spacing: -0.5px; color: var(--text-ink);">Today</h1>
   <div style="padding: 0 20px;"><p style="margin: 0 0 8px; font-size: 15px; color: var(--text-meta);">Tuesday 10 November · 5 to do</p>
-    <div style="display: flex; align-items: baseline; justify-content: space-between; font-size: 15px; font-weight: 600; color: var(--text-meta); padding: 18px 0 4px;"><span>Overdue</span><span style="font-size: 13px; color: var(--text-faint); font-weight: 500;">3</span></div>
+    <!-- part:Section variant="overdue" t0="Overdue" t1="Catch up" -->
+    <div style="display: flex; align-items: center; justify-content: space-between; padding: 8px 0 4px;">
+      <span data-slot="t0" style="font-size: 15px; font-weight: 600; color: var(--state-red);">Overdue</span>
+      <button data-slot="t1" style="border: none; background: none; color: var(--text-ink); font-size: 14px; font-weight: 600; padding: 6px 0;">Catch up</button>
+    </div>
+    <!-- /part -->
     <div style="display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--surface-line); align-items: flex-start;">
       <span style="width: 22px; height: 22px; border-radius: 11px; border: 1.6px solid var(--app-reminders); flex-shrink: 0;"></span>
       <div style="flex-grow: 1;">
@@ -45,7 +50,6 @@ button{font:inherit;color:inherit}
         <div style="font-size: 13px; color: var(--text-meta); margin-top: 3px;">Yesterday</div>
       </div>
     </div>
-    <div style="padding: 6px 0 0;"><button style="border: none; background: none; padding: 0; font-size: 14px; font-weight: 500; color: var(--text-ink);">Catch up</button></div>
     <div style="display: flex; align-items: baseline; justify-content: space-between; font-size: 15px; font-weight: 600; color: var(--text-meta); padding: 18px 0 4px;"><span>Today</span><span style="font-size: 13px; color: var(--text-faint); font-weight: 500;">2</span></div>
     <div style="display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--surface-line); align-items: flex-start;">
       <span style="width: 22px; height: 22px; border-radius: 11px; border: 1.6px solid var(--app-reminders); flex-shrink: 0;"></span>

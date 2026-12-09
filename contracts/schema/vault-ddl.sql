@@ -25,6 +25,9 @@ CREATE INDEX action_key_by_at ON action_key(at);
 -- index arrival_via_kind_by_kind on arrival_via_kind
 CREATE INDEX arrival_via_kind_by_kind ON arrival_via_kind(entity_kind, via);
 
+-- index blob_by_size on blob
+CREATE UNIQUE INDEX blob_by_size ON blob(size, hash);
+
 -- index budget_by_month on budget
 CREATE INDEX budget_by_month ON budget(month, category_id, currency);
 
@@ -59,10 +62,13 @@ CREATE INDEX derivative_by_out ON derivative(out) WHERE out IS NOT NULL;
 CREATE INDEX derivative_by_variant ON derivative(variant, blob);
 
 -- index document_by_blob on document
-CREATE INDEX document_by_blob ON document(blob);
+CREATE INDEX document_by_blob ON document(blob, id);
 
 -- index document_by_expires_on on document
 CREATE INDEX document_by_expires_on ON document(expires_on, id) WHERE expires_on IS NOT NULL;
+
+-- index document_by_media_type on document
+CREATE INDEX document_by_media_type ON document(media_type, id) WHERE library_hidden = 0;
 
 -- index edge_label on edge
 CREATE INDEX edge_label   ON edge(label_id) WHERE label_id <> x'';

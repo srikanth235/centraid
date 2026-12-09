@@ -9,7 +9,8 @@ object ShellEffectAnswers {
     fun roomResult(effect: ShellEffect, result: ShellEffectResult): RoomEvent {
         require(result.effect_id == effect.effect_id)
         require(
-            listOf(result.done, result.failed, result.picked, result.grant, result.owner).count { it != null } == 1,
+            listOf(result.done, result.failed, result.picked, result.grant, result.owner, result.photo_deleted)
+                .count { it != null } == 1,
         )
         return RoomEvent(effect_result = result)
     }

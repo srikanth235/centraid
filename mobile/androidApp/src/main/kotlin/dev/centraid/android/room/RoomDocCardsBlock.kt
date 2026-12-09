@@ -55,9 +55,11 @@ internal fun RoomDocCardsBlock(cards: RoomDocCards, onTap: (String) -> Unit, mod
             .padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)
             .testTag("block-doc-cards"),
         verticalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         cards.cards.chunked(columns).forEach { line ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            // One small centred card to a row at the largest text, so two documents stay in view.
+            Row(Modifier.fillMaxWidth(if (columns == 1) 0.62f else 1f), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 line.forEach { card -> DocCard(card, onTap, Modifier.weight(1f)) }
                 repeat(columns - line.size) { Spacer(Modifier.weight(1f)) }
             }
@@ -134,6 +136,8 @@ private fun DocCard(card: RoomDocCard, onTap: (String) -> Unit, modifier: Modifi
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
-        if (menu != null) RoomDropdownMenu(menu, expanded = menuOpen, onDismiss = { menuOpen = false }, onTap = onTap)
+        if (menu != null) {
+            RoomDropdownMenu(menu, expanded = menuOpen, onDismiss = { menuOpen = false }, onTap = { menuOpen = false; onTap(it) })
+        }
     }
 }
