@@ -49,7 +49,7 @@ From the spike (#1188), against the vendored llama.cpp (`llama-cpp-sys-2 0.1.158
 The owner's standing rules for this work:
 
 - **Ask the owner before any training launch, GPU scoring run, VM start or bucket upload.** Launchers print their request and submit only with `--submit`.
-- **Credentials only in environment variables** (or the platform's secret store), never saved to a file, a job file or a log. A credential posted in chat is rotated, not used.
+- **Credentials only in environment variables** (or the platform's secret store), never saved to a file, a job file or a log. When the owner explicitly shares a scoped `HF_TOKEN` with a cloud session, that session may use it in memory / environment for the requested run, without persisting or logging it.
 - **Authors of training data never open val or test gold**, run outputs or audit reports. The trainer fetches `train` and `val` only; the test split is never requested.
 - Back a claim with a paired comparison (sessions won and lost, `z = (won - lost) / sqrt(won + lost)`); `|z| < 2` is noise.
 
