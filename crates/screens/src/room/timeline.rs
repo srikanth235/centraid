@@ -814,6 +814,7 @@ impl RoomScreen for VersionPage {
                         entry.media_type.clone()
                     },
                     content_hash: blob,
+                    text: String::new(),
                 };
                 let mut card = blocks::media(
                     &mut b.sel,
