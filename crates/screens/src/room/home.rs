@@ -713,6 +713,11 @@ impl Home {
         let Some(first) = newest.rows.into_iter().next() else {
             return self.unknown(widget);
         };
+        let added_day = b
+            .door
+            .wall_time(&first.at)
+            .unwrap_or_else(|| first.at.clone());
+        let added_day = added_day.get(..10).unwrap_or(&added_day).to_owned();
         let total = live_counts
             .and_then(|counts| counts.get("document"))
             .copied()
@@ -730,7 +735,7 @@ impl Home {
                 title: first.title,
                 meta: fill(
                     &home_words::tile_docs_added(EN),
-                    &[("date", &crate::kit::civil::short_date(EN, &first.at))],
+                    &[("date", &crate::kit::civil::short_date(EN, &added_day))],
                 ),
             }),
         )

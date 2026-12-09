@@ -13,17 +13,18 @@ struct DocPreviewView: View {
         Group {
             if let picture {
                 ContentImage(path: picture)
-            } else if let lines {
+            } else if let lines = lines ?? (thumb.text.isEmpty ? nil : thumb.text) {
                 Text(lines)
                     .kitType(.badge)
                     .foregroundStyle(Surface.body)
                     .lineLimit(8)
                     .padding(10)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .background(Surface.card)
             }
         }
         .task(id: thumb.contentHash) {
-            guard !thumb.contentHash.isEmpty, let documentFile else { return }
+            guard thumb.text.isEmpty, !thumb.contentHash.isEmpty, let documentFile else { return }
             guard let path = await documentFile(thumb.contentHash), !Task.isCancelled else { return }
             let type = thumb.mediaType
             if type.hasPrefix("image/") || type == "application/pdf" {

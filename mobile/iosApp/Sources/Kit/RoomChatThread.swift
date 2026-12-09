@@ -298,7 +298,7 @@ struct RoomChatThreadBlock: View {
                 .foregroundStyle(Surface.meta)
                 .frame(maxWidth: .infinity, alignment: message.mine ? .trailing : .leading)
         }
-        if !message.mine, !message.actions.isEmpty {
+        if !message.actions.isEmpty {
             HStack(spacing: 4) {
                 ForEach(message.actions, id: \.selectorID) { action in
                     Button { onTap(action.selectorID) } label: {
@@ -311,8 +311,8 @@ struct RoomChatThreadBlock: View {
                     .accessibilityIdentifier(action.selectorID)
                 }
             }
-            .padding(.leading, -12)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(message.mine ? .trailing : .leading, -12)
+            .frame(maxWidth: .infinity, alignment: message.mine ? .trailing : .leading)
         }
     }
 

@@ -854,6 +854,30 @@ fn match_reason(b: &mut Build<'_>, hit: &centraid_search::Target, term: &str) ->
     says(&hit.snippet).then(|| fill(&words::search_note(EN), &[("text", &hit.snippet)]))
 }
 
+/// The matched word in a reason line, bold: every case-insensitive occurrence of `term`, in UTF-16
+/// units as the wire counts them.
+fn reason_highlights(reason: &str, term: &str) -> Vec<wire::RoomHighlight> {
+    let needle: Vec<u16> = term.to_lowercase().encode_utf16().collect();
+    let hay: Vec<u16> = reason.to_lowercase().encode_utf16().collect();
+    if needle.is_empty() || hay.len() != reason.encode_utf16().count() {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at + needle.len() <= hay.len() {
+        if hay[at..at + needle.len()] == needle[..] {
+            found.push(wire::RoomHighlight {
+                start: u32::try_from(at).unwrap_or(u32::MAX),
+                length: u32::try_from(needle.len()).unwrap_or(u32::MAX),
+            });
+            at += needle.len();
+        } else {
+            at += 1;
+        }
+    }
+    found
+}
+
 fn search_content(b: &mut Build<'_>, term: &str, selecting: bool) -> Vec<wire::RoomBlock> {
     let hits: Vec<_> = b.ui.search_hits().to_vec();
     let mut tiles = Vec::new();
@@ -869,9 +893,9 @@ fn search_content(b: &mut Build<'_>, term: &str, selecting: bool) -> Vec<wire::R
                 &format!("search/hit/{}", hit.id),
                 Handler::OpenSearchResult(format!("photos/photo/{}", hit.id)),
             );
-            row.meta = reason;
-            row.snippet = String::new();
-            row.snippet_highlights.clear();
+            row.meta = String::new();
+            row.snippet_highlights = reason_highlights(&reason, term);
+            row.snippet = reason;
             rows.push(blocks::block(wire::room_block::Kind::Row(Box::new(row))));
             continue;
         }

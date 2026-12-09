@@ -15,7 +15,7 @@ struct KitHeader: View {
         // bar's top row (`kitRootTitle`); a room's pushed page draws it here, at the head of its content.
         VStack(alignment: .leading, spacing: 2) {
             if !title.isEmpty {
-                Text(title)
+                Text(title.replacingOccurrences(of: " · ", with: "\u{00A0}· "))
                     .kitType(.title)
                     .foregroundStyle(Surface.ink)
                     // NO SCALE-DOWN (#1202): a title that shrinks stops following the text size, which the

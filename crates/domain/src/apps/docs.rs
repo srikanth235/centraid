@@ -19,6 +19,7 @@ pub struct DocRow {
     pub media_type: String,
     pub file_created_at: Option<String>,
     pub size: i64,
+    pub lead_text: Option<String>,
 }
 
 impl DocRow {
@@ -33,6 +34,7 @@ impl DocRow {
             media_type: row.get("media_type")?,
             file_created_at: opt_instant(row, "file_created_at")?,
             size: row.get("size")?,
+            lead_text: row.get("lead_text")?,
         })
     }
 }
@@ -151,13 +153,14 @@ pub const TOP_LEVEL: Read<DocRow> = read(
         name: "docs.top_level",
         shape: Shape::PagedList,
         sql: "SELECT e.id, e.title, e.parent_id, e.updated_at AS at, \
-                     e.starred_at IS NOT NULL AS starred, d.blob, d.media_type, d.file_created_at, b.size \
+                     e.starred_at IS NOT NULL AS starred, d.blob, d.media_type, d.file_created_at, b.size,\
+   (SELECT substr(text, 1, 400) FROM derivative WHERE blob = d.blob AND variant = 'text') AS lead_text \
               FROM entity e JOIN document d ON d.id = e.id JOIN blob b ON b.hash = d.blob \
               WHERE e.kind = 'document' AND e.parent_id IS NULL AND d.library_hidden = 0 AND e.deleted_at IS NULL \
                 AND (e.updated_at, e.id) < (:a, :b) \
               ORDER BY e.updated_at DESC, e.id DESC LIMIT :n",
         params: &[],
-        reads: &["entity", "document", "blob"],
+        reads: &["entity", "document", "blob", "derivative"],
         across: &[],
         bound: DEFAULT_PAGE,
         cursor: &[desc_int("at", "a"), desc_id("id", "b")],
@@ -170,13 +173,14 @@ pub const IN_FOLDER: Read<DocRow> = read(
         name: "docs.in_folder",
         shape: Shape::PagedList,
         sql: "SELECT e.id, e.title, e.parent_id, e.updated_at AS at, \
-                     e.starred_at IS NOT NULL AS starred, d.blob, d.media_type, d.file_created_at, b.size \
+                     e.starred_at IS NOT NULL AS starred, d.blob, d.media_type, d.file_created_at, b.size,\
+   (SELECT substr(text, 1, 400) FROM derivative WHERE blob = d.blob AND variant = 'text') AS lead_text \
               FROM entity e JOIN document d ON d.id = e.id JOIN blob b ON b.hash = d.blob \
               WHERE e.parent_id = :folder AND e.kind = 'document' AND e.deleted_at IS NULL \
                 AND (e.updated_at, e.id) < (:a, :b) \
               ORDER BY e.updated_at DESC, e.id DESC LIMIT :n",
         params: &[param("folder", ParamTy::Id)],
-        reads: &["entity", "document", "blob"],
+        reads: &["entity", "document", "blob", "derivative"],
         across: &[],
         bound: DEFAULT_PAGE,
         cursor: &[desc_int("at", "a"), desc_id("id", "b")],
@@ -189,14 +193,15 @@ pub const STARRED: Read<DocRow> = read(
         name: "docs.starred",
         shape: Shape::PagedList,
         sql: "SELECT e.id, e.title, e.parent_id, e.starred_at AS at, \
-                     1 AS starred, d.blob, d.media_type, d.file_created_at, b.size \
+                     1 AS starred, d.blob, d.media_type, d.file_created_at, b.size,\
+   (SELECT substr(text, 1, 400) FROM derivative WHERE blob = d.blob AND variant = 'text') AS lead_text \
               FROM entity e JOIN document d ON d.id = e.id JOIN blob b ON b.hash = d.blob \
               WHERE e.kind = 'document' AND e.starred_at IS NOT NULL AND e.deleted_at IS NULL \
                 AND d.library_hidden = 0 \
                 AND (e.starred_at, e.id) < (:a, :b) \
               ORDER BY e.starred_at DESC, e.id DESC LIMIT :n",
         params: &[],
-        reads: &["entity", "document", "blob"],
+        reads: &["entity", "document", "blob", "derivative"],
         across: &[],
         bound: DEFAULT_PAGE,
         cursor: &[desc_int("at", "a"), desc_id("id", "b")],
@@ -211,7 +216,8 @@ pub const LIBRARY: Read<DocRow> = read(
         name: "docs.library",
         shape: Shape::PagedList,
         sql: "SELECT e.id, e.title, e.parent_id, e.updated_at AS at, \
-                     e.starred_at IS NOT NULL AS starred, d.blob, d.media_type, d.file_created_at, b.size \
+                     e.starred_at IS NOT NULL AS starred, d.blob, d.media_type, d.file_created_at, b.size,\
+   (SELECT substr(text, 1, 400) FROM derivative WHERE blob = d.blob AND variant = 'text') AS lead_text \
               FROM entity e INDEXED BY entity_by_updated \
               JOIN document d ON d.id = e.id JOIN blob b ON b.hash = d.blob \
               WHERE e.kind = 'document' AND e.deleted_at IS NULL \
@@ -227,7 +233,7 @@ pub const LIBRARY: Read<DocRow> = read(
             param("mt", ParamTy::Text),
             param("label", ParamTy::OptId),
         ],
-        reads: &["entity", "document", "blob", "edge"],
+        reads: &["entity", "document", "blob", "edge", "derivative"],
         across: &[],
         bound: DEFAULT_PAGE,
         cursor: &[desc_int("at", "a"), desc_id("id", "b")],
@@ -241,7 +247,8 @@ pub const LIBRARY_OLDEST: Read<DocRow> = read(
         name: "docs.library_oldest",
         shape: Shape::PagedList,
         sql: "SELECT e.id, e.title, e.parent_id, e.updated_at AS at, \
-                     e.starred_at IS NOT NULL AS starred, d.blob, d.media_type, d.file_created_at, b.size \
+                     e.starred_at IS NOT NULL AS starred, d.blob, d.media_type, d.file_created_at, b.size,\
+   (SELECT substr(text, 1, 400) FROM derivative WHERE blob = d.blob AND variant = 'text') AS lead_text \
               FROM entity e INDEXED BY entity_by_updated \
               JOIN document d ON d.id = e.id JOIN blob b ON b.hash = d.blob \
               WHERE e.kind = 'document' AND e.deleted_at IS NULL \
@@ -257,7 +264,7 @@ pub const LIBRARY_OLDEST: Read<DocRow> = read(
             param("mt", ParamTy::Text),
             param("label", ParamTy::OptId),
         ],
-        reads: &["entity", "document", "blob", "edge"],
+        reads: &["entity", "document", "blob", "edge", "derivative"],
         across: &[],
         bound: DEFAULT_PAGE,
         cursor: &[asc_int("at", "a"), asc_id("id", "b")],
@@ -272,7 +279,8 @@ pub const LIBRARY_BY_TITLE: Read<DocRow> = read(
         shape: Shape::PagedList,
         sql: "SELECT e.id, e.title, e.title AS title_key, e.created_at AS sort_key, \
                      e.parent_id, e.updated_at AS at, e.starred_at IS NOT NULL AS starred, \
-                     d.blob, d.media_type, d.file_created_at, b.size \
+                     d.blob, d.media_type, d.file_created_at, b.size,\
+   (SELECT substr(text, 1, 400) FROM derivative WHERE blob = d.blob AND variant = 'text') AS lead_text \
               FROM entity e INDEXED BY entity_by_title_nocase \
               JOIN document d ON d.id = e.id JOIN blob b ON b.hash = d.blob \
               WHERE e.kind = 'document' AND e.deleted_at IS NULL \
@@ -288,7 +296,7 @@ pub const LIBRARY_BY_TITLE: Read<DocRow> = read(
             param("mt", ParamTy::Text),
             param("label", ParamTy::OptId),
         ],
-        reads: &["entity", "document", "blob", "edge"],
+        reads: &["entity", "document", "blob", "edge", "derivative"],
         across: &[],
         bound: DEFAULT_PAGE,
         cursor: &[
@@ -307,7 +315,8 @@ pub const LIBRARY_BY_TITLE_DESC: Read<DocRow> = read(
         shape: Shape::PagedList,
         sql: "SELECT e.id, e.title, e.title AS title_key, e.created_at AS sort_key, \
                      e.parent_id, e.updated_at AS at, e.starred_at IS NOT NULL AS starred, \
-                     d.blob, d.media_type, d.file_created_at, b.size \
+                     d.blob, d.media_type, d.file_created_at, b.size,\
+   (SELECT substr(text, 1, 400) FROM derivative WHERE blob = d.blob AND variant = 'text') AS lead_text \
               FROM entity e INDEXED BY entity_by_title_nocase \
               JOIN document d ON d.id = e.id JOIN blob b ON b.hash = d.blob \
               WHERE e.kind = 'document' AND e.deleted_at IS NULL \
@@ -323,7 +332,7 @@ pub const LIBRARY_BY_TITLE_DESC: Read<DocRow> = read(
             param("mt", ParamTy::Text),
             param("label", ParamTy::OptId),
         ],
-        reads: &["entity", "document", "blob", "edge"],
+        reads: &["entity", "document", "blob", "edge", "derivative"],
         across: &[],
         bound: DEFAULT_PAGE,
         cursor: &[
@@ -341,7 +350,8 @@ pub const LIBRARY_BY_KIND: Read<DocRow> = read(
         name: "docs.library_by_kind",
         shape: Shape::PagedList,
         sql: "SELECT e.id, e.title, e.parent_id, e.updated_at AS at, \
-                     e.starred_at IS NOT NULL AS starred, d.blob, d.media_type, d.file_created_at, b.size \
+                     e.starred_at IS NOT NULL AS starred, d.blob, d.media_type, d.file_created_at, b.size,\
+   (SELECT substr(text, 1, 400) FROM derivative WHERE blob = d.blob AND variant = 'text') AS lead_text \
               FROM document d INDEXED BY document_by_media_type \
               CROSS JOIN entity e ON e.id = d.id CROSS JOIN blob b ON b.hash = d.blob \
               WHERE e.kind = 'document' AND e.deleted_at IS NULL \
@@ -357,7 +367,7 @@ pub const LIBRARY_BY_KIND: Read<DocRow> = read(
             param("mt", ParamTy::Text),
             param("label", ParamTy::OptId),
         ],
-        reads: &["entity", "document", "blob", "edge"],
+        reads: &["entity", "document", "blob", "edge", "derivative"],
         across: &[],
         bound: DEFAULT_PAGE,
         cursor: &[asc("media_type", "a"), asc_id("id", "b")],
@@ -371,7 +381,8 @@ pub const LIBRARY_BY_SIZE: Read<DocRow> = read(
         name: "docs.library_by_size",
         shape: Shape::PagedList,
         sql: "SELECT e.id, e.title, e.parent_id, e.updated_at AS at, \
-                     e.starred_at IS NOT NULL AS starred, d.blob, d.media_type, d.file_created_at, b.size \
+                     e.starred_at IS NOT NULL AS starred, d.blob, d.media_type, d.file_created_at, b.size,\
+   (SELECT substr(text, 1, 400) FROM derivative WHERE blob = d.blob AND variant = 'text') AS lead_text \
               FROM blob b INDEXED BY blob_by_size \
               CROSS JOIN document d INDEXED BY document_by_blob ON d.blob = b.hash \
               CROSS JOIN entity e ON e.id = d.id \
@@ -388,7 +399,7 @@ pub const LIBRARY_BY_SIZE: Read<DocRow> = read(
             param("mt", ParamTy::Text),
             param("label", ParamTy::OptId),
         ],
-        reads: &["entity", "document", "blob", "edge"],
+        reads: &["entity", "document", "blob", "edge", "derivative"],
         across: &[],
         bound: DEFAULT_PAGE,
         cursor: &[
@@ -495,7 +506,8 @@ pub const EXPIRING: Read<ExpiringDocRow> = read(
     ReadDecl {
         name: "docs.expiring",
         shape: Shape::PagedList,
-        sql: "SELECT d.id, e.title, e.parent_id, d.expires_on, d.blob, d.media_type, b.size \
+        sql: "SELECT d.id, e.title, e.parent_id, d.expires_on, d.blob, d.media_type, b.size,\
+   (SELECT substr(text, 1, 400) FROM derivative WHERE blob = d.blob AND variant = 'text') AS lead_text \
               FROM document d INDEXED BY document_by_expires_on \
               JOIN entity e ON e.id = d.id JOIN blob b ON b.hash = d.blob \
               WHERE d.expires_on IS NOT NULL AND e.deleted_at IS NULL \

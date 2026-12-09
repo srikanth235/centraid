@@ -541,8 +541,17 @@ fn preview(doc: &reads::DocRow) -> Option<wire::RoomThumb> {
             hue_key: "docs".to_owned(),
             content_hash: doc.blob.clone(),
             media_type: doc.media_type.clone(),
+            text: if text {
+                preview_lines(doc.lead_text.as_deref().unwrap_or_default())
+            } else {
+                String::new()
+            },
         },
     )
+}
+
+fn preview_lines(lead: &str) -> String {
+    lead.lines().take(8).collect::<Vec<_>>().join("\n")
 }
 
 fn preview_mark(doc: &reads::DocRow, fallback: &str) -> wire::RoomMark {
@@ -2284,6 +2293,7 @@ impl RoomScreen for DocDetail {
                 hue_key: "docs".to_owned(),
                 content_hash: doc.blob.clone(),
                 media_type: doc.media_type.clone(),
+                text: String::new(),
             };
             content.push(blocks::media_block(blocks::media(
                 &mut b.sel,

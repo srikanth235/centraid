@@ -612,6 +612,8 @@ message RoomThumb {
   // photo, whose `ref` names it.
   string content_hash = 4;
   string media_type = 5;
+  // The first lines of a text document, when Rust holds them: the shell draws these and fetches nothing.
+  string text = 6;
 }
 
 enum RoomCheckState {
