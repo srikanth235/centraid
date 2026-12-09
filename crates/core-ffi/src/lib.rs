@@ -37,6 +37,8 @@
 
 #![deny(unsafe_op_in_unsafe_fn)]
 
+#[cfg(target_os = "android")]
+mod logcat;
 pub mod marshal;
 
 use std::panic::AssertUnwindSafe;
@@ -138,6 +140,8 @@ pub unsafe extern "C" fn centraid_open(
     // in the middle leaks nothing the caller was told about: `out` is written
     // only on the success path.
     let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        #[cfg(target_os = "android")]
+        logcat::install();
         let config = marshal::config_from_json(bytes)?;
         // NO NETWORK IS ATTACHED HERE (#1029 §6). `attach_network` built a
         // `SeatLink` — an endpoint, a key and a byte store — so a replica could

@@ -61,6 +61,7 @@ hex.workspace = true
 prost.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
+tracing-subscriber.workspace = true
 
 [build-dependencies]
 cbindgen = "0.29"
@@ -76,8 +77,3 @@ centraid-assist = { path = "../assist" }
 centraid-identity = { path = "../identity" }
 libloading = "0.8"
 cbindgen = "0.29"
-# Only to READ what this crate logs. `tests/contract.rs` asserts that a refusal
-# at `open` writes the line `code_for_open`'s documentation promises — which is
-# the only place the reason behind a `-1` exists, so an untested promise there
-# is how it went unwritten in the first place.
-tracing-subscriber.workspace = true
