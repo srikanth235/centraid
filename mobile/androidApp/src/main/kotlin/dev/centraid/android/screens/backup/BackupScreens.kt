@@ -1,5 +1,10 @@
 package dev.centraid.android.screens.backup
 
+import dev.centraid.android.kit.KitGeometry
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
+import dev.centraid.android.kit.SheetRoom
+import dev.centraid.android.kit.KitPillButton
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -148,6 +153,7 @@ private fun BackupUnpairedPage(model: BackupHomeData, onOpen: (Route) -> Unit) {
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(CardRadius)).background(Surface.card).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             val tint = StateColor.Amber.text
             Box(
@@ -158,14 +164,16 @@ private fun BackupUnpairedPage(model: BackupHomeData, onOpen: (Route) -> Unit) {
                 unpaired.title,
                 style = centraidType("title").copy(fontSize = tokenSp(R.dimen.centraid_text_section)),
                 color = Surface.ink,
+                textAlign = TextAlign.Center,
                 modifier = Modifier.semantics { heading() },
             )
-            Sentence(unpaired.body)
-            InkButton(
+            Sentence(unpaired.body, centred = true)
+            KitPillButton(
                 label = unpaired.action_label,
                 testTag = "backup-add-destination",
                 modifier = Modifier.padding(top = 6.dp),
-            ) { model.add_destination?.let(onOpen) }
+                onPress = { model.add_destination?.let(onOpen) },
+            )
         }
         Group(unpaired.steps_heading) {
             unpaired.steps.forEachIndexed { index, step ->
@@ -236,72 +244,33 @@ private fun BackupPage(
             color = Surface.ink,
             modifier = Modifier.padding(horizontal = 4.dp).testTag("backup-title").semantics { heading() },
         )
-        // THE STATUS CARD: where the backup stands, and the one act that moves it (iOS `statusCard`).
         // THE ONE-TIME PROMPT after the first confirmed backup (#1188, NB5): dismissible, no checkbox.
         model.key_prompt?.let { prompt ->
-            Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(CardRadius)).background(Surface.card).padding(16.dp).testTag("backup-key-prompt"),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(prompt.title, style = centraidType("title").copy(fontSize = tokenSp(R.dimen.centraid_text_section)), color = Surface.ink)
-                Sentence(prompt.body)
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        prompt.save_label,
-                        style = centraidType("body"),
-                        color = appAccent("").text,
-                        modifier = Modifier
-                            .heightIn(min = CentraidGeometry.TARGET_MIN_COARSE.dp)
-                            .clickable(role = Role.Button) {
-                                onEvent(BackupHomeEvent(key_prompt_answered = BackupHomeEvent.KeyPromptAnswered()))
-                                prompt.save?.let(onOpen)
-                            }
-                            .testTag("backup-key-prompt-save"),
-                    )
-                    Text(
-                        prompt.not_now_label,
-                        style = centraidType("body"),
-                        color = Surface.meta,
-                        modifier = Modifier
-                            .heightIn(min = CentraidGeometry.TARGET_MIN_COARSE.dp)
-                            .clickable(role = Role.Button) {
-                                onEvent(BackupHomeEvent(key_prompt_answered = BackupHomeEvent.KeyPromptAnswered()))
-                            }
-                            .testTag("backup-key-prompt-not-now"),
-                    )
-                }
-            }
+            val answered = { onEvent(BackupHomeEvent(key_prompt_answered = BackupHomeEvent.KeyPromptAnswered())) }
+            AskSheet(
+                icon = "Key",
+                title = prompt.title,
+                body = prompt.body,
+                accept = prompt.save_label,
+                decline = prompt.not_now_label,
+                testTag = "backup-key-prompt",
+                onAccept = { answered(); prompt.save?.let(onOpen) },
+                onDecline = answered,
+            )
         }
         // THE ASK FOR NOTIFICATIONS after the first device is paired (#1188, NB2): the explanation first,
         // the system prompt only after "Allow notifications".
         model.notify_ask?.let { ask ->
-            Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(CardRadius)).background(Surface.card).padding(16.dp).testTag("backup-notify-ask"),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(ask.title, style = centraidType("title").copy(fontSize = tokenSp(R.dimen.centraid_text_section)), color = Surface.ink)
-                Sentence(ask.body)
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        ask.allow_label,
-                        style = centraidType("body"),
-                        color = appAccent("").text,
-                        modifier = Modifier
-                            .heightIn(min = CentraidGeometry.TARGET_MIN_COARSE.dp)
-                            .clickable(role = Role.Button) { onEvent(BackupHomeEvent(notify_allow = BackupHomeEvent.NotifyAllow())) }
-                            .testTag("backup-notify-allow"),
-                    )
-                    Text(
-                        ask.not_now_label,
-                        style = centraidType("body"),
-                        color = Surface.meta,
-                        modifier = Modifier
-                            .heightIn(min = CentraidGeometry.TARGET_MIN_COARSE.dp)
-                            .clickable(role = Role.Button) { onEvent(BackupHomeEvent(notify_not_now = BackupHomeEvent.NotifyNotNow())) }
-                            .testTag("backup-notify-not-now"),
-                    )
-                }
-            }
+            AskSheet(
+                icon = "Bell",
+                title = ask.title,
+                body = ask.body,
+                accept = ask.allow_label,
+                decline = ask.not_now_label,
+                testTag = "backup-notify",
+                onAccept = { onEvent(BackupHomeEvent(notify_allow = BackupHomeEvent.NotifyAllow())) },
+                onDecline = { onEvent(BackupHomeEvent(notify_not_now = BackupHomeEvent.NotifyNotNow())) },
+            )
         }
         // WHEN BACKUP ALERTS CANNOT ARRIVE, the phone's sentence, with Settings when Settings mends it.
         if (model.notify_off.isNotEmpty()) {
@@ -326,8 +295,9 @@ private fun BackupPage(
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(CardRadius)).background(Surface.card).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 // THE STATE'S MARK (Backup, BackupRunning, BackupFailed): a round badge in the state's
                 // pale ground, its glyph in the state's colour. The iOS twin draws the same.
                 val tint = conditionTint(model)
@@ -337,10 +307,15 @@ private fun BackupPage(
                 ) {
                     CentraidIcon(iconKey = conditionMark(model), tint = tint, size = 20.dp)
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(line?.sentence.orEmpty(), style = centraidType("title").copy(fontSize = tokenSp(R.dimen.centraid_text_section)), color = Surface.ink)
-                    line?.detail?.takeIf(String::isNotEmpty)?.let { detail -> Sentence(detail) }
-                    if (model.last_good.isNotEmpty()) Sentence(model.last_good, "backup-last-good")
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        line?.sentence.orEmpty(),
+                        style = centraidType("title").copy(fontSize = tokenSp(R.dimen.centraid_text_section)),
+                        color = Surface.ink,
+                        textAlign = TextAlign.Center,
+                    )
+                    line?.detail?.takeIf(String::isNotEmpty)?.let { detail -> Sentence(detail, centred = true) }
+                    if (model.last_good.isNotEmpty()) Sentence(model.last_good, "backup-last-good", centred = true)
                 }
             }
             // WHY THE DEVICE IS NOT ANSWERING is an amber callout of its own, not a quiet line.
@@ -378,18 +353,16 @@ private fun BackupPage(
             }
             if (model.notice.isNotEmpty()) Sentence(model.notice, "backup-notice")
             if (model.back_up_now_label.isNotEmpty()) {
-                if (model.ink == BackupInk.BACKUP_INK_BACK_UP_NOW) {
-                    InkButton(label = model.back_up_now_label, testTag = "backup-now", enabled = model.back_up_now_enabled, onPress = onBackUpNow)
-                } else {
-                    OutlineButton(label = model.back_up_now_label, testTag = "backup-now", enabled = model.back_up_now_enabled, onPress = onBackUpNow)
+                if (model.ink == BackupInk.BACKUP_INK_BACK_UP_NOW && model.back_up_now_enabled) {
+                    KitPillButton(label = model.back_up_now_label, testTag = "backup-now", onPress = onBackUpNow)
                 }
             } else if (model.destinations.isEmpty() && model.add_destination_label.isNotEmpty()) {
-                InkButton(label = model.add_destination_label, testTag = "backup-add-destination", onPress = onAddDestination)
+                KitPillButton(label = model.add_destination_label, testTag = "backup-add-destination", onPress = onAddDestination)
             }
             // A DEVICE THAT NO LONGER KNOWS THIS PHONE (ruling 28): the card that says "Pair it again" carries
             // the way back, the same pairing page as the row below.
             if (model.pair_again_label.isNotEmpty()) {
-                InkButton(label = model.pair_again_label, testTag = "backup-card-pair-again") { model.pair_again?.let(onOpen) }
+                KitPillButton(label = model.pair_again_label, testTag = "backup-card-pair-again", onPress = { model.pair_again?.let(onOpen) })
             }
         }
         if (model.apps.isNotEmpty()) Group(model.apps_heading) { Apps(model.apps) }
@@ -424,10 +397,12 @@ private fun BackupPage(
                         }
                     }
                 }
-                if (model.posture.isNotEmpty()) {
-                    Box(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) { Sentence(model.posture, "backup-posture") }
-                }
-                if (model.include_videos_label.isNotEmpty()) {
+            }
+            if (model.posture.isNotEmpty()) {
+                Box(Modifier.padding(horizontal = 4.dp)) { Sentence(model.posture, "backup-posture") }
+            }
+            if (model.include_videos_label.isNotEmpty()) {
+                Group("") {
                     Row(
                         // THE WHOLE ROW IS THE SWITCH: a label beside a switch is a word nobody can press, and a screen
                         // reader gets one control named by the row. Same size as before.
@@ -450,6 +425,10 @@ private fun BackupPage(
                     }
                 }
             }
+        }
+        // The card holds the key only when it is the page's one act; otherwise it closes the settings.
+        if (model.back_up_now_label.isNotEmpty() && model.back_up_now_enabled && model.ink != BackupInk.BACKUP_INK_BACK_UP_NOW) {
+            OutlineButton(label = model.back_up_now_label, testTag = "backup-now", modifier = Modifier.fillMaxWidth(), onPress = onBackUpNow)
         }
         if (model.key_heading.isNotEmpty() || model.restore_label.isNotEmpty() || model.check_label.isNotEmpty()) {
             Group(model.recovery_heading.ifEmpty { model.key_heading }) {
@@ -623,26 +602,71 @@ private fun RowRule() {
     Box(Modifier.fillMaxWidth().padding(start = 56.dp).height(CentraidGeometry.HAIRLINE.dp).background(Surface.line))
 }
 
-/** THE RULE'S CHOICE MARK: a ring, filled when picked. */
+/** THE RULE'S CHOICE MARK: a ring, filled with a check when picked. */
 @Composable
 private fun RuleMark(picked: Boolean) {
     Box(
-        Modifier.size(20.dp).border(1.5.dp, if (picked) Surface.ink else Surface.border, CircleShape),
+        Modifier.size(22.dp)
+            .background(if (picked) Surface.ink else Color.Transparent, CircleShape)
+            .border(1.5.dp, if (picked) Surface.ink else Surface.border, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        if (picked) Box(Modifier.size(10.dp).background(Surface.ink, CircleShape))
+        if (picked) CentraidIcon(iconKey = "Check", tint = Surface.page, size = 14.dp)
+    }
+}
+
+@Composable
+private fun AskSheet(
+    icon: String,
+    title: String,
+    body: String,
+    accept: String,
+    decline: String,
+    testTag: String,
+    onAccept: () -> Unit,
+    onDecline: () -> Unit,
+) {
+    SheetRoom(title = "", onDismiss = onDecline, expanded = true) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER).testTag("$testTag-ask"),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            KitTile(iconKey = icon, size = 52.dp)
+            Text(
+                title,
+                style = centraidType("title").copy(fontSize = tokenSp(R.dimen.centraid_text_section)),
+                color = Surface.ink,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.semantics { heading() },
+            )
+            Sentence(body, centred = true)
+            InkButton(
+                label = accept,
+                testTag = if (testTag == "backup-notify") "backup-notify-allow" else "$testTag-save",
+                modifier = Modifier.fillMaxWidth(),
+                onPress = onAccept,
+            )
+            OutlineButton(label = decline, testTag = "$testTag-not-now", modifier = Modifier.fillMaxWidth(), onPress = onDecline)
+        }
     }
 }
 
 /** One of the screen's sentences, drawn quietly. */
 @Composable
-private fun Sentence(text: String, testTag: String? = null) {
+private fun Sentence(text: String, testTag: String? = null, centred: Boolean = false) {
     val mod = if (testTag == null) Modifier else Modifier.testTag(testTag)
     // A device's address stays whole and a number keeps its unit at the largest text (#1202).
     if (rememberLargestText()) {
         WholeTokensText(text, centraidType("annotLabel"), Surface.meta, mod)
     } else {
-        Text(unitsJoined(text), style = centraidType("annotLabel"), color = Surface.meta, modifier = mod)
+        Text(
+            unitsJoined(text),
+            style = centraidType("annotLabel"),
+            color = Surface.meta,
+            textAlign = if (centred) TextAlign.Center else TextAlign.Start,
+            modifier = mod,
+        )
     }
 }
 
@@ -728,7 +752,9 @@ private fun Destinations(model: BackupHomeData, onEvent: (BackupHomeEvent) -> Un
         }
         RowRule()
     }
-    if (model.add_destination_label.isNotEmpty()) AddDevice(model.add_destination_label, onAddDestination)
+    if (model.add_destination_label.isNotEmpty() && model.add_destination_label != model.pair_again_label) {
+        AddDevice(model.add_destination_label, onAddDestination)
+    }
 }
 
 /** "IN THIS BACKUP": one row per class (records, photo previews, photos and files): its mark, what it holds, what waits, whether it is backed up. */
