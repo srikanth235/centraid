@@ -8,6 +8,10 @@ catalog! {
     plain settings_appearance_system = ("System", "System");
     plain settings_appearance_light = ("Light", "Light");
     plain settings_appearance_dark = ("Dark", "Dark");
+    plain settings_launcher = ("App icon", "App icon");
+    plain settings_launcher_mono = ("Mono", "Mono");
+    plain settings_launcher_note = ("The icon on your Home Screen. Your phone tells you when it changes.", "The icon on your Home Screen. Your phone tells you when it changes.");
+    plain settings_launcher_refused = ("Couldn't save your app icon. Try again.", "Couldn't save your app icon. Try again.");
     plain settings_appearance_note = ("System follows your phone. Text follows your phone's text size.", "System follows your phone. Text follows your phone's text size.");
     plain settings_units = ("Units", "Units");
     plain settings_units_phone = ("Phone's setting", "Phone's setting");

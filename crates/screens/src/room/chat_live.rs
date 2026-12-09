@@ -128,6 +128,31 @@ fn assist_call(
     }
 }
 
+/// Whether a model this release runs is on the phone already, from the phone's last facts.
+pub(super) fn model_downloaded(door: &dyn Door) -> bool {
+    let Some(facts) = door.device_facts() else {
+        return false;
+    };
+    let plan = assist_call(
+        door,
+        wire::assist_request::Kind::Plan(wire::AssistPlanRequest {
+            models_dir: facts.models_dir,
+            facts: facts.facts,
+            intent: wire::AssistIntent::Status as i32,
+            mobile_data: wire::AssistMobileData::Keep as i32,
+        }),
+    );
+    matches!(
+        plan,
+        Some(wire::assist_response::Kind::Plan(plan))
+            if plan.mock
+                || matches!(
+                    plan.stand(),
+                    wire::AssistStand::UseCurrent | wire::AssistStand::UsePrevious
+                )
+    )
+}
+
 fn action(sel: &mut Sel, id: &str, label: &str, handler: Handler) -> wire::RoomAction {
     wire::RoomAction {
         selector_id: sel.on(id.to_owned(), handler),
@@ -384,6 +409,7 @@ impl AssistChatState {
                 &[("percent", &(fraction_milli / 10).to_string())],
             ),
             fraction_milli,
+            courtyard: true,
         }
     }
 

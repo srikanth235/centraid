@@ -264,6 +264,13 @@ fn without_a_model_the_chat_offers_the_download_on_wifi_or_mobile_data() {
     .setup
     .expect("downloading");
     assert_eq!(setup.phase(), wire::RoomChatPhase::Downloading);
+    assert!(
+        setup
+            .progress
+            .as_ref()
+            .is_some_and(|progress| progress.courtyard),
+        "a model download is a long wait, drawn as the courtyard loader"
+    );
     action(&setup.actions, "Pause");
 }
 

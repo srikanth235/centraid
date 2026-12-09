@@ -82,7 +82,7 @@ fn a_restore_asks_the_owner_check_before_it_starts_and_only_a_pass_starts_it() {
 }
 
 #[test]
-fn a_running_restore_lists_records_previews_and_photos_with_the_records_progress() {
+fn a_running_restore_lists_the_key_records_previews_and_photos_with_the_records_progress() {
     use wire::owner_checked::Outcome as C;
     let mut phone = filled(routes::restore(), Some(CODE));
     phone.send_enter(K::Primary(wire::WordsPrimary {}));
@@ -101,7 +101,16 @@ fn a_running_restore_lists_records_previews_and_photos_with_the_records_progress
     assert_eq!(shown.title, "Restoring your vault");
     assert_eq!(
         shown.body,
+        "Your courtyard is coming back, room by room. Keep the app open."
+    );
+    assert_eq!(
+        shown.footer,
         "Your vault opens when your records are back. Photos come after."
+    );
+    assert_eq!(
+        shown.courtyard.as_ref().map(|mark| (mark.lit, mark.coming)),
+        Some((1, 2)),
+        "the recovery key is in, the records are coming back"
     );
     assert!(shown.progress.is_empty(), "the list says it from here");
     let steps: Vec<(&str, &str, &str, &str, bool, bool)> = shown
@@ -121,6 +130,7 @@ fn a_running_restore_lists_records_previews_and_photos_with_the_records_progress
     assert_eq!(
         steps,
         [
+            ("Recovery key", "", "Opened", "Key", false, false),
             (
                 "Records",
                 "38 of 120 MB",
@@ -147,7 +157,21 @@ fn a_running_restore_lists_records_previews_and_photos_with_the_records_progress
             ),
         ]
     );
-    assert_eq!(shown.steps[0].milli, 316);
+    assert_eq!(shown.steps[1].milli, 316);
+    let rooms: Vec<(u32, u32, u32)> = shown
+        .steps
+        .iter()
+        .map(|step| {
+            let room = step.room.as_ref().expect("every stage is a room's bar");
+            assert!(room.bar, "a step's room is a bar");
+            (room.lit, room.coming, room.room)
+        })
+        .collect();
+    assert_eq!(
+        rooms,
+        [(1, 0, 1), (0, 2, 2), (0, 0, 4), (0, 0, 8)],
+        "the key is done, the records are the room coming, the rest are neutral"
+    );
 }
 
 #[test]

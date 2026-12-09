@@ -93,6 +93,43 @@ fn verified_reads_the_store_the_words_show_on_a_secure_screen_and_saved_drops_th
     assert!(state.secure);
     assert_eq!(state.words.len(), 24);
     assert_eq!(state.words[23].word, "art");
+    assert_eq!(
+        state.body,
+        "Write these words down, in order. Each room of the mark holds six. Anyone with them can open your vault."
+    );
+    let shown: Vec<(u32, &str, Vec<u32>)> = state
+        .groups
+        .iter()
+        .map(|group| {
+            (
+                group.mark.as_ref().expect("a room marks each group").lit,
+                group.label.as_str(),
+                group.words.iter().map(|cell| cell.position).collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (1, "Words 1–6", (1..=6).collect()),
+            (2, "Words 7–12", (7..=12).collect()),
+            (4, "Words 13–18", (13..=18).collect()),
+            (8, "Words 19–24", (19..=24).collect()),
+        ]
+    );
+    let regrouped: Vec<&str> = state
+        .groups
+        .iter()
+        .flat_map(|group| group.words.iter().map(|cell| cell.word.as_str()))
+        .collect();
+    let flat: Vec<&str> = state.words.iter().map(|cell| cell.word.as_str()).collect();
+    assert_eq!(regrouped, flat, "the groups are the flat list, in order");
+    assert!(
+        state.groups[3].words[5]
+            .accessibility_label
+            .starts_with("Word 24"),
+        "a screen reader still hears each word's place"
+    );
     assert_eq!(state.primary_label, "I’ve saved it");
     assert_eq!(state.save_label, "Save a copy");
     assert!(!phone.shell.device.contains_key(secrets::WORDS_SAVED));

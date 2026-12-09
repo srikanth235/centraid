@@ -374,6 +374,12 @@ fn paired_shows_the_safety_number_to_compare_and_names_the_gateway() {
             .body
             .contains("Paired with Home laptop at 192.168.1.20:7443.")
     );
+    assert_eq!(
+        paired.joined.as_ref().map(|mark| (mark.lit, mark.coming)),
+        Some((2, 0)),
+        "this phone's mark joins the device's tile with room B lit"
+    );
+    assert_eq!(paired.joined_device, "Home laptop");
     assert_eq!(paired.payload, "");
     assert_eq!(paired.title, "Check it’s your backup device");
     assert_eq!(paired.primary_label, "Done");

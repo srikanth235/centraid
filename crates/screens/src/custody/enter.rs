@@ -41,6 +41,7 @@ use super::enrollment::{Env, Job, Out, Progress, Refusal, Rekeyed, Restored, Run
 use super::keeper::{Absent, Keeper, KeeperSlot};
 use super::secrets::{VaultSecrets, WORDS};
 use crate::kit::owner::{Answer, Leaving, NoPasscode, OwnerGate};
+use crate::room::blocks::{ROOM_A, ROOM_B, ROOM_C, ROOM_D, courtyard, room_bar};
 use crate::screen::{Ctx, Screen};
 use crate::strings::{Locale, custody as words, fill};
 
@@ -766,6 +767,13 @@ impl Enter {
         };
         vec![
             wire::WordsRestoreStep {
+                title: words::restore_key_label(locale),
+                badge: words::restore_key_opened(locale),
+                icon: "Key".to_owned(),
+                room: Some(room_bar(ROOM_A, true, false)),
+                ..wire::WordsRestoreStep::default()
+            },
+            wire::WordsRestoreStep {
                 title: words::restore_records_label(locale),
                 detail,
                 badge: words::restore_step_now(locale),
@@ -773,13 +781,14 @@ impl Enter {
                 active: true,
                 bar: true,
                 milli,
-                room: None,
+                room: Some(room_bar(ROOM_B, false, true)),
             },
             wire::WordsRestoreStep {
                 title: words::restore_previews_label(locale),
                 detail: words::restore_previews_detail(locale),
                 badge: words::restore_step_next(locale),
                 icon: "Grid".to_owned(),
+                room: Some(room_bar(ROOM_C, false, false)),
                 ..wire::WordsRestoreStep::default()
             },
             wire::WordsRestoreStep {
@@ -787,6 +796,7 @@ impl Enter {
                 detail: words::restore_originals_detail(locale),
                 badge: words::restore_step_then(locale),
                 icon: "Image".to_owned(),
+                room: Some(room_bar(ROOM_D, false, false)),
                 ..wire::WordsRestoreStep::default()
             },
         ]
@@ -978,7 +988,12 @@ impl Enter {
             self.notice_text()
         };
         wire::WordsEnterState {
-            courtyard: None,
+            courtyard: (restoring_now && self.records.is_some()).then(|| courtyard(ROOM_A, ROOM_B)),
+            footer: if restoring_now && self.records.is_some() {
+                words::restoring_records_footer(locale)
+            } else {
+                String::new()
+            },
             phase: phase as i32,
             origin: if rekey {
                 self.origin as i32

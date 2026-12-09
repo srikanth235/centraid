@@ -27,6 +27,10 @@ const EN: Locale = Locale::En;
 const BACKUP_TABLES: [&str; 2] = ["backup", "blob"];
 
 pub const APPEARANCE_KEY: &str = "settings.appearance";
+pub const LAUNCHER_KEY: &str = "settings.app-icon";
+const LAUNCHER_TAG: &str = "launcher";
+/// The alternate app icons, in the order the row lists them; the first is the one the app ships with.
+const LAUNCHERS: [&str; 3] = ["light", "dark", "mono"];
 pub const UNITS_KEY: &str = "settings.units";
 pub const DETAILS_KEY: &str = "settings.details";
 pub const LOCKER_LOCK_KEY: &str = "settings.locker-lock";
@@ -63,6 +67,10 @@ pub fn registry() -> Registry {
         .merge(super::person_links::registry())
         .merge(super::chat::registry())
         .merge(super::home::registry())
+}
+
+fn on_ios(door: &dyn super::door::Door) -> bool {
+    door.platform() == "ios"
 }
 
 fn stored(build: &Build<'_>, key: &str, default: &str) -> String {
@@ -161,6 +169,33 @@ impl RoomScreen for Settings {
             ],
             &appearance,
         );
+        let launcher_blocks = if on_ios(b.door) {
+            let chosen = stored(b, LAUNCHER_KEY, LAUNCHERS[0]);
+            let labels = [
+                settings_words::settings_appearance_light(EN),
+                settings_words::settings_appearance_dark(EN),
+                settings_words::settings_launcher_mono(EN),
+            ];
+            let options = LAUNCHERS
+                .iter()
+                .zip(labels)
+                .map(|(value, text)| blocks::option(value, &text, *value == chosen))
+                .collect();
+            vec![
+                blocks::choice_block(blocks::choice(
+                    &mut b.sel,
+                    "choice/launcher",
+                    &settings_words::settings_launcher(EN),
+                    wire::RoomChoiceStyle::Segmented,
+                    false,
+                    options,
+                    LAUNCHER_TAG,
+                )),
+                blocks::prose(&settings_words::settings_launcher_note(EN)),
+            ]
+        } else {
+            Vec::new()
+        };
         let units_block = choice_row(
             b,
             "units",
@@ -258,6 +293,7 @@ impl RoomScreen for Settings {
             .style(wire::RoomSectionStyle::Eyebrow)
             .block(appearance_block)
             .block(blocks::prose(&settings_words::settings_appearance_note(EN)))
+            .blocks(launcher_blocks)
             .into_block(),
             blocks::section(
                 &mut b.sel,
@@ -341,6 +377,23 @@ impl RoomScreen for Settings {
                 APPEARANCE_KEY,
                 settings_words::settings_appearance_refused(EN),
             ),
+            LAUNCHER_TAG => {
+                let kept = keep(
+                    e,
+                    LAUNCHER_KEY,
+                    choice,
+                    &settings_words::settings_launcher_refused(EN),
+                );
+                if kept.status.is_some() {
+                    return kept;
+                }
+                return Outcome::effect(
+                    "launcher:set",
+                    wire::shell_effect::Kind::SetAppIcon(wire::ShellSetAppIcon {
+                        name: choice.to_owned(),
+                    }),
+                );
+            }
             "units" => (UNITS_KEY, settings_words::settings_units_refused(EN)),
             "locker-lock" => (
                 LOCKER_LOCK_KEY,

@@ -383,6 +383,8 @@ message EffectRequest {
 }
 
 message Effect {
+  reserved 29;
+  reserved "set_app_icon";
   reserved 1704;
   reserved "library_derivatives";
   reserved 19;
@@ -405,8 +407,6 @@ message Effect {
     SaveFile save_file = 16;
     // Tell the shell something happened it may act on (a Locker unlock).
     Announce announce = 17;
-    // Switch the app icon (iOS alternate icons): "light", "dark" or "mono"; the shell performs it and sends nothing back.
-    SetAppIcon set_app_icon = 29;
     // ---- photos (#1135, lane D) ----
     ExportOriginals export_originals = 22;
     CameraRoll camera_roll = 23;
@@ -664,10 +664,6 @@ message SaveFile {
   string name = 1;
   string media_type = 2;
   bytes content = 3;
-}
-
-message SetAppIcon {
-  string name = 1;
 }
 
 message Announce {

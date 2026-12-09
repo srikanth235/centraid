@@ -127,6 +127,10 @@ message RoomLockup {
   string status_verb = 5;
   // Where a tap on the line goes (Backup). Empty when there is no line.
   string status_selector_id = 6;
+  // Set once, the first time the vault's backup reads as acknowledged: the shell fills room B of the
+  // courtyard mark on screen (the setup card's), plays one success haptic, then sends this selector. The
+  // core never sets it again. Empty otherwise.
+  string landed_selector_id = 7;
 }
 
 message RoomBack {
@@ -463,6 +467,8 @@ message RoomChatProgress {
   string percent_label = 4;
   // 0 to 1000.
   uint32 fraction_milli = 5;
+  // The model download is a long wait: the shell draws the courtyard loader in place of the bar.
+  bool courtyard = 6;
 }
 
 message RoomChatAsk {
@@ -660,6 +666,9 @@ message RoomSetup {
   // Said for the mark ("Two of four rooms ready").
   string mark_label = 4;
   repeated RoomSetupStep steps = 5;
+  // Set once all four steps are done: the shell plays the card's settle (the rooms pulse once, the card
+  // folds away, 600 ms at most), then sends this selector. The core then never draws the card again.
+  string settle_selector_id = 6;
 }
 
 message RoomSetupStep {
@@ -2174,7 +2183,14 @@ message ShellEffect {
     ShellPreviewFile preview_file = 41;
     ShellModelDownloadPause model_download_pause = 18;
     DeleteModelFile delete_model_file = 19;
+    ShellSetAppIcon set_app_icon = 42;
   }
+}
+
+// Switch the app icon (iOS alternate icons) to "light", "dark" or "mono". Answered with `ShellDone`, or
+// `ShellFailed` when the system refuses.
+message ShellSetAppIcon {
+  string name = 1;
 }
 
 // Stop the running transfer of `name`, keeping what arrived so a new `model_download` resumes it.

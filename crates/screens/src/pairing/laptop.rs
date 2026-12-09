@@ -462,8 +462,12 @@ impl Laptop {
             .collect::<Vec<_>>()
             .join(". ");
         wire::PairLaptopState {
-            joined: None,
-            joined_device: String::new(),
+            joined: (phase == Phase::Paired)
+                .then(|| crate::room::blocks::courtyard(crate::room::blocks::ROOM_B, 0)),
+            joined_device: match (&phase, &self.answer) {
+                (Phase::Paired, Some(answer)) => device_label(locale, answer),
+                _ => String::new(),
+            },
             phase: phase as i32,
             title,
             body,
@@ -563,16 +567,21 @@ impl Laptop {
     }
 }
 
+/// The backup device's own name, or "your backup device" when it has none.
+fn device_label(locale: Locale, answer: &Answer) -> String {
+    if answer.label.trim().is_empty() {
+        words::paired_who(locale)
+    } else {
+        answer.label.clone()
+    }
+}
+
 /// **THE COMPARISON IS THE MEMBER'S** (#1029 §5, #1080 A7). A safety number a
 /// member is shown but never asked to compare is decoration. The sentence says
 /// what to do with it and what it means, and it says the second half plainly:
 /// matching numbers mean nobody is in the middle.
 fn paired_line(locale: Locale, answer: &Answer) -> String {
-    let who = if answer.label.trim().is_empty() {
-        words::paired_who(locale)
-    } else {
-        answer.label.clone()
-    };
+    let who = device_label(locale, answer);
     let place = if answer.address.trim().is_empty() {
         who.clone()
     } else {

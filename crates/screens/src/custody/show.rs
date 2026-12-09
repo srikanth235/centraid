@@ -279,22 +279,15 @@ impl Show {
             String::new()
         };
         wire::WordsShowState {
-            groups: Vec::new(),
+            groups: if show {
+                super::word_groups(locale, &self.words)
+            } else {
+                Vec::new()
+            },
             phase: phase as i32,
             secure: show,
             words: if show {
-                self.words
-                    .iter()
-                    .enumerate()
-                    .map(|(at, word)| wire::WordCell {
-                        position: u32::try_from(at + 1).unwrap_or(u32::MAX),
-                        word: word.clone(),
-                        accessibility_label: fill(
-                            &words::word_spoken(locale),
-                            &[("n", &(at + 1).to_string()), ("word", word)],
-                        ),
-                    })
-                    .collect()
+                super::word_cells(locale, &self.words)
             } else {
                 Vec::new()
             },

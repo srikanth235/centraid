@@ -190,6 +190,8 @@ message WordsEnterState {
   repeated WordsRestoreStep steps = 35;
   // The whole mark, rooms lit as the steps finish; drawn large above the title.
   CourtyardMark courtyard = 36;
+  // The sentence under the list while a restore runs.
+  string footer = 37;
 
   enum Phase {
     PHASE_UNSPECIFIED = 0;

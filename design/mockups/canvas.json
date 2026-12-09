@@ -1633,6 +1633,14 @@
       "x": 2560,
       "y": 0
     },
+    "Courtyard.dc.html": {
+      "h": 1500,
+      "page": "icon",
+      "title": "The courtyard · every moment",
+      "w": 1280,
+      "x": 0,
+      "y": 1160
+    },
     "CourtyardIcon.dc.html": {
       "h": 1060,
       "page": "icon",
@@ -2576,6 +2584,22 @@
       "w": 390,
       "x": 2820,
       "y": 19720
+    },
+    "LaunchScreen.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "0 · Launch screen",
+      "w": 390,
+      "x": 1880,
+      "y": 0
+    },
+    "LaunchScreenDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "0 · Launch screen · dark",
+      "w": 390,
+      "x": 1880,
+      "y": 0
     },
     "List.dc.html": {
       "h": 844,
@@ -3777,22 +3801,6 @@
       "x": 1410,
       "y": 3480
     },
-    "PairCheck.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "3 · Check the safety number",
-      "w": 390,
-      "x": 940,
-      "y": 2320
-    },
-    "PairCheckDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "3 · Check the safety number · dark",
-      "w": 390,
-      "x": 940,
-      "y": 2320
-    },
     "PairDevice.dc.html": {
       "h": 844,
       "page": "light",
@@ -3807,6 +3815,22 @@
       "title": "2 · Pair with your backup device · dark",
       "w": 390,
       "x": 470,
+      "y": 2320
+    },
+    "PairDevicePaired.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "3 · Paired with your backup device",
+      "w": 390,
+      "x": 940,
+      "y": 2320
+    },
+    "PairDevicePairedDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "3 · Paired with your backup device · dark",
+      "w": 390,
+      "x": 940,
       "y": 2320
     },
     "PairDeviceText.dc.html": {
@@ -4400,6 +4424,22 @@
       "w": 390,
       "x": 1880,
       "y": 4147
+    },
+    "PartSetup.dc.html": {
+      "h": 1000,
+      "page": "parts",
+      "title": "Part · Setup",
+      "w": 390,
+      "x": 1410,
+      "y": 6100
+    },
+    "PartSetupDark.dc.html": {
+      "h": 1000,
+      "page": "dark",
+      "title": "Part · Setup · dark",
+      "w": 390,
+      "x": 1410,
+      "y": 6100
     },
     "PartStatusLine.dc.html": {
       "h": 800,
@@ -6764,7 +6804,9 @@
     "CradlePalettes.dc.html",
     "QuartersIcon.dc.html",
     "CourtyardIcon.dc.html",
+    "Courtyard.dc.html",
     "Backup.dc.html",
+    "LaunchScreen.dc.html",
     "Welcome.dc.html",
     "HomeWidgets.dc.html",
     "BackupSettings.dc.html",
@@ -6781,7 +6823,7 @@
     "BackupDevice.dc.html",
     "PairDevice.dc.html",
     "PairDeviceText.dc.html",
-    "PairCheck.dc.html",
+    "PairDevicePaired.dc.html",
     "BackupRunning.dc.html",
     "Calendar.dc.html",
     "CalendarMonth.dc.html",
@@ -6917,7 +6959,6 @@
     "FirstImportsDark.dc.html",
     "BackupSettingsEndDark.dc.html",
     "PairDeviceDark.dc.html",
-    "PairCheckDark.dc.html",
     "BackupRunningDark.dc.html",
     "CalendarDark.dc.html",
     "CalendarMonthDark.dc.html",
