@@ -23,8 +23,8 @@ room app_place key="docs"
             item "Travel" #label/c4bbc887-e301-7d8e-8f1d-2e7f4afde178
             item "Trips" #label/f2aa1d38-e85b-77e3-83a9-ea6e9c67fb2c
         section "Sort"
-          item "Date changed · Newest first" checked #sort/changed-newest
-          item "Date changed · Oldest first" #sort/changed-oldest
+          item "Changed · Newest" checked #sort/changed-newest
+          item "Changed · Oldest" #sort/changed-oldest
           item "Name · A to Z" #sort/name-az
           item "Name · Z to A" #sort/name-za
   band home=#band/home search=#band/search more=#band/more

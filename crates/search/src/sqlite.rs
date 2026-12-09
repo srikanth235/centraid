@@ -714,7 +714,7 @@ impl<'a> SqliteDoor<'a> {
     pub fn mentions(&self, query: &str, limit: usize) -> Result<Vec<Target>, SearchError> {
         let kinds: Vec<_> = SEARCHABLE
             .iter()
-            .filter(|k| **k != Kind::LockerItem)
+            .filter(|k| matches!(k, Kind::Person | Kind::Note | Kind::Event))
             .map(|k| k.as_str().to_owned())
             .collect();
         let tokens = centraid_ontology::text::search_words(query);

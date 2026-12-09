@@ -47,12 +47,12 @@ catalog! {
     plain view_list = ("List", "List");
     plain view_grid = ("Grid", "Grid");
     plain filter_section_sort = ("Sort", "Sort");
-    plain sort_changed_newest = ("Date changed · Newest first", "Date changed · Newest first");
-    plain sort_changed_oldest = ("Date changed · Oldest first", "Date changed · Oldest first");
+    plain sort_changed_newest = ("Changed · Newest", "Changed · Newest");
+    plain sort_changed_oldest = ("Changed · Oldest", "Changed · Oldest");
     plain sort_name_az = ("Name · A to Z", "Name · A to Z");
     plain sort_name_za = ("Name · Z to A", "Name · Z to A");
     plain sort_kind_az = ("Kind · A to Z", "Kind · A to Z");
-    plain sort_size_largest = ("Size · Largest first", "Size · Largest first");
+    plain sort_size_largest = ("Size · Largest", "Size · Largest");
 
     plain section_folders = ("Folders", "Folders");
     plain section_documents = ("Documents", "Documents");
