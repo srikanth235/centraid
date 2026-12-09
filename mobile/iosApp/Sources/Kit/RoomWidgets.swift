@@ -238,7 +238,7 @@ private struct RoomWidgetBody: View {
                     Text(title)
                         .centraidType("annotLabel")
                         .foregroundStyle(ink)
-                        .kitLineLimit(2)
+                        .kitLineLimit(1, wide: 2)
                 }
             }
             Spacer(minLength: 0)

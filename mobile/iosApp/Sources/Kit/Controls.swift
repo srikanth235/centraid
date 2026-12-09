@@ -583,3 +583,48 @@ private struct TwoUpLayout: Layout {
         }
     }
 }
+
+/// Children left to right, a new line when the next one would pass the right edge.
+struct WrapLayout: Layout {
+    var spacing: CGFloat = 8
+
+    private func rows(_ width: CGFloat, _ subviews: Subviews) -> [[Int]] {
+        var out: [[Int]] = [[]]
+        var used: CGFloat = 0
+        for (index, view) in subviews.enumerated() {
+            let w = view.sizeThatFits(.unspecified).width
+            if used > 0, used + spacing + w > width {
+                out.append([])
+                used = 0
+            }
+            used += (used > 0 ? spacing : 0) + w
+            out[out.count - 1].append(index)
+        }
+        return out
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        let lines = rows(width, subviews)
+        var height: CGFloat = 0
+        for (offset, line) in lines.enumerated() {
+            let tall = line.map { subviews[$0].sizeThatFits(.unspecified).height }.max() ?? 0
+            height += tall + (offset > 0 ? spacing : 0)
+        }
+        return CGSize(width: proposal.width ?? 0, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for line in rows(bounds.width, subviews) {
+            var x = bounds.minX
+            let tall = line.map { subviews[$0].sizeThatFits(.unspecified).height }.max() ?? 0
+            for index in line {
+                let size = subviews[index].sizeThatFits(.unspecified)
+                subviews[index].place(at: CGPoint(x: x, y: y), anchor: .topLeading, proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+            y += tall + spacing
+        }
+    }
+}

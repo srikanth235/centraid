@@ -460,13 +460,14 @@ struct KitOutlineButton: View {
     @Environment(\.inChoiceStack) private var stacked
     /// Set by a `KitChoiceRow`: the keys share one line, so the label gets the room.
     @Environment(\.inChoiceRow) private var inRow
+    @ScaledMetric(relativeTo: .body) private var glyph: CGFloat = 16
 
     var body: some View {
         let ink = enabled ? tone : "textDisabled"
         Button(action: action) {
             HStack(spacing: 6) {
                 if !iconKey.isEmpty {
-                    CentraidIconView(iconKey: iconKey, tint: Theme.color(ink, scheme), size: 16)
+                    CentraidIconView(iconKey: iconKey, tint: Theme.color(ink, scheme), size: glyph)
                 }
                 Text(label)
                     .kitType(.row)

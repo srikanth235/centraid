@@ -848,6 +848,7 @@ private struct RoomSubtitleBar: View {
             }
             Text(header.subtitle)
                 .kitType(.meta)
+                .kitHeld()
                 .foregroundStyle(Surface.meta)
                 .fixedSize(horizontal: false, vertical: true)
             if !header.subtitleClearSelectorID.isEmpty {

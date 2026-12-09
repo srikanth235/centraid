@@ -538,13 +538,13 @@ struct BackupHomeView: View {
                 .foregroundStyle(row.waiting ? StateColor.amber.text : Surface.meta)
             let stacked = VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 12) {
-                    mark
+                    if dynamicTypeSize < Theme.reflowSize { mark }
                     copy.frame(maxWidth: .infinity, alignment: .leading)
                 }
                 if !row.status.isEmpty {
                     status
                         .fixedSize(horizontal: false, vertical: true)
-                        .padding(.leading, 44)
+                        .padding(.leading, dynamicTypeSize < Theme.reflowSize ? 44 : 0)
                 }
             }
             ViewThatFits(in: .horizontal) {
@@ -695,7 +695,7 @@ struct BackupHomeView: View {
         detailID: String? = nil
     ) -> some View {
         HStack(spacing: 12) {
-            KitTile(iconKey: tile, size: 32)
+            if dynamicTypeSize < Theme.reflowSize { KitTile(iconKey: tile, size: 32) }
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).kitType(.row).foregroundStyle(Surface.ink)
                 if !detail.isEmpty {
@@ -706,7 +706,7 @@ struct BackupHomeView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if chevron {
+            if chevron, dynamicTypeSize < Theme.reflowSize {
                 CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 16)
             }
         }

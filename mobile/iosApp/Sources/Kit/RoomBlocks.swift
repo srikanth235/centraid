@@ -737,13 +737,18 @@ struct RoomSectionBlock: View {
 
 // MARK: - Row
 
-private func searchHighlighted(_ text: String, _ spans: [Centraid_Core_V1_RoomHighlight]) -> AttributedString {
+private func searchHighlighted(
+    _ text: String,
+    _ spans: [Centraid_Core_V1_RoomHighlight],
+    size: CGFloat = CentraidScale.rowSize
+) -> AttributedString {
     var result = AttributedString(text)
+    let semibold = Font.custom(centraidTypeFaces["sans"]?[600] ?? "InstrumentSans-SemiBold", size: size, relativeTo: .body)
     for span in spans {
         guard let range = Range(NSRange(location: Int(span.start), length: Int(span.length)), in: text),
               let start = AttributedString.Index(range.lowerBound, within: result),
               let end = AttributedString.Index(range.upperBound, within: result) else { continue }
-        result[start..<end].inlinePresentationIntent = .stronglyEmphasized
+        result[start..<end].font = semibold
     }
     return result
 }
@@ -942,7 +947,7 @@ struct RoomRowBlock: View {
                     }
                 }
                 if !row.snippet.isEmpty {
-                    Text(searchHighlighted(row.snippet, row.snippetHighlights))
+                    Text(searchHighlighted(row.snippet, row.snippetHighlights, size: CentraidScale.metaSize))
                         .kitType(.meta)
                         .foregroundStyle(Surface.body)
                         .kitLineLimit(1, wide: 3)
@@ -1523,19 +1528,18 @@ struct RoomChoiceBlock: View {
                         }
                     }
                     .padding(.horizontal, CentraidGeometry.pageMargin)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(choice.options, id: \.id) { option in
-                                KitChip(
-                                    label: option.label,
-                                    selected: option.selected,
-                                    identifier: "\(choice.selectorID)-\(option.id)",
-                                    action: { pick(option.id) }
-                                )
-                            }
+                    // CHIPS THAT DO NOT FIT ONE LINE WRAP ONTO THE NEXT (PersonEditor), none cut off at the edge.
+                    WrapLayout(spacing: 8) {
+                        ForEach(choice.options, id: \.id) { option in
+                            KitChip(
+                                label: option.label,
+                                selected: option.selected,
+                                identifier: "\(choice.selectorID)-\(option.id)",
+                                action: { pick(option.id) }
+                            )
                         }
-                        .padding(.horizontal, CentraidGeometry.pageMargin)
                     }
+                    .padding(.horizontal, CentraidGeometry.pageMargin)
                 }
 
             case .swatches:

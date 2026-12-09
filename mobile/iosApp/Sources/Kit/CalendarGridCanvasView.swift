@@ -430,6 +430,7 @@ struct CalendarGridCanvasView: View {
                         Text(day.weekdayInitial)
                             .kitType(.badge)
                             .kitStrong()
+                            .kitHeld()
                             .foregroundStyle(day.weekend ? Surface.meta : Surface.ink)
                         stripNumber(day)
                         HStack(spacing: 2) {
@@ -543,7 +544,7 @@ struct CalendarGridCanvasView: View {
                 }
             }
         }
-        .frame(maxHeight: CentraidGeometry.targetMinCoarse * 4.5)
+        .frame(maxHeight: dynamicTypeSize >= Theme.reflowSize ? .infinity : CentraidGeometry.targetMinCoarse * 4.5)
         .contentShape(Rectangle())
         .onLongPressGesture(minimumDuration: 0.45) {
             emitCreate(day: day, minute: 0, allDay: true)
@@ -596,6 +597,7 @@ struct CalendarGridCanvasView: View {
                             Text(dayLayout.day.weekdayInitial)
                                 .kitType(.badge)
                                 .kitStrong()
+                                .kitHeld()
                                 .foregroundStyle(dayLayout.day.weekend ? Surface.meta : Surface.ink)
                             stripNumber(dayLayout.day)
                         }
@@ -678,11 +680,13 @@ struct CalendarGridCanvasView: View {
             HStack(spacing: 8) {
                 Text(grid.overdueLabel)
                     .centraidType("bodyStrong")
+                    .kitHeld()
                     .foregroundStyle(Surface.meta)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
                 Text("\(grid.overdue.count)")
                     .centraidType(KitType.meta.role)
+                    .kitHeld()
                     .monospacedDigit()
                     .foregroundStyle(Surface.meta)
             }
@@ -754,6 +758,9 @@ struct CalendarGridCanvasView: View {
         VStack(spacing: 0) {
             ForEach(0..<24, id: \.self) { hour in
                 CalendarHourMarkView(mark: CalendarGridMath.hourMarks[hour])
+                    .kitHeld()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
                     .frame(width: CalendarGridMath.hourGutterWidth - 6, height: CalendarGridMath.hourHeight, alignment: .topTrailing)
                     .padding(.trailing, 6)
                     .id("hour-\(hour)")
