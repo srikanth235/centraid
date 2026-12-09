@@ -128,7 +128,7 @@ internal class RustRoot {
 
     fun push(route: Route) {
         // Backup is a band tab of its own; pushing it onto Home would lose the band.
-        if (route.backup_home != null) {
+        if (route.backup_home != null && route.backup_home!!.gateway_id.isEmpty()) {
             select(BACKUP_TAB)
             return
         }
@@ -371,6 +371,7 @@ internal class RustRoot {
                 state = view.backup_home!!,
                 onEvent = { send(ScreenEvent(backup_home = it)) },
                 onOpen = open,
+                onBack = back,
             )
             view.backup_check != null -> BackupCheckScreen(
                 state = view.backup_check!!,

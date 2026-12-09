@@ -1570,7 +1570,7 @@ struct RoomChoiceBlock: View {
                 .kitCard()
                 .padding(.horizontal, CentraidGeometry.pageMargin)
 
-            case .list, .unspecified, .UNRECOGNIZED:
+            case .list, .radio, .unspecified, .UNRECOGNIZED:
                 VStack(spacing: 0) {
                     ForEach(choice.options, id: \.id) { option in
                         SheetRow(

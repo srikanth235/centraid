@@ -65,6 +65,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.BackupAppRow
 import centraid.core.v1.BackupHomeData
+import dev.centraid.android.kit.PushedPage
+import centraid.core.v1.BackupDevicePage
+import centraid.core.v1.BackupDestinationRow
 import centraid.core.v1.BackupHomeEvent
 import centraid.core.v1.BackupHomeState
 import centraid.core.v1.BackupInk
@@ -109,6 +112,7 @@ internal fun BackupHomeScreen(
     state: BackupHomeState,
     onEvent: (BackupHomeEvent) -> Unit,
     onOpen: (Route) -> Unit,
+    onBack: () -> Unit = {},
 ) {
     // THE READ IS THE KIT'S PAGE STATE (#1185): loading, failure with Retry, and the page under the
     // one sentence a refresh that failed leaves.
@@ -117,6 +121,14 @@ internal fun BackupHomeScreen(
         onRetry = { onEvent(BackupHomeEvent(retry = BackupHomeEvent.Retry())) },
     ) {
         val data = state.data_ ?: return@ReadStateView
+        if (data.close) {
+            androidx.compose.runtime.LaunchedEffect(Unit) { onBack() }
+            return@ReadStateView
+        }
+        data.device?.let { device ->
+            BackupDevicePageView(data.title, device, onEvent, onBack)
+            return@ReadStateView
+        }
         // BEFORE PAIRING (BackupUnpaired): one card, two steps and a footnote, and nothing else.
         if (data.unpaired != null) BackupUnpairedPage(data, onOpen) else BackupPage(data, onEvent, onOpen)
     }
@@ -362,7 +374,7 @@ private fun BackupPage(
         }
         if (model.apps.isNotEmpty()) Group(model.apps_heading) { Apps(model.apps) }
         if (model.destinations.isNotEmpty()) {
-            Group(model.devices_heading) { Destinations(model, onEvent, onAddDestination) }
+            Group(model.devices_heading) { Destinations(model, onEvent, onOpen, onAddDestination) }
         } else if (model.add_destination_label.isNotEmpty()) {
             Group("") { AddDevice(model.add_destination_label, onAddDestination) }
         }
@@ -680,9 +692,97 @@ private fun AddDevice(label: String, onAddDestination: () -> Unit) {
     }
 }
 
+/** A DEVICE'S OWN PAGE: its row, then the one destructive action behind a confirm (BackupDevice). The SwiftUI twin is `devicePage`. */
 @Composable
-private fun Destinations(model: BackupHomeData, onEvent: (BackupHomeEvent) -> Unit, onAddDestination: () -> Unit) {
+private fun BackupDevicePageView(parentTitle: String, device: BackupDevicePage, onEvent: (BackupHomeEvent) -> Unit, onBack: () -> Unit) {
+    val row = device.row ?: return
+    val confirming = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    PushedPage(title = row.label, parentTitle = parentTitle, onBack = onBack) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = CentraidGeometry.PAGE_MARGIN.dp)
+                .padding(bottom = 24.dp)
+                .testTag("backup-device-page"),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(CardRadius)).background(Surface.card).padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (row.held.isNotEmpty()) Text(row.held, style = centraidType("body"), color = Surface.ink)
+                if (row.backed_up.isNotEmpty()) Sentence(row.backed_up, amber = row.attention)
+                if (row.detail.isNotEmpty()) Sentence(row.detail, amber = row.attention)
+                row.notes.forEach { note -> Sentence(note) }
+                if (row.undo_label.isNotEmpty()) {
+                    OutlineButton(label = row.undo_label, testTag = "backup-undo-" + row.gateway_id) {
+                        onEvent(BackupHomeEvent(undo_held = BackupHomeEvent.UndoHeld(gateway_id = row.gateway_id)))
+                    }
+                }
+            }
+            if (device.forget_label.isNotEmpty()) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp)
+                        .clip(RoundedCornerShape(CardRadius))
+                        .background(Surface.card)
+                        .clickable { confirming.value = true }
+                        .testTag("backup-forget-" + row.gateway_id),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(device.forget_label, style = centraidType("body"), color = StateColor.Red.text)
+                }
+            }
+        }
+    }
+    val confirm = device.forget_confirm
+    if (confirming.value && confirm != null) {
+        dev.centraid.android.kit.ConfirmSheet(
+            confirm = confirm,
+            onConfirm = {
+                confirming.value = false
+                onEvent(BackupHomeEvent(forget_destination = BackupHomeEvent.ForgetDestination(gateway_id = row.gateway_id)))
+            },
+            onDismiss = { confirming.value = false },
+        )
+    }
+}
+
+/** A DEVICE ON THE LIST IS A KEY WITH A CHEVRON (BackupDevice): what it holds at the right; its own page carries Forget. */
+@Composable
+private fun DeviceKey(row: BackupDestinationRow, onOpen: (Route) -> Unit) {
+    val stacked = rememberLargestText()
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clickable { row.open_?.let(onOpen) }
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .semantics { contentDescription = row.accessibility_label.ifEmpty { row.label } }
+            .testTag("backup-device-" + row.gateway_id),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        KitTile(iconKey = "Monitor", size = 32.dp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            if (stacked) WholeTokensText(row.label, centraidType("body"), Surface.ink) else Text(row.label, style = centraidType("body"), color = Surface.ink)
+            if (row.backed_up.isNotEmpty()) Sentence(row.backed_up, amber = row.attention)
+        }
+        if (row.held.isNotEmpty() && !stacked) Sentence(row.held)
+        CentraidIcon(iconKey = "ChevronRight", tint = Surface.meta, size = 16.dp)
+    }
+    RowRule()
+}
+
+@Composable
+private fun Destinations(model: BackupHomeData, onEvent: (BackupHomeEvent) -> Unit, onOpen: (Route) -> Unit, onAddDestination: () -> Unit) {
     model.destinations.forEach { row ->
+        if (row.open_ != null) {
+            DeviceKey(row, onOpen)
+            return@forEach
+        }
         // THE ADDRESS WHOLE, AND ITS KEYS UNDER IT at the largest text (#1202): beside Forget the words
         // were left a sliver and "192.168.1.5" split mid-number.
         val stacked = rememberLargestText()

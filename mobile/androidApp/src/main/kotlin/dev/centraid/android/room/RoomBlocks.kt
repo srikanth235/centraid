@@ -1233,6 +1233,38 @@ internal fun RoomChoiceBlock(
                     }
                 }
             }
+            RoomChoiceStyle.ROOM_CHOICE_STYLE_RADIO -> {
+                val ink = appAccent("").fill
+                Column(Modifier.fillMaxWidth().kitCard()) {
+                    choice.options.forEachIndexed { index, option ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = KitGeometry.ROW_MIN)
+                                .clickable { pick(option.id) }
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                                .semantics {
+                                    role = Role.RadioButton
+                                    selected = option.selected
+                                }
+                                .testTag("${choice.selector_id}-${option.id}"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(22.dp)
+                                    .border(1.5.dp, if (option.selected) ink else Surface.meta, CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (option.selected) Box(Modifier.size(12.dp).clip(CircleShape).background(ink))
+                            }
+                            KitText(option.label, KitType.Row, Surface.ink, Modifier.weight(1f))
+                        }
+                        if (index < choice.options.lastIndex) RoomHairline(startIndent = 48.dp)
+                    }
+                }
+            }
             else -> {
                 val inside = LocalChoiceInline.current
                 Column(Modifier.fillMaxWidth().kitCard()) {
