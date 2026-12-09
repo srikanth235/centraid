@@ -61,7 +61,7 @@ pub enum ChipKind {
     OpenRoute,
 }
 
-/// One 0-ms quick-tap chip (`PendingDraft` merge, `[Show more]` cursor, or route jump).
+/// One 0-ms quick-tap chip (`Proposal` slot fill, `[Show more]` cursor, or route jump).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Chip {
     pub id: String,
@@ -70,7 +70,7 @@ pub struct Chip {
     pub payload: String,
 }
 
-/// Deep-link guide card (e.g. `guide locker.* route=@screen.locker`).
+/// Deep-link guide card (e.g. `open("locker.wall")`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Guide {
     pub id: String,

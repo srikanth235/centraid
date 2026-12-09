@@ -334,21 +334,22 @@ struct EmptyStateView: View {
     var body: some View {
         VStack(spacing: 10) {
             if let glyph = empty.iconKey.isEmpty ? CentraidCatalog.byID[accent.appId]?.iconKey : empty.iconKey {
-                CentraidIconView(iconKey: glyph, tint: accent.text, size: min(glyphSize, 44))
+                CentraidIconView(iconKey: glyph, tint: glyph == "Trash" ? Surface.meta : accent.text, size: min(glyphSize, 44))
                     .frame(width: min(plateSize, 104), height: min(plateSize, 104))
-                    .background(accent.wash(dark: scheme == .dark), in: Circle())
+                    .background(glyph == "Trash" ? Surface.fill : accent.wash(dark: scheme == .dark), in: Circle())
                     .padding(.bottom, 4)
                     .accessibilityHidden(true)
             }
             Text(empty.headline)
-                .kitType(.section)
+                .kitType(.row)
+                .fontWeight(.semibold)
                 .foregroundStyle(Surface.ink)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             if !empty.body.isEmpty {
                 Text(empty.body)
-                    .kitType(.row)
-                    .foregroundStyle(Surface.body)
+                    .kitType(.meta)
+                    .foregroundStyle(Surface.meta)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
             }

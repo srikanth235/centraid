@@ -93,26 +93,35 @@ fn title_count(s: &Sample, title: &str) -> i64 {
 #[test]
 fn revise_confirm_reopen_and_undo_preserve_the_actual_change() {
     let sample = common::chat::sample();
-    let model = install(
-        &sample,
-        &[
-            r#"act [task.add(title="Buy tea")]"#,
-            r#"act [task.edit(id=@p0, title="Buy coffee")]"#,
-            "act [undo(id=@u0)]",
-        ],
-    );
+    let _model = install(&sample, &[r#"do(task.add(title="Buy tea"))"#, "undo()"]);
     let id = sample.start("reminders");
     let first = sample.send(id, 1, "Add a task titled Buy tea");
     let staged = answer(&first).pending.as_ref().unwrap();
+    assert!(staged.ready);
     assert!(staged.steps[0].changes.contains("Buy tea"), "{staged:?}");
     assert_eq!(title_count(&sample, "Buy tea"), 0);
-    let revised = sample.send(id, 2, "Actually change that task to Buy coffee");
+
+    let revised = sample
+        .assist(wire::assist_request::Kind::ChipTap(
+            wire::AssistChipTapRequest {
+                session_id: id,
+                turn_id: 2,
+                chip_id: String::new(),
+                tz: "UTC".into(),
+                field_name: "title".into(),
+                value: "Buy coffee".into(),
+            },
+        ))
+        .unwrap();
+    let Some(wire::assist_response::Kind::Sent(revised)) = revised.kind else {
+        panic!("expected Sent");
+    };
     let proposal = answer(&revised).pending.as_ref().unwrap();
+    assert!(proposal.ready);
     assert!(
         proposal.steps[0].changes.contains("Buy coffee"),
         "{proposal:?}"
     );
-    assert!(model.prompts.lock().unwrap()[1].contains("@p0"));
     let applied = confirm(&sample, id, proposal);
     assert!(
         applied
@@ -126,7 +135,7 @@ fn revise_confirm_reopen_and_undo_preserve_the_actual_change() {
     let opened = sample
         .assist(wire::assist_request::Kind::Start(
             wire::AssistStartRequest {
-                thread_id: revised.thread_id,
+                thread_id: first.thread_id,
                 ..Default::default()
             },
         ))
@@ -147,9 +156,9 @@ fn filtered_keyset_survives_insertion_and_scopes_exclusions() {
     let m = install(
         &s,
         &[
-            r#"query [note(title="Orchard")]"#,
-            "query [note(within=@s1, exclude=@e1)]",
-            "query [aggregate(set=@s2, op=count)]",
+            r#"find(note, title="Orchard")"#,
+            "find(note, within=@s1, exclude=@e1)",
+            "calc(@s2, count)",
         ],
     );
     let id = s.start("notes");
@@ -196,6 +205,8 @@ fn filtered_keyset_survives_insertion_and_scopes_exclusions() {
                 turn_id: 2,
                 chip_id: chip.id.clone(),
                 tz: "UTC".into(),
+                field_name: String::new(),
+                value: String::new(),
             },
         ))
         .unwrap();
@@ -247,9 +258,9 @@ fn totals_and_means_keep_account_currencies_separate() {
     install(
         &s,
         &[
-            r#"query [transaction(title="Perfume", posted="2026-03-02")]"#,
-            "query [aggregate(set=@s1, op=sum, field=amount)]",
-            "query [aggregate(set=@s1, op=avg, field=amount)]",
+            r#"find(transaction, title="Perfume", posted="2026-03-02")"#,
+            "calc(@s1, sum, amount)",
+            "calc(@s1, avg, amount)",
         ],
     );
     let id = s.start("money");
@@ -303,8 +314,8 @@ fn a_money_total_that_names_no_date_is_for_this_month_and_says_so() {
     install(
         &s,
         &[
-            r#"query [transaction(title="Window")]"#,
-            "query [aggregate(set=@s1, op=sum, field=amount)]",
+            r#"find(transaction, title="Window")"#,
+            "calc(@s1, sum, amount)",
         ],
     );
     let id = s.start("money");
@@ -325,7 +336,7 @@ fn health_reads_like_any_other_app() {
             "health-seed",
         )
         .unwrap();
-    install(&s, &["query [daily_figure()]"]);
+    install(&s, &["find(daily_figure)"]);
     let id = s.start("");
     let shown = s.send(id, 1, "Show my daily Health figures");
     assert!(
@@ -339,13 +350,7 @@ fn health_reads_like_any_other_app() {
 #[test]
 fn true_count_exceeds_cached_id_limit_and_history_is_recorded_once() {
     let s = common::chat::sample();
-    let model = install(
-        &s,
-        &[
-            r#"query [note(title="Compass")]"#,
-            "query [aggregate(set=@s1, op=count)]",
-        ],
-    );
+    let model = install(&s, &[r#"find(note, title="Compass")"#, "calc(@s1, count)"]);
     s.handle
         .with_vault(|v| {
             v.commit(|tx| {
@@ -373,4 +378,121 @@ fn true_count_exceeds_cached_id_limit_and_history_is_recorded_once() {
             .count(),
         1
     );
+}
+
+#[test]
+fn unified_proposal_card_incomplete_pill_edit_to_ready_and_confirm() {
+    let s = common::chat::sample();
+    install(&s, &["do(task.add())"]);
+    let id = s.start("reminders");
+
+    let first = s.send(id, 1, "Add a reminder");
+    let incomplete = answer(&first)
+        .pending
+        .as_ref()
+        .expect("incomplete proposal emits AssistPending");
+    assert!(!incomplete.ready);
+    assert_eq!(incomplete.op, "task.add");
+    assert!(
+        incomplete
+            .fields
+            .iter()
+            .any(|f| f.name == "title" && f.missing)
+    );
+
+    let filled = s
+        .assist(wire::assist_request::Kind::ChipTap(
+            wire::AssistChipTapRequest {
+                session_id: id,
+                turn_id: 2,
+                chip_id: String::new(),
+                tz: "UTC".into(),
+                field_name: "title".into(),
+                value: "Water plants".into(),
+            },
+        ))
+        .unwrap();
+    let Some(wire::assist_response::Kind::Sent(sent)) = filled.kind else {
+        panic!("expected Sent");
+    };
+    let ready = answer(&sent)
+        .pending
+        .as_ref()
+        .expect("ready proposal emitted after 0-ms pill edit");
+    assert!(ready.ready);
+    assert_eq!(title_count(&s, "Water plants"), 0);
+
+    confirm(&s, id, ready);
+    assert_eq!(title_count(&s, "Water plants"), 1);
+}
+
+#[test]
+fn composable_bulk_do_find_calc_find_chat_find_and_open_locker_wall() {
+    let s = common::chat::sample();
+    let account = s
+        .handle
+        .command(
+            "account.add",
+            &serde_json::json!({"title":"Wallet","type":"checking","currency":"USD"}),
+            "acct-composable",
+        )
+        .unwrap();
+    let acct_id = &account.output["id"];
+    for (idx, amount) in [1200, 1800].into_iter().enumerate() {
+        s.handle
+            .command(
+                "txn.add",
+                &serde_json::json!({
+                    "account_id": acct_id,
+                    "posted_on": "2026-03-02",
+                    "amount_minor": amount,
+                    "title": format!("Coffee {idx}")
+                }),
+                &format!("txn-composable-{idx}"),
+            )
+            .unwrap();
+    }
+    for i in 1..=3 {
+        s.handle
+            .command(
+                "task.add",
+                &serde_json::json!({"title": format!("Overdue {i}"), "due": "2026-01-01"}),
+                &format!("task-overdue-{i}"),
+            )
+            .unwrap();
+    }
+
+    install(
+        &s,
+        &[
+            r#"do(task.complete(id=find(task, title="Overdue", status=open)))"#,
+            r#"calc(find(transaction, title="Coffee", posted="2026-03-02"), sum, amount)"#,
+            r#"chat(find(transaction, title="Coffee", posted="2026-03-02"))"#,
+            r#"open("locker.wall")"#,
+        ],
+    );
+    let id = s.start("");
+
+    let bulk = s.send(id, 1, "Complete all my open tasks");
+    let pending = answer(&bulk)
+        .pending
+        .as_ref()
+        .expect("bulk proposal parked");
+    assert!(pending.ready);
+    assert_eq!(pending.steps.len(), 3);
+    confirm(&s, id, pending);
+
+    let total = s.send(id, 2, "How much did I spend on Coffee?");
+    assert!(answer(&total).text.contains("$30.00"), "{total:?}");
+
+    let chatted = s.send(id, 3, "Summarize my Coffee receipts");
+    assert_eq!(answer(&chatted).text, "A short answer.");
+
+    let locker = s.send(id, 4, "Show my passwords");
+    let locker_ans = answer(&locker);
+    assert_eq!(
+        locker_ans.guide.as_ref().map(|g| g.id.as_str()),
+        Some("locker.wall")
+    );
+    assert!(locker_ans.pending.is_none());
 }

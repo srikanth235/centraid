@@ -954,6 +954,7 @@ impl RoomScreen for Home {
             },
             containers: Vec::new(),
             ask: None,
+            verbatim: true,
             ..wire::RoomSearch::default()
         };
 

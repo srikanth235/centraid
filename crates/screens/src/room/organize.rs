@@ -11,7 +11,7 @@ use super::blocks;
 use super::form::{self, Explicit, Save};
 use super::frame::room;
 use super::screen::{Build, Event, Input, Nav, Outcome, Registry, RoomScreen};
-use super::selector::{Act, Handler};
+use super::selector::{Act, Handler, Sel};
 use crate::strings::{Locale, shared};
 
 const EN: Locale = Locale::En;
@@ -84,6 +84,7 @@ pub fn registry() -> Registry {
             ids: parse_ids(route)?,
             loaded: BTreeMap::new(),
             next: BTreeMap::new(),
+            expanded: BTreeSet::new(),
         }))
     }))
 }
@@ -92,6 +93,33 @@ struct Organizer {
     ids: Vec<String>,
     loaded: BTreeMap<String, usize>,
     next: BTreeMap<String, String>,
+    expanded: BTreeSet<String>,
+}
+
+const FIRST_SHOWN: usize = 2;
+
+impl Organizer {
+    fn fold(
+        &self,
+        sel: &mut Sel,
+        key: &str,
+        mut rows: Vec<wire::RoomBlock>,
+    ) -> Vec<wire::RoomBlock> {
+        if self.expanded.contains(key) || rows.len() <= FIRST_SHOWN {
+            return rows;
+        }
+        rows.truncate(FIRST_SHOWN);
+        rows.push(
+            blocks::row(
+                sel,
+                &format!("organize/expand/{key}"),
+                &shared::kit_show_more(EN),
+                Handler::Tag(format!("expand:{key}")),
+            )
+            .into_block(),
+        );
+        rows
+    }
 }
 
 impl RoomScreen for Organizer {
@@ -145,6 +173,7 @@ impl RoomScreen for Organizer {
                     .is_some_and(centraid_vault::model::Kind::is_container)
             });
             for home in container_homes {
+                let first_of_home = move_rows.len();
                 let mut args = Args::new().text("kind", home);
                 let key = format!("move:{home}");
                 let mut cursor = None;
@@ -200,6 +229,9 @@ impl RoomScreen for Organizer {
                     }
                     args = Args::new().text("kind", home);
                 }
+                let own = move_rows.split_off(first_of_home);
+                let own = self.fold(&mut b.sel, &key, own);
+                move_rows.extend(own);
                 if let Some(cursor) = cursor {
                     self.next.insert(key.clone(), cursor);
                     move_rows.push(
@@ -266,7 +298,7 @@ impl RoomScreen for Organizer {
             if let Some(cursor) = cursor {
                 self.next.insert("tags".to_owned(), cursor);
             }
-            let mut tag_rows: Vec<wire::RoomBlock> = tags
+            let tag_rows: Vec<wire::RoomBlock> = tags
                 .into_iter()
                 .map(|tag| {
                     let row = blocks::row(
@@ -286,6 +318,7 @@ impl RoomScreen for Organizer {
                     .into_block()
                 })
                 .collect();
+            let mut tag_rows = self.fold(&mut b.sel, "tags", tag_rows);
             if self.next.contains_key("tags") {
                 tag_rows.push(
                     blocks::row(
@@ -328,6 +361,9 @@ impl RoomScreen for Organizer {
     }
 
     fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+        if let Some(section) = tag.strip_prefix("expand:") {
+            self.expanded.insert(section.to_owned());
+        }
         if let Some(section) = tag.strip_prefix("more:")
             && self.next.contains_key(section)
         {

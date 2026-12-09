@@ -710,7 +710,8 @@ fn send(
 
     let door = handle
         .assist_door()
-        .with_focus(&asked.focused_entity_id, &asked.visible_entity_ids);
+        .with_focus(&asked.focused_entity_id, &asked.visible_entity_ids)
+        .with_working_sets(&state.working_sets);
     let engine = TurnEngine::compiled();
     let vision = resolved_attachments.vision_input();
     let ocr_lines = &resolved_attachments.ocr_lines;
@@ -750,12 +751,8 @@ fn send(
                 wire::assist_event::Kind::Token(wire::AssistToken { text: piece }),
             ),
             TurnEvent::Pending(proposal) => {
-                let Some(wire_pending) = locked(&door.pending)
-                    .clone()
-                    .filter(|p| p.pending_id == proposal.pending_id)
-                else {
-                    return;
-                };
+                let wire_pending =
+                    door::proposal_to_wire(&proposal, locked(&door.pending).as_ref());
                 *locked(&slot.last_pending_wire) = Some(wire_pending.clone());
                 emit(
                     handle,
@@ -775,11 +772,16 @@ fn send(
             guide,
             pending,
         }) => {
-            let pending = pending.or_else(|| state.pending_proposal.clone());
-            let parked = pending.is_some();
-            if !parked {
-                *locked(&slot.last_pending_wire) = None;
-            }
+            let pending = pending
+                .map(|p| *p)
+                .or_else(|| state.pending_proposal.clone());
+            let wire_pending = pending.as_ref().map(|prop| {
+                let door_cached = locked(&door.pending);
+                let slot_cached = locked(&slot.last_pending_wire);
+                door::proposal_to_wire(prop, door_cached.as_ref().or(slot_cached.as_ref()))
+            });
+            let parked = wire_pending.is_some();
+            *locked(&slot.last_pending_wire) = wire_pending.clone();
             *locked(&slot.last_chips) = chips.clone();
             let checkpoint = state.to_checkpoint();
             let scope = state.scope_app.clone();
@@ -825,7 +827,6 @@ fn send(
                     }),
                 );
             }
-            let cached_pending = locked(&slot.last_pending_wire).clone();
             let found_nothing = read_ran
                 && cards.is_empty()
                 && !parked
@@ -838,11 +839,7 @@ fn send(
                 text: reply_text,
                 cards: cards.iter().map(card_to_wire).collect(),
                 notices: Vec::new(),
-                pending: cached_pending.filter(|p| {
-                    pending
-                        .as_ref()
-                        .is_some_and(|prop| p.pending_id == prop.pending_id)
-                }),
+                pending: wire_pending,
                 chips: chips.iter().map(chip_to_wire).collect(),
                 guide: guide.as_ref().map(guide_to_wire),
                 found_nothing,
@@ -902,7 +899,8 @@ fn send(
     }
 }
 
-/// 0-ms Rust execution of `AssistChipTapRequest` without touching the LLM.
+/// 0-ms Rust execution of `AssistChipTapRequest` (Proposal pill edits or quick-tap chips) without
+/// touching the LLM.
 fn chip_tap(handle: &Handle, asked: &wire::AssistChipTapRequest) -> Result<wire::AssistResponse> {
     let hub = &handle.assist;
     let (session_id, turn_id) = (asked.session_id, asked.turn_id);
@@ -922,22 +920,45 @@ fn chip_tap(handle: &Handle, asked: &wire::AssistChipTapRequest) -> Result<wire:
     }
 
     let running = Running(&slot.running);
-    let chip = locked(&slot.last_chips)
-        .iter()
-        .find(|c| c.id == asked.chip_id)
-        .cloned()
-        .ok_or_else(|| invalid(format!("unknown chip `{}`", asked.chip_id)))?;
     let tz = if asked.tz.is_empty() {
         locked(&slot.last_tz).clone()
     } else {
         asked.tz.clone()
     };
 
-    let door = handle.assist_door();
     let mut state = locked(&slot.state);
+    let door = handle.assist_door().with_working_sets(&state.working_sets);
 
-    let outcome =
-        TurnEngine::compiled().handle_chip_tap(&chip, &door, &mut state, &tz, &mut |_| {});
+    let is_field_edit = !asked.field_name.is_empty();
+    let (outcome, tap_key, is_show_more) = if is_field_edit {
+        let outcome = TurnEngine::compiled().apply_proposal_field(
+            &asked.field_name,
+            &asked.value,
+            &door,
+            &mut state,
+            &tz,
+            &mut |_| {},
+        );
+        (
+            outcome,
+            format!("field:{}:{}", asked.field_name, asked.chip_id),
+            false,
+        )
+    } else {
+        let chip = locked(&slot.last_chips)
+            .iter()
+            .find(|c| c.id == asked.chip_id)
+            .cloned()
+            .ok_or_else(|| invalid(format!("unknown chip `{}`", asked.chip_id)))?;
+        let outcome =
+            TurnEngine::compiled().handle_chip_tap(&chip, &door, &mut state, &tz, &mut |_| {});
+        (
+            outcome,
+            format!("chip:{}", chip.id),
+            chip.kind == ChipKind::ShowMore,
+        )
+    };
+
     let TurnOutcome::Answered {
         text,
         cards,
@@ -961,13 +982,11 @@ fn chip_tap(handle: &Handle, asked: &wire::AssistChipTapRequest) -> Result<wire:
         ));
     };
     *locked(&slot.last_chips) = chips.clone();
-    let pending = pending.and_then(|proposal| {
-        locked(&door.pending)
-            .clone()
-            .filter(|p| p.pending_id == proposal.pending_id)
-    });
+    let pending = pending
+        .as_deref()
+        .map(|proposal| door::proposal_to_wire(proposal, locked(&door.pending).as_ref()));
+    *locked(&slot.last_pending_wire) = pending.clone();
     if let Some(verified) = &pending {
-        *locked(&slot.last_pending_wire) = Some(verified.clone());
         emit(
             handle,
             session_id,
@@ -995,11 +1014,10 @@ fn chip_tap(handle: &Handle, asked: &wire::AssistChipTapRequest) -> Result<wire:
         let saved = store::save(
             handle,
             &store::Turned {
-                key: &format!("thread.save_turn:{session_id}:{turn_id}:chip:{}", chip.id),
+                key: &format!("thread.save_turn:{session_id}:{turn_id}:{tap_key}"),
                 thread: Some(&thread),
-                replace_last: chip.kind != ChipKind::ShowMore,
-                append_to: (chip.kind == ChipKind::ShowMore)
-                    .then(|| slot.last_ordinal.load(Ordering::SeqCst)),
+                replace_last: !is_show_more,
+                append_to: is_show_more.then(|| slot.last_ordinal.load(Ordering::SeqCst)),
                 scope: state.scope_app.as_deref(),
                 question: &turn.user,
                 attachments: &refs,
@@ -1059,12 +1077,13 @@ fn confirm(handle: &Handle, asked: &wire::AssistConfirmRequest) -> Result<wire::
         return Err(invalid("a turn is still running in that chat"));
     }
     let _running = Running(&slot.running);
-    let proposal = {
+    let (proposal, working_sets) = {
         let state = locked(&slot.state);
-        match state.pending_proposal.as_ref() {
-            Some(prop) if prop.pending_id == asked.pending_id => state.pending_proposal.clone(),
+        let prop = match state.pending_proposal.as_ref() {
+            Some(prop) if prop.id == asked.pending_id => state.pending_proposal.clone(),
             _ => None,
-        }
+        };
+        (prop, state.working_sets.clone())
     };
     let Some(proposal) = proposal else {
         return Ok(settled_response(
@@ -1074,13 +1093,25 @@ fn confirm(handle: &Handle, asked: &wire::AssistConfirmRequest) -> Result<wire::
             Vec::new(),
         ));
     };
+    if !proposal.ready {
+        return Ok(settled_response(
+            &asked.pending_id,
+            wire::AssistSettleOutcome::Refused,
+            "This change still needs details before applying.".to_owned(),
+            Vec::new(),
+        ));
+    }
     let tz = locked(&slot.last_tz).clone();
-    let door = handle.assist_door();
+    let door = handle.assist_door().with_working_sets(&working_sets);
     let committed = door
         .commit_pending_detailed(&proposal, &tz)
         .map_err(invalid)?;
 
-    locked(&slot.state).pending_proposal = None;
+    {
+        let mut state = locked(&slot.state);
+        state.pending_proposal = None;
+        state.proposal_choices.clear();
+    }
     *locked(&slot.last_pending_wire) = None;
     let (wire_outcome, word, line) = match committed.outcome {
         CommitOutcome::Applied {
@@ -1150,9 +1181,9 @@ fn dismiss(handle: &Handle, asked: &wire::AssistDismissRequest) -> Result<wire::
         if state
             .pending_proposal
             .as_ref()
-            .is_some_and(|p| p.pending_id == asked.pending_id)
+            .is_some_and(|p| p.id == asked.pending_id)
         {
-            state.pending_proposal = None;
+            state.retract_pending();
             *locked(&slot.last_pending_wire) = None;
             true
         } else {
@@ -1191,7 +1222,7 @@ fn dismiss(handle: &Handle, asked: &wire::AssistDismissRequest) -> Result<wire::
 #[cfg(test)]
 mod tests {
     use centraid_assist::ir::{ActCall, QueryCall};
-    use centraid_assist::state::PendingDraft;
+    use centraid_assist::state::{Proposal, ProposalField, ProposalOption};
     use centraid_assist::turn::VaultDoor as _;
 
     use super::*;
@@ -1215,11 +1246,10 @@ mod tests {
     }
 
     #[test]
-    fn chip_tap_executes_zero_ms_show_more_pagination_and_draft_resolution() {
+    fn chip_tap_executes_zero_ms_show_more_pagination_and_proposal_pill_resolution() {
         let (_dir, handle) = open_test_core();
         let door = handle.assist_door();
 
-        // Seed 8 tasks so page 0 returns 6 cards (CARD_CAP) and page 1 returns 2 cards.
         for i in 1..=8 {
             let add = vec![ActCall {
                 op: "task.add".to_owned(),
@@ -1229,7 +1259,6 @@ mod tests {
             door.commit_pending(&preview.proposal, "UTC").unwrap();
         }
 
-        // Start a session with NO model loaded (proves 0-ms chip tap never touches any LLM).
         let started = answer(
             &handle,
             &wire::AssistRequest {
@@ -1244,7 +1273,6 @@ mod tests {
             other => panic!("unexpected: {other:?}"),
         };
 
-        // 1. Seed page 0 working set + [Show more] chip.
         let page0 = door
             .execute_query(
                 &QueryCall {
@@ -1293,6 +1321,8 @@ mod tests {
                         turn_id: 1,
                         chip_id: chip_id.clone(),
                         tz: "UTC".to_owned(),
+                        field_name: String::new(),
+                        value: String::new(),
                     },
                 )),
             },
@@ -1307,26 +1337,58 @@ mod tests {
         assert_eq!(ans.cards.len(), 2, "remaining 2 tasks returned on page 1");
         assert!(ans.chips.is_empty(), "no further pages");
 
-        // 2. PendingDraft slot resolution via ResolveSlot chip -> SAVEPOINT dry-run -> AssistPending -> Confirm.
         {
             let slot = handle.assist.slot(session_id).unwrap();
-            locked(&slot.state).pending_draft = Some(PendingDraft {
-                draft_id: "d1".to_owned(),
+            locked(&slot.state).pending_proposal = Some(Proposal {
+                id: "proposal-1".to_owned(),
+                op: "task.add".to_owned(),
                 calls: vec![ActCall {
                     op: "task.add".to_owned(),
                     slots: BTreeMap::new(),
                 }],
+                ready: false,
+                destructive: false,
+                fields: vec![ProposalField {
+                    step_idx: 0,
+                    name: "title".to_owned(),
+                    label: "Title".to_owned(),
+                    display_value: String::new(),
+                    missing: true,
+                    ambiguous: false,
+                    question: "What should the reminder say?".to_owned(),
+                    options: vec![ProposalOption {
+                        id: "opt-dentist".to_owned(),
+                        label: "Call dentist".to_owned(),
+                        value: "Call dentist".to_owned(),
+                    }],
+                }],
                 missing_slots: vec!["0:title".to_owned()],
+                editor_route: Some("@screen.reminders.new".to_owned()),
+                summary_lines: Vec::new(),
+                pre_images: BTreeMap::new(),
             });
-            let offered = Chip {
-                id: "chip-title".to_owned(),
-                label: "Call dentist".to_owned(),
-                kind: ChipKind::ResolveSlot,
-                payload: "0:title=Call dentist".to_owned(),
-            };
-            locked(&slot.state).draft_choices = vec![offered.clone()];
-            locked(&slot.last_chips).push(offered);
         }
+
+        let refused_unready = answer(
+            &handle,
+            &wire::AssistRequest {
+                kind: Some(wire::assist_request::Kind::Confirm(
+                    wire::AssistConfirmRequest {
+                        session_id,
+                        pending_id: "proposal-1".to_owned(),
+                    },
+                )),
+            },
+        )
+        .expect("confirm answers");
+        let Some(wire::assist_response::Kind::Settled(unready_settled)) = refused_unready.kind
+        else {
+            panic!("expected Settled");
+        };
+        assert_eq!(
+            unready_settled.outcome,
+            wire::AssistSettleOutcome::Refused as i32
+        );
 
         let resolved = answer(
             &handle,
@@ -1335,20 +1397,25 @@ mod tests {
                     wire::AssistChipTapRequest {
                         session_id,
                         turn_id: 2,
-                        chip_id: "chip-title".to_owned(),
+                        chip_id: "opt-dentist".to_owned(),
                         tz: "UTC".to_owned(),
+                        field_name: "title".to_owned(),
+                        value: "Call dentist".to_owned(),
                     },
                 )),
             },
         )
-        .expect("resolve chip succeeds");
-        let pending_id = match resolved.kind {
+        .expect("0-ms proposal pill edit succeeds");
+        let pending = match resolved.kind {
             Some(wire::assist_response::Kind::Sent(wire::AssistSent {
                 outcome: Some(wire::assist_sent::Outcome::Answered(ans)),
                 ..
-            })) if ans.pending.is_some() => ans.pending.unwrap().pending_id,
+            })) if ans.pending.is_some() => ans.pending.unwrap(),
             other => panic!("expected parked AssistPending, got {other:?}"),
         };
+        assert!(pending.ready, "proposal transitioned to SAVEPOINT-ready");
+        assert_eq!(pending.op, "task.add");
+        assert!(!pending.fields.is_empty());
 
         let settled = answer(
             &handle,
@@ -1356,7 +1423,7 @@ mod tests {
                 kind: Some(wire::assist_request::Kind::Confirm(
                     wire::AssistConfirmRequest {
                         session_id,
-                        pending_id,
+                        pending_id: pending.pending_id,
                     },
                 )),
             },
@@ -1367,7 +1434,6 @@ mod tests {
         };
         assert_eq!(settled.outcome, wire::AssistSettleOutcome::Applied as i32);
 
-        // Verify the 9th task ("Call dentist") is now in SQLite and promoted to [LAST_COMMITTED].
         let slot = handle.assist.slot(session_id).unwrap();
         let state = locked(&slot.state);
         assert!(

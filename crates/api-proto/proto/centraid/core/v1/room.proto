@@ -150,6 +150,8 @@ message RoomKey {
   string label = 4;
   bool enabled = 5;
   RoomMenu menu = 6;
+  // Drawn as an outlined round button, not the solid ink key (People's add key).
+  bool outlined = 7;
 }
 
 message RoomBand {
@@ -194,6 +196,8 @@ message RoomSearch {
   string feedback = 10;
   string scope_label = 11;
   repeated RoomRow recent = 12;
+  // Keep the text as typed: no automatic capital on its first letter.
+  bool verbatim = 13;
 }
 
 message RoomSelection {
@@ -361,6 +365,20 @@ enum RoomChatChangeState {
   // The tap wrote nothing: the rows moved, or an item is gone.
   ROOM_CHAT_CHANGE_STATE_NOT_DONE = 4;
   ROOM_CHAT_CHANGE_STATE_DISMISSED = 5;
+  // Waiting for one or more required or ambiguous fields before Confirm enables.
+  ROOM_CHAT_CHANGE_STATE_NEEDS_INPUT = 6;
+}
+
+// One editable or missing field pill on an interactive Proposal Card.
+message RoomChatChangeField {
+  string key = 1;
+  string label = 2;
+  string value = 3;
+  bool missing = 4;
+  bool ambiguous = 5;
+  string question = 6;
+  RoomAction action = 7;
+  repeated RoomAction choices = 8;
 }
 
 // A CHANGE CARD (`ChatCards`, `ChatCardsMore`): one write the chat proposed, and how it ended.
@@ -376,6 +394,10 @@ message RoomChatChange {
   // The write deletes, cancels or cannot be taken back: the confirm is the destructive control.
   bool destructive = 6;
   string remaining = 7;
+  // Interactive field pills rendered on the unified Proposal Card.
+  repeated RoomChatChangeField fields = 8;
+  // Optional "Open in Editor" action for full-form editing in 0 ms.
+  RoomAction open_editor = 9;
 }
 
 message RoomChatChangeStep {
@@ -584,6 +606,8 @@ message RoomMenuItem {
   repeated RoomMenuItem submenu = 8;
   // The row opens a page or another sheet, so a sheet draws a trailing chevron.
   bool chevron = 9;
+  // A figure at the row's end, before the chevron (Attachments: 2).
+  string value = 10;
 }
 
 message RoomFilterMenu {
@@ -906,6 +930,11 @@ message RoomMoment {
   string zone = 3;
   string display = 4;
   bool clearable = 5;
+  // Drawn as chips under the label (a reminder's Due): the day and the time, each a key that
+  // opens its picker. `day_label` and `time_label` are the words on them.
+  bool chips = 6;
+  string day_label = 7;
+  string time_label = 8;
 }
 
 message RoomToggle {
@@ -1516,6 +1545,8 @@ message RoomCalendarGrid {
   repeated RoomCalendarItem overdue = 20;
   // The ISO weekday (1 Monday … 7 Sunday) every week in this grid starts on: Year's blank leading cells.
   uint32 first_weekday = 21;
+  // The Overdue heading opens Today's page.
+  string overdue_selector_id = 22;
 }
 
 enum RoomPhotoZoom {
@@ -1767,6 +1798,10 @@ message RoomNoteEditor {
   repeated RoomChip chips = 13;
   // A star leads the line under the title.
   bool starred = 14;
+  // A bar above the formatting keys when the words link to a note that does not exist ("No note
+  // called Packing list"), with the one key that makes it.
+  string missing_label = 15;
+  RoomAction missing_action = 16;
 }
 
 enum RoomChartMark {

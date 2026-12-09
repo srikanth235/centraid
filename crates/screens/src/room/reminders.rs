@@ -150,6 +150,7 @@ pub fn registry() -> Registry {
                         smart: smart.to_owned(),
                         loaded: 50,
                         capturing: false,
+                        from_calendar: false,
                     })
                 })
         }))
@@ -871,11 +872,28 @@ struct SmartListPage {
     smart: String,
     loaded: usize,
     capturing: bool,
+    from_calendar: bool,
+}
+
+/// Today as Calendar opens it (`CalendarReminders.dc.html`): the same groups, a back key to
+/// Calendar, no capture row, and the footnote.
+pub(super) const CALENDAR_TODAY: &str = "calendar/reminders";
+
+pub(super) fn calendar_today() -> Box<dyn RoomScreen> {
+    Box::new(SmartListPage {
+        smart: "today".to_owned(),
+        loaded: 50,
+        capturing: false,
+        from_calendar: true,
+    })
 }
 
 impl SmartListPage {
     /// Where a reminder added on this list lands; Completed adds none.
     fn landing(&self) -> Option<Landing<'static>> {
+        if self.from_calendar {
+            return None;
+        }
         match self.smart.as_str() {
             "completed" => None,
             "starred" => Some(Landing::Starred),
@@ -887,6 +905,9 @@ impl SmartListPage {
 
 impl RoomScreen for SmartListPage {
     fn key(&self) -> String {
+        if self.from_calendar {
+            return CALENDAR_TODAY.to_owned();
+        }
         format!("{}{}", super::reminders_smart::SMART_PREFIX, self.smart)
     }
 
@@ -1045,21 +1066,21 @@ impl RoomScreen for SmartListPage {
             let [head, morning, afternoon, tonight, overdue] = groups;
             if !overdue.is_empty() {
                 let count = overdue.len().to_string();
-                let catch_up = blocks::action(
-                    &mut b.sel,
-                    "overdue/catch-up",
-                    &words::catch_up(EN),
-                    "",
-                    Handler::Open(CATCH_UP.to_owned()),
-                );
-                content.push(
+                let mut section =
                     blocks::section(&mut b.sel, "section/overdue", &words::section_overdue(EN))
                         .count_label(&count)
-                        .tone(wire::RoomTone::Alert)
-                        .trailing(catch_up)
-                        .blocks(overdue)
-                        .into_block(),
-                );
+                        .tone(wire::RoomTone::Alert);
+                if !self.from_calendar {
+                    let catch_up = blocks::action(
+                        &mut b.sel,
+                        "overdue/catch-up",
+                        &words::catch_up(EN),
+                        "",
+                        Handler::Open(CATCH_UP.to_owned()),
+                    );
+                    section = section.trailing(catch_up);
+                }
+                content.push(section.blocks(overdue).into_block());
             }
             for (part, rows) in [(0, head), (1, morning), (2, afternoon), (3, tonight)] {
                 if rows.is_empty() {
@@ -1077,7 +1098,7 @@ impl RoomScreen for SmartListPage {
                     .into_block(),
                 );
             }
-            if !self.capturing {
+            if !self.capturing && !self.from_calendar {
                 content.push(
                     blocks::row(
                         &mut b.sel,
@@ -1112,12 +1133,23 @@ impl RoomScreen for SmartListPage {
             content.push(section.into_block());
         }
 
+        if self.from_calendar {
+            content.push(blocks::footer(&words::calendar_today_note(EN)));
+        }
         let selection = task_selection_actions(&mut b.sel, &picked, unstar);
         let selected_count = shared::selected_count(EN, picked.len() as u64);
+        let back = if self.from_calendar {
+            crate::strings::calendar::app_title(EN)
+        } else {
+            words::app_title(EN)
+        };
         let mut page = room(wire::RoomKind::PushedPage, &self.key())
             .title(&title)
             .subtitle(&subtitle)
-            .back(&mut b.sel, &words::app_title(EN));
+            .back(&mut b.sel, &back);
+        if self.from_calendar {
+            return page.ready(content).build();
+        }
         if let Some(funnel) = funnel {
             page = page.filter_select(&mut b.sel, funnel, b.ui);
             if let Some(shown) = today_shown {
@@ -2191,7 +2223,7 @@ impl RoomScreen for ListStyleForm {
         }
         if !self.loaded {
             if let Err(sentence) = self.load(b) {
-                return room(wire::RoomKind::Editor, &self.key())
+                return room(wire::RoomKind::Sheet, &self.key())
                     .title(&self.title())
                     .failed(&mut b.sel, &sentence, &shared::kit_retry(EN))
                     .build();
@@ -2267,7 +2299,7 @@ impl RoomScreen for ListStyleForm {
             Vec::new(),
             Save::Explicit(save_spec),
         );
-        room(wire::RoomKind::Editor, &self.key())
+        room(wire::RoomKind::Sheet, &self.key())
             .title(&self.title())
             .ready(vec![form_block])
             .build()
@@ -2792,7 +2824,7 @@ impl RoomScreen for TaskDetailRoom {
                 Handler::Act(star_act.clone()),
             )
             .toggle(starred)
-            .mark(blocks::glyph_mark("Star", "amber"))
+            .mark(blocks::glyph_mark("Star", "mustard"))
             .into_block(),
         );
         organise.push(
@@ -2804,7 +2836,7 @@ impl RoomScreen for TaskDetailRoom {
             )
             .trailing(&priority_label(task.priority), wire::RoomTone::Neutral)
             .chevron()
-            .mark(blocks::glyph_mark("Flag", "rose"))
+            .mark(blocks::glyph_mark("Flag", "raspberry"))
             .into_block(),
         );
         let tags: Vec<String> = b
@@ -3652,11 +3684,6 @@ impl TaskForm {
             loc_radius,
             self.location_proximity.clone(),
         );
-        self.more = task.priority > 0
-            || task.url.as_deref().is_some_and(|u| !u.is_empty())
-            || !loc_name.is_empty()
-            || task.location_lat.is_some()
-            || task.location_lon.is_some();
         let in_list = match &task.parent_id {
             Some(pid) => b
                 .run(&entity_reads::META_BY_ID, &Args::new().text("id", pid))
@@ -3742,6 +3769,13 @@ impl TaskForm {
                     due_value.clone()
                 },
                 display,
+                chips: true,
+                day_label: day.map(|day| civil::long_day(EN, day)).unwrap_or_default(),
+                time_label: due_value
+                    .get(11..16)
+                    .filter(|_| !self.all_day)
+                    .map(|time| civil::time_for(EN, time, civil::HourCycle::H24))
+                    .unwrap_or_default(),
                 ..wire::RoomMoment::default()
             },
         );
@@ -3957,6 +3991,150 @@ impl TaskForm {
     }
 }
 
+impl TaskForm {
+    fn more_page(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let mut fields = vec![
+            form::choice(
+                &mut b.sel,
+                "priority",
+                &words::field_priority(EN),
+                wire::RoomChoiceStyle::Segmented,
+                vec![
+                    blocks::option("0", &words::priority_none(EN), self.priority == "0"),
+                    blocks::option("7", &words::priority_low(EN), self.priority == "7"),
+                    blocks::option("5", &words::priority_medium(EN), self.priority == "5"),
+                    blocks::option("1", &words::priority_high(EN), self.priority == "1"),
+                ],
+            )
+            .build(),
+        ];
+        fields.push(
+            form::text(
+                &mut b.sel,
+                &mut b.ui.fields,
+                "url",
+                &words::field_url(EN),
+                wire::RoomTextKind::Url,
+                "",
+                MAX_TEXT,
+            )
+            .build(),
+        );
+        let mut loc_name_field = form::text(
+            &mut b.sel,
+            &mut b.ui.fields,
+            "location_name",
+            &words::field_location_name(EN),
+            wire::RoomTextKind::Line,
+            "",
+            MAX_TEXT,
+        );
+        if let Some(err) = &self.location_error {
+            loc_name_field = loc_name_field.error(err);
+        }
+        fields.push(loc_name_field.build());
+        fields.push(
+            form::text(
+                &mut b.sel,
+                &mut b.ui.fields,
+                "location_lat",
+                &words::field_location_lat(EN),
+                wire::RoomTextKind::Line,
+                "",
+                32,
+            )
+            .build(),
+        );
+        fields.push(
+            form::text(
+                &mut b.sel,
+                &mut b.ui.fields,
+                "location_lon",
+                &words::field_location_lon(EN),
+                wire::RoomTextKind::Line,
+                "",
+                32,
+            )
+            .build(),
+        );
+        fields.push(
+            form::text(
+                &mut b.sel,
+                &mut b.ui.fields,
+                "location_radius_m",
+                &words::field_location_radius(EN),
+                wire::RoomTextKind::Line,
+                "",
+                32,
+            )
+            .build(),
+        );
+        fields.push(
+            form::choice(
+                &mut b.sel,
+                "location_proximity",
+                &words::field_location_proximity(EN),
+                wire::RoomChoiceStyle::Segmented,
+                vec![
+                    blocks::option(
+                        "",
+                        &words::proximity_none(EN),
+                        self.location_proximity.is_empty(),
+                    ),
+                    blocks::option(
+                        "enter",
+                        &words::proximity_enter(EN),
+                        self.location_proximity == "enter",
+                    ),
+                    blocks::option(
+                        "leave",
+                        &words::proximity_leave(EN),
+                        self.location_proximity == "leave",
+                    ),
+                ],
+            )
+            .build(),
+        );
+        let dirty = self.is_dirty(&b.ui.fields);
+        let save_label = shared::kit_save(EN);
+        let save_spec = form::explicit(
+            &mut b.sel,
+            Explicit {
+                save_label: &save_label,
+                save: Handler::Tag("form:save".to_owned()),
+                cancel_label: &shared::kit_cancel(EN),
+                cancel: Handler::Tag("form:cancel".to_owned()),
+                save_enabled: true,
+                dirty,
+                drafted: false,
+            },
+        );
+        form::iconed(
+            &mut fields,
+            "graphite",
+            &[
+                ("priority", "Flag"),
+                ("url", "Link"),
+                ("location_name", "MapPin"),
+            ],
+            &["priority", "url", "location_name"],
+        );
+        room(wire::RoomKind::Editor, &self.key())
+            .title(&words::field_more(EN))
+            .back_to(
+                &mut b.sel,
+                &words::edit_task(EN),
+                Handler::Tag("more:close".to_owned()),
+            )
+            .ready(vec![form::form(
+                fields,
+                Vec::new(),
+                Save::Explicit(save_spec),
+            )])
+            .build()
+    }
+}
+
 impl RoomScreen for TaskForm {
     fn key(&self) -> String {
         format!("reminders/task/{}/edit", self.editing_id)
@@ -3990,6 +4168,10 @@ impl RoomScreen for TaskForm {
             }
             self.loaded_values = self.values(&b.ui.fields);
             self.loaded = true;
+        }
+
+        if self.more {
+            return self.more_page(b);
         }
 
         let lists = if self.is_subtask {
@@ -4067,6 +4249,11 @@ impl RoomScreen for TaskForm {
                     &[("time", centraid_vault::alerts::DAY_ALERT_TIME)],
                 ));
             }
+            if self.alert != "none"
+                && let Some((line, open)) = super::notify_words::alert_note(b)
+            {
+                alert = alert.note(&line).accessory(open);
+            }
             fields.push(alert.build());
             if self.alert != "none" {
                 fields.push(
@@ -4100,114 +4287,15 @@ impl RoomScreen for TaskForm {
             fields.push(self.list_field(b, &lists));
         }
         fields.push(
-            form::toggle(&mut b.sel, "more", &words::field_more(EN), self.more)
-                .hint(&words::field_more_hint(EN))
-                .build(),
-        );
-        if self.more {
-            fields.push(
-                form::choice(
-                    &mut b.sel,
-                    "priority",
-                    &words::field_priority(EN),
-                    wire::RoomChoiceStyle::Segmented,
-                    vec![
-                        blocks::option("0", &words::priority_none(EN), self.priority == "0"),
-                        blocks::option("7", &words::priority_low(EN), self.priority == "7"),
-                        blocks::option("5", &words::priority_medium(EN), self.priority == "5"),
-                        blocks::option("1", &words::priority_high(EN), self.priority == "1"),
-                    ],
-                )
-                .build(),
-            );
-            fields.push(
-                form::text(
-                    &mut b.sel,
-                    &mut b.ui.fields,
-                    "url",
-                    &words::field_url(EN),
-                    wire::RoomTextKind::Url,
-                    "",
-                    MAX_TEXT,
-                )
-                .build(),
-            );
-            let mut loc_name_field = form::text(
+            form::item_pick(
                 &mut b.sel,
-                &mut b.ui.fields,
-                "location_name",
-                &words::field_location_name(EN),
-                wire::RoomTextKind::Line,
+                "more",
+                &words::field_more(EN),
+                &words::field_more_hint(EN),
                 "",
-                MAX_TEXT,
-            );
-            if let Some(err) = &self.location_error {
-                loc_name_field = loc_name_field.error(err);
-            }
-            fields.push(loc_name_field.build());
-            fields.push(
-                form::text(
-                    &mut b.sel,
-                    &mut b.ui.fields,
-                    "location_lat",
-                    &words::field_location_lat(EN),
-                    wire::RoomTextKind::Line,
-                    "",
-                    32,
-                )
-                .build(),
-            );
-            fields.push(
-                form::text(
-                    &mut b.sel,
-                    &mut b.ui.fields,
-                    "location_lon",
-                    &words::field_location_lon(EN),
-                    wire::RoomTextKind::Line,
-                    "",
-                    32,
-                )
-                .build(),
-            );
-            fields.push(
-                form::text(
-                    &mut b.sel,
-                    &mut b.ui.fields,
-                    "location_radius_m",
-                    &words::field_location_radius(EN),
-                    wire::RoomTextKind::Line,
-                    "",
-                    32,
-                )
-                .build(),
-            );
-            fields.push(
-                form::choice(
-                    &mut b.sel,
-                    "location_proximity",
-                    &words::field_location_proximity(EN),
-                    wire::RoomChoiceStyle::Segmented,
-                    vec![
-                        blocks::option(
-                            "",
-                            &words::proximity_none(EN),
-                            self.location_proximity.is_empty(),
-                        ),
-                        blocks::option(
-                            "enter",
-                            &words::proximity_enter(EN),
-                            self.location_proximity == "enter",
-                        ),
-                        blocks::option(
-                            "leave",
-                            &words::proximity_leave(EN),
-                            self.location_proximity == "leave",
-                        ),
-                    ],
-                )
-                .build(),
-            );
-        }
+            )
+            .build(),
+        );
 
         let dirty = self.is_dirty(&b.ui.fields);
         let save_label = if self.preview_confirm {
@@ -4227,29 +4315,28 @@ impl RoomScreen for TaskForm {
                 drafted: false,
             },
         );
-        form::iconed(
-            &mut fields,
-            "reminders",
-            &[
-                ("all_day", "Sun"),
-                ("due", "Calendar"),
-                ("repeat", "Repeat"),
-                ("alert", "Bell"),
-                ("alert2", "Bell"),
-                ("parent_id", "List"),
-                ("priority", "Flag"),
-                ("url", "Link"),
-                ("location_name", "MapPin"),
-                ("notes", "Lines"),
-                ("more", "MoreHoriz"),
-            ],
-            &["all_day", "parent_id"],
-        );
+        for field in &mut fields {
+            let named = |name: &str| field.selector_id.strip_prefix("field/") == Some(name);
+            let (icon, hue) = if named("all_day") {
+                ("Sun", "graphite")
+            } else if named("due") {
+                ("Calendar", "reminders")
+            } else if named("repeat") {
+                ("Repeat", "graphite")
+            } else if named("alert") || named("alert2") {
+                ("Bell", "graphite")
+            } else if named("parent_id") {
+                ("List", "reminders")
+            } else if named("more") {
+                ("MoreHoriz", "graphite")
+            } else {
+                continue;
+            };
+            field.icon = Some(blocks::glyph(icon, hue));
+        }
+        form::cards(&mut fields, &["all_day", "repeat", "notes", "parent_id"]);
         let form_block = form::form(fields, Vec::new(), Save::Explicit(save_spec));
         let mut room_blocks = vec![form_block];
-        if self.alert != "none" && !b.ui.fields.value("due").unwrap_or("").is_empty() {
-            room_blocks.extend(super::notify_words::alert_notice(b));
-        }
         if !self.is_subtask {
             if self.parent_lists_next.is_some() {
                 room_blocks.push(
@@ -4366,9 +4453,11 @@ impl RoomScreen for TaskForm {
                 Outcome::default()
             }
             "more" => {
-                if let Input::Flag(on) = input {
-                    self.more = *on;
-                }
+                self.more = true;
+                Outcome::default()
+            }
+            "more:close" => {
+                self.more = false;
                 Outcome::default()
             }
             "parent_id" | "priority" | "repeat" | "alert" | "alert2" | "location_proximity" => {

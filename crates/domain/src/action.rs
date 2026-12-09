@@ -538,3 +538,148 @@ impl ActionDecl {
         self
     }
 }
+
+/// Semantic meaning of an action input field, declared once in `crates/domain`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SemanticType {
+    Text,
+    MoneyMinor,
+    Date,
+    DateTime,
+    Number,
+    Phone,
+    Email,
+    ContactValue,
+    Bool,
+    EntityRef,
+    SetRef,
+    Enum(&'static [&'static str]),
+}
+
+/// Returns the semantic type for one field of `decl`.
+#[must_use]
+pub fn semantic_type(decl: &ActionDecl, field: &Field) -> SemanticType {
+    let name = field.name;
+    match field.ty {
+        Ty::OneOf(vals) | Ty::NullableOneOf(vals) => SemanticType::Enum(vals),
+        Ty::Bool => SemanticType::Bool,
+        Ty::Int | Ty::Num => {
+            if name.ends_with("_minor") || name == "amount" || name == "balance" {
+                SemanticType::MoneyMinor
+            } else {
+                SemanticType::Number
+            }
+        }
+        Ty::List => {
+            if name == "ids" {
+                SemanticType::SetRef
+            } else if matches!(name, "people" | "guests" | "tags") {
+                SemanticType::EntityRef
+            } else {
+                SemanticType::Text
+            }
+        }
+        Ty::Text | Ty::NullableText | Ty::Object => {
+            if decl.command == "person.save_contact_point" && name == "value" {
+                SemanticType::ContactValue
+            } else if name == "phone" || name.ends_with("_phone") {
+                SemanticType::Phone
+            } else if name == "email" || name.ends_with("_email") {
+                SemanticType::Email
+            } else if matches!(name, "starts" | "ends" | "occurred_at" | "remind_at")
+                || name.ends_with("_at")
+            {
+                SemanticType::DateTime
+            } else if matches!(
+                name,
+                "due" | "day" | "date" | "month" | "opening_on" | "posted_on"
+            ) || name.ends_with("_on")
+            {
+                SemanticType::Date
+            } else if name == "id"
+                || name == "from"
+                || name == "to"
+                || name == "target"
+                || name == "source"
+                || name.ends_with("_id")
+            {
+                SemanticType::EntityRef
+            } else {
+                SemanticType::Text
+            }
+        }
+    }
+}
+
+/// Human-readable label for a proposal field pill.
+#[must_use]
+pub fn field_label(field_name: &str) -> &'static str {
+    match field_name {
+        "title" | "name" => "Title",
+        "body" | "description" | "summary" | "note" => "Details",
+        "starts" => "Starts",
+        "ends" => "Ends",
+        "due" => "Due",
+        "posted_on" | "date" | "day" | "opening_on" => "Date",
+        "month" => "Month",
+        "remind_at" => "Remind at",
+        "amount_minor" | "amount" => "Amount",
+        "balance" => "Balance",
+        "account_id" => "Account",
+        "category_id" => "Category",
+        "person_id" | "target" => "Person",
+        "calendar_id" => "Calendar",
+        "list_id" | "parent_id" => "List",
+        "notebook_id" => "Notebook",
+        "folder_id" => "Folder",
+        "album_id" => "Album",
+        "id" | "ids" => "Item",
+        "phone" => "Phone",
+        "email" => "Email",
+        "value" => "Value",
+        "kind" | "channel" | "type" => "Type",
+        "status" => "Status",
+        "priority" => "Priority",
+        "location" | "place" => "Location",
+        "merchant" => "Merchant",
+        "currency" => "Currency",
+        "tag" | "tags" => "Tag",
+        _ => "Field",
+    }
+}
+
+/// Human-readable question asked when a required proposal slot is missing or ambiguous.
+#[must_use]
+pub fn slot_prompt(kind: &str, field_name: &str) -> &'static str {
+    match (kind, field_name) {
+        (_, "starts") => "When does it start?",
+        (_, "ends") => "When does it end?",
+        (_, "due") => "When is it due?",
+        (_, "remind_at") => "When should I remind you?",
+        (_, "posted_on" | "date" | "day" | "opening_on") => "What date?",
+        (_, "month") => "Which month?",
+        (_, "amount_minor" | "amount") => "What is the amount?",
+        (_, "balance") => "What is the balance?",
+        (_, "account_id") => "Which account?",
+        (_, "category_id") => "Which category?",
+        (_, "person_id" | "target") => "Which person?",
+        (_, "calendar_id") => "Which calendar?",
+        (_, "list_id") => "Which list?",
+        (_, "notebook_id") => "Which notebook?",
+        (_, "folder_id") => "Which folder?",
+        (_, "album_id") => "Which album?",
+        ("person", "title" | "name") => "What is their name?",
+        (_, "title" | "name") => "What should it be called?",
+        (_, "body" | "description" | "summary" | "note") => "What should it say?",
+        (_, "phone") => "What phone number?",
+        (_, "email") => "What email address?",
+        (_, "channel") => "How did you connect?",
+        (_, "status") => "What status?",
+        (_, "priority") => "What priority?",
+        (_, "location" | "place") => "Where is it?",
+        (_, "merchant") => "Which merchant?",
+        (_, "currency") => "Which currency?",
+        (_, "id" | "ids") => "Which item?",
+        _ => "What should this be?",
+    }
+}

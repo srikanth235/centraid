@@ -85,6 +85,7 @@ import centraid.core.v1.RoomNoteTriggered
 import dev.centraid.android.kit.CentraidIcon
 import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.kit.KitLink
+import dev.centraid.android.kit.KitPillButton
 import dev.centraid.android.kit.KitText
 import dev.centraid.android.kit.KitType
 import dev.centraid.android.kit.KitWords
@@ -399,6 +400,18 @@ internal fun NoteEditorCanvas(
         if (suggest != null && mentionOpen) {
             Spacer(Modifier.height(noteMentionListHeight(maxOf(suggest.candidates.size, if (suggest.unavailable.isEmpty()) 0 else 1))))
             NoteMentionDock(suggest = suggest, onTap = onTap)
+        }
+        if (!editor.read_only && editor.missing_label.isNotEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().background(Surface.card).padding(horizontal = KitGeometry.GUTTER, vertical = 6.dp).testTag("$selectorId-missing"),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                KitText(editor.missing_label, KitType.Meta, Surface.meta, Modifier.weight(1f))
+                editor.missing_action?.let { action ->
+                    KitPillButton(action.label, onPress = { onTap(action.selector_id) }, testTag = action.selector_id, enabled = action.enabled)
+                }
+            }
         }
         if (!editor.read_only) {
             val addTag = editor.chips.firstOrNull { it.selector_id.isNotEmpty() }?.selector_id

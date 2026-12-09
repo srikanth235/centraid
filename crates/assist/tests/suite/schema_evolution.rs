@@ -97,12 +97,12 @@ fn runtime_added_and_mutated_action_cards_pass_retrieval_gbnf_and_resolution_wit
     assert!(gbnf.contains("\"oil_change\""));
 
     let complete = parse_ir(
-        "act [vehicle.log_service(vehicle_id=@e1, service=oil_change, cost=@m1, mileage=@n1, date=@d1)]",
+        "do(vehicle.log_service(vehicle_id=@e1, service=oil_change, cost=@m1, mileage=@n1, date=@d1))",
     )
     .expect("parse complete");
     AstGuard::check(&complete.ir).expect("ast guard ok");
-    let IntentIr::Act(calls) = complete.ir else {
-        panic!("expected act");
+    let IntentIr::Do(calls) = complete.ir else {
+        panic!("expected do");
     };
     let resolved = resolve_partial_ir(&calls, &grounded, &state, &mutated);
     let ResolvedWrite::Complete {
@@ -124,20 +124,22 @@ fn runtime_added_and_mutated_action_cards_pass_retrieval_gbnf_and_resolution_wit
         Some(&SlotValue::Text("2026-12-01".to_owned()))
     );
 
-    // Partial call missing required `service` emits Draft with enum quick-tap chips.
-    let partial = parse_ir("act [vehicle.log_service(vehicle_id=@e1, cost=@m1)]").expect("partial");
-    let IntentIr::Act(p_calls) = partial.ir else {
-        panic!("expected act");
+    let partial = parse_ir("do(vehicle.log_service(vehicle_id=@e1, cost=@m1))").expect("partial");
+    let IntentIr::Do(p_calls) = partial.ir else {
+        panic!("expected do");
     };
-    let draft = resolve_partial_ir(&p_calls, &grounded, &state, &mutated);
-    let ResolvedWrite::Draft { draft, chips, .. } = draft else {
-        panic!("expected draft");
+    let incomplete = resolve_partial_ir(&p_calls, &grounded, &state, &mutated);
+    let ResolvedWrite::Incomplete {
+        proposal, chips, ..
+    } = incomplete
+    else {
+        panic!("expected incomplete proposal");
     };
-    assert_eq!(draft.missing_slots, vec!["0:service"]);
+    assert!(!proposal.ready);
+    assert_eq!(proposal.missing_slots, vec!["0:service"]);
     assert_eq!(chips.len(), 3);
 
-    // AstGuard still blocks duplicate numeric handle reuse on runtime-added actions.
-    let dup = parse_ir("act [vehicle.log_service(cost=@n1, mileage=@n1)]").expect("dup");
+    let dup = parse_ir("do(vehicle.log_service(cost=@n1, mileage=@n1))").expect("dup");
     assert!(matches!(
         AstGuard::check(&dup.ir),
         Err(AstGuardError::DuplicateNumericHandle { .. })

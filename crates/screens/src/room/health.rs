@@ -314,7 +314,7 @@ fn health_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
             "more/kinds",
             &words::more_workout_kinds(EN),
             &words::more_workout_kinds_meta(EN),
-            "Gym",
+            "Run",
             Handler::Open(KINDS.to_owned()),
         ),
         super::more::row(
@@ -2114,7 +2114,7 @@ impl RoomScreen for WorkoutsRoom {
                         },
                     )
                     .meta(&parts.join(" · "))
-                    .mark(blocks::glyph_mark("Gym", "health"));
+                    .mark(kind_badge(&w.type_title));
                     if !selecting {
                         row = row.chevron();
                     }
@@ -2175,6 +2175,12 @@ impl RoomScreen for WorkoutsRoom {
                 Handler::Open(NEW_WORKOUT.to_owned()),
             )
         };
+        let frame = if bare || selecting || page.rows.is_empty() {
+            frame
+        } else {
+            let menu = blocks::menu("filter/menu", Vec::new(), &mut b.sel);
+            frame.filter_select(&mut b.sel, menu, b.ui)
+        };
         frame
             .band(health_band(b, WORKOUTS))
             .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
@@ -2191,6 +2197,30 @@ impl RoomScreen for WorkoutsRoom {
             self.loaded = self.page_size().saturating_add(50);
         }
         Outcome::default()
+    }
+}
+
+fn kind_badge(kind: &str) -> wire::RoomMark {
+    let lower = kind.to_lowercase();
+    let hue = if ["walk", "hike", "swim"]
+        .iter()
+        .any(|word| lower.contains(word))
+    {
+        "blue"
+    } else {
+        "health"
+    };
+    blocks::initials_mark(&kind.to_uppercase(), hue, false)
+}
+
+fn kind_mark(kind: &str) -> &'static str {
+    let lower = kind.to_lowercase();
+    if lower.contains("run") || lower.contains("jog") {
+        "Run"
+    } else if lower.contains("walk") || lower.contains("hike") {
+        "Footprints"
+    } else {
+        "Activity"
     }
 }
 
@@ -2372,10 +2402,12 @@ impl RoomScreen for WorkoutDetailRoom {
             ));
         }
 
+        let mut kind_chip = blocks::chip(&type_title, wire::RoomTone::Accent);
+        kind_chip.icon = kind_mark(&type_title).to_owned();
         let mut blocks_out = vec![
             blocks::hero(&title)
                 .leading()
-                .chip(blocks::chip(&type_title, wire::RoomTone::Accent))
+                .chip(kind_chip)
                 .line(&when)
                 .block(),
         ];
@@ -2485,7 +2517,7 @@ impl RoomScreen for WorkoutDetailRoom {
                 json!({ "flag": "starred", "ids": [self.id] }),
             )
         };
-        blocks_out.push(blocks::action_pills(vec![
+        let verbs = blocks::action_pills(vec![
             blocks::action(
                 &mut b.sel,
                 "footer/share",
@@ -2500,7 +2532,13 @@ impl RoomScreen for WorkoutDetailRoom {
                 "",
                 Handler::Act(Act::new("entity.trash", json!({ "ids": [self.id] })).then_back()),
             ),
-        ]));
+        ]);
+        blocks_out.push(
+            blocks::section(&mut b.sel, "section/verbs", "")
+                .pinned()
+                .block(verbs)
+                .into_block(),
+        );
         let menu = blocks::menu(
             "header/menu",
             vec![blocks::menu_section(

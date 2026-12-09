@@ -24,6 +24,7 @@ fn grounded_prompt_adds_no_structure_for_member_ocr_or_entity_text() {
             kind: ValueKind::Money,
             raw: "$12".to_owned(),
             normalized: "12.00 USD".to_owned(),
+            from_prior_reply: false,
         }],
         entities: vec![EntityHandle {
             handle: "@e1".to_owned(),
@@ -49,6 +50,7 @@ fn grounded_prompt_adds_no_structure_for_member_ocr_or_entity_text() {
                 kind: ValueKind::Money,
                 raw: (*sample).to_owned(),
                 normalized: (*sample).to_owned(),
+                from_prior_reply: false,
             }],
             entities: vec![EntityHandle {
                 handle: "@e1".to_owned(),

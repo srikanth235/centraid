@@ -1,29 +1,33 @@
 use std::collections::BTreeMap;
 
+use centraid_domain::action::slot_prompt;
+
 use crate::escape;
 use crate::grammar::compile_provenance_gbnf_with_state;
 use crate::ground::{CeixHit, GroundedTurn, PreGrounder, ScreenFocus};
 use crate::ir::{
-    ActCall, AstGuard, ChatCall, Handle, IntentIr, ParsedTurn, QueryCall, ResolvedWrite, SlotValue,
-    parse_ir, resolve_partial_ir,
+    ActCall, AstGuard, AstGuardError, CalcSource, ChatSource, Handle, IntentIr, ParsedTurn,
+    QueryCall, ResolvedWrite, SlotValue, build_proposal_fields, editor_route_for_op, parse_ir,
+    resolve_partial_ir, substitute_handle,
 };
-use crate::manifest::CatalogManifest;
+use crate::manifest::{CatalogManifest, FieldType};
 use crate::model::{
     CancelFlag, GenerateOutput, GenerateRequest, LoraMode, Model, ModelError, VisionInput,
 };
 use crate::result::{CARD_CAP, Card, Chip, ChipKind, Guide};
-use crate::state::{EntityHandle, PendingProposal, SessionState, WorkingSet, static_system_prefix};
+use crate::state::{EntityHandle, Proposal, SessionState, WorkingSet, static_system_prefix};
 
 /// What a read that matches nothing says, in the live chat and in the saved one.
 pub const NOTHING_FOUND: &str = "Nothing in your vault answers that.";
 const BEAM_PROB_THRESHOLD: f32 = 0.85;
+const ROUTER_MAX_TOKENS: u32 = 144;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TurnEvent {
     Activity { app: String, op: String },
     Cards(Vec<Card>),
     Token(String),
-    Pending(PendingProposal),
+    Pending(Proposal),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,7 +37,7 @@ pub enum TurnOutcome {
         cards: Vec<Card>,
         chips: Vec<Chip>,
         guide: Option<Guide>,
-        pending: Option<PendingProposal>,
+        pending: Option<Box<Proposal>>,
     },
     Refused {
         reason: String,
@@ -43,7 +47,7 @@ pub enum TurnOutcome {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavepointPreview {
-    pub proposal: PendingProposal,
+    pub proposal: Proposal,
     pub summary_lines: Vec<String>,
 }
 
@@ -81,8 +85,7 @@ pub trait VaultDoor: Send + Sync {
     ///
     /// # Errors
     /// Returns an error on vault I/O failure.
-    fn commit_pending(&self, proposal: &PendingProposal, tz: &str)
-    -> Result<CommitOutcome, String>;
+    fn commit_pending(&self, proposal: &Proposal, tz: &str) -> Result<CommitOutcome, String>;
 
     /// Executes a structured query against SQLite and returns a bounded page + [`WorkingSet`].
     ///
@@ -272,7 +275,7 @@ impl TurnEngine {
             lora_mode,
             kv_cartridge: model.cartridge_key(static_system_prefix(), lora_mode),
             vision,
-            max_tokens: 64,
+            max_tokens: ROUTER_MAX_TOKENS,
             stop: vec!["<|im_end|>".to_owned()],
             cancel: cancel.clone(),
         };
@@ -306,8 +309,22 @@ impl TurnEngine {
         let chosen = candidates.swap_remove(best).0;
 
         if let Err(err) = AstGuard::check(&chosen.ir) {
+            if matches!(err, AstGuardError::LockerBoundary { .. }) {
+                return Ok(self.locker_wall_outcome());
+            }
             return Ok(TurnOutcome::Refused {
                 reason: "ast_guard".to_owned(),
+                detail: err.to_string(),
+            });
+        }
+
+        if let Err(err) = AstGuard::check_provenance(&chosen.ir, &grounded, state) {
+            let reason = match err {
+                AstGuardError::DeletedEntity { .. } => "entity_deleted",
+                _ => "ast_guard",
+            };
+            return Ok(TurnOutcome::Refused {
+                reason: reason.to_owned(),
                 detail: err.to_string(),
             });
         }
@@ -342,13 +359,19 @@ impl TurnEngine {
     ) -> TurnOutcome {
         match chip.kind {
             ChipKind::ResolveSlot => {
-                let mut staged = state.clone();
-                let outcome = self.apply_draft_chip(chip, door, &mut staged, tz, on_event);
-                if let TurnOutcome::Answered { text, .. } = &outcome {
-                    staged.replace_recent_reply(text);
-                    *state = staged;
+                if !state.proposal_choices.iter().any(|offered| offered == chip) {
+                    return TurnOutcome::Refused {
+                        reason: "stale_chip".to_owned(),
+                        detail: "This choice is no longer available.".to_owned(),
+                    };
                 }
-                outcome
+                let Some((lhs, raw_val)) = chip.payload.split_once('=') else {
+                    return TurnOutcome::Refused {
+                        reason: "invalid_chip_payload".to_owned(),
+                        detail: format!("Malformed chip payload: {}", chip.payload),
+                    };
+                };
+                self.apply_proposal_field(lhs, raw_val, door, state, tz, on_event)
             }
             ChipKind::ShowMore => self.advance_working_set(chip, door, state, tz, on_event),
             ChipKind::OpenRoute => {
@@ -379,10 +402,184 @@ impl TurnEngine {
         }
     }
 
-    /// Commits the currently parked [`PendingProposal`] and promotes committed rows to `[LAST_COMMITTED]` + `@u0`.
+    /// Updates one field of the active [`Proposal`] in 0 ms without invoking the LLM, and
+    /// immediately transitions to a `SAVEPOINT`-verified ready proposal when all required slots are bound.
+    pub fn apply_proposal_field(
+        &self,
+        field_name: &str,
+        value: &str,
+        door: &dyn VaultDoor,
+        state: &mut SessionState,
+        tz: &str,
+        on_event: &mut dyn FnMut(TurnEvent),
+    ) -> TurnOutcome {
+        let mut staged = state.clone();
+        let outcome =
+            self.apply_proposal_field_inner(field_name, value, door, &mut staged, tz, on_event);
+        if let TurnOutcome::Answered { text, .. } = &outcome {
+            staged.replace_recent_reply(text);
+            *state = staged;
+        }
+        outcome
+    }
+
+    fn apply_proposal_field_inner(
+        &self,
+        field_spec: &str,
+        raw_val: &str,
+        door: &dyn VaultDoor,
+        state: &mut SessionState,
+        tz: &str,
+        on_event: &mut dyn FnMut(TurnEvent),
+    ) -> TurnOutcome {
+        let Some(mut proposal) = state.pending_proposal.take() else {
+            return TurnOutcome::Refused {
+                reason: "no_pending_proposal".to_owned(),
+                detail: "There is no active proposal to update.".to_owned(),
+            };
+        };
+
+        let (step_idx, slot_name, slot_key) =
+            if let Some((step_str, name)) = field_spec.split_once(':') {
+                let Ok(idx) = step_str.parse::<usize>() else {
+                    state.pending_proposal = Some(proposal);
+                    return TurnOutcome::Refused {
+                        reason: "invalid_field".to_owned(),
+                        detail: format!("Invalid step index: {step_str}"),
+                    };
+                };
+                (idx, name.to_owned(), field_spec.to_owned())
+            } else {
+                let matched = proposal
+                    .missing_slots
+                    .iter()
+                    .find(|s| s.split_once(':').is_some_and(|(_, n)| n == field_spec))
+                    .cloned();
+                if let Some(key) = matched {
+                    let (step_str, name) = key.split_once(':').unwrap();
+                    (step_str.parse::<usize>().unwrap_or(0), name.to_owned(), key)
+                } else {
+                    (0, field_spec.to_owned(), format!("0:{field_spec}"))
+                }
+            };
+
+        if step_idx >= proposal.calls.len() {
+            state.pending_proposal = Some(proposal);
+            return TurnOutcome::Refused {
+                reason: "invalid_field".to_owned(),
+                detail: "That step is no longer active.".to_owned(),
+            };
+        }
+
+        let base_field_name = slot_name
+            .split_once('[')
+            .map_or(slot_name.as_str(), |(n, _)| n);
+        let field_type = self
+            .catalog
+            .action(&proposal.calls[step_idx].op)
+            .and_then(|c| c.fields.iter().find(|f| f.name == base_field_name))
+            .map(|f| &f.field_type);
+
+        let slot_val = if let Some(id) = raw_val.strip_prefix("entity:") {
+            let mut entity = EntityHandle {
+                handle: String::new(),
+                kind: String::new(),
+                entity_id: id.to_owned(),
+                title: String::new(),
+                exact: false,
+                last_committed: false,
+                deleted: false,
+            };
+            door.revalidate_entities(std::slice::from_mut(&mut entity));
+            if entity.deleted {
+                state.pending_proposal = Some(proposal);
+                return TurnOutcome::Refused {
+                    reason: "stale_chip".to_owned(),
+                    detail: "This item is no longer available.".to_owned(),
+                };
+            }
+            SlotValue::Handle(Handle::Entity(id.to_owned()))
+        } else if let Some(val) = raw_val.strip_prefix("value:") {
+            SlotValue::Text(val.to_owned())
+        } else if matches!(field_type, Some(FieldType::Bool))
+            && let Ok(b) = raw_val.parse::<bool>()
+        {
+            SlotValue::Bool(b)
+        } else if matches!(field_type, Some(FieldType::Enum(_))) {
+            SlotValue::Enum(raw_val.to_owned())
+        } else {
+            SlotValue::Text(raw_val.to_owned())
+        };
+
+        let slots = &mut proposal.calls[step_idx].slots;
+        if let Some((name, index)) = slot_name.strip_suffix(']').and_then(|s| s.split_once('[')) {
+            let target = index
+                .parse::<usize>()
+                .ok()
+                .and_then(|i| match slots.get_mut(name) {
+                    Some(SlotValue::HandleList(list)) => list.get_mut(i),
+                    _ => None,
+                });
+            let (Some(target), SlotValue::Handle(bound)) = (target, slot_val) else {
+                state.pending_proposal = Some(proposal);
+                return TurnOutcome::Refused {
+                    reason: "stale_chip".to_owned(),
+                    detail: "This choice is no longer available.".to_owned(),
+                };
+            };
+            *target = bound;
+        } else {
+            slots.insert(slot_name, slot_val);
+        }
+
+        proposal
+            .missing_slots
+            .retain(|missing| missing != &slot_key);
+        state.proposal_choices.retain(|choice| {
+            choice
+                .payload
+                .split_once('=')
+                .is_some_and(|(slot, _)| proposal.missing_slots.iter().any(|m| m == slot))
+        });
+
+        if proposal.missing_slots.is_empty() {
+            self.preview_write(proposal.calls, door, state, tz, on_event)
+        } else {
+            proposal.ready = false;
+            proposal.fields = build_proposal_fields(&proposal.calls, None, state, &self.catalog);
+            let next_question = proposal
+                .missing_slots
+                .first()
+                .and_then(|slot| {
+                    let (idx_s, name) = slot.split_once(':')?;
+                    let idx = idx_s.parse::<usize>().ok()?;
+                    let kind = proposal
+                        .calls
+                        .get(idx)?
+                        .op
+                        .split('.')
+                        .next()
+                        .unwrap_or_default();
+                    let base = name.split_once('[').map_or(name, |(n, _)| n);
+                    Some(slot_prompt(kind, base).to_owned())
+                })
+                .unwrap_or_else(|| "A few details are needed to continue.".to_owned());
+            on_event(TurnEvent::Pending(proposal.clone()));
+            state.pending_proposal = Some(proposal.clone());
+            TurnOutcome::Answered {
+                text: next_question,
+                cards: Vec::new(),
+                chips: state.proposal_choices.clone(),
+                guide: None,
+                pending: Some(Box::new(proposal)),
+            }
+        }
+    }
+
+    /// Commits the currently parked ready [`Proposal`] and promotes committed rows to `[LAST_COMMITTED]`.
     ///
     /// # Errors
-    /// Returns an error if no proposal is pending or the vault commit fails.
+    /// Returns an error if no ready proposal is pending or the vault commit fails.
     pub fn confirm_pending(
         &self,
         door: &dyn VaultDoor,
@@ -393,6 +590,9 @@ impl TurnEngine {
             .pending_proposal
             .clone()
             .ok_or_else(|| "no pending proposal to confirm".to_owned())?;
+        if !proposal.ready {
+            return Err("proposal is missing required fields".to_owned());
+        }
         let outcome = door.commit_pending(&proposal, tz)?;
         if let CommitOutcome::Applied {
             line,
@@ -404,7 +604,7 @@ impl TurnEngine {
         Ok(outcome)
     }
 
-    // Single unescape-before-parse site enforced by `tests/unescape_guard.rs`.
+    // Single unescape-before-parse site enforced by `tests/suite/unescape_guard.rs`.
     fn parse_generation(generated: GenerateOutput) -> Result<(ParsedTurn, Option<f32>), String> {
         let unescaped = escape::unescape(&generated.text);
         parse_ir(&unescaped).map(|parsed| (parsed, generated.decision_prob))
@@ -425,79 +625,40 @@ impl TurnEngine {
         on_event: &mut dyn FnMut(TurnEvent),
     ) -> Result<TurnOutcome, ModelError> {
         match parsed.ir {
-            IntentIr::Act(calls) => {
-                if calls.iter().any(|c| c.op.starts_with("locker")) {
-                    return Ok(self.locker_wall_outcome());
-                }
-                if let Some(deleted_handle) = find_deleted_entity_ref(&calls, state) {
-                    return Ok(TurnOutcome::Refused {
-                        reason: "entity_deleted".to_owned(),
-                        detail: format!(
-                            "Referenced item {deleted_handle} was deleted since it was last shown."
-                        ),
-                    });
-                }
-                if is_retract_pending(&calls) {
-                    if !state.retract_pending() {
-                        return Ok(TurnOutcome::Refused {
-                            reason: "no_pending_change".to_owned(),
-                            detail: "There is no change to cancel.".to_owned(),
+            IntentIr::Do(calls) => {
+                let expanded = match self.expand_nested_finds(calls, grounded, door, state, tz) {
+                    Ok(Some(expanded)) => expanded,
+                    Ok(None) => {
+                        return Ok(TurnOutcome::Answered {
+                            text: NOTHING_FOUND.to_owned(),
+                            cards: Vec::new(),
+                            chips: Vec::new(),
+                            guide: None,
+                            pending: None,
                         });
                     }
-                    let text = "Cancelled the pending change.".to_owned();
-                    return Ok(TurnOutcome::Answered {
-                        text,
-                        cards: Vec::new(),
-                        chips: Vec::new(),
-                        guide: None,
-                        pending: None,
-                    });
-                }
-
-                if calls.len() == 1 && calls[0].op == "undo" {
-                    if state.last_undo_calls.is_empty()
-                        || !matches!(
-                            calls[0].slots.get("id"),
-                            Some(SlotValue::Handle(Handle::Undo(_)))
-                        )
-                    {
-                        return Ok(TurnOutcome::Refused {
-                            reason: "undo_unavailable".to_owned(),
-                            detail: "There is no change to undo.".to_owned(),
-                        });
-                    }
-                    return Ok(self.preview_write(
-                        state.last_undo_calls.clone(),
-                        door,
-                        state,
-                        tz,
-                        on_event,
-                    ));
-                }
-                let effective_calls = match merge_pending_revision(&calls, state) {
-                    Ok(calls) => calls,
                     Err(detail) => {
                         return Ok(TurnOutcome::Refused {
-                            reason: "ambiguous_revision".to_owned(),
+                            reason: "query_failed".to_owned(),
                             detail,
                         });
                     }
                 };
-                match resolve_partial_ir(&effective_calls, grounded, state, &self.catalog) {
-                    ResolvedWrite::Draft {
-                        draft,
+                match resolve_partial_ir(&expanded, grounded, state, &self.catalog) {
+                    ResolvedWrite::Incomplete {
+                        proposal,
                         chips,
                         question,
                     } => {
-                        state.pending_proposal = None;
-                        state.pending_draft = Some(draft);
-                        state.draft_choices.clone_from(&chips);
+                        state.pending_proposal = Some((*proposal).clone());
+                        state.proposal_choices.clone_from(&chips);
+                        on_event(TurnEvent::Pending((*proposal).clone()));
                         Ok(TurnOutcome::Answered {
                             text: question,
                             cards: Vec::new(),
                             chips,
                             guide: None,
-                            pending: None,
+                            pending: Some(proposal),
                         })
                     }
                     ResolvedWrite::Complete { calls: resolved } => {
@@ -505,33 +666,71 @@ impl TurnEngine {
                     }
                 }
             }
-            IntentIr::Query(mut query) => {
-                if query.kind == "locker" || query.kind == "locker_item" {
-                    return Ok(self.locker_wall_outcome());
-                }
-                for value in query.filters.values_mut() {
-                    if let SlotValue::Handle(h) = value {
-                        *value = crate::ir::substitute_handle(h, grounded, state);
-                    }
-                }
+            IntentIr::Find(mut query) => {
+                substitute_query_handles(&mut query, grounded, state);
                 Ok(self.run_query(&query, door, state, tz, on_event))
             }
-            IntentIr::Guide(guide_call) => {
-                let Some(known) = self
-                    .catalog
-                    .guide(&guide_call.id)
-                    .filter(|guide| guide.route == guide_call.route)
-                else {
+            IntentIr::More { set } => {
+                let mut filters = BTreeMap::new();
+                filters.insert("dir".to_owned(), SlotValue::Enum("next".to_owned()));
+                let query = QueryCall {
+                    kind: "page".to_owned(),
+                    within: Some(set),
+                    exclude: Vec::new(),
+                    filters,
+                    aggregate: None,
+                    page: Some(CARD_CAP as u32),
+                };
+                Ok(self.run_query(&query, door, state, tz, on_event))
+            }
+            IntentIr::Calc(calc) => {
+                let set_handle = match calc.source {
+                    CalcSource::Set(h) => h,
+                    CalcSource::Find(mut inner) => {
+                        substitute_query_handles(&mut inner, grounded, state);
+                        match door.execute_scoped_query(&inner, state, tz) {
+                            Ok(res) => {
+                                let handle = state.register_working_set(res.working_set);
+                                Handle::Set(handle)
+                            }
+                            Err(detail) => {
+                                return Ok(TurnOutcome::Refused {
+                                    reason: "query_failed".to_owned(),
+                                    detail,
+                                });
+                            }
+                        }
+                    }
+                };
+                let mut filters = BTreeMap::new();
+                if let Some(field) = calc.field {
+                    filters.insert("field".to_owned(), SlotValue::Enum(field));
+                }
+                let query = QueryCall {
+                    kind: "aggregate".to_owned(),
+                    within: Some(set_handle),
+                    exclude: Vec::new(),
+                    filters,
+                    aggregate: Some(calc.op.as_str().to_owned()),
+                    page: None,
+                };
+                Ok(self.run_query(&query, door, state, tz, on_event))
+            }
+            IntentIr::Open(open) => {
+                let Some(known) = self.catalog.guide(&open.id) else {
                     return Ok(TurnOutcome::Refused {
                         reason: "unknown_guide".to_owned(),
                         detail: "That screen is unavailable.".to_owned(),
                     });
                 };
+                if open.id.starts_with("locker") {
+                    return Ok(self.locker_wall_outcome());
+                }
                 let title = known.title.clone();
                 let guide = Guide {
-                    id: guide_call.id.clone(),
+                    id: known.id.clone(),
                     title: title.clone(),
-                    route: guide_call.route.clone(),
+                    route: known.route.clone(),
                 };
                 let chip = Chip {
                     id: format!("open_{}", guide.id),
@@ -539,17 +738,41 @@ impl TurnEngine {
                     kind: ChipKind::OpenRoute,
                     payload: guide.route.clone(),
                 };
-                let text = format!("Open {title} to continue.");
                 Ok(TurnOutcome::Answered {
-                    text,
+                    text: format!("Open {title} to continue."),
                     cards: Vec::new(),
                     chips: vec![chip],
                     guide: Some(guide),
                     pending: None,
                 })
             }
+            IntentIr::Undo => {
+                if state.last_undo_calls.is_empty() {
+                    return Ok(TurnOutcome::Refused {
+                        reason: "undo_unavailable".to_owned(),
+                        detail: "There is no change to undo.".to_owned(),
+                    });
+                }
+                Ok(self.preview_write(state.last_undo_calls.clone(), door, state, tz, on_event))
+            }
+            IntentIr::Cancel => {
+                if !state.retract_pending() {
+                    return Ok(TurnOutcome::Refused {
+                        reason: "no_pending_change".to_owned(),
+                        detail: "There is no change to cancel.".to_owned(),
+                    });
+                }
+                Ok(TurnOutcome::Answered {
+                    text: "Cancelled the pending change.".to_owned(),
+                    cards: Vec::new(),
+                    chips: Vec::new(),
+                    guide: None,
+                    pending: None,
+                })
+            }
             IntentIr::Chat(chat_call) => self.run_chat(
                 &chat_call,
+                grounded,
                 model,
                 door,
                 state,
@@ -561,6 +784,48 @@ impl TurnEngine {
                 on_event,
             ),
         }
+    }
+
+    fn expand_nested_finds(
+        &self,
+        calls: Vec<ActCall>,
+        grounded: &GroundedTurn,
+        door: &dyn VaultDoor,
+        state: &mut SessionState,
+        tz: &str,
+    ) -> Result<Option<Vec<ActCall>>, String> {
+        let mut out = Vec::with_capacity(calls.len());
+        for mut call in calls {
+            let mut replacements = Vec::new();
+            for (key, val) in &call.slots {
+                if let SlotValue::Find(inner) = val {
+                    let mut query = (**inner).clone();
+                    substitute_query_handles(&mut query, grounded, state);
+                    let result = door.execute_scoped_query(&query, state, tz)?;
+                    if result.working_set.total_count == 0 || result.cards.is_empty() {
+                        return Ok(None);
+                    }
+                    state.register_working_set(result.working_set);
+                    let bound = if result.cards.len() == 1 {
+                        SlotValue::Handle(Handle::Entity(result.cards[0].id.clone()))
+                    } else {
+                        SlotValue::HandleList(
+                            result
+                                .cards
+                                .iter()
+                                .map(|c| Handle::Entity(c.id.clone()))
+                                .collect(),
+                        )
+                    };
+                    replacements.push((key.clone(), bound));
+                }
+            }
+            for (key, bound) in replacements {
+                call.slots.insert(key, bound);
+            }
+            out.push(call);
+        }
+        Ok(Some(out))
     }
 
     fn preview_write(
@@ -588,16 +853,33 @@ impl TurnEngine {
                 } else {
                     preview.summary_lines.join("\n")
                 };
-                state.pending_draft = None;
-                state.draft_choices.clear();
-                state.pending_proposal = Some(preview.proposal.clone());
-                on_event(TurnEvent::Pending(preview.proposal.clone()));
+                let mut proposal = preview.proposal;
+                proposal.ready = true;
+                proposal.missing_slots.clear();
+                if proposal.op.is_empty()
+                    && let Some(first) = proposal.calls.first()
+                {
+                    proposal.op.clone_from(&first.op);
+                }
+                if proposal.fields.is_empty() {
+                    proposal.fields =
+                        build_proposal_fields(&proposal.calls, None, state, &self.catalog);
+                }
+                if proposal.editor_route.is_none() {
+                    proposal.editor_route = editor_route_for_op(&proposal.op, &self.catalog);
+                }
+                if proposal.summary_lines.is_empty() {
+                    proposal.summary_lines = preview.summary_lines;
+                }
+                state.proposal_choices.clear();
+                state.pending_proposal = Some(proposal.clone());
+                on_event(TurnEvent::Pending(proposal.clone()));
                 TurnOutcome::Answered {
                     text,
                     cards: Vec::new(),
                     chips: Vec::new(),
                     guide: None,
-                    pending: Some(preview.proposal),
+                    pending: Some(Box::new(proposal)),
                 }
             }
             Err(detail) => TurnOutcome::Refused {
@@ -673,11 +955,9 @@ impl TurnEngine {
                         payload: set_handle,
                     });
                 }
-                let text = match result.summary {
-                    Some(summary) => summary,
-                    None if total == 0 => NOTHING_FOUND.to_owned(),
-                    None => format!("Found {total} {}.", kind_label(&kind, total)),
-                };
+                let text = result
+                    .summary
+                    .unwrap_or_else(|| format_query_summary(query, &kind, total, &result.cards));
                 TurnOutcome::Answered {
                     text,
                     cards: result.cards,
@@ -696,7 +976,8 @@ impl TurnEngine {
     #[allow(clippy::too_many_arguments)]
     fn run_chat(
         &self,
-        chat_call: &ChatCall,
+        chat_call: &crate::ir::ChatCall,
+        grounded: &GroundedTurn,
         model: &dyn Model,
         door: &dyn VaultDoor,
         state: &mut SessionState,
@@ -719,22 +1000,47 @@ impl TurnEngine {
                 dynamic.push('\n');
             }
         }
-        if let Some(ctx) = &chat_call.context {
-            let rows = match door.grounded_cards(ctx, state, tz) {
-                Ok(rows) => rows,
-                Err(detail) => {
-                    return Ok(TurnOutcome::Refused {
-                        reason: "context_unavailable".to_owned(),
-                        detail,
-                    });
+        let context_cards: Option<(Option<u64>, Vec<Card>)> = match &chat_call.source {
+            Some(ChatSource::Handle(ctx)) => {
+                let rows = match door.grounded_cards(ctx, state, tz) {
+                    Ok(rows) => rows,
+                    Err(detail) => {
+                        return Ok(TurnOutcome::Refused {
+                            reason: "context_unavailable".to_owned(),
+                            detail,
+                        });
+                    }
+                };
+                let total = match ctx {
+                    Handle::Set(h) => state.working_set(h).map(|s| s.total_count),
+                    _ => None,
+                };
+                Some((total, rows))
+            }
+            Some(ChatSource::Find(inner)) => {
+                let mut query = inner.clone();
+                substitute_query_handles(&mut query, grounded, state);
+                match door.execute_scoped_query(&query, state, tz) {
+                    Ok(res) => {
+                        let total = res.working_set.total_count;
+                        state.register_working_set(res.working_set);
+                        Some((Some(total), res.cards))
+                    }
+                    Err(detail) => {
+                        return Ok(TurnOutcome::Refused {
+                            reason: "context_unavailable".to_owned(),
+                            detail,
+                        });
+                    }
                 }
-            };
-            if let Handle::Set(h) = ctx
-                && let Some(set) = state.working_set(h)
-            {
+            }
+            None => None,
+        };
+
+        if let Some((total, rows)) = context_cards {
+            if let Some(count) = total {
                 dynamic.push_str(&format!(
-                    "Matching rows: {}. Showing up to {}.\n",
-                    set.total_count, CARD_CAP
+                    "Matching rows: {count}. Showing up to {CARD_CAP}.\n"
                 ));
             }
             for card in rows.iter().take(CARD_CAP) {
@@ -778,126 +1084,6 @@ impl TurnEngine {
             guide: None,
             pending: None,
         })
-    }
-
-    fn apply_draft_chip(
-        &self,
-        chip: &Chip,
-        door: &dyn VaultDoor,
-        state: &mut SessionState,
-        tz: &str,
-        on_event: &mut dyn FnMut(TurnEvent),
-    ) -> TurnOutcome {
-        if !state.draft_choices.iter().any(|offered| offered == chip) {
-            return TurnOutcome::Refused {
-                reason: "stale_chip".to_owned(),
-                detail: "This choice is no longer available.".to_owned(),
-            };
-        }
-        let Some(mut draft) = state.pending_draft.take() else {
-            return TurnOutcome::Refused {
-                reason: "no_pending_draft".to_owned(),
-                detail: "There is no active draft to update.".to_owned(),
-            };
-        };
-        let Some((lhs, raw_val)) = chip.payload.split_once('=') else {
-            state.pending_draft = Some(draft);
-            return TurnOutcome::Refused {
-                reason: "invalid_chip_payload".to_owned(),
-                detail: format!("Malformed chip payload: {}", chip.payload),
-            };
-        };
-        let Some((step_str, slot_name)) = lhs.split_once(':') else {
-            state.pending_draft = Some(draft);
-            return TurnOutcome::Refused {
-                reason: "invalid_chip_payload".to_owned(),
-                detail: format!("Malformed chip slot key: {lhs}"),
-            };
-        };
-        let Ok(step_idx) = step_str.parse::<usize>() else {
-            state.pending_draft = Some(draft);
-            return TurnOutcome::Refused {
-                reason: "invalid_chip_payload".to_owned(),
-                detail: format!("Invalid step index: {step_str}"),
-            };
-        };
-
-        if !draft.missing_slots.iter().any(|missing| missing == lhs)
-            || step_idx >= draft.calls.len()
-        {
-            state.pending_draft = Some(draft);
-            return TurnOutcome::Refused {
-                reason: "stale_chip".to_owned(),
-                detail: "This choice is no longer needed.".to_owned(),
-            };
-        }
-        let slot_val = if let Some(id) = raw_val.strip_prefix("entity:") {
-            let mut entity = EntityHandle {
-                handle: String::new(),
-                kind: String::new(),
-                entity_id: id.to_owned(),
-                title: chip.label.clone(),
-                exact: false,
-                last_committed: false,
-                deleted: false,
-            };
-            door.revalidate_entities(std::slice::from_mut(&mut entity));
-            if entity.deleted {
-                state.pending_draft = Some(draft);
-                return TurnOutcome::Refused {
-                    reason: "stale_chip".to_owned(),
-                    detail: "This item is no longer available.".to_owned(),
-                };
-            }
-            SlotValue::Handle(Handle::Entity(id.to_owned()))
-        } else if let Some(value) = raw_val.strip_prefix("value:") {
-            SlotValue::Text(value.to_owned())
-        } else if let Ok(value) = raw_val.parse::<bool>() {
-            SlotValue::Bool(value)
-        } else {
-            SlotValue::Enum(raw_val.to_owned())
-        };
-        let slots = &mut draft.calls[step_idx].slots;
-        if let Some((name, index)) = slot_name.strip_suffix(']').and_then(|s| s.split_once('[')) {
-            let target = index
-                .parse::<usize>()
-                .ok()
-                .and_then(|i| match slots.get_mut(name) {
-                    Some(SlotValue::HandleList(list)) => list.get_mut(i),
-                    _ => None,
-                });
-            let (Some(target), SlotValue::Handle(bound)) = (target, slot_val) else {
-                state.pending_draft = Some(draft);
-                return TurnOutcome::Refused {
-                    reason: "stale_chip".to_owned(),
-                    detail: "This choice is no longer available.".to_owned(),
-                };
-            };
-            *target = bound;
-        } else {
-            slots.insert(slot_name.to_owned(), slot_val);
-        }
-        draft.missing_slots.retain(|missing| missing != lhs);
-        state.draft_choices.retain(|choice| {
-            choice
-                .payload
-                .split_once('=')
-                .is_some_and(|(slot, _)| draft.missing_slots.iter().any(|missing| missing == slot))
-        });
-
-        if draft.missing_slots.is_empty() {
-            self.preview_write(draft.calls, door, state, tz, on_event)
-        } else {
-            let remaining = draft.missing_slots.join(", ");
-            state.pending_draft = Some(draft);
-            TurnOutcome::Answered {
-                text: format!("Still need: {remaining}."),
-                cards: Vec::new(),
-                chips: state.draft_choices.clone(),
-                guide: None,
-                pending: None,
-            }
-        }
     }
 
     fn advance_working_set(
@@ -961,6 +1147,47 @@ impl TurnEngine {
     }
 }
 
+fn substitute_query_handles(query: &mut QueryCall, grounded: &GroundedTurn, state: &SessionState) {
+    for value in query.filters.values_mut() {
+        if let SlotValue::Handle(h) = value {
+            *value = substitute_handle(h, grounded, state);
+        }
+    }
+}
+
+fn format_query_summary(query: &QueryCall, kind: &str, total: u64, cards: &[Card]) -> String {
+    if let Some(agg) = &query.aggregate {
+        let label = kind_label(kind, total);
+        if let Some(SlotValue::Enum(field) | SlotValue::Text(field)) = query.filters.get("field") {
+            return format!("Computed {agg} of {field} across {total} {label}.");
+        }
+        return format!("Computed {agg} across {total} {label}.");
+    }
+    if total == 0 {
+        return NOTHING_FOUND.to_owned();
+    }
+    let label = kind_label(kind, total);
+    if cards.is_empty() {
+        return format!("Found {total} {label}.");
+    }
+    let preview: Vec<String> = cards.iter().take(3).map(summarize_card).collect();
+    if total == 1 {
+        format!("Found 1 {label}: {}.", preview[0])
+    } else if total as usize <= preview.len() {
+        format!("Found {total} {label}: {}.", preview.join(", "))
+    } else {
+        format!("Found {total} {label}, including {}.", preview.join(", "))
+    }
+}
+
+fn summarize_card(card: &Card) -> String {
+    if card.subtitle.is_empty() {
+        card.title.clone()
+    } else {
+        format!("{} ({})", card.title, card.subtitle)
+    }
+}
+
 pub fn page_chip_id(set: &WorkingSet) -> String {
     let cursor_hash = blake3::hash(set.cursor.as_deref().unwrap_or_default().as_bytes()).to_hex();
     format!("show_more_{}_{}", set.handle, &cursor_hash[..16])
@@ -973,103 +1200,4 @@ fn kind_label(kind: &str, count: u64) -> &str {
         .map_or(if count == 1 { "item" } else { "items" }, |k| {
             if count == 1 { k.name } else { k.plural }
         })
-}
-
-fn find_deleted_entity_ref(calls: &[ActCall], state: &SessionState) -> Option<String> {
-    for call in calls {
-        for val in call.slots.values() {
-            match val {
-                SlotValue::Handle(Handle::Entity(h)) => {
-                    if state
-                        .salience_ring
-                        .iter()
-                        .any(|e| e.handle == *h && e.deleted)
-                    {
-                        return Some(h.clone());
-                    }
-                }
-                SlotValue::HandleList(list) => {
-                    for h in list {
-                        if let Handle::Entity(eh) = h
-                            && state
-                                .salience_ring
-                                .iter()
-                                .any(|e| e.handle == *eh && e.deleted)
-                        {
-                            return Some(eh.clone());
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    None
-}
-
-fn is_retract_pending(calls: &[ActCall]) -> bool {
-    calls.len() == 1
-        && matches!(
-            calls[0].op.as_str(),
-            "proposal.retract" | "pending.retract" | "proposal.cancel" | "cancel"
-        )
-        && calls[0]
-            .slots
-            .values()
-            .any(|v| matches!(v, SlotValue::Handle(Handle::Proposal(_))))
-}
-
-fn merge_pending_revision(calls: &[ActCall], state: &SessionState) -> Result<Vec<ActCall>, String> {
-    let patches: Vec<_> = calls
-        .iter()
-        .filter(|call| {
-            matches!(
-                call.slots.get("id"),
-                Some(SlotValue::Handle(Handle::Proposal(_)))
-            )
-        })
-        .collect();
-    if patches.is_empty() {
-        return Ok(calls.to_vec());
-    }
-    let existing = state
-        .pending_calls()
-        .ok_or("The change is no longer pending.")?;
-    if patches.len() != calls.len() {
-        return Err("Revise the pending change separately from new actions.".to_owned());
-    }
-    let mut merged = existing.to_vec();
-    for patch in patches {
-        let step = if patch.op == "proposal.revise" {
-            let index = match patch.slots.get("step") {
-                Some(SlotValue::Enum(raw)) => {
-                    raw.parse::<usize>().ok().and_then(|n| n.checked_sub(1))
-                }
-                _ => None,
-            };
-            index
-                .and_then(|i| merged.get_mut(i))
-                .ok_or("That step is no longer pending.")?
-        } else {
-            let (kind, "edit") = patch.op.split_once('.').ok_or("Unknown revision.")? else {
-                return Err("Choose a step in the pending change to revise.".to_owned());
-            };
-            let mut matching = merged
-                .iter_mut()
-                .filter(|call| call.op.split('.').next() == Some(kind));
-            let step = matching
-                .next()
-                .ok_or("That item is not in the pending change.")?;
-            if matching.next().is_some() {
-                return Err("Choose which step in the pending change to revise.".to_owned());
-            }
-            step
-        };
-        for (k, v) in &patch.slots {
-            if k != "id" && k != "step" {
-                step.slots.insert(k.clone(), v.clone());
-            }
-        }
-    }
-    Ok(merged)
 }

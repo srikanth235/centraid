@@ -91,7 +91,16 @@ impl ReadCard {
     #[must_use]
     pub fn render_micro_card(&self) -> String {
         let slots: Vec<String> = self.fields.iter().map(FieldCard::render_slot).collect();
-        format!("{}({}) // {}", self.kind, slots.join(", "), self.gloss)
+        if slots.is_empty() {
+            format!("find({}) // {}", self.kind, self.gloss)
+        } else {
+            format!(
+                "find({}, {}) // {}",
+                self.kind,
+                slots.join(", "),
+                self.gloss
+            )
+        }
     }
 }
 
@@ -107,7 +116,7 @@ pub struct GuideCard {
 impl GuideCard {
     #[must_use]
     pub fn render_micro_card(&self) -> String {
-        format!("guide {} route={} // {}", self.id, self.route, self.gloss)
+        format!("open(\"{}\") // {}", self.id, self.gloss)
     }
 }
 
@@ -153,7 +162,7 @@ impl CatalogManifest {
 
     #[must_use]
     pub fn action(&self, op: &str) -> Option<&ActionCard> {
-        self.actions.iter().find(|a| a.op == op)
+        self.actions.iter().find(|a| a.op == op || a.command == op)
     }
 
     #[must_use]

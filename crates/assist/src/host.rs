@@ -207,7 +207,7 @@ impl ModelHost {
             static_prefix: String::new(),
             dynamic_prompt: "<|im_start|>user\nList tasks.<|im_end|>\n<|im_start|>assistant\n"
                 .into(),
-            gbnf_grammar: Some(r#"root ::= "query [task()]" "#.trim_end().to_owned()),
+            gbnf_grammar: Some(r#"root ::= "find(task)" "#.trim_end().to_owned()),
             lora_mode: if candidate.has_adapter() {
                 LoraMode::On
             } else {
@@ -220,7 +220,7 @@ impl ModelHost {
             cancel: CancelFlag::new(),
         };
         let tool = candidate.generate(&req, &mut |_| {})?;
-        let text_ok = tool.text.trim() == "query [task()]";
+        let text_ok = tool.text.trim() == "find(task)";
         let mut vision_ok = paths.mmproj_path.is_none();
         if paths.mmproj_path.is_some() && candidate.has_vision() {
             req.gbnf_grammar = Some(r#"root ::= "red" | "blue""#.to_owned());

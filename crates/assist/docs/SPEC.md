@@ -4,54 +4,58 @@
 
 Centraid Assist is an on-device assistant running `Qwen3.5-0.8B` (`Q4_0` base + `F16` vision `mmproj` + optional `Q4_0`-dequantized Meta-LoRA adapter) inside the phone's Rust core via [`crates/assist-llama`](../../assist-llama/src/lib.rs). Nothing the member says leaves the device.
 
-The compiler uses a bounded history and a 280-token dynamic prompt target. Output length depends on the chosen action. The shipped manifest selects the zero-shot base and vision projector. A trained adapter, independent held-out metrics and physical-phone latency measurements are release targets.
+The compiler uses a bounded history and a split dynamic prompt budget (`380` tokens for Top-8 full candidate micro-cards + `260` tokens for state/values/entities/OCR, `max_tokens = 144`). The shipped manifest selects the zero-shot base and vision projector. A trained adapter, independent held-out metrics and physical-phone latency measurements are release targets.
 
 A turn has four stages.
 
-1. **Pre-Grounder** ([`crates/assist/src/ground.rs`](../src/ground.rs)) — extracts pointer-only handles over user text, on-device OS OCR lines (`ocr_lines`), `CEIX` entities, and `SESSION_STATE`.
-2. **Structured Decode** ([`crates/assist/src/grammar.rs`](../src/grammar.rs), [`crates/assist/src/ir.rs`](../src/ir.rs)) — runs `Qwen3.5-0.8B` at `lora_scale = 1.0` over a disk-backed KV-Cartridge static prefix and Provenance GBNF grammar to emit a compact Unified Partial IR (~14 tokens).
+1. **Pre-Grounder** ([`crates/assist/src/ground/mod.rs`](../src/ground/mod.rs)) — extracts pointer-only handles over verbatim user text, on-device OS OCR lines (`ocr_lines`), `CEIX` entities, and `SESSION_STATE` without mutating user text or stripping optional schema fields.
+2. **Structured Decode** ([`crates/assist/src/grammar.rs`](../src/grammar.rs), [`crates/assist/src/ir.rs`](../src/ir.rs)) — runs `Qwen3.5-0.8B` at `lora_scale = 1.0` over a warm prefix-pinned `LlamaContext` (dual in-RAM `prefix_lora_on` / `prefix_lora_off` snapshots, disk KV-Cartridge on cold load, `ImageCache` deduplicating `mmproj` encodes) and Provenance GBNF grammar to emit a compact composable Python-native call IR.
 3. **Deterministic Execution** ([`crates/core/src/assist/mod.rs`](../../core/src/assist/mod.rs)) — executes:
-   - `act [...]`: real [`crates/domain`](../../domain/src/lib.rs) handlers inside SQLite `SAVEPOINT assist_preview`, rolling back after capturing validation errors, row diffs, pre-image digests, and undo actions. Incomplete slots emit `PendingDraft` + 0-ms Quick-Tap `AssistChip`s.
-   - `query [...]`: indexed SQLite execution (<2 ms) returning an `@s*` paginated working set, up to 6 `AssistCard`s, and a 0-ms `[Show more]` chip when more rows exist.
-   - `guide id route=@screen.*`: returns a guide card with a deep-link route (including all Locker operations).
-   - `chat(?context=@s*|@e*)`: streams a free reply from stock `Qwen3.5-0.8B` at `lora_scale = 0.0`, optionally grounded on `@s*`/`@e*`.
+   - `do(...)`: real [`crates/domain`](../../domain/src/lib.rs) handlers inside a unified `execute_steps` pipeline (`SAVEPOINT assist_preview` dry-run + commit), supporting inline `find(...)` and `@s*` bulk expansion, pre-image digests, and undo actions. Every proposed write renders the same Unified Interactive Proposal Card (`AssistPending` with `ready`, tappable filled & missing/ambiguous `fields`, and optional `editor_route`).
+   - `find(...)` / `more(@s*)` / `calc(...)`: indexed SQLite execution returning an `@s*` paginated working set, up to 6 `AssistCard`s, data-rich deterministic summaries, and a 0-ms `[Show more]` chip when more rows exist.
+   - `open("...")`: deterministic guide card whose title, copy, and `@screen.*` route are owned by Rust (including all Locker operations via `open("locker.wall")`).
+   - `chat()` / `chat(@s*|@e*|find(...))`: fetches grounded vault rows in 1 ms when scoped, then streams a free reply from stock `Qwen3.5-0.8B` at `lora_scale = 0.0` (reusing cached `ImageCache` chunks on photo turns).
+   - `undo()` / `cancel()`: 1-token session control.
 4. **Persistence** — commits the finished turn and serialized `turn_context BLOB` (`SESSION_STATE`) atomically in the vault's chat tables.
 
 ## 2. Token-Optimal Prompt & Handles
 
-- **Static Prefix (KV-Cartridge)**: pre-evaluated once per bundle into a disk-backed KV snapshot (`0` prefill tokens per turn).
-- **Candidate Micro-Cards**: Top-10 BM25 + `embed_tokens`-SIF + sibling-closed candidates derived directly from [`crates/domain`](../../domain/src/lib.rs) in compact notation:
+- **Warm Prefix-Pinned `LlamaContext`**: keeps dual in-RAM sequence snapshots (`prefix_lora_on` and `prefix_lora_off`) so switching `LoRA ON -> LoRA OFF` never contaminates Gated DeltaNet recurrent states; disk KV-Cartridge loads on cold start only.
+- **Candidate Micro-Cards**: Top-8 BM25 + `embed_tokens`-SIF + sibling-closed candidates derived directly from [`crates/domain`](../../domain/src/lib.rs) semantic types (`SemanticType`, `field_label`, `slot_prompt`) with complete compact micro-cards:
   `op(req:type, ?opt:enum[a|b(cue)]) // 5-word gloss`.
-- **Pointer-Only Handles** (the model never copies prose, UUIDs, or long values):
-  - `VALUES`: `@d*` (dates resolved against `tz` and `@d_focus`), `@m*` (money), `@n*` (numbers), `@p*` (phones), `@em*` (emails) over user text, OS OCR lines (2-turn image retention), and `@m_prev*` / `@reply1` from the prior turn.
+- **Pointer-Only Handles** (7 classes; user text and OCR lines remain verbatim):
+  - `VALUES`: `@d*` (dates resolved against `tz` and `@d0`), `@m*` (money, including prior-reply values tagged `(prior reply)`), `@n*` (numbers), `@p*` (phones), `@em*` (emails), `@reply`.
   - `ENTITIES`: `CEIX` matches, screen focus, and an 8-item salience ring (`[#1..#6]` card ordinals, `[EXACT]`, `@?*` homonym groups, `[LAST_COMMITTED]`), revalidated against SQLite at turn start (`[DELETED]` guard).
-  - `STATE`: `@p0` (unconfirmed proposal for in-place revision or retraction), `@u0` (last `AssistUndo`), `@s*` (paginated working sets holding SQL predicate, sort, count, keyset cursor, and up to 1,000 16-byte IDs), `@d_focus`, and only the last 2 turns.
+  - `STATE`: active `Proposal`, last undo, `@s*` paginated working sets, `@d0`, and only the last 2 turns.
 
-## 3. Unified Partial IR, Provenance GBNF & AST Guard
+## 3. Composable Call IR, Provenance GBNF & AST Guard
 
-Four top-level IR forms ([`crates/assist/src/ir.rs`](../src/ir.rs)):
+Eight top-level IR forms ([`crates/assist/src/ir.rs`](../src/ir.rs)):
 
-- `act [op(k=v, ...); ...]` — supports `$1`, `$2` chain references; all fields are optional in grammar so partial intents never fail decoding.
-- `query [...]` — supports `within=@s*`, `exclude=@e*|@s*`, `page`, and `aggregate`.
-- `guide id route=@screen.*` — deterministic navigation card.
-- `chat(?context=@s*|@e*)` — switches to `lora_scale = 0.0` streaming.
+- `do(op(k=v, ...))` — single or multi-step write intent with `$1`/`$2` backrefs and depth-1 composable `find(...)` inside target slots.
+- `find(kind, k=v, ...)` — registers `@s*` working set.
+- `more(@s1)` — next page of `@s1`.
+- `calc(find(...)|@s1, sum|avg|count [, field])` — exact SQLite aggregate in 1 binder pass.
+- `open("locker.wall")` — deterministic navigation card.
+- `chat()` / `chat(@s1)` / `chat(@e1)` / `chat(find(...))` — switches to `lora_scale = 0.0` streaming.
+- `undo()` / `cancel()` — session control.
 
-**Provenance GBNF** ([`crates/assist/src/grammar.rs`](../src/grammar.rs)) restricts typed slots (`money`, `number`, `phone`, `email`, `entity_ref`, `set`) to live handles present in the turn's grounded context. Conditional `beam=2` (when decision probability `< 0.85`) and the **AST Guard** reject self-referential transfers (`from == to`) and duplicate numeric handle reuse.
+**Provenance GBNF** ([`crates/assist/src/grammar.rs`](../src/grammar.rs)) restricts typed slots (`money`, `number`, `phone`, `email`, `entity_ref`, `set`) to live handles present in the turn's grounded context. Mid-stream decision `beam=2` (branching at any low-margin decision token `prob < 0.85` via sequence-state checkpoint with zero second prefill) and `AstGuard` reject Locker reads/writes, nesting depth > 1, self-referential transfers (`from == to`), deleted entities, and duplicate numeric handle reuse.
 
 Rust computes `missing = required \ bound`:
-- Complete bindings -> SQLite `SAVEPOINT` dry-run -> `AssistPending` confirm card.
-- Missing required slots or `@?*` homonym groups -> `PendingDraft` + Quick-Tap `AssistChip`s (`AssistChipTapRequest` merges the tapped value in 0 ms without invoking the model).
+- Complete bindings -> SQLite `SAVEPOINT` dry-run -> ready Proposal Card (`ready = true`).
+- Missing required slots or `@?*` homonym groups -> interactive Proposal Card (`ready = false`, `Confirm` disabled) with tappable filled/missing pills and quick-tap choices (`AssistChipTapRequest` with `field_name` + `value` updates the card in place in 0 ms and promotes it to `SAVEPOINT`-verified ready).
 
 ## 4. SQLite `SAVEPOINT` Dry-Run Preview
 
-There is no shadow-world simulator. [`crates/core/src/assist/mod.rs`](../../core/src/assist/mod.rs) executes the real domain command handlers inside `SAVEPOINT assist_preview`, inspects real validation errors, row diffs, pre-image digests, and undo records, and rolls back the savepoint.
+There is no shadow-world simulator. [`crates/core/src/assist/door.rs`](../../core/src/assist/door.rs) runs one unified `execute_steps` path over real domain command handlers inside `SAVEPOINT assist_preview`, captures real validation errors, row diffs, pre-image digests, and undo records, and rolls back the savepoint.
 
-When the member taps `[Confirm]` (`AssistConfirmRequest`), the core re-verifies pre-image digests against live rows, commits atomically, and promotes the touched rows to `[LAST_COMMITTED]` and `@u0`. If any row moved in the meantime, confirm returns `ASSIST_SETTLE_OUTCOME_STALE` and writes nothing.
+When the member taps `[Confirm]` (`AssistConfirmRequest`), the core re-verifies pre-image digests against live rows, commits atomically, and promotes the touched rows to `[LAST_COMMITTED]`. If any row moved in the meantime, confirm returns `ASSIST_SETTLE_OUTCOME_STALE` and writes nothing.
 
 ## 5. Locker & Prompt-Injection Confinement
 
 - **Zero-Width Escaping** ([`crates/assist/src/escape.rs`](../src/escape.rs)): every vault string and OCR line is escaped before entering a prompt so no control or user-defined special token of the pinned base model can survive.
-- **Locker Isolation**: Locker secrets never touch `CEIX`, prompts, or chat transcripts. All Locker reads, creates, and edits route via `guide locker.* route=@screen.locker`.
+- **Locker Isolation**: Locker secrets never touch `CEIX`, prompts, or chat transcripts. All Locker reads, creates, and edits route via `open("locker.wall")` (or `open("locker.*")`).
 
 ## 6. Cadence-Agnostic Bundles & Embedded Lineage
 

@@ -411,6 +411,7 @@ struct ChatChangeCard: View {
     let onTap: (String) -> Void
 
     private var done: Bool { change.state == .done }
+    private var interactive: Bool { change.state == .proposed || change.state == .needsInput }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -421,10 +422,13 @@ struct ChatChangeCard: View {
             ForEach(Array(change.steps.enumerated()), id: \.offset) { _, step in
                 stepRow(step).padding(.top, 8)
             }
+            if !change.fields.isEmpty {
+                fieldsSection.padding(.top, 10)
+            }
             if !change.remaining.isEmpty {
                 Text(change.remaining).kitType(.meta).foregroundStyle(Surface.meta)
             }
-            if change.state == .proposed, !change.actions.isEmpty {
+            if interactive, !change.actions.isEmpty {
                 HStack(spacing: 8) {
                     ForEach(Array(change.actions.enumerated()), id: \.offset) { index, action in
                         Button { onTap(action.selectorID) } label: {
@@ -442,6 +446,20 @@ struct ChatChangeCard: View {
                 }
                 .padding(.top, 12)
             }
+            if interactive, change.hasOpenEditor, !change.openEditor.label.isEmpty {
+                Button { onTap(change.openEditor.selectorID) } label: {
+                    Text(change.openEditor.label)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Surface.ink)
+                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .background(Surface.card, in: Capsule())
+                        .overlay(Capsule().stroke(Surface.border, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .disabled(!change.openEditor.enabled)
+                .accessibilityIdentifier(change.openEditor.selectorID)
+                .padding(.top, 8)
+            }
             if !change.note.isEmpty {
                 Text(change.note)
                     .font(.system(size: 13))
@@ -456,12 +474,81 @@ struct ChatChangeCard: View {
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Surface.border, lineWidth: 1))
     }
 
+    private var fieldsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            KitWrapLayout(spacing: 6, lineSpacing: 6) {
+                ForEach(Array(change.fields.enumerated()), id: \.offset) { _, field in
+                    fieldPill(field)
+                }
+            }
+            ForEach(Array(change.fields.enumerated()), id: \.offset) { _, field in
+                if !field.question.isEmpty || !field.choices.isEmpty {
+                    let attention = field.missing || field.ambiguous
+                    VStack(alignment: .leading, spacing: 6) {
+                        if !field.question.isEmpty {
+                            Text(field.question)
+                                .font(.system(size: 13))
+                                .foregroundStyle(attention ? StateColor.amber.text : Surface.meta)
+                        }
+                        if !field.choices.isEmpty {
+                            KitWrapLayout(spacing: 6, lineSpacing: 6) {
+                                ForEach(field.choices, id: \.selectorID) { choice in
+                                    Button { onTap(choice.selectorID) } label: {
+                                        Text(choice.label)
+                                            .font(.system(size: 13, weight: .semibold))
+                                            .foregroundStyle(Surface.ink)
+                                            .padding(.horizontal, 12)
+                                            .padding(.vertical, 6)
+                                            .frame(minHeight: 36)
+                                            .background(Surface.card, in: Capsule())
+                                            .overlay(Capsule().stroke(Surface.border, lineWidth: 1))
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(!choice.enabled)
+                                    .accessibilityIdentifier(choice.selectorID)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func fieldPill(_ field: Centraid_Core_V1_RoomChatChangeField) -> some View {
+        let attention = field.missing || field.ambiguous
+        let text = if !field.label.isEmpty && !field.value.isEmpty {
+            "\(field.label): \(field.value)"
+        } else if !field.label.isEmpty {
+            field.label
+        } else {
+            field.value
+        }
+        let pill = Text(text)
+            .font(.system(size: 13, weight: attention ? .semibold : .regular))
+            .foregroundStyle(attention ? StateColor.amber.text : Surface.ink)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(attention ? StateColor.amber.tint : Surface.fill, in: Capsule())
+            .overlay(Capsule().stroke(attention ? StateColor.amber.fill : Surface.line, lineWidth: 1))
+        if field.hasAction {
+            Button { onTap(field.action.selectorID) } label: { pill }
+                .buttonStyle(.plain)
+                .disabled(!field.action.enabled)
+                .accessibilityIdentifier(field.action.selectorID)
+        } else {
+            pill
+        }
+    }
+
     private func primaryFill(_ action: Centraid_Core_V1_RoomAction) -> Color {
-        change.destructive || action.destructive ? StateColor.red.fill : AppAccent("").fill
+        if !action.enabled { return Surface.border }
+        return change.destructive || action.destructive ? StateColor.red.fill : AppAccent("").fill
     }
 
     private func primaryText(_ action: Centraid_Core_V1_RoomAction) -> Color {
-        AppAccent("").onFill
+        action.enabled ? AppAccent("").onFill : Surface.meta
     }
 
     private func stepRow(_ step: Centraid_Core_V1_RoomChatChangeStep) -> some View {

@@ -297,6 +297,22 @@ impl CalendarRow {
 
 pub const TRASH: Read<Trashed> = trash!("calendar.trash", "'event', 'calendar'");
 
+/// The events that went to the trash with one calendar: the count its Trash row names.
+pub const TRASHED_CALENDAR_EVENTS: Read<i64> = read(
+    ReadDecl {
+        name: "calendar.trashed_calendar_events",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) AS count FROM entity e INDEXED BY entity_by_home \
+              WHERE e.parent_id = :calendar_id AND e.kind = 'event' AND e.trashed_by = :calendar_id",
+        params: &[param("calendar_id", ParamTy::Id)],
+        reads: &["entity"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get("count"),
+);
+
 pub const EVENT_START: Read<String> = read(
     ReadDecl {
         name: "calendar.event_start",
@@ -681,6 +697,7 @@ pub const CALENDAR_BY_ID: Read<CalendarRow> = read(
 pub const READS: &[ReadDecl] = &[
     EVENT_START.decl,
     TRASH.decl,
+    TRASHED_CALENDAR_EVENTS.decl,
     TODAY_SHORT.decl,
     TODAY_LONG.decl,
     RANGE_SHORT.decl,

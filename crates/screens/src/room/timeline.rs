@@ -193,12 +193,19 @@ fn day_heading(door: &dyn Door, instant: &str) -> String {
 
 /// `Today · 09:15`.
 fn page_title(door: &dyn Door, instant: &str) -> String {
+    let day = local_day(door, instant);
+    let today = door.today();
+    let near = [0, 1, -1]
+        .iter()
+        .any(|shift| civil::plus_days(&today, *shift).as_deref() == Some(day.as_str()));
+    let heading = if near {
+        civil::relative_day(EN, &day, &today)
+    } else {
+        civil::short_day(EN, &day)
+    };
     fill(
         &shared::version_when(EN),
-        &[
-            ("day", &day_heading(door, instant)),
-            ("time", &clock(door, instant)),
-        ],
+        &[("day", &heading), ("time", &clock(door, instant))],
     )
 }
 

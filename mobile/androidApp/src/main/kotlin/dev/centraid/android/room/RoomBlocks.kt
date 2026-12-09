@@ -2064,6 +2064,7 @@ internal fun RoomMenuBlock(
                     label = item.label,
                     iconKey = item.icon.takeIf { it.isNotEmpty() },
                     detail = item.secondary,
+                    value = item.value_,
                     chevron = item.chevron || item.submenu.isNotEmpty(),
                     destructive = item.destructive,
                     selected = item.checked,

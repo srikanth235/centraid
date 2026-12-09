@@ -32,7 +32,7 @@ fn people_card(b: &mut Build<'_>, sentence: String) -> wire::RoomBlock {
         b,
         first::FirstOpen {
             app: "people",
-            icon: "Users",
+            icon: "AddressBook",
             hue: "people",
             sentence,
             action: Some((
@@ -879,7 +879,7 @@ impl RoomScreen for TouchPage {
                 &words::add_person(EN),
                 Handler::Open(NEW_PERSON.to_owned()),
             );
-        frame = frame.band(people_band(b, TOUCH));
+        frame = frame.band(people_band(b, TOUCH)).outline_add_keys();
         let read = read_person_pages_up_to(b, &reads::ROSTER, Args::new(), MAX_ROSTER_PEOPLE)
             .and_then(|roster| {
                 let recent = b.run(&reads::RECENT_TOUCHES, &Args::new())?;
@@ -1353,7 +1353,8 @@ impl RoomScreen for PeopleList {
                 &words::add_person(EN),
                 Handler::Open(NEW_PERSON.to_owned()),
             )
-            .search(&mut b.sel, b.ui, &words::search_placeholder(EN));
+            .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
+            .outline_add_keys();
 
         if !b.ui.selecting() {
             frame = frame.band(people_band(b, PEOPLE));

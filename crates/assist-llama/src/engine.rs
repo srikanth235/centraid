@@ -2,11 +2,12 @@
 //!
 //! Supports:
 //! - Unified `(base, mmproj, adapter)` bundle loading via [`BundlePaths`].
-//! - Dynamic per-pass [`LoraMode::On`] (`lora_scale = 1.0`) vs [`LoraMode::Off`]
-//!   (`lora_scale = 0.0`) without reloading base weights.
-//! - Disk-backed static-prefix KV-Cartridge snapshot/restore via [`CartridgeStore`].
-//! - GBNF grammar + greedy/conditional-`beam=2` decision probability sampling.
-//! - Cooperative cancellation across `mtmd` vision encoding, prefill chunks, and token decode.
+//! - One warm prefix-pinned [`LlamaContext`] with dual in-RAM snapshots (`prefix_lora_on` and
+//!   `prefix_lora_off`) to prevent Gated DeltaNet recurrent-state contamination across LoRA modes.
+//! - Disk-backed static-prefix KV-Cartridge via [`CartridgeStore`] on cold load only.
+//! - Single-encode LRU [`ImageCache`] keyed by blake3 hash of `VisionInput.bytes`.
+//! - GBNF grammar + mid-stream low-margin decision-point checkpointing (`prob < 0.85`) so
+//!   `alternate()` branches with zero second prompt prefill.
 
 use std::num::NonZeroU32;
 use std::path::Path;
@@ -30,12 +31,16 @@ use llama_cpp_2::sampling::LlamaSampler;
 use llama_cpp_2::token::LlamaToken;
 use llama_cpp_2::token::data::LlamaTokenData;
 use llama_cpp_2::token::data_array::LlamaTokenDataArray;
-use llama_cpp_2::{LogOptions, send_logs_to_tracing};
+use llama_cpp_2::{LlamaStateSeqFlags, LogOptions, SeqState, send_logs_to_tracing};
 
 use crate::Config;
 use crate::adapter;
+use crate::cache::{
+    DECISION_PROB_THRESHOLD, DecisionCheckpoint, EngineCounters, EngineStats, ImageCache,
+    PrefixCache, request_fingerprint,
+};
 use crate::cartridge::CartridgeStore;
-use crate::generate::{Backend, MEDIA_MARKER, run_observed};
+use crate::generate::{Backend, MEDIA_MARKER, SampleResult, run_from_checkpoint, run_observed};
 use crate::sampling;
 use crate::token_embeddings::TokenEmbeddings;
 
@@ -60,10 +65,12 @@ fn free_every_model_at_exit() {
         extern "C" fn free_models() {
             let live = LIVE.lock().unwrap_or_else(PoisonError::into_inner);
             for model in live.iter().filter_map(Weak::upgrade) {
-                let mut weights = model.weights.lock().unwrap_or_else(PoisonError::into_inner);
-                *model.vision.lock().unwrap_or_else(PoisonError::into_inner) = None;
-                *model.adapter.lock().unwrap_or_else(PoisonError::into_inner) = None;
-                *weights = None;
+                model
+                    .image_cache
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clear();
+                *model.loaded.lock().unwrap_or_else(PoisonError::into_inner) = None;
             }
         }
         unsafe extern "C" {
@@ -125,13 +132,14 @@ impl ModelLoader for LlamaLoader {
         } else {
             params
         };
-        let weights =
+        let mut weights = Box::new(
             Weights::load_from_file(backend, &paths.base_path, &params).map_err(|error| {
                 ModelError::Engine(format!("llama.cpp could not read base: {error}"))
-            })?;
+            })?,
+        );
 
         let vision = match &paths.mmproj_path {
-            Some(mmproj) => Some(open_vision(weights_ref(&weights), mmproj, &self.config)?),
+            Some(mmproj) => Some(open_vision(&weights, mmproj, &self.config)?),
             None => None,
         };
         let adapter = match &paths.adapter_path {
@@ -151,7 +159,7 @@ impl ModelLoader for LlamaLoader {
                     adapter::verify_gguf_lineage(file, expected)
                         .map_err(|e| failed("adapter lineage", e))?;
                 }
-                Some(attach(&weights, file)?)
+                Some(attach(&mut weights, file)?)
             }
             None => None,
         };
@@ -159,9 +167,14 @@ impl ModelLoader for LlamaLoader {
 
         let model = Arc::new(LlamaModel {
             backend,
-            vision: Mutex::new(vision),
-            adapter: Mutex::new(adapter),
-            weights: Mutex::new(Some(weights)),
+            loaded: Mutex::new(Some(LoadedModel {
+                warm: None,
+                vision,
+                adapter,
+                weights,
+            })),
+            image_cache: Mutex::new(ImageCache::default()),
+            stats: EngineCounters::new(),
             cartridge,
             base_digest: address(&paths.base_path).map(str::to_owned),
             adapter_digest: paths
@@ -180,10 +193,6 @@ impl ModelLoader for LlamaLoader {
         free_every_model_at_exit();
         Ok(model)
     }
-}
-
-const fn weights_ref(w: &Weights) -> &Weights {
-    w
 }
 
 fn open_vision(
@@ -211,7 +220,7 @@ fn open_vision(
     Ok(ctx)
 }
 
-fn attach(weights: &Weights, file: &Path) -> Result<Attached, ModelError> {
+fn attach(weights: &mut Weights, file: &Path) -> Result<Attached, ModelError> {
     let architecture = weights
         .meta_val_str("general.architecture")
         .map_err(|error| ModelError::Engine(format!("model names no architecture: {error}")))?;
@@ -227,16 +236,104 @@ struct Attached {
     handle: LlamaLoraAdapter,
 }
 
-// SAFETY: `LlamaLoraAdapter` is owned by `Weights` and only accessed while `LlamaModel::weights` is locked.
+// SAFETY: `LlamaLoraAdapter` is owned by `LoadedModel::weights` and only accessed while
+// `LlamaModel::loaded` is locked.
 unsafe impl Send for Attached {}
 
-/// A loaded on-device llama.cpp model with optional vision projector, LoRA adapter, and KV-Cartridge store.
+struct CachedImage {
+    chunks: MtmdInputChunks,
+    tokens: u32,
+}
+
+struct WarmContext {
+    context: LlamaContext<'static>,
+    batch: LlamaBatch<'static>,
+    active_lora: Option<LoraMode>,
+    prefix_cache: PrefixCache<SeqState>,
+    decision_checkpoint: Option<DecisionCheckpoint<SeqState, LlamaToken>>,
+}
+
+struct LoadedModel {
+    // Declared before `weights` so `LlamaContext`, `MtmdContext`, and `LlamaLoraAdapter`
+    // always drop before the `llama_model` they point to.
+    warm: Option<WarmContext>,
+    vision: Option<MtmdContext>,
+    adapter: Option<Attached>,
+    weights: Box<Weights>,
+}
+
+impl LoadedModel {
+    fn ensure_warm(
+        &mut self,
+        backend: &'static LlamaBackend,
+        config: &Config,
+    ) -> Result<(), ModelError> {
+        if self.warm.is_some() {
+            return Ok(());
+        }
+        // SAFETY: `self.weights` is heap-allocated in `Box<Weights>` and declared after
+        // `self.warm`, so `self.warm` (and its `LlamaContext`) always drops before `self.weights`.
+        let weights_ref: &'static Weights = unsafe { &*std::ptr::from_ref(self.weights.as_ref()) };
+        let context = weights_ref
+            .new_context(
+                backend,
+                LlamaContextParams::default()
+                    .with_n_ctx(NonZeroU32::new(config.context))
+                    .with_n_batch(config.chunk)
+                    .with_n_ubatch(config.chunk)
+                    .with_n_threads(config.threads())
+                    .with_n_threads_batch(config.threads())
+                    .with_offload_kqv(config.gpu_layers > 0)
+                    .with_op_offload(config.gpu_layers > 0),
+            )
+            .map_err(|error| failed("context would not open", error))?;
+        let chunk = (config.chunk as usize).max(1);
+        self.warm = Some(WarmContext {
+            context,
+            batch: LlamaBatch::new(chunk, 1),
+            active_lora: None,
+            prefix_cache: PrefixCache::new(),
+            decision_checkpoint: None,
+        });
+        Ok(())
+    }
+}
+
+fn apply_lora_mode(
+    warm: &mut WarmContext,
+    adapter: Option<&mut Attached>,
+    requested: LoraMode,
+) -> Result<LoraMode, ModelError> {
+    let effective = if adapter.is_some() && requested == LoraMode::On {
+        LoraMode::On
+    } else {
+        LoraMode::Off
+    };
+    if warm.active_lora != Some(effective) {
+        if let Some(attached) = adapter {
+            match effective {
+                LoraMode::On => warm
+                    .context
+                    .lora_adapter_set(&mut attached.handle, 1.0)
+                    .map_err(|error| failed("adapter would not activate", error))?,
+                LoraMode::Off => warm
+                    .context
+                    .lora_adapter_remove(&mut attached.handle)
+                    .map_err(|error| failed("adapter would not deactivate", error))?,
+            }
+        }
+        warm.active_lora = Some(effective);
+    }
+    Ok(effective)
+}
+
+/// A loaded on-device llama.cpp model with a warm context, dual RAM prefix snapshots,
+/// single-encode LRU vision cache, and optional disk KV-Cartridge store.
 pub struct LlamaModel {
     backend: &'static LlamaBackend,
-    // Declared before `weights` so projector and adapter drop before base weights.
-    vision: Mutex<Option<MtmdContext>>,
-    adapter: Mutex<Option<Attached>>,
-    weights: Mutex<Option<Weights>>,
+    loaded: Mutex<Option<LoadedModel>>,
+    image_cache: Mutex<ImageCache<CachedImage>>,
+    stats: EngineCounters,
     cartridge: Option<CartridgeStore>,
     base_digest: Option<String>,
     adapter_digest: Option<String>,
@@ -247,11 +344,39 @@ pub struct LlamaModel {
 impl LlamaModel {
     #[must_use]
     pub fn parameters(&self) -> u64 {
-        self.weights
+        self.loaded
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
-            .map_or(0, Weights::n_params)
+            .map_or(0, |m| m.weights.n_params())
+    }
+
+    #[must_use]
+    pub fn stats(&self) -> EngineStats {
+        self.stats.snapshot()
+    }
+
+    pub fn reset_stats(&self) {
+        self.stats.reset();
+    }
+
+    /// Drops in-RAM prefix snapshots, decision checkpoints, and cached vision chunks
+    /// (called on memory pressure or unload).
+    pub fn clear_memory_caches(&self) {
+        self.image_cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+        if let Some(loaded) = self
+            .loaded
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_mut()
+            && let Some(warm) = loaded.warm.as_mut()
+        {
+            warm.prefix_cache.clear();
+            warm.decision_checkpoint = None;
+        }
     }
 }
 
@@ -260,23 +385,26 @@ impl std::fmt::Debug for LlamaModel {
         f.debug_struct("LlamaModel")
             .field("parameters", &self.parameters())
             .field("config", &self.config)
+            .field("stats", &self.stats())
             .finish()
     }
 }
 
 impl Model for LlamaModel {
     fn has_vision(&self) -> bool {
-        self.vision
+        self.loaded
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .is_some()
+            .as_ref()
+            .is_some_and(|m| m.vision.is_some())
     }
 
     fn has_adapter(&self) -> bool {
-        self.adapter
+        self.loaded
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .is_some()
+            .as_ref()
+            .is_some_and(|m| m.adapter.is_some())
     }
 
     fn generate(
@@ -289,6 +417,85 @@ impl Model for LlamaModel {
     }
 
     fn alternate(&self, request: &GenerateRequest) -> Result<Option<GenerateOutput>, ModelError> {
+        if request.cancel.is_cancelled() {
+            return Err(ModelError::Cancelled);
+        }
+        let fingerprint = request_fingerprint(request);
+        {
+            let mut guard = self.loaded.lock().unwrap_or_else(PoisonError::into_inner);
+            let loaded = guard
+                .as_mut()
+                .ok_or_else(|| ModelError::Engine("model was freed at process exit".to_owned()))?;
+            if let Some(warm) = loaded.warm.as_mut()
+                && warm
+                    .decision_checkpoint
+                    .as_ref()
+                    .is_some_and(|cp| cp.request_fingerprint == fingerprint)
+            {
+                let cp = warm
+                    .decision_checkpoint
+                    .clone()
+                    .expect("checked is_some above");
+                let effective_lora =
+                    apply_lora_mode(warm, loaded.adapter.as_mut(), request.lora_mode)?;
+                warm.context.clear_kv_cache();
+                warm.context
+                    .state_seq_set(&cp.state, 0)
+                    .map_err(|error| failed("checkpoint restore", error))?;
+
+                let mut grammar = request
+                    .gbnf_grammar
+                    .as_deref()
+                    .map(|g| LlamaSampler::grammar(&loaded.weights, g, "root"))
+                    .transpose()
+                    .map_err(|error| failed("grammar was refused", error))?;
+                if let Some(g) = grammar.as_mut() {
+                    for &tok in &cp.prefix_tokens {
+                        if !loaded.weights.vocab().is_eog(tok) {
+                            g.accept(tok);
+                        }
+                    }
+                    if !loaded.weights.vocab().is_eog(cp.second_token) {
+                        g.accept(cp.second_token);
+                    }
+                }
+
+                let mut image_cache = self
+                    .image_cache
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                let context_size = warm.context.n_ctx();
+                let mut session = Session {
+                    weights: &loaded.weights,
+                    vision: loaded.vision.as_mut(),
+                    warm,
+                    image_cache: &mut image_cache,
+                    stats: &self.stats,
+                    cartridge: None,
+                    effective_lora,
+                    request_fingerprint: fingerprint,
+                    force_branch_on_first_choice: false,
+                    branched: true,
+                    active_image_key: None,
+                    grammar,
+                    chunk: self.config.chunk as usize,
+                    context_size,
+                    position: cp.position,
+                };
+                let output = run_from_checkpoint(
+                    &mut session,
+                    request,
+                    &cp.prefix_text,
+                    cp.second_token,
+                    cp.second_prob,
+                    cp.step,
+                    cp.prompt_tokens,
+                    &mut |_| {},
+                )?;
+                return Ok(Some(output));
+            }
+        }
+
         let (output, branched) = self.generate_branch(request, &mut |_| {}, true, &mut |_| {})?;
         Ok(branched.then_some(output))
     }
@@ -323,9 +530,10 @@ impl Model for LlamaModel {
     }
 
     fn token_count(&self, text: &str) -> Option<usize> {
-        let held = self.weights.lock().unwrap_or_else(PoisonError::into_inner);
+        let held = self.loaded.lock().unwrap_or_else(PoisonError::into_inner);
         Some(
             held.as_ref()?
+                .weights
                 .vocab()
                 .tokenize(text.as_bytes(), false, true)
                 .len(),
@@ -333,9 +541,10 @@ impl Model for LlamaModel {
     }
 
     fn token_embedding(&self, word: &str) -> Option<Vec<f32>> {
-        let held = self.weights.lock().unwrap_or_else(PoisonError::into_inner);
+        let held = self.loaded.lock().unwrap_or_else(PoisonError::into_inner);
         let ids = held
             .as_ref()?
+            .weights
             .vocab()
             .tokenize(word.as_bytes(), false, false);
         self.embeddings
@@ -349,21 +558,62 @@ impl LlamaModel {
         &self,
         request: &GenerateRequest,
         on_token: &mut dyn FnMut(&str),
-        alternate: bool,
+        force_branch: bool,
         observer: &mut dyn FnMut(LlamaToken),
     ) -> Result<(GenerateOutput, bool), ModelError> {
         if request.cancel.is_cancelled() {
             return Err(ModelError::Cancelled);
         }
-        let held = self.weights.lock().unwrap_or_else(PoisonError::into_inner);
-        let weights = held
-            .as_ref()
+        let mut guard = self.loaded.lock().unwrap_or_else(PoisonError::into_inner);
+        let loaded = guard
+            .as_mut()
             .ok_or_else(|| ModelError::Engine("model was freed at process exit".to_owned()))?;
-        let vision = self.vision.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut attached = self.adapter.lock().unwrap_or_else(PoisonError::into_inner);
-        let adapter_handle = attached.as_mut().map(|a| &mut a.handle);
-        let mut session = Session::open(self, weights, vision.as_ref(), adapter_handle, request)?;
-        session.alternate = alternate;
+        if request.vision.is_some() && loaded.vision.is_none() {
+            return Err(ModelError::VisionAbsent);
+        }
+        loaded.ensure_warm(self.backend, &self.config)?;
+        let warm = loaded.warm.as_mut().expect("warm context initialized");
+        let effective_lora = apply_lora_mode(warm, loaded.adapter.as_mut(), request.lora_mode)?;
+        warm.context.clear_kv_cache();
+        if !force_branch {
+            warm.decision_checkpoint = None;
+        }
+
+        let grammar = request
+            .gbnf_grammar
+            .as_deref()
+            .map(|g| LlamaSampler::grammar(&loaded.weights, g, "root"))
+            .transpose()
+            .map_err(|error| failed("grammar was refused", error))?;
+
+        let cartridge = self.cartridge.as_ref().map(|s| {
+            CartridgeStore::new(
+                s.dir()
+                    .join(if grammar.is_some() { "router" } else { "chat" }),
+            )
+        });
+        let context_size = warm.context.n_ctx();
+        let mut image_cache = self
+            .image_cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut session = Session {
+            weights: &loaded.weights,
+            vision: loaded.vision.as_mut(),
+            warm,
+            image_cache: &mut image_cache,
+            stats: &self.stats,
+            cartridge,
+            effective_lora,
+            request_fingerprint: request_fingerprint(request),
+            force_branch_on_first_choice: force_branch,
+            branched: false,
+            active_image_key: None,
+            grammar,
+            chunk: self.config.chunk as usize,
+            context_size,
+            position: 0,
+        };
         let output = run_observed(&mut session, request, on_token, observer)?;
         Ok((output, session.branched))
     }
@@ -375,88 +625,20 @@ fn failed(what: &str, error: impl std::fmt::Display) -> ModelError {
 
 struct Session<'m> {
     weights: &'m Weights,
-    vision: Option<&'m MtmdContext>,
+    vision: Option<&'m mut MtmdContext>,
+    warm: &'m mut WarmContext,
+    image_cache: &'m mut ImageCache<CachedImage>,
+    stats: &'m EngineCounters,
     cartridge: Option<CartridgeStore>,
-    alternate: bool,
+    effective_lora: LoraMode,
+    request_fingerprint: [u8; 32],
+    force_branch_on_first_choice: bool,
     branched: bool,
-    prepared_image: Option<MtmdInputChunks>,
-    context: LlamaContext<'m>,
-    batch: LlamaBatch<'m>,
+    active_image_key: Option<[u8; 32]>,
     grammar: Option<LlamaSampler>,
     chunk: usize,
     context_size: u32,
     position: i32,
-    step: u32,
-}
-
-impl<'m> Session<'m> {
-    fn open(
-        model: &'m LlamaModel,
-        weights: &'m Weights,
-        vision: Option<&'m MtmdContext>,
-        adapter: Option<&mut LlamaLoraAdapter>,
-        request: &GenerateRequest,
-    ) -> Result<Self, ModelError> {
-        if request.vision.is_some() && vision.is_none() {
-            return Err(ModelError::VisionAbsent);
-        }
-        let config = &model.config;
-        let context = weights
-            .new_context(
-                model.backend,
-                LlamaContextParams::default()
-                    .with_n_ctx(NonZeroU32::new(config.context))
-                    .with_n_batch(config.chunk)
-                    .with_n_ubatch(config.chunk)
-                    .with_n_threads(config.threads())
-                    .with_n_threads_batch(config.threads())
-                    .with_offload_kqv(config.gpu_layers > 0)
-                    .with_op_offload(config.gpu_layers > 0),
-            )
-            .map_err(|error| failed("context would not open", error))?;
-
-        // Dynamic per-pass LoRA switching without reloading base weights: 1.0 when On, 0.0 when Off.
-        if let Some(adapter) = adapter {
-            let scale = match request.lora_mode {
-                LoraMode::On => 1.0,
-                LoraMode::Off => 0.0,
-            };
-            if scale > 0.0 {
-                context
-                    .lora_adapter_set(adapter, scale)
-                    .map_err(|error| failed("adapter would not activate", error))?;
-            }
-        }
-
-        let grammar = request
-            .gbnf_grammar
-            .as_deref()
-            .map(|grammar| LlamaSampler::grammar(weights, grammar, "root"))
-            .transpose()
-            .map_err(|error| failed("grammar was refused", error))?;
-
-        let chunk = config.chunk as usize;
-        Ok(Self {
-            weights,
-            vision,
-            cartridge: model.cartridge.as_ref().map(|s| {
-                CartridgeStore::new(
-                    s.dir()
-                        .join(if grammar.is_some() { "router" } else { "chat" }),
-                )
-            }),
-            alternate: false,
-            branched: false,
-            prepared_image: None,
-            context_size: context.n_ctx(),
-            context,
-            batch: LlamaBatch::new(chunk.max(1), 1),
-            grammar,
-            chunk,
-            position: 0,
-            step: 0,
-        })
-    }
 }
 
 impl Backend for Session<'_> {
@@ -476,111 +658,209 @@ impl Backend for Session<'_> {
 
     fn restore_prefix(
         &mut self,
-        key: &KvCartridgeKey,
+        _mode: LoraMode,
+        hash: [u8; 32],
+        key: Option<&KvCartridgeKey>,
         prefix_tokens: &[LlamaToken],
     ) -> Result<bool, ModelError> {
-        let Some(store) = &self.cartridge else {
-            return Ok(false);
-        };
-        let Some(path) = store.lookup(key) else {
-            return Ok(false);
-        };
-        match self.context.state_load_file(&path, prefix_tokens.len()) {
-            Ok(loaded) if loaded == prefix_tokens => {
-                self.position = i32::try_from(prefix_tokens.len()).unwrap_or(i32::MAX);
-                Ok(true)
-            }
-            _ => {
-                store.invalidate(key);
-                Ok(false)
+        let count = u32::try_from(prefix_tokens.len()).unwrap_or(u32::MAX);
+        if let Some(state) = self.warm.prefix_cache.get(self.effective_lora, hash, count) {
+            self.warm.context.clear_kv_cache();
+            self.warm
+                .context
+                .state_seq_set(state, 0)
+                .map_err(|error| failed("prefix snapshot restore", error))?;
+            self.position = i32::try_from(prefix_tokens.len()).unwrap_or(i32::MAX);
+            self.stats.record_prefix_cache_hit();
+            return Ok(true);
+        }
+
+        if let (Some(store), Some(key)) = (&self.cartridge, key)
+            && let Some(path) = store.lookup(key)
+        {
+            self.warm.context.clear_kv_cache();
+            match self
+                .warm
+                .context
+                .state_load_file(&path, prefix_tokens.len())
+            {
+                Ok(loaded) if loaded == prefix_tokens => {
+                    if let Ok(state) = self
+                        .warm
+                        .context
+                        .state_seq_get(0, LlamaStateSeqFlags::empty())
+                    {
+                        self.warm
+                            .prefix_cache
+                            .insert(self.effective_lora, hash, count, state);
+                    }
+                    self.position = i32::try_from(prefix_tokens.len()).unwrap_or(i32::MAX);
+                    self.stats.record_prefix_cache_hit();
+                    return Ok(true);
+                }
+                _ => {
+                    store.invalidate(key);
+                }
             }
         }
+
+        self.warm.context.clear_kv_cache();
+        self.position = 0;
+        Ok(false)
     }
 
     fn save_prefix(
         &mut self,
-        key: &KvCartridgeKey,
+        _mode: LoraMode,
+        hash: [u8; 32],
+        key: Option<&KvCartridgeKey>,
         prefix_tokens: &[LlamaToken],
     ) -> Result<(), ModelError> {
-        let Some(store) = &self.cartridge else {
-            return Ok(());
-        };
-        let Ok(path) = store.prepare_write(key) else {
-            return Ok(());
-        };
-        if self.context.state_save_file(&path, prefix_tokens).is_ok() {
-            let count = u32::try_from(prefix_tokens.len()).unwrap_or(u32::MAX);
+        let count = u32::try_from(prefix_tokens.len()).unwrap_or(u32::MAX);
+        if let Ok(state) = self
+            .warm
+            .context
+            .state_seq_get(0, LlamaStateSeqFlags::empty())
+        {
+            self.warm
+                .prefix_cache
+                .insert(self.effective_lora, hash, count, state);
+        }
+        if let (Some(store), Some(key)) = (&self.cartridge, key)
+            && let Ok(path) = store.prepare_write(key)
+            && self
+                .warm
+                .context
+                .state_save_file(&path, prefix_tokens)
+                .is_ok()
+        {
             let _ = store.record_saved(key, count);
         }
         Ok(())
     }
 
-    fn image_tokens(&mut self, vision: &VisionInput) -> Result<u32, ModelError> {
-        let ctx = self.vision.ok_or(ModelError::VisionAbsent)?;
-        let bitmap = MtmdBitmap::from_buffer(ctx, &vision.bytes, false)
-            .map_err(|error| failed("image would not decode", error))?;
-        let chunks = ctx
-            .tokenize(
-                MtmdInputText {
-                    text: MEDIA_MARKER.to_owned(),
-                    add_special: false,
-                    parse_special: true,
-                },
-                &[&bitmap],
-            )
-            .map_err(|error| failed("image would not preprocess", error))?;
-        let tokens = u32::try_from(chunks.total_tokens()).unwrap_or(u32::MAX);
-        self.prepared_image = Some(chunks);
-        Ok(tokens)
+    fn checkpoint_decision(
+        &mut self,
+        step: u32,
+        prompt_tokens: u32,
+        prefix_tokens: &[LlamaToken],
+        prefix_text: &str,
+        second_token: LlamaToken,
+        second_prob: f32,
+        decision_prob: f32,
+    ) -> Result<(), ModelError> {
+        let state = self
+            .warm
+            .context
+            .state_seq_get(0, LlamaStateSeqFlags::empty())
+            .map_err(|error| failed("decision checkpoint snapshot", error))?;
+        self.warm.decision_checkpoint = Some(DecisionCheckpoint {
+            request_fingerprint: self.request_fingerprint,
+            step,
+            position: self.position,
+            prompt_tokens,
+            prefix_tokens: prefix_tokens.to_vec(),
+            prefix_text: prefix_text.to_owned(),
+            second_token,
+            second_prob,
+            decision_prob,
+            state,
+        });
+        Ok(())
     }
 
-    fn prefill_image(&mut self, _vision: &VisionInput) -> Result<(), ModelError> {
-        let ctx = self.vision.ok_or(ModelError::VisionAbsent)?;
-        let chunks = self
-            .prepared_image
-            .take()
+    fn image_tokens(&mut self, vision: &VisionInput) -> Result<u32, ModelError> {
+        let ctx = self.vision.as_deref().ok_or(ModelError::VisionAbsent)?;
+        let key = ImageCache::<CachedImage>::key_for(&vision.bytes);
+        let (cached, hit) = self.image_cache.get_or_try_insert_with(key, || {
+            let bitmap = MtmdBitmap::from_buffer(ctx, &vision.bytes, false)
+                .map_err(|error| failed("image would not decode", error))?;
+            let chunks = ctx
+                .tokenize(
+                    MtmdInputText {
+                        text: MEDIA_MARKER.to_owned(),
+                        add_special: false,
+                        parse_special: true,
+                    },
+                    &[&bitmap],
+                )
+                .map_err(|error| failed("image would not preprocess", error))?;
+            let tokens = u32::try_from(chunks.total_tokens()).unwrap_or(u32::MAX);
+            Ok(CachedImage { chunks, tokens })
+        })?;
+        if hit {
+            self.stats.record_vision_cache_hit();
+        } else {
+            self.stats.record_vision_encode();
+        }
+        self.active_image_key = Some(key);
+        Ok(cached.tokens)
+    }
+
+    fn prefill_image(&mut self, vision: &VisionInput) -> Result<(), ModelError> {
+        let ctx = self.vision.as_deref_mut().ok_or(ModelError::VisionAbsent)?;
+        let key = self
+            .active_image_key
+            .unwrap_or_else(|| ImageCache::<CachedImage>::key_for(&vision.bytes));
+        let cached = self
+            .image_cache
+            .get(&key)
             .ok_or_else(|| ModelError::Engine("image was not prepared".to_owned()))?;
         let batch = i32::try_from(self.chunk).unwrap_or(i32::MAX);
-        self.position = chunks
-            .eval_chunks(ctx, &self.context, self.position, 0, batch, false)
+        self.position = cached
+            .chunks
+            .eval_chunks(ctx, &mut self.warm.context, self.position, 0, batch, false)
             .map_err(|error| failed("image would not encode", error))?;
         Ok(())
     }
 
     fn prefill(&mut self, tokens: &[LlamaToken], last: bool) -> Result<(), ModelError> {
-        self.batch.clear();
+        self.stats.record_text_prefill(tokens.len());
+        self.warm.batch.clear();
         for (index, token) in tokens.iter().enumerate() {
             let wants_logits = last && index + 1 == tokens.len();
-            self.batch
+            self.warm
+                .batch
                 .add(*token, self.position, &[0], wants_logits)
                 .map_err(|error| failed("prompt would not batch", error))?;
             self.position += 1;
         }
-        self.context
-            .decode(&mut self.batch)
+        self.warm
+            .context
+            .decode(&mut self.warm.batch)
             .map_err(|error| failed("prompt would not decode", error))
     }
 
-    fn sample(&mut self) -> Result<(LlamaToken, Option<f32>), ModelError> {
-        let logits = self.context.get_logits();
+    fn sample(&mut self) -> Result<SampleResult<LlamaToken>, ModelError> {
+        let logits = self.warm.context.get_logits();
         let (best, score) = best_of(logits);
-        let compute_prob = self.step == 0;
-        self.step = self.step.saturating_add(1);
+        let full_prob = token_prob(logits, score);
 
         let Some(grammar) = self.grammar.as_mut() else {
-            let prob = compute_prob.then(|| token_prob(logits, score));
-            return Ok((best, prob));
+            return Ok(SampleResult {
+                token: best,
+                prob: Some(full_prob),
+                runner_up: None,
+            });
         };
 
         let mut one = LlamaTokenDataArray::new(vec![LlamaTokenData::new(best, score, 0.0)], false);
         grammar.apply(&mut one);
         let allowed = |logit: f32| !(logit.is_infinite() && logit < 0.0);
-        let (token, prob) =
-            if !compute_prob && one.data.first().is_some_and(|data| allowed(data.logit())) {
-                let prob = compute_prob.then(|| token_prob(logits, score));
-                (best, prob)
+        let best_allowed = one.data.first().is_some_and(|data| allowed(data.logit()));
+        let need_fallback_branch = self.force_branch_on_first_choice && !self.branched;
+
+        // Removing grammar-disallowed tokens from the softmax denominator can only increase
+        // `best`'s probability, so `full_prob >= 0.85` guarantees `P(best | grammar) >= 0.85`.
+        let result =
+            if best_allowed && full_prob >= DECISION_PROB_THRESHOLD && !need_fallback_branch {
+                SampleResult {
+                    token: best,
+                    prob: Some(full_prob),
+                    runner_up: None,
+                }
             } else {
-                let mut all = self.context.token_data_array();
+                let mut all = self.warm.context.token_data_array();
                 grammar.apply(&mut all);
                 let candidates: Vec<(usize, f32)> = all
                     .data
@@ -589,30 +869,44 @@ impl Backend for Session<'_> {
                     .map(|data| (usize::try_from(data.id().0).unwrap_or(0), data.logit()))
                     .collect();
                 let top = sampling::top_k_probs(&candidates, 2);
-                let rank = usize::from(self.alternate && compute_prob && top.len() > 1);
+                let rank = usize::from(need_fallback_branch && top.len() > 1);
                 self.branched |= rank > 0;
                 let chosen = top
                     .get(rank)
                     .ok_or_else(|| ModelError::Engine("grammar allows no token here".to_owned()))?;
-                (
-                    LlamaToken::new(i32::try_from(chosen.id).unwrap_or(i32::MAX)),
-                    compute_prob.then_some(chosen.prob),
-                )
+                let runner_up = if rank == 0 {
+                    top.get(1).map(|alt| {
+                        (
+                            LlamaToken::new(i32::try_from(alt.id).unwrap_or(i32::MAX)),
+                            alt.prob,
+                        )
+                    })
+                } else {
+                    None
+                };
+                SampleResult {
+                    token: LlamaToken::new(i32::try_from(chosen.id).unwrap_or(i32::MAX)),
+                    prob: Some(chosen.prob),
+                    runner_up,
+                }
             };
-        if !self.weights.vocab().is_eog(token) {
-            grammar.accept(token);
+
+        if !self.weights.vocab().is_eog(result.token) {
+            grammar.accept(result.token);
         }
-        Ok((token, prob))
+        Ok(result)
     }
 
     fn advance(&mut self, token: LlamaToken) -> Result<(), ModelError> {
-        self.batch.clear();
-        self.batch
+        self.warm.batch.clear();
+        self.warm
+            .batch
             .add(token, self.position, &[0], true)
             .map_err(|error| failed("token would not batch", error))?;
         self.position += 1;
-        self.context
-            .decode(&mut self.batch)
+        self.warm
+            .context
+            .decode(&mut self.warm.batch)
             .map_err(|error| failed("token would not decode", error))
     }
 

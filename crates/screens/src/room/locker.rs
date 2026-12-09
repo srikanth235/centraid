@@ -393,7 +393,8 @@ fn item_row(
     let mut row = blocks::row(sel, &format!("row/{id}"), &item.title, tap)
         .mark(blocks::initials_mark(&initial_of(&item.title), "", false))
         .meta(&meta)
-        .selected(selected);
+        .selected(selected)
+        .chevron();
     if item.has_code {
         row = row.chip(blocks::chip(&words::chip_code(EN), wire::RoomTone::Neutral));
     }
@@ -556,7 +557,7 @@ impl RoomScreen for LockerItemsRoom {
                 .subtitle(&if first_use {
                     home_words::locker_step_one(EN)
                 } else {
-                    words::locked_subtitle(EN)
+                    String::new()
                 })
                 .secure()
                 .band(locker_band(&mut b.sel, LOCKER, false, false))
@@ -2042,7 +2043,7 @@ impl RoomScreen for LockerItemForm {
         } else {
             words::item_add(EN)
         };
-        room(wire::RoomKind::Editor, &self.key())
+        room(wire::RoomKind::Sheet, &self.key())
             .title(&title)
             .secure()
             .ready(blocks_out)
@@ -3106,10 +3107,11 @@ impl RoomScreen for LockerExport {
             blocks::section(&mut b.sel, "section/export", &words::export_leaves(EN))
                 .blocks(rows)
                 .into_block(),
-            blocks::prose(&words::export_confirm_note(EN)),
-            blocks::action_stack(vec![write]),
         ];
-        page.ready(content).build()
+        page.foot(write)
+            .foot_text(&words::export_confirm_note(EN), "")
+            .ready(content)
+            .build()
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {

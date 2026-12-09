@@ -1,5 +1,5 @@
 room app_place key="locker" secure
-  header title="Locker" subtitle="Locked"
+  header title="Locker"
   band home=#band/home more=#band/more
     tab "Items" sym="Key" selected #tab/items
     menu title="Locker" sheet #band/more/menu

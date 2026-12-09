@@ -16,11 +16,12 @@ pub const ASSISTANT_START: &str = "<|im_end|>\n<|im_start|>assistant\n<think>\n\
 
 pub const STATIC_SYSTEM_PREFIX: &str = "\
 <|im_start|>system\n\
-Compile the request to one form using the offered operations and live handles.\n\
-act [op(k=v); op(k=$1)] writes up to three steps. Omit unknown fields.\n\
-query [kind(k=v)] reads. Use within, exclude, page(set,dir), aggregate(set,op,field).\n\
-guide id route=@screen.name opens a screen. chat or chat(context=@s1) answers.\n\
-@e rows, @? choices, @s sets, @d dates, @m money, @n numbers, @p phones, @em emails; @p0 pending, @u0 undo, @reply1 previous reply. Route Locker to a guide.\n\
+Compile the request to one call using the offered tools and live handles.\n\
+do(op(k=v), op2(id=$1)) writes up to three steps. Omit unknown fields.\n\
+find(kind, k=v) searches (can nest once inside do, calc, or chat). more(@s1) shows the next page.\n\
+calc(find(...)|@s1, sum|avg|count, field) aggregates. chat(), chat(@s1), or chat(find(...)) answers.\n\
+open(\"id\") opens a screen. undo() undoes the last commit. cancel() cancels the pending change.\n\
+Handles: @e rows, @? choices, @s sets, $1/$2 step refs, @d dates (@d0 focus), @m money, @n numbers, @p phones, @em emails, @reply last reply. Route Locker to open(\"locker.wall\").\n\
 <|im_end|>\n";
 
 #[must_use]
@@ -51,17 +52,35 @@ pub struct WorkingSet {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PendingDraft {
-    pub draft_id: String,
-    pub calls: Vec<ActCall>,
-    pub missing_slots: Vec<String>,
+pub struct ProposalOption {
+    pub id: String,
+    pub label: String,
+    pub value: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PendingProposal {
-    pub pending_id: String,
+pub struct ProposalField {
+    pub step_idx: usize,
+    pub name: String,
+    pub label: String,
+    pub display_value: String,
+    pub missing: bool,
+    pub ambiguous: bool,
+    pub question: String,
+    pub options: Vec<ProposalOption>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Proposal {
+    pub id: String,
+    pub op: String,
     pub calls: Vec<ActCall>,
+    pub ready: bool,
     pub destructive: bool,
+    pub fields: Vec<ProposalField>,
+    pub missing_slots: Vec<String>,
+    pub editor_route: Option<String>,
+    pub summary_lines: Vec<String>,
     pub pre_images: BTreeMap<String, String>,
 }
 
@@ -201,9 +220,8 @@ pub struct SessionState {
     pub salience_ring: Vec<EntityHandle>,
     pub visible_ids: Vec<String>,
     pub working_sets: Vec<WorkingSet>,
-    pub pending_draft: Option<PendingDraft>,
-    pub draft_choices: Vec<crate::result::Chip>,
-    pub pending_proposal: Option<PendingProposal>,
+    pub pending_proposal: Option<Proposal>,
+    pub proposal_choices: Vec<crate::result::Chip>,
     pub last_undo_summary: Option<String>,
     pub last_undo_calls: Vec<ActCall>,
     pub last_reply: Option<String>,
@@ -264,9 +282,8 @@ impl SessionState {
             salience_ring: checkpoint.salience_ring,
             visible_ids: checkpoint.visible_ids,
             working_sets: checkpoint.working_sets,
-            pending_draft: None,
-            draft_choices: Vec::new(),
             pending_proposal: None,
+            proposal_choices: Vec::new(),
             last_undo_summary: checkpoint.last_undo_summary,
             last_undo_calls: checkpoint.last_undo_calls,
             last_reply: checkpoint.last_reply,
@@ -422,25 +439,20 @@ impl SessionState {
             self.push_salient(entity);
         }
         self.pending_proposal = None;
-        self.pending_draft = None;
-        self.draft_choices.clear();
+        self.proposal_choices.clear();
         self.last_undo_calls.clear();
         self.last_undo_summary = Some(truncate_chars(&undo_summary, 120));
     }
 
     #[must_use]
     pub fn pending_calls(&self) -> Option<&[ActCall]> {
-        self.pending_proposal
-            .as_ref()
-            .map(|p| p.calls.as_slice())
-            .or_else(|| self.pending_draft.as_ref().map(|d| d.calls.as_slice()))
+        self.pending_proposal.as_ref().map(|p| p.calls.as_slice())
     }
 
     pub fn retract_pending(&mut self) -> bool {
-        let had = self.pending_proposal.is_some() || self.pending_draft.is_some();
+        let had = self.pending_proposal.is_some();
         self.pending_proposal = None;
-        self.pending_draft = None;
-        self.draft_choices.clear();
+        self.proposal_choices.clear();
         had
     }
 
@@ -453,32 +465,30 @@ impl SessionState {
             out.push_str(&vault_text(scope));
         }
         if let Some(date) = &self.date_focus {
-            out.push_str(" @d_focus=");
+            out.push_str(" @d0=");
             out.push_str(&vault_text(date));
         }
-        if let Some(calls) = self.pending_calls() {
-            let ops: Vec<&str> = calls.iter().map(|c| c.op.as_str()).collect();
-            out.push_str(" PENDING=@p0(");
-            out.push_str(&vault_text(&ops.join(";")));
-            out.push(')');
+        if let Some(proposal) = &self.pending_proposal {
+            let ops: Vec<&str> = proposal.calls.iter().map(|c| c.op.as_str()).collect();
+            out.push_str(" PENDING=");
+            out.push_str(&vault_text(&ops.join(",")));
+            if !proposal.missing_slots.is_empty() {
+                out.push_str(" MISSING=");
+                out.push_str(&vault_text(&proposal.missing_slots.join(",")));
+            }
         }
         if let Some(undo) = &self.last_undo_summary
             && !self.last_undo_calls.is_empty()
         {
-            out.push_str(" UNDO=@u0(");
+            out.push_str(" UNDO=");
             out.push_str(&vault_text(undo));
-            out.push(')');
-        }
-        if let Some(draft) = &self.pending_draft {
-            out.push_str(" MISSING=");
-            out.push_str(&vault_text(&draft.missing_slots.join(",")));
         }
         if self
             .last_reply
             .as_ref()
             .is_some_and(|reply| !reply.is_empty())
         {
-            out.push_str(" REPLY=@reply1");
+            out.push_str(" REPLY=@reply");
         }
         out.push('\n');
 

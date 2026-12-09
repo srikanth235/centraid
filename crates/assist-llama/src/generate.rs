@@ -6,20 +6,30 @@
 //! * [`CancelFlag`](centraid_assist::model::CancelFlag) is polled before every prefill chunk,
 //!   before and after vision encoding, and before every decode token, returning
 //!   [`ModelError::Cancelled`];
-//! * static-prefix KV-Cartridge restore skips prefilling `static_prefix` on a cache hit (`0`
+//! * static-prefix snapshot restore skips prefilling `static_prefix` on a cache hit (`0`
 //!   static-prefix tokens evaluated) and snapshots on a cache miss;
 //! * stop strings end the text and are not in it, even when split across tokens;
 //! * token bytes are streamed only as whole UTF-8 characters;
 //! * a prompt that fills the context window returns [`ModelError::TooLong`] before any prefill;
-//! * the first token's probability is captured into [`GenerateOutput::decision_prob`] for
-//!   conditional `beam=2` fallback.
+//! * low-margin mid-stream decision tokens (`prob < 0.85` at any `step >= 0`) are checkpointed
+//!   so `alternate()` can restore the sequence state and branch with zero second prompt prefill.
 
 use centraid_assist::model::{
-    GenerateOutput, GenerateRequest, KvCartridgeKey, ModelError, VisionInput,
+    GenerateOutput, GenerateRequest, KvCartridgeKey, LoraMode, ModelError, VisionInput,
 };
+
+use crate::cache::{DECISION_PROB_THRESHOLD, prefix_hash};
 
 /// Media marker recognized by the multimodal vision projector (`mtmd`).
 pub const MEDIA_MARKER: &str = "<__media__>";
+
+/// Result of sampling one token, with optional top-1 probability and runner-up candidate.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SampleResult<T> {
+    pub token: T,
+    pub prob: Option<f32>,
+    pub runner_up: Option<(T, f32)>,
+}
 
 /// Engine operations required by [`run`], one generation at a time.
 pub trait Backend {
@@ -37,27 +47,50 @@ pub trait Backend {
     /// Maximum tokens evaluated per prefill call (cancel is polled between chunks).
     fn chunk(&self) -> usize;
 
-    /// Attempts to restore a disk-backed KV-Cartridge snapshot for `key`.
+    /// Attempts to restore a static-prefix snapshot (in-RAM first, then disk KV-Cartridge on cold load).
     /// Returns `Ok(true)` on hit (advancing context position past `prefix_tokens`), `Ok(false)` on miss.
     ///
     /// # Errors
     /// Returns [`ModelError`] on unrecoverable engine failure.
     fn restore_prefix(
         &mut self,
-        _key: &KvCartridgeKey,
+        _mode: LoraMode,
+        _prefix_hash: [u8; 32],
+        _key: Option<&KvCartridgeKey>,
         _prefix_tokens: &[Self::Token],
     ) -> Result<bool, ModelError> {
         Ok(false)
     }
 
-    /// Saves the evaluated static prefix state to the KV-Cartridge store for `key`.
+    /// Saves the evaluated static prefix state to the in-RAM prefix cache (and disk KV-Cartridge if configured).
     ///
     /// # Errors
     /// Returns [`ModelError`] on unrecoverable engine failure.
     fn save_prefix(
         &mut self,
-        _key: &KvCartridgeKey,
+        _mode: LoraMode,
+        _prefix_hash: [u8; 32],
+        _key: Option<&KvCartridgeKey>,
         _prefix_tokens: &[Self::Token],
+    ) -> Result<(), ModelError> {
+        Ok(())
+    }
+
+    /// Captures a sequence-state checkpoint immediately before a low-margin decision token so
+    /// `alternate()` can restore it and branch `second_token` without re-prefilling the prompt.
+    ///
+    /// # Errors
+    /// Returns [`ModelError`] if snapshotting the sequence state fails.
+    #[allow(clippy::too_many_arguments)]
+    fn checkpoint_decision(
+        &mut self,
+        _step: u32,
+        _prompt_tokens: u32,
+        _prefix_tokens: &[Self::Token],
+        _prefix_text: &str,
+        _second_token: Self::Token,
+        _second_prob: f32,
+        _decision_prob: f32,
     ) -> Result<(), ModelError> {
         Ok(())
     }
@@ -84,11 +117,11 @@ pub trait Backend {
     /// Returns [`ModelError`] if decoding the batch fails.
     fn prefill(&mut self, tokens: &[Self::Token], last: bool) -> Result<(), ModelError>;
 
-    /// Samples the next token (with grammar applied) and optionally its softmax probability.
+    /// Samples the next token (with grammar applied), its softmax probability, and runner-up when low-margin.
     ///
     /// # Errors
     /// Returns [`ModelError`] if sampling fails or the grammar allows no token.
-    fn sample(&mut self) -> Result<(Self::Token, Option<f32>), ModelError>;
+    fn sample(&mut self) -> Result<SampleResult<Self::Token>, ModelError>;
 
     /// Advances the context by one generated token.
     ///
@@ -240,10 +273,13 @@ pub(crate) fn run_observed<B: Backend>(
         .any(|seg| matches!(seg, Segment::Text(tokens) if !tokens.is_empty()));
 
     if !prefix_tokens.is_empty() {
-        let restored = match &request.kv_cartridge {
-            Some(key) => backend.restore_prefix(key, &prefix_tokens)?,
-            None => false,
-        };
+        let hash = prefix_hash(&request.static_prefix);
+        let restored = backend.restore_prefix(
+            request.lora_mode,
+            hash,
+            request.kv_cartridge.as_ref(),
+            &prefix_tokens,
+        )?;
         if !restored {
             let mut chunks = prefix_tokens.chunks(chunk).peekable();
             while let Some(slice) = chunks.next() {
@@ -253,9 +289,12 @@ pub(crate) fn run_observed<B: Backend>(
                 let is_last = !dynamic_has_text && chunks.peek().is_none();
                 backend.prefill(slice, is_last)?;
             }
-            if let Some(key) = &request.kv_cartridge {
-                let _ = backend.save_prefix(key, &prefix_tokens);
-            }
+            let _ = backend.save_prefix(
+                request.lora_mode,
+                hash,
+                request.kv_cartridge.as_ref(),
+                &prefix_tokens,
+            );
         }
     }
 
@@ -294,7 +333,9 @@ pub(crate) fn run_observed<B: Backend>(
     let mut streamed = 0usize;
     let mut pending = Vec::new();
     let mut generated = 0u32;
+    let mut generated_tokens: Vec<B::Token> = Vec::new();
     let mut decision_prob: Option<f32> = None;
+    let mut lowest_low_margin: Option<f32> = None;
 
     loop {
         if request.cancel.is_cancelled() {
@@ -303,11 +344,110 @@ pub(crate) fn run_observed<B: Backend>(
         if generated >= max_tokens {
             break;
         }
-        let (token, prob) = backend.sample()?;
-        observe(token);
+        let sampled = backend.sample()?;
+        observe(sampled.token);
         if generated == 0 {
-            decision_prob = prob;
+            decision_prob = sampled.prob;
         }
+        if let (Some(prob), Some((second_token, second_prob))) = (sampled.prob, sampled.runner_up)
+            && prob < DECISION_PROB_THRESHOLD
+            && lowest_low_margin.is_none_or(|prev| prob < prev)
+        {
+            lowest_low_margin = Some(prob);
+            decision_prob = Some(prob);
+            backend.checkpoint_decision(
+                generated,
+                prompt_tokens,
+                &generated_tokens,
+                &text,
+                second_token,
+                second_prob,
+                prob,
+            )?;
+        }
+        if backend.is_end(sampled.token) {
+            break;
+        }
+        generated_tokens.push(sampled.token);
+        generated += 1;
+        backend.piece(sampled.token, &mut pending);
+        let from = text.len();
+        text.push_str(&take_whole_chars(&mut pending));
+        if let Some(at) = find_stop(
+            &text,
+            from.saturating_sub(longest(&request.stop)),
+            &request.stop,
+        ) {
+            text.truncate(at);
+            if streamed < text.len() {
+                on_token(&text[streamed..]);
+            }
+            return Ok(GenerateOutput {
+                text,
+                decision_prob,
+                tokens_generated: generated,
+            });
+        }
+        let safe = text.len() - held_back(&text, &request.stop);
+        if safe > streamed {
+            on_token(&text[streamed..safe]);
+            streamed = safe;
+        }
+        if generated < max_tokens {
+            backend.advance(sampled.token)?;
+        }
+    }
+
+    if streamed < text.len() {
+        on_token(&text[streamed..]);
+    }
+    Ok(GenerateOutput {
+        text,
+        decision_prob,
+        tokens_generated: generated,
+    })
+}
+
+/// Continues decoding from a restored mid-stream [`DecisionCheckpoint`](crate::DecisionCheckpoint)
+/// by forcing `first_token` and decoding the remaining suffix with zero prompt prefill.
+///
+/// # Errors
+/// Returns [`ModelError::Cancelled`] on cancellation or [`ModelError::Engine`] on decode failure.
+#[allow(clippy::too_many_arguments)]
+pub fn run_from_checkpoint<B: Backend>(
+    backend: &mut B,
+    request: &GenerateRequest,
+    prefix_text: &str,
+    first_token: B::Token,
+    first_prob: f32,
+    initial_generated: u32,
+    prompt_tokens: u32,
+    on_token: &mut dyn FnMut(&str),
+) -> Result<GenerateOutput, ModelError> {
+    if request.cancel.is_cancelled() {
+        return Err(ModelError::Cancelled);
+    }
+
+    let held = backend.context_size();
+    let max_tokens = request.max_tokens.min(held.saturating_sub(prompt_tokens));
+    let mut text = prefix_text.to_owned();
+    let mut streamed = text.len();
+    let mut pending = Vec::new();
+    let mut generated = initial_generated;
+    let decision_prob = Some(first_prob);
+
+    let mut forced = Some(first_token);
+    loop {
+        if request.cancel.is_cancelled() {
+            return Err(ModelError::Cancelled);
+        }
+        if generated >= max_tokens {
+            break;
+        }
+        let token = match forced.take() {
+            Some(tok) => tok,
+            None => backend.sample()?.token,
+        };
         if backend.is_end(token) {
             break;
         }
@@ -352,7 +492,11 @@ pub(crate) fn run_observed<B: Backend>(
 
 #[cfg(test)]
 mod tests {
-    use centraid_assist::model::{CancelFlag, LoraMode};
+    use centraid_assist::model::CancelFlag;
+
+    use crate::cache::{
+        DecisionCheckpoint, EngineCounters, ImageCache, PrefixCache, request_fingerprint,
+    };
 
     use super::*;
 
@@ -415,7 +559,9 @@ mod tests {
 
         fn restore_prefix(
             &mut self,
-            _key: &KvCartridgeKey,
+            _mode: LoraMode,
+            _prefix_hash: [u8; 32],
+            _key: Option<&KvCartridgeKey>,
             _prefix_tokens: &[u16],
         ) -> Result<bool, ModelError> {
             Ok(self.cartridge_hit)
@@ -423,7 +569,9 @@ mod tests {
 
         fn save_prefix(
             &mut self,
-            _key: &KvCartridgeKey,
+            _mode: LoraMode,
+            _prefix_hash: [u8; 32],
+            _key: Option<&KvCartridgeKey>,
             _prefix_tokens: &[u16],
         ) -> Result<(), ModelError> {
             self.cartridge_saved = true;
@@ -453,7 +601,7 @@ mod tests {
             Ok(())
         }
 
-        fn sample(&mut self) -> Result<(u16, Option<f32>), ModelError> {
+        fn sample(&mut self) -> Result<SampleResult<u16>, ModelError> {
             let token = self.script.get(self.at).copied().unwrap_or(END);
             let prob = if self.at == 0 { self.first_prob } else { None };
             self.at += 1;
@@ -462,7 +610,11 @@ mod tests {
             {
                 cancel.cancel();
             }
-            Ok((token, prob))
+            Ok(SampleResult {
+                token,
+                prob,
+                runner_up: None,
+            })
         }
 
         fn advance(&mut self, _: u16) -> Result<(), ModelError> {
@@ -582,5 +734,328 @@ mod tests {
             run(&mut fake, &req, &mut |_| {}),
             Err(ModelError::TooLong)
         ));
+    }
+
+    struct WarmFake {
+        prefix_cache: PrefixCache<String>,
+        image_cache: ImageCache<u32>,
+        stats: EngineCounters,
+        checkpoint: Option<DecisionCheckpoint<i32, u16>>,
+        active_fingerprint: [u8; 32],
+        active_state_tag: String,
+        position: i32,
+        samples: Vec<SampleResult<u16>>,
+        sample_at: usize,
+        branch_suffix: Vec<u16>,
+        in_branch: bool,
+    }
+
+    impl WarmFake {
+        fn new() -> Self {
+            Self {
+                prefix_cache: PrefixCache::new(),
+                image_cache: ImageCache::default(),
+                stats: EngineCounters::new(),
+                checkpoint: None,
+                active_fingerprint: [0; 32],
+                active_state_tag: String::new(),
+                position: 0,
+                samples: Vec::new(),
+                sample_at: 0,
+                branch_suffix: Vec::new(),
+                in_branch: false,
+            }
+        }
+
+        fn load_script(&mut self, samples: Vec<SampleResult<u16>>, req: &GenerateRequest) {
+            self.samples = samples;
+            self.sample_at = 0;
+            self.position = 0;
+            self.in_branch = false;
+            self.active_fingerprint = request_fingerprint(req);
+            self.active_state_tag.clear();
+        }
+    }
+
+    impl Backend for WarmFake {
+        type Token = u16;
+
+        fn tokenize(&self, text: &str) -> Result<Vec<u16>, ModelError> {
+            Ok(text.bytes().map(u16::from).collect())
+        }
+
+        fn context_size(&self) -> u32 {
+            2048
+        }
+
+        fn chunk(&self) -> usize {
+            64
+        }
+
+        fn restore_prefix(
+            &mut self,
+            mode: LoraMode,
+            hash: [u8; 32],
+            _key: Option<&KvCartridgeKey>,
+            prefix_tokens: &[u16],
+        ) -> Result<bool, ModelError> {
+            let count = u32::try_from(prefix_tokens.len()).unwrap_or(u32::MAX);
+            if let Some(tag) = self.prefix_cache.get(mode, hash, count) {
+                self.active_state_tag = tag.clone();
+                self.position = i32::try_from(prefix_tokens.len()).unwrap_or(i32::MAX);
+                self.stats.record_prefix_cache_hit();
+                return Ok(true);
+            }
+            Ok(false)
+        }
+
+        fn save_prefix(
+            &mut self,
+            mode: LoraMode,
+            hash: [u8; 32],
+            _key: Option<&KvCartridgeKey>,
+            prefix_tokens: &[u16],
+        ) -> Result<(), ModelError> {
+            let count = u32::try_from(prefix_tokens.len()).unwrap_or(u32::MAX);
+            let tag = match mode {
+                LoraMode::On => "snapshot:lora_on".to_owned(),
+                LoraMode::Off => "snapshot:lora_off".to_owned(),
+            };
+            self.active_state_tag = tag.clone();
+            self.prefix_cache.insert(mode, hash, count, tag);
+            Ok(())
+        }
+
+        fn checkpoint_decision(
+            &mut self,
+            step: u32,
+            prompt_tokens: u32,
+            prefix_tokens: &[u16],
+            prefix_text: &str,
+            second_token: u16,
+            second_prob: f32,
+            decision_prob: f32,
+        ) -> Result<(), ModelError> {
+            self.checkpoint = Some(DecisionCheckpoint {
+                request_fingerprint: self.active_fingerprint,
+                step,
+                position: self.position,
+                prompt_tokens,
+                prefix_tokens: prefix_tokens.to_vec(),
+                prefix_text: prefix_text.to_owned(),
+                second_token,
+                second_prob,
+                decision_prob,
+                state: self.position,
+            });
+            Ok(())
+        }
+
+        fn image_tokens(&mut self, vision: &VisionInput) -> Result<u32, ModelError> {
+            let key = ImageCache::<u32>::key_for(&vision.bytes);
+            let (tokens, hit) = self
+                .image_cache
+                .get_or_try_insert_with(key, || Ok::<u32, ModelError>(48))?;
+            if hit {
+                self.stats.record_vision_cache_hit();
+            } else {
+                self.stats.record_vision_encode();
+            }
+            Ok(*tokens)
+        }
+
+        fn prefill_image(&mut self, _vision: &VisionInput) -> Result<(), ModelError> {
+            self.position += 48;
+            Ok(())
+        }
+
+        fn prefill(&mut self, tokens: &[u16], _last: bool) -> Result<(), ModelError> {
+            self.stats.record_text_prefill(tokens.len());
+            self.position += i32::try_from(tokens.len()).unwrap_or(0);
+            Ok(())
+        }
+
+        fn sample(&mut self) -> Result<SampleResult<u16>, ModelError> {
+            if self.in_branch {
+                let tok = self
+                    .branch_suffix
+                    .get(self.sample_at)
+                    .copied()
+                    .unwrap_or(END);
+                self.sample_at += 1;
+                return Ok(SampleResult {
+                    token: tok,
+                    prob: Some(0.99),
+                    runner_up: None,
+                });
+            }
+            let res = self
+                .samples
+                .get(self.sample_at)
+                .copied()
+                .unwrap_or(SampleResult {
+                    token: END,
+                    prob: None,
+                    runner_up: None,
+                });
+            self.sample_at += 1;
+            Ok(res)
+        }
+
+        fn advance(&mut self, _token: u16) -> Result<(), ModelError> {
+            self.position += 1;
+            Ok(())
+        }
+
+        fn is_end(&self, token: u16) -> bool {
+            token == END
+        }
+
+        fn piece(&self, token: u16, into: &mut Vec<u8>) {
+            into.push(u8::try_from(token).unwrap());
+        }
+    }
+
+    fn confident_samples(text: &str) -> Vec<SampleResult<u16>> {
+        text.bytes()
+            .map(|b| SampleResult {
+                token: u16::from(b),
+                prob: Some(0.98),
+                runner_up: None,
+            })
+            .chain(std::iter::once(SampleResult {
+                token: END,
+                prob: Some(0.99),
+                runner_up: None,
+            }))
+            .collect()
+    }
+
+    #[test]
+    fn dual_prefix_snapshots_hit_without_lora_cross_contamination() {
+        let mut fake = WarmFake::new();
+
+        let mut req_on = base_request("u1");
+        req_on.static_prefix = "system_prefix".to_owned();
+        req_on.lora_mode = LoraMode::On;
+        fake.load_script(confident_samples("act"), &req_on);
+        run(&mut fake, &req_on, &mut |_| {}).unwrap();
+        assert_eq!(fake.active_state_tag, "snapshot:lora_on");
+        assert_eq!(fake.stats.snapshot().prefix_cache_hits, 0);
+        assert_eq!(fake.stats.snapshot().text_prefill_count, 2);
+
+        let mut req_off = req_on.clone();
+        req_off.lora_mode = LoraMode::Off;
+        fake.load_script(confident_samples("hello"), &req_off);
+        run(&mut fake, &req_off, &mut |_| {}).unwrap();
+        assert_eq!(fake.active_state_tag, "snapshot:lora_off");
+        assert_eq!(
+            fake.stats.snapshot().prefix_cache_hits,
+            0,
+            "LoRA OFF must not reuse LoRA ON snapshot"
+        );
+        assert_eq!(fake.stats.snapshot().text_prefill_count, 4);
+
+        fake.load_script(confident_samples("act"), &req_on);
+        run(&mut fake, &req_on, &mut |_| {}).unwrap();
+        assert_eq!(fake.active_state_tag, "snapshot:lora_on");
+        assert_eq!(fake.stats.snapshot().prefix_cache_hits, 1);
+        assert_eq!(fake.stats.snapshot().text_prefill_count, 5);
+
+        fake.load_script(confident_samples("hi"), &req_off);
+        run(&mut fake, &req_off, &mut |_| {}).unwrap();
+        assert_eq!(fake.active_state_tag, "snapshot:lora_off");
+        assert_eq!(fake.stats.snapshot().prefix_cache_hits, 2);
+        assert_eq!(fake.stats.snapshot().text_prefill_count, 6);
+    }
+
+    #[test]
+    fn image_cache_encodes_once_across_lora_on_and_lora_off_turns() {
+        let mut fake = WarmFake::new();
+        let photo = VisionInput {
+            bytes: vec![0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4],
+            mime: "image/png".to_owned(),
+        };
+
+        let mut route_req = base_request(&format!("look {MEDIA_MARKER}"));
+        route_req.lora_mode = LoraMode::On;
+        route_req.vision = Some(photo.clone());
+        fake.load_script(confident_samples("chat"), &route_req);
+        run(&mut fake, &route_req, &mut |_| {}).unwrap();
+
+        let mut chat_req = base_request(&format!("describe {MEDIA_MARKER}"));
+        chat_req.lora_mode = LoraMode::Off;
+        chat_req.vision = Some(photo);
+        fake.load_script(confident_samples("a receipt"), &chat_req);
+        run(&mut fake, &chat_req, &mut |_| {}).unwrap();
+
+        let stats = fake.stats.snapshot();
+        assert_eq!(stats.vision_encode_count, 1);
+        assert_eq!(stats.vision_cache_hits, 1);
+    }
+
+    #[test]
+    fn mid_stream_decision_checkpoint_detects_step_gt_0_and_branches_with_zero_prefill() {
+        let mut fake = WarmFake::new();
+        let req = base_request("done");
+
+        // Steps 0..=5 are high-confidence syntax ("act @e"), step 6 is the low-margin
+        // decision token ('1' at 0.58 vs runner-up '2' at 0.41).
+        let mut samples = Vec::new();
+        for b in b"act @e" {
+            samples.push(SampleResult {
+                token: u16::from(*b),
+                prob: Some(0.99),
+                runner_up: None,
+            });
+        }
+        samples.push(SampleResult {
+            token: u16::from(b'1'),
+            prob: Some(0.58),
+            runner_up: Some((u16::from(b'2'), 0.41)),
+        });
+        samples.push(SampleResult {
+            token: END,
+            prob: Some(0.99),
+            runner_up: None,
+        });
+
+        fake.load_script(samples, &req);
+        let first = run(&mut fake, &req, &mut |_| {}).unwrap();
+        assert_eq!(first.text, "act @e1");
+        assert_eq!(first.decision_prob, Some(0.58));
+
+        let cp = fake
+            .checkpoint
+            .clone()
+            .expect("mid-stream checkpoint captured");
+        assert_eq!(cp.step, 6);
+        assert_eq!(cp.prefix_text, "act @e");
+        assert_eq!(cp.second_token, u16::from(b'2'));
+
+        let prefills_before_branch = fake.stats.snapshot().text_prefill_count;
+        fake.position = cp.state;
+        fake.in_branch = true;
+        fake.sample_at = 0;
+        fake.branch_suffix = vec![END];
+
+        let second = run_from_checkpoint(
+            &mut fake,
+            &req,
+            &cp.prefix_text,
+            cp.second_token,
+            cp.second_prob,
+            cp.step,
+            cp.prompt_tokens,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(second.text, "act @e2");
+        assert_eq!(second.decision_prob, Some(0.41));
+        assert_eq!(
+            fake.stats.snapshot().text_prefill_count,
+            prefills_before_branch,
+            "checkpoint branch must perform zero second prompt prefill"
+        );
     }
 }
