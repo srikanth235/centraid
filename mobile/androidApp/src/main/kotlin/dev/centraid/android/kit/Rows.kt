@@ -109,7 +109,9 @@ public fun CentraidRow(
             val figureInk = if (dimmed) titleInk else toneInk(trailingTone, neutral = "text")
             Text(
                 trailing,
-                style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = if (trailingFigure) "tnum" else null),
+                // A tally in the app's colour ("2 of 5 done") is a note beside the title, not its rival.
+                style = kitTextStyle(if (trailingTone == RoomTone.ROOM_TONE_ACCENT && !trailingFigure) KitType.Meta else KitType.Row)
+                    .copy(fontWeight = FontWeight.SemiBold, fontFeatureSettings = if (trailingFigure) "tnum" else null),
                 color = figureInk,
                 textAlign = if (align == Alignment.End) TextAlign.End else TextAlign.Start,
                 maxLines = if (stackTrailing) 2 else 1,
@@ -186,7 +188,7 @@ public fun CentraidRow(
                 } else if (metaParts.any { it.isNotEmpty() } || metaAccented.isNotEmpty()) {
                     MetaLine(metaParts, metaAccented, ink = metaInk)
                 } else if (meta.isNotEmpty()) {
-                    KitText(meta, KitType.Meta, metaInk, maxLines = if (rememberLargestText()) 4 else 2)
+                    KitText(meta, KitType.Meta, metaInk, maxLines = 4)
                 }
                 if (stackTrailing) {
                     chips.forEach { chip -> StatusChipView(chip, Modifier.padding(top = 4.dp)) }

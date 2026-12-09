@@ -351,7 +351,7 @@ private fun InvitationFace(widget: RoomWidget, modifier: Modifier) {
         WText(widget.invite, if (quiet) Surface.body else Surface.ink, strong = !quiet, maxLines = 3)
         if (day != null) {
             Spacer(Modifier.weight(1f))
-            WText(day.foot, Surface.meta)
+            WText(day.foot, Surface.meta, maxLines = 2)
         }
     }
 }
@@ -386,7 +386,7 @@ private fun MosaicFace(widget: RoomWidget, mosaic: centraid.core.v1.RoomWidgetMo
                 .padding(horizontal = (tokens.spacing["3"] ?: 12).dp, vertical = (tokens.spacing["1"] ?: 4).dp),
         ) {
             WText(if (mosaic.caption.isEmpty()) widget.name else "${widget.name} · ${mosaic.caption}", Surface.ink, strong = true)
-            if (mosaic.absent_line.isNotEmpty()) WText(mosaic.absent_line, Surface.meta)
+            if (mosaic.absent_line.isNotEmpty()) WText(mosaic.absent_line, Surface.meta, maxLines = 2)
         }
     }
 }

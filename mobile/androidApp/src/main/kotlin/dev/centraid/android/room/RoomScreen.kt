@@ -613,6 +613,12 @@ internal fun RoomHeaderSlot(
         header.back?.let { back ->
             if (kind != RoomKind.ROOM_KIND_EDITOR && back.shown.isNotEmpty()) {
                 RoomNamedBack(back, onTap)
+            } else if (kind == RoomKind.ROOM_KIND_EDITOR && back.label == KitWords.DONE) {
+                KitLink(
+                    label = back.label,
+                    onClick = { onTap(back.selector_id) },
+                    modifier = Modifier.testTag(back.selector_id.ifEmpty { "room-back" }),
+                )
             } else {
                 IconKey(
                     iconKey = if (kind == RoomKind.ROOM_KIND_EDITOR) "X" else "ChevronLeft",
