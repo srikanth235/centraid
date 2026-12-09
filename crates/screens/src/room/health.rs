@@ -314,7 +314,7 @@ fn health_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
             "more/kinds",
             &words::more_workout_kinds(EN),
             &words::more_workout_kinds_meta(EN),
-            "Gym",
+            "Run",
             Handler::Open(KINDS.to_owned()),
         ),
         super::more::row(
