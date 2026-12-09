@@ -462,6 +462,8 @@ impl Laptop {
             .collect::<Vec<_>>()
             .join(". ");
         wire::PairLaptopState {
+            joined: None,
+            joined_device: String::new(),
             phase: phase as i32,
             title,
             body,

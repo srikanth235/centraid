@@ -6,6 +6,8 @@ syntax = "proto3";
 
 package centraid.core.v1;
 
+import "centraid/core/v1/room.proto";
+
 // ---------------------------------------------------------------------------
 // `pair.laptop`: the pairing screen
 // ---------------------------------------------------------------------------
@@ -81,6 +83,10 @@ message PairLaptopState {
   // WAITING and FAILED, while the text field is closed: the quiet link that
   // opens it, the intent `TextOpened`.
   string text_link_label = 24;
+  // PAIRED: this phone's mark with room B lit, joined by a line to the backup device's tile.
+  CourtyardMark joined = 25;
+  // PAIRED: the device named on the tile.
+  string joined_device = 26;
 
   enum Phase {
     PHASE_UNSPECIFIED = 0;

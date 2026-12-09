@@ -279,6 +279,7 @@ impl Show {
             String::new()
         };
         wire::WordsShowState {
+            groups: Vec::new(),
             phase: phase as i32,
             secure: show,
             words: if show {

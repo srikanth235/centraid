@@ -624,6 +624,9 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
         return;
     };
     match kind {
+        B::Setup(setup) => {
+            out.line(depth, "setup", &[("", q(&setup.title))]);
+        }
         B::Hero(hero) => {
             out.line(
                 depth,

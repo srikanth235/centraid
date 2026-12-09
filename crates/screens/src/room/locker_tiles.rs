@@ -30,6 +30,7 @@ fn tile(
             hue_key: hue.to_owned(),
             tinted: false,
             filled: false,
+            mark: None,
         }),
         trailing: String::new(),
     }

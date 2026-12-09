@@ -773,6 +773,7 @@ impl Enter {
                 active: true,
                 bar: true,
                 milli,
+                room: None,
             },
             wire::WordsRestoreStep {
                 title: words::restore_previews_label(locale),
@@ -977,6 +978,7 @@ impl Enter {
             self.notice_text()
         };
         wire::WordsEnterState {
+            courtyard: None,
             phase: phase as i32,
             origin: if rekey {
                 self.origin as i32

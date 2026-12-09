@@ -268,6 +268,7 @@ message RoomBlock {
     RoomNotice notice = 82;
     RoomDocCards doc_cards = 83;
     RoomActions actions = 84;
+    RoomSetup setup = 85;
   }
 }
 
@@ -631,6 +632,44 @@ message RoomGlyph {
   bool tinted = 60;
   // A solid hue tile with the glyph in white (a trashed row's mark).
   bool filled = 61;
+  // The brand mark with some rooms lit, drawn in place of `icon` (Welcome's rows, the setup card).
+  CourtyardMark mark = 62;
+}
+
+// The brand mark, or one room of it. The four rooms are A Apps (teal), B Backups (violet), C Chat (gold)
+// and D Data (rose), clockwise from the top; this is the one place the brand colours reach a screen.
+message CourtyardMark {
+  // Rooms drawn solid in their colour: bit 0 = A, bit 1 = B, bit 2 = C, bit 3 = D.
+  uint32 lit = 1;
+  // Rooms drawn as a dashed outline in their colour: the step in hand.
+  uint32 coming = 2;
+  // Rooms in neither mask draw the neutral fill; with `outline` they draw a dashed neutral outline.
+  bool outline = 3;
+  // One room as a small vertical bar (a step's marker), not the whole mark. The room is the one bit set
+  // in `lit` or `coming`; with neither set it is the neutral dashed bar.
+  bool bar = 4;
+  // The room a `bar` is, when neither mask names it (bit as in `lit`).
+  uint32 room = 5;
+}
+
+// Home's setup card: the mark fills one room per step, then the card settles closed once.
+message RoomSetup {
+  string title = 1;
+  string body = 2;
+  CourtyardMark mark = 3;
+  // Said for the mark ("Two of four rooms ready").
+  string mark_label = 4;
+  repeated RoomSetupStep steps = 5;
+}
+
+message RoomSetupStep {
+  CourtyardMark room = 1;
+  string title = 2;
+  // What the step holds once done ("Calendar, Photos, People"); empty while undone.
+  string detail = 3;
+  bool done = 4;
+  // A pill while undone ("Download", "Import"); absent when done or when the step has none.
+  RoomAction action = 5;
 }
 
 message RoomThumb {
@@ -1190,6 +1229,8 @@ message RoomProgress {
   uint64 total = 3;
   string count_label = 4;
   RoomAction cancel = 5;
+  // A long wait (a model download, an import): the shell draws the courtyard loader in place of a bar.
+  bool courtyard = 6;
 }
 
 // A whole first page (Welcome): the brand mark, a title, a sentence, points, and a primary pill with a

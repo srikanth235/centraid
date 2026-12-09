@@ -20,6 +20,7 @@ pub fn glyph(icon: &str, hue_key: &str) -> wire::RoomGlyph {
         hue_key: hue_key.to_owned(),
         tinted: false,
         filled: false,
+        mark: None,
     }
 }
 
@@ -947,6 +948,7 @@ pub fn progress(
         total,
         count_label: count_label.to_owned(),
         cancel,
+        courtyard: false,
     }))
 }
 

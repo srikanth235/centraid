@@ -457,6 +457,7 @@ impl Make {
                 .join(". ")
         };
         wire::WordsMakeState {
+            groups: Vec::new(),
             phase: phase as i32,
             secure: show,
             title,

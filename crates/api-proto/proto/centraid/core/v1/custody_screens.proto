@@ -24,6 +24,7 @@ syntax = "proto3";
 
 package centraid.core.v1;
 
+import "centraid/core/v1/room.proto";
 import "centraid/core/v1/route.proto";
 
 message WordCell {
@@ -46,6 +47,8 @@ message WordsMakeState {
   string body = 4;
   // SHOW: the 24 words, in order. Empty in every other phase.
   repeated WordCell words = 5;
+  // SHOW: the same words in four groups of six, A to D (`words` stays the flat list).
+  repeated WordsGroup groups = 20;
   // The one control the phase offers; empty when there is none to draw.
   string primary_label = 6;
   bool primary_enabled = 7;
@@ -185,6 +188,8 @@ message WordsEnterState {
   // WHILE A RESTORE RUNS (RestoreRecords): the three things coming back, in order: Records, Photo
   // previews, Photos and files.
   repeated WordsRestoreStep steps = 35;
+  // The whole mark, rooms lit as the steps finish; drawn large above the title.
+  CourtyardMark courtyard = 36;
 
   enum Phase {
     PHASE_UNSPECIFIED = 0;
@@ -212,6 +217,16 @@ message WordsRestoreStep {
   // Draw a progress bar under the title, filled `milli` thousandths.
   bool bar = 6;
   uint32 milli = 7;
+  // The room this step fills, as a bar marker.
+  CourtyardMark room = 8;
+}
+
+// Six of the 24 words with the room that marks them.
+message WordsGroup {
+  CourtyardMark mark = 1;
+  // "Words 1–6".
+  string label = 2;
+  repeated WordCell words = 3;
 }
 
 message WordsOfferRow {
@@ -332,6 +347,8 @@ message WordsShowState {
   bool check_now = 11;
   // The flow is over; the shell pops the screen.
   bool finished = 12;
+  // SHOW: the 24 words in four groups of six, A to D.
+  repeated WordsGroup groups = 13;
 
   enum Phase {
     PHASE_UNSPECIFIED = 0;
