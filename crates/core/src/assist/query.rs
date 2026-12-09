@@ -163,6 +163,11 @@ fn prepare<'s>(
     }
     if !matches!(query.kind.as_str(), "page" | "aggregate") {
         for (name, v) in &query.filters {
+            if name == "id" {
+                let entity_id = literal(v)?;
+                p.only = Some(hex::encode(row_key(kind, &entity_id)?));
+                continue;
+            }
             p.fields.push(Filter {
                 name: name.clone(),
                 value: literal(v)?,

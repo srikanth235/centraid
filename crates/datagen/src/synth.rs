@@ -1844,12 +1844,12 @@ fn build_day1_notes_docs(
                 }
             }
             3 => {
-                // Clean doc lookup (>=80% without tag=).
+                // Clean doc lookup: id=@e1 when grounded, query="..." when ungrounded, or created/starred/tag.
                 let state = SessionState {
                     scope_app: Some("docs".to_owned()),
                     ..SessionState::default()
                 };
-                match (i / 6) % 5 {
+                match (i / 6) % 6 {
                     0 => {
                         out.push(RawExample {
                             slice: Slice::S1,
@@ -1859,38 +1859,43 @@ fn build_day1_notes_docs(
                             user_text: format!("pull up my {doc}"),
                             ocr_lines: Vec::new(),
                             image_card: None,
-                            ceix_hits: Vec::new(),
+                            ceix_hits: vec![hit(&format!("doc-lu-{i}"), "document", doc, true)],
                             state,
                             catalog_override: None,
-                            target_ir: "find(document)".to_owned(),
+                            target_ir: "find(document, id=@e1)".to_owned(),
                             standard_catalog: true,
                             pre_grounded: None,
                         });
                     }
                     1 => {
+                        let user_text = if (i / 36) % 2 == 0 {
+                            format!("find my {doc}")
+                        } else {
+                            format!("did I trash my {doc}?")
+                        };
                         out.push(RawExample {
                             slice: Slice::S1,
                             pair: None,
                             thread_id: None,
                             turn_index: None,
-                            user_text: format!("find my {doc}"),
+                            user_text,
                             ocr_lines: Vec::new(),
                             image_card: None,
                             ceix_hits: Vec::new(),
                             state,
                             catalog_override: None,
-                            target_ir: "find(document)".to_owned(),
+                            target_ir: format!("find(document, query=\"{}\")", escape_ir_str(doc)),
                             standard_catalog: true,
                             pre_grounded: None,
                         });
                     }
                     2 | 3 => {
-                        let user_text = if (i / 6) % 5 == 2 {
+                        let user_text = if (i / 6) % 6 == 2 {
                             format!("any documents from {dt}?")
                         } else {
                             format!("summarize my documents from {dt}")
                         };
-                        let target_ir = if (i / 6) % 5 == 2 {
+                        let target_ir = if (i / 6) % 6 == 2 {
                             "find(document, created=@d1)".to_owned()
                         } else {
                             "chat(find(document, created=@d1))".to_owned()
@@ -1922,6 +1927,37 @@ fn build_day1_notes_docs(
                                 pre_grounded: Some(grounded),
                             });
                         }
+                    }
+                    4 => {
+                        let (scope, kind, user_text) = match (pool.split_tag, (i / 36) % 3) {
+                            ("tr", 0) => ("notes", "note", "list my starred notes"),
+                            ("tr", 1) => ("docs", "document", "list my starred documents"),
+                            ("tr", _) => ("photos", "photo", "list my starred photos"),
+                            ("va", 0) => ("notes", "note", "find my favorited notes"),
+                            ("va", 1) => ("docs", "document", "find my favorited documents"),
+                            ("va", _) => ("photos", "photo", "find my favorited photos"),
+                            (_, 0) => ("notes", "note", "which notes did I star?"),
+                            (_, 1) => ("docs", "document", "which documents did I star?"),
+                            _ => ("photos", "photo", "which photos did I star?"),
+                        };
+                        out.push(RawExample {
+                            slice: Slice::S1,
+                            pair: None,
+                            thread_id: None,
+                            turn_index: None,
+                            user_text: user_text.to_owned(),
+                            ocr_lines: Vec::new(),
+                            image_card: None,
+                            ceix_hits: Vec::new(),
+                            state: SessionState {
+                                scope_app: Some(scope.to_owned()),
+                                ..SessionState::default()
+                            },
+                            catalog_override: None,
+                            target_ir: format!("find({kind}, starred=true)"),
+                            standard_catalog: true,
+                            pre_grounded: None,
+                        });
                     }
                     _ => {
                         out.push(RawExample {
@@ -1994,35 +2030,60 @@ fn build_day1_notes_docs(
                 });
             }
             _ => {
-                // Natural note creation.
-                let user_text = match (i / 6) % 3 {
-                    0 => format!("jot down a note: {note} - {snippet}"),
-                    1 => format!("quick note about {note}: {snippet}"),
-                    _ => format!("take a note called {note} saying {snippet}"),
-                };
+                // Natural note creation and concise note.edit appends.
                 let state = SessionState {
                     scope_app: Some("notes".to_owned()),
                     ..SessionState::default()
                 };
-                out.push(RawExample {
-                    slice: Slice::S1,
-                    pair: None,
-                    thread_id: None,
-                    turn_index: None,
-                    user_text,
-                    ocr_lines: Vec::new(),
-                    image_card: None,
-                    ceix_hits: Vec::new(),
-                    state,
-                    catalog_override: None,
-                    target_ir: format!(
-                        "do(note.create(title=\"{}\", body=\"{}\"))",
-                        escape_ir_str(note),
-                        escape_ir_str(snippet)
-                    ),
-                    standard_catalog: true,
-                    pre_grounded: None,
-                });
+                if (i / 6) % 4 == 3 {
+                    let user_text = match (i / 24) % 2 {
+                        0 => format!("add {snippet} to my {note} note"),
+                        _ => format!("update my {note} note with {snippet}"),
+                    };
+                    out.push(RawExample {
+                        slice: Slice::S1,
+                        pair: None,
+                        thread_id: None,
+                        turn_index: None,
+                        user_text,
+                        ocr_lines: Vec::new(),
+                        image_card: None,
+                        ceix_hits: vec![hit(&format!("nt-ed-{i}"), "note", note, true)],
+                        state,
+                        catalog_override: None,
+                        target_ir: format!(
+                            "do(note.edit(id=@e1, body=\"{}\"))",
+                            escape_ir_str(snippet)
+                        ),
+                        standard_catalog: true,
+                        pre_grounded: None,
+                    });
+                } else {
+                    let user_text = match (i / 6) % 3 {
+                        0 => format!("jot down a note: {note} - {snippet}"),
+                        1 => format!("quick note about {note}: {snippet}"),
+                        _ => format!("take a note called {note} saying {snippet}"),
+                    };
+                    out.push(RawExample {
+                        slice: Slice::S1,
+                        pair: None,
+                        thread_id: None,
+                        turn_index: None,
+                        user_text,
+                        ocr_lines: Vec::new(),
+                        image_card: None,
+                        ceix_hits: Vec::new(),
+                        state,
+                        catalog_override: None,
+                        target_ir: format!(
+                            "do(note.create(title=\"{}\", body=\"{}\"))",
+                            escape_ir_str(note),
+                            escape_ir_str(snippet)
+                        ),
+                        standard_catalog: true,
+                        pre_grounded: None,
+                    });
+                }
             }
         }
     }
@@ -2226,7 +2287,7 @@ fn build_day1_money(
                         state,
                         catalog_override: None,
                         target_ir: format!(
-                            "calc(find(transaction, category=\"{}\", date=@d1), sum, amount)",
+                            "calc(find(transaction, category=\"{}\", posted=@d1), sum, amount)",
                             escape_ir_str(category)
                         ),
                         standard_catalog: true,
@@ -2264,7 +2325,7 @@ fn build_day1_money(
                         state,
                         catalog_override: None,
                         target_ir: format!(
-                            "calc(find(transaction, category=\"{}\", date=@d1), avg, amount)",
+                            "calc(find(transaction, category=\"{}\", posted=@d1), avg, amount)",
                             escape_ir_str(category)
                         ),
                         standard_catalog: true,
@@ -2298,7 +2359,7 @@ fn build_day1_people_health(
         let dt = pick(pool.natural_dates, i);
         let wt = format!("{}.{wt_frac}", 60 + (i % 25));
 
-        match i % 6 {
+        match i % 8 {
             0 => {
                 // Save person's email contact point.
                 let user_text = match (i / 6) % 3 {
@@ -2549,6 +2610,87 @@ fn build_day1_people_health(
                         pre_grounded: Some(grounded),
                     });
                 }
+            }
+            6 => {
+                // Person note & direct person lookup.
+                let snippet = pick(pool.note_snippets, i);
+                let state = SessionState {
+                    scope_app: Some("people".to_owned()),
+                    ..SessionState::default()
+                };
+                if (i / 8) % 2 == 0 {
+                    let user_text = match (i / 16) % 2 {
+                        0 => format!("add a note on {person}: {snippet}"),
+                        _ => format!("save a note about {person}: {snippet}"),
+                    };
+                    out.push(RawExample {
+                        slice: Slice::S1,
+                        pair: None,
+                        thread_id: None,
+                        turn_index: None,
+                        user_text,
+                        ocr_lines: Vec::new(),
+                        image_card: None,
+                        ceix_hits: vec![hit(&format!("p-nt-{i}"), "person", person, true)],
+                        state,
+                        catalog_override: None,
+                        target_ir: format!(
+                            "do(person.add_note(id=@e1, text=\"{}\"))",
+                            escape_ir_str(snippet)
+                        ),
+                        standard_catalog: true,
+                        pre_grounded: None,
+                    });
+                } else {
+                    let user_text = format!("when did I last talk to {person}?");
+                    out.push(RawExample {
+                        slice: Slice::S1,
+                        pair: None,
+                        thread_id: None,
+                        turn_index: None,
+                        user_text,
+                        ocr_lines: Vec::new(),
+                        image_card: None,
+                        ceix_hits: vec![hit(&format!("p-lu-{i}"), "person", person, true)],
+                        state,
+                        catalog_override: None,
+                        target_ir: "find(person, id=@e1)".to_owned(),
+                        standard_catalog: true,
+                        pre_grounded: None,
+                    });
+                }
+            }
+            7 => {
+                // Container creation (album, notebook, folder) with explicit kind enum.
+                let place = pick(pool.places, i);
+                let (scope, kind, noun) = match (i / 8) % 3 {
+                    0 => ("photos", "album", "album"),
+                    1 => ("notes", "notebook", "notebook"),
+                    _ => ("docs", "folder", "folder"),
+                };
+                let title = format!("{place} {noun}");
+                let user_text = format!("create a new {noun} called {title}");
+                out.push(RawExample {
+                    slice: Slice::S1,
+                    pair: None,
+                    thread_id: None,
+                    turn_index: None,
+                    user_text,
+                    ocr_lines: Vec::new(),
+                    image_card: None,
+                    ceix_hits: Vec::new(),
+                    state: SessionState {
+                        scope_app: Some(scope.to_owned()),
+                        ..SessionState::default()
+                    },
+                    catalog_override: None,
+                    target_ir: format!(
+                        "do(container.create(kind={kind}, title=\"{}\"))",
+                        escape_ir_str(&title)
+                    ),
+                    standard_catalog: true,
+                    pre_grounded: None,
+                });
             }
             _ => {
                 // Health daily_figure reads & aggregates.
@@ -3139,7 +3281,7 @@ fn build_composable_s12(
                         state,
                         catalog_override: None,
                         target_ir: format!(
-                            "calc(find(transaction, category=\"{}\", date=@d1), sum, amount)",
+                            "calc(find(transaction, category=\"{}\", posted=@d1), sum, amount)",
                             escape_ir_str(category)
                         ),
                         standard_catalog: true,
@@ -3178,7 +3320,7 @@ fn build_composable_s12(
                         ceix_hits: Vec::new(),
                         state,
                         catalog_override: None,
-                        target_ir: "calc(find(workout, date=@d1), avg, duration_min)".to_owned(),
+                        target_ir: "calc(find(workout, start=@d1), avg, duration_min)".to_owned(),
                         standard_catalog: true,
                         pre_grounded: Some(grounded),
                     });
@@ -3263,7 +3405,7 @@ fn build_composable_s12(
                     1 => (
                         "reminders",
                         format!("how many tasks did I finish {dt}?"),
-                        "calc(find(task, status=completed, due=@d1), count)".to_owned(),
+                        "calc(find(task, status=completed, completed=@d1), count)".to_owned(),
                         true,
                     ),
                     2 => {
@@ -3288,7 +3430,7 @@ fn build_composable_s12(
                         "money",
                         format!("how many {category} transactions did I have {dt}?"),
                         format!(
-                            "calc(find(transaction, category=\"{}\", date=@d1), count)",
+                            "calc(find(transaction, category=\"{}\", posted=@d1), count)",
                             escape_ir_str(category)
                         ),
                         true,
@@ -3296,7 +3438,7 @@ fn build_composable_s12(
                     _ => (
                         "health",
                         format!("how many workouts did I log {dt}?"),
-                        "calc(find(workout, date=@d1), count)".to_owned(),
+                        "calc(find(workout, start=@d1), count)".to_owned(),
                         true,
                     ),
                 };

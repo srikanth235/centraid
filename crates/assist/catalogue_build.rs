@@ -7,16 +7,15 @@ pub(super) fn from_domain() -> CatalogManifest {
     let mut actions = Vec::new();
     let mut seen_ops = BTreeSet::new();
     for decl in centraid_domain::ACTIONS {
-        // Locker secrets are strictly confined behind guide routes, never direct actions.
-        if decl.kind == "locker" || decl.kind == "locker_item" {
-            continue;
-        }
         let raw_op = decl.name();
         let op = if raw_op.starts_with("txn.") {
             raw_op.replacen("txn.", "transaction.", 1)
         } else {
             raw_op
         };
+        if !is_chat_reachable_action(decl, &op) {
+            continue;
+        }
         if !seen_ops.insert(op.clone()) {
             continue;
         }
@@ -40,6 +39,84 @@ pub(super) fn from_domain() -> CatalogManifest {
         reads,
         guides,
     }
+}
+
+fn is_chat_reachable_action(decl: &ActionDecl, op: &str) -> bool {
+    // Locker secrets stay confined behind guide routes; internal graph/import/export ops stay out of chat tools.
+    if matches!(
+        decl.kind,
+        "locker" | "locker_item" | "edge" | "link" | "follow" | "history" | "concept"
+    ) {
+        return false;
+    }
+    if decl.verb.starts_with("import")
+        || decl.verb.starts_with("export")
+        || decl.verb.starts_with("asset_")
+        || decl.verb.starts_with("reorder_")
+        || matches!(
+            decl.verb,
+            "restore_version"
+                | "confirm_match"
+                | "dismiss_match"
+                | "mark_gone"
+                | "keep_here"
+                | "set_avatar"
+                | "organize"
+                | "edit_occurrence"
+        )
+    {
+        return false;
+    }
+    !matches!(
+        op,
+        "photo.add"
+            | "document.add"
+            | "document.replace"
+            | "person.save"
+            | "event.propose/ics"
+            | "event.split"
+            | "account.edit/currency"
+            | "task.edit/reschedule"
+            | "person.edit/cadence"
+    )
+}
+
+fn is_chat_hidden_field(name: &str, has_id_slot: bool) -> bool {
+    if name == "ids" && has_id_slot {
+        return true;
+    }
+    matches!(
+        name,
+        "expected_rev"
+            | "expected_current"
+            | "arrived_label"
+            | "arrived_via"
+            | "lat"
+            | "lon"
+            | "location_lat"
+            | "location_lon"
+            | "location_proximity"
+            | "location_radius_m"
+            | "preserve_exact"
+            | "original_amount_minor"
+            | "original_currency"
+            | "value_date"
+            | "phonetic"
+            | "sort_name"
+            | "external_ref"
+            | "check_number"
+            | "attachments"
+            | "availability"
+            | "busy"
+            | "timing"
+            | "zone"
+            | "offset_min"
+            | "recorded_by"
+            | "edit_params"
+            | "edited_from"
+            | "anchor"
+            | "position"
+    )
 }
 
 fn app_for_kind(kind: &str) -> String {
@@ -118,11 +195,27 @@ fn infer_action_field(decl: &ActionDecl, field: &centraid_domain::action::Field)
     }
 }
 
+fn action_gloss(decl: &ActionDecl, op: &str) -> String {
+    match op {
+        "task.add" => "create task or reminder to-do".to_owned(),
+        "reminder.add" => "add alarm offset before an existing event or task".to_owned(),
+        "event.propose" => "schedule calendar event or meeting".to_owned(),
+        "touch.log" => "log past interaction with a person".to_owned(),
+        "person.add_note" => "attach a note about a person".to_owned(),
+        "container.create" => "create album, notebook, folder, list, or calendar".to_owned(),
+        _ => match decl.qualifier {
+            Some(q) => format!("{} {} ({})", decl.verb.replace('_', " "), decl.kind, q),
+            None => format!("{} {}", decl.verb.replace('_', " "), decl.kind),
+        },
+    }
+}
+
 fn action_card_from_decl(decl: &ActionDecl, op: String) -> ActionCard {
+    let has_id_slot = decl.input.iter().any(|f| !f.minted && f.name == "id");
     let fields: Vec<FieldCard> = decl
         .input
         .iter()
-        .filter(|f| !f.minted && f.name != "expected_rev" && f.name != "expected_current")
+        .filter(|f| !f.minted && (f.required || !is_chat_hidden_field(f.name, has_id_slot)))
         .map(|f| infer_action_field(decl, f))
         .collect();
 
@@ -130,10 +223,7 @@ fn action_card_from_decl(decl: &ActionDecl, op: String) -> ActionCard {
         || matches!(decl.inverse, Inverse::None)
         || matches!(decl.verb, "delete" | "purge" | "empty_trash" | "remove");
 
-    let gloss = match decl.qualifier {
-        Some(q) => format!("{} {} ({})", decl.verb.replace('_', " "), decl.kind, q),
-        None => format!("{} {}", decl.verb.replace('_', " "), decl.kind),
-    };
+    let gloss = action_gloss(decl, &op);
 
     ActionCard {
         op,
@@ -154,6 +244,21 @@ fn read_card_from_kind(kind: &ChatKind) -> ReadCard {
         }
     };
 
+    if kind.name_source.0 == "entity" {
+        push_field(FieldCard {
+            name: "id".to_owned(),
+            field_type: FieldType::EntityRef,
+            required: false,
+            cue: None,
+        });
+    }
+    push_field(FieldCard {
+        name: "query".to_owned(),
+        field_type: FieldType::Text,
+        required: false,
+        cue: None,
+    });
+
     if let Some((date_name, _)) = kind.date {
         let base = date_name.replace(' ', "_");
         push_field(FieldCard {
@@ -162,23 +267,22 @@ fn read_card_from_kind(kind: &ChatKind) -> ReadCard {
             required: false,
             cue: None,
         });
+        let before_cue = if base == "due" {
+            Some("overdue,before".to_owned())
+        } else {
+            Some("before".to_owned())
+        };
         push_field(FieldCard {
             name: format!("{base}_before"),
             field_type: FieldType::Date,
             required: false,
-            cue: None,
+            cue: before_cue,
         });
         push_field(FieldCard {
             name: format!("{base}_after"),
             field_type: FieldType::Date,
             required: false,
-            cue: None,
-        });
-        push_field(FieldCard {
-            name: "date".to_owned(),
-            field_type: FieldType::Date,
-            required: false,
-            cue: None,
+            cue: Some("after".to_owned()),
         });
     }
     if kind.name_source.0 == "entity" {
@@ -191,7 +295,14 @@ fn read_card_from_kind(kind: &ChatKind) -> ReadCard {
     }
     for f in kind.fields {
         let (field_type, cue) = match f.kind {
-            "date" => (FieldType::Date, None),
+            "date" => {
+                let cue = if kind.id == "task" && f.name == "completed" {
+                    Some("finished,done on".to_owned())
+                } else {
+                    None
+                };
+                (FieldType::Date, cue)
+            }
             "money" => (FieldType::Money, None),
             "number" => (FieldType::Number, f.unit.map(str::to_owned)),
             "bool" => (FieldType::Bool, None),

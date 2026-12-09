@@ -484,8 +484,14 @@ impl RetrievalIndex {
                 {
                     score += 0.75;
                 }
+                let is_future_schedule = [
+                    "schedule", "book", "invite", "tmrw", "tomorrow", "calendar", "plan",
+                ]
+                .iter()
+                .any(|w| query_words.contains(w));
                 if doc.id == "touch.log"
                     && linked_kinds.contains("person")
+                    && !is_future_schedule
                     && [
                         "text", "texted", "call", "called", "coffee", "lunch", "dinner", "met",
                     ]
@@ -493,6 +499,16 @@ impl RetrievalIndex {
                     .any(|w| query_words.contains(w))
                 {
                     score += 0.85;
+                }
+                if doc.id == "event.propose" && is_future_schedule && !is_question {
+                    score += 0.55;
+                }
+                if doc.id == "person.add_note"
+                    && linked_kinds.contains("person")
+                    && query_words.contains("note")
+                    && !is_question
+                {
+                    score += 0.90;
                 }
                 if has_contact_val
                     && matches!(doc.id.as_str(), "person.save_contact_point" | "person.add")

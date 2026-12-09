@@ -243,7 +243,16 @@ fn field(kind: &ChatKind, key: &str, source: &Source) -> Result<Field> {
             unit: None,
         });
     }
-    let date = kind.date.filter(|(name, _)| name.replace(' ', "_") == key);
+    if key == "updated" && source.entity {
+        return Ok(Field {
+            expr: "e.updated_at".to_owned(),
+            ty: "epoch",
+            unit: None,
+        });
+    }
+    let date = kind
+        .date
+        .filter(|(name, _)| name.replace(' ', "_") == key || key == "date");
     let (table, col, ty, unit) = if let Some((_, (t, c))) = date {
         (t, c, "date", None)
     } else {
@@ -360,12 +369,26 @@ fn predicate_sql(
         zone,
     } in &pred.fields
     {
-        let f = field(kind, name, source)?;
+        if name == "tag" && source.entity {
+            let p = bind(values, Bind::Text(val.clone()));
+            clauses.push(format!(
+                "EXISTS (SELECT 1 FROM edge tx JOIN entity te ON te.id=tx.to_id AND te.deleted_at IS NULL WHERE tx.from_id=e.id AND tx.rel='tagged' AND lower(te.title)=lower({p}))"
+            ));
+            continue;
+        }
+        let (base_name, cmp) = if let Some(stem) = name.strip_suffix("_before") {
+            (stem, Some('<'))
+        } else if let Some(stem) = name.strip_suffix("_after") {
+            (stem, Some('>'))
+        } else {
+            (name.as_str(), None)
+        };
+        let f = field(kind, base_name, source)?;
         let expr = f.expr;
         let mapped = kind
             .fields
             .iter()
-            .find(|f| f.name == name)
+            .find(|f| f.name == base_name)
             .and_then(|f| f.values.iter().find(|(m, _)| *m == val))
             .map_or(val.as_str(), |(_, v)| *v);
         if mapped.len() == 10 && matches!(f.ty, "epoch" | "temporal") {
@@ -373,7 +396,11 @@ fn predicate_sql(
             let lo = bind(values, Bind::Int(start));
             let hi = bind(values, Bind::Int(end));
             if f.ty == "epoch" {
-                clauses.push(format!("({expr}>={lo} AND {expr}<{hi})"));
+                match cmp {
+                    Some('<') => clauses.push(format!("({expr}<{lo})")),
+                    Some('>') => clauses.push(format!("({expr}>={hi})")),
+                    _ => clauses.push(format!("({expr}>={lo} AND {expr}<{hi})")),
+                }
             } else {
                 let timing = if kind.id == "task" {
                     "t.due_timing"
@@ -381,7 +408,11 @@ fn predicate_sql(
                     "t.timing"
                 };
                 let day = bind(values, Bind::Text(mapped.into()));
-                clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000>={lo} AND unixepoch({expr},'subsec')*1000<{hi}) OR ({timing}!='zoned' AND substr({expr},1,10)={day}))"));
+                match cmp {
+                    Some('<') => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000<{lo}) OR ({timing}!='zoned' AND substr({expr},1,10)<{day}))")),
+                    Some('>') => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000>={hi}) OR ({timing}!='zoned' AND substr({expr},1,10)>{day}))")),
+                    _ => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000>={lo} AND unixepoch({expr},'subsec')*1000<{hi}) OR ({timing}!='zoned' AND substr({expr},1,10)={day}))")),
+                }
             }
             continue;
         }
@@ -408,10 +439,15 @@ fn predicate_sql(
             _ => Bind::Text(mapped.into()),
         };
         let p = bind(values, arg);
+        let op = match cmp {
+            Some('<') => "<",
+            Some('>') => ">",
+            _ => "=",
+        };
         let cond = match f.ty {
             "text" => format!("instr(lower({expr}),lower({p}))>0"),
-            "date" if mapped.len() == 10 => format!("substr({expr},1,10)={p}"),
-            _ => format!("({expr})={p}"),
+            "date" if mapped.len() == 10 => format!("substr({expr},1,10){op}{p}"),
+            _ => format!("({expr}){op}{p}"),
         };
         clauses.push(cond);
     }

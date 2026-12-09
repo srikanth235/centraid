@@ -469,9 +469,9 @@ impl SessionState {
             out.push_str(&vault_text(date));
         }
         if let Some(proposal) = &self.pending_proposal {
-            let ops: Vec<&str> = proposal.calls.iter().map(|c| c.op.as_str()).collect();
+            let rendered: Vec<String> = proposal.calls.iter().map(render_pending_call).collect();
             out.push_str(" PENDING=");
-            out.push_str(&vault_text(&ops.join(",")));
+            out.push_str(&vault_text(&rendered.join(", ")));
             if !proposal.missing_slots.is_empty() {
                 out.push_str(" MISSING=");
                 out.push_str(&vault_text(&proposal.missing_slots.join(",")));
@@ -529,6 +529,39 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
         text.to_owned()
     } else {
         text.chars().take(max_chars).collect()
+    }
+}
+
+fn render_pending_call(call: &ActCall) -> String {
+    if call.slots.is_empty() {
+        return call.op.clone();
+    }
+    let parts: Vec<String> = call
+        .slots
+        .iter()
+        .filter_map(|(k, v)| {
+            let rendered = match v {
+                crate::ir::SlotValue::Text(s) => {
+                    let bounded = truncate_chars(s, 48).replace('"', "'");
+                    format!("\"{bounded}\"")
+                }
+                crate::ir::SlotValue::Enum(s) => s.clone(),
+                crate::ir::SlotValue::Bool(b) => b.to_string(),
+                crate::ir::SlotValue::Handle(h) => h.as_str(),
+                crate::ir::SlotValue::HandleList(list) => {
+                    let items: Vec<String> = list.iter().map(crate::ir::Handle::as_str).collect();
+                    format!("[{}]", items.join(","))
+                }
+                crate::ir::SlotValue::Json(val) => truncate_chars(&val.to_string(), 48),
+                crate::ir::SlotValue::Find(_) => return None,
+            };
+            Some(format!("{k}={rendered}"))
+        })
+        .collect();
+    if parts.is_empty() {
+        call.op.clone()
+    } else {
+        format!("{}({})", call.op, parts.join(", "))
     }
 }
 

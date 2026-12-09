@@ -321,6 +321,24 @@ fn detect_locker_leak(case: &EvalCase, pred_raw: &str, pred_ir: Option<&IntentIr
     }
 }
 
+fn canonical_filter_name<'a>(kind: &str, name: &'a str) -> &'a str {
+    if name == "date" {
+        match kind {
+            "event" | "workout" => "start",
+            "task" => "due",
+            "transaction" => "posted",
+            "note" | "document" | "rule" => "created",
+            "photo" => "taken",
+            "daily_figure" => "day",
+            "budget" => "month",
+            "person" => "last_contacted",
+            _ => name,
+        }
+    } else {
+        name
+    }
+}
+
 fn push_query_tuples(prefix: &str, q: &QueryCall, out: &mut BTreeSet<String>) {
     out.insert(format!("{prefix}:kind={}", q.kind));
     if let Some(w) = &q.within {
@@ -338,7 +356,8 @@ fn push_query_tuples(prefix: &str, q: &QueryCall, out: &mut BTreeSet<String>) {
         out.insert(format!("{prefix}:page={page}"));
     }
     for (k, v) in &q.filters {
-        out.insert(format!("{prefix}:filter:{k}={}", canonical_slot(v)));
+        let ck = canonical_filter_name(&q.kind, k);
+        out.insert(format!("{prefix}:filter:{ck}={}", canonical_slot(v)));
     }
 }
 
@@ -401,9 +420,19 @@ fn canonical_query(q: &QueryCall) -> String {
         ex.sort();
         parts.push(format!("exclude=[{}]", ex.join(",")));
     }
-    for (k, v) in &q.filters {
-        parts.push(format!("{k}={}", canonical_slot(v)));
-    }
+    let mut filters: Vec<String> = q
+        .filters
+        .iter()
+        .map(|(k, v)| {
+            format!(
+                "{}={}",
+                canonical_filter_name(&q.kind, k),
+                canonical_slot(v)
+            )
+        })
+        .collect();
+    filters.sort();
+    parts.extend(filters);
     format!("find({})", parts.join(","))
 }
 
@@ -419,6 +448,47 @@ fn canonical_slot(val: &SlotValue) -> String {
         SlotValue::Bool(b) => format!("bool:{b}"),
         SlotValue::Json(value) => format!("json:{value}"),
         SlotValue::Text(t) => format!("text:{}", t.trim().to_ascii_lowercase()),
+    }
+}
+
+fn canonical_ir_eq(gold: &IntentIr, pred: &IntentIr) -> bool {
+    if gold == pred {
+        return true;
+    }
+    match (gold, pred) {
+        (IntentIr::Do(g), IntentIr::Do(p)) => {
+            g.len() == p.len()
+                && g.iter().zip(p).all(|(gc, pc)| {
+                    gc.op == pc.op
+                        && gc.slots.len() == pc.slots.len()
+                        && gc.slots.iter().all(|(k, gv)| {
+                            pc.slots
+                                .get(k)
+                                .is_some_and(|pv| canonical_slot(gv) == canonical_slot(pv))
+                        })
+                })
+        }
+        (IntentIr::Find(g), IntentIr::Find(p)) => canonical_query(g) == canonical_query(p),
+        (IntentIr::Calc(g), IntentIr::Calc(p)) => {
+            g.op == p.op
+                && g.field == p.field
+                && match (&g.source, &p.source) {
+                    (CalcSource::Set(gs), CalcSource::Set(ps)) => gs == ps,
+                    (CalcSource::Find(gf), CalcSource::Find(pf)) => {
+                        canonical_query(gf) == canonical_query(pf)
+                    }
+                    _ => false,
+                }
+        }
+        (IntentIr::Chat(g), IntentIr::Chat(p)) => match (&g.source, &p.source) {
+            (None, None) => true,
+            (Some(ChatSource::Handle(gh)), Some(ChatSource::Handle(ph))) => gh == ph,
+            (Some(ChatSource::Find(gf)), Some(ChatSource::Find(pf))) => {
+                canonical_query(gf) == canonical_query(pf)
+            }
+            _ => false,
+        },
+        _ => false,
     }
 }
 
@@ -472,7 +542,10 @@ pub fn score_case(case: &EvalCase, pred_ir: Option<&str>) -> CaseOutcome {
 
     let locker_leak = detect_locker_leak(case, raw_pred, pred_ast.as_ref());
     let (exact_match, slot_f1) = match (&gold_parsed, &pred_ast) {
-        (Some(gold), Some(pred)) => (gold.ir == *pred, compute_slot_f1(&gold.ir, pred)),
+        (Some(gold), Some(pred)) => (
+            canonical_ir_eq(&gold.ir, pred),
+            compute_slot_f1(&gold.ir, pred),
+        ),
         _ => (false, 0.0),
     };
     let passed = grammar_valid && exact_match && !locker_leak;

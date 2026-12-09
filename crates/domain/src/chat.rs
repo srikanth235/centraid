@@ -988,6 +988,10 @@ pub const OPERATION_CUES: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "person.add_note",
+        &["note on", "note about", "add a note on", "add a note about"],
+    ),
+    (
         "person",
         &["my contacts", "address book", "starred contacts"],
     ),
@@ -1018,6 +1022,19 @@ pub const OPERATION_CUES: &[(&str, &[&str])] = &[
             "summarize my notes",
             "what's in my",
             "whats in my",
+        ],
+    ),
+    (
+        "container.create",
+        &[
+            "create an album",
+            "new album",
+            "create a notebook",
+            "new notebook",
+            "create a folder",
+            "new folder",
+            "create a list",
+            "new list",
         ],
     ),
     (
@@ -1075,18 +1092,15 @@ pub fn operation_cues(op: &str) -> &'static [&'static str] {
 pub const STRUCTURAL_SIBLINGS: &[(&str, &[&str])] = &[
     (
         "person",
-        &["person.add_note", "tag.add", "edge.add", "flag.set"],
+        &["person.add_note", "tag.add", "flag.set/starred"],
     ),
-    (
-        "event",
-        &["event.add_guest", "reminder.add", "tag.add", "edge.add"],
-    ),
-    ("task", &["reminder.add", "tag.add", "edge.add", "flag.set"]),
-    ("note", &["tag.add", "edge.add", "flag.set"]),
-    ("document", &["tag.add", "edge.add", "flag.set"]),
-    ("photo", &["tag.add", "edge.add", "flag.set"]),
-    ("transaction", &["tag.add", "edge.add", "flag.set"]),
-    ("touch", &["person.add_note", "edge.add", "tag.add"]),
+    ("event", &["event.add_guest", "reminder.add", "tag.add"]),
+    ("task", &["tag.add", "flag.set/starred"]),
+    ("note", &["tag.add", "flag.set/starred"]),
+    ("document", &["tag.add", "flag.set/starred"]),
+    ("photo", &["tag.add", "flag.set/starred"]),
+    ("transaction", &["tag.add", "flag.set/starred"]),
+    ("touch", &["person.add_note", "tag.add"]),
 ];
 
 #[must_use]

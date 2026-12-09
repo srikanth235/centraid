@@ -415,6 +415,9 @@ fn field_value_gbnf(
             if !handles.entity_atoms(step).is_empty() {
                 alts.push(format!("entity-ref-{step}"));
             }
+            if allow_find && !handles.sets.is_empty() {
+                alts.push("set-handle".to_owned());
+            }
             if allow_find {
                 alts.push("find-expr".to_owned());
             }
