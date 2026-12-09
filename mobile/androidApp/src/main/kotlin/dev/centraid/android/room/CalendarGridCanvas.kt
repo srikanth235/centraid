@@ -350,15 +350,17 @@ private fun CalendarDayView(
             }
         }
 
-        CalendarSingleDayTimeGrid(
-            day = activeDay,
-            timedItems = timedItems,
-            startHour = startHour,
-            endHour = endHour,
-            nowMinute = if (activeDay.today) grid.now_minute else null,
-            onTap = onTap,
-            onCreateAt = onCreateAt,
-        )
+        FillScroll {
+            CalendarSingleDayTimeGrid(
+                day = activeDay,
+                timedItems = timedItems,
+                startHour = startHour,
+                endHour = endHour,
+                nowMinute = if (activeDay.today) grid.now_minute else null,
+                onTap = onTap,
+                onCreateAt = onCreateAt,
+            )
+        }
     }
 }
 
@@ -582,6 +584,7 @@ private fun CalendarWeekView(
             }
         }
 
+        FillScroll {
         Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp)) {
             HoldGridText {
                 Column(Modifier.width(34.dp)) {
@@ -656,6 +659,7 @@ private fun CalendarWeekView(
                     }
                 }
             }
+        }
         }
     }
 }

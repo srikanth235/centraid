@@ -393,6 +393,10 @@ private fun RoomStandardLayout(
                                 }
                             } else if (prose != null && readyBlocks.any { it.widgets != null }) {
                                 RoomProseBlock(prose, onTap, modifier = Modifier.padding(bottom = 8.dp), card = true)
+                            } else if (fillsPage(block)) {
+                                CompositionLocalProvider(LocalCanvasFills provides true) {
+                                    RoomBlockView(block, onTap = onTap, onChange = onChange, modifier = Modifier.fillParentMaxHeight(), onCanvas = onCanvas)
+                                }
                             } else {
                                 RoomBlockView(
                                     block,
@@ -1352,3 +1356,8 @@ private fun isPlainList(room: Room): Boolean {
     val rows = blocks.any { it.row != null || it.trash != null || it.section?.blocks.orEmpty().any { child -> child.row != null } }
     return rows && blocks.none { it.facts != null || it.form != null || it.figure != null || it.widgets != null }
 }
+
+private fun fillsPage(block: RoomBlock): Boolean =
+    block.note_editor?.read_only == false ||
+        block.calendar_grid?.view == RoomCalendarView.ROOM_CALENDAR_VIEW_DAY ||
+        block.calendar_grid?.view == RoomCalendarView.ROOM_CALENDAR_VIEW_WEEK

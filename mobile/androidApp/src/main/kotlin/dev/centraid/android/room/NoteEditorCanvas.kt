@@ -282,6 +282,7 @@ internal fun NoteEditorCanvas(
             .testTag(selectorId),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        FillScroll {
         editor.autosave?.let { autosave ->
             NoteAutosaveStrip(autosave = autosave, onTap = onTap)
         }
@@ -369,6 +370,7 @@ internal fun NoteEditorCanvas(
                     RoomMediaBlock(media = asset, onTap = onTap)
                 }
             }
+        }
         }
 
         val suggest = editor.suggest
