@@ -1389,7 +1389,8 @@ internal fun RoomProseBlock(
         }
         return
     }
-    if (card) {
+    // A text document's words are read on a sheet of paper.
+    if (card || editSelector.isNotEmpty()) {
         Text(
             text = annotated,
             style = kitTextStyle(KitType.Row),

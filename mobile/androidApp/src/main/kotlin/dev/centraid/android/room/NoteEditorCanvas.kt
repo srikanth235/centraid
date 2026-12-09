@@ -330,7 +330,13 @@ internal fun NoteEditorCanvas(
                         }
                     }
 
-                    Box(Modifier.fillMaxWidth().heightIn(min = 140.dp).bringIntoViewRequester(caretReveal)) {
+                    // A text document is typed on the same sheet of paper it is read on.
+                    val paper = if (bodyOnly) {
+                        Modifier.clip(RoundedCornerShape(22.dp)).background(Surface.card).padding(16.dp)
+                    } else {
+                        Modifier
+                    }
+                    Box(Modifier.fillMaxWidth().then(paper).heightIn(min = 140.dp).bringIntoViewRequester(caretReveal)) {
                         if (bodyValue.text.isEmpty()) {
                             KitText(KitWords.NOTE_EDITOR_BODY_HINT, KitType.Row, Surface.meta)
                         }
