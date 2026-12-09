@@ -127,6 +127,16 @@ struct RoomChipView: View {
     @Environment(\.appAccent) private var accent
 
     var body: some View {
+        if chip.selectorID.isEmpty {
+            chipBody
+        } else {
+            Button { onTap(chip.selectorID) } label: { chipBody }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(chip.selectorID)
+        }
+    }
+
+    private var chipBody: some View {
         HStack(spacing: 4) {
             if let state = RoomToneStyle.badgeState(chip.tone) {
                 KitBadge(label: chip.label, state: state)
@@ -491,7 +501,16 @@ struct RoomSectionBlock: View {
 
     /// The heading in title case: a semibold meta label by default, a page title in ink (TITLE), or a
     /// bold day (DAY).
-    @ViewBuilder private var heading: some View {
+    private var heading: some View {
+        HStack(spacing: 6) {
+            if !section.icon.isEmpty {
+                CentraidIconView(iconKey: section.icon, tint: headingInk(Surface.ink), size: 16)
+            }
+            headingText
+        }
+    }
+
+    @ViewBuilder private var headingText: some View {
         switch section.style {
         case .title:
             Text(section.heading)
@@ -659,6 +678,25 @@ private func searchHighlighted(_ text: String, _ spans: [Centraid_Core_V1_RoomHi
     return result
 }
 
+/// A boxed row is a rounded block of its own, tinted by its hue.
+private struct RoomRowBox: ViewModifier {
+    let hueKey: String
+    @Environment(\.appAccent) private var accent
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        if hueKey.isEmpty {
+            content
+        } else {
+            content
+                .background(hueKey == "neutral" ? Surface.card : (KitHue.color(hueKey, scheme: scheme) ?? accent.fill).opacity(0.14))
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .padding(.horizontal, CentraidGeometry.pageMargin)
+                .padding(.vertical, 4)
+        }
+    }
+}
+
 struct RoomRowBlock: View {
     let row: Centraid_Core_V1_RoomRow
     let onTap: (String) -> Void
@@ -708,6 +746,7 @@ struct RoomRowBlock: View {
             .trailing,
             row.removeSelectorID.isEmpty && row.infoSelectorID.isEmpty ? 0 : CentraidGeometry.targetMinCoarse
         )
+        .modifier(RoomRowBox(hueKey: row.boxHue))
         .accessibilityElement(children: row.toggleSelectorID.isEmpty ? .combine : .contain)
         .modifier(RoomOptionalA11y(label: row.a11YLabel))
         .modifier(OptionalIdentifier(identifier: row.selectorID))
@@ -828,6 +867,9 @@ struct RoomRowBlock: View {
                         ? (row.meta.isEmpty ? KitWords.PENDING : "\(row.meta) · \(KitWords.PENDING)")
                         : row.meta
                     HStack(spacing: 6) {
+                        if row.repeats {
+                            CentraidIconView(iconKey: "Repeat", tint: Surface.meta, size: 12)
+                        }
                         if !metaText.isEmpty || !row.metaAccent.isEmpty {
                             (Text(personTinted(metaText.replacingOccurrences(of: " · ", with: "\u{00A0}· ")))
                                 .foregroundColor(row.metaTone == .alert ? StateColor.red.text : Surface.meta)
@@ -1735,7 +1777,15 @@ struct RoomProseBlock: View {
     @Environment(\.proseCard) private var card
 
     var body: some View {
-        if !prose.editSelectorID.isEmpty {
+        if prose.centred {
+            Text(prose.text)
+                .kitType(.meta)
+                .foregroundStyle(Surface.meta)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, CentraidGeometry.pageMargin)
+                .padding(.vertical, 8)
+        } else if !prose.editSelectorID.isEmpty {
             editableWords
         } else if prose.hasMark {
             HStack(alignment: .center, spacing: 12) {

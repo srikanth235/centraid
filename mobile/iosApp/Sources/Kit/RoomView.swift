@@ -103,6 +103,14 @@ struct RoomView: View {
         return header
     }
 
+    private var noteStarred: Bool {
+        guard case .ready(let ready)? = room.state else { return false }
+        return ready.blocks.contains {
+            if case .noteEditor(let editor)? = $0.kind { return editor.starred }
+            return false
+        }
+    }
+
     private var contentHead: AnyView? {
         if lockedUp {
             return AnyView(RoomLockupBar(header: room.header, onTap: callbacks.tap))
@@ -123,7 +131,7 @@ struct RoomView: View {
                         .foregroundStyle(Surface.meta)
                         .padding(.horizontal, CentraidGeometry.pageMargin)
                 } else if !shownHeader.subtitle.isEmpty {
-                    RoomSubtitleBar(header: shownHeader, onTap: callbacks.tap)
+                    RoomSubtitleBar(header: shownHeader, onTap: callbacks.tap, starred: noteStarred)
                 }
                 if chip {
                     RoomFilterChipBar(chip: room.header.filter.chip, onTap: callbacks.tap)
@@ -221,7 +229,7 @@ struct RoomView: View {
     private func standardRoom(largeLeadingTitle: Bool, readable: Bool) -> some View {
         VStack(spacing: 0) {
             if room.hasHeader, !lockedUp, !titleInContent, !photoLibrary, !shownHeader.subtitle.isEmpty {
-                RoomSubtitleBar(header: shownHeader, onTap: callbacks.tap)
+                RoomSubtitleBar(header: shownHeader, onTap: callbacks.tap, starred: noteStarred)
                     .readableColumn(readable, alignment: .leading)
             }
             if room.hasHeader, !lockedUp, !titleInContent, room.header.filter.hasChip {
@@ -803,9 +811,13 @@ private struct RoomCrumbBar: View {
 private struct RoomSubtitleBar: View {
     let header: Centraid_Core_V1_RoomHeader
     let onTap: (String) -> Void
+    var starred = false
 
     var body: some View {
         HStack(spacing: 6) {
+            if starred {
+                CentraidIconView(iconKey: "Star", tint: Surface.meta, size: 12)
+            }
             Text(header.subtitle)
                 .kitType(.meta)
                 .foregroundStyle(Surface.meta)
@@ -956,7 +968,8 @@ private struct RoomStatusLineView: View {
         return StatusLineView(
             status: kitStatus,
             identifier: status.actionSelectorID.isEmpty ? "status-action" : status.actionSelectorID,
-            onAct: status.actionSelectorID.isEmpty ? nil : { onTap(status.actionSelectorID) }
+            onAct: status.actionSelectorID.isEmpty ? nil : { onTap(status.actionSelectorID) },
+            icon: status.icon
         )
     }
 }
