@@ -488,10 +488,8 @@ internal fun RoomSectionBlock(
             .testTag(section.selector_id.ifEmpty { "block-section" }),
     ) {
         if (section.heading.isNotEmpty() || section.trailing != null || section.trailing_after != null) {
-            Row(
-                Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            val stacked = rememberLargestText()
+            val headline: @Composable (Modifier) -> Unit = { headModifier ->
                 if (section.heading.isNotEmpty()) {
                     if (section.icon.isNotEmpty()) {
                         CentraidIcon(section.icon, tint = section.headingInk(Surface.ink), size = 16.dp, modifier = Modifier.padding(end = 6.dp))
@@ -501,33 +499,33 @@ internal fun RoomSectionBlock(
                             section.heading,
                             KitType.Section,
                             section.headingInk(Surface.ink),
-                            Modifier.weight(1f).padding(top = 12.dp).semantics { heading() },
+                            headModifier.padding(top = 12.dp).semantics { heading() },
                         )
                         RoomSectionStyle.ROOM_SECTION_STYLE_DAY -> Text(
                             section.heading,
                             style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.Bold),
                             color = section.headingInk(Surface.ink),
-                            modifier = Modifier.weight(1f).semantics { heading() },
+                            modifier = headModifier.semantics { heading() },
                         )
                         RoomSectionStyle.ROOM_SECTION_STYLE_EYEBROW -> Text(
                             section.heading.uppercase(),
                             style = kitTextStyle(KitType.Meta).copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.4.sp),
                             color = section.headingInk(Surface.meta),
-                            modifier = Modifier.weight(1f).semantics { heading() },
+                            modifier = headModifier.semantics { heading() },
                         )
                         else -> Text(
                             text = section.heading,
                             style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
                             color = section.headingInk(if (section.hue_key.isEmpty()) Surface.ink else appAccent(section.hue_key).text),
-                            modifier = Modifier.weight(1f).semantics { heading() },
+                            modifier = headModifier.semantics { heading() },
                         )
                     }
-                } else {
-                    Spacer(Modifier.weight(1f))
                 }
+            }
+            val tail: @Composable (Modifier) -> Unit = { tailModifier ->
                 if (section.count_label.isNotEmpty()) {
                     val rung = if (section.style == RoomSectionStyle.ROOM_SECTION_STYLE_DAY) KitType.Row else KitType.Meta
-                    KitText(section.count_label, rung, Surface.meta, Modifier.padding(start = 8.dp))
+                    KitText(section.count_label, rung, Surface.meta, tailModifier.padding(start = if (stacked) 0.dp else 8.dp))
                 }
                 listOfNotNull(section.trailing, section.trailing_after).forEach { trailing ->
                     KitLink(
@@ -537,6 +535,22 @@ internal fun RoomSectionBlock(
                         enabled = trailing.enabled,
                         modifier = Modifier.testTag(trailing.selector_id.ifEmpty { "section-trailing" }),
                     )
+                }
+            }
+            if (stacked) {
+                Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp)) {
+                    if (section.heading.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) { headline(Modifier) }
+                    if (section.count_label.isNotEmpty() || section.trailing != null || section.trailing_after != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { tail(Modifier) }
+                    }
+                }
+            } else {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (section.heading.isNotEmpty()) headline(Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
+                    tail(Modifier)
                 }
             }
         }
@@ -1411,7 +1425,8 @@ internal fun RoomFigureBlock(
         }
         if (figure.columns.isNotEmpty()) {
             Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(1.dp).background(Surface.line))
-            figure.columns.chunked(if (figure.grid) 2 else figure.columns.size).forEach { line ->
+            val oneColumn = rememberLargestText()
+            figure.columns.chunked(if (oneColumn) 1 else if (figure.grid) 2 else figure.columns.size).forEach { line ->
                 Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
                     line.forEach { column ->
                         Column(Modifier.weight(1f)) {
@@ -1423,7 +1438,7 @@ internal fun RoomFigureBlock(
                             )
                         }
                     }
-                    if (figure.grid) repeat(2 - line.size) { Spacer(Modifier.weight(1f)) }
+                    if (figure.grid && !oneColumn) repeat(2 - line.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }

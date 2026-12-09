@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -120,7 +121,7 @@ public fun KitSwipeRow(
     val graphite = appAccent("locker").fill
     Box(modifier.onSizeChanged { width = it.width }) {
         // THE ACTIONS sit behind the row, at the end edge; Delete is the one nearest it.
-        Row(Modifier.align(Alignment.CenterEnd).fillMaxHeight()) {
+        Row(Modifier.matchParentSize(), horizontalArrangement = Arrangement.End) {
             swipeActions.forEach { action ->
                 val fill = when (action.tone) {
                     KitRowAction.Tone.Neutral -> graphite
@@ -131,6 +132,7 @@ public fun KitSwipeRow(
                     Modifier
                         .width(ACTION_WIDTH)
                         .fillMaxHeight()
+                        .clipToBounds()
                         .background(fill)
                         .clickable {
                             scope.launch { offset.animateTo(0f, settle) }

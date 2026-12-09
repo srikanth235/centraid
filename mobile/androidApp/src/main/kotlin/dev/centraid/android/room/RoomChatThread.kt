@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import dev.centraid.android.kit.rememberLargestText
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -179,25 +180,33 @@ private fun ChatBanner(banner: RoomChatBanner, onTap: (String) -> Unit) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ChatReplyChips(choices: List<RoomAction>, onTap: (String) -> Unit) {
     if (choices.isNotEmpty()) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            choices.forEach { suggestion ->
-                Text(
-                    suggestion.label,
-                    color = Surface.ink,
-                    fontSize = 13.sp,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(Surface.card)
-                        .border(1.dp, Surface.border, CircleShape)
-                        .clickable(enabled = suggestion.enabled) { onTap(suggestion.selector_id) }
-                        .testTag(suggestion.selector_id)
-                        .heightIn(min = 48.dp)
-                        .wrapContentHeight(Alignment.CenterVertically)
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                )
+        val chip: @Composable (RoomAction) -> Unit = { suggestion ->
+            Text(
+                suggestion.label,
+                color = Surface.ink,
+                fontSize = 13.sp,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Surface.card)
+                    .border(1.dp, Surface.border, CircleShape)
+                    .clickable(enabled = suggestion.enabled) { onTap(suggestion.selector_id) }
+                    .testTag(suggestion.selector_id)
+                    .heightIn(min = 48.dp)
+                    .wrapContentHeight(Alignment.CenterVertically)
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+            )
+        }
+        if (rememberLargestText()) {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                choices.forEach { chip(it) }
+            }
+        } else {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                choices.forEach { chip(it) }
             }
         }
     }
