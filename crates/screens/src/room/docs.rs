@@ -2316,10 +2316,8 @@ impl RoomScreen for DocDetail {
             && row.count > 0
         {
             let count = u32::try_from(row.count).unwrap_or(u32::MAX);
-            let summary = words::versions_summary(EN, row.count as u64);
             content.push(blocks::earlier_versions(
                 &mut b.sel,
-                &summary,
                 count,
                 Handler::Open(format!("docs/doc/{}/versions", self.id)),
             ));

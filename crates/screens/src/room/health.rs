@@ -2411,7 +2411,6 @@ impl RoomScreen for WorkoutDetailRoom {
         {
             blocks_out.push(blocks::earlier_versions(
                 &mut b.sel,
-                &words::earlier_versions_summary(EN),
                 u32::try_from(head.count).unwrap_or(u32::MAX),
                 Handler::Open(format!("health/workout/{}/versions", self.id)),
             ));

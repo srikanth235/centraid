@@ -2784,7 +2784,6 @@ impl RoomScreen for TaskDetailRoom {
         {
             content.push(blocks::earlier_versions(
                 &mut b.sel,
-                &words::earlier_versions_label(EN),
                 u32::try_from(head.count).unwrap_or(u32::MAX),
                 Handler::Open(format!("reminders/task/{}/versions", self.id)),
             ));

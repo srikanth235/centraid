@@ -1765,7 +1765,6 @@ impl RoomScreen for PhotoViewer {
         {
             details_blocks.push(blocks::earlier_versions(
                 &mut b.sel,
-                &shared::versions_summary(EN, head.count as u64),
                 u32::try_from(head.count).unwrap_or(u32::MAX),
                 Handler::Open(format!("photos/photo/{}/versions", self.id)),
             ));

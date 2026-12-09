@@ -72,7 +72,6 @@ catalog! {
     counted docs_count = ("1 document", "{n} documents");
     counted folders_count = ("1 folder", "{n} folders");
     counted selected_count = ("1 selected", "{n} selected");
-    counted versions_summary = ("1 earlier version", "{n} earlier versions");
 
     plain menu_more = ("More", "More");
     plain menu_open = ("Open", "Open");
@@ -81,7 +80,7 @@ catalog! {
     plain menu_share = ("Share", "Share");
     plain menu_select = ("Select", "Select");
     plain menu_download = ("Download original", "Download original");
-    plain menu_versions = ("Earlier versions", "Earlier versions");
+    plain menu_versions = ("History", "History");
 
     plain fact_changed = ("Changed {day}", "Changed {day}");
     plain fact_created = ("Created", "Created");

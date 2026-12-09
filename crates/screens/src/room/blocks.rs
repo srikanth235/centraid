@@ -1082,14 +1082,9 @@ pub fn says(
     }))
 }
 
-pub fn earlier_versions(
-    sel: &mut Sel,
-    summary: &str,
-    count: u32,
-    open: Handler,
-) -> wire::RoomBlock {
+pub fn earlier_versions(sel: &mut Sel, count: u32, open: Handler) -> wire::RoomBlock {
     block(B::EarlierVersions(wire::RoomEarlierVersions {
-        summary: summary.to_owned(),
+        summary: shared::versions_title(crate::strings::Locale::En),
         count,
         selector_id: sel.on("earlier", open),
     }))

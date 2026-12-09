@@ -276,7 +276,6 @@ catalog! {
     plain version_close = ("Close", "Close");
     plain version_restore_this = ("Restore this version", "Restore this version");
     plain version_restored = ("Earlier version restored", "Earlier version restored");
-    counted versions_summary = ("1 earlier version", "{n} earlier versions");
     counted undo_partial = ("{n} change was not undone", "{n} changes were not undone");
     plain undo_stale = ("This changed again, so it was not undone", "This changed again, so it was not undone");
     plain undone = ("Undone", "Undone");

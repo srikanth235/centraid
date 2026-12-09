@@ -2526,7 +2526,6 @@ impl RoomScreen for TxnDetailRoom {
             let count_u32 = u32::try_from(rev_count).unwrap_or(u32::MAX);
             blocks_out.push(blocks::earlier_versions(
                 &mut b.sel,
-                &words::versions_summary(EN, u64::from(count_u32)),
                 count_u32,
                 Handler::Open(format!("money/txn/{}/versions", self.id)),
             ));

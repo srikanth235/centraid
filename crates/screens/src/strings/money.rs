@@ -164,7 +164,6 @@ catalog! {
     plain footer_add_link = ("Add link", "Add link");
     plain footer_mentioned = ("Mentioned in", "Mentioned in");
     plain footer_versions = ("Earlier versions", "Earlier versions");
-    counted versions_summary = ("1 earlier version", "{n} earlier versions");
     plain origin_csv = ("Imported from CSV", "Imported from CSV");
     plain origin_csv_file = ("Imported from {file}", "Imported from {file}");
     plain origin_statement = ("From statement", "From statement");

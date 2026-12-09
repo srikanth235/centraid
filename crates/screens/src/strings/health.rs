@@ -184,6 +184,5 @@ catalog! {
     plain discard_body = ("Your unsaved edits will be lost.", "Your unsaved edits will be lost.");
     plain discard_confirm = ("Discard", "Discard");
     plain discard_keep = ("Keep editing", "Keep editing");
-    plain earlier_versions_summary = ("Earlier versions", "Earlier versions");
     plain mentioned_heading = ("Mentioned in", "Mentioned in");
 }
