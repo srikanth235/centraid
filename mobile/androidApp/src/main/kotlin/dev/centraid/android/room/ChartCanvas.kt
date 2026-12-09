@@ -496,6 +496,13 @@ private fun DrawScope.drawRangeBands(
             )
             return@forEachIndexed
         }
+        val first0 = bandPoints.first()
+        // A typical range is one level across the whole plot, not a shape between the bars' centres.
+        if (bandPoints.all { it.y_low == first0.y_low && it.y_high == first0.y_high }) {
+            val top = yOf(first0.y_high)
+            drawRect(fill, Offset(0f, top), Size(size.width, (yOf(first0.y_low) - top).coerceAtLeast(2.dp.toPx())))
+            return@forEachIndexed
+        }
         val path = Path().apply {
             val first = bandPoints.first()
             moveTo(xOf(first.x), yOf(first.y_high))
