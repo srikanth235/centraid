@@ -3537,6 +3537,8 @@ impl RoomScreen for TxnForm {
                     Handler::Open(IMPORT_CSV.to_owned()),
                 )
                 .meta(&words::more_import_meta(EN))
+                .mark(blocks::glyph_mark("Download", "app.money"))
+                .chevron()
                 .into_block(),
             );
         }
@@ -6424,7 +6426,7 @@ impl RulesRoom {
             &mut b.sel,
             "match",
             &words::field_rule_match(EN),
-            wire::RoomChoiceStyle::Segmented,
+            wire::RoomChoiceStyle::Menu,
             vec![
                 blocks::option(
                     "contains",
@@ -7207,7 +7209,7 @@ impl RoomScreen for RuleEditForm {
             &mut b.sel,
             "rule-match",
             &words::field_rule_match(EN),
-            wire::RoomChoiceStyle::Segmented,
+            wire::RoomChoiceStyle::Menu,
             vec![
                 blocks::option(
                     "contains",
