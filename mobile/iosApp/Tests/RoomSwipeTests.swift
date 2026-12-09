@@ -30,4 +30,10 @@ final class RoomSwipeTests: XCTestCase {
         XCTAssertEqual(RoomSwipeMath.keyWidth(label: 112.3), 113)
         XCTAssertEqual(RoomSwipeMath.reach(translation: -400, wasOpen: false, key: 113), 113)
     }
+
+    func testASwipeMostOfTheWayAcrossPerformsTheKey() {
+        XCTAssertTrue(RoomSwipeMath.performs(translation: -300, wasOpen: false, key: key, row: 390))
+        XCTAssertFalse(RoomSwipeMath.performs(translation: -120, wasOpen: false, key: key, row: 390))
+        XCTAssertFalse(RoomSwipeMath.performs(translation: -400, wasOpen: false, key: key, row: 0))
+    }
 }

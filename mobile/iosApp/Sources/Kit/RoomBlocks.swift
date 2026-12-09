@@ -942,8 +942,8 @@ private struct RoomContextMenuModifier: ViewModifier {
     }
 }
 
-/// A TRAILING SWIPE REVEALS ITS KEY AND NEVER PERFORMS IT: no full swipe, so a slip never trashes a
-/// row, the same rule as Android's `KitSwipeRow`. The key's tap commits.
+/// A SHORT TRAILING SWIPE REVEALS THE KEYS; one most of the way across moves the row to the trash
+/// (behaviour.md), which Undo and the trash cover. Android's `KitSwipeRow` does the same.
 enum RoomSwipeMath {
     static let minKeyWidth: CGFloat = 76
 
@@ -951,9 +951,17 @@ enum RoomSwipeMath {
         max(minKeyWidth, label.rounded(.up))
     }
 
-    /// How far the row has slid toward its leading edge, between shut and the key's width.
-    static func reach(translation: CGFloat, wasOpen: Bool, key: CGFloat) -> CGFloat {
-        min(key, max(0, (wasOpen ? key : 0) - translation))
+    static let fullShare: CGFloat = 0.6
+
+    /// How far the row has slid toward its leading edge, between shut and the key's width, or the
+    /// row's where a full swipe may carry it.
+    static func reach(translation: CGFloat, wasOpen: Bool, key: CGFloat, row: CGFloat = 0) -> CGFloat {
+        min(max(key, row), max(0, (wasOpen ? key : 0) - translation))
+    }
+
+    /// Whether lifting the finger here performs the outermost key.
+    static func performs(translation: CGFloat, wasOpen: Bool, key: CGFloat, row: CGFloat) -> Bool {
+        row > 0 && reach(translation: translation, wasOpen: wasOpen, key: key, row: row) > max(key, row * fullShare)
     }
 
     /// Whether the row rests open on its key when the finger lifts: past half the key.
@@ -992,6 +1000,7 @@ private struct RoomTrailingSwipe: ViewModifier {
     @State private var reach: CGFloat = 0
     @State private var isOpen = false
     @State private var widths: [String: CGFloat] = [:]
+    @State private var rowWidth: CGFloat = 0
 
     private var key: CGFloat {
         swipes.reduce(0) { $0 + (widths[$1.selectorID] ?? RoomSwipeMath.minKeyWidth) }
@@ -1011,6 +1020,7 @@ private struct RoomTrailingSwipe: ViewModifier {
 
     func body(content: Content) -> some View {
         content
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
             .overlay {
                 if isOpen {
                     Color.clear.contentShape(Rectangle()).onTapGesture { setOpen(false) }
@@ -1058,11 +1068,16 @@ private struct RoomTrailingSwipe: ViewModifier {
                     .onChanged { value in
                         guard abs(value.translation.width) > abs(value.translation.height) else { return }
                         swiping = true
-                        reach = RoomSwipeMath.reach(translation: value.translation.width * toward, wasOpen: isOpen, key: key)
+                        reach = RoomSwipeMath.reach(translation: value.translation.width * toward, wasOpen: isOpen, key: key, row: rowWidth)
                     }
                     .onEnded { value in
                         DispatchQueue.main.async { swiping = false }
                         guard reach > 0 || isOpen else { return }
+                        let moved = value.translation.width * toward
+                        if RoomSwipeMath.performs(translation: moved, wasOpen: isOpen, key: key, row: rowWidth), let last = swipes.last {
+                            commit(last)
+                            return
+                        }
                         setOpen(RoomSwipeMath.restsOpen(translation: value.translation.width * toward, wasOpen: isOpen, key: key))
                     }
             )
