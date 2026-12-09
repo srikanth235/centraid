@@ -1367,6 +1367,7 @@ private fun isPlainList(room: Room): Boolean {
 
 private fun fillsPage(block: RoomBlock): Boolean =
     block.note_editor?.read_only == false ||
+        block.photo_grid?.viewer?.details_open == true ||
         block.calendar_grid?.view == RoomCalendarView.ROOM_CALENDAR_VIEW_DAY ||
         block.calendar_grid?.view == RoomCalendarView.ROOM_CALENDAR_VIEW_WEEK
 

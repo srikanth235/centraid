@@ -1,5 +1,6 @@
 package dev.centraid.android.room
 
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -73,6 +74,7 @@ internal fun PhotoViewerInfoPanel(
                         color = appAccent("photos").text,
                         modifier = Modifier
                             .heightIn(min = KitGeometry.ROW_MIN)
+                            .wrapContentHeight(Alignment.CenterVertically)
                             .clickable { onTap(adjust.selector_id) }
                             .padding(start = 12.dp)
                             .testTag(adjust.selector_id),

@@ -635,16 +635,11 @@ internal fun RoomRowBlock(
         Row(
             Modifier
                 .fillMaxWidth()
-                .background(if (row.selected && !row.picking) Surface.fill else Color.Transparent)
                 .padding(start = if (row.indent) 28.dp else 0.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (row.picking) {
                 RoomPickBox(row.selected, Modifier.padding(start = 12.dp))
-            } else if (row.selected) {
-                Box(Modifier.padding(start = 12.dp)) {
-                    CentraidIcon("Check", tint = Surface.ink, size = 16.dp)
-                }
             }
             row.mark?.let { mark ->
                 Box(Modifier.padding(start = 12.dp)) {
@@ -690,6 +685,9 @@ internal fun RoomRowBlock(
                     }
                 },
             )
+            if (row.selected && !row.picking) {
+                CentraidIcon("Check", tint = appAccent().text, size = 18.dp, modifier = Modifier.padding(end = 12.dp))
+            }
             if ((chevron || row.chevron) && tap != null && !row.selected && row.mark?.check == null) {
                 CentraidIcon(
                     "ChevronRight",

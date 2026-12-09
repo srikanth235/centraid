@@ -209,14 +209,12 @@ internal fun PhotoCropCanvas(crop: RoomPhotoCrop, onCanvas: (RoomCanvasEvent) ->
                     }
                     drawPath(shade, Color.Black.copy(alpha = 0.5f))
                     drawRect(Color.White, Offset(shown.x, shown.y), Size(shown.w, shown.h), style = Stroke(width = 1.dp.toPx()))
-                    if (adjusting) {
-                        val thirds = Color.White.copy(alpha = 0.6f)
-                        for (third in listOf(1f / 3, 2f / 3)) {
-                            val lineX = shown.x + shown.w * third
-                            val lineY = shown.y + shown.h * third
-                            drawLine(thirds, Offset(lineX, shown.y), Offset(lineX, shown.y + shown.h), strokeWidth = 0.5.dp.toPx())
-                            drawLine(thirds, Offset(shown.x, lineY), Offset(shown.x + shown.w, lineY), strokeWidth = 0.5.dp.toPx())
-                        }
+                    val thirds = Color.White.copy(alpha = 0.6f)
+                    for (third in listOf(1f / 3, 2f / 3)) {
+                        val lineX = shown.x + shown.w * third
+                        val lineY = shown.y + shown.h * third
+                        drawLine(thirds, Offset(lineX, shown.y), Offset(lineX, shown.y + shown.h), strokeWidth = 0.5.dp.toPx())
+                        drawLine(thirds, Offset(shown.x, lineY), Offset(shown.x + shown.w, lineY), strokeWidth = 0.5.dp.toPx())
                     }
                     val arm = CROP_ARM_DP.dp.toPx()
                     val corners = listOf(

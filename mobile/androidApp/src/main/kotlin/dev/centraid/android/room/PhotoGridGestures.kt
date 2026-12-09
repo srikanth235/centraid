@@ -1,5 +1,6 @@
 package dev.centraid.android.room
 
+import dev.centraid.android.kit.appAccent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -199,7 +200,8 @@ internal fun PhotoStrip(
     onPage: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val small = 40.dp
+    // Neighbours are narrow slivers; the current one is whole and ringed.
+    val small = 24.dp
     val large = 52.dp
     val gap = 4.dp
     val density = LocalDensity.current
@@ -248,11 +250,12 @@ internal fun PhotoStrip(
                 val tint = resolveCanvasHueColor(item.thumb?.hue_key.orEmpty(), Surface.fill)
                 Box(
                     Modifier
-                        .size(side)
+                        .width(side)
+                        .height(if (item.current) large else 40.dp)
                         .clip(RoundedCornerShape(6.dp))
                         .background(tint.copy(alpha = 0.28f))
                         .then(
-                            if (item.current) Modifier.border(2.dp, Surface.ink, RoundedCornerShape(6.dp)) else Modifier,
+                            if (item.current) Modifier.border(2.dp, appAccent("photos").fill, RoundedCornerShape(6.dp)) else Modifier,
                         )
                         .clickable(enabled = !item.current) { onPage(item.index) }
                         .semantics {
