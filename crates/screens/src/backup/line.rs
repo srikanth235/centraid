@@ -577,7 +577,7 @@ pub fn waiting_rows(locale: Locale, reading: &Reading) -> Vec<wire::BackupWaitin
     REASONS
         .iter()
         .filter_map(|reason| {
-            let count = reading.waiting_for(*reason);
+            let count = photos_waiting(reading, *reason);
             (count > 0).then(|| wire::BackupWaitingRow {
                 reason: row_reason(*reason) as i32,
                 count,
@@ -588,6 +588,23 @@ pub fn waiting_rows(locale: Locale, reading: &Reading) -> Vec<wire::BackupWaitin
             })
         })
         .collect()
+}
+
+/// A preview is not a second photo: they are counted only when nothing else waits for `reason`.
+fn photos_waiting(reading: &Reading, reason: wire::WaitReason) -> u64 {
+    let all = reading.waiting_for(reason);
+    let previews: u64 = reading
+        .classes
+        .iter()
+        .filter(|row| row.class == wire::BackupClass::Thumbnails as i32)
+        .flat_map(|row| &row.waiting)
+        .filter(|(why, _)| *why == reason as i32)
+        .map(|(_, count)| count)
+        .sum();
+    match all.saturating_sub(previews) {
+        0 => all,
+        photos => photos,
+    }
 }
 
 fn waiting_words(locale: Locale, reason: wire::WaitReason, count: u64) -> String {
