@@ -9,7 +9,7 @@
 - **40% Meta-Schema Randomization**: renames ops, fields, and enums in 40% of training episodes so the `Q4_0` Meta-LoRA reads micro-cards at inference time instead of memorizing fixed schemas (enabling zero-retrain schema mutations).
 - **Synthetic Vision + OCR Turns** (`crates/datagen/src/vision.rs`): ~800 noisy synthetic receipts, tickets, and note cards paired with OS `ocr_lines` for V2A and VQA turns.
 - **Multi-Turn Working Sets (`S12`)**: composable `find(...)` inside `do(...)`/`calc(...)`/`chat(...)`, `more(@s1)` pagination, unified Proposal Card edits, `undo()`, and `cancel()`.
-- The generator emits blind `*.inputs.jsonl` files alongside labelled training records. Image rows carry the PNG and a single multimodal slot. The trainer expands that slot using the pinned image processor.
+- The generator emits two ready-to-upload repo directories (`train-repo/` with `train.jsonl.zst`, `val.jsonl.zst`, `val.inputs.jsonl.zst`, `manifest.json`; and `heldout-repo/` with `test.jsonl.zst`, `test.inputs.jsonl.zst`, `manifest.json`). Image rows carry the PNG inline (`image_png`) and a single multimodal slot. The trainer expands that slot using the pinned image processor.
 - **3x Decision Token Weights** (`crates/datagen/src/weights.rs`): emphasizes IR form, op names, slot keys, pointer handles, and enum values in the training loss.
 
 ## Drift & Safety

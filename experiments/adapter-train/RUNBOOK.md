@@ -58,7 +58,6 @@ Write `job.json` (every key is documented in `adapter_train/config.py`; unknown 
 ```
 
 - `weights: "q4_0_dequantised"` fits the adapter to the phone's own Q4_0 weights; the GGUF is the file pinned in `crates/assist/model.json` (563,036,064 bytes, sha256 `57d1997790d1744fba5b40a7317df71ea5e2acee28c47e78f0cce39c0703f8cf`): check it, then upload it. Use `"weights": "hf"` (and no `gguf`) to fit the bf16 weights instead.
-- A learning-curve run on a nested subset adds `"subset": "NAME"` inside `data` (Part H names them; the file is read from `data/subsets/NAME.jsonl.zst`).
 - Leave `train.steps` and `checkpoint_every` so that a checkpoint lands well inside a Spot reclaim's two-minute notice: a step is a few seconds on an A10G.
 
 ```bash
@@ -134,8 +133,8 @@ CENTRAID_ASSIST_MODEL=PATH/Qwen3.5-0.8B-Q4_0.gguf cargo test --release -p centra
 ## 7. Parity: does the phone's engine say what the trainer says?
 
 ```bash
-huggingface-cli download srikanth235/centraid-assist-data data/val.jsonl.zst --repo-type dataset --revision v0.N --local-dir hfdata
-docker run --rm -v $PWD:/w --entrypoint python $IMAGE -m adapter_train.parity prompts --data /w/hfdata/data/val.jsonl.zst --n 20 --out /w/prompts.json
+huggingface-cli download srikanth235/centraid-assist-data val.jsonl.zst --repo-type dataset --revision v0 --local-dir hfdata
+docker run --rm -v $PWD:/w --entrypoint python $IMAGE -m adapter_train.parity prompts --data /w/hfdata/val.jsonl.zst --n 20 --out /w/prompts.json
 docker run --rm --gpus all -v $PWD:/w --entrypoint python $IMAGE -m adapter_train.parity trainer \
     --adapter /w/out/adapter --base Qwen/Qwen3.5-0.8B --revision BASE_COMMIT_SHA --gguf /w/Qwen3.5-0.8B-Q4_0.gguf \
     --prompts /w/prompts.json --out /w/trainer.json          # drop --gguf for a base.weights "hf" run

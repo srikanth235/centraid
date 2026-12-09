@@ -227,10 +227,10 @@ class RunTest(Base):
         import zstandard
 
         repo = self.tmp / "repo"
-        (repo / "data").mkdir(parents=True)
+        repo.mkdir(parents=True)
         for name in ("train", "val", "test"):
             raw = (self.tmp / ("val.jsonl" if name != "train" else "train.jsonl")).read_bytes()
-            (repo / "data" / ("%s.jsonl.zst" % name)).write_bytes(zstandard.ZstdCompressor().compress(raw))
+            (repo / ("%s.jsonl.zst" % name)).write_bytes(zstandard.ZstdCompressor().compress(raw))
         (repo / "manifest.json").write_text('{"version": "v0.2"}')
         asked = []
         inner = hf.local_fetch(repo)
@@ -238,11 +238,11 @@ class RunTest(Base):
                             "train": {**self.job().raw["train"], "steps": 2}})
         res = self.go(job, "wh", hf_fetch=lambda r, v, p, d: (asked.append(p), inner(r, v, p, d))[1])
         self.assertTrue(res["done"])
-        self.assertNotIn("data/test.jsonl.zst", asked)
+        self.assertNotIn("test.jsonl.zst", asked)
         rec = json.loads((Path(job.outputs) / "run.json").read_text())
         self.assertEqual(rec["data_source"]["revision"], "v0.2")
         self.assertEqual(rec["data_source"]["manifest"], {"version": "v0.2"})
-        self.assertEqual(rec["data"]["train"]["uri"], "hf://datasets/srikanth235/centraid-assist-data@v0.2#data/train.jsonl.zst")
+        self.assertEqual(rec["data"]["train"]["uri"], "hf://datasets/srikanth235/centraid-assist-data@v0.2#train.jsonl.zst")
         self.assertEqual(len(rec["data_source"]["manifest_sha256"]), 64)
 
     def test_a_zst_data_file_is_read_as_it_is(self):

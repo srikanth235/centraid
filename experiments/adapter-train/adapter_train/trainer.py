@@ -176,9 +176,9 @@ def run(job, work, *, stop=lambda: False, base_loader=None, device=None, log=pri
     if job.hf:
         from . import hf  # noqa: PLC0415
 
-        got = hf.fetch_version(job.hf, work / "data", with_val=job.with_val, subset=job.subset, fetch=hf_fetch or hf.https_fetch)
+        got = hf.fetch_version(job.hf, work / "data", with_val=job.with_val, fetch=hf_fetch or hf.https_fetch)
         paths, source = got["paths"], got["source"]
-        wanted = {"train": (job.hf + "#" + hf.train_path(job.subset), job.train_sha256), "val": (job.hf + "#" + hf.FILES["val"], job.val_sha256)}
+        wanted = {"train": (job.hf + "#" + hf.FILES["train"], job.train_sha256), "val": (job.hf + "#" + hf.FILES["val"], job.val_sha256)}
     else:
         wanted = {"train": (job.train, job.train_sha256), "val": (job.val, job.val_sha256)}
         for key, (uri, _) in wanted.items():
@@ -199,7 +199,7 @@ def run(job, work, *, stop=lambda: False, base_loader=None, device=None, log=pri
     torch.manual_seed(job.schedule.seed)
     base = (base_loader or load_base)(job, device)
     processor = None
-    if any(row.get("image_path") for row in train + val):
+    if any(row.get("image_png") or row.get("image_path") for row in train + val):
         from transformers import AutoProcessor
         processor = AutoProcessor.from_pretrained(job.base_model, revision=job.base_revision)
     peft_model, adapted = wrap(base, job)

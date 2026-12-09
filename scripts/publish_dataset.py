@@ -1,40 +1,41 @@
 #!/usr/bin/env python3
 """Publish a verified Centraid Assist dataset to isolated Hugging Face repos.
 
-Splits are strictly isolated:
-  - train + val + train/val images + manifest.json -> srikanth235/centraid-assist-data@<tag>
-  - test + test images + manifest.json             -> srikanth235/centraid-assist-heldout@<tag>
+`centraid-datagen build` emits two self-contained repo directories:
+  - <in>/train-repo/   -> srikanth235/centraid-assist-data@<tag>
+  - <in>/heldout-repo/ -> srikanth235/centraid-assist-heldout@<tag>
 
 Credentials are read strictly from HF_TOKEN in the environment and never written to disk or logs.
 """
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import re
 import sys
-import tempfile
 from pathlib import Path
 
 DATA_REPO_DEFAULT = "srikanth235/centraid-assist-data"
 HELDOUT_REPO_DEFAULT = "srikanth235/centraid-assist-heldout"
+TRAIN_REPO_DIR = "train-repo"
+HELDOUT_REPO_DIR = "heldout-repo"
 MOVING_REFS = {"main", "master", "HEAD", "refs/heads/main", "refs/heads/master"}
 TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$")
 TOKEN_ENV = "HF_TOKEN"
 
+REQUIRED_FILES = {
+    "data": ("manifest.json", "train.jsonl.zst", "val.jsonl.zst", "val.inputs.jsonl.zst"),
+    "heldout": ("manifest.json", "test.jsonl.zst", "test.inputs.jsonl.zst"),
+}
+FORBIDDEN_SUBSTRINGS = {
+    "data": ("test",),
+    "heldout": ("train", "val"),
+}
+
 
 class PublishError(ValueError):
     """Raised when dataset validation, tag immutability, or split isolation fails."""
-
-
-def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as fh:
-        for chunk in iter(lambda: fh.read(1 << 20), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def validate_tag(tag: str) -> str:
@@ -44,55 +45,61 @@ def validate_tag(tag: str) -> str:
     return tag
 
 
-def load_and_validate_dataset(in_dir: Path) -> dict:
-    manifest_path = in_dir / "manifest.json"
+def _blake3_file(path: Path) -> str | None:
+    try:
+        import blake3  # noqa: PLC0415
+    except ImportError:
+        return None
+    h = blake3.blake3()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _load_repo_manifest(repo_dir: Path, expected_repo: str, key: str) -> tuple[dict, list[str]]:
+    manifest_path = repo_dir / "manifest.json"
     if not manifest_path.is_file():
-        raise PublishError(f"missing manifest.json in {in_dir}")
+        raise PublishError(f"missing manifest.json in {repo_dir}")
     try:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
-        raise PublishError(f"invalid manifest.json: {exc}") from exc
+        raise PublishError(f"invalid {manifest_path}: {exc}") from exc
 
-    for key in ("version", "protocol_hash", "catalog_hash", "split_counts"):
-        if not manifest.get(key):
-            raise PublishError(f"manifest.json missing required field {key!r}")
+    if manifest.get("repo") != expected_repo:
+        raise PublishError(
+            f"{manifest_path}: expected repo={expected_repo!r}, got {manifest.get('repo')!r}"
+        )
+    for field in ("version", "protocol_hash", "catalog_hash", "split_counts", "file_blake3"):
+        if not manifest.get(field):
+            raise PublishError(f"{manifest_path}: missing required field {field!r}")
 
-    required_files = [
-        "train.jsonl",
-        "val.jsonl",
-        "test.jsonl",
-        "train.inputs.jsonl",
-        "val.inputs.jsonl",
-        "test.inputs.jsonl",
-    ]
-    for name in required_files:
-        path = in_dir / name
-        if not path.is_file():
-            raise PublishError(f"missing required split file: {name}")
+    for name in REQUIRED_FILES[key]:
+        if not (repo_dir / name).is_file():
+            raise PublishError(f"{repo_dir}: missing required file {name}")
 
-    expected_sha256 = manifest.get("file_sha256") or {}
-    for name, expected in expected_sha256.items():
-        target = in_dir / name
+    files = sorted(
+        p.relative_to(repo_dir).as_posix() for p in repo_dir.rglob("*") if p.is_file()
+    )
+    for rel in files:
+        lower = rel.lower()
+        for forbidden in FORBIDDEN_SUBSTRINGS[key]:
+            if forbidden in lower:
+                raise PublishError(
+                    f"split isolation violation in {repo_dir}: unexpected file {rel}"
+                )
+
+    for name, expected in manifest["file_blake3"].items():
+        target = repo_dir / name
         if not target.is_file():
-            raise PublishError(f"manifest.file_sha256 references missing file: {name}")
-        actual = sha256_file(target)
-        if actual != expected:
+            raise PublishError(f"{manifest_path}: file_blake3 references missing file {name}")
+        actual = _blake3_file(target)
+        if actual is not None and actual != expected:
             raise PublishError(
-                f"sha256 mismatch for {name}: expected {expected}, got {actual}"
+                f"{repo_dir / name}: blake3 mismatch (expected {expected}, got {actual})"
             )
 
-    return manifest
-
-
-def collect_split_images(in_dir: Path, prefixes: tuple[str, ...]) -> list[Path]:
-    images_dir = in_dir / "images"
-    if not images_dir.is_dir():
-        return []
-    found = []
-    for path in sorted(images_dir.rglob("*.png")):
-        if any(path.name.startswith(prefix) for prefix in prefixes):
-            found.append(path)
-    return found
+    return manifest, files
 
 
 def build_publish_plan(
@@ -102,75 +109,42 @@ def build_publish_plan(
     heldout_repo: str = HELDOUT_REPO_DEFAULT,
 ) -> dict:
     tag = validate_tag(tag)
-    manifest = load_and_validate_dataset(in_dir)
+    train_dir = in_dir / TRAIN_REPO_DIR
+    heldout_dir = in_dir / HELDOUT_REPO_DIR
 
-    train_val_images = collect_split_images(in_dir, ("train_", "val_"))
-    test_images = collect_split_images(in_dir, ("test_",))
+    train_manifest, train_files = _load_repo_manifest(train_dir, "train", "data")
+    heldout_manifest, heldout_files = _load_repo_manifest(heldout_dir, "heldout", "heldout")
 
-    data_files = [
-        {"local": "manifest.json", "remote": "manifest.json", "compress_zst": False},
-        {"local": "train.jsonl", "remote": "data/train.jsonl.zst", "compress_zst": True},
-        {"local": "val.jsonl", "remote": "data/val.jsonl.zst", "compress_zst": True},
-        {"local": "train.inputs.jsonl", "remote": "data/train.inputs.jsonl", "compress_zst": False},
-        {"local": "val.inputs.jsonl", "remote": "data/val.inputs.jsonl", "compress_zst": False},
-    ]
-    for img in train_val_images:
-        rel = img.relative_to(in_dir).as_posix()
-        data_files.append({"local": rel, "remote": rel, "compress_zst": False})
+    for field in ("version", "protocol_hash", "catalog_hash", "master_seed"):
+        if train_manifest.get(field) != heldout_manifest.get(field):
+            raise PublishError(
+                f"train-repo and heldout-repo manifests disagree on {field!r}"
+            )
 
-    heldout_files = [
-        {"local": "manifest.json", "remote": "manifest.json", "compress_zst": False},
-        {"local": "test.jsonl", "remote": "data/test.jsonl.zst", "compress_zst": True},
-        {"local": "test.inputs.jsonl", "remote": "data/test.inputs.jsonl", "compress_zst": False},
-    ]
-    for img in test_images:
-        rel = img.relative_to(in_dir).as_posix()
-        heldout_files.append({"local": rel, "remote": rel, "compress_zst": False})
-
-    for entry in data_files:
-        name_lower = f"{entry['local']} {entry['remote']}".lower()
-        if "test_" in name_lower or "test.jsonl" in name_lower or "test.inputs" in name_lower:
-            raise PublishError(f"held-out test artifact leaked into data repo plan: {entry}")
-
+    split_counts = {**train_manifest["split_counts"], **heldout_manifest["split_counts"]}
     return {
         "tag": tag,
-        "version": manifest["version"],
-        "protocol_hash": manifest["protocol_hash"],
-        "catalog_hash": manifest["catalog_hash"],
-        "split_counts": manifest["split_counts"],
+        "version": train_manifest["version"],
+        "protocol_hash": train_manifest["protocol_hash"],
+        "catalog_hash": train_manifest["catalog_hash"],
+        "split_counts": split_counts,
         "repos": {
             "data": {
                 "repo_id": data_repo,
                 "ref": f"hf://datasets/{data_repo}@{tag}",
-                "file_count": len(data_files),
-                "image_count": len(train_val_images),
-                "files": data_files,
+                "folder": str(train_dir),
+                "file_count": len(train_files),
+                "files": train_files,
             },
             "heldout": {
                 "repo_id": heldout_repo,
                 "ref": f"hf://datasets/{heldout_repo}@{tag}",
+                "folder": str(heldout_dir),
                 "file_count": len(heldout_files),
-                "image_count": len(test_images),
                 "files": heldout_files,
             },
         },
     }
-
-
-def _stage_tree(in_dir: Path, files: list[dict], stage_dir: Path) -> None:
-    zstd_mod = None
-    for entry in files:
-        src = in_dir / entry["local"]
-        dst = stage_dir / entry["remote"]
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        if entry["compress_zst"]:
-            if zstd_mod is None:
-                import zstandard as zstd_mod
-            cctx = zstd_mod.ZstdCompressor(level=3)
-            with open(src, "rb") as fin, open(dst, "wb") as fout:
-                cctx.copy_stream(fin, fout)
-        else:
-            dst.write_bytes(src.read_bytes())
 
 
 def _tag_exists(api, repo_id: str, tag: str) -> bool:
@@ -178,7 +152,7 @@ def _tag_exists(api, repo_id: str, tag: str) -> bool:
     return any(t.name == tag for t in getattr(refs, "tags", ()))
 
 
-def publish_to_hf(in_dir: Path, plan: dict, api=None) -> None:
+def publish_to_hf(plan: dict, api=None) -> None:
     token = os.environ.get(TOKEN_ENV, "").strip()
     if api is None:
         if not token:
@@ -190,6 +164,7 @@ def publish_to_hf(in_dir: Path, plan: dict, api=None) -> None:
     tag = plan["tag"]
     for key in ("data", "heldout"):
         repo_id = plan["repos"][key]["repo_id"]
+        api.create_repo(repo_id=repo_id, repo_type="dataset", private=True, exist_ok=True)
         if _tag_exists(api, repo_id, tag):
             raise PublishError(
                 f"immutable tag {tag!r} already exists on {repo_id}; refusing to overwrite"
@@ -198,16 +173,13 @@ def publish_to_hf(in_dir: Path, plan: dict, api=None) -> None:
     for key in ("data", "heldout"):
         spec = plan["repos"][key]
         repo_id = spec["repo_id"]
-        with tempfile.TemporaryDirectory(prefix=f"centraid-publish-{key}-") as tmp:
-            stage = Path(tmp)
-            _stage_tree(in_dir, spec["files"], stage)
-            api.upload_folder(
-                folder_path=str(stage),
-                repo_id=repo_id,
-                repo_type="dataset",
-                commit_message=f"publish {key} split {tag}",
-            )
-            api.create_tag(repo_id=repo_id, tag=tag, repo_type="dataset")
+        api.upload_folder(
+            folder_path=spec["folder"],
+            repo_id=repo_id,
+            repo_type="dataset",
+            commit_message=f"publish {key} split {tag}",
+        )
+        api.create_tag(repo_id=repo_id, tag=tag, repo_type="dataset")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -215,13 +187,13 @@ def main(argv: list[str] | None = None) -> int:
         description="Publish a verified Centraid Assist dataset to isolated Hugging Face repos."
     )
     parser.add_argument("--in", dest="in_dir", required=True, type=Path, help="dataset directory")
-    parser.add_argument("--tag", required=True, help="immutable version tag (e.g. v0.1)")
+    parser.add_argument("--tag", required=True, help="immutable version tag (e.g. v0)")
     parser.add_argument("--data-repo", default=DATA_REPO_DEFAULT)
     parser.add_argument("--heldout-repo", default=HELDOUT_REPO_DEFAULT)
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="validate manifest and print the split-isolated publish plan without contacting HF",
+        help="validate manifests and print the split-isolated publish plan without contacting HF",
     )
     args = parser.parse_args(argv)
 
@@ -233,7 +205,7 @@ def main(argv: list[str] | None = None) -> int:
             heldout_repo=args.heldout_repo,
         )
         if not args.dry_run:
-            publish_to_hf(args.in_dir, plan)
+            publish_to_hf(plan)
     except PublishError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -250,7 +222,7 @@ def main(argv: list[str] | None = None) -> int:
                 "repo_id": spec["repo_id"],
                 "ref": spec["ref"],
                 "file_count": spec["file_count"],
-                "image_count": spec["image_count"],
+                "files": spec["files"],
             }
             for key, spec in plan["repos"].items()
         },

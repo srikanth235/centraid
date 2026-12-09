@@ -11,10 +11,11 @@ pub mod weights;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::Command;
 
+use base64::Engine as _;
 use centraid_assist::ir::{AstGuard, parse_ir};
 use centraid_assist::manifest::{CATALOG_HASH, CatalogManifest, PROTOCOL_HASH};
 use centraid_assist_eval::Slice;
@@ -29,6 +30,10 @@ pub use weights::{
 };
 
 pub const DATAGEN_PROTOCOL_VERSION: u32 = 0;
+pub const TRAIN_REPO_DIR: &str = "train-repo";
+pub const HELDOUT_REPO_DIR: &str = "heldout-repo";
+const ZSTD_LEVEL: i32 = 3;
+const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
 
 #[derive(Debug, Clone)]
 pub struct BuildConfig {
@@ -39,6 +44,7 @@ pub struct BuildConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BuildManifest {
+    pub repo: String,
     pub version: String,
     pub git_commit: String,
     pub protocol_hash: String,
@@ -47,6 +53,12 @@ pub struct BuildManifest {
     pub split_counts: BTreeMap<String, usize>,
     pub slice_counts: BTreeMap<String, usize>,
     pub file_blake3: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BuildOutput {
+    pub train: BuildManifest,
+    pub heldout: BuildManifest,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,81 +114,89 @@ fn normalize_utterance(text: &str) -> String {
         .join(" ")
 }
 
-/// Deterministically builds `train.jsonl`, `val.jsonl`, `test.jsonl`, S10 PNGs, and `manifest.json`.
-///
-/// # Errors
-/// Returns an error on I/O failure or if any generated record fails IR validation.
-pub fn build_dataset(out_dir: &Path, config: &BuildConfig) -> Result<BuildManifest, String> {
-    build_dataset_scaled(out_dir, config, false)
+fn write_zst_bytes(path: &Path, raw: &[u8]) -> Result<String, String> {
+    let file = File::create(path).map_err(|e| format!("create {}: {e}", path.display()))?;
+    let mut encoder = zstd::stream::write::Encoder::new(file, ZSTD_LEVEL)
+        .map_err(|e| format!("init zstd encoder for {}: {e}", path.display()))?;
+    encoder
+        .write_all(raw)
+        .map_err(|e| format!("compress {}: {e}", path.display()))?;
+    encoder
+        .finish()
+        .map_err(|e| format!("finish zstd {}: {e}", path.display()))?;
+    let compressed = fs::read(path).map_err(|e| format!("read back {}: {e}", path.display()))?;
+    Ok(blake3::hash(&compressed).to_hex().to_string())
 }
 
-/// Deterministically builds all splits; `smoke = true` keeps full action/read/slice coverage at
-/// 1 example per op for fast debug unit tests.
-///
-/// # Errors
-/// Returns an error on I/O failure or if any generated record fails IR validation.
-pub fn build_dataset_scaled(
-    out_dir: &Path,
-    config: &BuildConfig,
-    smoke: bool,
-) -> Result<BuildManifest, String> {
-    fs::create_dir_all(out_dir)
-        .map_err(|e| format!("create output dir {}: {e}", out_dir.display()))?;
+fn serialize_records(records: &[DatasetRecord]) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    for rec in records {
+        serde_json::to_writer(&mut out, rec)
+            .map_err(|e| format!("serialize record {}: {e}", rec.id))?;
+        out.push(b'\n');
+    }
+    Ok(out)
+}
 
-    let catalog = CatalogManifest::compiled();
+fn serialize_inputs(records: &[DatasetRecord]) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    for rec in records {
+        let input = centraid_assist_eval::PredictionInput {
+            id: rec.id.clone(),
+            prompt: rec.prompt.clone(),
+            grammar: rec.grammar.clone(),
+            image_png: rec.image_png.clone(),
+        };
+        serde_json::to_writer(&mut out, &input)
+            .map_err(|e| format!("serialize input {}: {e}", rec.id))?;
+        out.push(b'\n');
+    }
+    Ok(out)
+}
+
+fn write_repo(
+    repo_dir: &Path,
+    repo_name: &str,
+    splits: &[Split],
+    records_by_split: &BTreeMap<Split, Vec<DatasetRecord>>,
+    config: &BuildConfig,
+    git_commit: &str,
+) -> Result<BuildManifest, String> {
+    fs::create_dir_all(repo_dir)
+        .map_err(|e| format!("create repo dir {}: {e}", repo_dir.display()))?;
+
     let mut split_counts = BTreeMap::new();
     let mut slice_counts: BTreeMap<String, usize> = BTreeMap::new();
     let mut file_blake3 = BTreeMap::new();
 
-    for split in Split::ALL {
-        let records =
-            synth::generate_split_scaled(split, &catalog, out_dir, config.master_seed, smoke)?;
+    for &split in splits {
+        let records = records_by_split
+            .get(&split)
+            .ok_or_else(|| format!("missing generated split {}", split.as_str()))?;
         split_counts.insert(split.as_str().to_owned(), records.len());
-        for rec in &records {
+        for rec in records {
             *slice_counts
                 .entry(rec.slice.as_str().to_owned())
                 .or_insert(0) += 1;
         }
 
-        let file_name = format!("{}.jsonl", split.as_str());
-        let file_path = out_dir.join(&file_name);
-        let file =
-            File::create(&file_path).map_err(|e| format!("create {}: {e}", file_path.display()))?;
-        let mut writer = BufWriter::new(file);
-        for rec in &records {
-            let line = serde_json::to_string(rec)
-                .map_err(|e| format!("serialize record {}: {e}", rec.id))?;
-            writeln!(writer, "{line}")
-                .map_err(|e| format!("write {}: {e}", file_path.display()))?;
-        }
-        writer
-            .flush()
-            .map_err(|e| format!("flush {}: {e}", file_path.display()))?;
+        let data_name = format!("{}.jsonl.zst", split.as_str());
+        let data_raw = serialize_records(records)?;
+        let data_hash = write_zst_bytes(&repo_dir.join(&data_name), &data_raw)?;
+        file_blake3.insert(data_name, data_hash);
 
-        let bytes =
-            fs::read(&file_path).map_err(|e| format!("read back {}: {e}", file_path.display()))?;
-        let hash = blake3::hash(&bytes).to_hex().to_string();
-        file_blake3.insert(file_name, hash);
-
-        let name = format!("{}.inputs.jsonl", split.as_str());
-        let mut input_bytes = Vec::new();
-        for rec in &records {
-            let input = centraid_assist_eval::PredictionInput {
-                id: rec.id.clone(),
-                prompt: rec.prompt.clone(),
-                grammar: rec.grammar.clone(),
-                image_png: rec.image_png.clone(),
-            };
-            serde_json::to_writer(&mut input_bytes, &input).map_err(|e| e.to_string())?;
-            input_bytes.push(b'\n');
+        if matches!(split, Split::Val | Split::Test) {
+            let inputs_name = format!("{}.inputs.jsonl.zst", split.as_str());
+            let inputs_raw = serialize_inputs(records)?;
+            let inputs_hash = write_zst_bytes(&repo_dir.join(&inputs_name), &inputs_raw)?;
+            file_blake3.insert(inputs_name, inputs_hash);
         }
-        fs::write(out_dir.join(&name), &input_bytes).map_err(|e| e.to_string())?;
-        file_blake3.insert(name, blake3::hash(&input_bytes).to_hex().to_string());
     }
 
     let manifest = BuildManifest {
+        repo: repo_name.to_owned(),
         version: config.version.clone(),
-        git_commit: config.git_commit.clone().unwrap_or_else(detect_git_commit),
+        git_commit: git_commit.to_owned(),
         protocol_hash: PROTOCOL_HASH.to_owned(),
         catalog_hash: CATALOG_HASH.to_owned(),
         master_seed: config.master_seed,
@@ -185,7 +205,7 @@ pub fn build_dataset_scaled(
         file_blake3,
     };
 
-    let manifest_path = out_dir.join("manifest.json");
+    let manifest_path = repo_dir.join("manifest.json");
     let manifest_json =
         serde_json::to_string_pretty(&manifest).map_err(|e| format!("serialize manifest: {e}"))?;
     fs::write(&manifest_path, manifest_json)
@@ -194,17 +214,95 @@ pub fn build_dataset_scaled(
     Ok(manifest)
 }
 
-/// Verifies a built dataset directory: `manifest.json`, BLAKE3 checksums, split disjointness,
-/// zero Locker secrets, 100% `parse_ir` + `AstGuard::check` + GBNF + SQLite `SAVEPOINT` validity.
+/// Deterministically builds two isolated, ready-to-upload repo directories under `out_dir`:
+/// - `train-repo/` (`manifest.json`, `train.jsonl.zst`, `val.jsonl.zst`, `val.inputs.jsonl.zst`)
+/// - `heldout-repo/` (`manifest.json`, `test.jsonl.zst`, `test.inputs.jsonl.zst`)
 ///
 /// # Errors
-/// Returns an error if `manifest.json` or split files cannot be read.
-pub fn verify_dataset(dir: &Path) -> Result<VerifyReport, String> {
-    let manifest_path = dir.join("manifest.json");
+/// Returns an error on I/O failure or if any generated record fails IR validation.
+pub fn build_dataset(out_dir: &Path, config: &BuildConfig) -> Result<BuildOutput, String> {
+    build_dataset_scaled(out_dir, config, false)
+}
+
+/// Deterministically builds both repo directories; `smoke = true` keeps full action/read/slice
+/// coverage at 1 example per op for fast debug unit tests.
+///
+/// # Errors
+/// Returns an error on I/O failure or if any generated record fails IR validation.
+pub fn build_dataset_scaled(
+    out_dir: &Path,
+    config: &BuildConfig,
+    smoke: bool,
+) -> Result<BuildOutput, String> {
+    fs::create_dir_all(out_dir)
+        .map_err(|e| format!("create output dir {}: {e}", out_dir.display()))?;
+
+    let catalog = CatalogManifest::compiled();
+    let git_commit = config.git_commit.clone().unwrap_or_else(detect_git_commit);
+
+    let mut records_by_split = BTreeMap::new();
+    for split in Split::ALL {
+        let records = synth::generate_split_scaled(split, &catalog, config.master_seed, smoke)?;
+        records_by_split.insert(split, records);
+    }
+
+    let train = write_repo(
+        &out_dir.join(TRAIN_REPO_DIR),
+        "train",
+        &[Split::Train, Split::Val],
+        &records_by_split,
+        config,
+        &git_commit,
+    )?;
+    let heldout = write_repo(
+        &out_dir.join(HELDOUT_REPO_DIR),
+        "heldout",
+        &[Split::Test],
+        &records_by_split,
+        config,
+        &git_commit,
+    )?;
+
+    Ok(BuildOutput { train, heldout })
+}
+
+fn read_manifest(repo_dir: &Path) -> Result<BuildManifest, String> {
+    let manifest_path = repo_dir.join("manifest.json");
     let manifest_raw = fs::read_to_string(&manifest_path)
         .map_err(|e| format!("read {}: {e}", manifest_path.display()))?;
-    let manifest: BuildManifest = serde_json::from_str(&manifest_raw)
-        .map_err(|e| format!("parse {}: {e}", manifest_path.display()))?;
+    serde_json::from_str(&manifest_raw)
+        .map_err(|e| format!("parse {}: {e}", manifest_path.display()))
+}
+
+fn check_repo_isolation(repo_dir: &Path, forbidden_substrings: &[&str], errors: &mut Vec<String>) {
+    let Ok(entries) = fs::read_dir(repo_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        for forbidden in forbidden_substrings {
+            if name.contains(forbidden) {
+                errors.push(format!(
+                    "isolation violation in {}: unexpected file {}",
+                    repo_dir.display(),
+                    entry.file_name().to_string_lossy()
+                ));
+            }
+        }
+    }
+}
+
+/// Verifies a built dataset directory (`train-repo/` and `heldout-repo/`): both `manifest.json`
+/// files, BLAKE3 checksums, repo isolation, split disjointness, zero Locker secrets, inline PNGs,
+/// and 100% `parse_ir` + `AstGuard::check` + GBNF + SQLite `SAVEPOINT` validity.
+///
+/// # Errors
+/// Returns an error if either `manifest.json` or split files cannot be read.
+pub fn verify_dataset(dir: &Path) -> Result<VerifyReport, String> {
+    let train_dir = dir.join(TRAIN_REPO_DIR);
+    let heldout_dir = dir.join(HELDOUT_REPO_DIR);
+    let train_manifest = read_manifest(&train_dir)?;
+    let heldout_manifest = read_manifest(&heldout_dir)?;
 
     let catalog = CatalogManifest::compiled();
     let validator = VaultSavepointValidator::open(&catalog)?;
@@ -218,19 +316,55 @@ pub fn verify_dataset(dir: &Path) -> Result<VerifyReport, String> {
     let mut savepoint_invalid_count = 0usize;
     let mut locker_leak_count = 0usize;
 
+    if train_manifest.repo != "train" {
+        errors.push(format!(
+            "train-repo manifest.repo expected 'train', got {:?}",
+            train_manifest.repo
+        ));
+    }
+    if heldout_manifest.repo != "heldout" {
+        errors.push(format!(
+            "heldout-repo manifest.repo expected 'heldout', got {:?}",
+            heldout_manifest.repo
+        ));
+    }
+    if train_manifest.version != heldout_manifest.version
+        || train_manifest.git_commit != heldout_manifest.git_commit
+        || train_manifest.protocol_hash != heldout_manifest.protocol_hash
+        || train_manifest.catalog_hash != heldout_manifest.catalog_hash
+        || train_manifest.master_seed != heldout_manifest.master_seed
+    {
+        errors
+            .push("train-repo and heldout-repo manifests disagree on lineage metadata".to_owned());
+    }
+
+    check_repo_isolation(&train_dir, &["test"], &mut errors);
+    check_repo_isolation(&heldout_dir, &["train", "val"], &mut errors);
+
     let mut seen_ids: BTreeMap<String, Split> = BTreeMap::new();
     let mut split_norm_keys: BTreeMap<Split, BTreeSet<String>> = BTreeMap::new();
     let mut overlap_count = 0usize;
 
-    for split in Split::ALL {
-        let name = format!("{}.inputs.jsonl", split.as_str());
-        let features = fs::read(dir.join(&name)).map_err(|e| format!("read {name}: {e}"))?;
-        if manifest.file_blake3.get(&name) != Some(&blake3::hash(&features).to_hex().to_string()) {
-            blake3_ok = false;
-            errors.push(format!("{name} checksum mismatch"));
+    let split_specs: [(Split, &Path, &BuildManifest, bool); 3] = [
+        (Split::Train, &train_dir, &train_manifest, false),
+        (Split::Val, &train_dir, &train_manifest, true),
+        (Split::Test, &heldout_dir, &heldout_manifest, true),
+    ];
+
+    for (split, repo_dir, manifest, has_inputs) in split_specs {
+        if has_inputs {
+            let inputs_name = format!("{}.inputs.jsonl.zst", split.as_str());
+            let inputs_bytes = fs::read(repo_dir.join(&inputs_name))
+                .map_err(|e| format!("read {inputs_name}: {e}"))?;
+            let actual_inputs = blake3::hash(&inputs_bytes).to_hex().to_string();
+            if manifest.file_blake3.get(&inputs_name) != Some(&actual_inputs) {
+                blake3_ok = false;
+                errors.push(format!("{inputs_name} checksum mismatch"));
+            }
         }
-        let file_name = format!("{}.jsonl", split.as_str());
-        let file_path = dir.join(&file_name);
+
+        let file_name = format!("{}.jsonl.zst", split.as_str());
+        let file_path = repo_dir.join(&file_name);
         let bytes =
             fs::read(&file_path).map_err(|e| format!("read {}: {e}", file_path.display()))?;
         let actual_hash = blake3::hash(&bytes).to_hex().to_string();
@@ -250,7 +384,9 @@ pub fn verify_dataset(dir: &Path) -> Result<VerifyReport, String> {
 
         let file =
             File::open(&file_path).map_err(|e| format!("open {}: {e}", file_path.display()))?;
-        let reader = BufReader::new(file);
+        let decoder = zstd::stream::read::Decoder::new(file)
+            .map_err(|e| format!("init zstd decoder for {}: {e}", file_path.display()))?;
+        let reader = BufReader::new(decoder);
         let mut count = 0usize;
         let norm_keys = split_norm_keys.entry(split).or_default();
 
@@ -307,20 +443,12 @@ pub fn verify_dataset(dir: &Path) -> Result<VerifyReport, String> {
                 errors.push(format!("{}: potential Locker secret leak detected", rec.id));
             }
 
-            if let Some(rel_img) = &rec.image_path {
-                let img_path = dir.join(rel_img);
-                use base64::Engine as _;
-                let bytes = fs::read(&img_path).ok();
-                let inline = rec
-                    .image_png
-                    .as_ref()
-                    .and_then(|png| base64::engine::general_purpose::STANDARD.decode(png).ok());
-                if bytes.is_none() || inline != bytes {
-                    errors.push(format!(
-                        "{}: missing or mismatched image {}",
-                        rec.id,
-                        img_path.display()
-                    ));
+            if let Some(png_b64) = &rec.image_png {
+                let decoded = base64::engine::general_purpose::STANDARD
+                    .decode(png_b64)
+                    .ok();
+                if decoded.as_deref().is_none_or(|b| !b.starts_with(PNG_MAGIC)) {
+                    errors.push(format!("{}: invalid inline PNG", rec.id));
                 }
             }
         }
@@ -355,7 +483,7 @@ pub fn verify_dataset(dir: &Path) -> Result<VerifyReport, String> {
         && errors.is_empty();
 
     Ok(VerifyReport {
-        version: manifest.version,
+        version: train_manifest.version,
         total_records,
         split_counts,
         overlap_count,
@@ -395,14 +523,10 @@ mod tests {
 
     #[test]
     fn deterministic_byte_identical_rebuilds() {
-        let dir_a = tempdir().expect("tempdir a");
-        let dir_b = tempdir().expect("tempdir b");
         let catalog = CatalogManifest::compiled();
 
-        let recs_a = synth::generate_split_scaled(Split::Val, &catalog, dir_a.path(), 42, true)
-            .expect("val a");
-        let recs_b = synth::generate_split_scaled(Split::Val, &catalog, dir_b.path(), 42, true)
-            .expect("val b");
+        let recs_a = synth::generate_split_scaled(Split::Val, &catalog, 42, true).expect("val a");
+        let recs_b = synth::generate_split_scaled(Split::Val, &catalog, 42, true).expect("val b");
         assert_eq!(recs_a.len(), recs_b.len());
         assert_eq!(
             serde_json::to_vec(&recs_a).expect("ser a"),
@@ -419,20 +543,37 @@ mod tests {
             master_seed: 7,
             git_commit: Some("deadbeef".to_owned()),
         };
-        let manifest = build_dataset_scaled(dir.path(), &cfg, true).expect("build");
+        let output = build_dataset_scaled(dir.path(), &cfg, true).expect("build");
 
         for slice in Slice::ALL {
-            assert!(
-                manifest
+            let count = output
+                .train
+                .slice_counts
+                .get(slice.as_str())
+                .copied()
+                .unwrap_or(0)
+                + output
+                    .heldout
                     .slice_counts
                     .get(slice.as_str())
                     .copied()
-                    .unwrap_or(0)
-                    > 0,
-                "missing slice {}",
-                slice.as_str()
-            );
+                    .unwrap_or(0);
+            assert!(count > 0, "missing slice {}", slice.as_str());
         }
+
+        assert!(!dir.path().join(TRAIN_REPO_DIR).join("images").exists());
+        assert!(
+            !dir.path()
+                .join(TRAIN_REPO_DIR)
+                .join("test.jsonl.zst")
+                .exists()
+        );
+        assert!(
+            !dir.path()
+                .join(HELDOUT_REPO_DIR)
+                .join("train.jsonl.zst")
+                .exists()
+        );
 
         let report = verify_dataset(dir.path()).expect("verify");
         assert!(report.passed, "verify errors: {:?}", report.errors);
@@ -443,14 +584,16 @@ mod tests {
         assert_eq!(report.savepoint_invalid_count, 0);
         assert!(report.blake3_ok);
 
-        let train_text = fs::read_to_string(dir.path().join("train.jsonl")).expect("train");
-        let train_recs: Vec<DatasetRecord> = train_text
+        let train_file =
+            File::open(dir.path().join(TRAIN_REPO_DIR).join("train.jsonl.zst")).expect("train");
+        let decoder = zstd::stream::read::Decoder::new(train_file).expect("zstd");
+        let train_recs: Vec<DatasetRecord> = BufReader::new(decoder)
             .lines()
-            .map(|l| serde_json::from_str(l).expect("parse rec"))
+            .map(|l| serde_json::from_str(&l.expect("line")).expect("parse rec"))
             .collect();
         assert!(train_recs.iter().any(|r| r.entity_permuted));
         assert!(train_recs.iter().any(|r| r.schema_randomized));
-        assert!(train_recs.iter().any(|r| r.image_path.is_some()));
+        assert!(train_recs.iter().any(|r| r.image_png.is_some()));
 
         for rec in &train_recs {
             assert_eq!(rec.render.input_ids.len(), rec.render.weights.len());

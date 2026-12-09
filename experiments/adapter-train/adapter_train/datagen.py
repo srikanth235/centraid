@@ -90,10 +90,10 @@ def encode(rec: dict) -> dict:
         raise RecordError("%s: no token carries loss (every weight after the first is 0)" % rid)
     labels = [t if x > 0.0 else IGNORE for t, x in zip(ids, weights)]
     result = {"id": rid, "input_ids": ids, "labels": labels, "weights": weights, "pair": pair_of(rec)}
+    if rec.get("image_png"):
+        result["image_png"] = rec["image_png"]
     if rec.get("image_path"):
         result["image_path"] = rec["image_path"]
-        if rec.get("image_png"):
-            result["image_png"] = rec["image_png"]
     return result
 
 

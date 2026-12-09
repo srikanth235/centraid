@@ -1,5 +1,4 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 use base64::Engine as _;
 use centraid_assist::ground::{CeixHit, GroundedTurn, PreGrounder, ValueKind};
@@ -15,7 +14,7 @@ use crate::gbnf::gbnf_accepts;
 use crate::pools::{POOLS, SplitPool, pick};
 use crate::rng::SeededRng;
 use crate::vault_check::VaultSavepointValidator;
-use crate::vision::{CardKind, inject_ocr_noise, render_synthetic_card_png};
+use crate::vision::{CardKind, inject_ocr_noise, render_synthetic_card_png_bytes};
 use crate::weights::{RenderedTokens, render_weighted_tokens};
 
 const FIXED_NOW_ISO: &str = "2026-06-15T10:00:00";
@@ -63,8 +62,6 @@ pub struct DatasetRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_index: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub image_path: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image_png: Option<String>,
     pub grammar: String,
     pub schema_randomized: bool,
@@ -101,10 +98,9 @@ struct RawExample {
 pub fn generate_split(
     split: Split,
     base_catalog: &CatalogManifest,
-    out_dir: &Path,
     master_seed: u64,
 ) -> Result<Vec<DatasetRecord>, String> {
-    generate_split_scaled(split, base_catalog, out_dir, master_seed, false)
+    generate_split_scaled(split, base_catalog, master_seed, false)
 }
 
 /// Generates all 12 slices deterministically; `smoke = true` keeps full action/read/slice coverage
@@ -116,7 +112,6 @@ pub fn generate_split(
 pub fn generate_split_scaled(
     split: Split,
     base_catalog: &CatalogManifest,
-    out_dir: &Path,
     master_seed: u64,
     smoke: bool,
 ) -> Result<Vec<DatasetRecord>, String> {
@@ -294,17 +289,15 @@ pub fn generate_split_scaled(
             ));
         }
 
-        let image_path = if let Some((card_kind, card_title)) = ex.image_card {
-            let rel = format!("images/{id}.png");
-            let full = out_dir.join(&rel);
-            render_synthetic_card_png(&full, card_kind, &card_title, &ex.ocr_lines)?;
-            Some(rel)
+        let image_png = if let Some((card_kind, card_title)) = ex.image_card {
+            let png_bytes = render_synthetic_card_png_bytes(card_kind, &card_title, &ex.ocr_lines)?;
+            Some(base64::engine::general_purpose::STANDARD.encode(png_bytes))
         } else {
             None
         };
 
-        let mut dynamic = grounded.render_for_input(&ex.state, &catalog, image_path.is_some());
-        if image_path.is_some() {
+        let mut dynamic = grounded.render_for_input(&ex.state, &catalog, image_png.is_some());
+        if image_png.is_some() {
             let body = dynamic
                 .strip_prefix("<|im_start|>user\n<__media__>")
                 .ok_or("missing trusted image slot in rendered user turn")?;
@@ -312,14 +305,6 @@ pub fn generate_split_scaled(
                 format!("<|im_start|>user\n<|vision_start|><|image_pad|><|vision_end|>{body}");
         }
         let prompt = format!("{}{dynamic}", static_system_prefix());
-        let image_png = image_path
-            .as_ref()
-            .map(|path| {
-                std::fs::read(out_dir.join(path))
-                    .map(|b| base64::engine::general_purpose::STANDARD.encode(b))
-            })
-            .transpose()
-            .map_err(|e| e.to_string())?;
         let render = render_weighted_tokens(&prompt, &target_ir).map_err(|e| e.to_string())?;
 
         records.push(DatasetRecord {
@@ -329,7 +314,6 @@ pub fn generate_split_scaled(
             pair: ex.pair,
             thread_id: ex.thread_id,
             turn_index: ex.turn_index,
-            image_path,
             image_png,
             grammar,
             schema_randomized,

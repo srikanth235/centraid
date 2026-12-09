@@ -15,10 +15,10 @@ REF = "hf://datasets/srikanth235/centraid-assist-data@v0.2"
 
 
 def layout(root: Path, manifest=None):
-    (root / "data").mkdir(parents=True)
-    for name in ("train", "val", "test", "noise"):
-        (root / "data" / ("%s.jsonl.zst" % name)).write_bytes(("rows of %s\n" % name).encode())
-    (root / "manifest.json").write_text(json.dumps(manifest or {"version": "v0.2", "files": {"data/train.jsonl.zst": {"blake3": "ab"}}}))
+    root.mkdir(parents=True, exist_ok=True)
+    for name in ("train", "val", "test"):
+        (root / ("%s.jsonl.zst" % name)).write_bytes(("rows of %s\n" % name).encode())
+    (root / "manifest.json").write_text(json.dumps(manifest or {"repo": "train", "version": "v0.2", "file_blake3": {}}))
     return root
 
 
@@ -51,44 +51,6 @@ class SecretTokenTest(unittest.TestCase):
         self.assertNotIn("hf_leaky", str(cm.exception))
 
 
-class SubsetTest(unittest.TestCase):
-    def test_a_named_subset_replaces_the_train_file_and_nothing_else(self):
-        self.assertEqual(hf.train_path(), "data/train.jsonl.zst")
-        self.assertEqual(hf.train_path("train-1000"), "data/subsets/train-1000.jsonl.zst")
-
-    def test_the_test_split_and_odd_names_are_never_a_subset(self):
-        for bad in ("test", "noise", "val", "train", "../test", "a/b", "", "x" * 80, "-x"):
-            with self.assertRaises(config.ConfigError, msg=bad):
-                hf.train_path(bad)
-
-    def test_the_subset_is_fetched_and_recorded_and_val_still_comes_from_val(self):
-        tmp = Path(tempfile.mkdtemp(prefix="hf-sub-"))
-        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
-        repo = layout(tmp / "repo")
-        (repo / "data" / "subsets").mkdir()
-        (repo / "data" / "subsets" / "train-1000.jsonl.zst").write_bytes(b"rows of 1000\n")
-        asked = []
-        inner = hf.local_fetch(repo)
-
-        def fetch(r, rev, path, dest):
-            asked.append(path)
-            inner(r, rev, path, dest)
-
-        got = hf.fetch_version(REF, tmp / "d", subset="train-1000", fetch=fetch)
-        self.assertEqual(asked, ["manifest.json", "data/subsets/train-1000.jsonl.zst", "data/val.jsonl.zst"])
-        self.assertEqual(got["source"]["files"], {"train": "data/subsets/train-1000.jsonl.zst", "val": "data/val.jsonl.zst"})
-        self.assertEqual(got["paths"]["train"].read_bytes(), b"rows of 1000\n")
-
-    def test_a_subset_goes_in_the_job_file_with_hf_only(self):
-        base = {"name": "t", "base": {"model": "m", "revision": "b" * 40}, "checkpoints": "/c", "outputs": "/o"}
-        job = config.parse({**base, "data": {"hf": REF, "subset": "train-2500"}})
-        self.assertEqual(job.subset, "train-2500")
-        with self.assertRaises(config.ConfigError):
-            config.parse({**base, "data": {"train": "/t", "subset": "train-2500"}})
-        with self.assertRaises(config.ConfigError):
-            config.parse({**base, "data": {"hf": REF, "subset": "test"}})
-
-
 class HfTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="hf-test-"))
@@ -118,23 +80,22 @@ class HfTest(unittest.TestCase):
 
     def test_train_and_val_are_fetched_and_the_test_split_never_is(self):
         got, asked = self.asked()
-        self.assertEqual(sorted(p for _, _, p in asked), ["data/train.jsonl.zst", "data/val.jsonl.zst", "manifest.json"])
+        self.assertEqual(sorted(p for _, _, p in asked), ["manifest.json", "train.jsonl.zst", "val.jsonl.zst"])
         self.assertNotIn("test", " ".join(p for _, _, p in asked))
-        self.assertNotIn("noise", " ".join(p for _, _, p in asked))
         self.assertEqual(got["paths"]["train"].read_bytes(), b"rows of train\n")
         self.assertEqual(set(hf.FILES), {"train", "val"})
-        self.assertFalse((self.tmp / "dest" / "data" / "test.jsonl.zst").exists())
+        self.assertFalse((self.tmp / "dest" / "test.jsonl.zst").exists())
 
     def test_without_val_only_train_is_asked_for(self):
         got, asked = self.asked(with_val=False)
         self.assertEqual(set(got["paths"]), {"train"})
-        self.assertNotIn("data/val.jsonl.zst", [p for _, _, p in asked])
+        self.assertNotIn("val.jsonl.zst", [p for _, _, p in asked])
 
     def test_the_source_keeps_the_repo_revision_and_the_manifest_with_its_hash(self):
         got, _ = self.asked()
         src = got["source"]
         self.assertEqual((src["repo"], src["revision"]), ("srikanth235/centraid-assist-data", "v0.2"))
-        self.assertEqual(src["manifest"]["files"]["data/train.jsonl.zst"]["blake3"], "ab")
+        self.assertEqual(src["manifest"]["repo"], "train")
         self.assertEqual(src["manifest_sha256"], __import__("hashlib").sha256((self.repo / "manifest.json").read_bytes()).hexdigest())
         json.dumps(src)  # it goes into the run record
 
@@ -143,7 +104,7 @@ class HfTest(unittest.TestCase):
         with self.assertRaisesRegex(config.ConfigError, "not JSON"):
             hf.fetch_version(REF, self.tmp / "d1", fetch=hf.local_fetch(self.repo))
         (self.repo / "manifest.json").write_text("{}")
-        (self.repo / "data" / "val.jsonl.zst").unlink()
+        (self.repo / "val.jsonl.zst").unlink()
         with self.assertRaises(OSError):
             hf.fetch_version(REF, self.tmp / "d2", fetch=hf.local_fetch(self.repo))
 
@@ -181,7 +142,7 @@ class TokenTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, d, ignore_errors=True)
         with mock.patch.dict(os.environ, {"HF_TOKEN": "hf_secret_value"}), mock.patch("urllib.request.urlopen", urlopen):
             with self.assertRaises(OSError) as ctx:
-                hf.https_fetch("o/r", "v1", "data/train.jsonl.zst", d / "t")
+                hf.https_fetch("o/r", "v1", "train.jsonl.zst", d / "t")
         self.assertIn("401", str(ctx.exception))
         self.assertIn("o/r@v1", str(ctx.exception))
         self.assertNotIn("hf_secret_value", str(ctx.exception))
