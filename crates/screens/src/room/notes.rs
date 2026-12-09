@@ -411,10 +411,12 @@ fn build_note_row(
         .meta(&meta)
         .selected(selected);
     if let Some(about) = labels.about.get(id) {
-        row = row.chip(blocks::chip(
-            &fill(&words::about_line(EN), &[("title", about)]),
-            wire::RoomTone::Neutral,
-        ));
+        row = row
+            .chip(blocks::chip(
+                &fill(&words::about_line(EN), &[("title", about)]),
+                wire::RoomTone::Accent,
+            ))
+            .chips_inline();
     }
     if let Some((done, total)) = tally_of(&note.head) {
         row = row.trailing(
@@ -590,6 +592,7 @@ fn say_why(b: &mut Build<'_>, content: &mut [wire::RoomBlock], term: &str) {
                 continue;
             };
             let book = note.parent_id.as_ref().and_then(|id| books.get(id));
+            row.mark = None;
             if hit.in_earlier_version {
                 row.snippet = shared::search_in_earlier_version(EN);
                 row.snippet_highlights.clear();
@@ -1050,6 +1053,7 @@ impl RoomScreen for NotesList {
                     .collect();
                 content.push(
                     blocks::section(&mut b.sel, "section/starred", &words::section_starred(EN))
+                        .icon("Star")
                         .blocks(blocks_starred)
                         .into_block(),
                 );
@@ -1746,7 +1750,11 @@ impl RoomScreen for JournalList {
         let journal_menu = blocks::menu("journal-filter-menu", Vec::new(), &mut b.sel);
         room(wire::RoomKind::AppPlace, JOURNAL)
             .title(&words::title(EN))
-            .subtitle(&count_str)
+            .subtitle(if answer.rows.is_empty() {
+                ""
+            } else {
+                &count_str
+            })
             .filter_select(&mut b.sel, journal_menu, b.ui)
             .key(
                 &mut b.sel,
@@ -1894,6 +1902,36 @@ fn about_chips(b: &mut Build<'_>, note: &reads::NoteDetail) -> Vec<wire::RoomChi
         .collect()
 }
 
+/// The note's tags, each with its remove, then the chip that adds one.
+fn tag_chips(b: &mut Build<'_>, id: &str) -> Vec<wire::RoomChip> {
+    let tags = b
+        .run(&reads::NOTE_TAGS, &Args::new().text("id", id))
+        .map(|answer| answer.rows)
+        .unwrap_or_default();
+    let mut chips: Vec<wire::RoomChip> = tags
+        .into_iter()
+        .map(|tag| {
+            let mut chip = blocks::chip(&tag.title, wire::RoomTone::Neutral);
+            chip.remove_selector_id = b.sel.on(
+                format!("editor/tag/{}/remove", tag.id),
+                Handler::Act(Act::new(
+                    "tag.remove",
+                    json!({ "ids": [id], "label": tag.title }),
+                )),
+            );
+            chip
+        })
+        .collect();
+    let mut add = blocks::chip(&shared::add_tag(EN), wire::RoomTone::Neutral);
+    add.icon = "Plus".to_owned();
+    add.selector_id = b.sel.on(
+        "editor/tag/add",
+        Handler::Open(super::organize::route(&[id])),
+    );
+    chips.push(add);
+    chips
+}
+
 /// The journal day and mood, else the notebook the note is in.
 fn editor_when(b: &mut Build<'_>, note: &reads::NoteDetail) -> Option<String> {
     if let Some(day) = note.journal_on.as_deref() {
@@ -2035,6 +2073,7 @@ impl RoomScreen for NoteEditor {
             starred = note.starred;
             subtitle = editor_when(b, &note);
             chips = about_chips(b, &note);
+            chips.extend(tag_chips(b, &id));
             edited = Some(super::timeline::edited_when(b.door, &note.updated_at));
             let arrived_label = note.arrived_label;
 
@@ -2161,6 +2200,7 @@ impl RoomScreen for NoteEditor {
             rich,
             body_only: false,
             chips,
+            starred,
         });
 
         let mut blocks_out = vec![editor_block];
@@ -2180,9 +2220,7 @@ impl RoomScreen for NoteEditor {
 
         let page_title = note_display_title(&self.title, &self.body);
 
-        let mut frame = room(wire::RoomKind::Editor, &self.key())
-            .title(&page_title)
-            .back_from(b, &words::title(EN));
+        let mut frame = room(wire::RoomKind::Editor, &self.key()).back_from(b, &words::title(EN));
 
         if let Some(line) = subtitle.or_else(|| self.journal_on.clone()) {
             frame = frame.subtitle(&line);

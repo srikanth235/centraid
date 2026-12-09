@@ -758,12 +758,14 @@ impl AssistChatState {
             End::Answered => {}
             End::Stopped => message.chips.push(wire::RoomChip {
                 icon: "Stop".to_owned(),
+                selector_id: String::new(),
                 ..blocks::chip(&words::outcome_stopped(EN), wire::RoomTone::Neutral)
             }),
             End::Failed => {
                 if !turn.text.is_empty() {
                     message.chips.push(wire::RoomChip {
                         icon: "AlertCircle".to_owned(),
+                        selector_id: String::new(),
                         ..blocks::chip(&words::did_not_finish(EN), wire::RoomTone::Warning)
                     });
                 }

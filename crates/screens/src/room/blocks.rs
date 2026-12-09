@@ -135,6 +135,7 @@ pub fn chip(label: &str, tone: wire::RoomTone) -> wire::RoomChip {
         tone: tone as i32,
         remove_selector_id: String::new(),
         icon: String::new(),
+        selector_id: String::new(),
     }
 }
 
@@ -145,6 +146,7 @@ pub fn removable_chip(sel: &mut Sel, id: &str, label: &str, handler: Handler) ->
         tone: wire::RoomTone::Neutral as i32,
         remove_selector_id: sel.on(id, handler),
         icon: String::new(),
+        selector_id: String::new(),
     }
 }
 
@@ -324,6 +326,12 @@ impl Section {
     #[must_use]
     pub fn blocks_after(mut self, blocks: Vec<wire::RoomBlock>) -> Self {
         self.0.blocks.extend(blocks);
+        self
+    }
+
+    #[must_use]
+    pub fn icon(mut self, icon: &str) -> Self {
+        self.0.icon = icon.to_owned();
         self
     }
 

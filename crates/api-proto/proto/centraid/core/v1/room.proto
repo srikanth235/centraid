@@ -533,6 +533,8 @@ message RoomChip {
   // A glyph the chat thread draws before the label when the chip is a message's status line
   // ("Stop" for Stopped, "AlertCircle" for Did not finish); empty for a plain chip.
   string icon = 4;
+  // A tap on the chip itself ("Add a tag"). Empty: the chip is not a key.
+  string selector_id = 5;
 }
 
 message RoomMenu {
@@ -719,6 +721,8 @@ message RoomSection {
   bool pinned = 62;
   // A second heading key after `trailing`: "2 completed  Show · Clear".
   RoomAction trailing_after = 63;
+  // A glyph before the heading.
+  string icon = 64;
 }
 
 // How a section's heading reads. UNSPECIFIED: the small caps group label. TITLE: a page heading in
@@ -1697,6 +1701,8 @@ message RoomNoteEditor {
   bool body_only = 12;
   // Drawn above the title: what the note is about ("About · Maya").
   repeated RoomChip chips = 13;
+  // A star leads the line under the title.
+  bool starred = 14;
 }
 
 enum RoomChartMark {

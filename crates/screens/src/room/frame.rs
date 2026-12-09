@@ -184,6 +184,7 @@ impl Frame {
                 tone: wire::RoomTone::Unspecified as i32,
                 remove_selector_id: clear_selector_id.clone(),
                 icon: String::new(),
+                selector_id: String::new(),
             }
         });
         self.header().filter = Some(wire::RoomFilterMenu {
@@ -210,6 +211,7 @@ impl Frame {
                 tone: wire::RoomTone::Unspecified as i32,
                 remove_selector_id: clear_item.selector_id.clone(),
                 icon: String::new(),
+                selector_id: String::new(),
             });
             if let Some(menu) = filter.menu.as_mut() {
                 menu.sections
