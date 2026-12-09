@@ -162,7 +162,7 @@ public fun KitSegmented(
                     label,
                     style = kitTextStyle(KitType.Row).copy(fontWeight = if (lit) FontWeight.SemiBold else FontWeight.Normal),
                     color = if (lit) Surface.ink else Surface.body,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
                 )

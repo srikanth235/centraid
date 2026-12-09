@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -80,6 +79,25 @@ private fun Modifier.smartTarget(list: RoomCategoryTile, onTap: (String) -> Unit
 
 @Composable
 private fun CardTile(list: RoomCategoryTile, onTap: (String) -> Unit, modifier: Modifier) {
+    if (rememberLargestText()) {
+        Row(
+            modifier
+                .heightIn(min = 52.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(Surface.card)
+                .smartTarget(list, onTap)
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(Modifier.size(30.dp).clip(CircleShape).background(smartFill(list)), contentAlignment = Alignment.Center) {
+                CentraidIcon(list.glyph?.icon.orEmpty(), tint = Color.White, size = 15.dp)
+            }
+            KitText(list.label, KitType.Row, Surface.ink, Modifier.weight(1f))
+            KitText(list.count_label, KitType.Row, Surface.ink, maxLines = 1)
+        }
+        return
+    }
     Column(
         modifier
             .heightIn(min = 76.dp)
@@ -106,24 +124,19 @@ private fun CardTile(list: RoomCategoryTile, onTap: (String) -> Unit, modifier: 
 @Composable
 private fun CompletedBar(list: RoomCategoryTile, onTap: (String) -> Unit) {
     val stacked = rememberLargestText()
-    val frame = Modifier
-        .fillMaxWidth()
-        .heightIn(min = 64.dp)
-        .clip(RoundedCornerShape(28.dp))
-        .background(smartFill(list))
-        .smartTarget(list, onTap)
-    if (stacked) {
-        Column(frame.padding(horizontal = 18.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            CentraidIcon(list.glyph?.icon.orEmpty(), tint = Color.White, size = 22.dp)
-            KitText(list.label, KitType.Section, Color.White)
-            KitText(list.trailing, KitType.Meta, Color.White.copy(alpha = 0.85f))
-        }
-    } else {
-        Row(frame.padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-            CentraidIcon(list.glyph?.icon.orEmpty(), tint = Color.White, size = 22.dp)
-            Spacer(Modifier.width(14.dp))
-            KitText(list.label, KitType.Section, Color.White, Modifier.weight(1f), maxLines = 1)
-            KitText(list.trailing, KitType.Meta, Color.White.copy(alpha = 0.85f), maxLines = 1)
-        }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = if (stacked) 52.dp else 64.dp)
+            .clip(RoundedCornerShape(28.dp))
+            .background(smartFill(list))
+            .smartTarget(list, onTap)
+            .padding(horizontal = 18.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        CentraidIcon(list.glyph?.icon.orEmpty(), tint = Color.White, size = 22.dp)
+        KitText(list.label, if (stacked) KitType.Row else KitType.Section, Color.White, Modifier.weight(1f))
+        if (!stacked) KitText(list.trailing, KitType.Meta, Color.White.copy(alpha = 0.85f), maxLines = 1)
     }
 }

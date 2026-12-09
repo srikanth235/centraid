@@ -1,5 +1,6 @@
 package dev.centraid.android.room
 
+import dev.centraid.android.kit.LocalAppAccentId
 import dev.centraid.android.kit.SheetRoom
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -925,6 +926,7 @@ internal fun RoomChoiceBlock(
                             KitSegment(id = option.id, label = option.label, selected = option.selected)
                         },
                         testTag = "kit-segment",
+                        pairs = LocalAppAccentId.current.removePrefix("app.") == "health",
                         onPick = pick,
                     )
                 } else {

@@ -521,7 +521,8 @@ private fun CalendarSingleDayTimeGrid(
                 CalendarNowLine(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .offset(y = (nowY - 4.dp).coerceAtLeast(0.dp)),
+                        .offset(y = (nowY - 8.dp).coerceAtLeast(0.dp)),
+                    minute = nowMinute,
                 )
             }
         }
@@ -1041,7 +1042,7 @@ private fun CalendarCompactPill(
             text = item.title,
             style = kitTextStyle(KitType.Badge),
             color = Surface.ink,
-            maxLines = 1,
+            maxLines = if (rememberLargestText()) 4 else 1,
             overflow = TextOverflow.Ellipsis,
         )
     }
@@ -1160,23 +1161,26 @@ private fun CalendarTaskCircle(
 }
 
 @Composable
-private fun CalendarNowLine(modifier: Modifier = Modifier) {
+private fun CalendarNowLine(modifier: Modifier = Modifier, minute: Int? = null) {
+    val ink = appAccent("calendar")
     Row(
         modifier.testTag("calendar-now-line"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .background(StateColor.Red.fill),
-        )
-        Box(
-            Modifier
-                .weight(1f)
-                .height(1.5.dp)
-                .background(StateColor.Red.fill),
-        )
+        if (minute != null) {
+            val hours = minute / 60
+            val shown = if (android.text.format.DateFormat.is24HourFormat(LocalContext.current)) hours else (hours + 11) % 12 + 1
+            KitText(
+                "%d:%02d".format(shown, minute % 60),
+                KitType.Badge,
+                ink.onFill,
+                Modifier.clip(CircleShape).background(ink.fill).padding(horizontal = 6.dp),
+                maxLines = 1,
+            )
+        } else {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(ink.fill))
+        }
+        Box(Modifier.weight(1f).height(1.5.dp).background(ink.fill))
     }
 }
 
