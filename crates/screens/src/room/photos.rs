@@ -2202,6 +2202,7 @@ impl RoomScreen for EditedCopyPage {
             &words::edited_copy_choose(EN),
             Handler::Tag("choose".to_owned()),
         )
+        .chevron()
         .into_block();
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&words::edited_copy_title(EN))
