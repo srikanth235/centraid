@@ -19,6 +19,7 @@ pub fn glyph(icon: &str, hue_key: &str) -> wire::RoomGlyph {
         icon: icon.to_owned(),
         hue_key: hue_key.to_owned(),
         tinted: false,
+        filled: false,
     }
 }
 
@@ -166,6 +167,7 @@ pub fn action(
         destructive: false,
         primary: false,
         quiet: false,
+        link: false,
     }
 }
 
@@ -641,7 +643,7 @@ impl Row {
 
     #[must_use]
     pub fn into_block(self) -> wire::RoomBlock {
-        block(B::Row(self.0))
+        block(B::Row(Box::new(self.0)))
     }
 }
 
@@ -957,7 +959,19 @@ pub fn intro(
         points,
         primary: Some(primary),
         secondary,
+        carded: false,
+        points_heading: String::new(),
     }))
+}
+
+/// An intro whose head is one card and whose points are a second, headed card.
+#[must_use]
+pub fn carded_intro(mut intro: wire::RoomBlock, points_heading: &str) -> wire::RoomBlock {
+    if let Some(B::Intro(inner)) = intro.kind.as_mut() {
+        inner.carded = true;
+        inner.points_heading = points_heading.to_owned();
+    }
+    intro
 }
 
 /// Health's metric cards: wide cards, then small tiles two to a row.
@@ -1052,7 +1066,10 @@ pub fn trash(
         .map(|mut row| {
             if row.mark.is_none() {
                 row.mark = Some(wire::RoomMark {
-                    kind: Some(wire::room_mark::Kind::Glyph(tile.clone())),
+                    kind: Some(wire::room_mark::Kind::Glyph(wire::RoomGlyph {
+                        filled: true,
+                        ..tile.clone()
+                    })),
                 });
             }
             row
@@ -1062,7 +1079,10 @@ pub fn trash(
         heading: heading.to_owned(),
         retention: String::new(),
         rows,
-        empty_trash,
+        empty_trash: empty_trash.map(|action| wire::RoomAction {
+            link: true,
+            ..action
+        }),
         next_page_selector_id: String::new(),
     }
 }

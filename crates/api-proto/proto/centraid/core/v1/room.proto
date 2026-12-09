@@ -542,6 +542,8 @@ message RoomAction {
   bool primary = 6;
   // Drawn as an outline button, not the filled one (Clear filters on an empty list).
   bool quiet = 7;
+  // Drawn as a plain text link, in red when `destructive` ("Empty trash").
+  bool link = 8;
 }
 
 message RoomChip {
@@ -597,6 +599,8 @@ message RoomGlyph {
   string hue_key = 2;
   // A tinted round mark: the hue's wash behind a glyph in the hue (Money's categories).
   bool tinted = 60;
+  // A solid hue tile with the glyph in white (a trashed row's mark).
+  bool filled = 61;
 }
 
 message RoomThumb {
@@ -946,6 +950,8 @@ message RoomField {
   RoomGlyph icon = 66;
   // The field opens a new card.
   bool starts_group = 67;
+  // A small action drawn inside the field at its trailing edge (Money's target "Use average").
+  RoomAction accessory = 68;
 }
 
 message RoomFieldGroup {
@@ -1012,6 +1018,10 @@ message RoomFigure {
   string trailing = 20;
   // Figures side by side under a hairline (In, Out, Net).
   repeated RoomFigureColumn columns = 21;
+  // Draw the columns two by two instead of in one row (an import's Added, Matched, Updated, Unchanged).
+  bool grid = 29;
+  // The label is one compact bold line, not a large headline (an import summary's account line).
+  bool compact = 30;
   // The value as parts, drawn in a row: a unit part is smaller and meta ("7 h 12 min", "$68,420 of $75,000").
   // When set the shell draws these in place of `value`; `value` stays the finished whole for reading aloud.
   repeated RoomFigurePart value_parts = 22;
@@ -1139,6 +1149,9 @@ message RoomIntro {
   repeated RoomIntroPoint points = 3;
   RoomAction primary = 4;
   RoomAction secondary = 5;
+  // The head is one card and the points a second card headed `points_heading` ("From Apple Health").
+  bool carded = 6;
+  string points_heading = 7;
 }
 
 message RoomIntroPoint {
@@ -1663,6 +1676,8 @@ message RoomHealthMetric {
   // A line inside the card ("Apple Health says 5.0 km") and the verb beside it ("Use Apple Health’s").
   string note = 13;
   RoomAction take = 14;
+  // The label is drawn in the neutral meta colour, not the app's (a workout's figures).
+  bool plain_label = 15;
 }
 
 message RoomPhotoVerb {

@@ -872,7 +872,7 @@ fn search_content(b: &mut Build<'_>, term: &str, selecting: bool) -> Vec<wire::R
             row.meta = reason;
             row.snippet = String::new();
             row.snippet_highlights.clear();
-            rows.push(blocks::block(wire::room_block::Kind::Row(row)));
+            rows.push(blocks::block(wire::room_block::Kind::Row(Box::new(row))));
             continue;
         }
         if hit.entity == "photo" && !hit.in_earlier_version {
@@ -897,14 +897,14 @@ fn search_content(b: &mut Build<'_>, term: &str, selecting: bool) -> Vec<wire::R
             super::home::route_for_entity(&hit.entity, &hit.id)
         };
         if !search_view::is_container(&hit.entity) {
-            rows.push(blocks::block(wire::room_block::Kind::Row(
+            rows.push(blocks::block(wire::room_block::Kind::Row(Box::new(
                 search_view::result_row(
                     &mut b.sel,
                     hit,
                     &format!("search/hit/{}", hit.id),
                     Handler::OpenSearchResult(route),
                 ),
-            )));
+            ))));
         }
     }
     let has_more = b.ui.search_next().is_some();
@@ -982,14 +982,14 @@ fn utilities(b: &mut Build<'_>) -> wire::RoomBlock {
     let sel = &mut b.sel;
     let follow_row = |item: wire::RoomMenuItem| {
         let key = super::more::follow_icon(&item);
-        blocks::block(wire::room_block::Kind::Row(wire::RoomRow {
+        blocks::block(wire::room_block::Kind::Row(Box::new(wire::RoomRow {
             selector_id: item.selector_id,
             title: item.label,
             meta: item.secondary,
             mark: Some(blocks::glyph_mark(key, "slate")),
             chevron: true,
             ..wire::RoomRow::default()
-        }))
+        })))
     };
     let mut rows: Vec<wire::RoomBlock> = following.into_iter().map(follow_row).collect();
     if roll_gone > 0 {
@@ -1732,7 +1732,7 @@ impl RoomScreen for PhotoViewer {
             ));
         }
         if !kept_in.is_empty() {
-            details_blocks.push(blocks::facts(kept_in));
+            details_blocks.push(blocks::inline_facts(kept_in));
         }
         if let Ok(labels) = b.run(
             &centraid_domain::apps::notes::NOTE_TAGS,

@@ -2382,7 +2382,8 @@ impl RoomScreen for DocDetail {
         if !detail_facts.is_empty() {
             content.push(
                 blocks::section(&mut b.sel, "section/details", &words::section_details(EN))
-                    .block(blocks::facts(detail_facts))
+                    .style(wire::RoomSectionStyle::Card)
+                    .block(blocks::inline_facts(detail_facts))
                     .into_block(),
             );
         }

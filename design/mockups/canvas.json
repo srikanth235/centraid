@@ -5297,6 +5297,22 @@
       "x": 0,
       "y": 1160
     },
+    "RecoveryKeyConfirm.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "1 · Recovery key, confirm it is you",
+      "w": 390,
+      "x": 1960,
+      "y": 1160
+    },
+    "RecoveryKeyConfirmDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "1 · Recovery key, confirm it is you · dark",
+      "w": 390,
+      "x": 1960,
+      "y": 1160
+    },
     "RecoveryKeyDark.dc.html": {
       "h": 844,
       "page": "dark",
@@ -6770,6 +6786,7 @@
     "BackupSettings.dc.html",
     "Chat.dc.html",
     "RecoveryKey.dc.html",
+    "RecoveryKeyConfirm.dc.html",
     "RecoveryKeyRefused.dc.html",
     "RestoreWords.dc.html",
     "RestoreUnreachable.dc.html",

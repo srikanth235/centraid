@@ -93,7 +93,7 @@ pub mod routes {
     #[must_use]
     pub fn add_destination() -> wire::Route {
         wire::Route {
-            sheet: false,
+            sheet: true,
             screen: "pair.laptop".to_owned(),
             args: None,
         }
@@ -104,7 +104,7 @@ pub mod routes {
     #[must_use]
     pub fn show_key() -> wire::Route {
         wire::Route {
-            sheet: false,
+            sheet: true,
             screen: "words.show".to_owned(),
             args: None,
         }

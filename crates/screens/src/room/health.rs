@@ -415,12 +415,15 @@ impl RoomScreen for ConnectRoom {
             .title(&words::connect_title(EN))
             .back(&mut b.sel, &words::title(EN))
             .ready(vec![
-                blocks::intro(
-                    &words::connect_heading(EN),
-                    &with_store(words::connect_body(EN)),
-                    points,
-                    connect,
-                    None,
+                blocks::carded_intro(
+                    blocks::intro(
+                        &words::connect_heading(EN),
+                        &with_store(words::connect_body(EN)),
+                        points,
+                        connect,
+                        None,
+                    ),
+                    &with_store(words::connect_from(EN)),
                 ),
                 blocks::prose(&with_store(words::connect_note(EN))),
             ])
@@ -870,6 +873,7 @@ fn summary_cards(
             wide,
             note: String::new(),
             take: None,
+            plain_label: false,
         });
     }
     if let Some((value, unit, day)) = weight {
@@ -1192,6 +1196,7 @@ impl RoomScreen for TrendsRoom {
                 wide: true,
                 note: String::new(),
                 take: None,
+                plain_label: false,
             });
         }
         if let Some(weight) = weight_trend(b, &owner, units, span, &today) {
@@ -2227,6 +2232,7 @@ fn workout_card(
         value,
         unit,
         wide,
+        plain_label: true,
         ..Default::default()
     }
 }

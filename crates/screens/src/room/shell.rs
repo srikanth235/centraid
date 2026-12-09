@@ -570,7 +570,6 @@ impl RoomScreen for RecoveryKeyConfirm {
             },
         );
         room(wire::RoomKind::Sheet, SETTINGS_RECOVERY)
-            .title(&settings_words::settings_recovery_key(EN))
             .ready(vec![confirm])
             .build()
     }
