@@ -1923,17 +1923,21 @@ impl RoomScreen for CalendarRoot {
         } else if holds && !year_view {
             frame = frame.subtitle(&period.scope);
         }
-        let mut frame = frame
-            .key(
+        if !year_view {
+            frame = frame.key(
                 &mut b.sel,
                 "key/add",
                 wire::RoomKeyRole::Add,
                 "Plus",
                 &words::add_event(EN),
                 Handler::Open(format!("calendar/new/{anchor}")),
-            )
-            .band(calendar_band(b, CALENDAR))
-            .search(&mut b.sel, b.ui, &words::search_placeholder(EN));
+            );
+        }
+        let mut frame = frame.band(calendar_band(b, CALENDAR)).search(
+            &mut b.sel,
+            b.ui,
+            &words::search_placeholder(EN),
+        );
         if list_view {
             frame = frame.selection(&mut b.sel, b.ui, &selected_count, selection);
         }
