@@ -275,6 +275,7 @@ fn health_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
             Ok(wire::FollowGrant::Refused | wire::FollowGrant::Restricted)
         )
     });
+    let bare = unconnected(b);
     let sel = &mut b.sel;
     let tabs = vec![
         frame::tab(
@@ -341,7 +342,7 @@ fn health_band(b: &mut Build<'_>, active_tab: &str) -> wire::RoomBand {
         );
     }
     let more_menu = super::more::sheet(sel, &words::title(EN), follow_rows, more_items);
-    let search = matches!(active_tab, HEALTH | WORKOUTS).then_some(Handler::SearchOpen);
+    let search = (matches!(active_tab, HEALTH | WORKOUTS) && !bare).then_some(Handler::SearchOpen);
     let mut band = frame::band(tabs, Some(Handler::Tag("nav:home".to_owned())), search, sel);
     band.more_selector_id = sel.anchor("band/more");
     band.more = Some(more_menu);
@@ -374,58 +375,52 @@ impl RoomScreen for ConnectRoom {
         let store = store_name(b.door);
         let with_store = |template: String| fill(&template, &[("store", &store)]);
         let points = [
-            (
-                words::metric_steps(EN),
-                words::connect_steps(EN),
-                "Footprints",
-            ),
-            (words::metric_sleep(EN), words::connect_sleep(EN), "Moon"),
-            (
-                words::connect_energy_title(EN),
-                words::connect_energy(EN),
-                "Flame",
-            ),
-            (
-                words::metric_resting_hr(EN),
-                words::connect_resting_hr(EN),
-                "HeartFilled",
-            ),
-            (words::metric_weight(EN), words::connect_weight(EN), "Scale"),
-            (
-                words::workouts_title(EN),
-                words::connect_workouts(EN),
-                "Gym",
-            ),
-        ]
-        .into_iter()
-        .map(|(title, body, icon)| wire::RoomIntroPoint {
-            glyph: Some(glyph(icon, "app.health")),
-            title,
-            body,
-        })
-        .collect();
-        let connect = blocks::action(
+            (words::metric_steps(EN), words::connect_steps(EN)),
+            (words::metric_sleep(EN), words::connect_sleep(EN)),
+            (words::connect_energy_title(EN), words::connect_energy(EN)),
+            (words::metric_resting_hr(EN), words::connect_resting_hr(EN)),
+            (words::metric_weight(EN), words::connect_weight(EN)),
+            (words::workouts_title(EN), words::connect_workouts(EN)),
+        ];
+        let rows: Vec<wire::RoomBlock> = points
+            .into_iter()
+            .enumerate()
+            .map(|(at, (title, body))| {
+                blocks::still_row(&mut b.sel, &format!("connect/point/{at}"), &title)
+                    .meta(&body)
+                    .into_block()
+            })
+            .collect();
+        let mut connect = blocks::action(
             &mut b.sel,
             "connect/primary",
             &with_store(words::connect_action(EN)),
             "",
             first::import("health"),
         );
+        connect.primary = true;
         room(wire::RoomKind::PushedPage, CONNECT)
             .title(&words::connect_title(EN))
             .back(&mut b.sel, &words::title(EN))
             .ready(vec![
-                blocks::carded_intro(
-                    blocks::intro(
-                        &words::connect_heading(EN),
-                        &with_store(words::connect_body(EN)),
-                        points,
-                        connect,
-                        None,
-                    ),
+                blocks::hero(&words::connect_heading(EN))
+                    .mark(blocks::tinted_glyph_mark("HeartFilled", "app.health"))
+                    .carded()
+                    .line(&with_store(words::connect_body(EN)))
+                    .block(),
+                blocks::section(
+                    &mut b.sel,
+                    "section/connect",
                     &with_store(words::connect_from(EN)),
-                ),
+                )
+                .style(wire::RoomSectionStyle::Eyebrow)
+                .blocks(rows)
+                .into_block(),
                 blocks::prose(&with_store(words::connect_note(EN))),
+                blocks::section(&mut b.sel, "section/connect-key", "")
+                    .pinned()
+                    .block(blocks::action_pills(vec![connect]))
+                    .into_block(),
             ])
             .build()
     }
@@ -1107,7 +1102,12 @@ impl RoomScreen for TrendsRoom {
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         let span = self.span.unwrap_or(TrendSpan::Days30);
-        let frame = room(wire::RoomKind::AppPlace, TRENDS).title(&words::tab_trends(EN));
+        let title = if unconnected(b) {
+            home_words::app_health(EN)
+        } else {
+            words::tab_trends(EN)
+        };
+        let frame = room(wire::RoomKind::AppPlace, TRENDS).title(&title);
         let today = b.door.today();
         let units = member_units(b.door);
         let owner = match owner_id(b) {
@@ -2154,10 +2154,19 @@ impl RoomScreen for WorkoutsRoom {
         } else {
             String::new()
         };
-        room(wire::RoomKind::AppPlace, WORKOUTS)
-            .title(&words::workouts_title(EN))
-            .subtitle(&subtitle)
-            .key(
+        let bare = unconnected(b);
+        let title = if bare {
+            home_words::app_health(EN)
+        } else {
+            words::workouts_title(EN)
+        };
+        let frame = room(wire::RoomKind::AppPlace, WORKOUTS)
+            .title(&title)
+            .subtitle(&subtitle);
+        let frame = if bare {
+            frame
+        } else {
+            frame.key(
                 &mut b.sel,
                 "key/add",
                 wire::RoomKeyRole::Add,
@@ -2165,6 +2174,8 @@ impl RoomScreen for WorkoutsRoom {
                 &words::workout_add(EN),
                 Handler::Open(NEW_WORKOUT.to_owned()),
             )
+        };
+        frame
             .band(health_band(b, WORKOUTS))
             .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
             .selection(&mut b.sel, b.ui, &selected_count, selection)

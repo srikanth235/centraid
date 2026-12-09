@@ -657,6 +657,8 @@ message RoomInitials {
 message RoomSwipe {
   string selector_id = 1;
   string label = 2;
+  // The glyph drawn above the label.
+  string icon = 3;
 }
 
 message RoomHighlight {
@@ -1149,9 +1151,6 @@ message RoomIntro {
   repeated RoomIntroPoint points = 3;
   RoomAction primary = 4;
   RoomAction secondary = 5;
-  // The head is one card and the points a second card headed `points_heading` ("From Apple Health").
-  bool carded = 6;
-  string points_heading = 7;
 }
 
 message RoomIntroPoint {
@@ -1165,6 +1164,8 @@ message RoomEmpty {
   string title = 2;
   string body = 3;
   RoomAction action = 4;
+  // The way to add by hand, drawn under the action.
+  string hint = 5;
 }
 
 message RoomWall {

@@ -72,6 +72,7 @@ catalog! {
     plain more_export = ("Export", "Export");
     plain more_what_reads = ("What Health reads", "What Health reads");
     plain connect_title = ("Connect", "Connect");
+    plain connect_from = ("From {store}", "From {store}");
     plain connect_heading = ("Your daily totals, kept with you", "Your daily totals, kept with you");
     plain connect_body = ("Health reads the daily totals {store} keeps, from your watch, phone and apps, into your vault. Nothing is written back.", "Health reads the daily totals {store} keeps, from your watch, phone and apps, into your vault. Nothing is written back.");
     plain connect_steps = ("A total for each day", "A total for each day");

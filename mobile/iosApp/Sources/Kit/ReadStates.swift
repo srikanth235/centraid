@@ -295,18 +295,22 @@ struct EmptyStateView: View {
     var actionSlot: AnyView? = nil
     /// The action is an outline button, not the filled one (Clear filters on an empty list).
     var quietAction = false
+    /// The glyph leading the action's label.
+    var actionIconKey = ""
 
     @Environment(\.colorScheme) private var scheme
 
     init(
         _ empty: Centraid_Core_V1_EmptyState,
         quietAction: Bool = false,
+        actionIconKey: String = "",
         actionIdentifier: String = "kit-empty-action",
         actionSlot: AnyView? = nil,
         onAction: (() -> Void)? = nil
     ) {
         self.empty = empty
         self.quietAction = quietAction
+        self.actionIconKey = actionIconKey
         self.actionIdentifier = actionIdentifier
         self.actionSlot = actionSlot
         self.onAction = onAction
@@ -364,7 +368,7 @@ struct EmptyStateView: View {
                         }
                         .buttonStyle(.plain)
                     } else {
-                        KitPillButton(label: empty.actionLabel, action: onAction)
+                        KitPillButton(label: empty.actionLabel, iconKey: actionIconKey, action: onAction)
                     }
                 }
                 .accessibilityIdentifier(actionIdentifier)
