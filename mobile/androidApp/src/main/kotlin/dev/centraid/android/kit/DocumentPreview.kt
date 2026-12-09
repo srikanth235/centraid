@@ -1,5 +1,10 @@
 package dev.centraid.android.kit
 
+import dev.centraid.android.theme.centraidDark
+import androidx.core.view.WindowCompat
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -117,6 +122,16 @@ internal class DocumentPreviewDoor {
             onDismissRequest = close,
             properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
         ) {
+            val view = LocalView.current
+            val dark = centraidDark()
+            SideEffect {
+                (view.parent as? DialogWindowProvider)?.window?.let { window ->
+                    WindowCompat.getInsetsController(window, view).apply {
+                        isAppearanceLightStatusBars = !dark
+                        isAppearanceLightNavigationBars = !dark
+                    }
+                }
+            }
             Column(
                 Modifier
                     .fillMaxSize()

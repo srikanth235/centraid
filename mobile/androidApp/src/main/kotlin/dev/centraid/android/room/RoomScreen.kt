@@ -1,5 +1,6 @@
 package dev.centraid.android.room
 
+import dev.centraid.android.kit.AppMark
 import centraid.core.v1.RoomChip
 import centraid.core.v1.RoomActionBar
 import android.os.Build
@@ -301,6 +302,8 @@ private fun RoomStandardLayout(
                         },
                         onTap = onTap,
                         search = room.search?.takeIf { !it.open_ && room.band == null && room.selection?.on != true },
+                        heroLed = readyBlocks.firstOrNull()?.hero != null,
+                        appMark = room.hue_key.takeIf { room.kind == RoomKind.ROOM_KIND_APP_PLACE && !photoLibrary }.orEmpty(),
                     )
                 }
                 header.filter?.chip?.let { chip -> RoomFilterChipBar(chip, onTap) }
@@ -584,14 +587,19 @@ internal fun RoomHeaderSlot(
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
     search: RoomSearch? = null,
+    heroLed: Boolean = false,
+    appMark: String = "",
 ) {
     val inline = kind == RoomKind.ROOM_KIND_PUSHED_PAGE ||
         kind == RoomKind.ROOM_KIND_EDITOR ||
         (kind == RoomKind.ROOM_KIND_SYSTEM_PLACE && header.back != null)
+    // A pushed page's title is large, under the back key (behaviour.md).
+    val titleBelow = inline && kind != RoomKind.ROOM_KIND_EDITOR && header.back != null &&
+        header.lockup == null && header.lead == null
+    Column(modifier.fillMaxWidth().readableColumn()) {
     Row(
-        modifier
+        Modifier
             .fillMaxWidth()
-            .readableColumn()
             .padding(
                 start = if (inline && header.back != null) 4.dp else KitGeometry.GUTTER,
                 end = KitGeometry.GUTTER,
@@ -621,7 +629,11 @@ internal fun RoomHeaderSlot(
             RoomLockupView(header.title, lockup, onTap, Modifier.weight(1f))
         } else if (lead != null) {
             Box(Modifier.weight(1f)) { RoomLeadChip(lead, onTap) }
-        } else Column(Modifier.weight(1f)) {
+        } else if (titleBelow) {
+            Spacer(Modifier.weight(1f))
+        } else {
+            if (appMark in APP_MARKS) AppMark(appMark, size = 28.dp)
+            Column(Modifier.weight(1f)) {
             val overMedia = LocalOverMedia.current
             if (header.title.isNotEmpty()) {
                 KitText(
@@ -634,7 +646,7 @@ internal fun RoomHeaderSlot(
             }
             if (header.subtitle.isNotEmpty()) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    KitText(header.subtitle, KitType.Meta, if (overMedia) Color.White else Surface.meta, maxLines = 1)
+                    KitText(header.subtitle, KitType.Meta, if (overMedia) Color.White else Surface.meta, maxLines = if (overMedia) 1 else 2)
                     if (header.subtitle_clear_selector_id.isNotEmpty()) {
                         IconKey(
                             iconKey = "X",
@@ -646,6 +658,7 @@ internal fun RoomHeaderSlot(
                     }
                 }
             }
+        }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             search?.let {
@@ -659,7 +672,20 @@ internal fun RoomHeaderSlot(
             }
         }
     }
+    if (titleBelow && !heroLed) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER)) {
+            if (header.title.isNotEmpty()) {
+                KitText(header.title, KitType.Title, Surface.ink, Modifier.semantics { heading() }, maxLines = 3)
+            }
+            if (header.subtitle.isNotEmpty()) {
+                KitText(header.subtitle, KitType.Meta, Surface.meta, Modifier.padding(bottom = 6.dp), maxLines = 3)
+            }
+        }
+    }
+    }
 }
+
+private val APP_MARKS = setOf("calendar", "docs", "health", "money", "notes", "people", "reminders", "locker")
 
 @Composable
 private fun RoomFilterChipBar(chip: RoomChip, onTap: (String) -> Unit) {

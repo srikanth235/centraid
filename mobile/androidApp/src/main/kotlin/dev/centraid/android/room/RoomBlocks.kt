@@ -1523,6 +1523,7 @@ internal fun RoomEmptyBlock(
                 label = action.label,
                 enabled = action.enabled,
                 testTag = action.selector_id.ifEmpty { "empty-action" },
+                iconKey = action.icon,
                 modifier = Modifier.padding(top = 6.dp),
                 onPress = { onTap(action.selector_id) },
             )
@@ -1671,7 +1672,7 @@ internal fun RoomTrashBlock(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (trash.heading.isNotEmpty()) {
-            KitText(trash.heading, KitType.Section, Surface.ink, Modifier.semantics { heading() })
+            KitText(trash.heading, KitType.Meta, Surface.meta, Modifier.semantics { heading() })
         }
         if (trash.retention.isNotEmpty()) {
             KitText(trash.retention, KitType.Meta, Surface.meta)
