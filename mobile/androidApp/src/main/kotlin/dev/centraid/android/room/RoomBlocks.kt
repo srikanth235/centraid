@@ -260,8 +260,8 @@ internal fun RoomMarkView(
         mark.initials != null -> {
             val initials = mark.initials!!
             val hue = if (initials.hue_key.isEmpty()) null else hueColor(initials.hue_key)
-            val ground = hue?.copy(alpha = 0.16f) ?: Surface.tile
-            val letter = hue ?: Color.White
+            val ground = hue?.copy(alpha = 0.16f) ?: if (initials.round) Surface.fill else Surface.tile
+            val letter = hue ?: if (initials.round) Surface.body else Color.White
             val shape = if (initials.round) CircleShape else RoundedCornerShape((size.value * 0.28f).dp)
             Box(
                 modifier
@@ -938,7 +938,25 @@ internal fun RoomChoiceBlock(
                 }
             }
             RoomChoiceStyle.ROOM_CHOICE_STYLE_CHIPS -> {
-                if (rememberLargestText()) {
+                // Seven chips are a week: equal tiles on one row, the chosen days filled.
+                if (choice.options.size == 7 && !rememberLargestText()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        choice.options.forEach { option ->
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .heightIn(min = KitGeometry.ROW_MIN)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (option.selected) appAccent().fill else Surface.fill)
+                                    .selectable(selected = option.selected, role = Role.Checkbox) { pick(option.id) }
+                                    .testTag("${choice.selector_id}-${option.id}"),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                KitText(option.label, KitType.Meta, if (option.selected) appAccent().onFill else Surface.ink, maxLines = 1)
+                            }
+                        }
+                    }
+                } else if (rememberLargestText()) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         choice.options.forEach { option ->
                             KitChip(

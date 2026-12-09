@@ -1,5 +1,7 @@
 package dev.centraid.android.screens.pairing
 
+import androidx.compose.ui.graphics.Color
+import dev.centraid.android.kit.CentraidIcon
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -74,24 +76,25 @@ internal fun PairLaptopPage(
     LaunchedEffect(state.finished) { if (state.finished) onDone() }
     NoAutofill()
     WordsPage(testTag = "pair-laptop", description = state.accessibility_label) {
+        CentraidIcon("Monitor", centraidColor("text"), size = 32.dp)
         WordsHead(state.title, state.body)
         // THE COMMAND TO RUN, drawn as the terminal line it is (PairDevice).
         if (state.command.isNotEmpty()) {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .background(centraidColor("bgSunken"), RoundedCornerShape(KitGeometry.RADIUS))
+                    .background(centraidColor("stage"), RoundedCornerShape(KitGeometry.RADIUS))
                     .padding(16.dp)
                     .testTag("pair-command")
                     .semantics(mergeDescendants = true) { },
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text("$", style = centraidType("mono"), color = centraidColor("textFaint"), modifier = Modifier.clearAndSetSemantics { })
-                Text(state.command, style = centraidType("mono"), color = centraidColor("text"))
+                Text("$", style = centraidType("mono"), color = Color.White.copy(alpha = 0.6f), modifier = Modifier.clearAndSetSemantics { })
+                Text(state.command, style = centraidType("mono"), color = Color.White)
             }
         }
         if (state.scan_label.isNotEmpty()) {
-            OutlineButton(label = state.scan_label, testTag = "pair-scan") {
+            OutlineButton(label = state.scan_label, testTag = "pair-scan", modifier = Modifier.fillMaxWidth()) {
                 onEvent(PairLaptopEvent(scan = PairLaptopEvent.ScanTapped()))
             }
         }

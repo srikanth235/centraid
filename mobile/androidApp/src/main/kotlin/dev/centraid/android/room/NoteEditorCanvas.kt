@@ -375,7 +375,8 @@ internal fun NoteEditorCanvas(
         if (suggest != null && mentionOpen) {
             Spacer(Modifier.height(noteMentionListHeight(maxOf(suggest.candidates.size, if (suggest.unavailable.isEmpty()) 0 else 1))))
             NoteMentionDock(suggest = suggest, onTap = onTap)
-        } else if (!editor.read_only) {
+        }
+        if (!editor.read_only) {
             NoteFormattingBar(
                 selectorId = selectorId,
                 onAction = { action ->
@@ -442,24 +443,26 @@ private fun NoteMentionDock(
     val bottomInset = maxOf(WindowInsets.ime.getBottom(density), WindowInsets.navigationBars.getBottom(density))
     // The popup's own `windowSize` may or may not already exclude the keyboard; the root view never does.
     val root = LocalView.current.rootView
-    val position = remember(bottomInset, root) {
+    val barHeight = with(density) { KitGeometry.ROW_MIN.roundToPx() }
+    val position = remember(bottomInset, barHeight, root) {
         object : PopupPositionProvider {
             override fun calculatePosition(
                 anchorBounds: IntRect,
                 windowSize: IntSize,
                 layoutDirection: LayoutDirection,
                 popupContentSize: IntSize,
-            ): IntOffset = IntOffset(0, root.height - bottomInset - popupContentSize.height)
+            ): IntOffset = IntOffset(0, root.height - bottomInset - barHeight - popupContentSize.height)
         }
     }
     Popup(popupPositionProvider = position, properties = PopupProperties(focusable = false)) {
         Column(
             Modifier
                 .fillMaxWidth()
+                .padding(horizontal = KitGeometry.GUTTER, vertical = 6.dp)
+                .clip(RoundedCornerShape(16.dp))
                 .background(Surface.card)
                 .testTag("note-suggest-strip"),
         ) {
-            RoomHairline()
             Column(
                 Modifier
                     .fillMaxWidth()
