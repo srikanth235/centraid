@@ -379,10 +379,7 @@ fn activity_row(
         );
     row = row.chips_inline();
     if txn.transfer {
-        row = row.dimmed().chip(blocks::chip(
-            &words::transfer_not_spending(EN),
-            wire::RoomTone::Neutral,
-        ));
+        row = row.dimmed();
     } else if txn.category_id.is_none() {
         row = row.chip(blocks::chip(
             &words::no_category_chip(EN),
@@ -579,6 +576,7 @@ fn month_overview(
                 true,
             ))
             .trailing(&words::need_category_review(EN), wire::RoomTone::Warning)
+            .boxed("amber")
             .into_block(),
         );
     }

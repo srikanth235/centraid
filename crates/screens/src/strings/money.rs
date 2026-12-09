@@ -326,7 +326,6 @@ catalog! {
     plain rule_position_line = ("{position} · Earlier rules can take priority", "{position} · Earlier rules can take priority");
     plain rule_edit_subtitle = ("Choose what this rule matches and files", "Choose what this rule matches and files");
     plain category_edit_subtitle = ("Change its name", "Change its name");
-    plain transfer_not_spending = ("not spending", "not spending");
     plain csv_import = ("Import", "Import");
     plain csv_eyebrow = ("Money · Import", "Money · Import");
     plain rule_edit_title = ("Edit rule", "Edit rule");

@@ -451,6 +451,7 @@ impl AssistChatState {
                 });
             }
             P::UpdateNeeded => {
+                setup.icon = "Refresh".to_owned();
                 setup.title = words::update_needed_title(EN);
                 setup.body = fill(&words::update_needed_body(EN), &[("size", &size)]);
                 setup.actions = vec![wifi(sel), mobile(sel)];
