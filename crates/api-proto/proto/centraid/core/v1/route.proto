@@ -155,7 +155,10 @@ message TransferRoute {
 }
 
 // `backup.home`: the Backup screen. No arguments.
-message BackupHomeRoute {}
+message BackupHomeRoute {
+  // A backup device's own page when set; the Backup list when empty.
+  string gateway_id = 1;
+}
 
 // `backup.check`: Check my backup (#1188, B6), pushed from Backup. No arguments.
 message BackupCheckRoute {}
