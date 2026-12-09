@@ -206,19 +206,19 @@ pub fn first_open(b: &mut Build<'_>, card: FirstOpen<'_>) -> wire::RoomBlock {
         Tail::Write => words::first_open_write(EN),
     };
     let action = card.action.map(|(handler, label)| {
-        let mut action = blocks::action(
+        blocks::action(
             &mut b.sel,
             &format!("first/{}/action", card.app),
             &label,
             "Download",
             handler,
-        );
-        if matches!(card.app, "docs" | "money" | "health") {
-            action.icon = "Download".to_owned();
-        }
-        action
+        )
     });
-    blocks::empty(glyph(card.icon, card.hue), &card.sentence, &tail, action)
+    let mut empty = blocks::empty(glyph(card.icon, card.hue), &card.sentence, "", action);
+    if let Some(wire::room_block::Kind::Empty(held)) = empty.kind.as_mut() {
+        held.hint = tail;
+    }
+    empty
 }
 
 /// The core's system for one of the stores a day-one widget or card names.

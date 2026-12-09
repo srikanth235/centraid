@@ -128,6 +128,24 @@ pub fn hued_check_mark(
     }
 }
 
+/// A round tick in an app's colour: a task done, in the colour of the app that holds it.
+pub fn round_hued_check_mark(
+    sel: &mut Sel,
+    id: &str,
+    state: wire::RoomCheckState,
+    hue_key: &str,
+    handler: Handler,
+) -> wire::RoomMark {
+    wire::RoomMark {
+        kind: Some(wire::room_mark::Kind::Check(wire::RoomCheck {
+            selector_id: sel.on(id, handler),
+            state: state as i32,
+            hue_key: hue_key.to_owned(),
+            square: false,
+        })),
+    }
+}
+
 #[must_use]
 pub fn chip(label: &str, tone: wire::RoomTone) -> wire::RoomChip {
     wire::RoomChip {
@@ -507,10 +525,18 @@ impl Row {
     }
 
     #[must_use]
-    pub fn swipe_before(mut self, sel: &mut Sel, id: &str, label: &str, handler: Handler) -> Self {
+    pub fn swipe_before(
+        mut self,
+        sel: &mut Sel,
+        id: &str,
+        label: &str,
+        icon: &str,
+        handler: Handler,
+    ) -> Self {
         self.0.swipe_before.push(wire::RoomSwipe {
             selector_id: sel.on(id, handler),
             label: label.to_owned(),
+            icon: icon.to_owned(),
         });
         self
     }
@@ -620,6 +646,7 @@ impl Row {
         self.0.swipe = Some(wire::RoomSwipe {
             selector_id: sel.on(id, handler),
             label: label.to_owned(),
+            icon: "Trash".to_owned(),
         });
         self
     }
@@ -631,7 +658,7 @@ impl Row {
 
     #[must_use]
     pub fn into_block(self) -> wire::RoomBlock {
-        block(B::Row(self.0))
+        block(B::Row(Box::new(self.0)))
     }
 }
 
@@ -892,6 +919,7 @@ pub fn empty(
         title: title.to_owned(),
         body: body.to_owned(),
         action,
+        hint: String::new(),
     }))
 }
 

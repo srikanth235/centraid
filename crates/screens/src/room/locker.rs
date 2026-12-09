@@ -556,7 +556,7 @@ impl RoomScreen for LockerItemsRoom {
                 .subtitle(&if first_use {
                     home_words::locker_step_one(EN)
                 } else {
-                    words::locked_subtitle(EN)
+                    String::new()
                 })
                 .secure()
                 .band(locker_band(&mut b.sel, LOCKER, false, false))

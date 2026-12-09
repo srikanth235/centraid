@@ -519,8 +519,11 @@ struct NoteEditorCanvasView: View {
             }
         }
         .frame(height: height)
-        .background(Surface.card)
-        .overlay(alignment: .top) { KitHairline() }
+        .background(Surface.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Surface.border, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .shadow(color: .black.opacity(0.10), radius: 12, y: 3)
+        .padding(.horizontal, CentraidGeometry.pageMargin)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(KitWords.NOTE_FORMAT_MENTION)
     }
@@ -545,10 +548,12 @@ struct NoteEditorCanvasView: View {
             .accessibilityLabel(KitWords.NOTE_FORMAT_STYLE)
             .accessibilityIdentifier("note-format-style")
             Spacer()
-            formatButton(action: .mention, iconKey: "User", label: KitWords.NOTE_FORMAT_MENTION)
+            textKey("@", KitWords.NOTE_FORMAT_MENTION, "note-format-\(NoteMarkdownFormat.Action.mention.rawValue)") {
+                applyFormat(.mention)
+            }
             Spacer()
             if let tag = editor.chips.first(where: { !$0.selectorID.isEmpty }) {
-                barKey("Tag", KitWords.NOTE_ADD_TAG, "note-format-tag") { onTap(tag.selectorID) }
+                textKey("#", KitWords.NOTE_ADD_TAG, "note-format-tag") { onTap(tag.selectorID) }
                 Spacer()
             }
             barKey("ChevronDown", KitWords.NOTE_HIDE_KEYBOARD, "note-format-hide") {
@@ -556,9 +561,26 @@ struct NoteEditorCanvasView: View {
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 4)
-        .background(Surface.card)
-        .overlay(alignment: .top) { KitHairline() }
+        .padding(.vertical, 2)
+        .background(Surface.card, in: Capsule())
+        .overlay(Capsule().strokeBorder(Surface.border, lineWidth: 1))
+        .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
+        .padding(.horizontal, CentraidGeometry.pageMargin)
+        .padding(.vertical, 6)
+    }
+
+    private func textKey(_ glyph: String, _ label: String, _ identifier: String, press: @escaping () -> Void) -> some View {
+        Button(action: press) {
+            Text(glyph)
+                .kitType(.row)
+                .fontWeight(.semibold)
+                .foregroundStyle(Surface.ink)
+                .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(identifier)
     }
 
     private func styleItem(_ action: NoteMarkdownFormat.Action, _ label: String) -> some View {
