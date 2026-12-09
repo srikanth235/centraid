@@ -1,6 +1,7 @@
 //! One picker links an item to a person (and a Locker item to an account, a place or a person):
 //! a tap adds the link, a tap on one already linked takes it off, and the search narrows the list.
 
+use centraid_api_proto::core_v1 as wire;
 use centraid_core::rooms::RoomCtx as _;
 use centraid_domain::apps::entity as entity_reads;
 use centraid_domain::read::Args;
@@ -61,6 +62,28 @@ fn the_person_picker_searches_adds_and_takes_a_link_off_with_one_tap() {
     assert!(
         drawn.contains("Search people") && drawn.contains("Maya") && drawn.contains("Ravi"),
         "{drawn}"
+    );
+    let field = picker
+        .room
+        .as_ref()
+        .and_then(|room| match &room.state {
+            Some(wire::room::State::Ready(ready)) => ready.blocks.first(),
+            _ => None,
+        })
+        .and_then(|block| match &block.kind {
+            Some(wire::room_block::Kind::Form(form)) => Some(form),
+            _ => None,
+        })
+        .expect("the search form");
+    assert!(field.save.is_none(), "{drawn}");
+    let search = &field.fields[0];
+    assert_eq!(
+        search.label, "",
+        "the placeholder is the only words: {drawn}"
+    );
+    assert_eq!(search.hint, "Search people");
+    assert!(
+        matches!(&search.input, Some(wire::room_field::Input::Text(text)) if text.kind() == wire::RoomTextKind::Search)
     );
     assert!(!drawn.contains("selected"), "nobody is linked yet: {drawn}");
 

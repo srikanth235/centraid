@@ -1796,6 +1796,7 @@ fn autosave_of(out: &mut Out, depth: usize, autosave: &wire::RoomAutosave) {
 fn field_of(out: &mut Out, depth: usize, field: &wire::RoomField) {
     use wire::room_field::Input as I;
     let head = match &field.input {
+        Some(I::Text(text)) if text.kind() == wire::RoomTextKind::Search => "search",
         Some(I::Text(_)) => "text",
         Some(I::Money(_)) => "money",
         Some(I::Moment(_)) => "moment",

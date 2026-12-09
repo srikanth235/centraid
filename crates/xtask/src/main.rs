@@ -32,6 +32,7 @@ mod dev_paths;
 mod doc_links;
 mod gate;
 mod lists;
+mod model_fake;
 mod model_pin;
 mod native_rules;
 mod release;
@@ -64,6 +65,17 @@ enum Command {
     },
     /// Run only the structural rules (the cheap half of every profile).
     Rules,
+    /// Serve the real gateway under one named condition so a phone, emulator or simulator can be
+    /// shown a Backup or Restore screen state a healthy gateway never causes (`healthy`, `too-old`,
+    /// `too-large`, `full`, `moved-on`, `failed`, `damaged`, `restore-newer`, `restore-none`,
+    /// `restore-older`, `restore-records`, `restore-photos`, `rolled-back`). Arguments after the
+    /// condition go to the gateway; `--help` lists them. Test tooling, never built into the shipped gateway:
+    /// `.claude/skills/backup/harness.md`.
+    #[command(trailing_var_arg = true, allow_hyphen_values = true)]
+    BackupFake {
+        /// The condition, then its options.
+        args: Vec<String>,
+    },
     /// Release management tasks (classify, matrix, prepare, publish, restamp, sync-versions, verify-secrets, notes).
     Release {
         #[command(subcommand)]
@@ -114,6 +126,18 @@ enum Command {
     /// and optional LoRA adapter with embedded GGUF lineage, validated against `PROTOCOL_HASH`.
     /// Nothing is fetched or uploaded.
     ModelPin(Box<ModelPinArgs>),
+    /// Stage what a debug build needs to draw Chat's `update` (ChatModelUpdate) or `needed`
+    /// (ChatUpdateNeeded) model board on a real phone. Nothing is served.
+    ModelFake {
+        /// `update` or `needed`.
+        condition: String,
+        /// Where to write (default `target/model-fake/<condition>`).
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// The size the newer bundle declares, in bytes.
+        #[arg(long, default_value_t = 604_000_000)]
+        bytes: u64,
+    },
     /// Compare live `centraid_assist::manifest::{PROTOCOL_HASH, CATALOG_HASH}` against
     /// `crates/assist/model.json` and print zero-shot vs trained/drifted status.
     AssistDrift {
@@ -462,6 +486,17 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Command::ModelFake {
+            condition,
+            out,
+            bytes,
+        } => match model_fake::run(&root, &condition, out, bytes) {
+            Ok(()) => true,
+            Err(error) => {
+                eprintln!("xtask: {error:#}");
+                false
+            }
+        },
         Command::AssistDrift { strict } => match assist_drift::run(&root, strict) {
             Ok(()) => true,
             Err(error) => {
@@ -487,6 +522,24 @@ fn main() -> ExitCode {
         Command::RepoRoot => {
             println!("{}", root.display());
             true
+        }
+        Command::BackupFake { args } => {
+            std::process::Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+                .current_dir(&root)
+                .args([
+                    "run",
+                    "--quiet",
+                    "-p",
+                    "centraid-gateway",
+                    "--features",
+                    "test-harness",
+                    "--example",
+                    "backup_fake",
+                    "--",
+                ])
+                .args(&args)
+                .status()
+                .is_ok_and(|status| status.success())
         }
         Command::ArtifactKey {
             triple,

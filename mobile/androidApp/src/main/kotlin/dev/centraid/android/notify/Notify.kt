@@ -299,7 +299,7 @@ internal object Notify {
                 request = Request(
                     notify = NotifyRequest(
                         launched = NotifyLaunched(
-                            pending_cap = PENDING_CAP,
+                            pending_cap = dev.centraid.android.kit.ChatDeviceFacts.debugOverride.pendingCap ?: PENDING_CAP,
                             zone = TimeZone.getDefault().id,
                             locale = Locale.getDefault().toLanguageTag(),
                         ),

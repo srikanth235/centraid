@@ -20,7 +20,15 @@ internal class ChatDeviceFacts(
     /** Whether the core took the facts; only facts it took count as said. */
     private val send: suspend (AssistFacts) -> Boolean,
 ) {
-    data class Override(val network: AssistNetwork? = null, val freeBytes: Long? = null, val memoryBytes: Long? = null)
+    data class Override(
+        val network: AssistNetwork? = null,
+        val freeBytes: Long? = null,
+        val memoryBytes: Long? = null,
+        /** Withhold the facts, so Chat stays on "Checking this phone". */
+        val hold: Boolean = false,
+        /** How many notifications the phone says it can hold (`NotifyLaunched.pending_cap`). */
+        val pendingCap: Int? = null,
+    )
 
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
     @Volatile private var lastSent: AssistFacts? = null
@@ -45,6 +53,7 @@ internal class ChatDeviceFacts(
     fun refresh() = refresh(force = false)
 
     fun refresh(force: Boolean) {
+        if (debugOverride.hold) return
         val facts = read()
         if (!force && facts == lastSent) return
         scope.launch { if (send(facts)) lastSent = facts }
@@ -82,8 +91,9 @@ internal class ChatDeviceFacts(
 
         /**
          * Set only by a debuggable build from the launch intent (`MainActivity.DEBUG_FACTS_EXTRA`,
-         * e.g. `network=cellular,free=200000000,memory=2000000000`), so every model-lifecycle
-         * board can be reached on an emulator.
+         * e.g. `network=cellular,free=200000000,memory=2000000000`; `hold=1` withholds the facts and
+         * `cap=3` lowers the notification cap), so the model-lifecycle and Notify boards can be reached on an
+         * emulator.
          */
         @Volatile var debugText: String = ""
 
@@ -103,6 +113,8 @@ internal class ChatDeviceFacts(
                     }
                     "free" -> result.copy(freeBytes = parts[1].toLongOrNull())
                     "memory" -> result.copy(memoryBytes = parts[1].toLongOrNull())
+                    "hold" -> result.copy(hold = parts[1] == "1")
+                    "cap" -> result.copy(pendingCap = parts[1].toIntOrNull()?.takeIf { it > 0 })
                     else -> result
                 }
             }

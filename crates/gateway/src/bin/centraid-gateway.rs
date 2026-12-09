@@ -11,6 +11,7 @@
 //! centraid-gateway install  --data-dir ~/centraid-gateway [--bind 0.0.0.0:8443] [--relay <url|off>] [--name NAME] [--announce HOST:PORT]... [--dry-run]
 //! ```
 
+use std::io::IsTerminal as _;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -18,6 +19,7 @@ use std::sync::Arc;
 use anyhow::Context as _;
 use centraid_gateway::client::pkarr::{gateway_pkarr_client, publish_short_code};
 use centraid_gateway::client::{Client, Destination};
+use centraid_gateway::mark;
 use centraid_gateway::rules::ids::GatewayId;
 use centraid_gateway::server::bonjour::{self, Announcement};
 use centraid_gateway::server::identity::Identity;
@@ -529,6 +531,13 @@ async fn pair(
         && let Err(error) = publish_short_code(&code, &payload, &pkarr).await
     {
         eprintln!("warning: could not publish short code to Pkarr: {error}");
+    }
+    let is_color = mark::color_enabled(
+        std::io::stdout().is_terminal(),
+        std::env::var_os("NO_COLOR").as_deref(),
+    );
+    for line in mark::lines(is_color) {
+        println!("{line}");
     }
     for line in report::payload_lines(&payload, &code) {
         println!("{line}");

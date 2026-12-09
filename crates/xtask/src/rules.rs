@@ -167,7 +167,7 @@ pub fn harness_leaks(
 ) -> Vec<String> {
     const GATE: &str = "#[cfg(feature = \"test-harness\")]";
     let mut findings = Vec::new();
-    for module in ["harness", "knobs"] {
+    for module in ["harness", "knobs", "fake"] {
         let declaration = format!("pub mod {module};");
         let gated = server_module
             .lines()
@@ -1070,11 +1070,11 @@ fn door() {
 
     #[test]
     fn a_harness_that_could_reach_the_release_gateway_is_caught() {
-        let gated = "mod x;\n#[cfg(feature = \"test-harness\")]\npub mod harness;\n#[cfg(feature = \"test-harness\")]\npub mod knobs;\n";
+        let gated = "mod x;\n#[cfg(feature = \"test-harness\")]\npub mod harness;\n#[cfg(feature = \"test-harness\")]\npub mod knobs;\n#[cfg(feature = \"test-harness\")]\npub mod fake;\n";
         let manifest = "[features]\ndefault = [\"server\"]\ntest-harness = [\"server\"]\n[dev-dependencies]\ncentraid-gateway = { path = \".\", features = [\"test-harness\"] }\n";
         assert!(harness_leaks(manifest, gated, &[], &[]).is_empty());
         let ungated = "pub mod harness;\n";
-        assert_eq!(harness_leaks(manifest, ungated, &[], &[]).len(), 2);
+        assert_eq!(harness_leaks(manifest, ungated, &[], &[]).len(), 3);
         let leaky_store = vec![(
             "store.rs".to_owned(),
             "fn stage() {\n    if self.knobs.full {}\n}\n".to_owned(),

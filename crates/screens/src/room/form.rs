@@ -436,6 +436,7 @@ pub fn explicit(sel: &mut Sel, spec: Explicit<'_>) -> wire::RoomExplicitSave {
 }
 
 pub enum Save {
+    None,
     Autosave(wire::RoomAutosave),
     Explicit(wire::RoomExplicitSave),
 }
@@ -477,9 +478,10 @@ pub fn form(
     block(wire::room_block::Kind::Form(wire::RoomForm {
         fields,
         repeats,
-        save: Some(match save {
-            Save::Autosave(save) => wire::room_form::Save::Autosave(save),
-            Save::Explicit(save) => wire::room_form::Save::Explicit(save),
-        }),
+        save: match save {
+            Save::None => None,
+            Save::Autosave(save) => Some(wire::room_form::Save::Autosave(save)),
+            Save::Explicit(save) => Some(wire::room_form::Save::Explicit(save)),
+        },
     }))
 }

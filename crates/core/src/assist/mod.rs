@@ -4,6 +4,7 @@
 pub mod asset;
 pub mod attach;
 mod changes;
+pub mod dev_manifest;
 pub mod door;
 pub mod files;
 #[cfg(debug_assertions)]
@@ -114,7 +115,7 @@ impl Hub {
         Self {
             host: Mutex::new(Arc::new(ModelHost::without_engine())),
             sessions: Mutex::new(Sessions::default()),
-            files: files::State::default(),
+            files: files::State::with_manifest(dev_manifest::wanted()),
             mock: AtomicBool::new(mock_wanted()),
         }
     }
@@ -124,6 +125,13 @@ impl Hub {
     #[cfg(debug_assertions)]
     pub fn use_mock_model(&self) {
         self.mock.store(true, Ordering::SeqCst);
+    }
+
+    /// Plan Chat's model against `manifest` instead of the committed one. Debug builds only: a
+    /// release build always plans against `model.json`.
+    #[cfg(debug_assertions)]
+    pub fn use_manifest(&self, manifest: centraid_assist::bundle::ModelManifest) {
+        self.files.use_manifest(manifest);
     }
 
     fn mock_on(&self) -> bool {
