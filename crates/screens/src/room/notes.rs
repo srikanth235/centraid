@@ -1021,6 +1021,7 @@ impl RoomScreen for NotesList {
             content.push(
                 blocks::section(&mut b.sel, "section/starters", &words::section_starters(EN))
                     .style(wire::RoomSectionStyle::Eyebrow)
+                    .style(wire::RoomSectionStyle::Eyebrow)
                     .blocks(starters)
                     .into_block(),
             );
