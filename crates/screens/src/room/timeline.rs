@@ -89,6 +89,7 @@ struct Entry {
     body: String,
     blob: Option<String>,
     size: Option<i64>,
+    media_type: String,
 }
 
 struct Loaded {
@@ -115,6 +116,7 @@ fn load(b: &mut Build<'_>, kind: Kind, id: &str) -> Result<Loaded, String> {
                 body: note.body,
                 blob: None,
                 size: None,
+                media_type: String::new(),
             }
         }
         Kind::Doc => {
@@ -132,6 +134,7 @@ fn load(b: &mut Build<'_>, kind: Kind, id: &str) -> Result<Loaded, String> {
                 body: String::new(),
                 blob: Some(doc.blob),
                 size: Some(doc.size),
+                media_type: doc.media_type,
             }
         }
     };
@@ -162,6 +165,7 @@ fn load(b: &mut Build<'_>, kind: Kind, id: &str) -> Result<Loaded, String> {
             },
             blob: version.blob.clone(),
             size: version.blob_size,
+            media_type: entries[0].media_type.clone(),
         });
     }
     let shown = if versions.len() > SHOWN {
@@ -769,8 +773,7 @@ impl RoomScreen for VersionPage {
             }
             Kind::Doc => {
                 let newer = at.checked_sub(1).map(|newer| &loaded.entries[newer]);
-                let mut hero = blocks::hero(&entry.title)
-                    .line(&doc_words::version_note(EN))
+                let mut hero = blocks::hero(&super::versions::when(b.door, &entry.ended))
                     .line(&size_words(entry.size));
                 if let Some(newer) = newer.filter(|newer| newer.blob != entry.blob) {
                     hero = hero.line(&fill(
@@ -782,12 +785,28 @@ impl RoomScreen for VersionPage {
                     ));
                 }
                 content.push(hero.block());
-                // No thumb ref: the id would draw the current file as this one.
+                content.push(
+                    blocks::section(&mut b.sel, "section/version-note", "")
+                        .style(wire::RoomSectionStyle::Card)
+                        .block(blocks::prose(&doc_words::version_note(EN)))
+                        .into_block(),
+                );
+                let kind = super::doc_kind::kind_of(&entry.media_type, &entry.title);
+                let drawn = (kind.drawn_whole() || entry.media_type.starts_with("text/"))
+                    && entry
+                        .size
+                        .is_some_and(|size| size <= super::docs::PREVIEW_MAX_BYTES);
+                let blob = entry.blob.clone().filter(|_| drawn).unwrap_or_default();
                 let thumb = wire::RoomThumb {
                     r#ref: String::new(),
                     alt: entry.title.clone(),
                     hue_key: "docs".to_owned(),
-                    ..Default::default()
+                    media_type: if blob.is_empty() {
+                        String::new()
+                    } else {
+                        entry.media_type.clone()
+                    },
+                    content_hash: blob,
                 };
                 let mut card = blocks::media(
                     &mut b.sel,
@@ -880,6 +899,7 @@ mod tests {
             body: body.to_owned(),
             blob: None,
             size: None,
+            media_type: String::new(),
         }
     }
 

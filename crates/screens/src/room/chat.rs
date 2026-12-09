@@ -230,6 +230,7 @@ impl RoomScreen for ChatRootRoom {
         blocks_out.push(thread);
 
         let mut frame = room(wire::RoomKind::PushedPage, CHAT)
+            .plain_page()
             .title(&words::new_chat(EN))
             .back_to(
                 &mut b.sel,
@@ -816,6 +817,7 @@ impl RoomScreen for ThreadDetailRoom {
         );
 
         let mut frame = room(wire::RoomKind::PushedPage, &self.key())
+            .plain_page()
             .title(&thread.title)
             .back(&mut b.sel, &words::threads_title(EN))
             .menu_key(&mut b.sel, "key/menu", &words::title(EN), menu)

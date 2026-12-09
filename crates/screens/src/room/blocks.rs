@@ -422,6 +422,12 @@ impl Row {
     }
 
     #[must_use]
+    pub fn title_mono(mut self) -> Self {
+        self.0.title_mono = true;
+        self
+    }
+
+    #[must_use]
     pub fn meta(mut self, meta: &str) -> Self {
         self.0.meta = meta.to_owned();
         self

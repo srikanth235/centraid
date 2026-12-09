@@ -357,10 +357,7 @@ fn activity_row(
     let mark = if txn.transfer {
         blocks::glyph_mark("Transfer", "")
     } else if let Some(category) = txn.category_id.as_deref() {
-        blocks::tinted_glyph_mark(
-            category_icon(category),
-            centraid_design::identity_hue_key(category),
-        )
+        blocks::tinted_glyph_mark(category_icon(category), category_hue(category))
     } else {
         blocks::initials_mark(&merchant_initial(&txn.title), "", true)
     };
@@ -414,6 +411,21 @@ fn category_icon(category_id: &str) -> &'static str {
         ["fun", ..] => "Music",
         ["fees", ..] => "Receipt",
         _ => "Tag",
+    }
+}
+
+/// The tile colour of a category: the board's green for food and money in, red for eating out, and
+/// one fixed hue per group; a category of the member's own takes its id's.
+fn category_hue(category_id: &str) -> &'static str {
+    let key = category_id.strip_prefix("category:").unwrap_or("");
+    match key.split('.').collect::<Vec<_>>().as_slice() {
+        ["food", "dining"] | ["health", ..] => "rose",
+        ["food", ..] | ["income", ..] => "forest",
+        ["housing", ..] | ["fees", ..] => "slate",
+        ["utilities", ..] => "amber",
+        ["transport", ..] => "indigo",
+        ["fun", ..] => "violet",
+        _ => centraid_design::identity_hue_key(category_id),
     }
 }
 
@@ -1406,6 +1418,9 @@ impl SpendingRoom {
 /// How many categories a currency card names before the rest fold into "Other categories".
 const SPENDING_NAMED: usize = 3;
 
+/// The bar's segments by place: the board's petrol, blue and mustard, then grey for the rest.
+const SPENDING_HUES: [&str; SPENDING_NAMED] = ["petrol", "blue", "mustard"];
+
 impl RoomScreen for SpendingRoom {
     fn key(&self) -> String {
         SPENDING.to_owned()
@@ -1542,12 +1557,9 @@ impl RoomScreen for SpendingRoom {
             };
             let mut segments: Vec<wire::RoomShare> = group.categories[..named]
                 .iter()
-                .map(|(id, _, spent)| {
-                    let stored = categories
-                        .iter()
-                        .find(|cat| cat.id == *id)
-                        .and_then(|cat| cat.color.as_deref());
-                    share(*spent, centraid_design::list_color_key(id, stored))
+                .enumerate()
+                .map(|(place, (_, _, spent))| {
+                    share(*spent, SPENDING_HUES[place % SPENDING_HUES.len()])
                 })
                 .collect();
             if fold {
@@ -2747,7 +2759,7 @@ impl RoomScreen for TxnCategorySheet {
                     )
                     .mark(blocks::tinted_glyph_mark(
                         category_icon(&c.id),
-                        centraid_design::identity_hue_key(&c.id),
+                        category_hue(&c.id),
                     ))
                     .selected(current == Some(c.id.as_str()))
                     .into_block()
@@ -6636,6 +6648,7 @@ impl RoomScreen for RulesRoom {
                         &r.match_text,
                         Handler::Open(format!("money/rule/{}/edit", r.id)),
                     )
+                    .title_mono()
                     .meta(&meta)
                     .chevron()
                     .menu(menu)

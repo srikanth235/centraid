@@ -280,7 +280,7 @@ impl Field {
     #[must_use]
     pub fn required(mut self) -> Self {
         self.0.required = true;
-        if self.0.hint.is_empty() {
+        if self.0.hint.is_empty() && !matches!(self.0.input, Some(I::Choice(_))) {
             self.0.hint = shared::field_required(EN);
         }
         self

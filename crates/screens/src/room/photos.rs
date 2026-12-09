@@ -1092,6 +1092,15 @@ fn selection_actions(sel: &mut Sel, ids: &[String]) -> Vec<wire::RoomMenuItem> {
                 json!({ "flag": "starred", "ids": ids }),
             )),
         ),
+        blocks::menu_item(
+            sel,
+            "selection/unstar",
+            &words::menu_unstar(EN),
+            Handler::Act(Act::new(
+                "flag.clear/starred",
+                json!({ "flag": "starred", "ids": ids }),
+            )),
+        ),
         trash,
     ]
 }

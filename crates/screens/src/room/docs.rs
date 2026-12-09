@@ -529,7 +529,7 @@ fn build_doc_card(
     }
 }
 
-const PREVIEW_MAX_BYTES: i64 = 25 * 1024 * 1024;
+pub(super) const PREVIEW_MAX_BYTES: i64 = 25 * 1024 * 1024;
 
 fn preview(doc: &reads::DocRow) -> Option<wire::RoomThumb> {
     let kind = super::doc_kind::kind_of(&doc.media_type, &doc.title);
