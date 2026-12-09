@@ -299,6 +299,18 @@ public fun MetaLine(
 
 @Composable
 public fun StatusChipView(chip: RoomChip, modifier: Modifier = Modifier, onTap: ((String) -> Unit)? = null) {
+    if (chip.icon.isEmpty() || chip.label.isEmpty()) {
+        StatusChipText(chip, modifier, onTap)
+        return
+    }
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        CentraidIcon(chip.icon, tint = Surface.meta, size = 14.dp)
+        StatusChipText(chip, Modifier, onTap)
+    }
+}
+
+@Composable
+private fun StatusChipText(chip: RoomChip, modifier: Modifier, onTap: ((String) -> Unit)?) {
     if (chip.label.isEmpty()) return
     val key = chip.selector_id.takeIf(String::isNotEmpty)
     val tagged = if (key != null && onTap != null) {

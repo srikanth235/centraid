@@ -1,5 +1,6 @@
 package dev.centraid.android.room
 
+import dev.centraid.android.kit.OutlineButton
 import androidx.compose.ui.graphics.compositeOver
 import dev.centraid.android.kit.RowLift
 import dev.centraid.android.kit.LocalRowGround
@@ -511,7 +512,7 @@ internal fun RoomSectionBlock(
                         else -> Text(
                             text = section.heading,
                             style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
-                            color = section.headingInk(Surface.ink),
+                            color = section.headingInk(if (section.hue_key.isEmpty()) Surface.ink else appAccent(section.hue_key).text),
                             modifier = Modifier.weight(1f).semantics { heading() },
                         )
                     }
@@ -1638,14 +1639,22 @@ internal fun RoomEmptyBlock(
         }
         if (!hintBelow) body()
         empty.action?.let { action ->
-            KitPillButton(
-                label = action.label,
-                enabled = action.enabled,
-                testTag = action.selector_id.ifEmpty { "empty-action" },
-                iconKey = action.icon,
-                modifier = Modifier.padding(top = 6.dp),
-                onPress = { onTap(action.selector_id) },
-            )
+            if (action.quiet) {
+                OutlineButton(
+                    label = action.label,
+                    testTag = action.selector_id.ifEmpty { "empty-action" },
+                    modifier = Modifier.padding(top = 6.dp),
+                ) { onTap(action.selector_id) }
+            } else {
+                KitPillButton(
+                    label = action.label,
+                    enabled = action.enabled,
+                    testTag = action.selector_id.ifEmpty { "empty-action" },
+                    iconKey = action.icon,
+                    modifier = Modifier.padding(top = 6.dp),
+                    onPress = { onTap(action.selector_id) },
+                )
+            }
         }
         if (hintBelow) body()
     }

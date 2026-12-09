@@ -96,7 +96,7 @@ private fun Segment(segment: KitSegment, modifier: Modifier, testTag: String, on
             ),
             color = if (segment.selected) Surface.ink else Surface.body,
             textAlign = TextAlign.Center,
-            maxLines = 1,
+            maxLines = 2,
             modifier = Modifier.padding(horizontal = 8.dp),
         )
     }
