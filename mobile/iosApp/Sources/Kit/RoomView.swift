@@ -976,6 +976,7 @@ struct RoomHeaderKeyView: View {
                 label: key.label,
                 identifier: key.selectorID,
                 enabled: key.enabled,
+                outlined: key.outlined,
                 action: { onTap(key.selectorID) }
             )
         case .menu:
@@ -1136,6 +1137,8 @@ private struct RoomSearchBar: View {
                     .kitType(.row)
                     .foregroundStyle(Surface.ink)
                     .submitLabel(.search)
+                    .textInputAutocapitalization(search.verbatim ? .never : nil)
+                    .autocorrectionDisabled(search.verbatim)
                     .accessibilityIdentifier(search.selectorID)
                 if !search.scopeLabel.isEmpty {
                     Text(search.scopeLabel).kitType(.meta).foregroundStyle(Surface.meta)

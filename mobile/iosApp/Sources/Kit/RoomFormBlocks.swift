@@ -111,10 +111,43 @@ struct RoomFieldView: View {
         }
     }
 
+    private var isNotice: Bool {
+        if case .text? = field.input { return false }
+        return field.hasAccessory && !field.note.isEmpty
+    }
+
+    /// THE NOTIFICATION NOTICE lives inside the Alert row's card: amber words, then an outlined pill.
+    private var notice: some View {
+        HStack(alignment: .center, spacing: 12) {
+            Text(field.note)
+                .kitType(.meta)
+                .foregroundStyle(StateColor.amber.text)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button { callbacks.tap(field.accessory.selectorID) } label: {
+                Text(field.accessory.label)
+                    .kitType(.meta)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(Surface.ink)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                    .overlay(Capsule().stroke(Surface.ink, lineWidth: 1.5))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier(field.accessory.selectorID)
+        }
+        .padding(.horizontal, CentraidGeometry.pageMargin)
+        .accessibilityIdentifier("\(field.selectorID)-notice")
+    }
+
     var body: some View {
-        fieldStack
+        VStack(alignment: .leading, spacing: 6) {
+            fieldStack
+            if isNotice { notice }
+        }
             .overlay(alignment: .bottomTrailing) {
-                if field.hasAccessory {
+                if field.hasAccessory && !isNotice {
                     Button { callbacks.tap(field.accessory.selectorID) } label: {
                         Text(field.accessory.label)
                             .kitType(.meta)

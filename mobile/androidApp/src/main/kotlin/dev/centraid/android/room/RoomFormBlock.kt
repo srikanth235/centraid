@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -155,6 +156,29 @@ internal fun RoomFieldView(
     val accessory = field.accessory
     if (accessory == null) {
         RoomFieldBody(field, onTap, onChange, modifier)
+        return
+    }
+    if (field.text == null && field.note.isNotEmpty()) {
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            RoomFieldBody(field, onTap, onChange, Modifier)
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                KitText(field.note, KitType.Meta, StateColor.Amber.text, Modifier.weight(1f))
+                androidx.compose.foundation.layout.Box(
+                    Modifier
+                        .heightIn(min = KitGeometry.ROW_MIN)
+                        .clip(CircleShape)
+                        .border(1.5.dp, Surface.ink, CircleShape)
+                        .clickable { onTap(accessory.selector_id) }
+                        .padding(horizontal = 14.dp)
+                        .testTag(accessory.selector_id),
+                    contentAlignment = Alignment.Center,
+                ) { KitText(accessory.label, KitType.Meta, Surface.ink) }
+            }
+        }
         return
     }
     Box(modifier) {
