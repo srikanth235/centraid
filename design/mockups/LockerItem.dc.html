@@ -49,15 +49,15 @@ button{font:inherit;color:inherit}
   <!-- /part -->
   </div>
 
-  <!-- part:Facts variant="sealed" t0="Username" t1="alex@example.com" t2="Copy" t3="Password" t4="v7#Lq9-tmZ2!pR" t5="Hide" t6="Copy" t7="Address · Match domain" t8="github.com/login" t9="Copy" -->
+  <!-- part:Facts variant="sealed" t0="Username" t1="alex@example.com" t2="Copy" t3="Password" t4="••••••••••••" t5="Show" t6="Copy" t7="Address · Match domain" t8="github.com/login" t9="Copy" -->
   <div style="margin: 10px 16px 0; background: var(--surface-card); border-radius: 16px;">
     <div style="display: flex; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--surface-line);">
       <div style="flex-grow: 1;"><div data-slot="t0" style="font-size: 12px; color: var(--text-meta);">Username</div><div data-slot="t1" style="font-size: 16px;">alex@example.com</div></div>
       <button data-slot="t2" style="border: none; background: none; color: var(--text-ink); font-weight: 600; font-size: 14px; padding: 8px;">Copy</button>
     </div>
     <div style="display: flex; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--surface-line);">
-      <div style="flex-grow: 1;"><div data-slot="t3" style="font-size: 12px; color: var(--text-meta);">Password</div><div data-slot="t4" style="font-family: 'Geist Mono', monospace; font-size: 16px;">v7#Lq9-tmZ2!pR</div></div>
-      <button data-slot="t5" style="border: none; background: none; color: var(--text-ink); font-weight: 600; font-size: 14px; padding: 8px;">Hide</button>
+      <div style="flex-grow: 1;"><div data-slot="t3" style="font-size: 12px; color: var(--text-meta);">Password</div><div data-slot="t4" style="font-family: 'Geist Mono', monospace; font-size: 16px;">••••••••••••</div></div>
+      <button data-slot="t5" style="border: none; background: none; color: var(--text-ink); font-weight: 600; font-size: 14px; padding: 8px;">Show</button>
       <button data-slot="t6" style="border: none; background: none; color: var(--text-ink); font-weight: 600; font-size: 14px; padding: 8px;">Copy</button>
     </div>
     <div style="display: flex; align-items: center; padding: 10px 14px;">
@@ -68,21 +68,22 @@ button{font:inherit;color:inherit}
   <!-- /part -->
   <p style="margin: 6px 20px 0; font-size: 12px; color: var(--text-meta);">Lock Locker to hide revealed values. Copies stay until they expire.</p>
 
-  <!-- part:Facts variant="recovery" t0="Change password on website" t1="Passkey" t2="Stored · MacBook" t3="Recovery code" t4="•••••• · Reveal" t5="Tags" t6="work · dev" -->
+  <!-- part:Facts variant="recovery" t0="Change password on website" t1="Passkey" t2="Stored · MacBook" t3="Recovery code" t4="•••••• · Show" t5="Tags" t6="work · dev" -->
   <div style="margin: 12px 16px 0; background: var(--surface-card); border-radius: 16px;">
     <div style="display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--surface-line);">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--app-locker)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5"></path></svg>
       <span data-slot="t0" style="flex-grow: 1; font-size: 15px; color: var(--app-locker);">Change password on website</span>
     </div>
     <div style="display: flex; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--surface-line);"><span data-slot="t1" style="flex-grow: 1; font-size: 15px;">Passkey</span><span data-slot="t2" style="font-size: 14px; color: var(--text-meta);">Stored · MacBook</span></div>
-    <div style="display: flex; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--surface-line);"><span data-slot="t3" style="flex-grow: 1; font-size: 15px;">Recovery code</span><span data-slot="t4" style="font-size: 14px; color: var(--text-meta);">•••••• · Reveal</span></div>
+    <div style="display: flex; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--surface-line);"><span data-slot="t3" style="flex-grow: 1; font-size: 15px;">Recovery code</span><span data-slot="t4" style="font-size: 14px; color: var(--text-meta);">•••••• · Show</span></div>
     <div style="display: flex; align-items: center; padding: 12px 14px;"><span data-slot="t5" style="flex-grow: 1; font-size: 15px;">Tags</span><span data-slot="t6" style="font-size: 14px; color: var(--text-meta);">work · dev</span></div>
   </div>
   <!-- /part -->
 
-  <div style="margin: 12px 16px 0; background: var(--surface-card); border-radius: 16px; padding: 10px 14px;">
-    <div style="font-size: 12px; color: var(--text-meta);">Notes · encrypted</div>
-    <div style="font-size: 15px; margin-top: 2px;">Org: Brightwater. 2FA on the phone app.</div>
+  <div style="margin: 12px 16px 0; background: var(--surface-card); border-radius: 16px; padding: 10px 14px; display: flex; align-items: center; gap: 4px;">
+    <div style="flex-grow: 1;"><div style="font-size: 12px; color: var(--text-meta);">Notes</div><div style="font-family: 'Geist Mono', monospace; font-size: 16px; margin-top: 2px;">••••••••••••</div></div>
+    <span style="font-weight: 600; font-size: 14px; padding: 8px;">Show</span>
+    <span style="font-weight: 600; font-size: 14px; padding: 8px;">Copy</span>
   </div>
   <div style="margin: 12px 16px 0; background: var(--surface-card); border-radius: 16px;"><div style="display: flex; align-items: center; gap: 8px; padding: 0 14px; min-height: 48px;"><span style="flex-grow: 1; font-size: 16px;">Earlier versions</span><span style="font-size: 15px; color: var(--text-meta);">2</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--stroke-strong)" stroke-width="2.4" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg></div></div><div style="margin: 8px 30px 0; font-size: 13px; color: var(--text-meta);">From passwords.csv</div><p style="margin: 10px 20px 0; font-size: 12px; color: var(--text-faint);">Created 14 Mar 2024 · Password changed 2 Oct 2026</p>
 </div>

@@ -2725,6 +2725,8 @@ struct PersonForm {
     contacts: Vec<ContactDraft>,
     dates: Vec<DateDraft>,
     next_slot: usize,
+    autosave_phase: wire::RoomAutosavePhase,
+    autosave_label: String,
 }
 
 impl PersonForm {
@@ -2744,6 +2746,8 @@ impl PersonForm {
             contacts: Vec::new(),
             dates: Vec::new(),
             next_slot: 1,
+            autosave_phase: wire::RoomAutosavePhase::Clean,
+            autosave_label: String::new(),
         }
     }
 
@@ -2763,6 +2767,8 @@ impl PersonForm {
             contacts: Vec::new(),
             dates: Vec::new(),
             next_slot: 1,
+            autosave_phase: wire::RoomAutosavePhase::Clean,
+            autosave_label: String::new(),
         }
     }
 
@@ -2958,6 +2964,184 @@ impl PersonForm {
 
     fn is_dirty(&self, fields: &super::field::Fields) -> bool {
         self.drafted || self.values(fields) != self.loaded_values
+    }
+
+    /// Writes the form through `person.save`. `quiet` is the autosave of an existing person.
+    fn commit(
+        &mut self,
+        e: &mut Event<'_>,
+        quiet: bool,
+    ) -> Result<super::door::Done, Box<Outcome>> {
+        let name =
+            e.ui.fields
+                .get("name")
+                .map_or("", |f| f.value())
+                .trim()
+                .to_owned();
+        if name.is_empty() {
+            self.name_error = words::field_name_required(EN);
+            return Err(Box::default());
+        }
+        self.name_error.clear();
+        self.contact_errors.clear();
+        self.date_errors.clear();
+        let cadence =
+            e.ui.fields
+                .get("cadence")
+                .and_then(|f| f.value().trim().parse::<i64>().ok())
+                .filter(|days| *days > 0)
+                .map_or(Value::Null, Value::from);
+
+        let mut contacts = Vec::new();
+        for cp in &self.contacts {
+            let val =
+                e.ui.fields
+                    .get(&format!("cp_{}_val", cp.slot))
+                    .map_or(cp.value.as_str(), |f| f.value())
+                    .trim()
+                    .to_owned();
+            if val.is_empty() {
+                if cp.point_id.is_some() {
+                    self.contact_errors
+                        .insert(cp.slot, words::field_contact_value_required(EN));
+                    return Err(Box::default());
+                }
+                continue;
+            }
+            let label =
+                e.ui.fields
+                    .get(&format!("cp_{}_label", cp.slot))
+                    .map_or(cp.label.as_str(), |f| f.value())
+                    .trim()
+                    .to_owned();
+            let mut item = Map::new();
+            if let Some(id) = &cp.point_id {
+                item.insert("point_id".to_owned(), Value::String(id.clone()));
+            }
+            item.insert("kind".to_owned(), Value::String(cp.kind.clone()));
+            item.insert("value".to_owned(), Value::String(val));
+            if !label.is_empty() {
+                item.insert("label".to_owned(), Value::String(label));
+            }
+            contacts.push(Value::Object(item));
+        }
+
+        let mut dates = Vec::new();
+        for dt in &self.dates {
+            let val =
+                e.ui.fields
+                    .get(&format!("dt_{}_val", dt.slot))
+                    .map_or(dt.date.as_str(), |f| f.value())
+                    .trim()
+                    .to_owned();
+            if val.is_empty() {
+                if dt.date_id.is_some() {
+                    self.date_errors.insert(dt.slot, shared::date_invalid(EN));
+                    return Err(Box::default());
+                }
+                continue;
+            }
+            if !valid_person_date(&val) {
+                self.date_errors.insert(dt.slot, shared::date_invalid(EN));
+                return Err(Box::default());
+            }
+            let label =
+                e.ui.fields
+                    .get(&format!("dt_{}_label", dt.slot))
+                    .map_or(dt.label.as_str(), |f| f.value())
+                    .trim()
+                    .to_owned();
+            let mut item = Map::new();
+            if let Some(id) = &dt.date_id {
+                item.insert("date_id".to_owned(), Value::String(id.clone()));
+            }
+            item.insert("kind".to_owned(), Value::String(dt.kind.clone()));
+            item.insert("date".to_owned(), Value::String(val));
+            if !label.is_empty() {
+                item.insert("label".to_owned(), Value::String(label));
+            }
+            dates.push(Value::Object(item));
+        }
+
+        let create = self.editing.is_none();
+        let person_id = self
+            .editing
+            .clone()
+            .unwrap_or_else(|| mint_uuid_v7(e.door.now_ms()));
+        if !create && self.expected_rev.is_none() {
+            return Err(Box::new(Outcome::refuse(&shared::read_failed(EN))));
+        }
+        let mut payload = Map::new();
+        payload.insert("create".to_owned(), Value::Bool(create));
+        payload.insert("id".to_owned(), Value::String(person_id));
+        payload.insert("title".to_owned(), Value::String(name));
+        if let Some(expected_rev) = self.expected_rev {
+            payload.insert("expected_rev".to_owned(), Value::from(expected_rev));
+        }
+        for (field, key) in [
+            ("prefix", "prefix"),
+            ("middle", "middle"),
+            ("suffix", "suffix"),
+            ("role", "role"),
+            ("department", "department"),
+            ("org", "org"),
+            ("nickname", "nickname"),
+            ("met", "met"),
+            ("notes", "notes"),
+        ] {
+            let value = e.ui.fields.get(field).map_or("", |f| f.value()).trim();
+            payload.insert(
+                key.to_owned(),
+                if value.is_empty() {
+                    Value::Null
+                } else {
+                    Value::String(value.to_owned())
+                },
+            );
+        }
+        payload.insert("cadence_days".to_owned(), cadence);
+        payload.insert("mentions".to_owned(), e.ui.fields.pins_of(&PROSE));
+        payload.insert("contacts".to_owned(), Value::Array(contacts));
+        payload.insert("dates".to_owned(), Value::Array(dates));
+        let mut act = Act::new("person.save", Value::Object(payload));
+        if quiet {
+            act = act.quiet();
+        }
+        let done = match e.door.act(&act) {
+            Ok(done) => done,
+            Err(refused) => return Err(Box::new(Outcome::refuse(&refused.0))),
+        };
+        Ok(done)
+    }
+
+    /// An existing person saves as it is edited: the page shows Saved, or why it did not.
+    fn autosave(&mut self, e: &mut Event<'_>) {
+        let Some(id) = self.editing.clone() else {
+            return;
+        };
+        match self.commit(e, true) {
+            Ok(_) => {
+                if let Some(head) = e
+                    .door
+                    .reader()
+                    .ok()
+                    .and_then(|reader| {
+                        reader
+                            .run(&entity_reads::REVISION_HEAD, &Args::new().text("id", &id))
+                            .ok()
+                    })
+                    .and_then(|answer| answer.rows.into_iter().next())
+                {
+                    self.expected_rev = Some(head.seq);
+                }
+                self.autosave_phase = wire::RoomAutosavePhase::Saved;
+                self.autosave_label = shared::autosave_saved(EN);
+            }
+            Err(_) => {
+                self.autosave_phase = wire::RoomAutosavePhase::Refused;
+                self.autosave_label = shared::autosave_not_saved(EN);
+            }
+        }
     }
 
     fn persist_draft(&mut self, e: &Event<'_>) {
@@ -3381,19 +3565,29 @@ impl RoomScreen for PersonForm {
                 .fields
                 .get("name")
                 .is_some_and(|f| !f.value().trim().is_empty());
-        let dirty = self.is_dirty(&b.ui.fields);
-        let explicit = form::explicit(
-            &mut b.sel,
-            Explicit {
-                save_label: &shared::kit_save(EN),
-                save: Handler::Tag("save".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Tag("cancel".to_owned()),
-                save_enabled,
-                dirty,
-                drafted: self.drafted,
-            },
-        );
+        let explicit = if self.editing.is_some() {
+            wire::RoomExplicitSave {
+                save_label: shared::kit_done(EN),
+                save_selector_id: b.sel.on("form/save", Handler::Tag("done".to_owned())),
+                save_enabled: true,
+                saved_label: self.autosave_label.clone(),
+                ..wire::RoomExplicitSave::default()
+            }
+        } else {
+            let dirty = self.is_dirty(&b.ui.fields);
+            form::explicit(
+                &mut b.sel,
+                Explicit {
+                    save_label: &shared::kit_save(EN),
+                    save: Handler::Tag("save".to_owned()),
+                    cancel_label: &shared::kit_cancel(EN),
+                    cancel: Handler::Tag("cancel".to_owned()),
+                    save_enabled,
+                    dirty,
+                    drafted: self.drafted,
+                },
+            )
+        };
         let form_block = form::form(fields, repeats, Save::Explicit(explicit));
 
         room(wire::RoomKind::Editor, &self.key())
@@ -3405,6 +3599,7 @@ impl RoomScreen for PersonForm {
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         if super::mention::pick_any(&mut e.ui.fields, &PROSE, tag).is_some() {
             self.persist_draft(e);
+            self.autosave(e);
             return Outcome::default();
         }
         match tag {
@@ -3433,8 +3628,9 @@ impl RoomScreen for PersonForm {
                 });
                 return Outcome::default();
             }
+            "done" => return Outcome::pop(),
             "cancel" => {
-                if self.is_dirty(&e.ui.fields) {
+                if self.editing.is_none() && self.is_dirty(&e.ui.fields) {
                     self.confirm_discard = true;
                     return Outcome::default();
                 }
@@ -3449,140 +3645,9 @@ impl RoomScreen for PersonForm {
                 return Outcome::default();
             }
             "save" => {
-                let name =
-                    e.ui.fields
-                        .get("name")
-                        .map_or("", |f| f.value())
-                        .trim()
-                        .to_owned();
-                if name.is_empty() {
-                    self.name_error = words::field_name_required(EN);
-                    return Outcome::default();
-                }
-                self.name_error.clear();
-                self.contact_errors.clear();
-                self.date_errors.clear();
-                let cadence =
-                    e.ui.fields
-                        .get("cadence")
-                        .and_then(|f| f.value().trim().parse::<i64>().ok())
-                        .filter(|days| *days > 0)
-                        .map_or(Value::Null, Value::from);
-
-                let mut contacts = Vec::new();
-                for cp in &self.contacts {
-                    let val =
-                        e.ui.fields
-                            .get(&format!("cp_{}_val", cp.slot))
-                            .map_or(cp.value.as_str(), |f| f.value())
-                            .trim()
-                            .to_owned();
-                    if val.is_empty() {
-                        if cp.point_id.is_some() {
-                            self.contact_errors
-                                .insert(cp.slot, words::field_contact_value_required(EN));
-                            return Outcome::default();
-                        }
-                        continue;
-                    }
-                    let label =
-                        e.ui.fields
-                            .get(&format!("cp_{}_label", cp.slot))
-                            .map_or(cp.label.as_str(), |f| f.value())
-                            .trim()
-                            .to_owned();
-                    let mut item = Map::new();
-                    if let Some(id) = &cp.point_id {
-                        item.insert("point_id".to_owned(), Value::String(id.clone()));
-                    }
-                    item.insert("kind".to_owned(), Value::String(cp.kind.clone()));
-                    item.insert("value".to_owned(), Value::String(val));
-                    if !label.is_empty() {
-                        item.insert("label".to_owned(), Value::String(label));
-                    }
-                    contacts.push(Value::Object(item));
-                }
-
-                let mut dates = Vec::new();
-                for dt in &self.dates {
-                    let val =
-                        e.ui.fields
-                            .get(&format!("dt_{}_val", dt.slot))
-                            .map_or(dt.date.as_str(), |f| f.value())
-                            .trim()
-                            .to_owned();
-                    if val.is_empty() {
-                        if dt.date_id.is_some() {
-                            self.date_errors.insert(dt.slot, shared::date_invalid(EN));
-                            return Outcome::default();
-                        }
-                        continue;
-                    }
-                    if !valid_person_date(&val) {
-                        self.date_errors.insert(dt.slot, shared::date_invalid(EN));
-                        return Outcome::default();
-                    }
-                    let label =
-                        e.ui.fields
-                            .get(&format!("dt_{}_label", dt.slot))
-                            .map_or(dt.label.as_str(), |f| f.value())
-                            .trim()
-                            .to_owned();
-                    let mut item = Map::new();
-                    if let Some(id) = &dt.date_id {
-                        item.insert("date_id".to_owned(), Value::String(id.clone()));
-                    }
-                    item.insert("kind".to_owned(), Value::String(dt.kind.clone()));
-                    item.insert("date".to_owned(), Value::String(val));
-                    if !label.is_empty() {
-                        item.insert("label".to_owned(), Value::String(label));
-                    }
-                    dates.push(Value::Object(item));
-                }
-
-                let create = self.editing.is_none();
-                let person_id = self
-                    .editing
-                    .clone()
-                    .unwrap_or_else(|| mint_uuid_v7(e.door.now_ms()));
-                if !create && self.expected_rev.is_none() {
-                    return Outcome::refuse(&shared::read_failed(EN));
-                }
-                let mut payload = Map::new();
-                payload.insert("create".to_owned(), Value::Bool(create));
-                payload.insert("id".to_owned(), Value::String(person_id));
-                payload.insert("title".to_owned(), Value::String(name));
-                if let Some(expected_rev) = self.expected_rev {
-                    payload.insert("expected_rev".to_owned(), Value::from(expected_rev));
-                }
-                for (field, key) in [
-                    ("prefix", "prefix"),
-                    ("middle", "middle"),
-                    ("suffix", "suffix"),
-                    ("role", "role"),
-                    ("department", "department"),
-                    ("org", "org"),
-                    ("nickname", "nickname"),
-                    ("met", "met"),
-                    ("notes", "notes"),
-                ] {
-                    let value = e.ui.fields.get(field).map_or("", |f| f.value()).trim();
-                    payload.insert(
-                        key.to_owned(),
-                        if value.is_empty() {
-                            Value::Null
-                        } else {
-                            Value::String(value.to_owned())
-                        },
-                    );
-                }
-                payload.insert("cadence_days".to_owned(), cadence);
-                payload.insert("mentions".to_owned(), e.ui.fields.pins_of(&PROSE));
-                payload.insert("contacts".to_owned(), Value::Array(contacts));
-                payload.insert("dates".to_owned(), Value::Array(dates));
-                let done = match e.door.act(&Act::new("person.save", Value::Object(payload))) {
+                let done = match self.commit(e, false) {
                     Ok(done) => done,
-                    Err(refused) => return Outcome::refuse(&refused.0),
+                    Err(outcome) => return *outcome,
                 };
                 self.clear_draft(e.door);
                 return Outcome {
@@ -3605,6 +3670,7 @@ impl RoomScreen for PersonForm {
             if let Some(pos) = self.contacts.iter().position(|c| c.slot == slot) {
                 self.contacts.remove(pos);
                 self.contact_errors.remove(&slot);
+                self.autosave(e);
             }
             return Outcome::default();
         }
@@ -3614,6 +3680,7 @@ impl RoomScreen for PersonForm {
             if let Some(pos) = self.dates.iter().position(|d| d.slot == slot) {
                 self.dates.remove(pos);
                 self.date_errors.remove(&slot);
+                self.autosave(e);
             }
             return Outcome::default();
         }
@@ -3646,6 +3713,7 @@ impl RoomScreen for PersonForm {
             {
                 dt.kind.clone_from(choice);
             }
+            self.autosave(e);
             return Outcome::default();
         }
 
@@ -3687,6 +3755,7 @@ impl RoomScreen for PersonForm {
                     field.set(&date.date);
                 }
                 self.persist_draft(e);
+                self.autosave(e);
             }
             return Outcome::default();
         }
@@ -3717,6 +3786,7 @@ impl RoomScreen for PersonForm {
                 field.set(value);
             }
             self.persist_draft(e);
+            self.autosave(e);
         }
         Outcome::default()
     }
