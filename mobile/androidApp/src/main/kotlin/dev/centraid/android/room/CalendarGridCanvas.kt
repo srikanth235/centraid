@@ -226,7 +226,7 @@ private fun CalendarControlStrip(
             }
             // The year's hint ("Tap a month to open it") sits beside the view control.
             if (grid.view == RoomCalendarView.ROOM_CALENDAR_VIEW_YEAR && grid.range_label.isNotEmpty()) {
-                KitText(grid.range_label, KitType.Meta, Surface.meta, Modifier.weight(1f).padding(horizontal = 8.dp), maxLines = 2)
+                KitText(grid.range_label, KitType.Meta, Surface.meta, Modifier.weight(1f).padding(horizontal = 8.dp), maxLines = 1)
             } else {
                 Spacer(Modifier.weight(1f))
             }

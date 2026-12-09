@@ -360,6 +360,9 @@ struct CalendarGridCanvasView: View {
                     if !grid.rangeLabel.isEmpty {
                         Text(grid.rangeLabel)
                             .kitType(.meta)
+                            .kitHeld()
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                             .foregroundStyle(Surface.meta)
                     }
                     Spacer(minLength: 0)
