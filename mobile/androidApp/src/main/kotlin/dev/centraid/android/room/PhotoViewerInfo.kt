@@ -1,5 +1,6 @@
 package dev.centraid.android.room
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -49,7 +50,9 @@ internal fun PhotoViewerInfoPanel(
     ) {
         if (info != null) {
             info.caption?.let { field ->
-                RoomFieldView(field = field, onTap = onTap, onChange = onChange)
+                Box(Modifier.padding(horizontal = KitGeometry.GUTTER)) {
+                    RoomFieldView(field = field, onTap = onTap, onChange = onChange)
+                }
             }
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER),

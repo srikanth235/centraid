@@ -1,5 +1,10 @@
 package dev.centraid.android
 
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.WindowInsets
 import dev.centraid.android.kit.Surface
 import android.content.Intent
 import android.os.Bundle
@@ -10,7 +15,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -153,12 +157,13 @@ public class MainActivity : FragmentActivity() {
                 // SLIDESHOW AND PHOTO EDITING use stage ground and light system-bar icons.
                 // The ordinary photo viewer follows its page ground and the selected appearance.
                 val onStage = rust.onStage()
+                val underStatusBar = rust.underStatusBar()
                 val view = LocalView.current
                 val darkScheme = centraidDark()
                 SideEffect {
                     WindowCompat.getInsetsController(window, view).apply {
                         val light = !onStage && !darkScheme
-                        isAppearanceLightStatusBars = light
+                        isAppearanceLightStatusBars = light && !underStatusBar
                         isAppearanceLightNavigationBars = light
                     }
                 }
@@ -169,7 +174,13 @@ public class MainActivity : FragmentActivity() {
                         // selectors see the Compose `testTag`s as they see iOS identifiers.
                         .semantics { testTagsAsResourceId = true }
                         .background(if (onStage) centraidColor("stage") else Surface.page)
-                        .safeDrawingPadding(),
+                        .windowInsetsPadding(
+                            if (underStatusBar) {
+                                WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+                            } else {
+                                WindowInsets.safeDrawing
+                            },
+                        ),
                 ) {
                     val damaged by AppSession.damaged.collectAsState()
                     if (session != null) {

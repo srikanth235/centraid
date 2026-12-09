@@ -1,5 +1,6 @@
 package dev.centraid.android.room
 
+import androidx.compose.foundation.layout.statusBarsPadding
 import dev.centraid.android.kit.AppMark
 import centraid.core.v1.RoomChip
 import centraid.core.v1.RoomActionBar
@@ -413,7 +414,7 @@ private fun RoomStandardLayout(
                                 listOf(Color.Black.copy(alpha = 0.55f), Color.Black.copy(alpha = 0.3f), Color.Transparent),
                             ),
                         ),
-                ) { headerContent() }
+                ) { Box(Modifier.statusBarsPadding()) { headerContent() } }
             }
             // Over the page rather than in the canvas, so the band can never cover it.
             readyBlocks.firstNotNullOfOrNull { it.calendar_grid }
@@ -752,8 +753,31 @@ private fun RoomActionBarSlot(bar: RoomActionBar, onTap: (String) -> Unit) {
 private fun RoomKeyButton(key: RoomKey, onTap: (String) -> Unit) {
     var menuOpen by remember { mutableStateOf(false) }
     val ink = appAccent("")
+    val overMedia = LocalOverMedia.current
     Box {
-        when (key.role) {
+        if (overMedia && key.role != RoomKeyRole.ROOM_KEY_ROLE_ADD) {
+            Box(
+                Modifier
+                    .heightIn(min = 40.dp)
+                    .widthIn(min = 40.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .clickable(enabled = key.enabled) { if (key.menu != null) menuOpen = true else onTap(key.selector_id) }
+                    .padding(horizontal = 12.dp)
+                    .testTag(key.selector_id.ifEmpty { "header-key" })
+                    .clearAndSetSemantics {
+                        contentDescription = key.label.ifEmpty { KitWords.BAND_MORE }
+                        role = Role.Button
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (key.role == RoomKeyRole.ROOM_KEY_ROLE_VERB) {
+                    KitText(key.label, KitType.Row, Color.White)
+                } else {
+                    CentraidIcon(key.icon.ifEmpty { "MoreHoriz" }, tint = Color.White, size = 18.dp)
+                }
+            }
+        } else when (key.role) {
             RoomKeyRole.ROOM_KEY_ROLE_ADD -> Box(
                 Modifier
                     .size(KitGeometry.ROW_MIN)

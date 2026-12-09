@@ -117,6 +117,16 @@ internal class RustRoot {
         }
     }
 
+    /** The photo library, whose grid runs under the status bar. */
+    @Composable
+    fun underStatusBar(): Boolean {
+        val roomClient = rooms ?: return false
+        val tab by roomClient.activeTab.collectAsState()
+        val shown by roomClient.tabs.collectAsState()
+        val grid = shown[tab]?.room?.ready?.blocks?.firstOrNull()?.photo_grid ?: return false
+        return grid.library && grid.viewer == null
+    }
+
     @Composable
     fun onStage(): Boolean {
         val roomClient = rooms ?: return false
