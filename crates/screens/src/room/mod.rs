@@ -39,6 +39,7 @@ mod person_links;
 pub mod photos;
 pub mod reminders;
 pub mod reminders_smart;
+mod reminders_staged;
 pub(crate) mod reminders_view;
 pub mod rooms;
 pub mod said;

@@ -126,8 +126,11 @@ catalog! {
     plain format_link = ("Link", "Link");
     plain format_mention = ("Mention", "Mention");
     plain field_journal_on = ("Journal date", "Journal date");
-    plain field_mood = ("Mood", "Mood");
-    plain field_entry = ("Entry", "Entry");
+    plain search_edited = ("Edited {date}", "Edited {date}");
+    plain search_tagged = ("Tagged {tag}", "Tagged {tag}");
+    plain search_in_book = ("In {title}", "In {title}");
+    plain field_mood = ("Mood (required)", "Mood (required)");
+    plain field_entry = ("Entry (required)", "Entry (required)");
     plain entry_saved = ("Entry saved", "Entry saved");
     plain field_notebook_name = ("Notebook name", "Notebook name");
     plain field_tag_name = ("Tag name", "Tag name");

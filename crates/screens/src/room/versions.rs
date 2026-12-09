@@ -1,6 +1,8 @@
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::entity::{self as entity_reads, EarlierVersionRow};
-use centraid_domain::apps::{calendar as calendar_reads, reminders as task_reads};
+use centraid_domain::apps::{
+    calendar as calendar_reads, people as people_reads, reminders as task_reads,
+};
 use centraid_domain::read::Args;
 use serde_json::{Value, json};
 
@@ -211,6 +213,21 @@ fn current_state(b: &mut Build<'_>, id: &str, kind_of: &Value) -> Option<Value> 
                        "location": row.location },
         }));
     }
+    if kind_of.get("person").is_some() {
+        let row = b
+            .run(&people_reads::BY_ID, &args)
+            .ok()?
+            .rows
+            .into_iter()
+            .next()?;
+        return Some(json!({
+            "entity": { "title": row.title },
+            "person": { "prefix": row.prefix, "given": row.given, "middle": row.middle,
+                        "family": row.family, "suffix": row.suffix, "nickname": row.nickname,
+                        "role": row.role, "department": row.department, "org": row.org,
+                        "met": row.met, "notes": row.notes },
+        }));
+    }
     kind_of.get("task")?;
     let row = b
         .run(&task_reads::BY_ID, &args)
@@ -344,10 +361,10 @@ impl RoomScreen for VersionPage {
             let newest: Value = serde_json::from_str(&versions[0].state).unwrap_or_default();
             let current = current_state(b, &self.id, &newest);
             let current_title = current.as_ref().map(title_of).unwrap_or_default();
-            let current_line = current
-                .as_ref()
-                .and_then(|state| scheduled_summary(b.door, state, &current_title))
-                .unwrap_or_default();
+            let current_line = current.as_ref().map_or_else(String::new, |state| {
+                scheduled_summary(b.door, state, &current_title)
+                    .unwrap_or_else(|| summary(b, &self.key, state))
+            });
             let mut rows = vec![
                 blocks::still_row(&mut b.sel, "version/current", &when(b.door, &current_since))
                     .meta(&current_line)
@@ -379,9 +396,17 @@ impl RoomScreen for VersionPage {
                     .into_block(),
             ]
         };
+        // Opened from the item's own page, so the back key names the item.
+        let parent = b
+            .run(&entity_reads::META_BY_ID, &Args::new().text("id", &self.id))
+            .ok()
+            .and_then(|read| read.rows.into_iter().next())
+            .map(|meta| meta.title)
+            .filter(|title| !title.is_empty())
+            .unwrap_or_else(|| self.parent_title.clone());
         room(wire::RoomKind::PushedPage, &self.key)
             .title(&shared::versions_title(EN))
-            .back(&mut b.sel, &self.parent_title)
+            .back(&mut b.sel, &parent)
             .ready(content)
             .build()
     }

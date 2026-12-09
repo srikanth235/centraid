@@ -233,6 +233,24 @@ pub fn secret_entry(
 
 impl Field {
     #[must_use]
+    pub fn suffix(mut self, unit: &str) -> Self {
+        self.0.suffix = unit.to_owned();
+        self
+    }
+
+    #[must_use]
+    pub fn inline_with_previous(mut self) -> Self {
+        self.0.inline_with_previous = true;
+        self
+    }
+
+    #[must_use]
+    pub fn preview(mut self, glyph: wire::RoomGlyph) -> Self {
+        self.0.preview = Some(glyph);
+        self
+    }
+
+    #[must_use]
     pub fn hint(mut self, hint: &str) -> Self {
         self.0.hint = hint.to_owned();
         self

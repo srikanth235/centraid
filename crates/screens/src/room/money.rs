@@ -2394,6 +2394,19 @@ impl RoomScreen for TxnDetailRoom {
             ));
         }
         blocks_out.push(blocks::facts(facts));
+        let stated: Vec<String> = sources
+            .iter()
+            .filter_map(|src| serde_json::from_str::<Value>(&src.stated).ok())
+            .filter_map(|stated| {
+                stated
+                    .pointer("/line/description")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
+            .collect();
+        let mut texts: Vec<&str> = stated.iter().map(String::as_str).collect();
+        texts.push(&txn.title);
+        blocks_out.extend(super::person_links::with_blocks(b, &self.id, &texts));
 
         if splits.len() > 1 {
             let split_rows: Vec<wire::RoomBlock> = splits
@@ -2559,6 +2572,9 @@ impl RoomScreen for TxnDetailRoom {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(outcome) = super::person_links::refuse_with(e, tag, &self.id) {
+            return outcome;
+        }
         if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
             return outcome;
         }

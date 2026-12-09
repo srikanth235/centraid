@@ -2055,6 +2055,7 @@ impl DocDetail {
             assets: Vec::new(),
             rich: Vec::new(),
             body_only: true,
+            chips: Vec::new(),
         });
         Some(
             room(wire::RoomKind::Editor, &format!("{}/editing", self.key()))

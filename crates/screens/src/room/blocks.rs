@@ -105,6 +105,7 @@ pub fn check_mark(
             selector_id: sel.on(id, handler),
             state: state as i32,
             hue_key: String::new(),
+            square: false,
         })),
     }
 }
@@ -122,6 +123,7 @@ pub fn hued_check_mark(
             selector_id: sel.on(id, handler),
             state: state as i32,
             hue_key: hue_key.to_owned(),
+            square: true,
         })),
     }
 }
@@ -260,6 +262,12 @@ impl Hero {
     }
 
     #[must_use]
+    pub fn carded(mut self) -> Self {
+        self.0.carded = true;
+        self
+    }
+
+    #[must_use]
     pub fn primary(mut self, action: wire::RoomAction) -> Self {
         self.0.primary = Some(action);
         self
@@ -309,6 +317,25 @@ impl Section {
     #[must_use]
     pub fn trailing(mut self, action: wire::RoomAction) -> Self {
         self.0.trailing = Some(action);
+        self
+    }
+
+    /// Adds `blocks` after what the section already holds.
+    #[must_use]
+    pub fn blocks_after(mut self, blocks: Vec<wire::RoomBlock>) -> Self {
+        self.0.blocks.extend(blocks);
+        self
+    }
+
+    #[must_use]
+    pub fn pinned(mut self) -> Self {
+        self.0.pinned = true;
+        self
+    }
+
+    #[must_use]
+    pub fn trailing_after(mut self, action: wire::RoomAction) -> Self {
+        self.0.trailing_after = Some(action);
         self
     }
 
@@ -398,6 +425,18 @@ impl Row {
 
     /// The meta line ends in a run drawn in the app's colour.
     #[must_use]
+    pub fn title_alert(mut self, chars: usize) -> Self {
+        self.0.title_alert_chars = u32::try_from(chars).unwrap_or(0);
+        self
+    }
+
+    #[must_use]
+    pub fn meta_person(mut self, run: &str) -> Self {
+        self.0.meta_person = run.to_owned();
+        self
+    }
+
+    #[must_use]
     pub fn meta_accent(mut self, run: &str) -> Self {
         self.0.meta_accent = run.to_owned();
         self
@@ -422,6 +461,13 @@ impl Row {
     #[must_use]
     pub fn meta_tone(mut self, tone: wire::RoomTone) -> Self {
         self.0.meta_tone = tone as i32;
+        self
+    }
+
+    /// A drag to a new place arrives as `field`, naming the row this one now stands before.
+    #[must_use]
+    pub fn movable(mut self, sel: &mut Sel, id: &str, field: &str) -> Self {
+        self.0.move_selector_id = sel.on(id, Handler::Field(field.to_owned()));
         self
     }
 

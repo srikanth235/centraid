@@ -374,7 +374,7 @@ fn item_row(
                     sel,
                     &format!("row/{id}/menu/select"),
                     &words::menu_select(EN),
-                    Handler::SelectMode(true),
+                    Handler::SelectWith(id.to_owned()),
                 ),
                 trash_item,
             ],

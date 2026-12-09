@@ -186,7 +186,11 @@ impl RoomScreen for Organizer {
                                     json!({ "ids": &self.ids, "parent": container.id }),
                                 )),
                             )
-                            .mark(blocks::initials_mark(&initial, "", false))
+                            .mark(blocks::initials_mark(
+                                &initial,
+                                centraid_design::identity_hue_key(&container.id),
+                                false,
+                            ))
                             .into_block(),
                         );
                     }
@@ -297,6 +301,7 @@ impl RoomScreen for Organizer {
                     &shared::new_tag(EN),
                     Handler::Open(format!("organize/{}/tag/new", self.ids.join(","))),
                 )
+                .mark(blocks::glyph_mark("Plus", ""))
                 .into_block(),
             );
             content.push(
@@ -307,11 +312,13 @@ impl RoomScreen for Organizer {
             );
         }
 
+        let title = if self.ids.len() == 1 {
+            shared::organize(EN)
+        } else {
+            shared::selected_count(EN, u64::try_from(self.ids.len()).unwrap_or(u64::MAX))
+        };
         room(wire::RoomKind::PushedPage, &self.key())
-            .title(&shared::selected_count(
-                EN,
-                u64::try_from(self.ids.len()).unwrap_or(u64::MAX),
-            ))
+            .title(&title)
             .back_from(b, &shared::back(EN))
             .ready(content)
             .build()
