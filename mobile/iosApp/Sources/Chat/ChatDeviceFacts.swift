@@ -9,10 +9,15 @@ final class ChatDeviceFacts {
         var network: ChatDeviceWatcher.Network?
         var freeBytes: UInt64?
         var memoryBytes: UInt64?
+        /// Withhold the facts, so Chat stays on "Checking this phone".
+        var hold = false
+        /// How many notifications the phone says it can hold (`NotifyLaunched.pending_cap`).
+        var pendingCap: UInt32?
     }
 
-    /// `CENTRAID_DEBUG_FACTS="network=cellular,free=200000000,memory=2000000000"` (any subset) in a
-    /// DEBUG launch environment, so every model-lifecycle board can be reached on a simulator. A
+    /// `CENTRAID_DEBUG_FACTS="network=cellular,free=200000000,memory=2000000000"` (any subset;
+    /// `hold=1` withholds the facts and `cap=3` lowers the notification cap) in a DEBUG launch
+    /// environment, so the model-lifecycle and Notify boards can be reached on a simulator. A
     /// release build compiles an empty override and reads no environment.
     nonisolated static let debugOverride: Override = {
         #if DEBUG
@@ -37,6 +42,8 @@ final class ChatDeviceFacts {
                 }
             case "free": result.freeBytes = UInt64(parts[1])
             case "memory": result.memoryBytes = UInt64(parts[1])
+            case "hold": result.hold = parts[1] == "1"
+            case "cap": result.pendingCap = UInt32(parts[1]).flatMap { $0 > 0 ? $0 : nil }
             default: break
             }
         }
@@ -66,6 +73,7 @@ final class ChatDeviceFacts {
     }
 
     func refresh(force: Bool = false) {
+        guard !Self.debugOverride.hold else { return }
         let facts = Self.read()
         guard force || facts != lastSent else { return }
         Task { [weak self] in
