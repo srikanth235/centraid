@@ -570,6 +570,8 @@ message RoomAction {
   bool quiet = 7;
   // Drawn as a plain text link, in red when `destructive` ("Empty trash").
   bool link = 8;
+  // Drawn filled in the app's tint (lavender in Money), under the primary's ink (Apply to earlier rows).
+  bool tonal = 9;
 }
 
 message RoomChip {

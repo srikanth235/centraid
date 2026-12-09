@@ -186,6 +186,7 @@ pub fn action(
         primary: false,
         quiet: false,
         link: false,
+        tonal: false,
     }
 }
 
