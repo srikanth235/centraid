@@ -511,9 +511,10 @@ struct ChatSetupView: View {
     var body: some View {
         VStack(alignment: progressPhase ? .leading : .center, spacing: 12) {
             if !setup.icon.isEmpty {
-                Circle().fill(Surface.fill)
+                let warn = setup.icon == "AlertTriangle"
+                Circle().fill(warn ? StateColor.amber.tint : Surface.fill)
                     .frame(width: 56, height: 56)
-                    .overlay(CentraidIconView(iconKey: setup.icon, tint: Surface.ink, size: 24))
+                    .overlay(CentraidIconView(iconKey: setup.icon, tint: warn ? StateColor.amber.text : Surface.ink, size: 24))
             }
             if setup.phase == .checking {
                 ProgressView()

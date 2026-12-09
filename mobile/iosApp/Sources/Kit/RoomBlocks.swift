@@ -127,6 +127,17 @@ struct RoomChipView: View {
     @Environment(\.appAccent) private var accent
 
     var body: some View {
+        if !chip.icon.isEmpty, !chip.label.isEmpty {
+            HStack(spacing: 4) {
+                CentraidIconView(iconKey: chip.icon, tint: Surface.meta, size: 14)
+                chipPress
+            }
+        } else {
+            chipPress
+        }
+    }
+
+    @ViewBuilder private var chipPress: some View {
         if chip.selectorID.isEmpty {
             chipBody
         } else {
@@ -2014,6 +2025,7 @@ struct RoomEmptyBlock: View {
         kitEmpty.actionLabel = empty.hasAction ? empty.action.label : ""
         return EmptyStateView(
             kitEmpty,
+            quietAction: empty.hasAction && empty.action.quiet,
             actionIdentifier: empty.hasAction ? empty.action.selectorID : "kit-empty-action",
             onAction: empty.hasAction && empty.action.enabled ? { onTap(empty.action.selectorID) } : nil
         )

@@ -293,16 +293,20 @@ struct EmptyStateView: View {
     /// THE PHONE'S IMPORT, where the empty state names one (`import_source`): drawn in the action's
     /// place, inside the card, so the hint lands under it. The Compose twin is `actionSlot`.
     var actionSlot: AnyView? = nil
+    /// The action is an outline button, not the filled one (Clear filters on an empty list).
+    var quietAction = false
 
     @Environment(\.colorScheme) private var scheme
 
     init(
         _ empty: Centraid_Core_V1_EmptyState,
+        quietAction: Bool = false,
         actionIdentifier: String = "kit-empty-action",
         actionSlot: AnyView? = nil,
         onAction: (() -> Void)? = nil
     ) {
         self.empty = empty
+        self.quietAction = quietAction
         self.actionIdentifier = actionIdentifier
         self.actionSlot = actionSlot
         self.onAction = onAction
@@ -347,9 +351,24 @@ struct EmptyStateView: View {
             if let actionSlot {
                 actionSlot
             } else if !empty.actionLabel.isEmpty, let onAction {
-                KitPillButton(label: empty.actionLabel, action: onAction)
-                    .accessibilityIdentifier(actionIdentifier)
-                    .padding(.top, 6)
+                Group {
+                    if quietAction {
+                        Button(action: onAction) {
+                            Text(empty.actionLabel)
+                                .kitType(.row)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(Surface.ink)
+                                .padding(.horizontal, 20)
+                                .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                                .overlay(Capsule().strokeBorder(Surface.border, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        KitPillButton(label: empty.actionLabel, action: onAction)
+                    }
+                }
+                .accessibilityIdentifier(actionIdentifier)
+                .padding(.top, 6)
             }
             // THE WAY TO ADD BY HAND, under the action, on an app's first open ("Or tap + to write one.").
             if !empty.hint.isEmpty {
