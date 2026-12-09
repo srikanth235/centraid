@@ -43,7 +43,7 @@ pub fn view(locale: Locale, tabs: &[String], selected: &str) -> wire::ShellBand 
     wire::ShellBand {
         tabs: places
             .into_iter()
-            .filter(|(tab, ..)| tabs.iter().any(|known| known == tab))
+            .filter(|(tab, ..)| *tab == CHAT || tabs.iter().any(|known| known == tab))
             .map(|(tab, label, spoken, icon)| {
                 let lit = tab == selected;
                 wire::ShellBandTab {
@@ -72,7 +72,7 @@ mod tests {
     }
 
     #[test]
-    fn the_band_holds_the_places_whose_tabs_exist_in_order() {
+    fn the_band_holds_the_places_in_order_and_chat_always() {
         let band = view(
             Locale::En,
             &tabs(&["backup", "home", "chat", "proof"]),
@@ -80,7 +80,13 @@ mod tests {
         );
         let shown: Vec<_> = band.tabs.iter().map(|tab| tab.tab.as_str()).collect();
         assert_eq!(shown, ["home", "chat", "backup"]);
-        assert_eq!(view(Locale::En, &tabs(&["home"]), "home").tabs.len(), 1);
+        let fresh = view(Locale::En, &tabs(&["home", "backup"]), "backup");
+        let fresh: Vec<_> = fresh.tabs.iter().map(|tab| tab.tab.as_str()).collect();
+        assert_eq!(
+            fresh,
+            ["home", "chat", "backup"],
+            "Chat is always in the band"
+        );
     }
 
     #[test]

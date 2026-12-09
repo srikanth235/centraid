@@ -125,8 +125,13 @@ pub mod routes {
     use super::{ENTER, MAKE, SHOW, wire};
 
     fn route(screen: &str, args: wire::route::Args) -> wire::Route {
+        let restores = matches!(
+            &args,
+            wire::route::Args::WordsEnter(enter)
+                if enter.purpose == wire::WordsEnterPurpose::Restore as i32
+        );
         wire::Route {
-            sheet: screen == SHOW,
+            sheet: screen == SHOW || restores,
             screen: screen.to_owned(),
             args: Some(args),
         }
