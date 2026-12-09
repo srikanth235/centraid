@@ -1,13 +1,13 @@
 package dev.centraid.android.screens
 
+import kotlinx.coroutines.flow.first
+import centraid.core.v1.HomeEvent
 import centraid.core.v1.WordsRestoreBytes
 import centraid.core.v1.WordsEnterEvent
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.platform.LocalConfiguration
-import centraid.core.v1.WordsEnterPurpose
-import centraid.core.v1.WordsEnterRoute
 import dev.centraid.android.kit.BandSearchKey
 import android.app.Activity
 import androidx.activity.compose.BackHandler
@@ -102,12 +102,13 @@ internal class RustRoot {
         // A damaged vault was reopened to be restored: go straight to the restore entry, as iOS does.
         if (AppSession.restoreAsked.value) {
             AppSession.restoreAskTold()
-            push(
-                Route(
-                    screen = "words.enter",
-                    words_enter = WordsEnterRoute(purpose = WordsEnterPurpose.WORDS_ENTER_PURPOSE_RESTORE),
-                ),
-            )
+            scope.launch {
+                val runtime = screens ?: return@launch
+                val home = runtime.navigation.first { nav ->
+                    nav?.tabs?.firstOrNull { it.tab == TAB }?.entries?.isNotEmpty() == true
+                }!!.tabs.first { it.tab == TAB }.entries.first().instance
+                runtime.send(home, ScreenEvent(home = HomeEvent(restore = HomeEvent.RestorePressed())))
+            }
         }
     }
 
