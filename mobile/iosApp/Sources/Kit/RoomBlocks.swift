@@ -298,7 +298,7 @@ struct RoomThumbMark: View {
                 } else {
                     CentraidIconView(iconKey: thumb.contentHash.isEmpty ? "Image" : "File", tint: Surface.meta, size: size * 0.5)
                 }
-                if !thumb.contentHash.isEmpty { DocPreviewView(thumb: thumb) }
+                if !thumb.contentHash.isEmpty { DocPreviewView(thumb: thumb, picturesOnly: true) }
             }
             .clipShape(shape)
             .accessibilityLabel(thumb.alt)
