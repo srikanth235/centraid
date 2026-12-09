@@ -164,7 +164,7 @@ fn announced(driver: &Driver, topic: &str) -> bool {
 
 /// Typed `eyJ2` and pairing: the screen is waiting on the core.
 fn pairing(driver: &mut Driver, id: u64) {
-    typed(driver, id, "eyJ2");
+    typed(driver, id, r#"{"v":1}"#);
     primary(driver, id);
     assert_eq!(state(driver, id).phase, Phase::Pairing as i32);
 }
@@ -287,7 +287,7 @@ fn a_photo_with_no_square_in_it_says_so_and_keeps_the_field_nothing_is_spent() {
     assert_eq!(unread.phase, Phase::Waiting as i32);
     assert_eq!(
         unread.notice,
-        "No readable QR code in that photo. Choose a sharper one, or paste the pairing code."
+        "No readable QR code in that photo. Choose a sharper one, or type the pairing code."
     );
     assert_eq!(unread.payload, "half a code");
     assert_eq!(unread.scan_label, "Scan QR code");
@@ -318,7 +318,7 @@ fn the_code_is_trimmed_the_terminals_pair_label_is_dropped_and_nothing_else_is_j
     // The core reads what was sent, not what was typed: "pair abc" reaches it
     // as "abc", which is not a code, and the real core says so.
     let (mut driver, id) = keyed();
-    typed(&mut driver, id, "pair  abc");
+    typed(&mut driver, id, "pair  {\"v\":1}");
     primary(&mut driver, id);
     assert_eq!(state(&driver, id).phase, Phase::Pairing as i32);
     driver.pump(Duration::from_secs(10));
@@ -340,7 +340,7 @@ fn an_empty_box_is_answered_here_because_there_is_nothing_to_send() {
     primary(&mut driver, id);
     let step = state(&driver, id);
     assert_eq!(step.phase, Phase::Waiting as i32);
-    assert_eq!(step.notice, "Scan the QR code, or paste the pairing code.");
+    assert_eq!(step.notice, "Scan the QR code, or type the pairing code.");
 }
 
 #[test]
@@ -519,7 +519,7 @@ fn a_gateway_that_answered_and_refused_is_not_one_that_did_not_answer_each_refus
     let failed = state(&driver, id);
     assert_eq!(failed.primary_label, "Try again");
     assert_eq!(failed.payload_label, "Pairing code");
-    typed(&mut driver, id, "new");
+    typed(&mut driver, id, r#"{"v":2}"#);
     let waiting = state(&driver, id);
     assert_eq!(waiting.notice, "");
     assert_eq!(waiting.phase, Phase::Waiting as i32);
@@ -554,7 +554,7 @@ fn a_moved_vault_is_refused_with_nothing_to_retry_no_field_no_scan_no_try_again_
     assert!(moved.primary_enabled);
 
     // NOTHING TYPED OR SCANNED CHANGES IT, and nothing is sent.
-    typed(&mut driver, id, "new");
+    typed(&mut driver, id, r#"{"v":2}"#);
     assert_eq!(state(&driver, id).notice, moved.notice);
     event(
         &mut driver,
@@ -832,4 +832,78 @@ fn a_pairing_writes_its_token_to_the_device_store_so_a_restart_does_not_ask_to_p
     assert_eq!(written[0].value, token.as_bytes());
     assert_eq!(written[0].store, wire::SecretStore::Device as i32);
     assert_eq!(written[0].op, wire::secret_op::Op::Set as i32);
+}
+
+fn text_typed(driver: &mut Driver, id: u64, text: &str) {
+    event(
+        driver,
+        id,
+        P::TextTyped(wire::pair_laptop_event::PayloadTyped {
+            text: text.to_owned(),
+        }),
+    );
+}
+
+#[test]
+fn the_main_field_is_the_short_code_and_a_wrong_form_gets_a_plain_sentence() {
+    let (mut driver, id) = keyed();
+    let ready = state(&driver, id);
+    assert_eq!(ready.payload_label, "Pairing code");
+    assert_eq!(ready.payload_placeholder, "K7QM-4XPD");
+    assert_eq!(ready.text_link_label, "Paste the full pairing text instead");
+    assert!(!ready.text_open);
+    assert_eq!(ready.text_label, "");
+
+    typed(&mut driver, id, "K7QM");
+    assert!(state(&driver, id).primary_enabled);
+    primary(&mut driver, id);
+    let wrong = state(&driver, id);
+    assert_eq!(wrong.phase, Phase::Waiting as i32);
+    assert_eq!(
+        wrong.notice,
+        "A pairing code is 8 letters and numbers, like K7QM-4XPD. Check it and try again."
+    );
+    assert_eq!(wrong.payload, "K7QM");
+}
+
+#[test]
+fn pasted_pairing_text_moves_to_its_own_field_and_never_shows_in_the_code_field() {
+    let (mut driver, id) = keyed();
+    typed(&mut driver, id, r#"{"v":3,"gw":"abc"}"#);
+    let moved = state(&driver, id);
+    assert_eq!(moved.payload, "");
+    assert!(moved.text_open);
+    assert_eq!(moved.text_label, "Pairing text");
+    assert_eq!(moved.text, r#"{"v":3,"gw":"abc"}"#);
+    assert_eq!(moved.text_link_label, "");
+    assert!(moved.primary_enabled);
+}
+
+#[test]
+fn the_link_opens_the_text_field_and_a_text_that_is_not_pairing_text_says_so() {
+    let (mut driver, id) = keyed();
+    event(
+        &mut driver,
+        id,
+        P::TextOpened(wire::pair_laptop_event::TextOpened {}),
+    );
+    let open = state(&driver, id);
+    assert!(open.text_open);
+    assert_eq!(open.text_link_label, "");
+    assert!(!open.primary_enabled);
+
+    text_typed(&mut driver, id, "centraid pairing please");
+    assert!(state(&driver, id).primary_enabled);
+    primary(&mut driver, id);
+    let wrong = state(&driver, id);
+    assert_eq!(wrong.phase, Phase::Waiting as i32);
+    assert_eq!(
+        wrong.notice,
+        "That isn’t the pairing text. Copy all of it from your backup device and paste it here."
+    );
+    assert!(!wrong.notice.contains('{'));
+
+    text_typed(&mut driver, id, r#"{"v":1}"#);
+    primary(&mut driver, id);
+    assert_eq!(state(&driver, id).phase, Phase::Pairing as i32);
 }

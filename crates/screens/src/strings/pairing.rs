@@ -6,16 +6,27 @@
 catalog! {
     plain title = ("Pair with your backup device", "Pair with your backup device");
     plain ask = (
-        "Run “centraid-gateway pair” on your backup device, then scan the QR code or paste the pairing code.",
-        "Run “centraid-gateway pair” on your backup device, then scan the QR code or paste the pairing code."
+        "Run “centraid-gateway pair” on your backup device, then scan the QR code or type the pairing code.",
+        "Run “centraid-gateway pair” on your backup device, then scan the QR code or type the pairing code."
     );
-    plain empty = ("Scan the QR code, or paste the pairing code.", "Scan the QR code, or paste the pairing code.");
+    plain empty = ("Scan the QR code, or type the pairing code.", "Scan the QR code, or type the pairing code.");
     plain paste_label = ("Pairing code", "Pairing code");
+    plain code_example = ("K7QM-4XPD", "K7QM-4XPD");
+    plain text_label = ("Pairing text", "Pairing text");
+    plain text_link = ("Paste the full pairing text instead", "Paste the full pairing text instead");
+    plain code_malformed = (
+        "A pairing code is 8 letters and numbers, like K7QM-4XPD. Check it and try again.",
+        "A pairing code is 8 letters and numbers, like K7QM-4XPD. Check it and try again."
+    );
+    plain text_malformed = (
+        "That isn’t the pairing text. Copy all of it from your backup device and paste it here.",
+        "That isn’t the pairing text. Copy all of it from your backup device and paste it here."
+    );
     plain scan = ("Scan QR code", "Scan QR code");
     plain photo = ("Choose a photo", "Choose a photo");
     plain photo_unread = (
-        "No readable QR code in that photo. Choose a sharper one, or paste the pairing code.",
-        "No readable QR code in that photo. Choose a sharper one, or paste the pairing code."
+        "No readable QR code in that photo. Choose a sharper one, or type the pairing code.",
+        "No readable QR code in that photo. Choose a sharper one, or type the pairing code."
     );
     plain primary = ("Pair", "Pair");
     plain pairing = ("Pairing with your backup device…", "Pairing with your backup device…");

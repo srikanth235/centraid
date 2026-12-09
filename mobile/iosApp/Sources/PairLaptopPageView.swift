@@ -18,8 +18,8 @@ enum PairLaptopEvents {
     }
 }
 
-/// `Centraid_Core_V1_PairLaptopState`: the scan control and the paste field
-/// while WAITING or FAILED, a spinner while PAIRING, the safety number to
+/// `Centraid_Core_V1_PairLaptopState`: the scan control, the pairing-code field and the
+/// full-text field behind its link while WAITING or FAILED, a spinner while PAIRING, the safety number to
 /// compare once PAIRED, and the door to the words while NEEDS_WORDS.
 struct PairLaptopPageView: View {
     let state: Centraid_Core_V1_PairLaptopState
@@ -101,9 +101,44 @@ struct PairLaptopPageView: View {
                         .centraidType("small")
                         .foregroundStyle(Theme.color("textSoft", scheme))
                         .accessibilityHidden(true)
-                    // THE WHOLE CODE: it has no word breaks, so it wraps anywhere and scrolls past five lines.
-                    MachineTextEditor(value: state.payload) { text in
+                    MachineTextField(value: state.payload, placeholder: state.payloadPlaceholder) { text in
                         send(PairLaptopEvents.make { $0.typed = .with { $0.text = text } })
+                    }
+                    .keyboardType(.asciiCapable)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.characters)
+                    .centraidType("mono")
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 48)
+                    .background(
+                        RoundedRectangle(cornerRadius: Theme.radius("md", scheme))
+                            .fill(Surface.card)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Theme.radius("md", scheme))
+                            .strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline)
+                    )
+                    .accessibilityLabel(state.payloadLabel)
+                    .accessibilityIdentifier("pair-payload")
+                    .id(state.textOpen ? "pair-payload" : WordsFocusTarget.id)
+                    if !state.textLinkLabel.isEmpty {
+                        KitLink(label: state.textLinkLabel, tint: AppAccent.shell.text, identifier: "pair-text-link") {
+                            send(PairLaptopEvents.make { $0.textOpened = .init() })
+                        }
+                        .padding(.horizontal, 4)
+                    }
+                }
+            }
+
+            if state.textOpen {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(state.textLabel)
+                        .centraidType("small")
+                        .foregroundStyle(Theme.color("textSoft", scheme))
+                        .accessibilityHidden(true)
+                    // THE WHOLE TEXT: it has no word breaks, so it wraps anywhere and scrolls past five lines.
+                    MachineTextEditor(value: state.text, minHeight: 76) { text in
+                        send(PairLaptopEvents.make { $0.textTyped = .with { $0.text = text } })
                     }
                     .keyboardType(.asciiCapable)
                     .autocorrectionDisabled()
@@ -118,8 +153,8 @@ struct PairLaptopPageView: View {
                         RoundedRectangle(cornerRadius: Theme.radius("md", scheme))
                             .strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline)
                     )
-                    .accessibilityLabel(state.payloadLabel)
-                    .accessibilityIdentifier("pair-payload")
+                    .accessibilityLabel(state.textLabel)
+                    .accessibilityIdentifier("pair-text")
                     .wordsFocusTarget()
                 }
             }

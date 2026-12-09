@@ -102,10 +102,12 @@ internal object Scenes {
     private val pairWaiting = PairLaptopState(
         phase = PairLaptopState.Phase.PHASE_WAITING,
         title = "Pair a backup device",
-        body = "Run this on the laptop, then scan or paste the code.",
+        body = "Run this on the laptop, then scan the QR code or type the pairing code.",
         command = "centraid-gateway pair",
         scan_label = "Scan the code",
         payload_label = "Pairing code",
+        payload_placeholder = "K7QM-4XPD",
+        text_link_label = "Paste the full pairing text instead",
         primary_label = "Pair",
         primary_enabled = true,
         secondary_label = "Cancel",

@@ -3,6 +3,7 @@ package dev.centraid.android.screens.pairing
 import androidx.compose.ui.graphics.Color
 import dev.centraid.android.kit.CentraidIcon
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,9 +28,12 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDataType
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -42,6 +46,7 @@ import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.kit.KitSpinner
 import dev.centraid.android.kit.NoAutofill
 import dev.centraid.android.kit.OutlineButton
+import dev.centraid.android.kit.appAccent
 import dev.centraid.android.kit.TypedText
 import dev.centraid.android.screens.words.WordsControls
 import dev.centraid.android.screens.words.WordsHead
@@ -50,18 +55,21 @@ import dev.centraid.android.screens.words.WordsPage
 import dev.centraid.android.screens.words.revealWhenFocused
 import dev.centraid.android.theme.centraidColor
 import dev.centraid.android.theme.centraidType
+import dev.centraid.design.CentraidGeometry
 
 // PAIR WITH A GATEWAY, DRAWN (#1135) — `pair.laptop` as a Rust screen.
 //
 // **THIS VIEW DECIDES NOTHING.** Every phase, sentence, label and whether a
 // control is enabled arrive in the state. What is the view's is what only a
-// platform can do: the paste field's keystrokes. Scan is an intent Rust turns
+// platform can do: the two fields' keystrokes. Scan is an intent Rust turns
 // into the `ScanCode` effect (`CodeScanDoor`); what it reads goes back to Rust,
 // which pairs at once. The code is spent on first use and expires, so pasting
 // is allowed and the screen is not shielded.
 
 /**
- * WAITING/FAILED: the scan control, then the paste field; PAIRING: a spinner;
+ * WAITING/FAILED: the scan control, the pairing-code field, the quiet link to the full
+ * pairing text field (`text_link_label`, the intent `TextOpened`) and that field once
+ * `text_open`; PAIRING: a spinner;
  * PAIRED: the safety number in its 12 groups of 5, to compare with the
  * gateway's terminal; NEEDS_WORDS: the door to the words (`words_label`, the
  * intent `WordsTapped`). [onDone] pops the page once Rust says it is `finished`.
@@ -99,8 +107,41 @@ internal fun PairLaptopPage(
             }
         }
         if (state.payload_label.isNotEmpty()) {
-            PayloadField(state.payload_label, state.payload) { text ->
+            PairField(
+                label = state.payload_label,
+                value = state.payload,
+                placeholder = state.payload_placeholder,
+                multiline = false,
+                testTag = "pair-payload",
+            ) { text ->
                 onEvent(PairLaptopEvent(typed = PairLaptopEvent.PayloadTyped(text = text)))
+            }
+        }
+        if (state.text_link_label.isNotEmpty()) {
+            Box(
+                Modifier
+                    .heightIn(min = CentraidGeometry.TARGET_MIN_COARSE.dp)
+                    .clickable { onEvent(PairLaptopEvent(text_opened = PairLaptopEvent.TextOpened())) }
+                    .testTag("pair-text-link")
+                    .semantics { role = Role.Button },
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Text(
+                    state.text_link_label,
+                    style = centraidType("small").copy(fontWeight = FontWeight.Medium),
+                    color = appAccent().text,
+                )
+            }
+        }
+        if (state.text_open && state.text_label.isNotEmpty()) {
+            PairField(
+                label = state.text_label,
+                value = state.text,
+                placeholder = "",
+                multiline = true,
+                testTag = "pair-text",
+            ) { text ->
+                onEvent(PairLaptopEvent(text_typed = PairLaptopEvent.PayloadTyped(text = text)))
             }
         }
         if (state.safety_groups.isNotEmpty()) {
@@ -173,14 +214,22 @@ internal fun PairLaptopPage(
 }
 
 /**
- * THE CODE'S PASTE FIELD: a few monospaced lines, no autocorrect, no capitals,
- * and no autofill. Paste is allowed: the code is one-time.
+ * ONE OF THE TWO PAIRING FIELDS, no autocorrect and no autofill. The code is a
+ * single line in capitals; the full pairing text is a few monospaced lines.
+ * Paste is allowed: the code is one-time.
  */
 @Composable
-private fun PayloadField(label: String, value: String, onEdit: (String) -> Unit) {
+private fun PairField(
+    label: String,
+    value: String,
+    placeholder: String,
+    multiline: Boolean,
+    testTag: String,
+    onEdit: (String) -> Unit,
+) {
     val text = remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
     val echoes = remember { TypedText(value) }
-    // A pairing payload is opaque, including its whitespace. Keep the entire local
+    // A pairing field is opaque, including its whitespace. Keep the entire local
     // TextFieldValue (caret/composition too) for every echo, unlike recovery-phrase cells
     // whose spaces deliberately spread words. Only a genuinely new machine value replaces it.
     echoes.answer(value, shown = text.value.text)?.let { adopted ->
@@ -193,7 +242,7 @@ private fun PayloadField(label: String, value: String, onEdit: (String) -> Unit)
                 .fillMaxWidth()
                 .heightIn(min = KitGeometry.ROW_MIN)
                 .border(KitGeometry.HAIRLINE, centraidColor("lineStrong"), RoundedCornerShape(KitGeometry.RADIUS))
-                .padding(10.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
             BasicTextField(
@@ -202,20 +251,34 @@ private fun PayloadField(label: String, value: String, onEdit: (String) -> Unit)
                     text.value = next
                     if (echoes.edited(next.text)) onEdit(next.text)
                 },
-                minLines = 2,
-                maxLines = 5,
+                singleLine = !multiline,
+                minLines = if (multiline) 2 else 1,
+                maxLines = if (multiline) 5 else 1,
                 keyboardOptions = KeyboardOptions(
-                    capitalization = KeyboardCapitalization.None,
+                    capitalization = if (multiline) KeyboardCapitalization.None else KeyboardCapitalization.Characters,
                     autoCorrectEnabled = false,
                     keyboardType = KeyboardType.Ascii,
-                    imeAction = ImeAction.Default,
+                    imeAction = if (multiline) ImeAction.Default else ImeAction.Done,
                 ),
                 textStyle = centraidType("mono").copy(color = centraidColor("text")),
                 cursorBrush = SolidColor(centraidColor("text")),
+                decorationBox = { field ->
+                    Box(contentAlignment = Alignment.CenterStart) {
+                        if (text.value.text.isEmpty() && placeholder.isNotEmpty()) {
+                            Text(
+                                placeholder,
+                                style = centraidType("mono"),
+                                color = centraidColor("textFaint"),
+                                modifier = Modifier.clearAndSetSemantics { },
+                            )
+                        }
+                        field()
+                    }
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .revealWhenFocused()
-                    .testTag("pair-payload")
+                    .testTag(testTag)
                     .semantics {
                         contentDescription = label
                         contentDataType = ContentDataType.None
