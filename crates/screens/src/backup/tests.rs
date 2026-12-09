@@ -2610,6 +2610,15 @@ mod one_device_behind {
     }
 
     #[test]
+    fn a_rollback_that_took_the_acknowledgements_still_names_the_device() {
+        let mut status = office(|d| d.rolled_back = true);
+        status.acked_at_ms = None;
+        let line = Page::open(status).data().line.expect("a line");
+        assert_eq!(line.status, "Office Mac has an older backup");
+        assert_eq!(line.sentence, line.status);
+    }
+
+    #[test]
     fn a_device_holding_an_older_backup_is_a_plain_warning() {
         let data = Page::open(office(|d| d.rolled_back = true)).data();
         assert_eq!(
