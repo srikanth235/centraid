@@ -2044,7 +2044,7 @@ impl DocDetail {
             .and_then(|answer| answer.rows.first().map(|row| row.seq));
         let Some(doc) = doc.filter(|doc| doc.media_type.to_ascii_lowercase().starts_with("text/"))
         else {
-            return Outcome::refuse(&words::no_text_to_edit(EN));
+            return Outcome::refuse(&words::not_found(EN));
         };
         self.editing = Some(TextEdit {
             body: doc.body_text.unwrap_or_default(),
@@ -2190,7 +2190,7 @@ impl DocDetail {
 }
 
 /// The document page's ••• menu, the same while its words are being edited.
-fn doc_menu(sel: &mut Sel, id: &str, starred: bool) -> wire::RoomMenu {
+fn doc_menu(sel: &mut Sel, id: &str, starred: bool, missing: bool) -> wire::RoomMenu {
     let star_label = if starred {
         words::menu_unstar(EN)
     } else {
@@ -2203,7 +2203,7 @@ fn doc_menu(sel: &mut Sel, id: &str, starred: bool) -> wire::RoomMenu {
         Handler::Tag("trash".to_owned()),
     );
     trash.destructive = true;
-    let items = vec![
+    let mut items = vec![
         blocks::menu_item(
             sel,
             "header/menu/star",
@@ -2222,14 +2222,19 @@ fn doc_menu(sel: &mut Sel, id: &str, starred: bool) -> wire::RoomMenu {
             &words::menu_versions(EN),
             Handler::Open(format!("docs/doc/{id}/versions")),
         ),
-        blocks::menu_item(
-            sel,
-            "header/menu/share",
-            &words::menu_share(EN),
-            Handler::Tag("share".to_owned()),
-        ),
         trash,
     ];
+    if !missing {
+        items.insert(
+            3,
+            blocks::menu_item(
+                sel,
+                "header/menu/share",
+                &words::menu_share(EN),
+                Handler::Tag("share".to_owned()),
+            ),
+        );
+    }
     blocks::menu("header/menu", vec![blocks::menu_section("", items)], sel)
 }
 
@@ -2271,7 +2276,7 @@ impl RoomScreen for DocDetail {
                 .ok()
                 .and_then(|head| head.rows.first().map(|row| row.seq.to_string()))
                 .unwrap_or_default();
-            let menu = doc_menu(&mut b.sel, &self.id, doc.starred);
+            let menu = doc_menu(&mut b.sel, &self.id, doc.starred, false);
             if let Some(editing) = self.editing_room(b, base_rev, menu) {
                 return editing;
             }
@@ -2456,7 +2461,7 @@ impl RoomScreen for DocDetail {
         } else {
             words::menu_star(EN)
         };
-        let menu = doc_menu(&mut b.sel, &self.id, doc.starred);
+        let menu = doc_menu(&mut b.sel, &self.id, doc.starred, missing);
 
         let path = match doc.parent_id.as_deref() {
             Some(folder) => folder_path(b, folder),
@@ -2465,7 +2470,16 @@ impl RoomScreen for DocDetail {
         let parent = path
             .last()
             .map_or_else(|| words::title(EN), |(_, name)| name.clone());
-        let bar = [
+        let first_key = if missing {
+            (
+                "bar/download",
+                "Download",
+                words::menu_download(EN),
+                false,
+                false,
+                Handler::Tag("download".to_owned()),
+            )
+        } else {
             (
                 "bar/share",
                 "Share",
@@ -2473,7 +2487,10 @@ impl RoomScreen for DocDetail {
                 false,
                 false,
                 Handler::Tag("share".to_owned()),
-            ),
+            )
+        };
+        let bar = [
+            first_key,
             (
                 "bar/star",
                 "Star",

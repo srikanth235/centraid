@@ -7,6 +7,7 @@ struct RoomChatThreadBlock: View {
     let thread: Centraid_Core_V1_RoomChatThread
     let callbacks: RoomCallbacks
 
+    @Environment(\.colorScheme) private var scheme
     @State private var draft = ""
     @State private var sync = RoomTextSync()
     @State private var atBottom = true
@@ -31,7 +32,7 @@ struct RoomChatThreadBlock: View {
                     }
                     if !thread.intro.isEmpty {
                         Text(thread.intro)
-                            .font(.system(size: 15))
+                            .kitScaledFont(15)
                             .foregroundStyle(Surface.meta)
                     }
                     ForEach(thread.messages, id: \.key) { message in
@@ -88,7 +89,7 @@ struct RoomChatThreadBlock: View {
         VStack(spacing: 8) {
             if let activity = thread.messages.last(where: \.streaming)?.activity, !activity.isEmpty {
                 Text(activity)
-                    .font(.system(size: 13))
+                    .kitScaledFont(13)
                     .foregroundStyle(Surface.meta)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 4)
@@ -139,7 +140,7 @@ struct RoomChatThreadBlock: View {
     private func banner(_ banner: Centraid_Core_V1_RoomChatBanner) -> some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(banner.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Surface.ink)
+                Text(banner.title).kitScaledFont(15, weight: .semibold).foregroundStyle(Surface.ink)
                 if !banner.meta.isEmpty {
                     Text(banner.meta).kitType(.meta).foregroundStyle(Surface.meta)
                 }
@@ -163,7 +164,7 @@ struct RoomChatThreadBlock: View {
                     ForEach(choices, id: \.selectorID) { suggestion in
                         Button { onTap(suggestion.selectorID) } label: {
                             Text(suggestion.label)
-                                .font(.system(size: 13))
+                                .kitScaledFont(13)
                                 .foregroundStyle(Surface.ink)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 7)
@@ -186,14 +187,14 @@ struct RoomChatThreadBlock: View {
         if composer.hasEditing {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(composer.editing.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Surface.ink)
+                    Text(composer.editing.title).kitScaledFont(13, weight: .semibold).foregroundStyle(Surface.ink)
                     if !composer.editing.body.isEmpty {
                         Text(composer.editing.body).kitType(.meta).foregroundStyle(Surface.meta)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 Button(composer.editing.cancelLabel) { onTap(composer.editing.cancelSelectorID) }
-                    .font(.system(size: 14, weight: .semibold))
+                    .kitScaledFont(14, weight: .semibold)
                     .foregroundStyle(Surface.ink)
                     .accessibilityIdentifier(composer.editing.cancelSelectorID)
             }
@@ -243,8 +244,8 @@ struct RoomChatThreadBlock: View {
     private func messageView(_ message: Centraid_Core_V1_RoomChatMessage) -> some View {
         if message.mine {
             Text(message.text)
-                .font(.system(size: 16))
-                .foregroundStyle(AppAccent("").onFill)
+                .kitScaledFont(16)
+                .foregroundStyle(Color.white)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
                 .background(
@@ -253,19 +254,27 @@ struct RoomChatThreadBlock: View {
                         bottomTrailingRadius: 6, topTrailingRadius: 20,
                         style: .continuous
                     )
-                    .fill(AppAccent("").fill)
+                    .fill(scheme == .dark ? Surface.border : Surface.tile)
                 )
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.leading, 64)
                 .contextMenu { holdMenu(message) }
-        } else if !message.text.isEmpty {
-            Text(message.text)
-                .font(.system(size: 16))
-                .lineSpacing(6)
-                .foregroundStyle(Surface.ink)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.trailing, 24)
-                .textSelection(.enabled)
+        } else if !message.text.isEmpty || message.streaming {
+            if message.streaming {
+                ThinkingMark(size: 22, thinking: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .transition(.opacity)
+                    .accessibilityHidden(true)
+            }
+            if !message.text.isEmpty {
+                Text(message.text)
+                    .kitScaledFont(16)
+                    .lineSpacing(6)
+                    .foregroundStyle(Surface.ink)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.trailing, 24)
+                    .textSelection(.enabled)
+            }
         }
         if !message.chips.isEmpty {
             HStack(spacing: 6) {
@@ -276,7 +285,7 @@ struct RoomChatThreadBlock: View {
                         let color = chip.tone == .warning ? StateColor.red.text : Surface.meta
                         HStack(spacing: 8) {
                             CentraidIconView(iconKey: chip.icon, tint: color, size: 14)
-                            Text(chip.label).font(.system(size: 15)).foregroundStyle(color)
+                            Text(chip.label).kitScaledFont(15).foregroundStyle(color)
                         }
                         .padding(.vertical, 4)
                         .accessibilityElement(children: .combine)
@@ -335,7 +344,7 @@ struct RoomChatThreadBlock: View {
                     .frame(width: 4)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.title)
-                        .font(.system(size: 15, weight: .semibold))
+                        .kitScaledFont(15, weight: .semibold)
                         .foregroundStyle(item.gone ? Surface.meta : Surface.ink)
                     if !item.meta.isEmpty {
                         Text(item.meta)
@@ -346,7 +355,7 @@ struct RoomChatThreadBlock: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if !item.appLabel.isEmpty {
                     Text(item.appLabel)
-                        .font(.system(size: 12, weight: .semibold))
+                        .kitScaledFont(12, weight: .semibold)
                         .foregroundStyle(accent.text)
                 }
             }
@@ -382,7 +391,7 @@ struct ChatListeningView: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            Text(label).font(.system(size: 15)).foregroundStyle(Surface.meta)
+            Text(label).kitScaledFont(15).foregroundStyle(Surface.meta)
             HStack(spacing: 4) {
                 ForEach(Array(Self.shape.enumerated()), id: \.offset) { _, height in
                     RoundedRectangle(cornerRadius: 2)
@@ -394,7 +403,7 @@ struct ChatListeningView: View {
             .animation(.easeOut(duration: 0.1), value: level)
             .accessibilityHidden(true)
             if !transcript.isEmpty {
-                Text(transcript).font(.system(size: 20)).lineSpacing(4).foregroundStyle(Surface.ink).multilineTextAlignment(.center)
+                Text(transcript).kitScaledFont(20).lineSpacing(4).foregroundStyle(Surface.ink).multilineTextAlignment(.center)
             }
         }
         .frame(maxWidth: .infinity)
@@ -416,7 +425,7 @@ struct ChatChangeCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Text(change.heading.uppercased())
-                .font(.system(size: 12, weight: .semibold))
+                .kitScaledFont(12, weight: .semibold)
                 .tracking(0.4)
                 .foregroundStyle(Surface.meta)
             ForEach(Array(change.steps.enumerated()), id: \.offset) { _, step in
@@ -433,7 +442,7 @@ struct ChatChangeCard: View {
                     ForEach(Array(change.actions.enumerated()), id: \.offset) { index, action in
                         Button { onTap(action.selectorID) } label: {
                             Text(action.label)
-                                .font(.system(size: 15, weight: .semibold))
+                                .kitScaledFont(15, weight: .semibold)
                                 .foregroundStyle(index == 0 ? primaryText(action) : Surface.ink)
                                 .frame(maxWidth: .infinity, minHeight: 40)
                                 .background(index == 0 ? primaryFill(action) : Surface.card, in: Capsule())
@@ -449,7 +458,7 @@ struct ChatChangeCard: View {
             if interactive, change.hasOpenEditor, !change.openEditor.label.isEmpty {
                 Button { onTap(change.openEditor.selectorID) } label: {
                     Text(change.openEditor.label)
-                        .font(.system(size: 14, weight: .semibold))
+                        .kitScaledFont(14, weight: .semibold)
                         .foregroundStyle(Surface.ink)
                         .frame(maxWidth: .infinity, minHeight: 36)
                         .background(Surface.card, in: Capsule())
@@ -462,7 +471,7 @@ struct ChatChangeCard: View {
             }
             if !change.note.isEmpty {
                 Text(change.note)
-                    .font(.system(size: 13))
+                    .kitScaledFont(13)
                     .foregroundStyle(change.state == .notDone ? StateColor.red.text : Surface.meta)
                     .padding(.top, 10)
             }
@@ -487,7 +496,7 @@ struct ChatChangeCard: View {
                     VStack(alignment: .leading, spacing: 6) {
                         if !field.question.isEmpty {
                             Text(field.question)
-                                .font(.system(size: 13))
+                                .kitScaledFont(13)
                                 .foregroundStyle(attention ? StateColor.amber.text : Surface.meta)
                         }
                         if !field.choices.isEmpty {
@@ -495,7 +504,7 @@ struct ChatChangeCard: View {
                                 ForEach(field.choices, id: \.selectorID) { choice in
                                     Button { onTap(choice.selectorID) } label: {
                                         Text(choice.label)
-                                            .font(.system(size: 13, weight: .semibold))
+                                            .kitScaledFont(13, weight: .semibold)
                                             .foregroundStyle(Surface.ink)
                                             .padding(.horizontal, 12)
                                             .padding(.vertical, 6)
@@ -526,7 +535,7 @@ struct ChatChangeCard: View {
             field.value
         }
         let pill = Text(text)
-            .font(.system(size: 13, weight: attention ? .semibold : .regular))
+            .kitScaledFont(13, weight: attention ? .semibold : .regular)
             .foregroundStyle(attention ? StateColor.amber.text : Surface.ink)
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
@@ -564,12 +573,12 @@ struct ChatChangeCard: View {
                 }
                 .frame(width: 20, height: 20)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(step.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Surface.ink)
+                    Text(step.title).kitScaledFont(15, weight: .semibold).foregroundStyle(Surface.ink)
                     if !step.meta.isEmpty {
-                        Text(step.meta).font(.system(size: 13)).foregroundStyle(Surface.meta)
+                        Text(step.meta).kitScaledFont(13).foregroundStyle(Surface.meta)
                     }
                     if !step.changes.isEmpty {
-                        Text(step.changes).font(.system(size: 14)).foregroundStyle(Surface.ink)
+                        Text(step.changes).kitScaledFont(14).foregroundStyle(Surface.ink)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -578,7 +587,7 @@ struct ChatChangeCard: View {
                 }
             }
             if !step.note.isEmpty {
-                Text(step.note).font(.system(size: 13)).foregroundStyle(StateColor.red.text)
+                Text(step.note).kitScaledFont(13).foregroundStyle(StateColor.red.text)
             }
         }
     }
@@ -611,7 +620,7 @@ struct ChatSetupView: View {
                 ProgressView()
             }
             Text(setup.title)
-                .font(.system(size: 22, weight: .bold))
+                .kitScaledFont(22, weight: .bold)
                 .tracking(-0.3)
                 .foregroundStyle(Surface.ink)
                 .frame(maxWidth: .infinity, alignment: .center)
@@ -621,7 +630,7 @@ struct ChatSetupView: View {
             }
             if !setup.body.isEmpty {
                 Text(setup.body)
-                    .font(.system(size: progressPhase ? 13 : 15))
+                    .kitScaledFont(progressPhase ? 13 : 15)
                     .lineSpacing(3)
                     .foregroundStyle(Surface.meta)
                     .multilineTextAlignment(.center)
@@ -629,7 +638,7 @@ struct ChatSetupView: View {
             }
             if !setup.note.isEmpty {
                 Text(setup.note)
-                    .font(.system(size: 13))
+                    .kitScaledFont(13)
                     .foregroundStyle(Surface.meta)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
@@ -650,20 +659,27 @@ struct ChatSetupView: View {
 
     private func progress(_ progress: Centraid_Core_V1_RoomChatProgress) -> some View {
         VStack(spacing: 6) {
-            GeometryReader { geometry in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Surface.line)
-                    Capsule().fill(Surface.ink)
-                        .frame(width: geometry.size.width * CGFloat(min(progress.fractionMilli, 1000)) / 1000)
+            if progress.courtyard {
+                CourtyardLoader(size: 56)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .accessibilityHidden(true)
+            } else {
+                GeometryReader { geometry in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Surface.line)
+                        Capsule().fill(Surface.ink)
+                            .frame(width: geometry.size.width * CGFloat(min(progress.fractionMilli, 1000)) / 1000)
+                    }
                 }
+                .frame(height: 4)
             }
-            .frame(height: 4)
             HStack {
                 Text(progress.label)
                 Spacer()
                 Text(progress.percentLabel)
             }
-            .font(.system(size: 13))
+            .kitScaledFont(13)
             .foregroundStyle(Surface.meta)
         }
         .accessibilityElement(children: .combine)
@@ -671,9 +687,9 @@ struct ChatSetupView: View {
 
     private func ask(_ ask: Centraid_Core_V1_RoomChatAsk) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(ask.title).font(.system(size: 22, weight: .bold)).foregroundStyle(Surface.ink)
+            Text(ask.title).kitScaledFont(22, weight: .bold).foregroundStyle(Surface.ink)
             if !ask.body.isEmpty {
-                Text(ask.body).font(.system(size: 15)).foregroundStyle(Surface.meta)
+                Text(ask.body).kitScaledFont(15).foregroundStyle(Surface.meta)
                     .padding(.bottom, 8)
             }
             ForEach(Array(ask.actions.enumerated()), id: \.offset) { index, action in
@@ -694,13 +710,13 @@ struct ChatSetupView: View {
                     Button { onTap(action.selectorID) } label: {
                         if setup.phase == .waitingWifi {
                             Text(action.label)
-                                .font(.system(size: 15, weight: .semibold))
+                                .kitScaledFont(15, weight: .semibold)
                                 .foregroundStyle(AppAccent("calendar").text)
                                 .frame(minHeight: 44)
                                 .padding(.horizontal, 8)
                         } else {
                             Text(action.label)
-                                .font(.system(size: 15, weight: .semibold))
+                                .kitScaledFont(15, weight: .semibold)
                                 .foregroundStyle(Surface.ink)
                                 .padding(.horizontal, 16)
                                 .frame(minWidth: 160, minHeight: 44)
@@ -730,20 +746,20 @@ struct ChatSetupView: View {
         Button { onTap(action.selectorID) } label: {
             if primary {
                 Text(action.label)
-                    .font(.system(size: 15, weight: .semibold))
+                    .kitScaledFont(15, weight: .semibold)
                     .foregroundStyle(AppAccent("").onFill)
                     .frame(maxWidth: .infinity, minHeight: 48)
                     .background(AppAccent("").fill, in: Capsule())
             } else if outlined {
                 Text(action.label)
-                    .font(.system(size: 15, weight: .semibold))
+                    .kitScaledFont(15, weight: .semibold)
                     .foregroundStyle(Surface.ink)
                     .frame(maxWidth: .infinity, minHeight: 48)
                     .background(Surface.card, in: Capsule())
                     .overlay(Capsule().stroke(Surface.border, lineWidth: 1))
             } else {
                 Text(action.label)
-                    .font(.system(size: 15, weight: .semibold))
+                    .kitScaledFont(15, weight: .semibold)
                     .foregroundStyle(AppAccent("calendar").text)
                     .frame(minHeight: 44)
                     .padding(.horizontal, 8)
@@ -767,12 +783,13 @@ struct ChatPillButton: View {
                 if !action.icon.isEmpty {
                     CentraidIconView(iconKey: action.icon, tint: Surface.ink, size: 16)
                 } else {
-                    Text(action.label).font(.system(size: 14, weight: .semibold))
+                    Text(action.label).kitScaledFont(14, weight: .semibold)
                 }
             }
             .foregroundStyle(Surface.ink)
             .padding(.horizontal, action.icon.isEmpty ? 14 : 12)
-            .frame(height: 36)
+            .padding(.vertical, 4)
+            .frame(minHeight: 36)
             .background(Surface.card, in: Capsule())
             .overlay(Capsule().stroke(Surface.border, lineWidth: 1))
         }

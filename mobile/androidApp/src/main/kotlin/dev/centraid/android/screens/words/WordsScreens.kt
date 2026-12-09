@@ -2,6 +2,13 @@ package dev.centraid.android.screens.words
 
 import androidx.compose.material3.LinearProgressIndicator
 import centraid.core.v1.WordsDismissed
+import centraid.core.v1.WordsGroup
+import centraid.core.v1.WordsRestoreStep
+import androidx.compose.ui.text.style.TextAlign
+import dev.centraid.android.kit.CourtyardMarkView
+import dev.centraid.android.kit.kitBorderedCard
+import dev.centraid.android.kit.rememberLargestText
+import dev.centraid.android.kit.CourtyardBar
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.DisposableEffect
 import dev.centraid.android.kit.SecureWindow
@@ -188,7 +195,7 @@ internal fun VaultWordsScreen(state: WordsMakeState, onEvent: (WordsMakeEvent) -
         },
     ) {
         WordsHead(state.title, state.body)
-        if (state.words.isNotEmpty()) ShownWords(state.words)
+        if (state.words.isNotEmpty()) ShownWords(state.words, state.groups)
         // WHERE THE KEY IS KEPT, in the platform's own words: something the member should act
         // on (Save a copy), so it is amber.
         if (state.custody.isNotEmpty()) WordsCallout(state.custody, StateColor.Amber, testTag = "words-custody")
@@ -202,12 +209,17 @@ internal fun VaultWordsScreen(state: WordsMakeState, onEvent: (WordsMakeEvent) -
 }
 
 /**
- * THE WORDS, SHOWN ONCE: numbered across three columns, each a white chip. Plain `Text` outside
- * any `SelectionContainer` — nothing here can be selected, so nothing here can reach the
- * clipboard.
+ * THE WORDS, SHOWN ONCE: in four groups of six when Rust sends [groups] (each card marked by its room of
+ * the courtyard, three columns, two at the largest text), else numbered across three columns, each a
+ * white chip. Plain `Text` outside any `SelectionContainer` — nothing here can be selected, so
+ * nothing here can reach the clipboard.
  */
 @Composable
-internal fun ShownWords(cells: List<WordCell>) {
+internal fun ShownWords(cells: List<WordCell>, groups: List<WordsGroup> = emptyList()) {
+    if (groups.isNotEmpty()) {
+        ShownGroups(groups)
+        return
+    }
     Column(
         Modifier.fillMaxWidth().testTag("words-shown"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -241,6 +253,71 @@ internal fun ShownWords(cells: List<WordCell>) {
         }
     }
 }
+
+/** The 24 words as four cards of six (`RecoveryKey` board): a 22dp room of the mark, its label, the words in columns. */
+@Composable
+private fun ShownGroups(groups: List<WordsGroup>) {
+    val columns = if (rememberLargestText()) GROUP_COLUMNS_LARGEST else WORD_COLUMNS
+    Column(Modifier.fillMaxWidth().testTag("words-shown"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        groups.forEachIndexed { at, group ->
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .kitBorderedCard()
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .testTag("words-group-$at"),
+            ) {
+                Row(
+                    Modifier.padding(bottom = 2.dp).semantics(mergeDescendants = true) { },
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CourtyardMarkView(group.mark, size = GROUP_MARK)
+                    Text(
+                        group.label,
+                        style = kitTextStyle(KitType.Meta).copy(fontWeight = FontWeight.SemiBold),
+                        color = Surface.meta,
+                    )
+                }
+                for (row in group.words.chunked(columns)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (cell in row) {
+                            Row(
+                                Modifier
+                                    .weight(1f)
+                                    .padding(vertical = 7.dp)
+                                    .testTag("words-word-${cell.position}")
+                                    .clearAndSetSemantics { contentDescription = cell.accessibility_label },
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Text(
+                                    "${cell.position}",
+                                    style = kitTextStyle(KitType.Meta),
+                                    color = Surface.meta,
+                                    textAlign = TextAlign.End,
+                                    modifier = Modifier.width(GROUP_NUMBER),
+                                )
+                                Text(
+                                    cell.word,
+                                    style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                                    color = Surface.ink,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+                        repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val GROUP_MARK = 22.dp
+private val GROUP_NUMBER = 18.dp
+private const val GROUP_COLUMNS_LARGEST = 2
 
 /** The columns the words sit in, numbered across. */
 private const val WORD_COLUMNS = 3
@@ -332,20 +409,22 @@ internal fun WordsEntryScreen(
             }
         },
     ) {
-        WordsHead(state.title, state.body)
-        if (state.records_label.isNotEmpty()) {
-            Column(Modifier.fillMaxWidth().padding(top = 16.dp).testTag("words-records"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                KitText(state.records_label, KitType.Meta, Surface.body)
-                LinearProgressIndicator(
-                    progress = { state.records_milli.coerceIn(0, 1000) / 1000f },
-                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
-                    color = appAccent().fill,
-                    trackColor = Surface.border,
-                    gapSize = 0.dp,
-                    drawStopIndicator = {},
-                )
-                KitText(state.records_value, KitType.Meta, Surface.meta)
+        // RESTORING: the courtyard, lit room by room as the steps finish, above the title (RestoreRebuild).
+        state.courtyard?.let { mark ->
+            Box(Modifier.fillMaxWidth().padding(top = 24.dp), contentAlignment = Alignment.Center) {
+                CourtyardMarkView(mark, size = RESTORE_MARK, fillIn = true, description = state.accessibility_label)
             }
+        }
+        WordsHead(state.title, state.body, centered = state.courtyard != null)
+        if (state.steps.isNotEmpty()) WordsRestoreSteps(state.steps)
+        if (state.footer.isNotEmpty()) {
+            Text(
+                state.footer,
+                style = kitTextStyle(KitType.Meta),
+                color = Surface.meta,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().testTag("words-restore-footer"),
+            )
         }
         // A HELD KEY IS ALREADY HERE: say so, and where it came from.
         if (held) WordsHeldCard(state.held_found, state.held_place)
@@ -499,6 +578,52 @@ private fun WordsHeldCard(found: String, place: String) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(found, style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold), color = Surface.ink)
             if (place.isNotEmpty()) KitText(place, KitType.Meta, Surface.meta)
+        }
+    }
+}
+
+/** The courtyard above a running restore. */
+private val RESTORE_MARK = 140.dp
+
+/** RestoreRecords: what is coming back, in order, each step's room as its marker, the running step with its progress bar. */
+@Composable
+private fun WordsRestoreSteps(steps: List<WordsRestoreStep>) {
+    val accent = appAccent()
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp).kitCard().testTag("words-records")) {
+        for ((at, step) in steps.withIndex()) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).semantics(mergeDescendants = true) { },
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val room = step.room
+                if (room != null) {
+                    CourtyardBar(room)
+                } else {
+                    Box(
+                        Modifier.size(32.dp).wordsBox(fill = if (step.active) accent.fill else Surface.fill, border = null).clearAndSetSemantics { },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CentraidIcon(iconKey = step.icon, tint = if (step.active) accent.onFill else Surface.ink, size = 18.dp)
+                    }
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    KitText(step.title, KitType.Row, Surface.ink)
+                    if (step.bar) {
+                        LinearProgressIndicator(
+                            progress = { step.milli.coerceIn(0, 1000) / 1000f },
+                            modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
+                            color = if (room != null) Surface.ink else accent.fill,
+                            trackColor = Surface.fill,
+                            gapSize = 0.dp,
+                            drawStopIndicator = {},
+                        )
+                    }
+                    if (step.detail.isNotEmpty()) KitText(step.detail, KitType.Meta, Surface.meta)
+                }
+                KitText(step.badge, KitType.Meta, if (step.active) Surface.ink else Surface.meta)
+            }
+            if (at < steps.size - 1) Box(Modifier.fillMaxWidth().height(KitGeometry.HAIRLINE).background(Surface.line))
         }
     }
 }
@@ -701,17 +826,23 @@ internal fun WordsPage(
 }
 
 @Composable
-internal fun WordsHead(title: String, lead: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+internal fun WordsHead(title: String, lead: String, centered: Boolean = false) {
+    val align = if (centered) TextAlign.Center else TextAlign.Start
+    Column(
+        Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start,
+    ) {
         if (title.isNotEmpty()) {
             Text(
                 title,
                 style = kitTextStyle(KitType.Title),
                 color = Surface.ink,
+                textAlign = align,
                 modifier = Modifier.testTag("words-title").semantics { heading() },
             )
         }
-        if (lead.isNotEmpty()) Text(lead, style = kitTextStyle(KitType.Row), color = Surface.body)
+        if (lead.isNotEmpty()) Text(lead, style = kitTextStyle(KitType.Row), color = Surface.body, textAlign = align)
     }
 }
 

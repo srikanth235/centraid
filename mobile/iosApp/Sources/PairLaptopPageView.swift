@@ -18,8 +18,8 @@ enum PairLaptopEvents {
     }
 }
 
-/// `Centraid_Core_V1_PairLaptopState`: the scan control and the paste field
-/// while WAITING or FAILED, a spinner while PAIRING, the safety number to
+/// `Centraid_Core_V1_PairLaptopState`: the scan control, the pairing-code field and the
+/// full-text field behind its link while WAITING or FAILED, a spinner while PAIRING, the safety number to
 /// compare once PAIRED, and the door to the words while NEEDS_WORDS.
 struct PairLaptopPageView: View {
     let state: Centraid_Core_V1_PairLaptopState
@@ -27,6 +27,7 @@ struct PairLaptopPageView: View {
     let onDone: () -> Void
 
     @Environment(\.colorScheme) private var scheme
+    @ScaledMetric(relativeTo: .title) private var badge: CGFloat = 64
 
     /// The safety number's groups in rows of the given width; every group on one line, whole.
     private func groupRows(_ rows: [[String]]) -> some View {
@@ -46,7 +47,7 @@ struct PairLaptopPageView: View {
     }
 
     var body: some View {
-        // THE LOOK (PairDevice, PairCheck): the words pages' frame, a round X to leave, a tinted
+        // THE LOOK (PairDevice, PairDevicePaired): the words pages' frame, a round X to leave, a tinted
         // badge over a centred title, and the answers pinned at the foot, a tonal scan over the ink.
         WordsFrame(
             closeLabel: state.secondaryLabel,
@@ -56,14 +57,18 @@ struct PairLaptopPageView: View {
             dismissesKeyboard: true
         ) {
             VStack(spacing: 12) {
-                CentraidIconView(
-                    iconKey: state.safetyGroups.isEmpty ? "Monitor" : "Check",
-                    tint: AppAccent.shell.text,
-                    size: 28
-                )
-                .kitScaledSquare(64, relativeTo: .title)
-                .background(AppAccent.shell.wash(dark: scheme == .dark), in: RoundedRectangle(cornerRadius: Theme.radius("lg", scheme), style: .continuous))
-                .accessibilityHidden(true)
+                if state.hasJoined {
+                    PairJoinedGraphic(joined: state.joined, device: state.joinedDevice)
+                } else {
+                    CentraidIconView(
+                        iconKey: state.safetyGroups.isEmpty ? "Monitor" : "Check",
+                        tint: AppAccent.shell.text,
+                        size: (badge * 28 / 64).rounded()
+                    )
+                    .frame(width: badge, height: badge)
+                    .background(AppAccent.shell.wash(dark: scheme == .dark), in: RoundedRectangle(cornerRadius: Theme.radius("lg", scheme), style: .continuous))
+                    .accessibilityHidden(true)
+                }
                 WordsHead(title: state.title, lead: state.body, centered: true)
             }
             .frame(maxWidth: .infinity)
@@ -101,9 +106,44 @@ struct PairLaptopPageView: View {
                         .centraidType("small")
                         .foregroundStyle(Theme.color("textSoft", scheme))
                         .accessibilityHidden(true)
-                    // THE WHOLE CODE: it has no word breaks, so it wraps anywhere and scrolls past five lines.
-                    MachineTextEditor(value: state.payload) { text in
+                    MachineTextField(value: state.payload, placeholder: state.payloadPlaceholder) { text in
                         send(PairLaptopEvents.make { $0.typed = .with { $0.text = text } })
+                    }
+                    .keyboardType(.asciiCapable)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.characters)
+                    .centraidType("mono")
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 48)
+                    .background(
+                        RoundedRectangle(cornerRadius: Theme.radius("md", scheme))
+                            .fill(Surface.card)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Theme.radius("md", scheme))
+                            .strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline)
+                    )
+                    .accessibilityLabel(state.payloadLabel)
+                    .accessibilityIdentifier("pair-payload")
+                    .id(state.textOpen ? "pair-payload" : WordsFocusTarget.id)
+                    if !state.textLinkLabel.isEmpty {
+                        KitLink(label: state.textLinkLabel, tint: AppAccent.shell.text, identifier: "pair-text-link") {
+                            send(PairLaptopEvents.make { $0.textOpened = .init() })
+                        }
+                        .padding(.horizontal, 4)
+                    }
+                }
+            }
+
+            if state.textOpen {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(state.textLabel)
+                        .centraidType("small")
+                        .foregroundStyle(Theme.color("textSoft", scheme))
+                        .accessibilityHidden(true)
+                    // THE WHOLE TEXT: it has no word breaks, so it wraps anywhere and scrolls past five lines.
+                    MachineTextEditor(value: state.text, minHeight: 76) { text in
+                        send(PairLaptopEvents.make { $0.textTyped = .with { $0.text = text } })
                     }
                     .keyboardType(.asciiCapable)
                     .autocorrectionDisabled()
@@ -118,15 +158,15 @@ struct PairLaptopPageView: View {
                         RoundedRectangle(cornerRadius: Theme.radius("md", scheme))
                             .strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline)
                     )
-                    .accessibilityLabel(state.payloadLabel)
-                    .accessibilityIdentifier("pair-payload")
+                    .accessibilityLabel(state.textLabel)
+                    .accessibilityIdentifier("pair-text")
                     .wordsFocusTarget()
                 }
             }
 
             if !state.safetyGroups.isEmpty {
                 // EVERY DIGIT, IN THE GATEWAY'S OWN GROUPS: the comparison is the member's, so it
-                // is drawn to be read, and never shortened. Four groups to a row (PairCheck); the
+                // is drawn to be read, and never shortened. Four groups to a row (PairDevicePaired); the
                 // whole number is what a screen reader says.
                 VStack(spacing: 8) {
                     if !state.safetyLabel.isEmpty {
@@ -197,5 +237,45 @@ private extension Array {
     /// The elements in consecutive runs of `size`; the last run may be shorter.
     func chunked(_ size: Int) -> [[Element]] {
         stride(from: 0, to: count, by: size).map { Array(self[$0 ..< Swift.min($0 + size, count)]) }
+    }
+}
+
+/// PAIRED: this phone's mark and the backup device's tile, joined by one line that draws between
+/// them while room B lights. Rust says which room is lit and names the device.
+private struct PairJoinedGraphic: View {
+    let joined: Centraid_Core_V1_CourtyardMark
+    let device: String
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var joinedUp = false
+
+    @ScaledMetric(relativeTo: .title) private var side: CGFloat = 72
+
+    private var face: CourtyardFace {
+        var face = CourtyardFace(joined)
+        if !joinedUp, !reduceMotion { face.lit &= ~CourtyardRoom.backups.bit }
+        return face
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            CourtyardMark(face: face, size: side * 0.61)
+                .frame(width: side, height: side)
+                .kitBorderedCard()
+            Capsule()
+                .fill(CourtyardPalette.brand(.backups))
+                .frame(width: joinedUp || reduceMotion ? 56 : 0, height: 3)
+                .frame(width: 56, alignment: .leading)
+            CentraidIconView(iconKey: "Monitor", tint: Surface.ink, size: 30)
+                .frame(width: side, height: side)
+                .kitBorderedCard()
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(device)
+        .accessibilityIdentifier("pair-joined")
+        .onAppear {
+            withAnimation(.easeOut(duration: CourtyardTiming.fill)) { joinedUp = true }
+        }
     }
 }

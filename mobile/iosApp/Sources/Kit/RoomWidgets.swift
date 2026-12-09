@@ -46,6 +46,11 @@ struct RoomWidgetsBlock: View {
     let callbacks: RoomCallbacks
 
     @Environment(\.isLargestText) private var largestText
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    /// FROM `accessibility3` A SMALL CARD IS TOO NARROW FOR ITS OWN WORDS in half a row ("reconnect" broke
+    /// mid-word), so each takes a row. Between the reflow size and there, small cards still pair.
+    private var singles: Bool { typeSize >= .accessibility3 }
 
     private var rows: [[Centraid_Core_V1_RoomWidget]] {
         let byKey = Dictionary(widgets.widgets.map { ($0.widgetKey, $0) }, uniquingKeysWith: { first, _ in first })
@@ -53,7 +58,7 @@ struct RoomWidgetsBlock: View {
         guard largestText else { return packed }
         var stacked: [[Centraid_Core_V1_RoomWidget]] = []
         for widget in packed.flatMap({ $0 }) {
-            if widget.size == .small, let last = stacked.last, last.count < 2, last[0].size == .small {
+            if !singles, widget.size == .small, let last = stacked.last, last.count < 2, last[0].size == .small {
                 stacked[stacked.count - 1].append(widget)
             } else {
                 stacked.append([widget])
@@ -81,7 +86,7 @@ struct RoomWidgetsBlock: View {
         VStack(spacing: CentraidGeometry.widgetGap) {
             ForEach(Array(rows.enumerated()), id: \.offset) { _, drawn in
                 WidgetRowLayout(
-                    spans: drawn.map { largestText ? ($0.size == .small ? Int(CentraidGeometry.widgetColumns) / 2 : Int(CentraidGeometry.widgetColumns)) : span($0) },
+                    spans: drawn.map { largestText ? ($0.size == .small && !singles ? Int(CentraidGeometry.widgetColumns) / 2 : Int(CentraidGeometry.widgetColumns)) : span($0) },
                     floor: floor(drawn)
                 ) {
                     ForEach(drawn, id: \.widgetKey) { widget in
@@ -172,6 +177,26 @@ private struct RoomWidgetBody: View {
     /// THE ONE HEADER every face wears: the app's mark and name top left in the app's colour, and
     /// when the face carries one, a count at the trailing edge.
     private func header(trailing: String = "") -> some View {
+        let stacked = !trailing.isEmpty && largestText
+        return Group {
+            if stacked {
+                VStack(alignment: .leading, spacing: 2) {
+                    headerName
+                    headerTrailing(trailing)
+                }
+            } else {
+                HStack(spacing: 6) {
+                    headerName
+                    if !trailing.isEmpty {
+                        Spacer(minLength: 0)
+                        headerTrailing(trailing)
+                    }
+                }
+            }
+        }
+    }
+
+    private var headerName: some View {
         HStack(spacing: 6) {
             if widget.hasGlyph, !widget.glyph.icon.isEmpty {
                 CentraidIconView(iconKey: widget.glyph.icon, tint: accent, size: min(glyphSide, 28))
@@ -182,14 +207,14 @@ private struct RoomWidgetBody: View {
                 .foregroundStyle(accent)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
-            if !trailing.isEmpty {
-                Spacer(minLength: 0)
-                Text(trailing)
-                    .centraidType("annotLabelOn")
-                    .foregroundStyle(meta)
-                    .lineLimit(1)
-            }
         }
+    }
+
+    private func headerTrailing(_ trailing: String) -> some View {
+        Text(trailing)
+            .centraidType("annotLabelOn")
+            .foregroundStyle(meta)
+            .lineLimit(1)
     }
 
     private func agenda(_ day: Centraid_Core_V1_RoomWidgetDay) -> some View {

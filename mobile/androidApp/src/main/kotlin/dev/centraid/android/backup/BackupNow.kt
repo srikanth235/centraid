@@ -259,10 +259,8 @@ internal object BackupNotices {
             PendingIntent.FLAG_IMMUTABLE,
         )
         return NotificationCompat.Builder(context, CHANNEL)
-            // THE PLATFORM'S OWN UPLOAD GLYPH: a status-bar icon is a
-            // monochrome resource the system tints, and the app ships no
-            // drawable of its own.
-            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            // THE ONE-COLOUR MARK: a status-bar icon is a monochrome resource the system tints.
+            .setSmallIcon(dev.centraid.android.R.drawable.ic_stat_centraid)
             .setContentTitle(BackupNow.title)
             .setProgress(0, 0, true)
             .setOngoing(true)

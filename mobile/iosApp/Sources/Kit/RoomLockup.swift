@@ -10,6 +10,10 @@ struct RoomLockupBar: View {
     private let dotLift: CGFloat = 4.5
     private let markSide: CGFloat = 36
 
+    @Environment(\.courtyardPull) private var pull
+    @Environment(\.launchHandoff) private var handoff
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     private var lockup: Centraid_Core_V1_RoomLockup { header.lockup }
 
     /// The vault's mark is a white tile with the letter in ink, as the boards draw it; it wears no hue.
@@ -77,6 +81,11 @@ struct RoomLockupBar: View {
             .minimumScaleFactor(0.5)
             .frame(width: markSide, height: markSide)
             .background(mark.ground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .rotationEffect(.degrees(reduceMotion ? 0 : CourtyardChoreography.pullAngle(pull: pull)))
+            .animation(.easeOut(duration: CourtyardTiming.snapBack), value: pull == 0)
+            .opacity(handoff.hidesTarget ? 0 : 1)
+            .animation(.easeIn(duration: 0.2), value: handoff.hidesTarget)
+            .launchTarget(isMark: false)
             .accessibilityHidden(true)
             .accessibilityIdentifier("home-vault-mark")
     }

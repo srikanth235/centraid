@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Launch screen (dark)</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.r{animation-duration:600ms;animation-timing-function:cubic-bezier(.2,.9,.25,1);animation-fill-mode:both}
+.r1{animation-name:in1}.r2{animation-name:in2;animation-delay:60ms}.r3{animation-name:in3;animation-delay:120ms}.r4{animation-name:in4;animation-delay:180ms}
+@keyframes in1{0%{transform:translateX(-40px);opacity:0}100%{transform:none;opacity:1}}
+@keyframes in2{0%{transform:translateY(-40px);opacity:0}100%{transform:none;opacity:1}}
+@keyframes in3{0%{transform:translateX(40px);opacity:0}100%{transform:none;opacity:1}}
+@keyframes in4{0%{transform:translateY(40px);opacity:0}100%{transform:none;opacity:1}}
+.word{animation:word 300ms ease-out 300ms both}
+@keyframes word{0%{opacity:0;transform:translateY(6px)}100%{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.r,.word{animation:none}}
+</style>
+</helmet>
+<div data-theme="dark" style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: var(--surface-page); font-family: Geist, system-ui, sans-serif; color: var(--text-ink);">
+  <div style="position: absolute; left: 0; right: 0; top: 330px; display: flex; justify-content: center;">
+    <svg width="128" height="128" viewBox="14 14 92 92" role="img" aria-label="Centraid" style="overflow: visible;">
+      <rect class="r r1" x="18" y="18" width="54" height="24" rx="8" fill="var(--brand-teal)"></rect>
+      <rect class="r r2" x="78" y="18" width="24" height="54" rx="8" fill="var(--brand-violet)"></rect>
+      <rect class="r r3" x="48" y="78" width="54" height="24" rx="8" fill="var(--brand-gold)"></rect>
+      <rect class="r r4" x="18" y="48" width="24" height="54" rx="8" fill="var(--brand-rose)"></rect>
+    </svg>
+  </div>
+  <div class="word" style="position: absolute; left: 0; right: 0; bottom: 64px; text-align: center; font-size: 17px; font-weight: 600; letter-spacing: -0.2px;">Centraid</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

@@ -1217,7 +1217,7 @@ impl RoomScreen for LockerDetailRoom {
         }
 
         if let Ok(connected) = super::link_picker::connected(b, &self.id) {
-            blocks_out.extend(connected.linked);
+            blocks_out.push(linked_with_add(b, &self.id, connected.linked));
             blocks_out.extend(connected.mentioned);
             blocks_out.extend(connected.unlinked);
             blocks_out.extend(connected.around);
@@ -1451,6 +1451,13 @@ impl RoomScreen for LockerDetailRoom {
         }
         Outcome::default()
     }
+}
+
+#[derive(Default)]
+struct OwnFields {
+    before: Vec<BuiltIn>,
+    codes: Vec<BuiltIn>,
+    after: Vec<BuiltIn>,
 }
 
 /// One form with every field the item's type keeps (O-9). Secrets never come to it: a secret
@@ -1763,13 +1770,22 @@ impl LockerItemForm {
         self.loaded = true;
     }
 
-    /// The type's own fields in the board's order: plain and secret values, the address, then
-    /// one-time codes and the notes.
-    fn own_fields(&self) -> (Vec<BuiltIn>, Vec<BuiltIn>) {
-        centraid_vault::commands::locker::schema::built_ins(&self.item_type)
+    /// The type's own fields in the board's order: the values before any one-time code, the
+    /// address, the one-time codes, the notes, then the values the type lists after its codes.
+    fn own_fields(&self) -> OwnFields {
+        let mut own = centraid_vault::commands::locker::schema::built_ins(&self.item_type)
             .into_iter()
             .filter(|field| field.single && field.key != "notes" && field.kind != "file")
-            .partition(|field| field.kind != "otp")
+            .peekable();
+        let mut fields = OwnFields::default();
+        while let Some(field) = own.next_if(|field| field.kind != "otp") {
+            fields.before.push(field);
+        }
+        while let Some(field) = own.next_if(|field| field.kind == "otp") {
+            fields.codes.push(field);
+        }
+        fields.after.extend(own);
+        fields
     }
 
     /// What the save sends: the fields to write and the field ids to remove.
@@ -1778,11 +1794,17 @@ impl LockerItemForm {
         e: &mut Event<'_>,
         item_id: &str,
     ) -> Result<(Vec<Value>, Vec<String>), String> {
-        let (before, codes) = self.own_fields();
+        let own = self.own_fields();
         let notes = centraid_vault::commands::locker::schema::built_in(&self.item_type, "notes");
         let mut writes = Vec::new();
         let mut removes = Vec::new();
-        for field in before.iter().chain(&codes).chain(notes.iter()) {
+        for field in own
+            .before
+            .iter()
+            .chain(&own.codes)
+            .chain(&own.after)
+            .chain(notes.iter())
+        {
             let typed = e.ui.fields.value(field.key).unwrap_or_default();
             if centraid_vault::commands::locker::is_sealed_kind(field.kind) {
                 if typed.is_empty() {
@@ -1919,7 +1941,7 @@ impl RoomScreen for LockerItemForm {
             .focused()
             .build(),
         ];
-        let (before, codes) = self.own_fields();
+        let own = self.own_fields();
         let entry = |b: &mut Build<'_>, field: &BuiltIn, label: &str, kind| {
             if centraid_vault::commands::locker::is_sealed_kind(field.kind) {
                 let secret = form::secret_entry(
@@ -1951,7 +1973,7 @@ impl RoomScreen for LockerItemForm {
             )
             .build()
         };
-        for field in &before {
+        for field in &own.before {
             entries.push(entry(b, field, field.label, wire::RoomTextKind::Line));
         }
         if let Some(url) =
@@ -1963,18 +1985,8 @@ impl RoomScreen for LockerItemForm {
                 &words::item_address(EN),
                 wire::RoomTextKind::Url,
             ));
-            entries.push(
-                form::choice(
-                    &mut b.sel,
-                    "url_match_mode",
-                    &words::item_field_match_mode(EN),
-                    wire::RoomChoiceStyle::Menu,
-                    match_mode_options(self.url_match_mode.as_deref()),
-                )
-                .build(),
-            );
         }
-        for field in &codes {
+        for field in &own.codes {
             entries.push(entry(b, field, field.label, wire::RoomTextKind::Line));
         }
         if let Some(notes) =
@@ -1987,6 +1999,30 @@ impl RoomScreen for LockerItemForm {
                 wire::RoomTextKind::Paragraph,
             ));
         }
+        for field in &own.after {
+            entries.push(entry(b, field, field.label, wire::RoomTextKind::Line));
+        }
+        if centraid_vault::commands::locker::schema::built_in(&self.item_type, "url").is_some() {
+            entries.push(
+                form::choice(
+                    &mut b.sel,
+                    "url_match_mode",
+                    &words::item_field_match_mode(EN),
+                    wire::RoomChoiceStyle::Menu,
+                    match_mode_options(self.url_match_mode.as_deref()),
+                )
+                .build(),
+            );
+        }
+        entries.push(
+            form::toggle(
+                &mut b.sel,
+                "reprompt",
+                &words::editor_reprompt(EN),
+                self.reprompt,
+            )
+            .build(),
+        );
         entries.push(
             form::text(
                 &mut b.sel,
@@ -2006,15 +2042,6 @@ impl RoomScreen for LockerItemForm {
                 "compromised",
                 &words::editor_compromised(EN),
                 self.compromised,
-            )
-            .build(),
-        );
-        entries.push(
-            form::toggle(
-                &mut b.sel,
-                "reprompt",
-                &words::editor_reprompt(EN),
-                self.reprompt,
             )
             .build(),
         );
@@ -3357,6 +3384,33 @@ fn dated_with_year(door: &dyn super::door::Door, instant: &str) -> String {
         ),
         _ => instant.to_owned(),
     }
+}
+
+/// "Linked to" always carries its Add link row: a Locker item is linked by hand to an account, a
+/// place or a person, and only here.
+fn linked_with_add(
+    b: &mut Build<'_>,
+    id: &str,
+    linked: Option<wire::RoomBlock>,
+) -> wire::RoomBlock {
+    let mut items = match linked.and_then(|block| block.kind) {
+        Some(wire::room_block::Kind::Linked(linked)) => linked.items,
+        _ => Vec::new(),
+    };
+    items.push(
+        blocks::row(
+            &mut b.sel,
+            "linked/add",
+            &shared::link_add_row(EN),
+            Handler::Open(super::person_links::picker_route(
+                super::person_links::Tie::LinkedTo,
+                id,
+            )),
+        )
+        .mark(blocks::glyph_mark("Plus", ""))
+        .build(),
+    );
+    blocks::linked(items)
 }
 
 fn initial_of(title: &str) -> String {

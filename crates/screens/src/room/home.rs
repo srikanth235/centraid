@@ -17,6 +17,7 @@ use super::people;
 use super::reminders;
 use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::selector::Handler;
+use super::setup;
 use super::shell::{self, HOME, OPEN_BACKUP, SETTINGS};
 use super::widgets;
 use crate::strings::{
@@ -130,11 +131,12 @@ impl Home {
         &mut self,
         b: &mut Build<'_>,
         live_counts: Option<&BTreeMap<String, usize>>,
+        setup: Option<&setup::State>,
     ) -> Vec<wire::RoomBlock> {
         let has = |kind: &str| first::holds_count(live_counts, kind);
         let mut out = Vec::new();
-        if first::day_one(live_counts) {
-            out.push(blocks::prose(&home_words::home_welcome(EN)));
+        if let Some(state) = setup {
+            out.push(setup::block(b, state));
         }
         let board = vec![
             self.calendar_widget(b, has("event")),
@@ -860,6 +862,9 @@ impl RoomScreen for Home {
             centraid_core::vaults::SHELF_TABLE,
         ]);
         if !b.door.founded() {
+            if b.door.opening() {
+                return room(wire::RoomKind::Home, HOME).loading().build();
+            }
             return first::welcome(b);
         }
         let live_counts = if b.ui.search_open() {
@@ -878,6 +883,12 @@ impl RoomScreen for Home {
             .filter(|n| !n.trim().is_empty())
             .unwrap_or_else(|| words::home_title(EN));
 
+        let setup_state = (!b.ui.search_open()).then(|| setup::read(b));
+        let landed_selector_id = setup_state
+            .as_ref()
+            .map(|state| setup::landed_selector(b, state))
+            .unwrap_or_default();
+        let card = setup_state.filter(|_| !setup::closed(b));
         let (status, status_tone, status_verb) = if b.ui.search_open() {
             (String::new(), wire::RoomTone::Neutral, String::new())
         } else {
@@ -902,6 +913,7 @@ impl RoomScreen for Home {
             status,
             status_tone: status_tone as i32,
             status_verb,
+            landed_selector_id,
         };
 
         let tabs = vec![
@@ -986,7 +998,7 @@ impl RoomScreen for Home {
         } else if b.ui.search_open() {
             Vec::new()
         } else {
-            self.widgets(b, live_counts.as_ref())
+            self.widgets(b, live_counts.as_ref(), card.as_ref())
         };
 
         let builder = if b.ui.search_open() {
@@ -1023,6 +1035,14 @@ impl RoomScreen for Home {
             "tab:tab/backup" | "tab/backup" | OPEN_BACKUP => shell::open_backup(),
             "tab:tab/chat" | "tab/chat" => Outcome::push(CHAT),
             first::START | first::RESTORE => first::welcome_on(e.door, tag).unwrap_or_default(),
+            setup::SETTLED_TAG => {
+                setup::settle(e.door);
+                Outcome::default()
+            }
+            setup::LANDED_TAG => {
+                setup::land(e.door);
+                Outcome::default()
+            }
             tag if tag.starts_with("go:") => Outcome::push(&tag["go:".len()..]),
             _ => Outcome::default(),
         }

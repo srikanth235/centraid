@@ -102,6 +102,10 @@ import dev.centraid.android.kit.CentraidIcon
 import dev.centraid.android.kit.CentraidRow
 import dev.centraid.android.kit.ConfirmSheet
 import dev.centraid.android.kit.ContentImage
+import dev.centraid.android.kit.CourtyardLoader
+import dev.centraid.android.kit.CourtyardMarkView
+import dev.centraid.android.kit.CourtyardMoments
+import dev.centraid.android.kit.DoorsOpenMark
 import dev.centraid.android.kit.IconKey
 import dev.centraid.android.kit.InkButton
 import dev.centraid.android.kit.KitChip
@@ -171,6 +175,7 @@ internal fun RoomBlockView(
         block.widgets != null -> RoomWidgetsBlock(block.widgets!!, onTap, modifier)
         block.category_grid != null -> RoomCategoryGridBlock(block.category_grid!!, onTap, modifier)
         block.intro != null -> RoomIntroBlock(block.intro!!, onTap, modifier)
+        block.setup != null -> RoomSetupBlock(block.setup!!, onTap, modifier)
         block.photo_shelves != null -> RoomPhotoShelvesBlock(block.photo_shelves!!, onTap, modifier)
         block.health_metrics != null -> RoomHealthMetricsBlock(block.health_metrics!!, onTap, modifier)
         block.trash != null -> RoomTrashBlock(block.trash!!, onTap, modifier)
@@ -226,6 +231,9 @@ internal fun RoomMarkView(
     modifier: Modifier = Modifier,
 ) {
     when {
+        mark.glyph?.mark != null -> {
+            CourtyardMarkView(mark.glyph!!.mark, modifier, size = size, description = "")
+        }
         mark.glyph != null -> {
             val glyph = mark.glyph!!
             val accent = appAccent()
@@ -488,10 +496,8 @@ internal fun RoomSectionBlock(
             .testTag(section.selector_id.ifEmpty { "block-section" }),
     ) {
         if (section.heading.isNotEmpty() || section.trailing != null || section.trailing_after != null) {
-            Row(
-                Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            val stacked = rememberLargestText()
+            val headline: @Composable (Modifier) -> Unit = { headModifier ->
                 if (section.heading.isNotEmpty()) {
                     if (section.icon.isNotEmpty()) {
                         CentraidIcon(section.icon, tint = section.headingInk(Surface.ink), size = 16.dp, modifier = Modifier.padding(end = 6.dp))
@@ -501,33 +507,33 @@ internal fun RoomSectionBlock(
                             section.heading,
                             KitType.Section,
                             section.headingInk(Surface.ink),
-                            Modifier.weight(1f).padding(top = 12.dp).semantics { heading() },
+                            headModifier.padding(top = 12.dp).semantics { heading() },
                         )
                         RoomSectionStyle.ROOM_SECTION_STYLE_DAY -> Text(
                             section.heading,
                             style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.Bold),
                             color = section.headingInk(Surface.ink),
-                            modifier = Modifier.weight(1f).semantics { heading() },
+                            modifier = headModifier.semantics { heading() },
                         )
                         RoomSectionStyle.ROOM_SECTION_STYLE_EYEBROW -> Text(
                             section.heading.uppercase(),
                             style = kitTextStyle(KitType.Meta).copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.4.sp),
                             color = section.headingInk(Surface.meta),
-                            modifier = Modifier.weight(1f).semantics { heading() },
+                            modifier = headModifier.semantics { heading() },
                         )
                         else -> Text(
                             text = section.heading,
                             style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
                             color = section.headingInk(if (section.hue_key.isEmpty()) Surface.ink else appAccent(section.hue_key).text),
-                            modifier = Modifier.weight(1f).semantics { heading() },
+                            modifier = headModifier.semantics { heading() },
                         )
                     }
-                } else {
-                    Spacer(Modifier.weight(1f))
                 }
+            }
+            val tail: @Composable (Modifier) -> Unit = { tailModifier ->
                 if (section.count_label.isNotEmpty()) {
                     val rung = if (section.style == RoomSectionStyle.ROOM_SECTION_STYLE_DAY) KitType.Row else KitType.Meta
-                    KitText(section.count_label, rung, Surface.meta, Modifier.padding(start = 8.dp))
+                    KitText(section.count_label, rung, Surface.meta, tailModifier.padding(start = if (stacked) 0.dp else 8.dp))
                 }
                 listOfNotNull(section.trailing, section.trailing_after).forEach { trailing ->
                     KitLink(
@@ -537,6 +543,22 @@ internal fun RoomSectionBlock(
                         enabled = trailing.enabled,
                         modifier = Modifier.testTag(trailing.selector_id.ifEmpty { "section-trailing" }),
                     )
+                }
+            }
+            if (stacked) {
+                Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp)) {
+                    if (section.heading.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) { headline(Modifier) }
+                    if (section.count_label.isNotEmpty() || section.trailing != null || section.trailing_after != null) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { tail(Modifier) }
+                    }
+                }
+            } else {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (section.heading.isNotEmpty()) headline(Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
+                    tail(Modifier)
                 }
             }
         }
@@ -1411,7 +1433,8 @@ internal fun RoomFigureBlock(
         }
         if (figure.columns.isNotEmpty()) {
             Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(1.dp).background(Surface.line))
-            figure.columns.chunked(if (figure.grid) 2 else figure.columns.size).forEach { line ->
+            val oneColumn = rememberLargestText()
+            figure.columns.chunked(if (oneColumn) 1 else if (figure.grid) 2 else figure.columns.size).forEach { line ->
                 Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
                     line.forEach { column ->
                         Column(Modifier.weight(1f)) {
@@ -1423,7 +1446,7 @@ internal fun RoomFigureBlock(
                             )
                         }
                     }
-                    if (figure.grid) repeat(2 - line.size) { Spacer(Modifier.weight(1f)) }
+                    if (figure.grid && !oneColumn) repeat(2 - line.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }
@@ -1761,7 +1784,13 @@ internal fun RoomProgressBlock(
                 )
             }
         }
-        KitProgressBar(fraction = fraction, height = 6.dp)
+        if (progress.courtyard) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                CourtyardLoader(size = 40.dp, description = progress.label)
+            }
+        } else {
+            KitProgressBar(fraction = fraction, height = 6.dp)
+        }
     }
 }
 
@@ -1839,7 +1868,12 @@ private fun RoomGlyphWash(glyph: RoomGlyph) {
             .clearAndSetSemantics { },
         contentAlignment = Alignment.Center,
     ) {
-        CentraidIcon(iconKey = glyph.icon.ifEmpty { "CheckCircle" }, tint = accent.text, size = 26.dp)
+        val mark = glyph.mark
+        if (mark != null) {
+            CourtyardMarkView(mark, size = 30.dp)
+        } else {
+            CentraidIcon(iconKey = glyph.icon.ifEmpty { "CheckCircle" }, tint = accent.text, size = 26.dp)
+        }
     }
 }
 
@@ -1849,7 +1883,6 @@ internal fun RoomWallBlock(
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val accent = appAccent()
     Column(
         modifier
             .fillMaxWidth()
@@ -1857,12 +1890,7 @@ internal fun RoomWallBlock(
             .testTag("block-wall"),
         horizontalAlignment = Alignment.Start,
     ) {
-        Box(
-            Modifier.size(64.dp).clip(CircleShape).background(accent.wash(centraidDark())).clearAndSetSemantics { },
-            contentAlignment = Alignment.Center,
-        ) {
-            CentraidIcon(iconKey = "Lock", tint = accent.text, size = 30.dp)
-        }
+        DoorsOpenMark(opens = CourtyardMoments.doors.intValue, size = 64.dp)
         if (wall.title.isNotEmpty()) {
             Text(
                 wall.title,
@@ -1936,11 +1964,16 @@ internal fun RoomTilesBlock(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         tile.glyph?.takeIf { !tiles.compact }?.let { glyph ->
-                            CentraidIcon(
-                                iconKey = glyph.icon.ifEmpty { "CheckCircle" },
-                                tint = appAccent().text,
-                                size = 22.dp,
-                            )
+                            val mark = glyph.mark
+                            if (mark != null) {
+                                CourtyardMarkView(mark, size = 22.dp)
+                            } else {
+                                CentraidIcon(
+                                    iconKey = glyph.icon.ifEmpty { "CheckCircle" },
+                                    tint = appAccent().text,
+                                    size = 22.dp,
+                                )
+                            }
                         }
                         KitText(tile.label, KitType.Row, Surface.ink, maxLines = 1)
                         if (tile.subtitle.isNotEmpty()) {

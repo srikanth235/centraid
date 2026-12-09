@@ -723,7 +723,7 @@ final class ScreenStore: ObservableObject {
     }
 
     #if os(iOS)
-    private static func play(_ kind: Centraid_Core_V1_HapticKind) {
+    static func play(_ kind: Centraid_Core_V1_HapticKind) {
         switch kind {
         case .success: UINotificationFeedbackGenerator().notificationOccurred(.success)
         case .warning: UINotificationFeedbackGenerator().notificationOccurred(.warning)

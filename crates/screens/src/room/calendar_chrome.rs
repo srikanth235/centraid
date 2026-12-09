@@ -93,7 +93,6 @@ pub fn month_chip(sel: &mut Sel, locale: Locale, anchor: &str) -> wire::RoomKey 
         label: month.clone(),
         enabled: true,
         menu: None,
-        outlined: false,
     }
 }
 

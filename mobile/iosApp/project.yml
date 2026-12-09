@@ -56,6 +56,10 @@ targets:
         # flat light, dark and tinted fallback for the OS versions before it (the
         # deployment target is 17.5). Both are named AppIcon.
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # THE TWO ALTERNATE ICONS the member can pick in Settings > Appearance (#1273): the dark
+        # and the mono variants, each an `Assets.xcassets/<name>.appiconset`. Light is `AppIcon`
+        # itself; `ShellEffect.set_app_icon` ("light", "dark", "mono") reaches `AppIconPerformer`.
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: AppIconDark AppIconMono
         # THE MODULE IS `CentraidApp` IN BOTH BUILD SYSTEMS, AND IT WAS NOT.
         #
         # Every file in `Tests/` says `@testable import CentraidApp`. XcodeGen's
@@ -236,10 +240,16 @@ targets:
         # treated as pre-modern and run at a legacy screen size, scaled up and
         # centred inside black bars — which is how wave A's first Home renders
         # were taken, with the page ground stopping short of the notch and every
-        # tile drawn about half again its real size. An empty dictionary is the
-        # whole declaration: the launch screen is the app's own background, and
-        # nothing else belongs on it.
-        UILaunchScreen: {}
+        # tile drawn about half again its real size.
+        #
+        # THE LAUNCH SCREEN IS THE COURTYARD'S STILL MARK (#1273) on the page
+        # colour, light and dark: `LaunchMark` is the four rooms at 128 pt and
+        # `CentraidSurfacePage` the generated page colour set. The first SwiftUI
+        # frame draws the same mark in the same place (`CourtyardLaunch.swift`) and
+        # carries on from it.
+        UILaunchScreen:
+          UIColorName: CentraidSurfacePage
+          UIImageName: LaunchMark
         # Bank statements: no system type names OFX or QFX, so without these the
         # picker's `application/x-ofx` is a dynamic type no `.ofx` file conforms to.
         UTImportedTypeDeclarations:

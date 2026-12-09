@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import dev.centraid.android.kit.rememberLargestText
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -75,6 +76,8 @@ import centraid.core.v1.RoomChatSetup
 import centraid.core.v1.RoomChatThread
 import centraid.core.v1.RoomFacts
 import dev.centraid.android.kit.CentraidIcon
+import dev.centraid.android.kit.CourtyardLoader
+import dev.centraid.android.kit.ThinkingMark
 import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.kit.StateColor
 import dev.centraid.android.kit.StatusChipView
@@ -150,8 +153,15 @@ internal fun RoomChatThreadBlock(
             Modifier.padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            thread.messages.lastOrNull { it.streaming }?.activity?.takeIf { it.isNotEmpty() }?.let {
-                Text(it, color = Surface.meta, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 4.dp))
+            thread.messages.lastOrNull { it.streaming }?.let { thinking ->
+                Row(
+                    Modifier.padding(horizontal = 4.dp).testTag("chat-thinking"),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ThinkingMark(thinking = true, size = 20.dp)
+                    if (thinking.activity.isNotEmpty()) Text(thinking.activity, color = Surface.meta, fontSize = 13.sp)
+                }
             }
             thread.banner?.let { ChatBanner(it, onTap) }
             thread.composer?.let { ChatComposerArea(it, dictation, onTap, onChange) }
@@ -179,25 +189,33 @@ private fun ChatBanner(banner: RoomChatBanner, onTap: (String) -> Unit) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ChatReplyChips(choices: List<RoomAction>, onTap: (String) -> Unit) {
     if (choices.isNotEmpty()) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            choices.forEach { suggestion ->
-                Text(
-                    suggestion.label,
-                    color = Surface.ink,
-                    fontSize = 13.sp,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(Surface.card)
-                        .border(1.dp, Surface.border, CircleShape)
-                        .clickable(enabled = suggestion.enabled) { onTap(suggestion.selector_id) }
-                        .testTag(suggestion.selector_id)
-                        .heightIn(min = 48.dp)
-                        .wrapContentHeight(Alignment.CenterVertically)
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                )
+        val chip: @Composable (RoomAction) -> Unit = { suggestion ->
+            Text(
+                suggestion.label,
+                color = Surface.ink,
+                fontSize = 13.sp,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Surface.card)
+                    .border(1.dp, Surface.border, CircleShape)
+                    .clickable(enabled = suggestion.enabled) { onTap(suggestion.selector_id) }
+                    .testTag(suggestion.selector_id)
+                    .heightIn(min = 48.dp)
+                    .wrapContentHeight(Alignment.CenterVertically)
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+            )
+        }
+        if (rememberLargestText()) {
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                choices.forEach { chip(it) }
+            }
+        } else {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                choices.forEach { chip(it) }
             }
         }
     }
@@ -218,18 +236,29 @@ private fun ChatComposerArea(
     }
     ChatReplyChips(composer.suggestions, onTap)
     composer.editing?.let { editing ->
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(Surface.fill)
+                .padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Column(Modifier.weight(1f)) {
                 Text(editing.title, color = Surface.ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 if (editing.body.isNotEmpty()) Text(editing.body, color = Surface.meta, fontSize = 13.sp)
             }
-            Text(
-                editing.cancel_label,
-                color = Surface.ink,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.clickable { onTap(editing.cancel_selector_id) }.testTag(editing.cancel_selector_id).padding(8.dp),
-            )
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .clickable { onTap(editing.cancel_selector_id) }
+                    .testTag(editing.cancel_selector_id)
+                    .semantics { contentDescription = editing.cancel_label },
+                contentAlignment = Alignment.Center,
+            ) {
+                CentraidIcon(iconKey = "X", tint = Surface.ink, size = 16.dp)
+            }
         }
     }
     if (composer.attachments.isNotEmpty()) {
@@ -285,8 +314,7 @@ private fun ChatComposer(
                 .fillMaxWidth()
                 .heightIn(min = 56.dp)
                 .clip(RoundedCornerShape(28.dp))
-                .background(Surface.card)
-                .border(1.dp, Surface.border, RoundedCornerShape(28.dp))
+                .background(Surface.fill)
                 .padding(6.dp),
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -680,13 +708,19 @@ private fun ChatSetup(setup: RoomChatSetup, onTap: (String) -> Unit) {
         Text(setup.title, color = Surface.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
         setup.progress?.let { progress ->
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Surface.line)) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth(progress.fraction_milli.coerceIn(0, 1000) / 1000f)
-                            .fillMaxHeight()
-                            .background(Surface.ink),
-                    )
+                if (progress.courtyard) {
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        CourtyardLoader(size = 48.dp, description = progress.label)
+                    }
+                } else {
+                    Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Surface.line)) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth(progress.fraction_milli.coerceIn(0, 1000) / 1000f)
+                                .fillMaxHeight()
+                                .background(Surface.ink),
+                        )
+                    }
                 }
                 Row(Modifier.fillMaxWidth()) {
                     Text(progress.label, color = Surface.meta, fontSize = 13.sp, modifier = Modifier.weight(1f))
@@ -790,8 +824,7 @@ private fun ChatItemCard(item: RoomChatItem, onTap: (String) -> Unit) {
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(Surface.card)
-            .border(1.dp, Surface.line, RoundedCornerShape(16.dp))
+            .background(Surface.fill)
             .then(if (item.selector_id.isNotEmpty()) Modifier.clickable { onTap(item.selector_id) }.testTag(item.selector_id) else Modifier)
             .alpha(if (item.gone) 0.6f else 1f)
             .padding(horizontal = 12.dp, vertical = 10.dp),

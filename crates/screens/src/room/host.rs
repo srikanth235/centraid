@@ -636,6 +636,9 @@ impl Door for CtxDoor<'_> {
                 .is_some_and(Vec::is_empty)
         });
         let authoritative_change = reported_inverse_change || !outcome.settled_entities.is_empty();
+        if decl.verb.starts_with("import") && !outcome.replayed && authoritative_change {
+            let _ = self.device_put(super::setup::IMPORTED, "1");
+        }
         let explicit_noop = !authoritative_change
             && (outcome
                 .output
@@ -1119,6 +1122,10 @@ impl Door for CtxDoor<'_> {
 
     fn founded(&self) -> bool {
         self.ctx.founded()
+    }
+
+    fn opening(&self) -> bool {
+        self.ctx.opening()
     }
 
     fn device_facts(&self) -> Option<wire::RoomDeviceFacts> {

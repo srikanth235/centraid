@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Before Android 12 the launch is the still mark on the page colour (the compat of the animated splash). -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/centraid_surface_page" />
+    <item
+        android:width="128dp"
+        android:height="128dp"
+        android:drawable="@drawable/courtyard_mark_still"
+        android:gravity="center" />
+</layer-list>

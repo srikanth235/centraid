@@ -47,30 +47,11 @@ struct KitAccentKey: View {
     let label: String
     var identifier: String = "room-action"
     var enabled: Bool = true
-    var outlined: Bool = false
     let action: () -> Void
 
     private let accent = AppAccent.shell
 
-    @ViewBuilder var body: some View {
-        if outlined {
-            Button(action: action) {
-                CentraidIconView(iconKey: iconKey, tint: Surface.ink, size: 18)
-                    .frame(width: 30, height: 30)
-            }
-            .buttonStyle(.bordered)
-            .headerKeyTarget()
-            .buttonBorderShape(.circle)
-            .tint(Surface.ink)
-            .disabled(!enabled)
-            .accessibilityLabel(label)
-            .accessibilityIdentifier(identifier)
-        } else {
-            solid
-        }
-    }
-
-    private var solid: some View {
+    var body: some View {
         Button(action: action) {
             CentraidIconView(iconKey: iconKey, tint: accent.onFill, size: 18)
                 .frame(width: 30, height: 30)

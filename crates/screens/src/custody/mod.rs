@@ -31,6 +31,44 @@ pub mod make;
 pub mod secrets;
 pub mod show;
 
+/// The 24 words as numbered cells, in order; each carries what a screen reader says.
+pub(crate) fn word_cells(locale: Locale, phrase: &[String]) -> Vec<wire::WordCell> {
+    phrase
+        .iter()
+        .enumerate()
+        .map(|(at, word)| wire::WordCell {
+            position: u32::try_from(at + 1).unwrap_or(u32::MAX),
+            word: word.clone(),
+            accessibility_label: crate::strings::fill(
+                &words::word_spoken(locale),
+                &[("n", &(at + 1).to_string()), ("word", word)],
+            ),
+        })
+        .collect()
+}
+
+const GROUP: usize = 6;
+
+/// The same cells in four groups of six, one per room of the mark, A to D.
+pub(crate) fn word_groups(locale: Locale, phrase: &[String]) -> Vec<wire::WordsGroup> {
+    use crate::room::blocks::{ROOM_A, courtyard};
+    word_cells(locale, phrase)
+        .chunks(GROUP)
+        .enumerate()
+        .map(|(at, cells)| wire::WordsGroup {
+            mark: Some(courtyard(ROOM_A << at, 0)),
+            label: crate::strings::fill(
+                &words::words_group(locale),
+                &[
+                    ("from", &(at * GROUP + 1).to_string()),
+                    ("to", &(at * GROUP + cells.len()).to_string()),
+                ],
+            ),
+            words: cells.to_vec(),
+        })
+        .collect()
+}
+
 pub const MAKE: &str = "words.make";
 pub const ENTER: &str = "words.enter";
 pub const SHOW: &str = "words.show";

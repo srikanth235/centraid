@@ -2,6 +2,7 @@
 
 use crate::vault_support;
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use centraid_api_proto::core_v1 as wire;
@@ -88,4 +89,51 @@ fn restore_asked_of_home_opens_the_restore_entry() {
         )
     });
     assert!(opened, "{:?}", phone.driver.effects);
+}
+
+fn home_state(phone: &Phone) -> (bool, bool, usize) {
+    let shown = crate::room_support::open(&phone.driver.handle, "home", true);
+    let room = shown.room.expect("room");
+    let loading = matches!(room.state, Some(wire::room::State::Loading(_)));
+    let welcome = room.key == "welcome";
+    let blocks = match room.state {
+        Some(wire::room::State::Ready(ready)) => ready.blocks.len(),
+        _ => 0,
+    };
+    (loading, welcome, blocks)
+}
+
+fn with_rooms(phone: &Phone) {
+    phone
+        .driver
+        .handle
+        .attach_rooms(Arc::new(centraid_screens::room::RoomRuntime::new(
+            centraid_screens::room::shell::registry(),
+        )));
+}
+
+/// A vault on disk is not yet opened on the first draw of a cold start: Home says loading, never
+/// Welcome, and draws a real room once the launch has opened it.
+#[test]
+fn a_returning_member_never_sees_welcome_while_the_launch_opens_the_vault() {
+    let dir = scratch();
+    lay_down(&dir, "a", "Alpha");
+    let mut phone = Phone::standard(&dir);
+    with_rooms(&phone);
+    assert_eq!(home_state(&phone), (true, false, 0));
+    launched(&mut phone);
+    let (loading, _, blocks) = home_state(&phone);
+    assert!(!loading && blocks > 0, "{loading} {blocks}");
+}
+
+/// A fresh install is loading only until the launch has read an empty shelf, then Welcome.
+#[test]
+fn a_fresh_install_draws_welcome_once_the_launch_found_no_vault() {
+    let dir = scratch();
+    let mut phone = Phone::standard(&dir);
+    with_rooms(&phone);
+    assert_eq!(home_state(&phone), (true, false, 0));
+    launched(&mut phone);
+    let (loading, welcome, _) = home_state(&phone);
+    assert!(!loading && welcome);
 }

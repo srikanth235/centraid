@@ -47,6 +47,7 @@ pub(crate) mod schedule_words;
 pub mod screen;
 pub(crate) mod search_view;
 pub mod selector;
+pub mod setup;
 pub mod shell;
 pub mod snapshot;
 pub(crate) mod timeline;

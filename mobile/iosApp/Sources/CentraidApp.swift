@@ -17,6 +17,7 @@ struct CentraidApp: App {
     /// already have made it (`ShellModel.shared`).
     @StateObject private var shell = ShellModel.shared
     @StateObject private var documentPreview = DocumentPreview.shared
+    @StateObject private var launch = LaunchHandoff.shared
     /// WHAT THE SCENE PHASE DECIDES (#1029 §1; #1080): the SWITCHER MASK, which
     /// was never about the network (a phone in the app switcher must not show a
     /// member's rows in a snapshot the OS keeps), and the app's lifecycle, which
@@ -49,6 +50,20 @@ struct CentraidApp: App {
                     }
             }
             .id(shell.stackEpoch)
+            .environment(\.launchHandoff, LaunchHandoffState(hidesTarget: launch.hidesTarget))
+            .overlayPreferenceValue(LaunchTargetKey.self) { target in
+                if launch.phase != .done {
+                    GeometryReader { proxy in
+                        LaunchOverlay(
+                            launch: launch,
+                            target: target.map { proxy[$0.anchor] },
+                            targetIsMark: target?.isMark ?? true,
+                            screen: proxy.size
+                        )
+                    }
+                    .ignoresSafeArea()
+                }
+            }
             // A SCREEN RUST SAYS IS A SHEET (`Route.sheet`), over the page that opened it.
             .sheet(item: $shell.sheet) { entry in
                 RustScreenHost(shell: shell, entry: entry)
@@ -126,6 +141,7 @@ private struct ShellRoot: View {
                 }
         } else if shell.vaultDamaged {
             VaultDamagedView()
+                .onAppear { LaunchHandoff.shared.firstScreenDrawn() }
         } else {
             BarePaper()
         }

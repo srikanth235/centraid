@@ -106,7 +106,7 @@ internal fun WordsShowScreen(
         },
     ) {
         WordsHead(state.title, state.body)
-        if (state.words.isNotEmpty()) ShownWords(state.words)
+        if (state.words.isNotEmpty()) ShownWords(state.words, state.groups)
         WordsNotice(state.notice)
         if (state.phase == WordsShowState.Phase.PHASE_LOADING) {
             Box(Modifier.fillMaxWidth().testTag("words-show-loading"), contentAlignment = Alignment.Center) {

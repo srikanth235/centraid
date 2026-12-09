@@ -1,43 +1,148 @@
 import SwiftUI
 
-/// The bare Centraid mark (#1173): four interlocking rounded rooms in a 3×3
+/// The Centraid mark (#1173, courtyard system #1273): four interlocking rounded rooms in a 3×3
 /// courtyard around an open square heart, from `design/mockups/CourtyardIcon.dc.html`.
-/// It is the assistant's avatar in Chat and shares its geometry with the app icon.
 ///
-/// The geometry is the board's, on a 120 grid centred on (60, 60): an 84×84
-/// courtyard (`[18..102]`) of four 54×24 rounded rooms (`rx = 8`) separated by
-/// 6-unit gaps around an open 24×24 square heart (`[48..72]`). Gaps and heart
-/// are empty space, so the mark sits cleanly on any surface. The four colours
-/// are the brand colours from `design/tokens.toml` (`[brand]`); they do not
-/// change in dark.
+/// The geometry is the board's, on a 120 grid centred on (60, 60): an 84×84 courtyard
+/// (`[18..102]`) of four 54×24 rounded rooms (`rx = 8`) separated by 6-unit gaps around an open
+/// 24×24 square heart (`[48..72]`). Gaps and heart are empty space, so the mark sits cleanly on
+/// any surface. The four colours are the brand colours from `design/tokens.toml` (`[brand]`); they
+/// do not change in dark.
+///
+/// A room lit is its colour; a room coming is a dashed outline in its colour; the rest are the
+/// neutral fill, or with `outline` a dashed neutral outline. A room newly lit fills in; Reduce
+/// Motion makes it the plain change.
+enum CourtyardGrid {
+    static let roomRadius: CGFloat = 8
+    static let extent: CGFloat = 92
+    static let origin: CGFloat = 14
+    static let dash: [CGFloat] = [4, 4]
+}
+
+enum CourtyardPalette {
+    static let unlit = Surface.fill
+    static let unlitOutline = Surface.border
+    static func brand(_ room: CourtyardRoom) -> Color { Color(room.brandAsset) }
+}
+
+struct CourtyardMark: View {
+    let face: CourtyardFace
+    var size: CGFloat = 32
+    var poses: [CourtyardPose] = []
+    var celebrates = false
+    var label = ""
+    var animatesFill = true
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(_ wire: Centraid_Core_V1_CourtyardMark, size: CGFloat = 32, celebrates: Bool = false) {
+        self.face = CourtyardFace(wire)
+        self.size = size
+        self.celebrates = celebrates
+    }
+
+    init(face: CourtyardFace = .whole, size: CGFloat = 32, poses: [CourtyardPose] = [], celebrates: Bool = false, label: String = "", animatesFill: Bool = true) {
+        self.face = face
+        self.size = size
+        self.poses = poses
+        self.celebrates = celebrates
+        self.label = label
+        self.animatesFill = animatesFill
+    }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(CourtyardRoom.allCases, id: \.rawValue) { room in
+                CourtyardRoomView(
+                    room: room,
+                    state: face.state(of: room),
+                    pose: poses.indices.contains(room.rawValue) ? poses[room.rawValue] : CourtyardPose()
+                )
+            }
+        }
+        .frame(width: CourtyardGrid.extent, height: CourtyardGrid.extent, alignment: .topLeading)
+        .courtyardAnimation(.easeOut(duration: CourtyardTiming.fill), value: face, reduced: reduceMotion || !animatesFill)
+        .scaleEffect(size / CourtyardGrid.extent, anchor: .topLeading)
+        .frame(width: size, height: size, alignment: .topLeading)
+        .onChange(of: face.lit) { old, new in
+            if celebrates, new & ~old != 0 { ScreenStore.play(.success) }
+        }
+        .accessibilityElement()
+        .accessibilityLabel(label)
+        .accessibilityHidden(label.isEmpty)
+    }
+}
+
+private struct CourtyardRoomView: View {
+    let room: CourtyardRoom
+    let state: CourtyardRoomState
+    let pose: CourtyardPose
+
+    private var frame: CGRect { room.frame.offsetBy(dx: -CourtyardGrid.origin, dy: -CourtyardGrid.origin) }
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: CourtyardGrid.roomRadius, style: .continuous)
+                .fill(CourtyardPalette.unlit)
+                .opacity(state == .unlit ? 1 : 0)
+            RoundedRectangle(cornerRadius: CourtyardGrid.roomRadius - 1, style: .continuous)
+                .inset(by: 1)
+                .stroke(CourtyardPalette.unlitOutline, style: StrokeStyle(lineWidth: 2, dash: CourtyardGrid.dash))
+                .opacity(state == .outlined ? 1 : 0)
+            RoundedRectangle(cornerRadius: CourtyardGrid.roomRadius - 1, style: .continuous)
+                .inset(by: 1)
+                .stroke(CourtyardPalette.brand(room), style: StrokeStyle(lineWidth: 2, dash: CourtyardGrid.dash))
+                .opacity(state == .coming ? 1 : 0)
+            RoundedRectangle(cornerRadius: CourtyardGrid.roomRadius, style: .continuous)
+                .fill(CourtyardPalette.brand(room))
+                .opacity(state == .lit ? 1 : 0)
+        }
+        .frame(width: frame.width, height: frame.height)
+        .scaleEffect(pose.scale)
+        .offset(x: frame.minX + pose.offset.width, y: frame.minY + pose.offset.height)
+        .opacity(pose.opacity)
+    }
+}
+
+/// One room as the small vertical bar that marks a step: the room's colour solid when it is in,
+/// a dashed outline in its colour when it is the step in hand, a dashed neutral one otherwise.
+struct CourtyardBar: View {
+    let face: CourtyardFace
+
+    @ScaledMetric(relativeTo: .body) private var height: CGFloat = 22
+    @ScaledMetric(relativeTo: .body) private var width: CGFloat = 10
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(_ wire: Centraid_Core_V1_CourtyardMark) {
+        self.face = CourtyardFace(wire)
+    }
+
+    var body: some View {
+        let state = face.barState
+        let color = face.barRoom.map(CourtyardPalette.brand) ?? CourtyardPalette.unlitOutline
+        ZStack {
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .fill(color)
+                .opacity(state == .lit ? 1 : 0)
+            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                .inset(by: 1)
+                .stroke(
+                    state == .coming ? color : CourtyardPalette.unlitOutline,
+                    style: StrokeStyle(lineWidth: 2, dash: [3, 3])
+                )
+                .opacity(state == .lit ? 0 : 1)
+        }
+        .frame(width: width, height: height)
+        .courtyardAnimation(.easeOut(duration: CourtyardTiming.fill), value: face, reduced: reduceMotion)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The assistant's avatar in Chat and every place the whole mark stands plain.
 struct CentraidMark: View {
     var size: CGFloat = 32
 
-    private static let roomRadius: CGFloat = 8
-    /// The mark's own extent: the viewBox `14 14 92 92` (`centraid-mark.svg`).
-    private static let extent: CGFloat = 92
-    private static let origin: CGFloat = 14
-
-    /// Four interlocking rooms clockwise from the top, in 120-grid coordinates.
-    private static let rooms: [(String, CGRect)] = [
-        (CentraidAsset.brandTeal, CGRect(x: 18, y: 18, width: 54, height: 24)),
-        (CentraidAsset.brandViolet, CGRect(x: 78, y: 18, width: 24, height: 54)),
-        (CentraidAsset.brandGold, CGRect(x: 48, y: 78, width: 54, height: 24)),
-        (CentraidAsset.brandRose, CGRect(x: 18, y: 48, width: 24, height: 54)),
-    ]
-
     var body: some View {
-        Canvas { context, canvas in
-            let scale = min(canvas.width, canvas.height) / Self.extent
-            context.scaleBy(x: scale, y: scale)
-            context.translateBy(x: -Self.origin, y: -Self.origin)
-            let corner = CGSize(width: Self.roomRadius, height: Self.roomRadius)
-            for (asset, rect) in Self.rooms {
-                let path = Path(roundedRect: rect, cornerSize: corner)
-                context.fill(path, with: .color(Color(asset)))
-            }
-        }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
+        CourtyardMark(face: .whole, size: size)
     }
 }

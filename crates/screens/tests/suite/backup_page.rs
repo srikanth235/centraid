@@ -61,6 +61,8 @@ fn reason_of(name: &str) -> wire::WaitReason {
     match name {
         "wifi" => wire::WaitReason::Wifi,
         "gateway" => wire::WaitReason::Gateway,
+        "refused" => wire::WaitReason::Refused,
+        "too_large" => wire::WaitReason::TooLarge,
         "no_room" => wire::WaitReason::NoRoom,
         other => panic!("the fixture names a reason this test does not know: {other}"),
     }
@@ -105,6 +107,12 @@ fn wire_device(value: &Value) -> wire::Destination {
         label: text(value, "label"),
         last_ack_ms: time(value, "last_ack_ms").unwrap_or(0),
         reach_state: reach(&text(value, "reach_state")) as i32,
+        reach: if value["reach"].is_null() {
+            0
+        } else {
+            reason_of(&text(value, "reach")) as i32
+        },
+        behind_files: number(value, "behind_files"),
         classes: wire_classes(&value["classes"]),
         manifest_unreadable: flag(value, "manifest_unreadable"),
         pair_again: flag(value, "pair_again"),

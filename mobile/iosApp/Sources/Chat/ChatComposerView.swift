@@ -35,17 +35,34 @@ struct ChatComposerView: View {
                     roundKey(icon: "Plus", tint: Surface.ink, fill: Surface.fill, label: words.attach, id: "chat-attach", action: onAttach)
                         .disabled(!enabled)
                 }
-                TextField(words.placeholder, text: $text, axis: .vertical)
-                    .font(.system(size: 16))
-                    .foregroundStyle(Surface.ink)
-                    .lineLimit(1...6)
-                    .focused($focused)
-                    .disabled(!enabled)
-                    .submitLabel(.send)
-                    .onSubmit(send)
-                    .padding(.leading, 4)
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .accessibilityIdentifier("chat-field")
+                ZStack(alignment: .topLeading) {
+                    // A TextField's own prompt stays on one line and is cut at the largest text; the
+                    // same words drawn here wrap and give the field their height (the field keeps the
+                    // label for VoiceOver).
+                    if text.isEmpty {
+                        Text(words.placeholder)
+                            .kitScaledFont(16)
+                            .foregroundStyle(Surface.meta)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 12)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                    TextField("", text: $text, axis: .vertical)
+                        .accessibilityLabel(words.placeholder)
+                        .kitScaledFont(16)
+                        .foregroundStyle(Surface.ink)
+                        .lineLimit(1...6)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.vertical, 12)
+                        .focused($focused)
+                        .disabled(!enabled)
+                        .submitLabel(.send)
+                        .onSubmit(send)
+                        .accessibilityIdentifier("chat-field")
+                }
+                .padding(.leading, 4)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 if let onDictate, !words.dictate.isEmpty {
                     roundKey(icon: "Mic", tint: Surface.ink, fill: .clear, label: words.dictate, id: "chat-dictate", action: onDictate)
                         .disabled(!enabled)

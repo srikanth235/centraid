@@ -202,11 +202,9 @@ pub fn registry() -> Registry {
                 if let Some(id) = rest.strip_suffix("/rename") {
                     return Some(Box::new(TxnRenameForm::new(id.to_owned())));
                 }
-                if let Some(id) = rest.strip_suffix("/with") {
-                    return Some(Box::new(TxnWithSheet { id: id.to_owned() }));
-                }
                 return Some(Box::new(TxnDetailRoom {
                     id: rest.to_owned(),
+                    not_them: BTreeSet::new(),
                 }));
             }
             if let Some(rest) = key.strip_prefix("money/account/") {
@@ -355,7 +353,7 @@ fn activity_row(
         }
     };
     let mark = if txn.transfer {
-        blocks::glyph_mark("Transfer", "")
+        blocks::tinted_glyph_mark("Transfer", "app.money")
     } else if let Some(category) = txn.category_id.as_deref() {
         blocks::tinted_glyph_mark(category_icon(category), category_hue(category))
     } else {
@@ -2207,6 +2205,8 @@ impl RoomScreen for CashflowRoom {
 
 struct TxnDetailRoom {
     id: String,
+    /// The people "Not them" was tapped for: proposed again only when the page is opened again.
+    not_them: BTreeSet<String>,
 }
 
 impl RoomScreen for TxnDetailRoom {
@@ -2469,7 +2469,12 @@ impl RoomScreen for TxnDetailRoom {
             .collect();
         let mut texts: Vec<&str> = stated.iter().map(String::as_str).collect();
         texts.push(&txn.title);
-        blocks_out.extend(super::person_links::with_blocks(b, &self.id, &texts));
+        blocks_out.extend(super::person_links::with_blocks(
+            b,
+            &self.id,
+            &texts,
+            &self.not_them,
+        ));
 
         if splits.len() > 1 {
             let split_rows: Vec<wire::RoomBlock> = splits
@@ -2634,7 +2639,7 @@ impl RoomScreen for TxnDetailRoom {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(outcome) = super::person_links::refuse_with(e, tag, &self.id) {
+        if let Some(outcome) = super::person_links::refuse_with(&mut self.not_them, tag) {
             return outcome;
         }
         if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
@@ -2903,78 +2908,6 @@ impl RoomScreen for TxnRenameForm {
                 }
             }
             _ => Outcome::default(),
-        }
-    }
-}
-
-/// "Set who it was with" from a transaction's "…": the people, one tap to link one.
-struct TxnWithSheet {
-    id: String,
-}
-
-impl RoomScreen for TxnWithSheet {
-    fn key(&self) -> String {
-        format!("money/txn/{}/with", self.id)
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let people = match read_all_app_pages(b, &centraid_domain::apps::people::LIST) {
-            Ok(rows) => rows,
-            Err(refused) => {
-                return room(wire::RoomKind::Sheet, &self.key())
-                    .title(&words::with_sheet_title(EN))
-                    .back(&mut b.sel, &words::txn_detail_title(EN))
-                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-        let blocks_out = if people.is_empty() {
-            vec![blocks::empty(
-                glyph("Users", "app.people"),
-                &words::with_empty(EN),
-                "",
-                None,
-            )]
-        } else {
-            let rows = people
-                .iter()
-                .map(|p| {
-                    blocks::row(
-                        &mut b.sel,
-                        &format!("pick/{}", p.id),
-                        &p.title,
-                        Handler::Tag(format!("pick:{}", p.id)),
-                    )
-                    .into_block()
-                })
-                .collect::<Vec<_>>();
-            vec![
-                blocks::section(&mut b.sel, "section/people", "")
-                    .blocks(rows)
-                    .into_block(),
-            ]
-        };
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&words::with_sheet_title(EN))
-            .back(&mut b.sel, &words::txn_detail_title(EN))
-            .ready(blocks_out)
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        let Some(person) = tag.strip_prefix("pick:") else {
-            return Outcome::default();
-        };
-        match e.door.act(&Act::new(
-            "edge.add",
-            json!({ "from": self.id, "rel": "with", "to": person }),
-        )) {
-            Ok(done) => {
-                let mut outcome = Outcome::done(&words::with_set(EN), done.undo);
-                outcome.nav = super::screen::Nav::Pop;
-                outcome
-            }
-            Err(refused) => Outcome::refuse(&refused.0),
         }
     }
 }

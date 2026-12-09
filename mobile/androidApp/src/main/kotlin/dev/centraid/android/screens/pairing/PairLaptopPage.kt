@@ -1,8 +1,22 @@
 package dev.centraid.android.screens.pairing
 
 import androidx.compose.ui.graphics.Color
+import dev.centraid.android.R
+import androidx.compose.ui.res.colorResource
 import dev.centraid.android.kit.CentraidIcon
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import centraid.core.v1.CourtyardMark
+import dev.centraid.android.kit.CourtyardMarkView
+import dev.centraid.android.kit.Surface
+import dev.centraid.android.kit.kitBorderedCard
+import dev.centraid.android.kit.motion
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,9 +41,12 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDataType
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -42,6 +59,7 @@ import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.kit.KitSpinner
 import dev.centraid.android.kit.NoAutofill
 import dev.centraid.android.kit.OutlineButton
+import dev.centraid.android.kit.appAccent
 import dev.centraid.android.kit.TypedText
 import dev.centraid.android.screens.words.WordsControls
 import dev.centraid.android.screens.words.WordsHead
@@ -50,18 +68,21 @@ import dev.centraid.android.screens.words.WordsPage
 import dev.centraid.android.screens.words.revealWhenFocused
 import dev.centraid.android.theme.centraidColor
 import dev.centraid.android.theme.centraidType
+import dev.centraid.design.CentraidGeometry
 
 // PAIR WITH A GATEWAY, DRAWN (#1135) — `pair.laptop` as a Rust screen.
 //
 // **THIS VIEW DECIDES NOTHING.** Every phase, sentence, label and whether a
 // control is enabled arrive in the state. What is the view's is what only a
-// platform can do: the paste field's keystrokes. Scan is an intent Rust turns
+// platform can do: the two fields' keystrokes. Scan is an intent Rust turns
 // into the `ScanCode` effect (`CodeScanDoor`); what it reads goes back to Rust,
 // which pairs at once. The code is spent on first use and expires, so pasting
 // is allowed and the screen is not shielded.
 
 /**
- * WAITING/FAILED: the scan control, then the paste field; PAIRING: a spinner;
+ * WAITING/FAILED: the scan control, the pairing-code field, the quiet link to the full
+ * pairing text field (`text_link_label`, the intent `TextOpened`) and that field once
+ * `text_open`; PAIRING: a spinner;
  * PAIRED: the safety number in its 12 groups of 5, to compare with the
  * gateway's terminal; NEEDS_WORDS: the door to the words (`words_label`, the
  * intent `WordsTapped`). [onDone] pops the page once Rust says it is `finished`.
@@ -76,7 +97,12 @@ internal fun PairLaptopPage(
     LaunchedEffect(state.finished) { if (state.finished) onDone() }
     NoAutofill()
     WordsPage(testTag = "pair-laptop", description = state.accessibility_label) {
-        CentraidIcon("Monitor", centraidColor("text"), size = 32.dp)
+        val joined = state.joined
+        if (joined != null) {
+            PairJoin(joined, state.joined_device)
+        } else {
+            CentraidIcon("Monitor", centraidColor("text"), size = 32.dp)
+        }
         WordsHead(state.title, state.body)
         // THE COMMAND TO RUN, drawn as the terminal line it is (PairDevice).
         if (state.command.isNotEmpty()) {
@@ -99,14 +125,47 @@ internal fun PairLaptopPage(
             }
         }
         if (state.payload_label.isNotEmpty()) {
-            PayloadField(state.payload_label, state.payload) { text ->
+            PairField(
+                label = state.payload_label,
+                value = state.payload,
+                placeholder = state.payload_placeholder,
+                multiline = false,
+                testTag = "pair-payload",
+            ) { text ->
                 onEvent(PairLaptopEvent(typed = PairLaptopEvent.PayloadTyped(text = text)))
+            }
+        }
+        if (state.text_link_label.isNotEmpty()) {
+            Box(
+                Modifier
+                    .heightIn(min = CentraidGeometry.TARGET_MIN_COARSE.dp)
+                    .clickable { onEvent(PairLaptopEvent(text_opened = PairLaptopEvent.TextOpened())) }
+                    .testTag("pair-text-link")
+                    .semantics { role = Role.Button },
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Text(
+                    state.text_link_label,
+                    style = centraidType("small").copy(fontWeight = FontWeight.Medium),
+                    color = appAccent().text,
+                )
+            }
+        }
+        if (state.text_open && state.text_label.isNotEmpty()) {
+            PairField(
+                label = state.text_label,
+                value = state.text,
+                placeholder = "",
+                multiline = true,
+                testTag = "pair-text",
+            ) { text ->
+                onEvent(PairLaptopEvent(text_typed = PairLaptopEvent.PayloadTyped(text = text)))
             }
         }
         if (state.safety_groups.isNotEmpty()) {
             // EVERY DIGIT, IN THE GATEWAY'S OWN GROUPS: the comparison is the
             // member's, so it is drawn to be read, and never shortened. Four
-            // groups to a row (PairCheck); the whole number is what a screen
+            // groups to a row (PairDevicePaired); the whole number is what a screen
             // reader says.
             Column(
                 Modifier
@@ -125,7 +184,7 @@ internal fun PairLaptopPage(
                         modifier = Modifier.clearAndSetSemantics { },
                     )
                 }
-                // WRAPS, NEVER SHORTENS (#1202): up to four groups to a row (PairCheck), and a flow
+                // WRAPS, NEVER SHORTENS (#1202): up to four groups to a row (PairDevicePaired), and a flow
                 // that moves whole groups to the next row when the width runs out, so at the largest
                 // text every group is whole and the number can be compared digit by digit.
                 FlowRow(
@@ -173,14 +232,63 @@ internal fun PairLaptopPage(
 }
 
 /**
- * THE CODE'S PASTE FIELD: a few monospaced lines, no autocorrect, no capitals,
- * and no autofill. Paste is allowed: the code is one-time.
+ * PAIRED (`PairDevicePaired`): this phone's mark and the backup device's tile, joined by one line that draws
+ * across while room B of the mark lights. Rust sends the mark and the device's name.
  */
 @Composable
-private fun PayloadField(label: String, value: String, onEdit: (String) -> Unit) {
+private fun PairJoin(mark: CourtyardMark, device: String) {
+    val reach = remember { Animatable(0f) }
+    val draw = motion(tween<Float>(JOIN_LINE_MS, easing = FastOutSlowInEasing))
+    LaunchedEffect(Unit) { reach.animateTo(1f, draw) }
+    val line = colorResource(R.color.centraid_brand_violet)
+    Row(
+        Modifier.fillMaxWidth().testTag("pair-joined").semantics(mergeDescendants = true) { },
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.Top,
+    ) {
+        Box(Modifier.size(JOIN_TILE).kitBorderedCard(), contentAlignment = Alignment.Center) {
+            CourtyardMarkView(mark, size = 40.dp, appear = true)
+        }
+        Box(Modifier.padding(top = JOIN_TILE / 2 - 1.dp).width(JOIN_LINE).height(2.dp)) {
+            Box(
+                Modifier
+                    .fillMaxWidth(reach.value)
+                    .height(2.dp)
+                    .background(line, RoundedCornerShape(1.dp)),
+            )
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(Modifier.size(JOIN_TILE).kitBorderedCard(), contentAlignment = Alignment.Center) {
+                CentraidIcon("Monitor", Surface.ink, size = 28.dp)
+            }
+            if (device.isNotEmpty()) {
+                Text(device, style = centraidType("small"), color = Surface.meta, maxLines = 1)
+            }
+        }
+    }
+}
+
+private val JOIN_TILE = 72.dp
+private val JOIN_LINE = 40.dp
+private const val JOIN_LINE_MS = 360
+
+/**
+ * ONE OF THE TWO PAIRING FIELDS, no autocorrect and no autofill. The code is a
+ * single line in capitals; the full pairing text is a few monospaced lines.
+ * Paste is allowed: the code is one-time.
+ */
+@Composable
+private fun PairField(
+    label: String,
+    value: String,
+    placeholder: String,
+    multiline: Boolean,
+    testTag: String,
+    onEdit: (String) -> Unit,
+) {
     val text = remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
     val echoes = remember { TypedText(value) }
-    // A pairing payload is opaque, including its whitespace. Keep the entire local
+    // A pairing field is opaque, including its whitespace. Keep the entire local
     // TextFieldValue (caret/composition too) for every echo, unlike recovery-phrase cells
     // whose spaces deliberately spread words. Only a genuinely new machine value replaces it.
     echoes.answer(value, shown = text.value.text)?.let { adopted ->
@@ -193,7 +301,7 @@ private fun PayloadField(label: String, value: String, onEdit: (String) -> Unit)
                 .fillMaxWidth()
                 .heightIn(min = KitGeometry.ROW_MIN)
                 .border(KitGeometry.HAIRLINE, centraidColor("lineStrong"), RoundedCornerShape(KitGeometry.RADIUS))
-                .padding(10.dp),
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
             BasicTextField(
@@ -202,20 +310,34 @@ private fun PayloadField(label: String, value: String, onEdit: (String) -> Unit)
                     text.value = next
                     if (echoes.edited(next.text)) onEdit(next.text)
                 },
-                minLines = 2,
-                maxLines = 5,
+                singleLine = !multiline,
+                minLines = if (multiline) 2 else 1,
+                maxLines = if (multiline) 5 else 1,
                 keyboardOptions = KeyboardOptions(
-                    capitalization = KeyboardCapitalization.None,
+                    capitalization = if (multiline) KeyboardCapitalization.None else KeyboardCapitalization.Characters,
                     autoCorrectEnabled = false,
                     keyboardType = KeyboardType.Ascii,
-                    imeAction = ImeAction.Default,
+                    imeAction = if (multiline) ImeAction.Default else ImeAction.Done,
                 ),
                 textStyle = centraidType("mono").copy(color = centraidColor("text")),
                 cursorBrush = SolidColor(centraidColor("text")),
+                decorationBox = { field ->
+                    Box(contentAlignment = Alignment.CenterStart) {
+                        if (text.value.text.isEmpty() && placeholder.isNotEmpty()) {
+                            Text(
+                                placeholder,
+                                style = centraidType("mono"),
+                                color = centraidColor("textFaint"),
+                                modifier = Modifier.clearAndSetSemantics { },
+                            )
+                        }
+                        field()
+                    }
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .revealWhenFocused()
-                    .testTag("pair-payload")
+                    .testTag(testTag)
                     .semantics {
                         contentDescription = label
                         contentDataType = ContentDataType.None
