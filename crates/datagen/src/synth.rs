@@ -152,15 +152,15 @@ pub fn generate_split_scaled(
     } else {
         match split {
             Split::Train => (
-                24usize, 24usize, 300usize, 180usize, 180usize, 160usize, 140usize, 200usize,
-                150usize, 80usize, 640usize, 100usize, 150usize, 640usize, 420usize, 560usize,
+                24usize, 24usize, 420usize, 540usize, 180usize, 160usize, 140usize, 200usize,
+                150usize, 80usize, 640usize, 150usize, 150usize, 640usize, 420usize, 560usize,
                 360usize, 480usize,
             ),
             Split::Val => (
-                3, 3, 40, 24, 24, 24, 20, 30, 28, 16, 80, 24, 25, 80, 54, 70, 48, 60,
+                3, 3, 56, 60, 24, 24, 20, 30, 28, 16, 80, 36, 25, 80, 54, 70, 48, 60,
             ),
             Split::Test => (
-                3, 3, 40, 24, 24, 24, 20, 30, 28, 16, 80, 24, 25, 80, 54, 70, 48, 60,
+                3, 3, 56, 60, 24, 24, 20, 30, 28, 16, 80, 36, 25, 80, 54, 70, 48, 60,
             ),
         }
     };
@@ -2849,12 +2849,18 @@ fn build_hard_contrastives(
                     last_undo_summary: Some(format!("Completed {task_title}")),
                     ..SessionState::default()
                 };
+                let undo_phrases = split_undo_phrases(pool.split_tag);
+                let undo_text = if (i / 6) % 2 == 0 {
+                    pick(undo_phrases, i / 12).to_owned()
+                } else {
+                    format!("undo that {task} completion in {city}")
+                };
                 out.push(RawExample {
                     slice: Slice::S3,
                     pair: Some(pair_id.clone()),
                     thread_id: None,
                     turn_index: None,
-                    user_text: format!("undo that {task} completion in {city}"),
+                    user_text: undo_text,
                     ocr_lines: Vec::new(),
                     image_card: None,
                     ceix_hits: Vec::new(),
@@ -2983,9 +2989,9 @@ fn build_composable_s12(
     out: &mut Vec<RawExample>,
 ) {
     for i in 0..count {
-        let mode = i % 6;
+        let mode = i % 7;
         let lead = pick(pool.leadins, i);
-        let with_tag = (i / 6) % 4 == 3;
+        let with_tag = (i / 7) % 4 == 3;
         match mode {
             0 => {
                 let dt = pick_date(pool, i);
@@ -3227,6 +3233,105 @@ fn build_composable_s12(
                     });
                 }
             }
+            5 => {
+                let dt = pick_date(pool, i);
+                let category = pick(pool.categories, i);
+                let tag = pick(pool.tags, i);
+                let (scope, user_text, target_ir, needs_date) = match (i / 7) % 6 {
+                    0 => {
+                        let q = match (pool.split_tag, (i / 42) % 3) {
+                            ("tr", 0) => "how many tasks are still open?".to_owned(),
+                            ("tr", 1) => format!("count my open {tag} tasks"),
+                            ("tr", _) => "how many unfinished tasks are left?".to_owned(),
+                            ("va", 0) => "how many active tasks remain?".to_owned(),
+                            ("va", 1) => format!("how many {tag} tasks are open?"),
+                            ("va", _) => "count all incomplete tasks".to_owned(),
+                            (_, 0) => "how many pending tasks are there?".to_owned(),
+                            (_, 1) => format!("count open tasks tagged {tag}"),
+                            _ => "how many tasks haven't been completed yet?".to_owned(),
+                        };
+                        let ir = if (i / 42) % 3 == 1 {
+                            format!(
+                                "calc(find(task, status=open, tag=\"{}\"), count)",
+                                escape_ir_str(tag)
+                            )
+                        } else {
+                            "calc(find(task, status=open), count)".to_owned()
+                        };
+                        ("reminders", q, ir, false)
+                    }
+                    1 => (
+                        "reminders",
+                        format!("how many tasks did I finish {dt}?"),
+                        "calc(find(task, status=completed, due=@d1), count)".to_owned(),
+                        true,
+                    ),
+                    2 => {
+                        let q = match (i / 42) % 2 {
+                            0 => format!("how many notes were created {dt}?"),
+                            _ => format!("count notes I wrote {dt}"),
+                        };
+                        (
+                            "notes",
+                            q,
+                            "calc(find(note, created=@d1), count)".to_owned(),
+                            true,
+                        )
+                    }
+                    3 => (
+                        "calendar",
+                        format!("how many meetings are on my calendar {dt}?"),
+                        "calc(find(event, starts=@d1), count)".to_owned(),
+                        true,
+                    ),
+                    4 => (
+                        "money",
+                        format!("how many {category} transactions did I have {dt}?"),
+                        format!(
+                            "calc(find(transaction, category=\"{}\", date=@d1), count)",
+                            escape_ir_str(category)
+                        ),
+                        true,
+                    ),
+                    _ => (
+                        "health",
+                        format!("how many workouts did I log {dt}?"),
+                        "calc(find(workout, date=@d1), count)".to_owned(),
+                        true,
+                    ),
+                };
+                let state = SessionState {
+                    scope_app: Some(scope.to_owned()),
+                    ..SessionState::default()
+                };
+                let grounded = grounder.ground_with_catalog(
+                    &user_text,
+                    &[],
+                    &state,
+                    catalog,
+                    &[],
+                    None,
+                    FIXED_TZ,
+                    Some(FIXED_NOW_ISO),
+                );
+                if !needs_date || grounded.values.iter().any(|v| v.kind == ValueKind::Date) {
+                    out.push(RawExample {
+                        slice: Slice::S12,
+                        pair: None,
+                        thread_id: None,
+                        turn_index: None,
+                        user_text,
+                        ocr_lines: Vec::new(),
+                        image_card: None,
+                        ceix_hits: Vec::new(),
+                        state,
+                        catalog_override: None,
+                        target_ir,
+                        standard_catalog: true,
+                        pre_grounded: Some(grounded),
+                    });
+                }
+            }
             _ => {
                 let mut state = SessionState {
                     scope_app: Some("money".to_owned()),
@@ -3294,6 +3399,123 @@ fn build_s2_chat_near_miss(pool: &SplitPool, count: usize, out: &mut Vec<RawExam
         "What should a beginner know about {topic} before moving to {city}?",
         "Compare different approaches to {topic} when living in {city}",
     ];
+    let greetings: &[&str] = match pool.split_tag {
+        "tr" => &[
+            "hey there!",
+            "hi, how's it going?",
+            "good afternoon!",
+            "good evening!",
+            "thank you so much!",
+            "appreciate the help",
+            "awesome, thanks a lot",
+            "got it, cheers!",
+            "that's super helpful, thanks",
+            "hello!",
+            "sounds great, thank you",
+            "nice, appreciate it",
+        ],
+        "va" => &[
+            "hey, good day!",
+            "hi there",
+            "many thanks!",
+            "much appreciated",
+            "cheers for that",
+            "cool, thank you",
+        ],
+        _ => &[
+            "howdy!",
+            "hey, how are you?",
+            "thanks a bunch!",
+            "really appreciate your help",
+            "perfect, thanks",
+            "great, got it",
+        ],
+    };
+    let general_qa: &[&str] = match pool.split_tag {
+        "tr" => &[
+            "what's the forecast for {city} this weekend?",
+            "is it going to rain in {city} tomorrow?",
+            "explain how inflation works in simple terms",
+            "how does an index fund differ from an ETF?",
+            "why is the sky blue?",
+            "what's the difference between baking soda and baking powder?",
+            "give me a quick primer on sleep cycles",
+            "how do solar panels convert sunlight into electricity?",
+            "what's a healthy resting heart rate for adults?",
+            "summarize the Pomodoro technique",
+        ],
+        "va" => &[
+            "will it be sunny in {city} later?",
+            "explain dollar-cost averaging briefly",
+            "how do noise-canceling headphones work?",
+            "what causes jet lag?",
+            "compare cold brew and drip coffee",
+        ],
+        _ => &[
+            "how's the weather looking in {city}?",
+            "explain how credit scores are calculated",
+            "what is the 50/30/20 budgeting rule?",
+            "how does photosynthesis work?",
+            "what's the difference between aerobic and anaerobic exercise?",
+        ],
+    };
+    let advice_templates: &[&str] = match pool.split_tag {
+        "tr" => &[
+            "should I skip {workout} if my legs feel sore?",
+            "is it better to do {task} in the morning or at night?",
+            "any advice for staying consistent with {workout}?",
+            "how should I prepare for {event}?",
+            "what's a good way to stop procrastinating on {task}?",
+            "do you think I should rest before {workout} if I slept poorly?",
+        ],
+        "va" => &[
+            "should I take a rest day instead of {workout}?",
+            "what's the best time of day to tackle {task}?",
+            "how can I get more out of {event}?",
+        ],
+        _ => &[
+            "is it okay to postpone {workout} when I'm tired?",
+            "how do I stay focused during {event}?",
+            "any tips for finishing {task} faster?",
+        ],
+    };
+    let meta_questions: &[&str] = match pool.split_tag {
+        "tr" => &[
+            "can I delete old tasks later?",
+            "how do I cancel a recurring meeting?",
+            "is there a way to edit multiple reminders at once?",
+            "can you archive notes I don't need anymore?",
+            "how does undoing a change work here?",
+            "what happens if I remove a tag from a note?",
+            "can I reschedule an event after creating it?",
+            "how do I merge duplicate contacts?",
+            "is it possible to export my transactions?",
+            "can I undo a deleted task?",
+        ],
+        "va" => &[
+            "how do I delete an outdated reminder?",
+            "can I cancel a draft before saving?",
+            "is there a way to rename a tag across notes?",
+            "what happens when I trash an event?",
+            "can I edit a logged workout afterward?",
+        ],
+        _ => &[
+            "how do I remove an old calendar event?",
+            "can I bulk-update overdue tasks?",
+            "is there a way to undo my last edit?",
+            "what happens when I archive a note?",
+            "can I change the category on a past transaction?",
+        ],
+    };
+    const APPS: &[Option<&str>] = &[
+        None,
+        Some("reminders"),
+        Some("calendar"),
+        Some("notes"),
+        Some("money"),
+        Some("health"),
+    ];
+
     for i in 0..count {
         let topic = match i % 4 {
             0 => pick(pool.tasks, i),
@@ -3302,8 +3524,71 @@ fn build_s2_chat_near_miss(pool: &SplitPool, count: usize, out: &mut Vec<RawExam
             _ => pick(pool.categories, i),
         };
         let city = pick(pool.places, i + (i / 8));
-        let tmpl = pick(TEMPLATES, i);
-        let user_text = tmpl.replace("{topic}", topic).replace("{city}", city);
+        let workout = pick(pool.workouts, i);
+        let task = pick(pool.tasks, i);
+        let event = pick(pool.events, i);
+        let scope_app = APPS[(i / 6) % APPS.len()].map(str::to_owned);
+
+        let (user_text, state) = match i % 6 {
+            0 => {
+                let text = pick(greetings, i / 6).to_owned();
+                let mut st = SessionState {
+                    scope_app,
+                    ..SessionState::default()
+                };
+                if (i / 6) % 3 == 0 {
+                    st.last_reply = Some(format!("Done — updated your {topic} details."));
+                }
+                (text, st)
+            }
+            1 => {
+                let text = pick(general_qa, i / 6).replace("{city}", city);
+                (
+                    text,
+                    SessionState {
+                        scope_app,
+                        ..SessionState::default()
+                    },
+                )
+            }
+            2 => {
+                let text = pick(advice_templates, i / 6)
+                    .replace("{workout}", workout)
+                    .replace("{task}", task)
+                    .replace("{event}", event);
+                (
+                    text,
+                    SessionState {
+                        scope_app,
+                        ..SessionState::default()
+                    },
+                )
+            }
+            3 => {
+                let text = pick(meta_questions, i / 6).to_owned();
+                (
+                    text,
+                    SessionState {
+                        scope_app,
+                        ..SessionState::default()
+                    },
+                )
+            }
+            4 => {
+                let tmpl = pick(TEMPLATES, i / 6);
+                let text = tmpl.replace("{topic}", topic).replace("{city}", city);
+                (text, SessionState::default())
+            }
+            _ => {
+                let text = pick(greetings, (i / 6) + 3).to_owned();
+                let st = SessionState {
+                    scope_app: Some("reminders".to_owned()),
+                    last_reply: Some(format!("You have 4 open tasks for {city}.")),
+                    ..SessionState::default()
+                };
+                (text, st)
+            }
+        };
         out.push(RawExample {
             slice: Slice::S2,
             pair: None,
@@ -3313,7 +3598,7 @@ fn build_s2_chat_near_miss(pool: &SplitPool, count: usize, out: &mut Vec<RawExam
             ocr_lines: Vec::new(),
             image_card: None,
             ceix_hits: Vec::new(),
-            state: SessionState::default(),
+            state,
             catalog_override: None,
             target_ir: "chat()".to_owned(),
             standard_catalog: true,
@@ -3346,6 +3631,34 @@ fn split_cancel_phrases(split_tag: &str) -> &'static [&'static str] {
             "don't do that",
             "abort that draft",
             "drop this draft",
+        ],
+    }
+}
+
+fn split_undo_phrases(split_tag: &str) -> &'static [&'static str] {
+    match split_tag {
+        "tr" => &[
+            "never mind, undo that",
+            "actually undo my last action",
+            "revert that last change",
+            "undo what I just did",
+            "roll that back",
+            "take back the last change",
+            "oops undo that",
+        ],
+        "va" => &[
+            "never mind undo that change",
+            "reverse the last edit",
+            "undo the previous action",
+            "please roll back my last change",
+            "go back and undo that",
+        ],
+        _ => &[
+            "actually revert that",
+            "undo the most recent change",
+            "never mind, roll that back",
+            "take that last action back",
+            "revert my last update",
         ],
     }
 }
@@ -4376,7 +4689,7 @@ fn build_s11_schema_mutations(
         let person = pick(pool.people_a, i);
         let city = pick(pool.places, i);
 
-        if i % 2 == 0 {
+        if i % 3 == 0 {
             if let Some(card) = mutated.actions.iter_mut().find(|a| a.op == "task.add") {
                 card.op = "todo_item.insert".to_owned();
                 for f in &mut card.fields {
@@ -4409,7 +4722,7 @@ fn build_s11_schema_mutations(
                 standard_catalog: false,
                 pre_grounded: None,
             });
-        } else {
+        } else if i % 3 == 1 {
             if let Some(card) = mutated.actions.iter_mut().find(|a| a.op == "touch.log") {
                 card.op = "interaction.record".to_owned();
                 for f in &mut card.fields {
@@ -4446,6 +4759,193 @@ fn build_s11_schema_mutations(
                 standard_catalog: false,
                 pre_grounded: None,
             });
+        } else {
+            let mut custom = base_catalog.clone();
+            let sub = (i / 3) % 3;
+            let when = if (i / 9) % 2 == 0 { "today" } else { dt };
+            match sub {
+                0 => {
+                    let herb = match (pool.split_tag, (i / 9) % 3) {
+                        ("tr", 0) => "basil pot",
+                        ("tr", 1) => "rosemary bush",
+                        ("tr", _) => "fern planter",
+                        ("va", 0) => "mint planter",
+                        ("va", 1) => "sage pot",
+                        ("va", _) => "orchid pot",
+                        (_, 0) => "thyme planter",
+                        (_, 1) => "aloe pot",
+                        _ => "cactus pot",
+                    };
+                    custom.actions.push(ActionCard {
+                        op: "garden.log_care".to_owned(),
+                        app: "garden".to_owned(),
+                        command: "garden.log_care".to_owned(),
+                        gloss: "record watering or fertilizing a garden plant".to_owned(),
+                        destructive: false,
+                        fields: vec![
+                            FieldCard {
+                                name: "item_id".to_owned(),
+                                field_type: FieldType::EntityRef,
+                                required: true,
+                                cue: None,
+                            },
+                            FieldCard {
+                                name: "action".to_owned(),
+                                field_type: FieldType::Enum(vec![
+                                    "water".to_owned(),
+                                    "prune".to_owned(),
+                                    "feed".to_owned(),
+                                ]),
+                                required: true,
+                                cue: Some(
+                                    "water(watered)|prune(trimmed)|feed(fertilized)".to_owned(),
+                                ),
+                            },
+                            FieldCard {
+                                name: "day".to_owned(),
+                                field_type: FieldType::Date,
+                                required: false,
+                                cue: None,
+                            },
+                        ],
+                    });
+                    out.push(RawExample {
+                        slice: Slice::S11,
+                        pair: None,
+                        thread_id: None,
+                        turn_index: None,
+                        user_text: format!("watered the {herb} {when}"),
+                        ocr_lines: Vec::new(),
+                        image_card: None,
+                        ceix_hits: vec![hit(&format!("gd-s11-{i}"), "garden_item", herb, true)],
+                        state: SessionState {
+                            scope_app: Some("garden".to_owned()),
+                            ..SessionState::default()
+                        },
+                        catalog_override: Some(custom),
+                        target_ir: "do(garden.log_care(item_id=@e1, action=water, day=@d1))"
+                            .to_owned(),
+                        standard_catalog: false,
+                        pre_grounded: None,
+                    });
+                }
+                1 => {
+                    let companion = match (pool.split_tag, (i / 9) % 3) {
+                        ("tr", 0) => "Milo",
+                        ("tr", 1) => "Biscuit",
+                        ("tr", _) => "Pepper",
+                        ("va", 0) => "Otis",
+                        ("va", 1) => "Hazel",
+                        ("va", _) => "Waffles",
+                        (_, 0) => "Ziggy",
+                        (_, 1) => "Clover",
+                        _ => "Mochi",
+                    };
+                    custom.actions.push(ActionCard {
+                        op: "animal.log_dose".to_owned(),
+                        app: "animals".to_owned(),
+                        command: "animal.log_dose".to_owned(),
+                        gloss: "record a medication or supplement dose for an animal".to_owned(),
+                        destructive: false,
+                        fields: vec![
+                            FieldCard {
+                                name: "animal_id".to_owned(),
+                                field_type: FieldType::EntityRef,
+                                required: true,
+                                cue: None,
+                            },
+                            FieldCard {
+                                name: "treatment".to_owned(),
+                                field_type: FieldType::Enum(vec![
+                                    "vitamin".to_owned(),
+                                    "allergy".to_owned(),
+                                    "joint".to_owned(),
+                                ]),
+                                required: true,
+                                cue: Some(
+                                    "vitamin(chew,vitamin)|allergy(allergy)|joint(joint)"
+                                        .to_owned(),
+                                ),
+                            },
+                            FieldCard {
+                                name: "given_on".to_owned(),
+                                field_type: FieldType::Date,
+                                required: false,
+                                cue: None,
+                            },
+                        ],
+                    });
+                    out.push(RawExample {
+                        slice: Slice::S11,
+                        pair: None,
+                        thread_id: None,
+                        turn_index: None,
+                        user_text: format!("gave {companion} a vitamin chew {when}"),
+                        ocr_lines: Vec::new(),
+                        image_card: None,
+                        ceix_hits: vec![hit(&format!("an-s11-{i}"), "animal", companion, true)],
+                        state: SessionState {
+                            scope_app: Some("animals".to_owned()),
+                            ..SessionState::default()
+                        },
+                        catalog_override: Some(custom),
+                        target_ir:
+                            "do(animal.log_dose(animal_id=@e1, treatment=vitamin, given_on=@d1))"
+                                .to_owned(),
+                        standard_catalog: false,
+                        pre_grounded: None,
+                    });
+                }
+                _ => {
+                    let book = pick(pool.notes, i);
+                    let pages = 20 + (i % 6) * 5;
+                    custom.actions.push(ActionCard {
+                        op: "book_log.record".to_owned(),
+                        app: "reading".to_owned(),
+                        command: "book_log.record".to_owned(),
+                        gloss: "record pages read in a book".to_owned(),
+                        destructive: false,
+                        fields: vec![
+                            FieldCard {
+                                name: "book_id".to_owned(),
+                                field_type: FieldType::EntityRef,
+                                required: true,
+                                cue: None,
+                            },
+                            FieldCard {
+                                name: "pages".to_owned(),
+                                field_type: FieldType::Number,
+                                required: true,
+                                cue: None,
+                            },
+                            FieldCard {
+                                name: "on".to_owned(),
+                                field_type: FieldType::Date,
+                                required: false,
+                                cue: None,
+                            },
+                        ],
+                    });
+                    out.push(RawExample {
+                        slice: Slice::S11,
+                        pair: None,
+                        thread_id: None,
+                        turn_index: None,
+                        user_text: format!("read {pages} pages of {book} {when}"),
+                        ocr_lines: Vec::new(),
+                        image_card: None,
+                        ceix_hits: vec![hit(&format!("bk-s11-{i}"), "book", book, true)],
+                        state: SessionState {
+                            scope_app: Some("reading".to_owned()),
+                            ..SessionState::default()
+                        },
+                        catalog_override: Some(custom),
+                        target_ir: "do(book_log.record(book_id=@e1, pages=@n1, on=@d1))".to_owned(),
+                        standard_catalog: false,
+                        pre_grounded: None,
+                    });
+                }
+            }
         }
     }
 }
@@ -4490,6 +4990,7 @@ fn build_s12_multiturn_state(pool: &SplitPool, count: usize, out: &mut Vec<RawEx
         });
 
         // Turn 2: undo()
+        let undos = split_undo_phrases(pool.split_tag);
         let st_undo = SessionState {
             last_undo_calls: vec![ActCall {
                 op: "entity.trash".to_owned(),
@@ -4498,12 +4999,17 @@ fn build_s12_multiturn_state(pool: &SplitPool, count: usize, out: &mut Vec<RawEx
             last_undo_summary: Some(format!("Added {event}")),
             ..SessionState::default()
         };
+        let undo_text = if t % 2 == 0 {
+            pick(undos, t / 2).to_owned()
+        } else {
+            format!("Undo that {event} change in {city}")
+        };
         out.push(RawExample {
             slice: Slice::S12,
             pair: None,
             thread_id: Some(tid.clone()),
             turn_index: Some(2),
-            user_text: format!("Undo that {event} change in {city}"),
+            user_text: undo_text,
             ocr_lines: Vec::new(),
             image_card: None,
             ceix_hits: Vec::new(),
