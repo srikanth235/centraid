@@ -4593,14 +4593,18 @@ impl RoomScreen for PeopleTrash {
                     } else {
                         row.title.clone()
                     };
-                    blocks::trash_row(
+                    let mut drawn = blocks::trash_row(
                         &mut b.sel,
                         &format!("trash/{}", row.id),
                         &title,
                         &meta,
                         Handler::Act(Act::new("entity.restore", json!({ "ids": [row.id] }))),
                         Handler::Open(format!("people/trash/purge/{}", row.id)),
-                    )
+                    );
+                    if row.kind == "list" {
+                        drawn.mark = Some(blocks::glyph_mark("List", "people"));
+                    }
+                    drawn
                 })
                 .collect();
             let empty_action = blocks::destructive(
@@ -4715,7 +4719,7 @@ impl RoomScreen for EmptyTrashConfirm {
         if tag == "empty:yes" {
             let act = Act::new(
                 "entity.empty_trash",
-                json!({ "kind": "person", "with_kind": "touch" }),
+                json!({ "kinds": ["person", "touch", "list"] }),
             );
             return match e.door.act(&act) {
                 Ok(_) => Outcome::pop(),

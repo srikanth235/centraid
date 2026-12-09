@@ -3448,7 +3448,7 @@ impl RoomScreen for EmptyTrashConfirm {
         if tag == "confirm" {
             let act = Act::new(
                 "entity.empty_trash",
-                json!({ "kinds": ["note", "notebook", "list"] }),
+                json!({ "kinds": ["note", "notebook"] }),
             );
             return match e.door.act(&act) {
                 Ok(done) => {

@@ -2585,7 +2585,7 @@ impl RoomScreen for TaskDetailRoom {
             &mut b.sel,
         );
 
-        let mut hero = blocks::hero(&task.title).leading();
+        let mut hero = blocks::hero(&task.title).leading().carded();
         if let Some(desc) = task.description.as_deref().filter(|s| !s.is_empty()) {
             hero = hero.line(desc);
         }
@@ -2691,6 +2691,7 @@ impl RoomScreen for TaskDetailRoom {
                     Handler::Open(edit.clone()),
                 )
                 .trailing(&early, wire::RoomTone::Neutral)
+                .chevron()
                 .mark(blocks::glyph_mark("Bell", "slate"))
                 .into_block(),
             );
@@ -2707,6 +2708,7 @@ impl RoomScreen for TaskDetailRoom {
                 Handler::Open(edit.clone()),
             )
             .trailing(&repeat, wire::RoomTone::Neutral)
+            .chevron()
             .mark(blocks::glyph_mark("Repeat", "slate"))
             .into_block(),
         );
@@ -2714,6 +2716,7 @@ impl RoomScreen for TaskDetailRoom {
             when.push(
                 blocks::still_row(&mut b.sel, "when/scheduled", &words::fact_scheduled(EN))
                     .trailing(&civil::long_day(EN, sched), wire::RoomTone::Neutral)
+                    .chevron()
                     .mark(blocks::glyph_mark("CalendarBlank", "slate"))
                     .into_block(),
             );
@@ -2733,6 +2736,7 @@ impl RoomScreen for TaskDetailRoom {
             when.push(
                 blocks::still_row(&mut b.sel, "when/location", &words::fact_location(EN))
                     .trailing(&place, wire::RoomTone::Neutral)
+                    .chevron()
                     .mark(blocks::glyph_mark("MapPin", "slate"))
                     .into_block(),
             );
@@ -2771,6 +2775,7 @@ impl RoomScreen for TaskDetailRoom {
                     Handler::Open(format!("reminders/list/{}", pm.id)),
                 )
                 .trailing(&pm.title, wire::RoomTone::Neutral)
+                .chevron()
                 .mark(blocks::glyph_mark(glyph_icon, hue))
                 .into_block(),
             );
@@ -2794,6 +2799,7 @@ impl RoomScreen for TaskDetailRoom {
                 Handler::Open(edit.clone()),
             )
             .trailing(&priority_label(task.priority), wire::RoomTone::Neutral)
+            .chevron()
             .mark(blocks::glyph_mark("Flag", "rose"))
             .into_block(),
         );
@@ -2813,6 +2819,7 @@ impl RoomScreen for TaskDetailRoom {
                 Handler::Open(super::organize::route(std::slice::from_ref(&self.id))),
             )
             .trailing(&tags.join(" "), wire::RoomTone::Neutral)
+            .chevron()
             .mark(blocks::glyph_mark("Hash", "slate"))
             .into_block(),
         );
