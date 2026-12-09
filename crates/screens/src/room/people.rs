@@ -616,6 +616,7 @@ impl Circle {
             )
             .trailing(&words::tab_touch(EN), wire::RoomTone::Accent)
             .mark(blocks::glyph_mark("Activity", "people"))
+            .boxed("people")
             .into_block(),
         )
     }
@@ -797,6 +798,9 @@ fn roster_row(
     .mark(avatar(&person.title, &person.id))
     .meta(&meta)
     .meta_accent(&accent_run);
+    if my_card {
+        row = row.boxed("neutral");
+    }
     if person.starred_at.is_some() {
         row = row
             .starred()
@@ -914,28 +918,28 @@ impl RoomScreen for TouchPage {
                 "tile/people",
                 words::tile_people(EN),
                 counted_people(b, &circle),
-                glyph("Users", "people"),
+                wire::RoomGlyph::default(),
                 true,
             ),
             (
                 "tile/reconnect",
                 words::tile_reconnect(EN),
                 due.len(),
-                glyph("Activity", "people"),
+                wire::RoomGlyph::default(),
                 false,
             ),
             (
                 "tile/upcoming",
                 words::tile_upcoming(EN),
                 circle.upcoming.len(),
-                glyph("Calendar", "people"),
+                wire::RoomGlyph::default(),
                 false,
             ),
             (
                 "tile/starred",
                 words::tile_starred(EN),
                 circle.starred(),
-                glyph("Star", "people"),
+                wire::RoomGlyph::default(),
                 false,
             ),
         ];
@@ -1145,7 +1149,7 @@ fn import_page(b: &mut Build<'_>, key: &str, pending: &PendingPeopleImport) -> w
     ));
     content.push(blocks::action_stack(actions));
     let band = people_band(b, key);
-    room(wire::RoomKind::AppPlace, key)
+    room(wire::RoomKind::AppPlace, &format!("{key}/import"))
         .title(&words::import_review_title(EN))
         .band(band)
         .ready(content)
@@ -1505,7 +1509,7 @@ impl RoomScreen for PeopleList {
             }
             let counted = counted_people(b, &circle);
             if counted > 0 {
-                out.push(blocks::prose(&circle.footer(counted)));
+                out.push(blocks::footer(&circle.footer(counted)));
             }
             out
         };

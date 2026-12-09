@@ -697,6 +697,8 @@ message RoomRow {
   string meta_person = 80;
   // A repeat glyph beside the meta line.
   bool repeats = 81;
+  // The row is a rounded block of its own; a hue key tints it ("neutral" is the card colour).
+  string box_hue = 82;
 }
 
 message RoomSection {
@@ -1020,6 +1022,8 @@ message RoomProse {
   RoomMark mark = 5;
   // A tap on the words opens them for editing in place (a text document's page). Empty: read only.
   string edit_selector_id = 6;
+  // A footer count, centred under its list.
+  bool centred = 7;
 }
 
 enum RoomRichLineKind {

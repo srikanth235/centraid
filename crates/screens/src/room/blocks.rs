@@ -425,6 +425,12 @@ impl Row {
 
     /// The meta line ends in a run drawn in the app's colour.
     #[must_use]
+    pub fn boxed(mut self, hue: &str) -> Self {
+        self.0.box_hue = hue.to_owned();
+        self
+    }
+
+    #[must_use]
     pub fn repeats(mut self) -> Self {
         self.0.repeats = true;
         self
@@ -741,6 +747,15 @@ pub fn prose(text: &str) -> wire::RoomBlock {
         text: text.to_owned(),
         spans: Vec::new(),
         rich: Vec::new(),
+        ..Default::default()
+    }))
+}
+
+#[must_use]
+pub fn footer(text: &str) -> wire::RoomBlock {
+    block(B::Prose(wire::RoomProse {
+        text: text.to_owned(),
+        centred: true,
         ..Default::default()
     }))
 }
