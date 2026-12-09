@@ -1349,7 +1349,6 @@ fn a_second_gateway_is_refused_after_local_originals_are_freed() {
 
 #[test]
 fn gateway_notes_persist_across_core_reopen() {
-    let _alone = crate::common::backup_memory_lock();
     let _guard = backup_memory_lock();
     let gw = gateway();
     let dir = tempfile::tempdir().expect("a directory");

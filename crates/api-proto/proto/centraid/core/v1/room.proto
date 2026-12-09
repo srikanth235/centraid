@@ -297,6 +297,9 @@ message RoomPhotoCrop {
   string hint = 11;
   // "Straighten +3°".
   string straighten_label = 12;
+  // This block draws only the straighten slider, no photo (it sits after the ratio and the summary);
+  // the block above it draws the photo without a slider (its `straighten_label` is empty).
+  bool slider_only = 13;
 }
 
 // AN ITEM'S TAGS AS CHIPS (Photos' details, an editor): each tag a chip, with a remove where it can
