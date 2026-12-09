@@ -1387,7 +1387,9 @@ impl RoomScreen for MetricRoom {
             )],
             &mut b.sel,
         );
+        let band = health_band(b, HEALTH);
         let frame = room(wire::RoomKind::PushedPage, &self.key())
+            .band(band)
             .title(&label_words)
             .back(&mut b.sel, &words::tab_summary(EN))
             .menu_key(
@@ -2107,11 +2109,10 @@ impl RoomScreen for WorkoutsRoom {
                         },
                     )
                     .meta(&parts.join(" · "))
-                    .mark(blocks::initials_mark(
-                        &w.type_title.to_uppercase(),
-                        "health",
-                        false,
-                    ));
+                    .mark(blocks::glyph_mark("Gym", "health"));
+                    if !selecting {
+                        row = row.chevron();
+                    }
                     if selecting {
                         row = row.picking(b.ui.is_picked(id));
                     } else {
@@ -2136,8 +2137,21 @@ impl RoomScreen for WorkoutsRoom {
 
         let selection = workout_selection_actions(&mut b.sel, &picked, Some(unstar));
         let selected_count = shared::selected_count(EN, picked.len() as u64);
+        let subtitle = if first::following(b.door, "health") && !first::refused(b.door, "health") {
+            let store = store_name(b.door);
+            fill(
+                &words::read_from(EN),
+                &[
+                    ("day", &crate::kit::civil::long_day(EN, &b.door.today())),
+                    ("store", &store),
+                ],
+            )
+        } else {
+            String::new()
+        };
         room(wire::RoomKind::AppPlace, WORKOUTS)
             .title(&words::workouts_title(EN))
+            .subtitle(&subtitle)
             .key(
                 &mut b.sel,
                 "key/add",
@@ -3172,9 +3186,12 @@ impl RoomScreen for VitalsRoom {
                     y: r.value,
                     y_low: r.value2.unwrap_or(0.0),
                     y_high: if r.value2.is_some() { r.value } else { 0.0 },
-                    x_label: r.at.get(5..10).unwrap_or(&r.at).to_owned(),
+                    x_label: crate::kit::civil::short_date(EN, r.at.get(..10).unwrap_or(&r.at)),
                     y_label: formatted.clone(),
-                    a11y_label: format!("{}: {formatted}", r.at.get(..10).unwrap_or(&r.at)),
+                    a11y_label: format!(
+                        "{}: {formatted}",
+                        crate::kit::civil::short_date(EN, r.at.get(..10).unwrap_or(&r.at))
+                    ),
                 }
             })
             .collect();
@@ -3230,8 +3247,11 @@ impl RoomScreen for VitalsRoom {
                 .map(|r| {
                     let formatted = fmt_metric_value(units, &r.metric, &r.unit, r.value, r.value2);
                     let meta = match r.context.as_deref() {
-                        Some(ctx) => format!("{} · {ctx}", r.at.get(..10).unwrap_or(&r.at)),
-                        None => r.at.get(..10).unwrap_or(&r.at).to_owned(),
+                        Some(ctx) => format!(
+                            "{} · {ctx}",
+                            crate::kit::civil::short_date(EN, r.at.get(..10).unwrap_or(&r.at))
+                        ),
+                        None => crate::kit::civil::short_date(EN, r.at.get(..10).unwrap_or(&r.at)),
                     };
                     blocks::row(
                         &mut b.sel,

@@ -58,7 +58,7 @@ catalog! {
     plain tile_empty_calendar = ("Connect your calendar", "Connect your calendar");
     plain tile_empty_docs = ("Add a document", "Add a document");
     plain tile_empty_health = ("Connect Apple Health", "Connect Apple Health");
-    plain tile_empty_health_connect = ("Connect health data", "Connect health data");
+    plain tile_empty_health_connect = ("Connect Health", "Connect Health");
     plain tile_empty_locker = ("Set up Locker", "Set up Locker");
     plain tile_empty_money = ("Import a statement", "Import a statement");
     plain tile_empty_notes = ("Write your first note", "Write your first note");
