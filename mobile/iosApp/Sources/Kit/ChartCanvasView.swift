@@ -454,7 +454,7 @@ struct ChartCanvasView: View {
             let anchorX = leadingOffset + layout.horizontalInset + xFraction * usable
             Text(label)
                 .kitType(.meta)
-                .fontWeight(.semibold)
+                .kitStrong()
                 .monospacedDigit()
                 .kitHeld()
                 .foregroundStyle(Theme.color("textInv", scheme))

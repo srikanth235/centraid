@@ -43,7 +43,7 @@ struct RoomLockupBar: View {
                         .accessibilityIdentifier("home-status-separator")
                     Text(lockup.statusVerb)
                         .centraidType("mono")
-                        .fontWeight(.bold)
+                        .kitStrong()
                         .lineLimit(1)
                         .fixedSize()
                         .foregroundStyle(Surface.ink)

@@ -760,6 +760,9 @@ private struct PhotoViewerView: View {
             .onChange(of: viewer.index) { _, _ in
                 resetZoom()
             }
+            .onChange(of: detailsOpen) { _, open in
+                if open { chromeHidden = false }
+            }
             .task(id: PhotoGridMath.slideshowTaskID(enabled: viewer.slideshow, index: viewer.index)) {
                 guard viewer.slideshow, viewer.count > 1 else { return }
                 while !Task.isCancelled {
@@ -810,7 +813,7 @@ private struct PhotoViewerView: View {
                 toggleDoubleTapZoom()
             }
             .onTapGesture {
-                guard !viewer.slideshow else { return }
+                guard !viewer.slideshow, !detailsOpen else { return }
                 withAnimation(.easeInOut(duration: 0.2)) { chromeHidden.toggle() }
             }
             .gesture(
@@ -937,7 +940,7 @@ private struct PhotoViewerView: View {
             VStack(spacing: 1) {
                 Text(viewer.title)
                     .kitType(.row)
-                    .fontWeight(.semibold)
+                    .kitStrong()
                     .foregroundStyle(Surface.ink)
                     .lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
@@ -1039,12 +1042,22 @@ private struct PhotoLibraryScroll: ViewModifier {
 
     func body(content: Content) -> some View {
         if library {
-            content
-                .defaultScrollAnchor(.bottom)
+            anchored(content)
                 .contentMargins(.top, inset, for: .scrollContent)
                 .scrollClipDisabled()
         } else {
             content
+        }
+    }
+
+    /// A SHORT LIBRARY (a filter that keeps four photos) starts under the header, not at the foot: only the
+    /// opening offset is the newest photo.
+    @ViewBuilder
+    private func anchored(_ content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.defaultScrollAnchor(.bottom, for: .initialOffset)
+        } else {
+            content.defaultScrollAnchor(.bottom)
         }
     }
 }

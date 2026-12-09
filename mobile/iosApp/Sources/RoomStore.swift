@@ -3753,6 +3753,7 @@ final class RoomStore: ObservableObject {
             } else if shown.room.kind == .stage {
                 stage = shown
             } else {
+                sheet = nil
                 var stack = stacks[tab] ?? []
                 if let idx = stack.lastIndex(where: { $0.instance == shown.instance }) {
                     stack[idx] = shown

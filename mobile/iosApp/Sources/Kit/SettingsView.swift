@@ -185,7 +185,7 @@ private struct SettingsRowView: View {
         case "initial":
             Text(row.initial)
                 .kitType(.row)
-                .fontWeight(.bold)
+                .kitStrong()
                 .foregroundStyle(AppAccent.shell.onFill)
                 .kitScaledSquare(32, relativeTo: .body)
                 .background(AppAccent.shell.fill, in: Circle())

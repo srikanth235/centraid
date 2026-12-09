@@ -330,6 +330,8 @@ impl AssistChatState {
         if plan.stand() == wire::AssistStand::NeedsModel {
             return Some(if self.ask_cellular {
                 P::AskMobileData
+            } else if plan.update_needed && plan.offer_bytes == 0 {
+                P::LoadFailed
             } else if plan.update_needed {
                 P::UpdateNeeded
             } else {
@@ -449,6 +451,7 @@ impl AssistChatState {
                 });
             }
             P::UpdateNeeded => {
+                setup.icon = "Refresh".to_owned();
                 setup.title = words::update_needed_title(EN);
                 setup.body = fill(&words::update_needed_body(EN), &[("size", &size)]);
                 setup.actions = vec![wifi(sel), mobile(sel)];

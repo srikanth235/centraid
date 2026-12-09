@@ -590,7 +590,7 @@ struct RoomSectionBlock: View {
         case .day:
             Text(section.heading)
                 .kitType(.row)
-                .fontWeight(.bold)
+                .kitStrong()
                 .foregroundStyle(headingInk(Surface.ink))
                 .accessibilityAddTraits(.isHeader)
         case .eyebrow:
@@ -601,7 +601,7 @@ struct RoomSectionBlock: View {
         default:
             Text(section.heading)
                 .kitType(.row)
-                .fontWeight(.semibold)
+                .kitStrong()
                 .foregroundStyle(headingInk(KitHue.appId(section.hueKey).map { AppAccent($0).text } ?? Surface.meta))
                 .accessibilityAddTraits(.isHeader)
         }
@@ -639,7 +639,7 @@ struct RoomSectionBlock: View {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(section.heading)
                     .kitType(.row)
-                    .fontWeight(.bold)
+                    .kitStrong()
                     .foregroundStyle(headingInk(Surface.ink))
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
@@ -759,7 +759,11 @@ private struct RoomRowBox: ViewModifier {
             content
         } else {
             content
-                .background(hueKey == "neutral" ? Surface.card : (KitHue.color(hueKey, scheme: scheme) ?? accent.fill).opacity(0.14))
+                .background(
+                    hueKey == "neutral" ? Surface.card
+                        : hueKey == "amber" ? StateColor.amber.tint
+                        : (KitHue.color(hueKey, scheme: scheme) ?? accent.fill).opacity(0.14)
+                )
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .padding(.horizontal, CentraidGeometry.pageMargin)
                 .padding(.vertical, 4)
@@ -1494,7 +1498,7 @@ struct RoomChoiceBlock: View {
                     HStack(spacing: 4) {
                         Text(current)
                             .kitType(.row)
-                            .fontWeight(.semibold)
+                            .kitStrong()
                         CentraidIconView(iconKey: "ChevronDown", tint: Surface.ink, size: 12)
                     }
                     .foregroundStyle(Surface.ink)
@@ -1700,7 +1704,7 @@ struct RoomFigureBlock: View {
         } else if !figure.value.isEmpty {
             Text(figure.value)
                 .kitType(figure.compact ? .row : .title)
-                .fontWeight(figure.compact ? .bold : nil)
+                .kitStrong(figure.compact)
                 .modifier(RoomFigureDigits(mono: figure.mono))
                 .foregroundStyle(valueColor)
         }
@@ -1765,7 +1769,7 @@ struct RoomFigureBlock: View {
                                     .foregroundStyle(Surface.meta)
                                 Text(column.value)
                                     .kitType(.row)
-                                    .fontWeight(.semibold)
+                                    .kitStrong()
                                     .monospacedDigit()
                                     .foregroundStyle(RoomToneStyle.color(column.tone, scheme: scheme, accent: accent))
                             }
@@ -2229,7 +2233,7 @@ struct RoomTilesBlock: View {
                         }
                         Text(tile.label)
                             .kitType(.row)
-                            .fontWeight(.semibold)
+                            .kitStrong()
                             .foregroundStyle(Surface.ink)
                             .fixedSize(horizontal: false, vertical: true)
                         if !tile.subtitle.isEmpty {
@@ -2289,7 +2293,7 @@ struct RoomTrashBlock: View {
                 Button { onTap(trash.emptyTrash.selectorID) } label: {
                     Text(trash.emptyTrash.label)
                         .kitType(.row)
-                        .fontWeight(.semibold)
+                        .kitStrong()
                         .foregroundStyle(StateColor.red.text)
                         .frame(minHeight: CentraidGeometry.targetMinCoarse)
                         .contentShape(Rectangle())
@@ -2329,7 +2333,7 @@ private struct TrashRowView: View {
                 Button { onTap(row.restoreSelectorID) } label: {
                     Text(KitWords.TRASH_RESTORE)
                         .kitType(.row)
-                        .fontWeight(.semibold)
+                        .kitStrong()
                         .foregroundStyle(accent)
                         .frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
                         .contentShape(Rectangle())
@@ -2502,7 +2506,7 @@ private struct RoomDocCardView: View {
                             Text(card.badge)
                                 .kitType(.badge)
                                 .kitHeld()
-                                .fontWeight(.bold)
+                                .kitStrong()
                                 .foregroundStyle(Surface.page)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)

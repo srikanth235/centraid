@@ -749,7 +749,28 @@ impl Rooms {
             .map(|entry| std::mem::take(&mut entry.outbox))
             .unwrap_or_default();
         let shown = match nav {
-            Nav::Push(key) => self.open(door, &key, tab, false)?,
+            Nav::Push(key) => {
+                let from_sheet = self
+                    .stacks
+                    .get(tab)
+                    .and_then(|stack| stack.get(from))
+                    .and_then(|entry| entry.last.as_ref())
+                    .is_some_and(|room| room.kind() == wire::RoomKind::Sheet);
+                let opened = self.open(door, &key, tab, false)?;
+                if from_sheet
+                    && !matches!(
+                        opened.room.kind(),
+                        wire::RoomKind::Sheet | wire::RoomKind::Stage
+                    )
+                    && let Some(stack) = self.stacks.get_mut(tab)
+                    && from + 2 == stack.len()
+                {
+                    stack.remove(from);
+                    self.shown(tab, Move::Push)
+                } else {
+                    opened
+                }
+            }
             Nav::Ask(question) => self.open_with_term(
                 door,
                 super::chat::CHAT,

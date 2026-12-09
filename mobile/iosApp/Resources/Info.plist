@@ -59,7 +59,7 @@
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Centraid listens while you dictate a question to Chat, and the words are made on this phone and never leave it.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Centraid backs up your camera roll into your own vault.</string>
+	<string>Centraid backs up your photos into your own vault.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
 	<string>Centraid copies your open reminders into Reminders, in your own vault on this phone.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

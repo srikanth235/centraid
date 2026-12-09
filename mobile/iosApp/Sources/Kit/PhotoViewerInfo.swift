@@ -49,7 +49,7 @@ struct PhotoViewerInfoPanel: View {
                 Button { callbacks.tap(viewer.info.adjust.selectorID) } label: {
                     Text(viewer.info.adjust.label)
                         .kitType(.row)
-                        .fontWeight(.semibold)
+                        .kitStrong()
                         .foregroundStyle(AppAccent("photos").text)
                         .frame(minHeight: CentraidGeometry.targetMinCoarse)
                         .contentShape(Rectangle())
@@ -67,7 +67,7 @@ struct PhotoViewerInfoPanel: View {
                 if !camera.model.isEmpty {
                     Text(camera.model)
                         .kitType(.row)
-                        .fontWeight(.semibold)
+                        .kitStrong()
                         .foregroundStyle(Surface.ink)
                 } else if !camera.sizeLine.isEmpty {
                     Text(camera.sizeLine)

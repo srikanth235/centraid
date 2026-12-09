@@ -30,6 +30,25 @@ struct PhotoCropCanvasView: View {
     }
 
     var body: some View {
+        Group {
+            if crop.sliderOnly {
+                straightenCard
+            } else {
+                cropStage
+            }
+        }
+        .onAppear { straighten = Double(crop.straighten) }
+        .onChange(of: crop.straighten) { _, value in straighten = Double(value) }
+        .task(id: crop.photo.ref) {
+            guard !crop.sliderOnly, let resolve = callbacks.photoPaths,
+                  RoomStore.isOpaquePhotoReference(crop.photo.ref) else { return }
+            let loaded = await resolve([crop.photo.ref])
+            guard !Task.isCancelled else { return }
+            path = loaded[crop.photo.ref]
+        }
+    }
+
+    private var cropStage: some View {
         VStack(spacing: 12) {
             if !crop.sliderOnly, !crop.hint.isEmpty {
                 Text(crop.hint)
@@ -45,7 +64,7 @@ struct PhotoCropCanvasView: View {
                     CropShade(frame: frame, crop: live)
                         .fill(Color.black.opacity(0.5), style: FillStyle(eoFill: true))
                         .allowsHitTesting(false)
-                    CropFrame(showsThirds: adjusting)
+                    CropFrame(showsThirds: true)
                         .frame(width: live.width, height: live.height)
                         .offset(x: live.minX, y: live.minY)
                         .allowsHitTesting(false)
@@ -58,32 +77,28 @@ struct PhotoCropCanvasView: View {
                 .accessibilityIdentifier(crop.selectorID)
             }
             .frame(minHeight: 240)
-            }
-            if !crop.straightenLabel.isEmpty {
-            VStack(spacing: 4) {
-                Text(crop.straightenLabel)
-                    .kitType(.meta)
-                    .monospacedDigit()
-                    .foregroundStyle(Surface.body)
-                Slider(value: $straighten, in: -15...15, step: 1) { editing in
-                    if !editing { send(committed, straighten: Int32(straighten)) }
-                }
-                .tint(accent.fill)
-                .accessibilityLabel(crop.straightenLabel)
-                .accessibilityIdentifier("\(crop.selectorID)-straighten")
-            }
-            .padding(.horizontal, CentraidGeometry.pageMargin)
-            }
         }
         .padding(.vertical, 8)
-        .onAppear { straighten = Double(crop.straighten) }
-        .onChange(of: crop.straighten) { _, value in straighten = Double(value) }
-        .task(id: crop.photo.ref) {
-            guard let resolve = callbacks.photoPaths, RoomStore.isOpaquePhotoReference(crop.photo.ref) else { return }
-            let loaded = await resolve([crop.photo.ref])
-            guard !Task.isCancelled else { return }
-            path = loaded[crop.photo.ref]
+    }
+
+    private var straightenCard: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(crop.straightenLabel)
+                .kitType(.row)
+                .monospacedDigit()
+                .foregroundStyle(Surface.ink)
+            Slider(value: $straighten, in: -15...15, step: 1) { editing in
+                if !editing { send(committed, straighten: Int32(straighten)) }
+            }
+            .tint(accent.fill)
+            .accessibilityLabel(crop.straightenLabel)
+            .accessibilityIdentifier("\(crop.selectorID)-straighten")
         }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .kitBorderedCard()
+        .padding(.horizontal, CentraidGeometry.pageMargin)
+        .padding(.vertical, 8)
     }
 
     /// The turned photo fitted in the canvas, centred, with a margin.

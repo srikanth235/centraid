@@ -141,7 +141,7 @@ struct RoomNoticeBlock: View {
                 }
                 Text(notice.title)
                     .kitType(.row)
-                    .fontWeight(.semibold)
+                    .kitStrong()
                     .foregroundStyle(Surface.ink)
                 if !notice.body.isEmpty {
                     Text(notice.body)

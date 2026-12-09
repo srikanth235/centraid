@@ -26,7 +26,7 @@ struct RoomChatThreadBlock: View {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     if dictation.listening {
                         ChatListeningView(label: thread.composer.listeningLabel, level: dictation.level, transcript: dictation.transcript)
-                    } else if thread.hasSetup {
+                    } else if thread.hasSetup, thread.messages.isEmpty {
                         ChatSetupView(setup: thread.setup, onTap: onTap)
                     }
                     if !thread.intro.isEmpty {
@@ -95,6 +95,9 @@ struct RoomChatThreadBlock: View {
             }
             if thread.hasBanner {
                 banner(thread.banner)
+            }
+            if thread.hasSetup, !thread.messages.isEmpty, !dictation.listening {
+                ChatSetupView(setup: thread.setup, onTap: onTap, compactTop: true)
             }
             if thread.hasComposer {
                 composerArea(thread.composer)
@@ -503,6 +506,7 @@ private struct ChatBottomEdgeKey: PreferenceKey {
 struct ChatSetupView: View {
     let setup: Centraid_Core_V1_RoomChatSetup
     let onTap: (String) -> Void
+    var compactTop = false
 
     private var progressPhase: Bool {
         setup.phase == .downloading || setup.phase == .paused || setup.phase == .waitingWifi
@@ -546,7 +550,7 @@ struct ChatSetupView: View {
             actions
         }
         .padding(.horizontal, 12)
-        .padding(.top, 72)
+        .padding(.top, compactTop ? 8 : 72)
         .frame(maxWidth: .infinity)
         .accessibilityIdentifier("chat-setup")
         .sheet(isPresented: .constant(setup.hasAsk)) {
