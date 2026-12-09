@@ -1,5 +1,7 @@
 package dev.centraid.android.health
 
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Alignment
 import dev.centraid.android.kit.AppMark
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.activity.enableEdgeToEdge
@@ -60,9 +62,11 @@ public class HealthConnectRationaleActivity : ComponentActivity() {
                             KitText(KitWords.FOLLOW_HEALTH_NOTE, KitType.Row, Surface.meta)
                         }
                         Spacer(Modifier.weight(1f))
+                        // Small and trailing, as the board draws it.
                         InkButton(
                             label = KitWords.HEALTH_CONNECT_RATIONALE_CONTINUE,
                             testTag = "health-connect-rationale-continue",
+                            modifier = Modifier.align(Alignment.End).width(160.dp),
                             onPress = ::returnToHealthMore,
                         )
                     }
