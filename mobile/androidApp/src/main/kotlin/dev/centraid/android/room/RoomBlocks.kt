@@ -338,9 +338,12 @@ internal fun RoomHeroBlock(
     modifier: Modifier = Modifier,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    // A person's head stands on People's tint.
+    val ground = appAccent().tint?.takeIf { LocalAppAccentId.current.removePrefix("app.") == "people" && !hero.carded }
     Column(
         modifier
             .fillMaxWidth()
+            .background(ground ?: Color.Transparent)
             .padding(horizontal = KitGeometry.GUTTER, vertical = 12.dp)
             .testTag("block-hero"),
         horizontalAlignment = if (hero.leading || hero.carded) Alignment.Start else Alignment.CenterHorizontally,
@@ -493,6 +496,12 @@ internal fun RoomSectionBlock(
                             section.heading,
                             style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.Bold),
                             color = section.headingInk(Surface.ink),
+                            modifier = Modifier.weight(1f).semantics { heading() },
+                        )
+                        RoomSectionStyle.ROOM_SECTION_STYLE_EYEBROW -> Text(
+                            section.heading.uppercase(),
+                            style = kitTextStyle(KitType.Meta).copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.4.sp),
+                            color = section.headingInk(Surface.meta),
                             modifier = Modifier.weight(1f).semantics { heading() },
                         )
                         else -> Text(

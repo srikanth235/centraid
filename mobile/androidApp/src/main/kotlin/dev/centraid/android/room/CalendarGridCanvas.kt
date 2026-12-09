@@ -224,14 +224,19 @@ private fun CalendarControlStrip(
                     )
                 }
             }
-            Spacer(Modifier.weight(1f))
+            // The year's hint ("Tap a month to open it") sits beside the view control.
+            if (grid.view == RoomCalendarView.ROOM_CALENDAR_VIEW_YEAR && grid.range_label.isNotEmpty()) {
+                KitText(grid.range_label, KitType.Meta, Surface.meta, Modifier.weight(1f).padding(horizontal = 8.dp), maxLines = 2)
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
             if (grid.today_selector_id.isNotEmpty()) {
                 CalendarRoundKey(grid.today_label.ifEmpty { KitWords.TODAY }, "", grid.today_selector_id, onTap)
             }
             CalendarRoundKey(grid.prev_label, "ChevronLeft", grid.prev_selector_id, onTap)
             CalendarRoundKey(grid.next_label, "ChevronRight", grid.next_selector_id, onTap)
         }
-        if (grid.range_label.isNotEmpty()) {
+        if (grid.range_label.isNotEmpty() && grid.view != RoomCalendarView.ROOM_CALENDAR_VIEW_YEAR) {
             KitText(grid.range_label, KitType.Meta, Surface.meta, maxLines = 1)
         }
         if (grid.days.isEmpty() && grid.empty_line.isNotEmpty()) {
