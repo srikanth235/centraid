@@ -89,6 +89,8 @@ public fun CentraidRow(
     metaAccented: List<String> = emptyList(),
     /** The hairline under the row; a row that stands on a tile of its own has none, so the tile's corner is whole. */
     hairline: Boolean = true,
+    /** The trailing words as their own control (a version row's Restore). */
+    onTrailing: (() -> Unit)? = null,
     accessory: (@Composable RowScope.() -> Unit)? = null,
 ) {
     val titleInk = when {
@@ -107,7 +109,9 @@ public fun CentraidRow(
     // THE FIGURE with its chip and sub-label, the ends aligned to [align].
     @Composable
     fun ColumnScope.TrailingFigure(align: Alignment.Horizontal) {
-        if (trailing.isNotEmpty()) {
+        if (trailing.isNotEmpty() && onTrailing != null) {
+            KitLink(label = trailing, onClick = onTrailing, dense = true)
+        } else if (trailing.isNotEmpty()) {
             // A trailing WORD with no tone ("Current", "Yesterday") is meta, not a figure.
             val word = !trailingFigure && trailingTone == RoomTone.ROOM_TONE_UNSPECIFIED
             val figureInk = if (dimmed) titleInk else if (word) softInk else toneInk(trailingTone, neutral = "text")

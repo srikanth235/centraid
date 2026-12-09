@@ -667,6 +667,7 @@ internal fun RoomRowBlock(
                 metaTone = row.meta_tone,
                 starred = row.starred,
                 trailing = row.trailing,
+                onTrailing = row.trailing_selector_id.takeIf(String::isNotEmpty)?.let { { onTap(it) } },
                 trailingFigure = row.trailing_figure,
                 trailingTone = row.trailing_tone,
                 chips = row.chips,

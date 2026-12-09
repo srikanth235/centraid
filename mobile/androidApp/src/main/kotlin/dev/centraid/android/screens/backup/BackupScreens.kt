@@ -5,15 +5,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import dev.centraid.android.kit.SheetRoom
 import dev.centraid.android.kit.KitPillButton
-import android.Manifest
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -67,7 +62,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import centraid.core.v1.BackupAppRow
 import centraid.core.v1.BackupHomeData
 import centraid.core.v1.BackupHomeEvent
@@ -214,15 +208,8 @@ private fun BackupPage(
     val onAddDestination = { model.add_destination?.let(onOpen); Unit }
     val onShowWords = { model.key_show?.let(onOpen); Unit }
     val context = LocalContext.current
-    // "BACK UP NOW" IS RUST'S: the event asks for a pass. The shell's part is the
-    // notification grant, asked for at the tap and never before; the event goes once
-    // the grant is answered either way (a refused grant hides the notification, not
-    // the backup), so the job that keeps the process alive starts from a visible app.
-    val backUpNow = { onEvent(BackupHomeEvent(back_up_now = BackupHomeEvent.BackUpNow())) }
-    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { backUpNow() }
-    val onBackUpNow: () -> Unit = {
-        if (needsNotificationGrant(context)) notifications.launch(Manifest.permission.POST_NOTIFICATIONS) else backUpNow()
-    }
+    // Notifications are asked for once, by the sheet after pairing; backing up never raises a prompt.
+    val onBackUpNow: () -> Unit = { onEvent(BackupHomeEvent(back_up_now = BackupHomeEvent.BackUpNow())) }
     val line = model.line
     // WHETHER THE SYSTEM IS HOLDING CENTRAID BACK is the platform's to say; WHEN it
     // matters (a backlog that stood a day) is the screen's.
@@ -555,11 +542,6 @@ private fun conditionMark(model: BackupHomeData): String = when (model.condition
     else -> "AlertCircle"
 }
 
-private fun needsNotificationGrant(context: Context): Boolean =
-    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
-        PackageManager.PERMISSION_GRANTED
-
 /**
  * WHETHER THE SYSTEM IS HOLDING CENTRAID BACK TO SAVE BATTERY. A platform fact only
  * the shell can read; the screen says WHEN it matters (a backlog that has stood for a
@@ -654,16 +636,17 @@ private fun AskSheet(
 
 /** One of the screen's sentences, drawn quietly. */
 @Composable
-private fun Sentence(text: String, testTag: String? = null, centred: Boolean = false) {
+private fun Sentence(text: String, testTag: String? = null, centred: Boolean = false, amber: Boolean = false) {
+    val ink = if (amber) StateColor.Amber.text else Surface.meta
     val mod = if (testTag == null) Modifier else Modifier.testTag(testTag)
     // A device's address stays whole and a number keeps its unit at the largest text (#1202).
     if (rememberLargestText()) {
-        WholeTokensText(text, centraidType("annotLabel"), Surface.meta, mod)
+        WholeTokensText(text, centraidType("annotLabel"), ink, mod)
     } else {
         Text(
             unitsJoined(text),
             style = centraidType("annotLabel"),
-            color = Surface.meta,
+            color = ink,
             textAlign = if (centred) TextAlign.Center else TextAlign.Start,
             modifier = mod,
         )
@@ -729,8 +712,8 @@ private fun Destinations(model: BackupHomeData, onEvent: (BackupHomeEvent) -> Un
                     Text(row.label, style = centraidType("body"), color = Surface.ink)
                 }
                 if (row.held.isNotEmpty()) Sentence(row.held)
-                if (row.backed_up.isNotEmpty()) Sentence(row.backed_up)
-                if (row.detail.isNotEmpty()) Sentence(row.detail)
+                if (row.backed_up.isNotEmpty()) Sentence(row.backed_up, amber = row.attention)
+                if (row.detail.isNotEmpty()) Sentence(row.detail, amber = row.attention)
                 row.notes.forEach { note -> Sentence(note) }
             }
         }

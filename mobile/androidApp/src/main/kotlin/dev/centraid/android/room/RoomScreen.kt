@@ -1,5 +1,8 @@
 package dev.centraid.android.room
 
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import centraid.core.v1.RoomCrumb
 import dev.centraid.android.kit.rememberLargestText
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -721,11 +724,13 @@ internal fun RoomHeaderSlot(
     }
     if (titleBelow && !heroLed) {
         Column(Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER)) {
+            if (header.crumbs.isNotEmpty()) RoomCrumbs(header.crumbs, onTap)
             if (header.title.isNotEmpty()) {
                 KitText(header.title, KitType.Title, Surface.ink, Modifier.semantics { heading() }, maxLines = 3)
             }
-            if (header.subtitle.isNotEmpty()) {
-                KitText(header.subtitle, KitType.Meta, Surface.meta, Modifier.padding(bottom = 6.dp), maxLines = 3)
+            val under = if (header.crumbs.isEmpty()) header.subtitle else header.crumbs_caption
+            if (under.isNotEmpty()) {
+                KitText(under, KitType.Meta, Surface.meta, Modifier.padding(bottom = 6.dp), maxLines = 3)
             }
         }
     }
@@ -1364,3 +1369,19 @@ private fun fillsPage(block: RoomBlock): Boolean =
     block.note_editor?.read_only == false ||
         block.calendar_grid?.view == RoomCalendarView.ROOM_CALENDAR_VIEW_DAY ||
         block.calendar_grid?.view == RoomCalendarView.ROOM_CALENDAR_VIEW_WEEK
+
+/** Where the page sits, outermost first; every crumb but this page goes there. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RoomCrumbs(crumbs: List<RoomCrumb>, onTap: (String) -> Unit) {
+    FlowRow(verticalArrangement = Arrangement.Center) {
+        crumbs.forEachIndexed { index, crumb ->
+            if (index > 0) KitText("›", KitType.Meta, Surface.meta, Modifier.padding(horizontal = 2.dp).align(Alignment.CenterVertically))
+            if (crumb.selector_id.isEmpty()) {
+                KitText(crumb.label, KitType.Meta, Surface.ink, Modifier.align(Alignment.CenterVertically))
+            } else {
+                KitLink(label = crumb.label, onClick = { onTap(crumb.selector_id) }, dense = true, modifier = Modifier.testTag(crumb.selector_id))
+            }
+        }
+    }
+}

@@ -1,5 +1,7 @@
 package dev.centraid.android.screens
 
+import centraid.core.v1.WordsEnterPurpose
+import centraid.core.v1.WordsEnterRoute
 import dev.centraid.android.kit.BandSearchKey
 import android.app.Activity
 import androidx.activity.compose.BackHandler
@@ -70,6 +72,16 @@ internal class RustRoot {
         this.scope = scope
         screens = open.screens
         rooms = open.rooms
+        // A damaged vault was reopened to be restored: go straight to the restore entry, as iOS does.
+        if (AppSession.restoreAsked.value) {
+            AppSession.restoreAskTold()
+            push(
+                Route(
+                    screen = "words.enter",
+                    words_enter = WordsEnterRoute(purpose = WordsEnterPurpose.WORDS_ENTER_PURPOSE_RESTORE),
+                ),
+            )
+        }
     }
 
     fun detach() {
