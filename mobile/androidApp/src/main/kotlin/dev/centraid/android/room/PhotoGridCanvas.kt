@@ -657,7 +657,6 @@ private fun PhotoViewerCanvas(
     val ground = if (viewer.slideshow || chromeHidden) centraidColor("stage") else Surface.page
     val fg = if (viewer.slideshow) Color.White else Surface.ink
     val current = viewer.current
-    val ratio = ((current?.aspect_milli?.takeIf { it > 0 } ?: 1333) / 1000f).coerceIn(0.6f, 2.2f)
     val ref = current?.thumb?.ref.orEmpty()
     val imagePath = remember(ref, resolvedPaths[ref]) {
         ref.takeIf { it.isNotEmpty() && java.io.File(it).isAbsolute } ?: resolvedPaths[ref]
@@ -768,15 +767,13 @@ private fun PhotoViewerCanvas(
         Box(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = if (viewer.slideshow) 0.dp else KitGeometry.GUTTER)
                 .then(
                     if (detailsOpen) {
                         Modifier.height(220.dp)
                     } else {
-                        Modifier.aspectRatio(ratio)
+                        Modifier.weight(1f)
                     },
                 )
-                .clip(RoundedCornerShape(if (viewer.slideshow) 0.dp else CentraidScale.cardRadius.dp))
                 .background(mediaTint.copy(alpha = 0.25f))
                 .pointerInput(viewerSelectorId, viewer.index) {
                     detectTapGestures(
@@ -854,7 +851,7 @@ private fun PhotoViewerCanvas(
                 if (videoPath != null) {
                     PhotoVideoStage(videoPath!!, current?.thumb?.alt.orEmpty())
                 } else if (imagePath != null) {
-                    ContentImage(imagePath)
+                    ContentImage(imagePath, fit = true)
                 } else {
                     val icon = when (current?.kind) {
                         RoomMediaKind.ROOM_MEDIA_KIND_VIDEO -> "Play"

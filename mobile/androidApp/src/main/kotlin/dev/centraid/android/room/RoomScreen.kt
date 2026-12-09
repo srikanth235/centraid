@@ -499,10 +499,18 @@ private fun RoomStageLayout(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             room.ready?.blocks?.forEach { block ->
-                RoomBlockView(block, onTap = onTap, onChange = onChange, onCanvas = onCanvas)
+                RoomBlockView(
+                    block,
+                    onTap = onTap,
+                    onChange = onChange,
+                    onCanvas = onCanvas,
+                    modifier = if (block.photo_grid?.viewer != null) Modifier.weight(1f) else Modifier,
+                )
             }
         }
-        if (closeSelector.isNotEmpty()) {
+        // The photo viewer has its own bar; a second close key would sit on its menu.
+        val viewerBar = room.ready?.blocks.orEmpty().any { it.photo_grid?.viewer?.title?.isNotEmpty() == true }
+        if (closeSelector.isNotEmpty() && !viewerBar) {
             StageKey(
                 iconKey = "X",
                 label = KitWords.DISMISS,
