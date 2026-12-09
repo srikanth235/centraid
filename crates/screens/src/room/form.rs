@@ -8,6 +8,9 @@ use wire::room_field::Input as I;
 use super::blocks::block;
 use super::field::Fields;
 use super::selector::{Handler, Sel};
+use crate::strings::{Locale, shared};
+
+const EN: Locale = Locale::En;
 
 pub struct Field(wire::RoomField);
 
@@ -253,6 +256,9 @@ impl Field {
     #[must_use]
     pub fn required(mut self) -> Self {
         self.0.required = true;
+        if self.0.hint.is_empty() {
+            self.0.hint = shared::field_required(EN);
+        }
         self
     }
 

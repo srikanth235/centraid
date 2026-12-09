@@ -3510,21 +3510,21 @@ impl RoomScreen for TxnForm {
             },
         ));
 
-        let form_block = form::form(
-            vec![
-                amount_field.build(),
-                direction_field.build(),
-                account_field.build(),
-                title_field.build(),
-                date_field.build(),
-                memo_field.build(),
-                check_field.build(),
-                value_date_field.build(),
-                status_field.build(),
-            ],
-            vec![splits_repeat],
-            save,
-        );
+        let mut fields = vec![
+            amount_field.build(),
+            direction_field.build(),
+            account_field.build(),
+            title_field.build(),
+            date_field.build(),
+            memo_field.build(),
+        ];
+        // A line typed by hand has no bank-side facts to copy; they are corrected on edit.
+        if self.editing_id.is_some() {
+            fields.push(check_field.build());
+            fields.push(value_date_field.build());
+        }
+        fields.push(status_field.build());
+        let form_block = form::form(fields, vec![splits_repeat], save);
 
         let mut content = Vec::new();
         if self.editing_id.is_none() {
