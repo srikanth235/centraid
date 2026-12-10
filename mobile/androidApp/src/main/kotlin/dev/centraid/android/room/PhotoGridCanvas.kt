@@ -557,6 +557,7 @@ private sealed class PhotoGridLayoutItem(val key: String) {
 @Composable
 internal fun PhotoZoomBar(
     zoom: RoomPhotoZoom,
+    inset: Dp = KitGeometry.GUTTER,
     onSelect: (RoomPhotoZoom) -> Unit,
 ) {
     val selectedKey = when (zoom) {
@@ -567,7 +568,7 @@ internal fun PhotoZoomBar(
     Box(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp)
+            .padding(horizontal = inset, vertical = 4.dp)
             .testTag("photo-zoom-bar"),
     ) {
         KitSegmented(

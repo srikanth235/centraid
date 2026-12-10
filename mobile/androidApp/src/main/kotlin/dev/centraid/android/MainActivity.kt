@@ -2,6 +2,8 @@ package dev.centraid.android
 
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.WindowInsets
@@ -206,7 +208,7 @@ public class MainActivity : FragmentActivity() {
                         .background(if (onStage) centraidColor("stage") else Surface.page)
                         .windowInsetsPadding(
                             if (underStatusBar) {
-                                WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+                                WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal).union(WindowInsets.ime)
                             } else {
                                 WindowInsets.safeDrawing
                             },

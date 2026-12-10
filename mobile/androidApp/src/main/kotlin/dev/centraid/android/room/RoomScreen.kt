@@ -10,6 +10,9 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 import dev.centraid.android.kit.AppMark
 import centraid.core.v1.RoomChip
 import centraid.core.v1.RoomActionBar
@@ -529,6 +532,7 @@ private fun RoomStandardLayout(
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .readableColumn()
+                    .padding(bottom = if (photoLibrary) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() else 0.dp)
                     .bandStrip()
                     .onSizeChanged { footerHeightPx = it.height }
                     .testTag("room-glass-footer"),
@@ -890,10 +894,10 @@ private fun RoomKeyButton(key: RoomKey, onTap: (String) -> Unit) {
         if (overMedia && key.role != RoomKeyRole.ROOM_KEY_ROLE_ADD) {
             Box(
                 Modifier
-                    .heightIn(min = 40.dp)
-                    .widthIn(min = 40.dp)
+                    .heightIn(min = KitGeometry.ROW_MIN)
+                    .widthIn(min = KitGeometry.ROW_MIN)
+                    .bandGround(CircleShape)
                     .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.45f))
                     .clickable(enabled = key.enabled) { if (key.menu != null) menuOpen = true else onTap(key.selector_id) }
                     .padding(horizontal = 12.dp)
                     .testTag(key.selector_id.ifEmpty { "header-key" })
@@ -904,9 +908,9 @@ private fun RoomKeyButton(key: RoomKey, onTap: (String) -> Unit) {
                 contentAlignment = Alignment.Center,
             ) {
                 if (key.role == RoomKeyRole.ROOM_KEY_ROLE_VERB) {
-                    KitText(key.label, KitType.Row, Color.White)
+                    KitText(key.label, KitType.Row, Surface.ink)
                 } else {
-                    CentraidIcon(key.icon.ifEmpty { "MoreHoriz" }, tint = Color.White, size = 18.dp)
+                    CentraidIcon(key.icon.ifEmpty { "MoreHoriz" }, tint = Surface.ink, size = 18.dp)
                 }
             }
         } else when (key.role) {
@@ -1036,7 +1040,7 @@ private fun RoomCollapsedPhotosBand(
             BandKey("Home", KitWords.BAND_HOME, band.home_selector_id, onPress = { onTap(band.home_selector_id) })
         }
         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-            PhotoZoomBar(zoom) { chosen ->
+            PhotoZoomBar(zoom, inset = 0.dp) { chosen ->
                 if (chosen != zoom) {
                     onCanvas(
                         RoomCanvasEvent(

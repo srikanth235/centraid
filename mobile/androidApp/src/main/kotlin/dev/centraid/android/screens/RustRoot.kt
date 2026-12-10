@@ -161,7 +161,7 @@ internal class RustRoot {
         }
     }
 
-    /** The photo library, whose grid runs under the status bar. */
+    /** The photo library, whose grid runs under the status and navigation bars. */
     @Composable
     fun underStatusBar(): Boolean {
         val roomClient = rooms ?: return false
