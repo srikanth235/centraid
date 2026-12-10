@@ -39,13 +39,11 @@ struct BackupCheckView: View {
                         if !state.rows.isEmpty {
                             VStack(spacing: 0) {
                                 ForEach(state.rows, id: \.gatewayID) { row in
-                                    CheckRowView(row: row)
-                                }
-                                if shown.contains(BackupCheckControls.bar) {
-                                    KitProgressBar(fraction: Double(state.fraction))
-                                        .padding(.horizontal, 14)
-                                        .padding(.vertical, 10)
-                                        .accessibilityIdentifier(BackupCheckControls.bar)
+                                    if state.running {
+                                        RunningCheckRow(row: row, fraction: Double(state.fraction))
+                                    } else {
+                                        CheckRowView(row: row)
+                                    }
                                 }
                             }
                             .kitCard()
@@ -137,6 +135,34 @@ private struct CheckRowView: View {
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(BackupCheckControls.rowTag(row.gatewayID))
+    }
+}
+
+private struct RunningCheckRow: View {
+    let row: Centraid_Core_V1_BackupCheckRow
+    let fraction: Double
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Text(row.name).kitType(.row).foregroundStyle(Surface.ink)
+                    Spacer(minLength: 8)
+                    Text(row.detail).kitType(.meta).foregroundStyle(Surface.meta)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(row.name).kitType(.row).foregroundStyle(Surface.ink)
+                    Text(row.detail).kitType(.meta).foregroundStyle(Surface.meta)
+                }
+            }
+            KitProgressBar(fraction: fraction, height: 6)
+                .accessibilityIdentifier(BackupCheckControls.bar)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier(BackupCheckControls.rowTag(row.gatewayID))
     }
 }

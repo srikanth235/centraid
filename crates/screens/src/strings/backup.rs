@@ -37,7 +37,6 @@ catalog! {
     plain backup_class_originals_part = ("{held} of {total} backed up", "{held} of {total} backed up");
     plain backup_class_previews_part = ("{held} of {total} photos", "{held} of {total} photos");
     plain backup_class_detail = ("{what} \u{b7} {size}", "{what} \u{b7} {size}");
-    plain backup_class_wait_no_room = ("{count} waiting for space on this phone", "{count} waiting for space on this phone");
     counted backup_class_left_out = ("{count} video, {size}, left out", "{count} videos, {size}, left out");
     counted backup_class_left_out_count = ("{count} video left out", "{count} videos left out");
     plain backup_battery = ("Battery saving can pause backups while Centraid is closed.", "Battery saving can pause backups while Centraid is closed.");
@@ -77,7 +76,8 @@ catalog! {
     counted backup_line_backlog = ("{count} photo not backed up. The oldest was added {when}.", "{count} photos not backed up. The oldest was added {when}.");
     plain backup_line_done = ("Backed up {when}.", "Backed up {when}.");
     plain backup_ago_short_minutes = ("{n} min ago", "{n} min ago");
-    plain backup_line_frozen = ("Moved to another phone. Read-only here.", "Moved to another phone. Read-only here.");
+    plain backup_line_frozen = ("Moved to another phone", "Moved to another phone");
+    plain backup_detail_frozen = ("Read-only here.", "Read-only here.");
     plain backup_line_never = ("Not backed up yet.", "Not backed up yet.");
     plain backup_line_damaged = ("This phone's vault is damaged. No new backup is made.", "This phone's vault is damaged. No new backup is made.");
     plain backup_detail_damaged = ("The backups already on your backup devices are untouched.", "The backups already on your backup devices are untouched.");
@@ -96,7 +96,7 @@ catalog! {
     plain backup_seen_never = ("Not reached yet", "Not reached yet");
     plain backup_status_catching_up = ("Backing up, last {when}", "Backing up, last {when}");
     plain backup_status_done = ("Backed up {when}", "Backed up {when}");
-    plain backup_status_frozen = ("Moved to your other phone", "Moved to your other phone");
+    plain backup_status_frozen = ("Moved to another phone", "Moved to another phone");
     plain backup_status_waiting = ("Backed up {when}. {waiting}.", "Backed up {when}. {waiting}.");
     plain backup_restoring_previews = ("Restoring previews. {back} of {total} back.", "Restoring previews. {back} of {total} back.");
     plain backup_restoring_originals = ("Restoring photos. {back} of {total} back.", "Restoring photos. {back} of {total} back.");
@@ -116,7 +116,6 @@ catalog! {
     plain backup_wait_gateway = ("{count} waiting for your backup device", "{count} waiting for your backup device");
     plain backup_wait_icloud = ("{count} waiting in iCloud", "{count} waiting in iCloud");
     plain backup_wait_pair_again = ("{count} waiting. Pair your backup device again.", "{count} waiting. Pair your backup device again.");
-    plain backup_wait_no_room = ("{count} waiting. This phone is too full to back up. Free some space.", "{count} waiting. This phone is too full to back up. Free some space.");
     plain backup_wait_refused = ("{count} waiting. Your backup device is full.", "{count} waiting. Your backup device is full.");
     plain backup_wait_refused_other = ("{count} waiting. Your backup device is refusing the backup.", "{count} waiting. Your backup device is refusing the backup.");
     plain backup_wait_too_large = ("{count} waiting. Your backup device refused a file as too large.", "{count} waiting. Your backup device refused a file as too large.");

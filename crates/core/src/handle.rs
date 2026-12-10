@@ -2136,6 +2136,9 @@ impl HandleState {
             K::HeldWhole(request) => Ok(response(wire::response::Kind::HeldWhole(
                 crate::phone::held_whole(&self.plane, self.keyring()?, request)?,
             ))),
+            K::RestoreState(request) => Ok(response(wire::response::Kind::RestoreState(
+                crate::phone::restore_state(&self.plane, request)?,
+            ))),
             K::ForgetDestination(request) => {
                 let runtime = self.runtime_handle()?;
                 Ok(response(wire::response::Kind::ForgetDestination(
@@ -4164,6 +4167,8 @@ fn request_kind(request: &wire::Request) -> RequestKind {
             | K::BackupStatus(_)
             // WHICH GATEWAYS HOLD ONE ORIGINAL WHOLE reads the device state and dials nothing.
             | K::HeldWhole(_)
+            // WHAT A RESTORE STILL OWES reads the same device state: counts and at most 2,000 keys.
+            | K::RestoreState(_)
             // THE ORIGINALS ASK IS BOUNDED: one small file, and for a census
             // one listing of the store and one read of the library's rows. It
             // moves no byte and dials nothing.
@@ -5193,6 +5198,7 @@ mod tests {
             content_id: blob.clone(),
             owner_type: "photo".to_owned(),
             owner_id: output["id"].as_str().expect("a photograph id").to_owned(),
+            picture: false,
         };
         let locate = || {
             let Some(wire::response::Kind::ContentUrls(urls)) = scratch
@@ -5260,6 +5266,49 @@ mod tests {
         assert_eq!(nowhere.source, wire::ContentSource::None as i32);
         assert!(nowhere.path.is_none() && nowhere.os_ref.is_empty());
         assert!(!nowhere.absent_reason.is_empty());
+
+        let preview = centraid_vault::bytes::BlobStore::put(&door, b"its preview")
+            .expect("the store takes it");
+        scratch
+            .handle
+            .with_vault(|vault| {
+                Ok(
+                    vault.stage_derivative(&centraid_vault::blob::StagedDerivative {
+                        hash: preview,
+                        byte_size: 11,
+                        media_type: "image/jpeg".to_owned(),
+                        variant: "preview".to_owned(),
+                        variant_of: blob.clone(),
+                    })?,
+                )
+            })
+            .expect("the preview is staged");
+        let Some(wire::response::Kind::ContentUrls(urls)) = scratch
+            .handle
+            .call(&wire::Request {
+                kind: Some(wire::request::Kind::ContentUrls(wire::ContentUrlRequest {
+                    refs: vec![wire::ContentRef {
+                        picture: true,
+                        ..reference.clone()
+                    }],
+                })),
+            })
+            .expect("the lookup answers")
+            .kind
+        else {
+            panic!("a lookup answers with locations");
+        };
+        let picture = urls.urls.into_iter().next().expect("one answer per ref");
+        assert_eq!(picture.source, wire::ContentSource::Store as i32);
+        assert_eq!(picture.stand_in, "preview");
+        assert_eq!(picture.byte_size, 11);
+        assert!(picture.path.is_some());
+        let own = locate();
+        assert_eq!(own.source, wire::ContentSource::None as i32);
+        assert!(
+            own.stand_in.is_empty(),
+            "an export is never handed a preview"
+        );
     }
 
     /// A core over a file `create` made and nothing has founded.

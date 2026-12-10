@@ -19,6 +19,14 @@ name = "centraid-gateway"
 path = "src/bin/centraid-gateway.rs"
 required-features = ["server"]
 
+# A gateway that answers one named condition, for pairing a phone with
+# (`cargo xtask backup-fake`). Test tooling: the harness it serves with comes through the
+# dev-dependency below, so it is never built with the gateway a member runs.
+[[example]]
+name = "backup_fake"
+path = "examples/backup_fake.rs"
+required-features = ["server"]
+
 [[test]]
 name = "suite"
 path = "tests/suite/main.rs"
@@ -123,4 +131,7 @@ tracing-subscriber = { workspace = true, optional = true }
 # out of every build that is not a test.
 centraid-gateway = { path = ".", features = ["test-harness"] }
 iroh-relay = { workspace = true, features = ["server", "test-utils"] }
+# `backup_fake restore-newer` seals a root as a newer Centraid would; the example is test tooling.
+centraid-media = { path = "../media" }
+centraid-vault = { path = "../vault" }
 tempfile.workspace = true

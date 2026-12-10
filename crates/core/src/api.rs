@@ -30,7 +30,11 @@ pub fn content_urls(vault: &Vault, request: &wire::ContentUrlRequest) -> Result<
             } else {
                 &reference.owner_id
             };
-            let found = vault.content_location(asked)?;
+            let found = if reference.picture {
+                vault.picture_location(asked)?
+            } else {
+                vault.content_location(asked)?
+            };
             // THE STORE, THE LIBRARY, OR NOWHERE (#1080 ruling 6). A path is
             // answered for the store only; an original the operating system's
             // library holds is named by the library's identifier, for the
@@ -52,6 +56,7 @@ pub fn content_urls(vault: &Vault, request: &wire::ContentUrlRequest) -> Result<
                 absent_reason: found.absent_reason,
                 source: source as i32,
                 os_ref,
+                stand_in: found.stand_in.unwrap_or_default(),
             })
         })
         .collect::<Result<Vec<_>>>()?;

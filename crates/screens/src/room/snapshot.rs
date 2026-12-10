@@ -1469,6 +1469,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                             ("duration", q(&tile.duration_label)),
                             ("starred", flag(tile.starred)),
                             ("selected", flag(tile.selected)),
+                            ("original_coming", set(tile.original_coming)),
                         ],
                     );
                 }
@@ -1501,6 +1502,10 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 }
                 if let Some(menu) = &viewer.menu {
                     menu_of(out, depth + 2, menu);
+                }
+                if let Some(load) = &viewer.original_load {
+                    out.line(depth + 2, "original", &[("", q(&viewer.original_note))]);
+                    action_of(out, depth + 3, "load", load);
                 }
                 if let Some(info) = &viewer.info {
                     out.line(
@@ -1796,6 +1801,7 @@ fn autosave_of(out: &mut Out, depth: usize, autosave: &wire::RoomAutosave) {
 fn field_of(out: &mut Out, depth: usize, field: &wire::RoomField) {
     use wire::room_field::Input as I;
     let head = match &field.input {
+        Some(I::Text(text)) if text.kind() == wire::RoomTextKind::Search => "search",
         Some(I::Text(_)) => "text",
         Some(I::Money(_)) => "money",
         Some(I::Moment(_)) => "moment",

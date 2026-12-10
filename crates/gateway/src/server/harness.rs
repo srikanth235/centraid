@@ -107,6 +107,32 @@ pub async fn spawn_with(
         RelayConfig::Off,
         false,
         false,
+        None,
+    )
+    .await
+}
+
+/// A gateway a person can pair a phone with: bound on `bind`, its clock running from `start_ms`
+/// (the real one, or a gateway whose clock is wrong), telling `announcer` of each event. The
+/// other spawns freeze their clock until a test moves it.
+///
+/// # Errors
+///
+/// As [`spawn`].
+pub async fn spawn_running(
+    data_dir: &Path,
+    announcer: Option<Announcer>,
+    bind: SocketAddr,
+    start_ms: i64,
+) -> Result<Spawned, OpenError> {
+    serve_with(
+        data_dir,
+        announcer,
+        Some(bind),
+        RelayConfig::Off,
+        false,
+        false,
+        Some(start_ms),
     )
     .await
 }
@@ -117,7 +143,16 @@ pub async fn spawn_with(
 ///
 /// As [`spawn`].
 pub async fn spawn_on(data_dir: &Path, address: SocketAddr) -> Result<Spawned, OpenError> {
-    serve_with(data_dir, None, Some(address), RelayConfig::Off, true, false).await
+    serve_with(
+        data_dir,
+        None,
+        Some(address),
+        RelayConfig::Off,
+        true,
+        false,
+        None,
+    )
+    .await
 }
 
 /// Spawn a gateway that connects ONLY via `relay_url` (IP transports cleared),
@@ -134,6 +169,7 @@ pub async fn spawn_relayed(data_dir: &Path, relay_url: String) -> Result<Spawned
         RelayConfig::Custom(relay_url),
         false,
         true,
+        None,
     )
     .await
 }
@@ -145,10 +181,19 @@ async fn serve_with(
     relay: RelayConfig,
     again: bool,
     clear_ip: bool,
+    running_from: Option<i64>,
 ) -> Result<Spawned, OpenError> {
-    let time = Arc::new(AtomicI64::new(system_now_ms()));
+    let time = Arc::new(AtomicI64::new(running_from.unwrap_or_else(system_now_ms)));
     let reading = Arc::clone(&time);
-    let clock = Arc::new(move || reading.load(Ordering::SeqCst));
+    let began = system_now_ms();
+    let clock = Arc::new(move || {
+        let elapsed = if running_from.is_some() {
+            system_now_ms() - began
+        } else {
+            0
+        };
+        reading.load(Ordering::SeqCst) + elapsed
+    });
     let opened = Shared::open(data_dir, clock)?;
     let shared = Arc::new(match announcer {
         Some(announcer) => opened.with_announcer(announcer),
@@ -227,13 +272,28 @@ impl Spawned {
         self.endpoint_addr.clone()
     }
 
-    /// A [`Destination`] pointing at this gateway.
+    /// A [`Destination`] pointing at this gateway; an address it listens on as every interface is
+    /// dialled as the loopback, which is what a client in this process can reach.
     #[must_use]
     pub fn destination(&self) -> Destination {
         Destination {
             gateway_id: self.endpoint_id,
             relay_url: self.relay_url.clone(),
-            addrs: self.addrs.iter().map(ToString::to_string).collect(),
+            addrs: self
+                .addrs
+                .iter()
+                .map(|addr| {
+                    let mut dialled = *addr;
+                    if addr.ip().is_unspecified() {
+                        dialled.set_ip(if addr.is_ipv4() {
+                            std::net::Ipv4Addr::LOCALHOST.into()
+                        } else {
+                            std::net::Ipv6Addr::LOCALHOST.into()
+                        });
+                    }
+                    dialled.to_string()
+                })
+                .collect(),
             custom_relay: self.custom_relay,
         }
     }

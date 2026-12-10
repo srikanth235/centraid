@@ -147,7 +147,7 @@ struct WordsEntryView: View {
                 focusedID: focus.map { "words-cell-\($0)" }
             ) {
                 if state.hasCourtyard {
-                    CourtyardMark(state.courtyard, size: 168)
+                    CourtyardMark(state.courtyard, size: 120)
                         .frame(maxWidth: .infinity)
                         .padding(.top, 24)
                         .accessibilityHidden(true)
@@ -290,6 +290,8 @@ struct WordsEntryView: View {
                         KitOutlineButton(label: state.anotherLabel) {
                             send(Self.event { $0.another = .init() })
                         }
+                        .environment(\.inChoiceStack, true)
+                        .background(Surface.card, in: KitPillShape())
                         .accessibilityIdentifier("words-another")
                     }
                     if !state.secondaryLabel.isEmpty {
@@ -522,11 +524,11 @@ private struct WordsOfferRows: View {
                 HStack(alignment: .top, spacing: 12) {
                     CentraidIconView(
                         iconKey: row.opens ? "Check" : "X",
-                        tint: row.opens ? StateColor.green.text : StateColor.red.text,
+                        tint: .white,
                         size: (side * 18 / 32).rounded()
                     )
                     .frame(width: side, height: side)
-                    .wordsBox(fill: row.opens ? StateColor.green.tint : StateColor.red.tint, border: nil)
+                    .wordsBox(fill: row.opens ? StateColor.green.fill : StateColor.red.fill, border: nil)
                     .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(row.title)

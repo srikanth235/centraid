@@ -1,13 +1,16 @@
 package dev.centraid.android.kit
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 
 private val UNIT_AFTER_NUMBER = Regex("""(\d) (bytes|KB|MB|GB|TB)\b""")
 
@@ -26,7 +29,7 @@ private fun isAddress(token: String): Boolean =
  * own that shrinks to fit rather than split mid-number. The iOS twin is `KitWholeTokens`.
  */
 @Composable
-public fun WholeTokensText(text: String, style: TextStyle, color: Color, modifier: Modifier = Modifier) {
+public fun WholeTokensText(text: String, style: TextStyle, color: Color, modifier: Modifier = Modifier, centred: Boolean = false) {
     val pieces = buildList {
         val run = mutableListOf<String>()
         fun flush() {
@@ -43,7 +46,7 @@ public fun WholeTokensText(text: String, style: TextStyle, color: Color, modifie
         }
         flush()
     }
-    Column(modifier) {
+    Column(modifier.fillMaxWidth(), horizontalAlignment = if (centred) Alignment.CenterHorizontally else Alignment.Start) {
         pieces.forEach { (piece, whole) ->
             if (whole) {
                 BasicText(
@@ -54,7 +57,7 @@ public fun WholeTokensText(text: String, style: TextStyle, color: Color, modifie
                     autoSize = TextAutoSize.StepBased(minFontSize = style.fontSize * 0.5f, maxFontSize = style.fontSize),
                 )
             } else {
-                Text(piece, style = style, color = color)
+                Text(piece, style = style, color = color, textAlign = if (centred) TextAlign.Center else TextAlign.Start)
             }
         }
     }

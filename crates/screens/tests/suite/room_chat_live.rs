@@ -6,6 +6,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use centraid_api_proto::core_v1 as wire;
+use centraid_assist::bundle::{AssetPin, BundleSpec, ModelManifest};
+use centraid_assist::host::ModelHost;
+use centraid_assist::model::{
+    BundlePaths, EngineHandle, GenerateOutput, GenerateRequest, Model, ModelError, ModelLoader,
+};
 use centraid_core::{Core, CoreConfig, Handle};
 use centraid_screens::room::shell;
 use centraid_vault::clock::{FixedClock, SeededIds};
@@ -481,4 +486,158 @@ fn waiting_for_wifi_never_lets_the_transfer_use_mobile_data() {
         downloads.iter().all(|t| !t.allow_cellular),
         "waiting for Wi-Fi forbids mobile data: {downloads:?}"
     );
+}
+
+struct Held;
+
+impl Model for Held {
+    fn generate(
+        &self,
+        _: &GenerateRequest,
+        _: &mut dyn FnMut(&str),
+    ) -> Result<GenerateOutput, ModelError> {
+        Err(ModelError::Engine(
+            "this stand-in answers nothing".to_owned(),
+        ))
+    }
+
+    fn has_vision(&self) -> bool {
+        true
+    }
+
+    fn has_adapter(&self) -> bool {
+        false
+    }
+}
+
+struct HeldLoader;
+
+impl ModelLoader for HeldLoader {
+    fn load(&self, _: &BundlePaths) -> Result<EngineHandle, ModelError> {
+        Ok(Arc::new(Held))
+    }
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    centraid_core::assist::files::sha256_bytes(bytes)
+}
+
+fn pin(content: &[u8], bytes: u64) -> AssetPin {
+    let sha = sha256_hex(content);
+    AssetPin {
+        url: format!(
+            "https://huggingface.co/centraid/debug-states/resolve/{}/{sha}.gguf",
+            "a".repeat(40)
+        ),
+        file_name: format!("{sha}.gguf"),
+        sha256: sha,
+        bytes,
+        special_tokens: Vec::new(),
+        special_tokens_source: None,
+    }
+}
+
+fn bundle(base: AssetPin, mmproj: AssetPin) -> BundleSpec {
+    BundleSpec {
+        protocol_hash: "debug-states".to_owned(),
+        base,
+        mmproj,
+        adapter: None,
+    }
+}
+
+#[test]
+fn a_phone_holding_a_model_the_release_cannot_use_says_chat_needs_a_newer_one() {
+    let phone = phone(false);
+    let models = phone._dir.path().join("models");
+    std::fs::create_dir_all(&models).expect("the models directory");
+    let retired = sha256_hex(b"a-retired-model");
+    std::fs::write(models.join(format!("{retired}.gguf")), b"a-retired-model")
+        .expect("the retired model");
+    let _ = phone.open();
+    let shown = phone
+        .facts(wire::AssistNetwork::Wifi)
+        .expect("the facts redraw the chat");
+    let drawn = thread(shown.room.as_ref().expect("room"));
+    assert!(drawn.composer.is_none() && drawn.banner.is_none());
+    let setup = drawn.setup.expect("the update page shows");
+    assert_eq!(setup.phase(), wire::RoomChatPhase::UpdateNeeded);
+    assert_eq!(setup.title, "Chat needs a newer model");
+    assert!(
+        setup
+            .body
+            .starts_with("This version can\u{2019}t use the model on this phone any more."),
+        "{}",
+        setup.body
+    );
+    action(&setup.actions, "Download on Wi\u{2011}Fi");
+    action(&setup.actions, "Use mobile data instead");
+}
+
+#[test]
+fn a_newer_manifest_than_the_working_model_draws_the_update_banner_over_a_chat_that_answers() {
+    let phone = phone(false);
+    let models = phone._dir.path().join("models");
+    std::fs::create_dir_all(&models).expect("the models directory");
+    let (base, mmproj) = (
+        pin(b"debug-states-base-v1", 20),
+        pin(b"debug-states-mmproj-v1", 21),
+    );
+    std::fs::write(models.join(&base.file_name), b"debug-states-base-v1").expect("base");
+    std::fs::write(models.join(&mmproj.file_name), b"debug-states-mmproj-v1").expect("mmproj");
+    let held_base_name = base.file_name.clone();
+    let held = bundle(base, mmproj.clone());
+    centraid_core::assist::files::write_active_pointer_atomic(
+        &models,
+        &centraid_core::assist::files::ActiveBundlePointer {
+            protocol_hash: held.protocol_hash.clone(),
+            base_sha256: held.base.sha256.clone(),
+            mmproj_sha256: mmproj.sha256.clone(),
+            adapter_sha256: None,
+            prior: None,
+            cold_reopened: true,
+        },
+    )
+    .expect("the active pointer");
+    phone.handle.assist().use_manifest(ModelManifest {
+        current: bundle(pin(b"debug-states-base-v2", 604_000_000), mmproj),
+        compatible: vec![held],
+    });
+    let host = Arc::new(ModelHost::new(Box::new(HeldLoader)));
+    host.load(BundlePaths {
+        base_path: models.join(&held_base_name),
+        mmproj_path: None,
+        adapter_path: None,
+        kv_cache_dir: None,
+    })
+    .expect("the held model loads");
+    phone.handle.assist().use_host(host);
+
+    let _ = phone.open();
+    let mut shown = phone
+        .facts(wire::AssistNetwork::Wifi)
+        .expect("the facts redraw the chat");
+    for _ in 0..50 {
+        if thread(shown.room.as_ref().expect("room")).setup.is_none() {
+            break;
+        }
+        match phone.handle.next_event(Duration::from_secs(10)) {
+            Ok(Some(wire::Event {
+                kind: Some(wire::event::Kind::Room(pushed)),
+            })) if pushed.instance == shown.instance => shown = *pushed,
+            Ok(Some(_)) => {}
+            Ok(None) | Err(_) => break,
+        }
+    }
+    let drawn = thread(shown.room.as_ref().expect("room"));
+    assert!(
+        drawn.setup.is_none(),
+        "the held model answers: {:?}",
+        drawn.setup
+    );
+    assert!(drawn.composer.is_some());
+    let banner = drawn.banner.expect("the update banner shows");
+    assert_eq!(banner.title, "A newer model is ready");
+    assert_eq!(banner.meta, "604 MB");
+    assert_eq!(banner.action.expect("an Update action").label, "Update");
 }

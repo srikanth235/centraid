@@ -63,7 +63,6 @@ fn reason_of(name: &str) -> wire::WaitReason {
         "gateway" => wire::WaitReason::Gateway,
         "refused" => wire::WaitReason::Refused,
         "too_large" => wire::WaitReason::TooLarge,
-        "no_room" => wire::WaitReason::NoRoom,
         other => panic!("the fixture names a reason this test does not know: {other}"),
     }
 }
@@ -197,6 +196,16 @@ fn each_device_says_how_it_stands_and_what_it_holds_for_a_week() {
             states::standing_words(EN, &device),
             text(case, "standing"),
             "{name}: how it stands"
+        );
+        assert_eq!(
+            states::refused_behind(EN, &device).unwrap_or_default(),
+            text(case, "refused_behind"),
+            "{name}: what a refusing device still misses"
+        );
+        assert_eq!(
+            states::standing_warns(&device),
+            flag(case, "warns"),
+            "{name}: whether its standing is amber"
         );
         let notes: Vec<String> = case["notes"]
             .as_array()
@@ -393,6 +402,7 @@ fn no_sentence_says_what_the_member_is_never_told() {
     let mut every = Vec::new();
     for case in cases(&fixture, "devices") {
         every.push(text(case, "standing"));
+        every.push(text(case, "refused_behind"));
         every.extend(case["notes"].as_array().unwrap().iter().map(text_of));
     }
     for key in ["lines", "rate", "restore_ask", "photos_waiting"] {

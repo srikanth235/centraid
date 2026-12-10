@@ -242,6 +242,9 @@ pub struct BlobLocation {
     /// A member-facing sentence, set only when the bytes are on no path and
     /// in no library.
     pub absent_reason: String,
+    /// The derivative answered in place of the item's own bytes (`preview`,
+    /// `poster` or `thumb`), only ever from [`Vault::picture_location`].
+    pub stand_in: Option<String>,
 }
 
 /// Claim these bytes, if they are not claimed already. Returns whether a row
@@ -730,35 +733,83 @@ impl Vault {
     /// may embed them. An id that is neither is a state, not a fault: "this item
     /// is not here".
     pub fn content_location(&self, id: &str) -> Result<BlobLocation> {
+        self.locate_item(id, false)
+    }
+
+    /// [`Self::content_location`] for a surface that draws a picture: when a
+    /// photograph's own bytes are not on this device (a restore brings its
+    /// derivatives back before its original), its preview, poster or thumbnail
+    /// is answered in their place and named by [`BlobLocation::stand_in`]. A
+    /// reader that hands the bytes on (an export, a share) asks
+    /// [`Self::content_location`], which never answers a stand-in.
+    pub fn picture_location(&self, id: &str) -> Result<BlobLocation> {
+        self.locate_item(id, true)
+    }
+
+    fn locate_item(&self, id: &str, picture: bool) -> Result<BlobLocation> {
+        type Found = (
+            Vec<u8>,
+            String,
+            Option<i64>,
+            Option<Vec<u8>>,
+            Option<String>,
+            Option<String>,
+            Option<i64>,
+        );
         let id_bytes = crate::id::try_parse_id_bytes(id);
         let hash_bytes = decode_hash(id);
-        let found: Option<(String, String)> = self.read(|connection| {
+        let found: Option<Found> = self.read(|connection| {
             Ok(connection
                 .query_row(
-                    "SELECT blob, media_type FROM photo WHERE id = ?1
-                     UNION ALL SELECT blob, media_type FROM document WHERE id = ?1
-                     UNION ALL SELECT blob, media_type FROM note_asset WHERE id = ?1
-                     UNION ALL SELECT b.hash,
-                          COALESCE((SELECT media_type FROM derivative WHERE out = b.hash LIMIT 1),
-                                   (SELECT media_type FROM photo WHERE blob = b.hash LIMIT 1),
-                                   (SELECT media_type FROM document WHERE blob = b.hash LIMIT 1),
-                                   (SELECT media_type FROM note_asset WHERE blob = b.hash
-                                      ORDER BY id LIMIT 1),
-                                   '')
-                       FROM blob b WHERE b.hash = ?2
-                     LIMIT 1",
-                    rusqlite::params![id_bytes, hash_bytes.as_ref().map(<[u8; 32]>::as_slice)],
-                    |row| Ok((encode_hash(&row.get::<_, Vec<u8>>(0)?), row.get(1)?)),
+                    "WITH found (hash, media_type) AS (
+                       SELECT blob, media_type FROM photo WHERE id = ?1
+                       UNION ALL SELECT blob, media_type FROM document WHERE id = ?1
+                       UNION ALL SELECT blob, media_type FROM note_asset WHERE id = ?1
+                       UNION ALL SELECT b.hash,
+                            COALESCE((SELECT media_type FROM derivative WHERE out = b.hash LIMIT 1),
+                                     (SELECT media_type FROM photo WHERE blob = b.hash LIMIT 1),
+                                     (SELECT media_type FROM document WHERE blob = b.hash LIMIT 1),
+                                     (SELECT media_type FROM note_asset WHERE blob = b.hash
+                                        ORDER BY id LIMIT 1),
+                                     '')
+                         FROM blob b WHERE b.hash = ?2
+                       LIMIT 1
+                     ),
+                     stand_in (out, media_type, variant, size) AS (
+                       SELECT d.out, d.media_type, d.variant, b.size
+                         FROM photo p
+                         JOIN derivative d ON d.blob = p.blob
+                         JOIN blob b ON b.hash = d.out
+                        WHERE ?3 AND p.id = ?1 AND d.variant IN ('preview', 'poster', 'thumb')
+                        ORDER BY CASE d.variant WHEN 'preview' THEN 0 WHEN 'poster' THEN 1 ELSE 2 END
+                        LIMIT 1
+                     )
+                     SELECT f.hash, f.media_type, (SELECT size FROM blob WHERE hash = f.hash),
+                            s.out, s.media_type, s.variant, s.size
+                       FROM found f LEFT JOIN stand_in s",
+                    rusqlite::params![
+                        id_bytes,
+                        hash_bytes.as_ref().map(<[u8; 32]>::as_slice),
+                        picture
+                    ],
+                    |row| {
+                        Ok((
+                            row.get(0)?,
+                            row.get(1)?,
+                            row.get(2)?,
+                            row.get(3)?,
+                            row.get(4)?,
+                            row.get(5)?,
+                            row.get(6)?,
+                        ))
+                    },
                 )
                 .optional()?)
         })?;
-        match found {
-            Some((hash, media_type)) => {
-                let mut location = self.blob_location(&hash, &media_type)?;
-                location.hash = id.to_owned();
-                Ok(location)
-            }
-            None => Ok(BlobLocation {
+        let Some((hash, media_type, size, stand_out, stand_type, stand_variant, stand_size)) =
+            found
+        else {
+            return Ok(BlobLocation {
                 hash: id.to_owned(),
                 path: None,
                 os_ref: None,
@@ -766,8 +817,25 @@ impl Vault {
                 byte_size: 0,
                 embeddable: false,
                 absent_reason: "Centraid does not have this item.".to_owned(),
-            }),
+                stand_in: None,
+            });
+        };
+        let mut location = self.place(&encode_hash(&hash), &media_type, size);
+        if location.path.is_none()
+            && location.os_ref.is_none()
+            && let (Some(out), Some(out_type), Some(variant)) =
+                (stand_out, stand_type, stand_variant)
+        {
+            let stand = self.place(&encode_hash(&out), &out_type, stand_size);
+            if stand.path.is_some() {
+                location = BlobLocation {
+                    stand_in: Some(variant),
+                    ..stand
+                };
+            }
         }
+        location.hash = id.to_owned();
+        Ok(location)
     }
 
     /// Locate one blob's bytes for the reader that knows what they are.
@@ -791,6 +859,12 @@ impl Vault {
             })
             .transpose()?
             .flatten();
+        Ok(self.place(hash, media_type, size))
+    }
+
+    /// Where one blob's bytes are, given its row's `size` (`None` when the
+    /// vault has no row for it).
+    fn place(&self, hash: &str, media_type: &str, size: Option<i64>) -> BlobLocation {
         let embeddable = may_serve_inline(media_type);
         let absent = |reason: &str| BlobLocation {
             hash: hash.to_owned(),
@@ -800,16 +874,17 @@ impl Vault {
             byte_size: 0,
             embeddable,
             absent_reason: reason.to_owned(),
+            stand_in: None,
         };
         let Some(byte_size) = size else {
             // "Not in this vault" rather than "not on this device": a phone
             // missing the ROW is a different problem from one missing the
             // bytes, and telling a member to wait for a sync that will never
             // mention it is worse than saying nothing.
-            return Ok(absent("Centraid does not have this item."));
+            return absent("Centraid does not have this item.");
         };
         let Some(blobs) = self.blobs() else {
-            return Ok(absent("This copy of Centraid has no file store."));
+            return absent("This copy of Centraid has no file store.");
         };
         let held = |path, os_ref| BlobLocation {
             hash: hash.to_owned(),
@@ -819,22 +894,23 @@ impl Vault {
             byte_size,
             embeddable,
             absent_reason: String::new(),
+            stand_in: None,
         };
         match blobs.locate(hash) {
-            Ok(Located::Store(path)) => Ok(held(Some(path), None)),
+            Ok(Located::Store(path)) => held(Some(path), None),
             // THE LIBRARY HOLDS IT, and the phone never copied it in (#1080
             // ruling 6): the bytes are on this device, so nothing is absent;
             // the shell opens them by the library's own identifier.
-            Ok(Located::OsLibrary(os_ref)) => Ok(held(None, Some(os_ref))),
+            Ok(Located::OsLibrary(os_ref)) => held(None, Some(os_ref)),
             // A ROW WITHOUT ITS BYTES ON THIS DEVICE is a state, not a fault: a
             // restored phone shows its grid before it fetches an original.
-            Ok(Located::Nowhere) => Ok(absent("This file has not reached this device yet.")),
+            Ok(Located::Nowhere) => absent("This file has not reached this device yet."),
             Err(error) => {
                 // The store itself is unhappy: a corrupt blob, a permission.
                 // Logged with its detail and reported without it, because a
                 // store's words are not a member's.
                 tracing::warn!("the content store could not answer for {hash}: {error}");
-                Ok(absent("Centraid could not open this file."))
+                absent("Centraid could not open this file.")
             }
         }
     }

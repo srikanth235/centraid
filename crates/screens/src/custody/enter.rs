@@ -988,7 +988,10 @@ impl Enter {
             self.notice_text()
         };
         wire::WordsEnterState {
-            courtyard: (restoring_now && self.records.is_some()).then(|| courtyard(ROOM_A, ROOM_B)),
+            courtyard: (restoring_now && self.records.is_some()).then(|| wire::CourtyardMark {
+                outline: true,
+                ..courtyard(ROOM_A, ROOM_B)
+            }),
             footer: if restoring_now && self.records.is_some() {
                 words::restoring_records_footer(locale)
             } else {

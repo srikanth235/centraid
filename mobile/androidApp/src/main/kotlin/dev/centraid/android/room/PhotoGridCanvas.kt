@@ -130,6 +130,20 @@ internal fun rememberResolvedPath(ref: String?): String? {
     return path
 }
 
+/**
+ * The refs whose original is still coming back, so the path drawn for them is the preview standing
+ * in. A ref that leaves this set is resolved again, which is how the original replaces its preview.
+ */
+internal fun comingRefs(grid: RoomPhotoGrid): Set<String> = buildSet {
+    grid.sections.forEach { section ->
+        section.tiles.forEach { tile ->
+            if (tile.original_coming) tile.thumb?.ref?.takeIf(String::isNotEmpty)?.let(::add)
+        }
+    }
+    grid.viewer?.takeIf { it.original_note.isNotEmpty() }?.current?.thumb?.ref
+        ?.takeIf(String::isNotEmpty)?.let(::add)
+}
+
 internal val LocalRoomPhotoGridStateHolder = compositionLocalOf<SaveableStateHolder?> { null }
 
 /** Keeps only photo-grid scroll state for instances that remain on a Rust-owned room stack. */
@@ -192,14 +206,19 @@ internal fun PhotoGridCanvas(
             viewer?.strip?.mapNotNullTo(this) { item -> item.thumb?.ref?.takeIf(String::isNotEmpty) }
         }.distinct()
     }
+    val coming = remember(grid.sections, viewer) { comingRefs(grid) }
     var resolvedPaths by remember(resolver.scopeKey) { mutableStateOf<Map<String, String>>(emptyMap()) }
-    LaunchedEffect(resolver.scopeKey, refs) {
-        resolvedPaths = resolvedPaths.filterKeys(refs.toHashSet()::contains)
+    var resolvedComing by remember(resolver.scopeKey) { mutableStateOf<Set<String>>(emptySet()) }
+    LaunchedEffect(resolver.scopeKey, refs, coming) {
+        val wanted = refs.toHashSet()
+        val landed = resolvedComing - coming
+        resolvedPaths = resolvedPaths.filterKeys { it in wanted && it !in landed }
+        resolvedComing = coming
     }
 
     if (viewer != null) {
         val viewerRefs = refs.filter(::shouldResolvePhotoReference)
-        LaunchedEffect(resolver.scopeKey, viewerRefs) {
+        LaunchedEffect(resolver.scopeKey, viewerRefs, coming) {
             if (resolver.scopeKey.isNotEmpty()) {
                 val missing = viewerRefs.filterNot(resolvedPaths::containsKey)
                 if (missing.isNotEmpty()) {
@@ -592,7 +611,7 @@ private fun PhotoTileCell(
             Box(
                 Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(start = 6.dp, top = 6.dp, bottom = 6.dp, end = if (tile.selected) 36.dp else 6.dp)
+                    .padding(start = 6.dp, top = 6.dp, bottom = 6.dp, end = if (tile.selected || tile.original_coming) 36.dp else 6.dp)
                     .clip(RoundedCornerShape(6.dp))
                     .background(scrim)
                     .padding(horizontal = 6.dp, vertical = 2.dp),
@@ -613,6 +632,21 @@ private fun PhotoTileCell(
                 contentAlignment = Alignment.Center,
             ) {
                 CentraidIcon("Star", tint = Color.White, size = 12.dp, solid = true)
+            }
+        }
+
+        if (tile.original_coming) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(start = 6.dp, top = 6.dp, bottom = 6.dp, end = if (tile.selected || tile.existing) 36.dp else 6.dp)
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(Surface.card.copy(alpha = 0.8f))
+                    .testTag("${tile.selector_id}-original-coming"),
+                contentAlignment = Alignment.Center,
+            ) {
+                CentraidIcon("ArrowDown", tint = Surface.ink, size = 12.dp)
             }
         }
 
@@ -925,6 +959,26 @@ private fun PhotoViewerCanvas(
                 color = if (viewer.slideshow) fg.copy(alpha = 0.85f) else Surface.meta,
                 modifier = Modifier.padding(horizontal = KitGeometry.GUTTER),
             )
+        }
+
+        val load = viewer.original_load
+        if (!viewer.slideshow && viewer.original_note.isNotEmpty() && load != null) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                KitText(viewer.original_note, KitType.Meta, Surface.meta, Modifier.weight(1f))
+                Text(
+                    load.label,
+                    style = kitTextStyle(KitType.Meta).copy(fontWeight = FontWeight.SemiBold),
+                    color = Surface.ink,
+                    modifier = Modifier
+                        .clickable { onTap(load.selector_id) }
+                        .padding(vertical = 14.dp)
+                        .testTag(load.selector_id),
+                )
+            }
         }
 
         if (!viewer.slideshow && detailsOpen) {

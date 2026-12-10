@@ -7,6 +7,7 @@ mod assist_mock;
 mod assist_v0;
 mod assist_vault;
 mod backup_check;
+mod backup_fake;
 mod backup_inflight;
 mod backup_journeys;
 mod backup_priority;

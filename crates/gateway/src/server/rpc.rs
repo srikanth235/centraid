@@ -246,6 +246,11 @@ pub async fn handle_stream(
         RpcOp::Info => {
             let now = shared.now();
             let outcome = blocking(&shared, move |gateway| Ok(gateway.info(now))).await;
+            #[cfg(feature = "test-harness")]
+            let outcome = outcome.map(|mut info| {
+                info.protocol = shared.store().knobs().protocol_or(info.protocol);
+                info
+            });
             let _ = write_response_header(&mut send, &cable, &ok_response(&shared, outcome)).await;
         }
         RpcOp::Nonce => {
@@ -671,7 +676,12 @@ async fn handle_get(
         return;
     }
     #[cfg(feature = "test-harness")]
-    shared.store().knobs().note_get(name.as_bytes());
+    {
+        shared.store().knobs().note_get(name.as_bytes());
+        if let Some(delay) = shared.store().knobs().read_delay(record.size) {
+            tokio::time::sleep(delay).await;
+        }
+    }
     let _ = stream_slice(send, cable, file, start_offset, length).await;
 }
 
@@ -1049,7 +1059,18 @@ async fn commit_pack_bundle(
                             pack_offset: offsets[index],
                         });
                     #[cfg(feature = "test-harness")]
-                    store.knobs().object_committed();
+                    {
+                        store.knobs().object_committed();
+                        if store.knobs().rots(arrivals[index].size) {
+                            let slice = PackLocation {
+                                pack_id,
+                                pack_offset: offsets[index],
+                            };
+                            store
+                                .flip_bit(&vault, slice, arrivals[index].size)
+                                .map_err(|error| StoreFault::new(error.to_string()))?;
+                        }
+                    }
                     Ok(())
                 },
                 |names| {
@@ -1161,7 +1182,12 @@ async fn handle_fetch(
             return;
         }
         #[cfg(feature = "test-harness")]
-        shared.store().knobs().note_get(record.name.as_bytes());
+        {
+            shared.store().knobs().note_get(record.name.as_bytes());
+            if let Some(delay) = shared.store().knobs().read_delay(record.size) {
+                tokio::time::sleep(delay).await;
+            }
+        }
         if record.size > 0
             && stream_slice(send, cable, file, pack_offset, record.size)
                 .await

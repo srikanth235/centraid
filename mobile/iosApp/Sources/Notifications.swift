@@ -564,7 +564,7 @@ enum Notifications {
 
     @MainActor static func launch(core: any ScreenCore) async {
         var launched = Centraid_Core_V1_NotifyLaunched()
-        launched.pendingCap = pendingCap
+        launched.pendingCap = ChatDeviceFacts.debugOverride.pendingCap ?? pendingCap
         launched.zone = TimeZone.current.identifier
         launched.locale = Locale.current.identifier
         var notifyReq = Centraid_Core_V1_NotifyRequest()

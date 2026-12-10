@@ -740,7 +740,7 @@ internal fun RoomHeaderSlot(
             if (header.subtitle.isNotEmpty()) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (starred) CentraidIcon("Star", tint = Surface.meta, size = 12.dp, solid = true)
-                    KitText(header.subtitle, KitType.Meta, if (overMedia) Color.White else Surface.meta, maxLines = if (overMedia) 1 else 2)
+                    KitText(header.subtitle, KitType.Meta, if (overMedia) Color.White else Surface.meta, maxLines = if (rememberLargestText()) Int.MAX_VALUE else if (overMedia) 1 else 2)
                     if (header.subtitle_clear_selector_id.isNotEmpty()) {
                         IconKey(
                             iconKey = "X",
@@ -1443,7 +1443,7 @@ private fun isPlainList(room: Room): Boolean {
 
 private fun fillsPage(block: RoomBlock): Boolean =
     block.note_editor?.read_only == false ||
-        block.photo_grid?.viewer?.details_open == true ||
+        block.photo_grid?.viewer != null ||
         block.calendar_grid?.view == RoomCalendarView.ROOM_CALENDAR_VIEW_DAY ||
         block.calendar_grid?.view == RoomCalendarView.ROOM_CALENDAR_VIEW_WEEK
 

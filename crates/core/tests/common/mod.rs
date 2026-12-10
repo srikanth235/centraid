@@ -378,7 +378,12 @@ pub fn bytes_of(label: &str, size: usize) -> Vec<u8> {
 }
 
 /// One stage frame, answered.
+///
+/// A session a `Begin` opens keeps its hash window reserved in the shared backup memory pool
+/// between this frame and the `End` or `Abort`, so the shared side of the gate is held from the
+/// `Begin` until the thread (the test) ends, which is after the phone is dropped.
 pub fn stage_frame(handle: &Handle, kind: wire::stage_request::Kind) -> wire::stage_response::Kind {
+    let pool = enter_memory_pool();
     let wire::response::Kind::Stage(answer) = ask(
         handle,
         wire::request::Kind::Stage(wire::StageRequest {
@@ -388,7 +393,11 @@ pub fn stage_frame(handle: &Handle, kind: wire::stage_request::Kind) -> wire::st
     ) else {
         panic!("a stage frame answers");
     };
-    answer.kind.expect("a stage answer has a kind")
+    let answer = answer.kind.expect("a stage answer has a kind");
+    if matches!(answer, wire::stage_response::Kind::Begun(_)) {
+        OPEN_SESSIONS.with(|kept| kept.borrow_mut().push(pool));
+    }
+    answer
 }
 
 pub fn stage(handle: &Handle, begin: wire::StageBegin, bytes: &[u8]) -> wire::StageHandle {
@@ -811,6 +820,8 @@ impl Gate {
 }
 
 std::thread_local! {
+    static OPEN_SESSIONS: std::cell::RefCell<Vec<MemoryPoolReadGuard>> =
+        const { std::cell::RefCell::new(Vec::new()) };
     static EXCLUSIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static READ_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -841,6 +852,7 @@ impl Drop for MemoryPoolReadGuard {
 /// to the process-global 16 MiB backup `MemoryPool` (`drain`/`restore`/`stage`/`ask` helpers hold the
 /// shared side, while exclusive tests take the write side without re-entrant deadlock).
 pub fn backup_memory_lock() -> MemoryLockGuard {
+    OPEN_SESSIONS.with(|kept| kept.borrow_mut().clear());
     POOL_GATE.write();
     EXCLUSIVE.with(|flag| flag.set(true));
     MemoryLockGuard(true)

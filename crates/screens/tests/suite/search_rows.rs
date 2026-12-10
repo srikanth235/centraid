@@ -189,8 +189,10 @@ fn a_chat_search_lists_the_chats_as_the_list_does_and_a_miss_says_so() {
         !found.contains("section \"Chat\"") && !found.contains("plan the trip"),
         "{found}"
     );
+    assert!(found.contains("Ask about “gym”"), "{found}");
 
     let missed = searched(&handle, "chat/threads", "tax");
     assert!(missed.contains("No chats match “tax”."), "{missed}");
+    assert!(missed.contains("Ask about “tax”"), "{missed}");
     assert!(!missed.contains("row #search/hit"), "{missed}");
 }

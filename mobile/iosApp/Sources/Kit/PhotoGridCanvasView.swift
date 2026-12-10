@@ -243,6 +243,7 @@ struct PhotoGridCanvasView: View {
     @State private var layoutZoom: Centraid_Core_V1_RoomPhotoZoom = .unspecified
     @State private var sectionLayouts: [PhotoSectionLayout] = []
     @State private var contentPaths: [String: String] = [:]
+    @State private var resolvedComing: Set<String> = []
     @State private var pendingIndex: Int?
     @State private var topSectionID = ""
     @State private var pagedFor = ""
@@ -273,7 +274,10 @@ struct PhotoGridCanvasView: View {
         .task(id: contentLoadID) {
             guard let resolve = callbacks.photoPaths else { return }
             let refs = Set(photoReferences.filter(RoomStore.isOpaquePhotoReference))
-            contentPaths = contentPaths.filter { refs.contains($0.key) }
+            let coming = comingReferences
+            let landed = resolvedComing.subtracting(coming)
+            resolvedComing = coming
+            contentPaths = contentPaths.filter { refs.contains($0.key) && !landed.contains($0.key) }
             let unresolved = PhotoGridMath.unresolvedPhotoReferences(Array(refs), resolved: Set(contentPaths.keys))
             guard !unresolved.isEmpty else { return }
             let loaded = await resolve(unresolved)
@@ -290,8 +294,19 @@ struct PhotoGridCanvasView: View {
         return grid.sections.flatMap(\.tiles).compactMap { $0.hasThumb ? $0.thumb.ref : nil }
     }
 
+    /// The refs whose original is still coming back, so the path drawn for them is the preview standing
+    /// in. A ref that leaves this set is resolved again, which is how the original replaces its preview.
+    private var comingReferences: Set<String> {
+        if grid.hasViewer {
+            let current = grid.viewer.current
+            return !grid.viewer.originalNote.isEmpty && current.hasThumb ? [current.thumb.ref] : []
+        }
+        return Set(grid.sections.flatMap(\.tiles).compactMap { $0.originalComing && $0.hasThumb ? $0.thumb.ref : nil })
+    }
+
     private var contentLoadID: String {
-        "\(callbacks.photoScope)|\(photoReferences.sorted().joined(separator: "|"))"
+        let coming = comingReferences.sorted().joined(separator: "|")
+        return "\(callbacks.photoScope)|\(photoReferences.sorted().joined(separator: "|"))|\(coming)"
     }
 
     private func imagePath(for reference: String) -> String? {
@@ -631,6 +646,11 @@ private struct PhotoTileView: View {
                             .padding(.vertical, 2)
                             .background(Color.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
+                    if tile.originalComing {
+                        CentraidIconView(iconKey: "ArrowDown", tint: Surface.ink, size: 12)
+                            .frame(width: 22, height: 22)
+                            .background(Surface.card.opacity(0.8), in: Circle())
+                    }
                     if tile.existing {
                         CentraidIconView(iconKey: "Check", tint: Surface.page, size: 12)
                             .frame(width: 22, height: 22)
@@ -695,6 +715,7 @@ private struct PhotoViewerView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appAccent) private var accent
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @State private var zoomScale: CGFloat = 1
     @State private var gestureScale: CGFloat = 1
@@ -940,6 +961,30 @@ private struct PhotoViewerView: View {
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, CentraidGeometry.pageMargin)
+            }
+            if viewer.hasOriginalLoad, !viewer.originalNote.isEmpty {
+                let layout = dynamicTypeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+                    : AnyLayout(HStackLayout(spacing: 12))
+                layout {
+                    Text(viewer.originalNote)
+                        .kitType(.meta)
+                        .foregroundStyle(Surface.meta)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button { callbacks.tap(viewer.originalLoad.selectorID) } label: {
+                        Text(viewer.originalLoad.label)
+                            .kitType(.meta)
+                            .kitStrong()
+                            .foregroundStyle(Surface.ink)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier(viewer.originalLoad.selectorID)
+                }
+                .padding(.horizontal, CentraidGeometry.pageMargin)
             }
             HStack(spacing: 12) {
                 if let lead = verbs.first {

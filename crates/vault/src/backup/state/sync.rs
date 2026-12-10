@@ -547,6 +547,20 @@ impl DeviceState {
             .unwrap_or(false))
     }
 
+    pub fn originals_not_back(&self, hashes: &[PlaintextHash]) -> Result<Vec<PlaintextHash>> {
+        let mut statement = self.connection.prepare(
+            "SELECT 1 FROM blob_state WHERE hash=?1 AND tier>0 AND must_backup=1 AND source_kind=2",
+        )?;
+        let mut seen = BTreeSet::new();
+        let mut out = Vec::new();
+        for hash in hashes {
+            if seen.insert(*hash) && statement.exists([hash.as_bytes().as_slice()])? {
+                out.push(*hash);
+            }
+        }
+        Ok(out)
+    }
+
     pub fn mark_blob_confirmed(&self, hash: &PlaintextHash, confirmed: bool) -> Result<()> {
         self.connection.execute("UPDATE blob_state SET gateway_confirmed=?2,wait_reason=0,retry_after_ms=0,attempts=0 WHERE hash=?1",params![hash.as_bytes().as_slice(),confirmed])?;
         Ok(())

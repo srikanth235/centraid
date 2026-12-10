@@ -334,6 +334,7 @@ internal fun WordsEntryScreen(
     onPhoto: () -> Unit = {},
 ) {
     val working = state.phase == WordsEnterState.Phase.PHASE_WORKING
+    val answering = state.phase == WordsEnterState.Phase.PHASE_OFFER || state.phase == WordsEnterState.Phase.PHASE_STOPPED
     val held = state.held_found.isNotEmpty()
     val requesters = remember { mutableMapOf<Int, FocusRequester>() }
     var focus by remember { mutableStateOf<Int?>(null) }
@@ -391,13 +392,26 @@ internal fun WordsEntryScreen(
             if (state.scan_label.isNotEmpty() && held) {
                 WordsTonalButton(state.scan_label, testTag = "words-scan", iconKey = "Maximize", enabled = !working, onPress = scan)
             }
-            // OFFER: a different backup device is a second, quieter control under the verb.
-            if (state.another_label.isNotEmpty()) {
-                WordsTonalButton(state.another_label, testTag = "words-another", iconKey = "Maximize", enabled = !working) {
-                    onEvent(WordsEnterEvent(another = WordsAnother()))
+            // AN ANSWER TO WHAT THE RESTORE FOUND (RestoreOlder, RestoreAsk, RestoreNone, RestoreNewer,
+            // RestoreUnfinished): the verb tonal, another backup device outlined under it, the way out
+            // as a link, as the boards draw it.
+            if (answering) {
+                if (state.primary_label.isNotEmpty()) {
+                    WordsTonalButton(state.primary_label, testTag = "words-enter-primary", enabled = state.primary_enabled) {
+                        onEvent(WordsEnterEvent(primary = WordsPrimary()))
+                    }
                 }
-            }
-            if (state.primary_label.isNotEmpty()) {
+                if (state.another_label.isNotEmpty()) {
+                    WordsOutlineButton(state.another_label, testTag = "words-another", iconKey = "Maximize", enabled = !working) {
+                        onEvent(WordsEnterEvent(another = WordsAnother()))
+                    }
+                }
+                if (state.secondary_label.isNotEmpty()) {
+                    WordsLink(state.secondary_label, testTag = "words-enter-leave", ink = Surface.ink) {
+                        onEvent(WordsEnterEvent(secondary = WordsSecondary()))
+                    }
+                }
+            } else if (state.primary_label.isNotEmpty()) {
                 InkButton(
                     label = state.primary_label,
                     testTag = "words-enter-primary",
@@ -583,7 +597,7 @@ private fun WordsHeldCard(found: String, place: String) {
 }
 
 /** The courtyard above a running restore. */
-private val RESTORE_MARK = 140.dp
+private val RESTORE_MARK = 120.dp
 
 /** RestoreRecords: what is coming back, in order, each step's room as its marker, the running step with its progress bar. */
 @Composable
@@ -639,12 +653,12 @@ private fun WordsOfferRows(rows: List<WordsOfferRow>) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
-                    Modifier.size(32.dp).wordsBox(fill = if (row.opens) StateColor.Green.tint else StateColor.Red.tint, border = null).clearAndSetSemantics { },
+                    Modifier.size(32.dp).wordsBox(fill = if (row.opens) StateColor.Green.fill else StateColor.Red.fill, border = null).clearAndSetSemantics { },
                     contentAlignment = Alignment.Center,
                 ) {
                     CentraidIcon(
                         iconKey = if (row.opens) "Check" else "X",
-                        tint = if (row.opens) StateColor.Green.text else StateColor.Red.text,
+                        tint = Color.White,
                         size = 18.dp,
                     )
                 }
@@ -900,7 +914,7 @@ internal fun WordsControls(
 
 /** A VERB THAT READS AS WORDS, in the shell's teal, centred. */
 @Composable
-internal fun WordsLink(label: String, testTag: String, onPress: () -> Unit) {
+internal fun WordsLink(label: String, testTag: String, ink: Color? = null, onPress: () -> Unit) {
     Box(
         Modifier
             .fillMaxWidth()
@@ -910,7 +924,38 @@ internal fun WordsLink(label: String, testTag: String, onPress: () -> Unit) {
             .semantics { role = Role.Button },
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold), color = appAccent().text)
+        Text(label, style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold), color = ink ?: appAccent().text)
+    }
+}
+
+/** ANOTHER BACKUP DEVICE under a restore answer's verb: the shell's teal words on a hairline over the card. */
+@Composable
+internal fun WordsOutlineButton(
+    label: String,
+    testTag: String,
+    iconKey: String = "",
+    enabled: Boolean = true,
+    onPress: () -> Unit,
+) {
+    val ink = if (enabled) appAccent().text else Surface.meta
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = KitGeometry.ROW_MIN)
+            .clip(CircleShape)
+            .background(Surface.card)
+            .border(1.dp, Surface.border, CircleShape)
+            .clickable(enabled = enabled, onClick = onPress)
+            .testTag(testTag)
+            .semantics {
+                role = Role.Button
+                if (!enabled) disabled()
+            },
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (iconKey.isNotEmpty()) CentraidIcon(iconKey = iconKey, tint = ink, size = 16.dp)
+        Text(label, style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold), color = ink)
     }
 }
 

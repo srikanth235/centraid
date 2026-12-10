@@ -21,6 +21,7 @@
         "pair_again": true
       },
       "standing": "",
+      "warns": true,
       "notes": [],
       "undo": false
     },
@@ -40,6 +41,7 @@
         "reach_state": "moved"
       },
       "standing": "Another phone took over",
+      "warns": true,
       "notes": [],
       "undo": false
     },
@@ -50,6 +52,7 @@
         "reach_state": "frozen"
       },
       "standing": "Paused by whoever runs it",
+      "warns": true,
       "notes": [],
       "undo": false
     },
@@ -60,6 +63,7 @@
         "reach_state": "gateway_old"
       },
       "standing": "Needs an update",
+      "warns": true,
       "notes": [],
       "undo": false
     },
@@ -128,6 +132,7 @@
         "held_undoable": 2
       },
       "standing": "Paused by whoever runs it",
+      "warns": true,
       "notes": [
         "2 old files kept while it is paused"
       ],
@@ -172,7 +177,9 @@
         "reach": "refused",
         "behind_files": 184
       },
-      "standing": "184 photos behind · Full",
+      "standing": "Full",
+      "refused_behind": "184 photos behind",
+      "warns": true,
       "notes": [],
       "undo": false
     },
@@ -184,7 +191,9 @@
         "reach": "too_large",
         "behind_files": 184
       },
-      "standing": "184 photos behind · Refused a file as too large",
+      "standing": "Refused a file as too large",
+      "refused_behind": "184 photos behind",
+      "warns": true,
       "notes": [],
       "undo": false
     },
@@ -196,6 +205,7 @@
         "reach": "refused"
       },
       "standing": "Full",
+      "warns": true,
       "notes": [],
       "undo": false
     },
@@ -619,91 +629,6 @@
           "name": "Photos and files",
           "detail": "1,162 of 1,282 backed up",
           "note": "120 waiting for Wi-Fi",
-          "status": "Waiting",
-          "waiting": true
-        }
-      ]
-    },
-    {
-      "name": "the_phone_is_too_full",
-      "reading": {
-        "last_ack_ms": 1794560280000,
-        "content_total": 2522,
-        "content_confirmed": 2126,
-        "devices": [
-          {
-            "label": "Mac mini",
-            "last_ack_ms": 1794560280000,
-            "classes": [
-              {
-                "class": "records",
-                "backed_up": true
-              },
-              {
-                "class": "thumbnails",
-                "backed_up": false,
-                "total": 1240,
-                "held": 1056
-              },
-              {
-                "class": "originals",
-                "backed_up": false,
-                "total": 1282,
-                "held": 1070
-              }
-            ]
-          }
-        ],
-        "classes": [
-          {
-            "class": "records",
-            "backed_up": true
-          },
-          {
-            "class": "thumbnails",
-            "backed_up": false,
-            "total": 1240,
-            "held": 1056,
-            "waiting": [
-              {
-                "reason": "no_room",
-                "count": 184
-              }
-            ]
-          },
-          {
-            "class": "originals",
-            "backed_up": false,
-            "total": 1282,
-            "held": 1070,
-            "waiting": [
-              {
-                "reason": "no_room",
-                "count": 212
-              }
-            ]
-          }
-        ]
-      },
-      "rows": [
-        {
-          "name": "Records",
-          "detail": "Last backup 2 minutes ago",
-          "note": "",
-          "status": "Backed up",
-          "waiting": false
-        },
-        {
-          "name": "Photo previews",
-          "detail": "1,056 of 1,240 photos",
-          "note": "184 waiting for space on this phone",
-          "status": "Waiting",
-          "waiting": true
-        },
-        {
-          "name": "Photos and files",
-          "detail": "1,070 of 1,282 backed up",
-          "note": "212 waiting for space on this phone",
           "status": "Waiting",
           "waiting": true
         }

@@ -31,7 +31,7 @@ pub const CLOCK_TOLERANCE_MS: i64 = 5 * MINUTE_MS;
 pub const BACKLOG_STOOD_MS: i64 = DAY_MS;
 
 /// Every reason that can hold items, in the order the line lists them.
-const REASONS: [wire::WaitReason; 15] = [
+const REASONS: [wire::WaitReason; 14] = [
     wire::WaitReason::Wifi,
     wire::WaitReason::Charger,
     wire::WaitReason::Gateway,
@@ -46,7 +46,6 @@ const REASONS: [wire::WaitReason; 15] = [
     wire::WaitReason::TooLarge,
     wire::WaitReason::RefusedOther,
     wire::WaitReason::PairAgain,
-    wire::WaitReason::NoRoom,
 ];
 
 /// No paired backup device has answered within [`STALE_MS`] (or none ever has). One predicate for
@@ -132,8 +131,9 @@ pub fn line(
     if frozen {
         return finish(wire::BackupLine {
             sentence: words::backup_line_frozen(locale),
+            detail: words::backup_detail_frozen(locale),
             status: words::backup_status_frozen(locale),
-            tone: Tone::Urgent as i32,
+            tone: Tone::Attention as i32,
             ..Default::default()
         });
     }
@@ -205,14 +205,22 @@ pub fn line(
         detail(locale, reading)
     };
     let Some(acked) = reading.last_ack_ms else {
-        return finish(wire::BackupLine {
+        let never = wire::BackupLine {
             waiting,
             sentence: words::backup_line_never(locale),
             status: words::backup_status_never(locale),
             detail,
             tone: Tone::Attention as i32,
             ..Default::default()
-        });
+        };
+        // A rollback takes the acknowledgements with it, yet a backup exists there: say whose.
+        return finish(
+            if worst(reading).is_some_and(|d| d.footing() == Footing::RolledBack) {
+                name_the_one_behind(locale, reading, never)
+            } else {
+                never
+            },
+        );
     };
     if reading.pending_writes > 0 || reading.discovery_pending > 0 {
         let sentence = if reading.pending_writes > 0 {
@@ -631,7 +639,6 @@ fn waiting_words(locale: Locale, reason: wire::WaitReason, count: u64) -> String
         R::TooLarge => words::backup_wait_too_large(locale),
         R::RefusedOther => words::backup_wait_refused_other(locale),
         R::PairAgain => words::backup_wait_pair_again(locale),
-        R::NoRoom => words::backup_wait_no_room(locale),
     }
 }
 
@@ -655,7 +662,6 @@ pub fn row_words(locale: Locale, reason: i32) -> String {
         R::TooLarge => words::backup_wait_too_large(locale),
         R::RefusedOther => words::backup_wait_refused_other(locale),
         R::PairAgain => words::backup_wait_pair_again(locale),
-        R::NoRoom => words::backup_class_wait_no_room(locale),
     }
 }
 
@@ -689,7 +695,6 @@ fn row_reason(reason: wire::WaitReason) -> wire::backup_waiting_row::Reason {
         R::TooLarge => W::TooLarge,
         R::RefusedOther => W::RefusedOther,
         R::PairAgain => W::PairAgain,
-        R::NoRoom => W::NoRoom,
     }
 }
 

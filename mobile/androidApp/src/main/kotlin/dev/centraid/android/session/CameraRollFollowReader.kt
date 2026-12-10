@@ -87,7 +87,7 @@ internal object CameraRollFollowReader {
             .put("origin", JSONObject()
                 .put("ref", CAMERA_ROLL_REF)
                 .put("label", KitWords.CAMERA_ROLL_LABEL)
-                .put("cursor", page.nextCursor))
+                .also { if (page.nextCursor.isNotEmpty()) it.put("cursor", page.nextCursor) })
             .put("metadata_only", true)
             .put("records", records)
             .put("complete", page.exhausted)
