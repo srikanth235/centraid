@@ -243,6 +243,7 @@ struct PhotoGridCanvasView: View {
     @State private var layoutZoom: Centraid_Core_V1_RoomPhotoZoom = .unspecified
     @State private var sectionLayouts: [PhotoSectionLayout] = []
     @State private var contentPaths: [String: String] = [:]
+    @State private var resolvedComing: Set<String> = []
     @State private var pendingIndex: Int?
     @State private var topSectionID = ""
     @State private var pagedFor = ""
@@ -273,7 +274,10 @@ struct PhotoGridCanvasView: View {
         .task(id: contentLoadID) {
             guard let resolve = callbacks.photoPaths else { return }
             let refs = Set(photoReferences.filter(RoomStore.isOpaquePhotoReference))
-            contentPaths = contentPaths.filter { refs.contains($0.key) }
+            let coming = comingReferences
+            let landed = resolvedComing.subtracting(coming)
+            resolvedComing = coming
+            contentPaths = contentPaths.filter { refs.contains($0.key) && !landed.contains($0.key) }
             let unresolved = PhotoGridMath.unresolvedPhotoReferences(Array(refs), resolved: Set(contentPaths.keys))
             guard !unresolved.isEmpty else { return }
             let loaded = await resolve(unresolved)
@@ -290,8 +294,19 @@ struct PhotoGridCanvasView: View {
         return grid.sections.flatMap(\.tiles).compactMap { $0.hasThumb ? $0.thumb.ref : nil }
     }
 
+    /// The refs whose original is still coming back, so the path drawn for them is the preview standing
+    /// in. A ref that leaves this set is resolved again, which is how the original replaces its preview.
+    private var comingReferences: Set<String> {
+        if grid.hasViewer {
+            let current = grid.viewer.current
+            return !grid.viewer.originalNote.isEmpty && current.hasThumb ? [current.thumb.ref] : []
+        }
+        return Set(grid.sections.flatMap(\.tiles).compactMap { $0.originalComing && $0.hasThumb ? $0.thumb.ref : nil })
+    }
+
     private var contentLoadID: String {
-        "\(callbacks.photoScope)|\(photoReferences.sorted().joined(separator: "|"))"
+        let coming = comingReferences.sorted().joined(separator: "|")
+        return "\(callbacks.photoScope)|\(photoReferences.sorted().joined(separator: "|"))|\(coming)"
     }
 
     private func imagePath(for reference: String) -> String? {

@@ -235,6 +235,7 @@ final class PhotoGridTests: XCTestCase {
         XCTAssertEqual(request?.refs.map(\.contentID), [String(repeating: "a", count: 64), "photo:seeded-front"])
         XCTAssertEqual(request?.refs.map(\.ownerType), ["photo", "photo"])
         XCTAssertEqual(request?.refs.map(\.ownerID), [String(repeating: "a", count: 64), "photo:seeded-front"])
+        XCTAssertEqual(request?.refs.map(\.picture), [true, true])
 
         let libraryOnlyCore = PhotoContentPathTestCore(
             path: image.path,

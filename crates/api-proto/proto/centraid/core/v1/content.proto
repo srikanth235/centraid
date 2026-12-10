@@ -39,6 +39,11 @@ message ContentRef {
   // answer is then never embeddable — NO TYPE IS NOT PERMISSION.
   string owner_type = 2;
   string owner_id = 3;
+  // The caller DRAWS A PICTURE of a photograph (a grid tile, the viewer): when the photograph's own
+  // bytes are not on this phone, its preview (else its poster, else its thumbnail) is answered in
+  // their place and `ContentUrl.stand_in` names it. Unset for a caller that hands the bytes on (an
+  // export, a share), which is never answered a stand-in.
+  bool picture = 4;
 }
 
 message ContentUrlRequest {
@@ -76,6 +81,10 @@ message ContentUrl {
   // The library's identifier for the item, set with
   // `CONTENT_SOURCE_OS_LIBRARY`.
   string os_ref = 21;
+  // Empty when the answer is the item's own bytes; the derivative's variant (`preview`, `poster`,
+  // `thumb`) when a picture stands in for them (`ContentRef.picture`). A shell caches a stand-in as
+  // provisional and asks again, so the original replaces it once it lands.
+  string stand_in = 22;
 }
 
 // WHERE ONE CONTENT ITEM'S BYTES ARE ON THIS PHONE (#1080).

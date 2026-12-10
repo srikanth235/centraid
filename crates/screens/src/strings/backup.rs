@@ -96,7 +96,7 @@ catalog! {
     plain backup_seen_never = ("Not reached yet", "Not reached yet");
     plain backup_status_catching_up = ("Backing up, last {when}", "Backing up, last {when}");
     plain backup_status_done = ("Backed up {when}", "Backed up {when}");
-    plain backup_status_frozen = ("Moved to your other phone", "Moved to your other phone");
+    plain backup_status_frozen = ("Moved to another phone", "Moved to another phone");
     plain backup_status_waiting = ("Backed up {when}. {waiting}.", "Backed up {when}. {waiting}.");
     plain backup_restoring_previews = ("Restoring previews. {back} of {total} back.", "Restoring previews. {back} of {total} back.");
     plain backup_restoring_originals = ("Restoring photos. {back} of {total} back.", "Restoring photos. {back} of {total} back.");

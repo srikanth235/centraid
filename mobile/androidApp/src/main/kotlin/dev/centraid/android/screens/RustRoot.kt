@@ -285,7 +285,12 @@ internal class RustRoot {
                 documentFile = roomClient::documentFile,
                 coversResolver = { refs -> roomClient.resolvePhotoPaths(photoScopeKey, refs, supersedes = false) },
                 resolveVideo = { ref ->
-                    roomClient.resolvePhotoPaths(photoScopeKey, listOf(ref), accepts = { it.startsWith("video/") })[ref]
+                    roomClient.resolvePhotoPaths(
+                        photoScopeKey,
+                        listOf(ref),
+                        accepts = { it.startsWith("video/") },
+                        picture = false,
+                    )[ref]
                 },
             )
         }
