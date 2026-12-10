@@ -2,7 +2,10 @@
 appId: dev.centraid.Centraid
 name: agenda-day
 ---
+- evalScript: ${output.run = 'maestro-' + Date.now()}
 - launchApp:
+    arguments:
+      centraidUiTestRun: ${output.run}
     stopApp: false
     permissions:
       all: deny

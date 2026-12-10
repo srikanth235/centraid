@@ -226,11 +226,15 @@ final class ShellModel: ObservableObject {
     /// A UI TEST'S OWN COPY OF THE VAULTS, IN A DEBUG BUILD ONLY.
     ///
     /// A UI test that types into an app must never leave rows in the member's vault. When the launch
-    /// environment names a run (`CENTRAID_UI_TEST_RUN`), the run's first launch clones the vaults into
+    /// names a run (`CENTRAID_UI_TEST_RUN` in the environment, or a Maestro flow's `centraidUiTestRun`
+    /// argument), the run's first launch clones the vaults into
     /// a scratch roster, its relaunches reuse that copy, and the copies of earlier runs are removed.
     private static let uiTestRoster: String? = {
-        guard let run = ProcessInfo.processInfo.environment["CENTRAID_UI_TEST_RUN"], !run.isEmpty,
-              !run.contains("/") else { return nil }
+        let process = ProcessInfo.processInfo
+        let argument = process.arguments.firstIndex { $0 == "centraidUiTestRun" || $0 == "-centraidUiTestRun" }
+            .flatMap { process.arguments.indices.contains($0 + 1) ? process.arguments[$0 + 1] : nil }
+        guard let run = process.environment["CENTRAID_UI_TEST_RUN"] ?? argument, !run.isEmpty,
+              !run.contains("/"), !run.hasPrefix(".") else { return nil }
         let files = FileManager.default
         let runs = files.temporaryDirectory.appendingPathComponent("centraid-ui-test-runs", isDirectory: true)
         let roster = runs.appendingPathComponent(run, isDirectory: true)

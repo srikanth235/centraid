@@ -93,6 +93,8 @@ sed 's/^appId: dev.centraid.Centraid$/appId: dev.centraid/' mobile/maestro/flows
 maestro test "$android_flow_dir/home.yaml"
 ```
 
+Each flow that does not clear the app's state passes a fresh `centraidUiTestRun` on every `launchApp` (and the iOS UI tests set `CENTRAID_UI_TEST_RUN`), so a debug build runs on its own copy of the vaults and what the flow types never reaches the app's vault.
+
 The Android package id is `dev.centraid`; the committed selectors are shared across shells. Use the pinned `MAESTRO_VERSION=2.6.1`. No Android screenshot is committed: the boards in `design/mockups/` are the visual reference. `RustRoomReviewCaptureTest` is separate and opt-in: first produce real Rust Room protobuf fixtures, then run it with `CENTRAID_REVIEW_CAPTURE=1` and `-Droborazzi.test.record=true`; its full-room light/dark PNGs go to `build/reports/review/` and are review artifacts, not committed goldens. Robolectric captures are not device screenshots and do not prove native OS-owner or save effects.
 
 ## Device lanes and reporting

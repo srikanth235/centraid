@@ -1,11 +1,14 @@
 # A task found by Home's search opens its page, and closing it lands back on the results.
 #
 # THE DEMO VAULT (`mobile/scripts/demo-vault.sh`), as `home.yaml`. The flow adds "Flow task" first, as
-# `agenda-todo.yaml` does; each run leaves one. Ids are Home's and Reminders' room selector ids.
+# `agenda-todo.yaml` does, in the run's own copy of the vault (`centraidUiTestRun`). Ids are Home's and Reminders' room selector ids.
 appId: dev.centraid.Centraid
 name: agenda-task-from-search
 ---
-- launchApp
+- evalScript: ${output.run = 'maestro-' + Date.now()}
+- launchApp:
+    arguments:
+      centraidUiTestRun: ${output.run}
 - tapOn:
     id: "tile/reminders"
 - tapOn:
@@ -19,7 +22,9 @@ name: agenda-task-from-search
     visible:
       id: "room-reminders"
     timeout: 5000
-- launchApp
+- launchApp:
+    arguments:
+      centraidUiTestRun: ${output.run}
 - tapOn:
     id: "band[-/]search"
 - tapOn:

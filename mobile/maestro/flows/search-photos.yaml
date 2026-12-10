@@ -12,7 +12,10 @@
 appId: dev.centraid.Centraid
 name: search-photos
 ---
-- launchApp
+- evalScript: ${output.run = 'maestro-' + Date.now()}
+- launchApp:
+    arguments:
+      centraidUiTestRun: ${output.run}
 - tapOn:
     id: "tile/photos"
 - tapOn:

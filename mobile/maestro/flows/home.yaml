@@ -6,9 +6,12 @@
 appId: dev.centraid.Centraid
 name: home
 ---
+- evalScript: ${output.run = 'maestro-' + Date.now()}
 # A VAULT THE MEMBER HAS MADE. Run it after `onboarding.yaml`, or on the seeded demo vault
 # (`mobile/scripts/demo-vault.sh`). A fresh install holds no vault and opens onto the words screen.
-- launchApp
+- launchApp:
+    arguments:
+      centraidUiTestRun: ${output.run}
 - assertVisible:
     id: "room-home"
 # The band's three places, and the springboard’s status and widgets.
