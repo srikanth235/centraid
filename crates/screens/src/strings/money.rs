@@ -7,6 +7,7 @@ catalog! {
 
     plain add_txn = ("Add transaction", "Add transaction");
     plain spent_in = ("Spent in {month}", "Spent in {month}");
+    plain pending_total_policy = ("Monthly totals count posted entries. Daily totals include pending entries.", "Monthly totals count posted entries. Daily totals include pending entries.");
     plain planned_left = ("Planned {planned} · Left {left}", "Planned {planned} · Left {left}");
     plain planned_over = ("Planned {planned} · Over {over}", "Planned {planned} · Over {over}");
     counted days_left = ("1 day left", "{n} days left");
@@ -146,6 +147,7 @@ catalog! {
     plain status_posted = ("Posted", "Posted");
     plain status_pending = ("Pending", "Pending");
     plain field_amount_required = ("Enter an amount", "Enter an amount");
+    plain field_amount_invalid = ("Enter a valid amount with correctly grouped digits.", "Enter a valid amount with correctly grouped digits.");
     plain field_amount_too_large = ("Enter a smaller amount.", "Enter a smaller amount.");
     plain field_account_required = ("Choose an account", "Choose an account");
     plain transaction_account_setup = ("Add an account", "Add an account");
@@ -191,7 +193,7 @@ catalog! {
     plain cashflow_title = ("Cash flow", "Cash flow");
     plain cashflow_net_caption = ("Net · {amount}", "Net · {amount}");
     plain cashflow_empty = ("No cash flow in this period.", "No cash flow in this period.");
-    plain cashflow_chart_summary = ("Inflow and outflow · last 6 months", "Inflow and outflow · last 6 months");
+    plain cashflow_chart_summary = ("In and Out · last 6 months", "In and Out · last 6 months");
 
     plain csv_title = ("Import statement", "Import statement");
     plain csv_choose_file = ("Choose statement file", "Choose statement file");

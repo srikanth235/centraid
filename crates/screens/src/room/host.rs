@@ -103,6 +103,7 @@ impl RoomRuntime {
                 }),
             }
         };
+        ctx.search_invalidate();
         let old = old.expect("a changed vault binding had a previous value");
         if !old.id.is_empty()
             && let Some(device) = old.device
@@ -1266,7 +1267,7 @@ impl RoomHost for RoomRuntime {
     }
 
     fn changed(&self, ctx: &dyn RoomCtx, tables: &[String]) {
-        if tables.iter().any(|s| !s.starts_with("search_complete:")) {
+        if tables.iter().any(|s| super::rooms::invalidates_search(s)) {
             ctx.search_invalidate();
         }
         let door = CtxDoor { ctx, runtime: self };

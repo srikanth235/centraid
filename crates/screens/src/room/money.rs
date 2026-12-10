@@ -562,7 +562,10 @@ fn month_overview(
             } as i32,
         },
     ];
-    let mut out = vec![blocks::figure_block(figure)];
+    let mut out = vec![
+        blocks::figure_block(figure),
+        blocks::prose(&words::pending_total_policy(EN)),
+    ];
 
     if let Ok(uncategorized) = read_all_currency_pages(
         b,
@@ -1968,7 +1971,24 @@ impl RoomScreen for TargetSheet {
 
 #[cfg(test)]
 mod target_tests {
-    use super::{TargetMonth, carried_into};
+    use super::Input;
+    use super::{TargetMonth, carried_into, entered_minor};
+
+    #[test]
+    fn invalid_money_text_is_not_reinterpreted_as_an_amount() {
+        assert_eq!(
+            entered_minor(&Input::Text("12.3.4".to_owned()), "INR"),
+            None
+        );
+        assert_eq!(
+            entered_minor(&Input::Text("1,23,456.78".to_owned()), "INR"),
+            Some(12_345_678)
+        );
+        assert_eq!(
+            entered_minor(&Input::Text("1,234.50".to_owned()), "INR"),
+            Some(123_450)
+        );
+    }
 
     #[test]
     fn carried_money_is_what_each_carrying_month_left() {
@@ -2067,7 +2087,6 @@ impl RoomScreen for CashflowRoom {
                 any |= inflow != 0 || outflow != 0;
                 latest = (inflow, outflow);
                 let x = f64::from(*index);
-                let tick = &months[usize::try_from(*index).unwrap_or_default()].3;
                 for (points, id, value, word) in [
                     (&mut inflow_points, "in", inflow, words::overview_in(EN)),
                     (&mut outflow_points, "out", outflow, words::overview_out(EN)),
@@ -2079,8 +2098,8 @@ impl RoomScreen for CashflowRoom {
                         y: value as f64,
                         y_low: 0.0,
                         y_high: 0.0,
-                        x_label: tick.clone(),
-                        y_label: shown.clone(),
+                        x_label: label.clone(),
+                        y_label: format!("{word} · {shown}"),
                         a11y_label: format!("{label} {word}: {shown}"),
                     });
                 }
@@ -2088,11 +2107,6 @@ impl RoomScreen for CashflowRoom {
             let (inflow, outflow) = latest;
             let Some(net) = inflow.checked_sub(outflow) else {
                 return failed(b, &shared::read_failed(EN));
-            };
-            let figure_net_tone = if net > 0 {
-                wire::RoomTone::Net
-            } else {
-                wire::RoomTone::Neutral
             };
             let chart_sel = blocks::canvas(
                 &mut b.sel,
@@ -2103,7 +2117,7 @@ impl RoomScreen for CashflowRoom {
                 vec![
                     wire::RoomChartSeries {
                         id: format!("inflow:{currency}"),
-                        label: String::new(),
+                        label: words::overview_in(EN),
                         hue_key: "petrol".to_owned(),
                         mark: wire::RoomChartMark::Bar as i32,
                         stack: String::new(),
@@ -2111,7 +2125,7 @@ impl RoomScreen for CashflowRoom {
                     },
                     wire::RoomChartSeries {
                         id: format!("outflow:{currency}"),
-                        label: String::new(),
+                        label: words::overview_out(EN),
                         hue_key: "red".to_owned(),
                         mark: wire::RoomChartMark::Bar as i32,
                         stack: String::new(),
@@ -2142,22 +2156,47 @@ impl RoomScreen for CashflowRoom {
                 empty_sentence: words::cashflow_empty(EN),
                 bare: false,
             });
+            let selected_month = self
+                .readout_point_id
+                .strip_prefix(&format!("{currency}|"))
+                .and_then(|point_id| point_id.rsplit_once(':').map(|(_, month)| month));
+            let selected = selected_month.and_then(|selected| {
+                months
+                    .iter()
+                    .find(|(_, _, key, _)| key == selected)
+                    .map(|(index, label, _, _)| {
+                        let (inflow, outflow) = flows
+                            .get(index)
+                            .map_or((0, 0), |flow| (flow.inflow_minor, flow.outflow_minor));
+                        (label.clone(), inflow, outflow)
+                    })
+            });
+            let (figure_label, figure_inflow, figure_outflow) =
+                selected.unwrap_or_else(|| (short_month_label(end_y, end_m), inflow, outflow));
+            let Some(figure_net) = figure_inflow.checked_sub(figure_outflow) else {
+                return failed(b, &shared::read_failed(EN));
+            };
+            let figure_net_tone = if figure_net > 0 {
+                wire::RoomTone::Net
+            } else {
+                wire::RoomTone::Neutral
+            };
             let month = blocks::figure_block(wire::RoomFigure {
-                label: crate::kit::civil::month_short(EN, end_m),
+                label: figure_label,
                 columns: vec![
                     wire::RoomFigureColumn {
                         label: words::overview_in(EN),
-                        value: fmt_minor(inflow, &currency),
+                        value: fmt_minor(figure_inflow, &currency),
                         tone: wire::RoomTone::Neutral as i32,
                     },
                     wire::RoomFigureColumn {
                         label: words::overview_out(EN),
-                        value: fmt_minor(outflow, &currency),
+                        value: fmt_minor(figure_outflow, &currency),
                         tone: wire::RoomTone::Neutral as i32,
                     },
                     wire::RoomFigureColumn {
                         label: words::overview_net(EN),
-                        value: fmt_minor(net, &currency),
+                        value: fmt_minor(figure_net, &currency),
                         tone: figure_net_tone as i32,
                     },
                 ],
@@ -3479,7 +3518,9 @@ impl RoomScreen for TxnForm {
                 save: Handler::Tag("save".to_owned()),
                 cancel_label: &shared::kit_cancel(EN),
                 cancel: Handler::Tag("cancel".to_owned()),
-                save_enabled: self.amount_minor > 0 && !self.account_id.is_empty(),
+                save_enabled: self.amount_minor > 0
+                    && !self.account_id.is_empty()
+                    && !self.invalid_amount_input,
                 dirty: self.dirty,
                 drafted: self.drafted,
             },
@@ -3542,8 +3583,8 @@ impl RoomScreen for TxnForm {
             return Outcome::default();
         }
         match tag {
-            "amount" => {
-                if let Some(minor) = entered_minor(input, &self.currency) {
+            "amount" => match entered_minor(input, &self.currency) {
+                Some(minor) => {
                     if let Some(magnitude) = minor.checked_abs() {
                         self.amount_minor = magnitude;
                         self.raw_amount_minor = None;
@@ -3555,9 +3596,15 @@ impl RoomScreen for TxnForm {
                         self.invalid_amount_input = true;
                         self.error = Some(words::field_amount_too_large(EN).to_owned());
                     }
+                    Outcome::default()
                 }
-                Outcome::default()
-            }
+                None if matches!(input, Input::Text(_)) => {
+                    self.invalid_amount_input = true;
+                    self.error = Some(words::field_amount_invalid(EN).to_owned());
+                    Outcome::default()
+                }
+                None => Outcome::default(),
+            },
             "direction" => {
                 if let Input::Option(opt) = input {
                     let is_income = opt == "income";

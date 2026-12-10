@@ -13,7 +13,7 @@ name: health-connect
 ---
 - launchApp
 - assertVisible:
-    id: "block-tiles"
+    id: "block-widgets"
 - scrollUntilVisible:
     element:
       id: "tile/health"

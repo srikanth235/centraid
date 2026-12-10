@@ -194,6 +194,28 @@ fn quantity_pref(units: Units) -> crate::kit::quantity::UnitsPref {
     }
 }
 
+fn reading_value_label(metric: &str, units: Units) -> String {
+    match (metric, units) {
+        ("weight_kg", Units::Metric) => words::reading_weight_kg(EN),
+        ("weight_kg", Units::Imperial) => words::reading_weight_lb(EN),
+        ("blood_pressure", _) => words::reading_systolic(EN),
+        ("glucose_mmol", _) => words::reading_glucose(EN),
+        ("body_temp_c", Units::Metric) => words::reading_temp_c(EN),
+        ("body_temp_c", Units::Imperial) => words::reading_temp_f(EN),
+        _ => words::reading_value_label(EN),
+    }
+}
+
+fn health_provider_blocked_unavailable(status: Option<&wire::FollowStatus>) -> bool {
+    status.is_some_and(|status| {
+        wire::FollowGrant::try_from(status.blocked) == Ok(wire::FollowGrant::Unavailable)
+    })
+}
+
+fn health_provider_unavailable(door: &dyn Door) -> bool {
+    health_provider_blocked_unavailable(super::follow::status(door, "health").as_ref())
+}
+
 pub(crate) fn metric_label(metric: &str) -> String {
     match metric {
         "steps" => words::metric_steps(EN),
@@ -402,37 +424,61 @@ impl RoomScreen for ConnectRoom {
                     .into_block()
             })
             .collect();
-        let mut connect = blocks::action(
-            &mut b.sel,
-            "connect/primary",
-            &with_store(words::connect_action(EN)),
-            "",
-            first::import("health"),
-        );
-        connect.primary = true;
-        room(wire::RoomKind::PushedPage, CONNECT)
-            .title(&words::connect_title(EN))
-            .back(&mut b.sel, &words::title(EN))
-            .ready(vec![
-                blocks::hero(&words::connect_heading(EN))
-                    .mark(blocks::tinted_glyph_mark("HeartFilled", "app.health"))
-                    .carded()
-                    .line(&with_store(words::connect_body(EN)))
-                    .block(),
-                blocks::section(
+        let unavailable = health_provider_unavailable(b.door);
+        let connection_body = if unavailable {
+            words::connect_unavailable(EN)
+        } else {
+            with_store(words::connect_body(EN))
+        };
+        b.watch(&[super::follow::WATCH]);
+        let mut content = vec![
+            blocks::hero(&words::connect_heading(EN))
+                .mark(blocks::tinted_glyph_mark("HeartFilled", "app.health"))
+                .carded()
+                .line(&connection_body)
+                .block(),
+            blocks::section(
+                &mut b.sel,
+                "section/connect",
+                &with_store(words::connect_from(EN)),
+            )
+            .style(wire::RoomSectionStyle::Eyebrow)
+            .blocks(rows)
+            .into_block(),
+        ];
+        if unavailable {
+            content.push(
+                blocks::row(
                     &mut b.sel,
-                    "section/connect",
-                    &with_store(words::connect_from(EN)),
+                    "connect/manual",
+                    &words::connect_manual(EN),
+                    Handler::Open(VITALS.to_owned()),
                 )
-                .style(wire::RoomSectionStyle::Eyebrow)
-                .blocks(rows)
+                .meta(&words::connect_manual_meta(EN))
+                .chevron()
                 .into_block(),
-                blocks::prose(&with_store(words::connect_note(EN))),
+            );
+        } else {
+            let mut connect = blocks::action(
+                &mut b.sel,
+                "connect/primary",
+                &with_store(words::connect_action(EN)),
+                "",
+                first::import("health"),
+            );
+            connect.primary = true;
+            content.push(blocks::prose(&with_store(words::connect_note(EN))));
+            content.push(
                 blocks::section(&mut b.sel, "section/connect-key", "")
                     .pinned()
                     .block(blocks::action_pills(vec![connect]))
                     .into_block(),
-            ])
+            );
+        }
+        room(wire::RoomKind::PushedPage, CONNECT)
+            .title(&words::connect_title(EN))
+            .back(&mut b.sel, &words::title(EN))
+            .ready(content)
             .build()
     }
 
@@ -3258,8 +3304,8 @@ impl RoomScreen for VitalsRoom {
         blocks_out.push(blocks::choice_block(blocks::choice(
             &mut b.sel,
             "choice/vital",
-            &words::vitals_title(EN),
-            wire::RoomChoiceStyle::Segmented,
+            &words::reading_metric_label(EN),
+            wire::RoomChoiceStyle::Menu,
             false,
             metric_options,
             "vital:pick",
@@ -3615,7 +3661,7 @@ impl RoomScreen for ReadingForm {
                 &mut b.sel,
                 "choice/metric",
                 &words::reading_metric_label(EN),
-                wire::RoomChoiceStyle::Segmented,
+                wire::RoomChoiceStyle::Menu,
                 false,
                 options,
                 "reading:metric",
@@ -3627,7 +3673,7 @@ impl RoomScreen for ReadingForm {
                 &mut b.sel,
                 &mut b.ui.fields,
                 "value",
-                &words::reading_value_label(EN),
+                &reading_value_label(&self.metric, units),
                 wire::RoomTextKind::Number,
                 "",
                 32,
@@ -3641,7 +3687,7 @@ impl RoomScreen for ReadingForm {
                     &mut b.sel,
                     &mut b.ui.fields,
                     "value2",
-                    &words::reading_value2_label(EN),
+                    &words::reading_diastolic(EN),
                     wire::RoomTextKind::Number,
                     "",
                     32,
@@ -4291,5 +4337,61 @@ impl RoomScreen for EmptyTrashConfirm {
             Ok(_) => Outcome::pop(),
             Err(refused) => Outcome::refuse(&refused.0),
         }
+    }
+}
+
+#[cfg(test)]
+mod reading_form_tests {
+    use super::{EN, Units, reading_value_label, words};
+
+    #[test]
+    fn provider_unavailability_is_a_distinct_follow_state() {
+        let unavailable = centraid_api_proto::core_v1::FollowStatus {
+            blocked: centraid_api_proto::core_v1::FollowGrant::Unavailable as i32,
+            ..Default::default()
+        };
+        let refused = centraid_api_proto::core_v1::FollowStatus {
+            blocked: centraid_api_proto::core_v1::FollowGrant::Refused as i32,
+            ..Default::default()
+        };
+        assert!(super::health_provider_blocked_unavailable(Some(
+            &unavailable
+        )));
+        assert!(!super::health_provider_blocked_unavailable(Some(&refused)));
+        assert!(!super::health_provider_blocked_unavailable(None));
+    }
+
+    #[test]
+    fn reading_fields_name_the_active_measurement_unit() {
+        assert_eq!(words::reading_metric_label(EN), "Measurement");
+        assert_eq!(words::reading_diastolic(EN), "Diastolic (mmHg)");
+        assert_eq!(
+            reading_value_label("weight_kg", Units::Metric),
+            "Weight (kg)"
+        );
+        assert_eq!(
+            reading_value_label("weight_kg", Units::Imperial),
+            "Weight (lb)"
+        );
+        assert_eq!(
+            reading_value_label("blood_pressure", Units::Metric),
+            "Systolic (mmHg)"
+        );
+        assert_eq!(
+            reading_value_label("glucose_mmol", Units::Metric),
+            "Blood glucose (mmol/L)"
+        );
+        assert_eq!(
+            reading_value_label("glucose_mmol", Units::Imperial),
+            "Blood glucose (mmol/L)"
+        );
+        assert_eq!(
+            reading_value_label("body_temp_c", Units::Metric),
+            "Body temperature (°C)"
+        );
+        assert_eq!(
+            reading_value_label("body_temp_c", Units::Imperial),
+            "Body temperature (°F)"
+        );
     }
 }

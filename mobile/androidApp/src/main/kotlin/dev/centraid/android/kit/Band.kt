@@ -5,6 +5,11 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
 import dev.centraid.android.theme.centraidColor
 import dev.centraid.android.theme.centraidDark
 import androidx.compose.foundation.border
@@ -106,11 +111,7 @@ public fun HomeBand(
         Row(
             Modifier
                 .weight(1f)
-                // THE BAND FLOATS (§G), never a flush bar. Its ground is the page's
-                // elevated surface — not `bg`, because a page colour does not
-                // float, and not `bgChrome`, which sinks on dark — and its edge is
-                // `lineStrong`, never the lighter `line`.
-                .bandGround(RoundedCornerShape(BandPolicy.BAND_RADIUS.dp), ground = Surface.fill)
+                .bandGround(RoundedCornerShape(BandPolicy.BAND_RADIUS.dp))
                 .padding(BandPolicy.BAND_PLATE_PAD.dp)
                 .testTag("home-band"),
         ) {
@@ -251,8 +252,8 @@ internal fun Modifier.bandFloor(): Modifier {
  * under the strip.
  */
 @Composable
-internal fun Modifier.bandGround(shape: Shape, ground: Color? = null): Modifier {
-    val card = ground ?: Surface.card
+internal fun Modifier.bandGround(shape: Shape): Modifier {
+    val card = Surface.card
     val dark = centraidDark()
     val highContrast = rememberHighTextContrast()
     val hazeState = LocalBandHazeState.current
@@ -419,17 +420,19 @@ public fun AppBand(
         if (first[0]) first[0] = false else haptics.performHapticFeedback(HapticFeedbackType.SegmentTick)
     }
     val height = BandPolicy.BAND_HEIGHT.dp
+    val compact = tabs.size + (if (onMore != null) 1 else 0) >= 4 && LocalConfiguration.current.screenWidthDp < 400
+    val inset = if (compact) 6.dp else BandPolicy.BAND_INSET.dp
     Row(
         modifier
             .fillMaxWidth()
             .padding(
-                start = BandPolicy.BAND_INSET.dp,
-                end = BandPolicy.BAND_INSET.dp,
+                start = inset,
+                end = inset,
                 top = BandPolicy.BAND_TOP_GAP.dp,
             )
             .bandFloor()
             .testTag("$app-band"),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // A CIRCLE, as wide as the plate is tall.
@@ -440,7 +443,6 @@ public fun AppBand(
             onPress = onHome,
             alone = !folded && tabs.isEmpty() && onMore == null && searchKey == null,
         )
-        val count = tabs.size + if (onMore != null) 1 else 0
         val plate = RoundedCornerShape(BandPolicy.BAND_RADIUS.dp)
         if (folded) {
             // THE PLACES, FOLDED: one key for where the member is, the same circle as Home and
@@ -459,49 +461,60 @@ public fun AppBand(
                 .bandGround(plate),
         ) {
             val pad = BandPolicy.BAND_PLATE_PAD.dp
-            val tabWidth = (maxWidth - pad * 2) / maxOf(count, 1)
-            Row(Modifier.fillMaxHeight().padding(pad)) {
-                tabs.forEach { tab ->
-                    AppBandTabView(
-                        iconKey = tab.iconKey,
-                        label = tab.label,
-                        selected = tab.selected && !locked,
-                        locked = locked,
-                        testTag = tabSelectorId(tab),
-                        onPress = {
-                            placesOpen = false
-                            onSelect(tab.key)
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-                if (onMore != null) {
-                    AppBandTabView(
-                        iconKey = "MoreHoriz",
-                        label = KitWords.BAND_MORE,
-                        selected = false,
-                        testTag = moreSelectorId,
-                        onPress = onMore,
-                        modifier = Modifier.weight(1f),
-                    )
+            val measure = rememberTextMeasurer()
+            val style = centraidType("control", scales = false)
+            val density = LocalDensity.current
+            val labels = tabs.map { it.label } + listOfNotNull(KitWords.BAND_MORE.takeIf { onMore != null })
+            val needed = remember(labels, style, density, measure) {
+                labels.map { label ->
+                    with(density) { (measure.measure(label, style).size.width.toDp() + 8.dp).coerceAtLeast(48.dp) }
                 }
             }
-            // THE RULE: one mark, sliding, inside the plate and clear of its
-            // hairline, as wide as the mark it stands over.
-            if (lit >= 0) {
-                val mark = BandPolicy.BAND_MARK_SIZE.dp
-                val x by animateDpAsState(
-                    targetValue = pad + tabWidth * lit + (tabWidth - mark) / 2,
-                    animationSpec = motion(STATE_CHANGE),
-                    label = "band-rule",
-                )
-                Box(
-                    Modifier
-                        .offset(x = x, y = pad + CentraidGeometry.HAIRLINE.dp)
-                        .size(width = mark, height = 2.dp)
-                        .clip(CircleShape)
-                        .background(Surface.ink),
-                )
+            val widths = bandWidths(maxWidth - pad * 2, needed)
+            Box(Modifier.horizontalScroll(rememberScrollState())) {
+                Row(Modifier.fillMaxHeight().padding(pad)) {
+                    tabs.forEachIndexed { index, tab ->
+                        AppBandTabView(
+                            iconKey = tab.iconKey,
+                            label = tab.label,
+                            selected = tab.selected && !locked,
+                            locked = locked,
+                            testTag = tabSelectorId(tab),
+                            onPress = {
+                                placesOpen = false
+                                onSelect(tab.key)
+                            },
+                            modifier = Modifier.width(widths[index]),
+                        )
+                    }
+                    if (onMore != null) {
+                        AppBandTabView(
+                            iconKey = "MoreHoriz",
+                            label = KitWords.BAND_MORE,
+                            selected = false,
+                            testTag = moreSelectorId,
+                            onPress = onMore,
+                            modifier = Modifier.width(widths.last()),
+                        )
+                    }
+                }
+                // THE RULE: one mark, sliding, inside the plate and clear of its
+                // hairline, as wide as the mark it stands over.
+                if (lit >= 0) {
+                    val mark = BandPolicy.BAND_MARK_SIZE.dp
+                    val x by animateDpAsState(
+                        targetValue = pad + widths.take(lit).fold(0.dp) { total, width -> total + width } + (widths[lit] - mark) / 2,
+                        animationSpec = motion(STATE_CHANGE),
+                        label = "band-rule",
+                    )
+                    Box(
+                        Modifier
+                            .offset(x = x, y = pad + CentraidGeometry.HAIRLINE.dp)
+                            .size(width = mark, height = 2.dp)
+                            .clip(CircleShape)
+                            .background(Surface.ink),
+                    )
+                }
             }
         }
         // THE APP'S SEARCH, at the trailing end: the Home circle's twin (same size, same pill), with
@@ -592,6 +605,14 @@ internal fun BandKey(iconKey: String, spoken: String, testTag: String, onPress: 
             size = BandPolicy.BAND_ICON_SIZE.dp,
         )
     }
+}
+
+internal fun bandWidths(available: Dp, minimum: List<Dp>): List<Dp> {
+    if (minimum.isEmpty()) return emptyList()
+    val even = available / minimum.size
+    if (minimum.all { it <= even }) return List(minimum.size) { even }
+    val extra = (available - minimum.fold(0.dp) { total, width -> total + width }).coerceAtLeast(0.dp) / minimum.size
+    return minimum.map { it + extra }
 }
 
 @Composable

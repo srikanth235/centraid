@@ -20,6 +20,7 @@ mod icon_keys;
 mod locale_tags;
 mod locker_journey;
 mod locker_lock_delay;
+mod money_amount_input;
 mod money_import_preview;
 mod notes_import;
 mod off_thread;

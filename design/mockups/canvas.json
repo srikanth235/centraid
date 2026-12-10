@@ -129,6 +129,22 @@
       "x": 940,
       "y": 63200
     },
+    "AndroidHealthVitals.dc.html": {
+      "h": 915,
+      "page": "light",
+      "title": "Health Vitals on Android",
+      "w": 412,
+      "x": 1880,
+      "y": 20880
+    },
+    "AndroidHealthVitalsDark.dc.html": {
+      "h": 915,
+      "page": "dark",
+      "title": "Health Vitals on Android · dark",
+      "w": 412,
+      "x": 1880,
+      "y": 20880
+    },
     "AndroidHome.dc.html": {
       "h": 915,
       "page": "light",
@@ -287,6 +303,22 @@
       "title": "2 · Reminders on Android · dark",
       "w": 412,
       "x": 470,
+      "y": 20880
+    },
+    "AndroidRemindersQuickAdd.dc.html": {
+      "h": 915,
+      "page": "light",
+      "title": "2 · Reminders quick add on Android",
+      "w": 412,
+      "x": 1410,
+      "y": 20880
+    },
+    "AndroidRemindersQuickAddDark.dc.html": {
+      "h": 915,
+      "page": "dark",
+      "title": "2 · Reminders quick add on Android · dark",
+      "w": 412,
+      "x": 1410,
       "y": 20880
     },
     "AndroidScanCapture.dc.html": {
@@ -2193,6 +2225,22 @@
       "x": 940,
       "y": 8120
     },
+    "HealthConnectUnavailable.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Health Connect unavailable",
+      "w": 390,
+      "x": 1880,
+      "y": 8120
+    },
+    "HealthConnectUnavailableDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Health Connect unavailable · dark",
+      "w": 390,
+      "x": 1880,
+      "y": 8120
+    },
     "HealthDark.dc.html": {
       "h": 844,
       "page": "dark",
@@ -2249,6 +2297,22 @@
       "x": 470,
       "y": 8120
     },
+    "HealthReading.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Add a Health reading",
+      "w": 390,
+      "x": 2820,
+      "y": 8120
+    },
+    "HealthReadingDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Add a Health reading · dark",
+      "w": 390,
+      "x": 2820,
+      "y": 8120
+    },
     "HealthSearch.dc.html": {
       "h": 844,
       "page": "light",
@@ -2280,6 +2344,22 @@
       "w": 390,
       "x": 5080,
       "y": 28360
+    },
+    "HealthVitals.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Vitals with a full measurement label",
+      "w": 390,
+      "x": 3290,
+      "y": 8120
+    },
+    "HealthVitalsDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Vitals with a full measurement label · dark",
+      "w": 390,
+      "x": 3290,
+      "y": 8120
     },
     "HealthWidgets.dc.html": {
       "h": 1290,
@@ -6912,6 +6992,9 @@
     "HealthWorkoutsSelection.dc.html",
     "HealthMetric.dc.html",
     "HealthConnect.dc.html",
+    "HealthConnectUnavailable.dc.html",
+    "HealthVitals.dc.html",
+    "HealthReading.dc.html",
     "Money.dc.html",
     "MoneySpending.dc.html",
     "MoneyAccountNew.dc.html",
@@ -6986,10 +7069,12 @@
     "SolidBand.dc.html",
     "AndroidHome.dc.html",
     "AndroidReminders.dc.html",
+    "AndroidRemindersQuickAdd.dc.html",
     "AndroidDetails.dc.html",
     "AndroidFirstHome.dc.html",
     "AndroidEmptyReminders.dc.html",
     "AndroidHealth.dc.html",
+    "AndroidHealthVitals.dc.html",
     "AndroidHealthConnect.dc.html",
     "AndroidLocker.dc.html",
     "AndroidPeople.dc.html",
@@ -7088,6 +7173,7 @@
     "SolidBandDark.dc.html",
     "AndroidHomeDark.dc.html",
     "AndroidRemindersDark.dc.html",
+    "AndroidRemindersQuickAddDark.dc.html",
     "AndroidDetailsDark.dc.html",
     "AndroidFirstHomeDark.dc.html",
     "AndroidEmptyRemindersDark.dc.html",

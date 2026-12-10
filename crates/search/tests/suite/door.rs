@@ -149,6 +149,57 @@ fn ids(found: &[(String, String)]) -> Vec<&str> {
 }
 
 #[test]
+fn title_fragment_work_tracks_matches_as_unrelated_notes_accumulate() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    let world = World::new();
+    world.note("trip", "SummerItinerary", "Packing");
+    let measure = || {
+        let path = world._dir.path().join("vault.db");
+        let mut connection = rusqlite::Connection::open_with_flags(
+            &path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .expect("reader");
+        let index = centraid_vault::index::index_file_for(&path);
+        connection
+            .execute("ATTACH ?1 AS ix", [index.to_str().expect("path")])
+            .expect("attach index");
+        let steps = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&steps);
+        connection
+            .progress_handler(
+                1,
+                Some(move || {
+                    count.fetch_add(1, Ordering::Relaxed);
+                    false
+                }),
+            )
+            .expect("count instructions");
+        let answer = SqliteDoor::open(&connection, world.vault.words())
+            .and_then(|door| {
+                door.query(
+                    &Principal::Owner,
+                    &request(&["note", "notebook"], "itinerary", 10),
+                )
+            })
+            .expect("fragment search");
+        assert_eq!(answer.targets().expect("results").len(), 1);
+        steps.load(Ordering::Relaxed)
+    };
+    let before = measure();
+    world.notes("unrelated", 200, "Recipes", "Bread");
+    let after = measure();
+    assert!(
+        after < 2 * before,
+        "one match took {before} steps before and {after} after"
+    );
+}
+
+#[test]
 fn a_title_and_a_body_are_both_found_and_a_title_outranks_a_body() {
     let world = World::new();
     world.note("body", "Packing", "the cabin is cold in winter");

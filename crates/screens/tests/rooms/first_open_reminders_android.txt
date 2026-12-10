@@ -27,5 +27,6 @@ room app_place key="reminders"
     empty glyph="Check" body="Add the first thing you must not forget. Tap + to write one."
     section #section/my-lists "My Lists"
       row #list/inbox "Inbox" trailing="0" mark=glyph:Inbox
-      row #lists/add "Add List" mark=glyph:Plus
+      actions
+        pill "Add List" sym="Plus" destructive=false disabled=false #lists/add
   search placeholder="Search Reminders" #search

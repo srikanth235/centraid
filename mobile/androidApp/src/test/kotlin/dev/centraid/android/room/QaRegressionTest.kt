@@ -4,16 +4,14 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
@@ -24,16 +22,27 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.Room
 import centraid.core.v1.RoomBand
+import centraid.core.v1.RoomBack
+import centraid.core.v1.RoomCheck
+import centraid.core.v1.RoomCheckState
+import centraid.core.v1.RoomMark
+import centraid.core.v1.RoomRow
+import centraid.core.v1.RoomSelection
 import centraid.core.v1.RoomTab
+import centraid.core.v1.RoomWall
 import centraid.core.v1.RoomBlock
 import centraid.core.v1.RoomChip
 import centraid.core.v1.RoomField
+import centraid.core.v1.RoomForm
+import centraid.core.v1.RoomMoment
+import centraid.core.v1.RoomMomentKind
+import centraid.core.v1.RoomGlyph
 import centraid.core.v1.RoomHeader
 import centraid.core.v1.RoomKey
 import centraid.core.v1.RoomKeyRole
@@ -44,11 +53,14 @@ import centraid.core.v1.RoomPhotoGrid
 import centraid.core.v1.RoomPhotoInfo
 import centraid.core.v1.RoomPhotoViewer
 import centraid.core.v1.RoomReady
+import centraid.core.v1.RoomPlace
+import centraid.core.v1.RoomSection
 import centraid.core.v1.RoomRichLine
 import centraid.core.v1.RoomRichLineKind
 import centraid.core.v1.RoomRichSpan
 import centraid.core.v1.RoomRichSpanKind
 import centraid.core.v1.RoomText
+import centraid.core.v1.RoomStatusLine
 import dev.centraid.android.kit.KitRowAction
 import dev.centraid.android.kit.KitSwipeRow
 import dev.centraid.android.kit.Surface
@@ -141,23 +153,144 @@ class QaRegressionTest {
 
     @Test
     fun focusedCaptureRevealsItsDuePreviewTogetherWithTheInput() {
+        var showUndo by mutableStateOf(true)
+        var typed by mutableStateOf("")
+        var acceptedSeq by mutableStateOf(0L)
+        var dueDates by mutableStateOf(emptyList<String>())
+        var savedTitles by mutableStateOf(emptyList<String>())
+        val taps = mutableListOf<String>()
         rule.setContent {
             CentraidTheme(dark = false) {
-                Column(Modifier.height(300.dp).verticalScroll(rememberScrollState()).testTag("capture-scroll")) {
-                    Spacer(Modifier.height(500.dp))
-                    RoomTextField(
-                        field = RoomField(selector_id = "field/quick", note = "Due tomorrow"),
-                        text = RoomText(value_ = "Pack tomorrow"), onTap = {}, onChange = {},
+                Column(Modifier.height(891.dp)) {
+                    RoomView(
+                        room = Room(
+                            key = "reminders/inbox",
+                            kind = RoomKind.ROOM_KIND_PUSHED_PAGE,
+                            hue_key = "reminders",
+                            header_ = RoomHeader(
+                                title = "Inbox",
+                                back = RoomBack(label = "Reminders", selector_id = "back/reminders"),
+                                keys = listOf(RoomKey(selector_id = "key/done", role = RoomKeyRole.ROOM_KEY_ROLE_ADD, icon = "Check", label = "Done", enabled = true)),
+                            ),
+                            band = RoomBand(
+                                home_selector_id = "band/home",
+                                more_selector_id = "band/more",
+                                tabs = listOf(RoomTab(selector_id = "tab/reminders", label = "Reminders", icon = "Check", selected = true)),
+                            ),
+                            status_line = if (showUndo) RoomStatusLine(sentence = "Reminder added", action_label = "Undo", action_selector_id = "undo") else null,
+                            restore = RoomPlace(anchor_selector_id = "section/capture"),
+                            ready = RoomReady(blocks = listOf(
+                                RoomBlock(section = RoomSection(
+                                    selector_id = "section/inbox",
+                                    blocks = (1..14).map { index -> RoomBlock(row = RoomRow(
+                                        selector_id = "inbox-task/$index",
+                                        title = "Existing reminder $index",
+                                        mark = RoomMark(check = RoomCheck(
+                                            selector_id = "inbox-task/$index/check",
+                                            state = RoomCheckState.ROOM_CHECK_STATE_OFF,
+                                        )),
+                                    )) },
+                                )),
+                                RoomBlock(section = RoomSection(
+                                    selector_id = "section/capture",
+                                    blocks = listOf(RoomBlock(form = RoomForm(fields = listOf(RoomField(
+                                        selector_id = "field/quick",
+                                        hint = "Add a reminder",
+                                        focused = true,
+                                        note = if (typed.contains("tomorrow", ignoreCase = true)) "Review before adding · Due tomorrow" else "",
+                                        info_selector_id = "capture/info",
+                                        info_label = "Reminder details",
+                                        preview = RoomGlyph(icon = "CheckCircle", hue_key = "slate"),
+                                        text = RoomText(value_ = typed, accepted_seq = acceptedSeq, submit_selector_id = "capture/return"),
+                                    ), RoomField(
+                                        selector_id = "field/capture_notes",
+                                        hint = "Notes",
+                                        text = RoomText(),
+                                    ))))),
+                                )),
+                            )),
+                        ),
+                        onTap = { selector ->
+                            taps += selector
+                            when (selector) {
+                                "capture/return" -> if (typed.isNotBlank()) {
+                                    dueDates = dueDates + if (typed.contains("tomorrow", ignoreCase = true)) "Tomorrow" else ""
+                                    savedTitles = savedTitles + typed.replace(Regex("\\s+tomorrow$", RegexOption.IGNORE_CASE), "").trim()
+                                    typed = ""
+                                }
+                                "key/done" -> if (typed.isNotBlank()) {
+                                    savedTitles = savedTitles + typed.replace(Regex("\\s+tomorrow$", RegexOption.IGNORE_CASE), "").trim()
+                                    typed = ""
+                                }
+                            }
+                        },
+                        onChange = { change ->
+                            if (change.selector_id == "field/quick") {
+                                typed = change.text.orEmpty()
+                                acceptedSeq = change.seq
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
                     )
+                    Box(Modifier.fillMaxWidth().height(220.dp).testTag("ime-keyboard"))
                 }
             }
         }
-        rule.onNodeWithTag("field/quick-input").performScrollTo().performClick()
-        rule.waitForIdle()
+        rule.onNodeWithTag("capture/info").assertHasClickAction().performClick()
+        rule.onNodeWithTag("field/quick-input").performClick().performTextInput("Cedar errand tomorrow")
         rule.onNodeWithTag("field/quick-note").assertIsDisplayed()
-        val preview = rule.onNodeWithTag("field/quick-note").fetchSemanticsNode().boundsInRoot
-        val viewport = rule.onNodeWithTag("capture-scroll").fetchSemanticsNode().boundsInRoot
-        assertTrue("due preview stays within the viewport", preview.bottom <= viewport.bottom)
+        val previewWithUndo = rule.onNodeWithTag("field/quick-note").fetchSemanticsNode().boundsInRoot
+        val fieldWithUndo = rule.onNodeWithTag("field/quick").fetchSemanticsNode().boundsInRoot
+        val footerWithUndo = rule.onNodeWithTag("room-glass-footer").fetchSemanticsNode().boundsInRoot
+        assertTrue("focused row stays above the real Inbox footer with Undo", fieldWithUndo.bottom <= footerWithUndo.top)
+        assertTrue(rule.onNodeWithTag("field/capture_notes").fetchSemanticsNode().boundsInRoot.bottom <= footerWithUndo.top)
+        assertTrue("due preview stays above the real Inbox footer with Undo", previewWithUndo.bottom <= footerWithUndo.top)
+        rule.onNodeWithTag("field/quick-input").performImeAction()
+        rule.waitForIdle()
+        rule.onNodeWithTag("field/quick-input").assertIsDisplayed()
+        val notes = rule.onNodeWithTag("field/capture_notes").fetchSemanticsNode()
+        assertTrue("Notes stays inside the visible list after Next", notes.boundsInRoot.height >= notes.size.height - 1f)
+        showUndo = false
+        rule.waitForIdle()
+        rule.onNodeWithTag("field/quick-input").performTextInput("Follow up tomorrow")
+        rule.onNodeWithTag("field/quick-note").assertIsDisplayed()
+        val previewWithoutUndo = rule.onNodeWithTag("field/quick-note").fetchSemanticsNode().boundsInRoot
+        val fieldWithoutUndo = rule.onNodeWithTag("field/quick").fetchSemanticsNode().boundsInRoot
+        val footerWithoutUndo = rule.onNodeWithTag("room-glass-footer").fetchSemanticsNode().boundsInRoot
+        assertTrue("focused row stays above the real Inbox footer after Undo clears", fieldWithoutUndo.bottom <= footerWithoutUndo.top)
+        assertTrue("due preview stays above the real Inbox footer after Undo clears", previewWithoutUndo.bottom <= footerWithoutUndo.top)
+        rule.onNodeWithTag("key/done").assertHasClickAction().performClick()
+        assertEquals(listOf("Cedar errand", "Follow up"), savedTitles)
+        assertEquals(listOf("Tomorrow"), dueDates)
+        assertTrue("details, Return and Done keep their selector routes", taps.containsAll(listOf("capture/info", "capture/return", "key/done")))
+    }
+
+    @Test
+    fun reminderDueControlsShowOnlyAvailableValues() {
+        var due by mutableStateOf(RoomMoment(
+            kind = RoomMomentKind.ROOM_MOMENT_KIND_DAY,
+            chips = true,
+            display = "None",
+        ))
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                RoomFieldView(RoomField(selector_id = "field/due", label = "Due", moment = due), {}, {})
+            }
+        }
+        rule.onNodeWithText("None").assertIsDisplayed()
+        rule.onNodeWithTag("field/due-time").assertDoesNotExist()
+        rule.runOnIdle { due = due.copy(value_ = "2026-12-11", day_label = "Friday 11 December") }
+        rule.onNodeWithText("Friday 11 December").assertIsDisplayed()
+        rule.onNodeWithTag("field/due-time").assertDoesNotExist()
+        rule.runOnIdle {
+            due = due.copy(
+                kind = RoomMomentKind.ROOM_MOMENT_KIND_DAY_TIME,
+                value_ = "2026-12-11T18:00",
+                time_label = "18:00",
+            )
+        }
+        rule.onNodeWithTag("field/due-time").assertHasClickAction().assertIsDisplayed()
+        rule.onNodeWithText("18:00").assertIsDisplayed()
     }
 
     @Test
@@ -207,5 +340,74 @@ class QaRegressionTest {
         val image = rule.runOnIdle { composeView.drawToBitmap() }
         val pixel = Color(image.getPixel((bounds.left + bounds.width * 0.3f).toInt(), (bounds.top + bounds.height * 0.3f).toInt()))
         assertTrue("Add is filled, not an outline", pixel.red < 0.3f && pixel.green < 0.3f && pixel.blue < 0.3f)
+    }
+
+    @Test
+    fun aLockedLockerBandDoesNotExposeASelectedPlace() {
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                RoomView(
+                    room = Room(
+                        key = "locker",
+                        kind = RoomKind.ROOM_KIND_APP_PLACE,
+                        hue_key = "locker",
+                        secure = true,
+                        ready = RoomReady(blocks = listOf(RoomBlock(wall = RoomWall()))),
+                        band = RoomBand(
+                            home_selector_id = "band/home",
+                            tabs = listOf(RoomTab(selector_id = "locker-items", label = "Items", selected = true)),
+                        ),
+                    ),
+                    onTap = {},
+                    onChange = {},
+                )
+            }
+        }
+        val spoken = rule.onNodeWithTag("locker-items").fetchSemanticsNode().config[SemanticsProperties.ContentDescription]
+        assertEquals(listOf("Items"), spoken)
+    }
+
+    @Test
+    fun reminderCompletionControlNamesTheTaskAndItsState() {
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                RoomView(
+                    Room(
+                        key = "reminders/inbox",
+                        kind = RoomKind.ROOM_KIND_APP_PLACE,
+                        hue_key = "reminders",
+                        ready = RoomReady(blocks = listOf(RoomBlock(row = RoomRow(
+                            selector_id = "task/one",
+                            title = "Pay rent",
+                            mark = RoomMark(check = RoomCheck(
+                                selector_id = "task/one/done",
+                                state = RoomCheckState.ROOM_CHECK_STATE_OFF,
+                            )),
+                        )))),
+                    ),
+                    onTap = {},
+                    onChange = {},
+                )
+            }
+        }
+        val semantics = rule.onNodeWithTag("task/one/done").fetchSemanticsNode().config
+        assertEquals(listOf("Pay rent"), semantics[SemanticsProperties.ContentDescription])
+        assertEquals("Not completed", semantics[SemanticsProperties.StateDescription])
+    }
+
+    @Test
+    fun appRootBackLeavesPhotoSelectionBeforeReturningHome() {
+        val root = Room(
+            kind = RoomKind.ROOM_KIND_APP_PLACE,
+            band = RoomBand(home_selector_id = "band/home"),
+        )
+        assertEquals("band/home", appRoomBackSelector(root))
+        assertEquals(null, appRoomBackSelector(Room(band = RoomBand())))
+        val pushed = root.copy(header_ = RoomHeader(back = RoomBack(selector_id = "back")))
+        assertEquals("back", appRoomBackSelector(pushed))
+        assertEquals(
+            "selection/done",
+            appRoomBackSelector(root.copy(selection = RoomSelection(on = true, done_selector_id = "selection/done"))),
+        )
     }
 }

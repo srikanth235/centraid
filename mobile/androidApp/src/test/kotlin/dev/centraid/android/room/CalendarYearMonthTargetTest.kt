@@ -12,6 +12,9 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.runtime.CompositionLocalProvider
@@ -42,6 +45,30 @@ import org.robolectric.annotation.GraphicsMode
 @Config(qualifiers = "w411dp-h891dp-xhdpi", sdk = [34])
 class CalendarYearMonthTargetTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun weekSlotNamesTheDateAndHourAndCreatesAtThatExactTime() {
+        val day = RoomCalendarDay(day = "2026-11-02", label = "Monday November 2", in_scope = true)
+        val emitted = mutableListOf<RoomCanvasEvent>()
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                CalendarGridCanvas(
+                    grid = RoomCalendarGrid(view = RoomCalendarView.ROOM_CALENDAR_VIEW_WEEK, days = listOf(day)),
+                    onTap = {},
+                    onCanvas = emitted::add,
+                )
+            }
+        }
+        val slot = rule.onNodeWithTag("calendar-slot-2026-11-02-10")
+        val semantics = slot.fetchSemanticsNode().config
+        val description = semantics[SemanticsProperties.ContentDescription].single()
+        assertTrue(description.contains(day.label) && description.contains("10"))
+        assertTrue(semantics[SemanticsActions.OnLongClick].label.orEmpty().contains(day.label))
+        slot.performSemanticsAction(SemanticsActions.OnLongClick)
+        val created = requireNotNull(emitted.single().calendar_create)
+        assertEquals(day.day, created.day)
+        assertEquals(600, created.minute)
+    }
 
     @Test
     fun monthCardIsOneAccessibleTargetThatOpensItsFirstRealDay() {

@@ -501,7 +501,7 @@ struct NoteEditorCanvasView: View {
                     mention: mentionRange
                 )
                     .frame(maxWidth: .infinity, minHeight: 220, alignment: .topLeading)
-                    .accessibilityLabel(KitWords.NOTE_EDITOR_BODY)
+                    .accessibilityLabel(editor.bodyOnly ? KitWords.DOC_EDITOR_BODY : KitWords.NOTE_EDITOR_BODY)
             }
         }
         .padding(.horizontal, CentraidGeometry.pageMargin)

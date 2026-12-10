@@ -17,11 +17,13 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 device="${DEVICE:-emulator-5554}"
 maestro="${MAESTRO:-$HOME/.maestro/bin/maestro}"
+app_id="${ANDROID_APP_ID:-dev.centraid}"
+[[ "$app_id" =~ ^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$ ]] || exit 2
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 
 cp "$here"/flows/*.yaml "$stage"/
-sed -i.bak 's/^appId: dev\.centraid\.Centraid$/appId: dev.centraid/' "$stage"/*.yaml
+sed -i.bak "s/^appId: dev\.centraid\.Centraid$/appId: $app_id/" "$stage"/*.yaml
 rm -f "$stage"/*.bak
 
 # THE FLOWS READ TWO KINDS OF VAULT, and onboarding.yaml and first-launch.yaml throw away whatever the

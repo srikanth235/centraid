@@ -71,8 +71,18 @@ pub fn registry() -> Registry {
         .exact(TRASH, || Box::new(CalendarTrash))
         .exact("calendar/trash/empty", || Box::new(EmptyTrashConfirm))
         .with(Box::new(|key| {
-            if let Some(day) = key.strip_prefix("calendar/new/") {
-                return Some(Box::new(EventForm::new_event(Some(day.to_owned()))));
+            if let Some(rest) = key.strip_prefix("calendar/new/") {
+                let (day, slot) = rest.split_once('/').unwrap_or((rest, ""));
+                parse_ymd(day)?;
+                let mut form = EventForm::new_event(Some(day.to_owned()));
+                match slot {
+                    "" => {}
+                    "all-day" => form.all_day = true,
+                    value => {
+                        form.initial_minute = Some(value.parse::<u32>().ok().filter(|m| *m < 1440)?)
+                    }
+                }
+                return Some(Box::new(form));
             }
             if let Some(id) = key.strip_prefix("calendar/trash/purge/") {
                 return Some(Box::new(PurgeConfirm { id: id.to_owned() }));
@@ -217,6 +227,24 @@ pub(super) fn now_minute_of(local: &str) -> u32 {
         return 0;
     };
     hour.saturating_mul(60).saturating_add(minute).min(1439)
+}
+
+fn suggested_times(day: &str, now: &str, minute: Option<u32>, all_day: bool) -> (String, String) {
+    if all_day {
+        return (day.to_owned(), day.to_owned());
+    }
+    let start = minute.unwrap_or_else(|| {
+        if now.get(..10) == Some(day) {
+            ((now_minute_of(now) / 60 + 1) * 60).max(9 * 60)
+        } else {
+            9 * 60
+        }
+    });
+    let stamp = |minutes: u32| {
+        let date = shift_day(day, i64::from(minutes / 1440));
+        format!("{date}T{:02}:{:02}", minutes / 60 % 24, minutes % 60)
+    };
+    (stamp(start), stamp(start + 60))
 }
 
 fn shift_day(day: &str, delta: i64) -> String {
@@ -1543,6 +1571,7 @@ impl RoomScreen for CalendarRoot {
                             ],
                         ),
                     };
+                    let label = fill(&words::from_people(EN), &[("date", &label)]);
                     let a11y_label = words::calendar_item_a11y(
                         EN,
                         &label,
@@ -2033,7 +2062,12 @@ impl RoomScreen for CalendarRoot {
                     } else {
                         create.day.clone()
                     };
-                    Outcome::push(&format!("calendar/new/{day}"))
+                    let slot = if create.all_day {
+                        "all-day".to_owned()
+                    } else {
+                        create.minute.min(1439).to_string()
+                    };
+                    Outcome::push(&format!("calendar/new/{day}/{slot}"))
                 }
                 _ => Outcome::default(),
             },
@@ -3710,6 +3744,7 @@ struct EventForm {
     recurring_edit: bool,
     expected_rev: Option<i64>,
     initial_day: Option<String>,
+    initial_minute: Option<u32>,
     loaded: bool,
     all_day: bool,
     original_timing: Option<String>,
@@ -4504,6 +4539,7 @@ impl EventForm {
             recurring_edit: false,
             expected_rev: None,
             initial_day: None,
+            initial_minute: None,
             loaded: false,
             all_day: false,
             original_timing: None,
@@ -4860,11 +4896,25 @@ impl RoomScreen for EventForm {
                 }
             } else {
                 let default_day = self.initial_day.clone().unwrap_or_else(|| b.door.today());
+                let explicit_slot = self.all_day || self.initial_minute.is_some();
                 if let Some(key) = draft_key(b.door)
                     && let Some(raw) = b.door.device_get(&key)
                     && let Ok(parsed) = serde_json::from_str::<Value>(&raw)
                     && let Some(fields) = parsed.get("fields").and_then(Value::as_object)
                 {
+                    let draft_day = fields
+                        .get("route")
+                        .and_then(Value::as_str)
+                        .and_then(|route| route.strip_prefix("calendar/new/"));
+                    let saved_start = fields
+                        .get("starts")
+                        .and_then(Value::as_str)
+                        .and_then(|s| s.get(..10));
+                    let keep_times = !explicit_slot
+                        && self
+                            .initial_day
+                            .as_deref()
+                            .is_none_or(|day| draft_day == Some(day) || saved_start == Some(day));
                     self.drafted = true;
                     for name in [
                         "title",
@@ -4876,6 +4926,9 @@ impl RoomScreen for EventForm {
                         "guest",
                         "notes",
                     ] {
+                        if !keep_times && matches!(name, "starts" | "ends") {
+                            continue;
+                        }
                         if let Some(v) = fields.get(name).and_then(Value::as_str) {
                             b.ui.fields.get_or(name, v);
                         }
@@ -4888,7 +4941,9 @@ impl RoomScreen for EventForm {
                         .get("guest_person_title")
                         .and_then(Value::as_str)
                         .map(str::to_owned);
-                    if let Some(ad) = fields.get("all_day").and_then(Value::as_bool) {
+                    if !explicit_slot
+                        && let Some(ad) = fields.get("all_day").and_then(Value::as_bool)
+                    {
                         self.all_day = ad;
                     }
                     if let Some(r) = fields.get("repeat").and_then(Value::as_str) {
@@ -4909,31 +4964,15 @@ impl RoomScreen for EventForm {
                     if let Some(busy) = fields.get("busy").and_then(Value::as_bool) {
                         self.busy = busy;
                     }
-                    if let Some(day) = self.initial_day.as_deref() {
-                        let starts = b.ui.fields.value("starts").unwrap_or("");
-                        if starts.get(..10) != Some(day) {
-                            let start_default = if self.all_day {
-                                day.to_owned()
-                            } else {
-                                format!("{day}T09:00")
-                            };
-                            let end_default = if self.all_day {
-                                day.to_owned()
-                            } else {
-                                format!("{day}T10:00")
-                            };
-                            if let Some(field) = b.ui.fields.get_mut("starts") {
-                                field.set(&start_default);
-                            }
-                            if let Some(field) = b.ui.fields.get_mut("ends") {
-                                field.set(&end_default);
-                            }
-                        }
-                    }
                 }
-                b.ui.fields
-                    .get_or("starts", &format!("{default_day}T09:00"));
-                b.ui.fields.get_or("ends", &format!("{default_day}T10:00"));
+                let (start, end) = suggested_times(
+                    &default_day,
+                    &b.door.now_local(),
+                    self.initial_minute,
+                    self.all_day,
+                );
+                b.ui.fields.get_or("starts", &start);
+                b.ui.fields.get_or("ends", &end);
                 if self.zone.is_empty()
                     && let Some(zone) = b.door.time_zone()
                 {
@@ -6397,6 +6436,37 @@ mod occurrence_time_tests {
     use super::{Act, Door, Refused, event_segment, inherited_occurrence_end};
     use crate::room::door::Done;
     use centraid_domain::apps::calendar::EventSummary;
+
+    #[test]
+    fn suggested_event_times_respect_local_time_and_explicit_choices() {
+        use super::suggested_times;
+        let now = "2026-12-31T14:46:00";
+        let day = "2026-12-31";
+        assert_eq!(
+            suggested_times(day, now, None, false),
+            ("2026-12-31T15:00".into(), "2026-12-31T16:00".into())
+        );
+        assert_eq!(
+            suggested_times(day, now, Some(510), false).0,
+            "2026-12-31T08:30"
+        );
+        assert_eq!(
+            suggested_times(day, now, Some(1410), false).1,
+            "2027-01-01T00:30"
+        );
+        assert_eq!(
+            suggested_times(day, "2026-12-31T23:50", None, false).0,
+            "2027-01-01T00:00"
+        );
+        assert_eq!(
+            suggested_times("2027-01-02", now, None, false).0,
+            "2027-01-02T09:00"
+        );
+        assert_eq!(
+            suggested_times(day, now, None, true),
+            (day.into(), day.into())
+        );
+    }
 
     struct MemberUtcDoor;
 

@@ -29,11 +29,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -62,9 +60,7 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-private data class CropBox(val x: Float, val y: Float, val w: Float, val h: Float) {
-    fun rect(): Rect = Rect(Offset(x, y), Size(w, h))
-}
+private data class CropBox(val x: Float, val y: Float, val w: Float, val h: Float)
 
 private const val CROP_MIN_HEIGHT_DP = 240
 private const val CROP_ARM_DP = 18
@@ -199,12 +195,13 @@ internal fun PhotoCropCanvas(crop: RoomPhotoCrop, onCanvas: (RoomCanvasEvent) ->
             ) {
                 CropPhoto(crop, aspect, straighten, path, frame, density.density)
                 Canvas(Modifier.fillMaxWidth().height(with(density) { heightPx.toDp() })) {
-                    val shade = Path().apply {
-                        fillType = PathFillType.EvenOdd
-                        addRect(frame.rect())
-                        addRect(shown.rect())
-                    }
-                    drawPath(shade, Color.Black.copy(alpha = 0.5f))
+                    val shade = Color.Black.copy(alpha = 0.5f)
+                    val cropRight = shown.x + shown.w
+                    val cropBottom = shown.y + shown.h
+                    drawRect(shade, Offset(frame.x, frame.y), Size(frame.w, shown.y - frame.y))
+                    drawRect(shade, Offset(frame.x, cropBottom), Size(frame.w, frame.y + frame.h - cropBottom))
+                    drawRect(shade, Offset(frame.x, shown.y), Size(shown.x - frame.x, shown.h))
+                    drawRect(shade, Offset(cropRight, shown.y), Size(frame.x + frame.w - cropRight, shown.h))
                     drawRect(Color.White, Offset(shown.x, shown.y), Size(shown.w, shown.h), style = Stroke(width = 1.dp.toPx()))
                     val thirds = Color.White.copy(alpha = 0.6f)
                     for (third in listOf(1f / 3, 2f / 3)) {

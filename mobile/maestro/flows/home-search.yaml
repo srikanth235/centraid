@@ -1,22 +1,23 @@
 # Home's search: one field over every app, grouped by app, a row opening in its own app.
-#
-# THE DEMO VAULT (`mobile/scripts/demo-vault.sh`): "yours" is a word of the starter note "This note is
-# yours" in Notes. Ids are the room's own (`band/search` opens the field, `search` is the field,
-# `search/close` the close key).
+# Requires the starter note “This note is yours” in the open vault.
 appId: dev.centraid.Centraid
 name: home-search
 ---
-- launchApp
+- launchApp:
+    stopApp: false
+    permissions:
+      all: deny
 - tapOn:
-    id: "band/search"
+    id: "band[-/]search"
 - tapOn:
-    id: "search"
+    id: "search/input/.*"
 - inputText: "yours"
 # Grouped by app: the Notes group heads the hit.
 - extendedWaitUntil:
-    visible: "Notes"
+    visible:
+      id: "search/section/notes"
     timeout: 5000
-- assertVisible: ".*This note is yours"
+- assertVisible: ".*This note is yours.*"
 # A term nothing matches draws the empty block and no correction line.
 - eraseText: 5
 - inputText: "zzqxv"
@@ -30,4 +31,4 @@ name: home-search
 - tapOn:
     id: "search/close"
 - assertVisible:
-    id: "block-tiles"
+    id: "block-widgets"

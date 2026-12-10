@@ -2297,7 +2297,9 @@ impl RoomScreen for NoteEditor {
 
         let page_title = note_display_title(&self.title, &self.body);
 
-        let mut frame = room(wire::RoomKind::Editor, &self.key()).back_from(b, &words::title(EN));
+        let mut frame = room(wire::RoomKind::Editor, &self.key())
+            .plain_page()
+            .back_from(b, &words::title(EN));
 
         if let Some(line) = subtitle.or_else(|| self.journal_on.clone()) {
             frame = frame.subtitle(&line);

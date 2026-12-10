@@ -74,6 +74,7 @@ catalog! {
     plain field_repeat = ("Repeat", "Repeat");
     plain field_status = ("Status", "Status");
     plain field_notes = ("Notes", "Notes");
+    plain field_notes_hint = ("Add notes", "Add notes");
     plain field_url = ("Link", "Link");
     plain field_list_name = ("Name", "Name");
     plain field_list_name_hint = ("List name", "List name");

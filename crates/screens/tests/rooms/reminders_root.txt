@@ -31,5 +31,6 @@ room app_place key="reminders"
           section
             item "Edit list" #list/01900000-0000-7000-8000-000000000201/edit
             item "Move to trash" destructive #list/01900000-0000-7000-8000-000000000201/trash
-      row #lists/add "Add List" mark=glyph:Plus
+      actions
+        pill "Add List" sym="Plus" destructive=false disabled=false #lists/add
   search placeholder="Search Reminders" #search

@@ -3739,7 +3739,11 @@ impl RoomScreen for PersonForm {
                 return Outcome {
                     nav: super::screen::Nav::Pop,
                     status: Some(Status {
-                        sentence: done.sentence,
+                        sentence: if self.editing.is_none() {
+                            words::person_added(EN)
+                        } else {
+                            words::person_saved(EN)
+                        },
                         undo: done.undo,
                         refused: false,
                         seq: 0,

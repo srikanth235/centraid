@@ -192,6 +192,7 @@ catalog! {
     plain trash_calendar_empty_body = ("This calendar moves to trash.", "This calendar moves to trash.");
     plain origin_ics = ("Imported from .ics", "Imported from .ics");
     plain origin_labeled = ("From {label}", "From {label}");
+    plain from_people = ("{date} · People", "{date} · People");
     plain person_birthday = ("{name}'s birthday", "{name}'s birthday");
     plain person_anniversary = ("{name}'s anniversary", "{name}'s anniversary");
     plain person_date_labeled = ("{name} · {label}", "{name} · {label}");

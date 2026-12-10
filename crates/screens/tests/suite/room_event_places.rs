@@ -42,6 +42,15 @@ fn page(handle: &Handle, key: &str) -> String {
 }
 
 #[test]
+fn an_explicit_calendar_slot_survives_the_route_into_the_editor() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "slot");
+    let editor = page(&handle, "calendar/new/2026-12-31/1410");
+    assert!(editor.contains("2026-12-31T23:30"));
+    assert!(editor.contains("2027-01-01T00:30"));
+}
+
+#[test]
 fn an_event_keeps_its_coordinates_through_both_editors() {
     let dir = tempfile::tempdir().expect("dir");
     let handle = phone(dir.path(), "places");

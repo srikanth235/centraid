@@ -26,9 +26,9 @@ name: search-containers
 # Home's search: the list is a hit, before the rows.
 - launchApp
 - tapOn:
-    id: "band/search"
+    id: "band[-/]search"
 - tapOn:
-    id: "search"
+    id: "search/input/.*"
 - inputText: "orchard"
 - extendedWaitUntil:
     visible:
@@ -42,4 +42,4 @@ name: search-containers
     visible: ".*Orchard.*"
     timeout: 5000
 - assertNotVisible:
-    id: "search"
+    id: "search/input/.*"

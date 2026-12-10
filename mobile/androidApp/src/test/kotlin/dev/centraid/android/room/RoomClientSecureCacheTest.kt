@@ -36,6 +36,54 @@ import org.junit.Test
 class RoomClientSecureCacheTest {
     @Test
     @OptIn(ExperimentalCoroutinesApi::class)
+    fun foregroundLossCanCoverSecureContentBeforeTheLifecycleRequestRuns() = runTest {
+        val events = MutableSharedFlow<Event>(extraBufferCapacity = 1)
+        val client = RoomClient(events, { envelope ->
+            val key = envelope.request?.room?.open_?.key
+            val phase = envelope.request?.room?.lifecycle?.phase
+            val shown = when {
+                key == "secret" -> listOf(
+                    secureShown(
+                        instance = 7,
+                        revision = 4,
+                        secret = "visible-before-stop",
+                        transition = RoomTransition.ROOM_TRANSITION_REPLACE,
+                    ),
+                )
+                phase == centraid.core.v1.RoomLifecycle.Phase.PHASE_FOREGROUND ->
+                    listOf(secureShown(instance = 7, revision = 5, secret = "", masked = true, secureEpoch = 2))
+                else -> emptyList()
+            }
+            CoreOutcome.Answered(
+                Envelope(response = Response(room = RoomResponse(
+                    secure_epoch = if (phase == centraid.core.v1.RoomLifecycle.Phase.PHASE_FOREGROUND) 2 else 1,
+                    shown = shown,
+                ))),
+            )
+        }, this)
+
+        client.open("secret", tab = "locker")
+        assertEquals("visible-before-stop", secretValue(client.tabs.value["locker"]?.room))
+
+        client.coverSecureRoomsImmediately()
+        client.coverSecureRoomsImmediately()
+        val covered = client.tabs.value.getValue("locker")
+        assertNotNull(covered.room?.loading)
+        assertNull(covered.room?.ready)
+        assertNull(secretValue(covered.room))
+
+        events.emit(Event(room = secureShown(instance = 7, revision = 4, secret = "late-reveal")))
+        advanceUntilIdle()
+        assertNull(secretValue(client.tabs.value["locker"]?.room))
+
+        client.foreground()
+        val reopened = client.tabs.value.getValue("locker")
+        assertNotNull(reopened.room?.ready)
+        assertEquals("", secretValue(reopened.room))
+    }
+
+    @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun rustTabActivationInvalidatesSuspendedOwnerCheckResultAndSettlesCancel() = runTest {
         val started = CompletableDeferred<Unit>()
         val finishPrompt = CompletableDeferred<ShellEffectResult>()
@@ -274,6 +322,7 @@ class RoomClientSecureCacheTest {
         secret: String,
         masked: Boolean = false,
         transition: RoomTransition = RoomTransition.ROOM_TRANSITION_RELOAD,
+        secureEpoch: Long = 1,
     ) = RoomShown(
         tab = "locker",
         instance = instance,
@@ -299,7 +348,7 @@ class RoomClientSecureCacheTest {
             ),
             secure = true,
         ),
-        secure_epoch = 1,
+        secure_epoch = secureEpoch,
         revision = revision,
     )
 

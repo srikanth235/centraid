@@ -80,8 +80,11 @@ catalog! {
     plain kit_filter_sort = ("Filter and sort", "Filter and sort");
     plain kit_next = ("Next", "Next");
     plain kit_previous = ("Previous", "Previous");
+    plain chart_next_point = ("Next data point", "Next data point");
+    plain chart_previous_point = ("Previous data point", "Previous data point");
     plain kit_flag = ("Flag", "Flag");
     plain kit_loading_more = ("Loading more", "Loading more");
+    plain kit_jump_to_section = ("Jump to section", "Jump to section");
     plain kit_open = ("Open", "Open");
     plain kit_opening = ("Opening", "Opening");
     plain kit_pending = ("Saving", "Saving");

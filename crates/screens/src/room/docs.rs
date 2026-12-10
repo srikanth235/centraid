@@ -464,12 +464,10 @@ fn build_doc_row(
     row = match style {
         RowStyle::Library => {
             let glyph = kind_icon(super::doc_kind::kind_of(&doc.media_type, &doc.title));
+            let kind_and_size = kind_size(&doc.media_type, &doc.title, doc.size);
             row.meta(&fill(
-                &shared::footer_kind_size(EN),
-                &[
-                    ("kind", &when(door, &doc.at)),
-                    ("size", &format_bytes(doc.size)),
-                ],
+                &words::library_meta(EN),
+                &[("file", &kind_and_size), ("date", &when(door, &doc.at))],
             ))
             .mark(preview_mark(doc, glyph))
         }

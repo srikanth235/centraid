@@ -9,10 +9,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +27,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -39,6 +44,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -109,6 +116,7 @@ internal fun RoomTextField(
     onChange: (RoomChange) -> Unit,
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
+    bringIntoViewBottomInset: Dp = 0.dp,
 ) {
     val controller = remember(field.selector_id) { RoomTextState(text.value_, text.accepted_seq) }
     var fieldValue by remember(field.selector_id) {
@@ -123,10 +131,20 @@ internal fun RoomTextField(
     val reveal = remember(field.selector_id) { BringIntoViewRequester() }
     var focused by remember(field.selector_id) { mutableStateOf(false) }
     val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
-    LaunchedEffect(focused, field.note, fieldValue.text.isEmpty(), imeBottom) {
+    var fieldSize by remember(field.selector_id) { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    val density = LocalDensity.current
+    val bottomInsetPx = with(density) { bringIntoViewBottomInset.toPx() }
+    LaunchedEffect(focused, field.note, fieldValue.text.isEmpty(), imeBottom, fieldSize, bottomInsetPx) {
         if (focused) {
             androidx.compose.runtime.withFrameNanos { }
-            reveal.bringIntoView()
+            reveal.bringIntoView(
+                Rect(
+                    left = 0f,
+                    top = 0f,
+                    right = fieldSize.width.toFloat(),
+                    bottom = fieldSize.height + bottomInsetPx,
+                ),
+            )
         }
     }
     LaunchedEffect(field.selector_id, field.focused) {
@@ -137,6 +155,10 @@ internal fun RoomTextField(
 
     val multiline = text.kind == RoomTextKind.ROOM_TEXT_KIND_PARAGRAPH
     val search = text.kind == RoomTextKind.ROOM_TEXT_KIND_SEARCH
+    val inlineCapture = field.preview != null && field.info_selector_id.isNotEmpty()
+    val plain = LocalFlatFields.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val textRung = if (plain && field.selector_id == "field/title") KitType.Section else KitType.Row
     val keyboardOptions = when (text.kind) {
         RoomTextKind.ROOM_TEXT_KIND_EMAIL -> KeyboardOptions(
             keyboardType = KeyboardType.Email,
@@ -158,7 +180,11 @@ internal fun RoomTextField(
         )
         else -> KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)
     }.let { options ->
-        if (text.submit_selector_id.isEmpty()) options else options.copy(imeAction = ImeAction.Done)
+        when {
+            inlineCapture -> options.copy(imeAction = ImeAction.Next)
+            text.submit_selector_id.isNotEmpty() -> options.copy(imeAction = ImeAction.Done)
+            else -> options
+        }
     }
 
     val shape = RoundedCornerShape(KitGeometry.RADIUS)
@@ -167,7 +193,16 @@ internal fun RoomTextField(
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .then(
+                if (plain) Modifier.pointerInput(focusRequester, keyboard) {
+                    detectTapGestures {
+                        focusRequester.requestFocus()
+                        keyboard?.show()
+                    }
+                } else Modifier,
+            )
             .bringIntoViewRequester(reveal)
+            .onSizeChanged { fieldSize = it }
             .testTag(field.selector_id),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -176,22 +211,36 @@ internal fun RoomTextField(
         if (field.label.isNotEmpty() && !unit) {
             KitText(field.label, KitType.Meta, Surface.meta)
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (inlineCapture) 12.dp else 8.dp),
+        ) {
         if (unit && field.label.isNotEmpty()) KitText(field.label, KitType.Row, Surface.ink)
         field.preview?.let { glyph ->
-            Box(
-                Modifier.size(KitGeometry.ROW_MIN).clip(shape).background(hueColor(glyph.hue_key)),
-                contentAlignment = Alignment.Center,
-            ) { CentraidIcon(glyph.icon, tint = appAccent().onFill, size = 20.dp) }
+            if (inlineCapture) {
+                Box(Modifier.size(22.dp).border(1.5.dp, Surface.border, CircleShape))
+            } else {
+                Box(
+                    Modifier.size(KitGeometry.ROW_MIN).clip(shape).background(hueColor(glyph.hue_key)),
+                    contentAlignment = Alignment.Center,
+                ) { CentraidIcon(glyph.icon, tint = appAccent().onFill, size = 20.dp) }
+            }
         }
         Box(
             modifier = Modifier
                 .then(if (unit) Modifier.width(88.dp) else Modifier.weight(1f))
-                .heightIn(min = if (multiline) 96.dp else KitGeometry.ROW_MIN)
-                .clip(shape)
-                .background(Surface.card)
-                .border(KitGeometry.HAIRLINE, borderColor, shape)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .heightIn(
+                    min = when {
+                        plain && field.label.isNotEmpty() -> 32.dp
+                        multiline -> 96.dp
+                        else -> KitGeometry.ROW_MIN
+                    },
+                )
+                .then(
+                    if ((inlineCapture || plain) && field.error.isEmpty()) Modifier
+                    else Modifier.clip(shape).background(Surface.card).border(KitGeometry.HAIRLINE, borderColor, shape).padding(horizontal = 12.dp, vertical = 10.dp),
+                ),
+            contentAlignment = if (inlineCapture) Alignment.CenterStart else Alignment.TopStart,
         ) {
             val inset = if (search) 26.dp else 0.dp
             if (search) {
@@ -203,7 +252,7 @@ internal fun RoomTextField(
                 )
             }
             if (fieldValue.text.isEmpty() && field.hint.isNotEmpty()) {
-                KitText(field.hint, KitType.Row, Surface.meta, Modifier.padding(start = inset))
+                KitText(field.hint, textRung, Surface.meta, Modifier.padding(start = inset))
             }
             BasicTextField(
                 value = fieldValue,
@@ -230,16 +279,19 @@ internal fun RoomTextField(
                 },
                 singleLine = !multiline,
                 visualTransformation = if (text.suggest == null) VisualTransformation.None else mentionTint(appAccent().text),
-                textStyle = kitTextStyle(KitType.Row).copy(color = Surface.ink),
+                textStyle = kitTextStyle(textRung).copy(color = Surface.ink),
                 cursorBrush = SolidColor(Surface.ink),
                 keyboardOptions = keyboardOptions,
-                keyboardActions = KeyboardActions(onDone = {
-                    onTap(text.submit_selector_id)
-                    runCatching { focusRequester.requestFocus() }
-                }),
+                keyboardActions = KeyboardActions(
+                    onDone = if (text.submit_selector_id.isEmpty()) null else ({ onTap(text.submit_selector_id) }),
+                    onNext = if (!inlineCapture) null else ({
+                        onTap(text.submit_selector_id)
+                        focusRequester.requestFocus()
+                    }),
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = inset, end = if (field.info_selector_id.isEmpty()) 0.dp else 32.dp)
+                    .padding(start = inset, end = if (field.info_selector_id.isEmpty()) 0.dp else 48.dp)
                     .focusRequester(focusRequester)
                     .onFocusChanged { focused = it.isFocused }
                     .testTag("${field.selector_id}-input")
@@ -252,7 +304,7 @@ internal fun RoomTextField(
                 Box(
                     Modifier
                         .align(Alignment.CenterEnd)
-                        .size(32.dp)
+                        .size(48.dp)
                         .clickable(role = Role.Button) { onTap(field.info_selector_id) }
                         .semantics { contentDescription = field.info_label }
                         .testTag(field.info_selector_id),
@@ -303,7 +355,14 @@ internal fun RoomTextField(
             }
         }
         if (field.note.isNotEmpty() && fieldValue.text.isNotEmpty()) {
-            KitText(field.note, KitType.Meta, Surface.meta, Modifier.testTag("${field.selector_id}-note"))
+            KitText(
+                field.note,
+                KitType.Meta,
+                Surface.meta,
+                Modifier
+                    .then(if (inlineCapture) Modifier.padding(start = 34.dp) else Modifier)
+                    .testTag("${field.selector_id}-note"),
+            )
         }
         if (field.error.isNotEmpty()) {
             Text(

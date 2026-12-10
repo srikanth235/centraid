@@ -25,6 +25,14 @@ class PhotoIndicatorTest {
     }
 
     @Test
+    fun visiblePhotoOffsetsUseOnePrefixPassOverLayoutRows() {
+        val counts = listOf(4, 0, 4, 2)
+        val prefix = PhotoIndicatorMath.countPrefix(counts)
+        assertEquals(listOf(0, 4, 4, 8, 10), prefix)
+        assertEquals(8, prefix[3])
+    }
+
+    @Test
     fun aPlaceCountedFromTheNewestFindsItsRowOrIsNotLoadedYet() {
         val counts = listOf(4, 0, 4, 2)
         assertEquals(0, PhotoIndicatorMath.itemFor(3, counts))

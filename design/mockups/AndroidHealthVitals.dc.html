@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Health Vitals on Android</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+<style>body{margin:0}button{font:inherit;color:inherit}</style>
+</helmet>
+<div style="width:412px;height:915px;box-sizing:border-box;position:relative;overflow:hidden;background:var(--surface-page);font-family:var(--font-sans);color:var(--text-ink);">
+  <div style="height:52px;padding:0 24px;display:flex;align-items:center;justify-content:space-between;font-size:14px;color:var(--text-body);"><span>9:30</span><span>◆ ▴ ▰</span></div>
+  <div style="padding:18px 16px 0;display:flex;align-items:center;justify-content:space-between;">
+    <div style="display:flex;align-items:center;gap:12px;"><span style="width:44px;height:44px;border-radius:14px;background:var(--app-health-fill);color:var(--on-fill);display:flex;align-items:center;justify-content:center;font-size:24px;">♥</span><h1 style="margin:0;font-size:30px;font-weight:600;">Vitals</h1></div>
+    <a href="HealthReading.dc.html" aria-label="Add reading" style="width:48px;height:48px;border-radius:24px;background:var(--chip-ink);color:var(--on-fill);display:flex;align-items:center;justify-content:center;text-decoration:none;font-size:28px;">+</a>
+  </div>
+  <div style="margin:18px 20px 0;">
+    <div style="font-size:13px;color:var(--text-meta);">Measurement</div>
+    <div style="margin-top:2px;display:flex;align-items:center;gap:6px;font-size:17px;font-weight:600;color:var(--text-ink);">Body temperature <span style="font-size:14px;font-weight:400;color:var(--text-meta);">⌄</span></div>
+  </div>
+  <div style="margin:14px 16px 0;height:250px;border-radius:22px;background:var(--surface-card);position:relative;display:flex;align-items:center;justify-content:center;">
+    <span style="position:absolute;top:18px;left:18px;font-size:14px;color:var(--text-meta);">Body temperature readings</span>
+    <span style="width:10px;height:10px;border-radius:50%;background:var(--app-health);position:absolute;left:64%;top:47%;"></span>
+    <span style="position:absolute;bottom:22px;left:64%;transform:translateX(-50%);background:var(--chip-ink);color:var(--on-fill);padding:5px 9px;border-radius:8px;font-size:12px;font-weight:600;white-space:nowrap;">10 Dec · 36.8 °C</span>
+  </div>
+  <h2 style="margin:20px 20px 8px;font-size:22px;font-weight:600;">Body temperature</h2>
+  <div style="margin:0 16px;border-radius:18px;background:var(--surface-fill);padding:16px 18px;">
+    <div style="font-size:18px;">36.8 °C</div><div style="margin-top:4px;font-size:14px;color:var(--text-meta);">10 Dec · morning</div>
+  </div>
+  <div style="position:absolute;left:18px;right:18px;bottom:21px;height:54px;border-radius:27px;background:var(--glass-band);border:1px solid var(--surface-border);display:flex;align-items:center;justify-content:space-around;color:var(--text-meta);font-size:13px;"><span>Home</span><span>Summary</span><span>Trends</span><span>Workouts</span><span>More</span></div>
+  <div style="position:absolute;left:152px;bottom:6px;width:108px;height:4px;border-radius:2px;background:var(--chip-ink);"></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":412,"height":915}}'>class Component extends DCLogic { renderVals() { return {}; } }</script>
+</body>
+</html>

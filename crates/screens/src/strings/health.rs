@@ -89,6 +89,9 @@ catalog! {
     plain connect_workouts = ("Each one: kind, time, distance", "Each one: kind, time, distance");
     plain connect_note = ("{store} asks about each one next. Change this any time in More. Health starts with a year of days and 90 days of workouts.", "{store} asks about each one next. Change this any time in More. Health starts with a year of days and 90 days of workouts.");
     plain connect_action = ("Connect to {store}", "Connect to {store}");
+    plain connect_unavailable = ("Health Connect isn’t available on this phone. You can still add weight, blood pressure, glucose, and temperature readings yourself.", "Health Connect isn’t available on this phone. You can still add weight, blood pressure, glucose, and temperature readings yourself.");
+    plain connect_manual = ("Open Vitals", "Open Vitals");
+    plain connect_manual_meta = ("Add readings yourself", "Add readings yourself");
     plain follow_health_note = ("Connect your phone's health data to read it here.", "Connect your phone's health data to read it here.");
     plain export_title = ("Export health data", "Export health data");
     plain export_heading = ("Choose a kind", "Choose a kind");
@@ -163,9 +166,15 @@ catalog! {
     plain reading_add = ("Add reading", "Add reading");
     plain reading_edit = ("Edit reading", "Edit reading");
     plain reading_saved = ("Reading saved", "Reading saved");
-    plain reading_metric_label = ("Metric", "Metric");
+    plain reading_metric_label = ("Measurement", "Measurement");
     plain reading_value_label = ("Value", "Value");
-    plain reading_value2_label = ("Diastolic", "Diastolic");
+    plain reading_weight_kg = ("Weight (kg)", "Weight (kg)");
+    plain reading_weight_lb = ("Weight (lb)", "Weight (lb)");
+    plain reading_glucose = ("Blood glucose (mmol/L)", "Blood glucose (mmol/L)");
+    plain reading_temp_c = ("Body temperature (°C)", "Body temperature (°C)");
+    plain reading_temp_f = ("Body temperature (°F)", "Body temperature (°F)");
+    plain reading_systolic = ("Systolic (mmHg)", "Systolic (mmHg)");
+    plain reading_diastolic = ("Diastolic (mmHg)", "Diastolic (mmHg)");
     plain reading_at_label = ("Taken at", "Taken at");
     plain reading_context_label = ("Context", "Context");
     plain reading_bp_needs_both = ("Blood pressure needs both systolic and diastolic values.", "Blood pressure needs both systolic and diastolic values.");

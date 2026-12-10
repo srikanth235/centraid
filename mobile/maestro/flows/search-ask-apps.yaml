@@ -13,9 +13,9 @@ name: search-ask-apps
 ---
 - launchApp
 - tapOn:
-    id: "band/search"
+    id: "band[-/]search"
 - tapOn:
-    id: "search"
+    id: "search/input/.*"
 - inputText: "zzqxv"
 - extendedWaitUntil:
     visible:
@@ -29,7 +29,7 @@ name: search-ask-apps
       id: "room-chat"
     timeout: 5000
 - assertNotVisible:
-    id: "search"
+    id: "search/input/.*"
 # --- Locker: never ----------------------------------------------------------
 - launchApp
 - scrollUntilVisible:
@@ -42,10 +42,10 @@ name: search-ask-apps
 - runFlow:
     when:
       visible:
-        id: "band/search"
+        id: "band[-/]search"
     commands:
       - tapOn:
-          id: "band/search"
+          id: "band[-/]search"
       - inputText: "zzqxl"
       - extendedWaitUntil:
           visible: "Nothing matches.*"
