@@ -35,6 +35,8 @@ const fn wait_reason_of(reach: Reach) -> Option<wire::WaitReason> {
     }
 }
 
+const MAX_RESTORE_STATE_HASHES: usize = 2_000;
+
 pub(crate) fn node_ref(
     state: &DeviceState,
     keys: &sealed::BackupKeys,
@@ -89,7 +91,10 @@ pub(crate) fn restore_progress(
     _vault: &Vault,
     _bytes: &centraid_blobs::ByteStore,
 ) -> Result<Option<wire::RestoreProgress>> {
-    let state = plane.state()?;
+    progress_of(&plane.state()?)
+}
+
+fn progress_of(state: &DeviceState) -> Result<Option<wire::RestoreProgress>> {
     if state
         .restore_blob_page(None, 1)
         .map_err(plane_error)?
@@ -106,6 +111,32 @@ pub(crate) fn restore_progress(
             .local_count
             .saturating_add(counts.tiers[2].local_count),
     }))
+}
+
+pub(crate) fn restore_state(
+    plane: &Plane,
+    request: &wire::RestoreStateRequest,
+) -> Result<wire::RestoreStateResponse> {
+    let state = plane.state()?;
+    let Some(progress) = progress_of(&state)? else {
+        return Ok(wire::RestoreStateResponse::default());
+    };
+    let asked = request
+        .content_hashes
+        .iter()
+        .take(MAX_RESTORE_STATE_HASHES)
+        .map(|raw| super::hash_of(raw))
+        .collect::<Result<Vec<_>>>()?;
+    let not_back = state
+        .originals_not_back(&asked)
+        .map_err(plane_error)?
+        .into_iter()
+        .map(|hash| hash.as_bytes().to_vec())
+        .collect();
+    Ok(wire::RestoreStateResponse {
+        progress: Some(progress),
+        not_back,
+    })
 }
 
 pub fn backup_status(

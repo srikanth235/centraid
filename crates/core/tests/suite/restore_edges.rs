@@ -913,10 +913,63 @@ fn after_a_restore_only_what_is_new_is_sent() {
         "{owed:?}"
     );
     assert!(owed.previews_back <= owed.previews_total, "{owed:?}");
+    // PHOTOS ASKS WHICH OF ITS PHOTOS STILL SHOW A PREVIEW ALONE: both, each once, in the order
+    // asked; a hash the vault does not hold is not owed. Loading one original takes it off.
+    let unknown = vec![9_u8; 32];
+    let photo_hash = hex::decode(&photo_handle.content_hash).expect("hex");
+    let gone_hash = hex::decode(&gone_handle.content_hash).expect("hex");
+    let restore_state = |hashes: Vec<Vec<u8>>| {
+        let wire::response::Kind::RestoreState(state) = ask(
+            &phone,
+            wire::request::Kind::RestoreState(wire::RestoreStateRequest {
+                content_hashes: hashes,
+            }),
+        ) else {
+            panic!("a restore state answers");
+        };
+        state
+    };
+    let owed_now = restore_state(vec![
+        gone_hash.clone(),
+        photo_hash.clone(),
+        gone_hash.clone(),
+        unknown.clone(),
+    ]);
+    assert_eq!(
+        owed_now.progress,
+        Some(owed),
+        "the same counts as the status"
+    );
+    assert_eq!(
+        owed_now.not_back,
+        vec![gone_hash.clone(), photo_hash.clone()]
+    );
+    let wire::response::Kind::FetchOriginal(loaded) = ask(
+        &phone,
+        wire::request::Kind::FetchOriginal(wire::FetchOriginalRequest {
+            content_hash: photo_hash.clone(),
+        }),
+    ) else {
+        panic!("a fetch answers");
+    };
+    assert_eq!(loaded.outcome, wire::FetchOutcome::Landed as i32);
+    let after_load = restore_state(vec![gone_hash.clone(), photo_hash.clone()]);
+    assert_eq!(after_load.not_back, vec![gone_hash.clone()]);
+    assert_eq!(
+        after_load
+            .progress
+            .map(|p| (p.originals_total, p.originals_back)),
+        Some((2, 1))
+    );
     drain(&phone, at_home());
     assert!(
         status(&phone).restoring.is_none(),
         "every original is back, so nothing is owed"
+    );
+    assert_eq!(
+        restore_state(vec![gone_hash, photo_hash, unknown]),
+        wire::RestoreStateResponse::default(),
+        "no restore is owed, so nothing is said"
     );
     let backed = status(&phone);
     assert_eq!(

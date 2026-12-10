@@ -1207,7 +1207,7 @@ fn revoke(
 // ─── status ─────────────────────────────────────────────────────────────────
 
 pub use status::backup_status;
-pub(crate) use status::restore_progress;
+pub(crate) use status::{restore_progress, restore_state};
 
 /// THE MEMBER'S FIRST ITEM: O(1) read of `vault.first_member_item_at`.
 pub(crate) fn first_item_ms(vault: &Vault) -> Option<i64> {

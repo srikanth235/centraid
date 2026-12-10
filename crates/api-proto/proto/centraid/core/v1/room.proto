@@ -1636,6 +1636,9 @@ message RoomPhotoTile {
   string a11y_label = 8;
   // A picker tile whose photo is already in the album: a muted check on a dimmed tile, not a pick.
   bool existing = 9;
+  // A restore has brought this photo's preview back but not its original yet: a small down arrow
+  // in a light circle at the tile's lower leading corner.
+  bool original_coming = 10;
 }
 
 // One run of tiles in display order, the newest last. `heading` is the month ("November 2026") or
@@ -1676,6 +1679,11 @@ message RoomPhotoViewer {
   bool owns_chrome = 16;
   // The details panel drawn inline under the photo, above `details`; absent in a slideshow.
   RoomPhotoInfo info = 17;
+  // While a restore still owes this photo's original: one quiet line under the photo ("This photo
+  // is still coming back. Showing its preview.") with `original_load` at its trailing edge in
+  // ink. Both empty once the original is back.
+  string original_note = 18;
+  RoomAction original_load = 19;
 }
 
 // The panel under the photo when Info is open: the caption field, the capture line with its
