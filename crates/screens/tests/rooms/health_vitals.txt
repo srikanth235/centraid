@@ -13,7 +13,7 @@ room app_place key="health/vitals"
         item "Export" secondary="Daily totals and workouts as a spreadsheet" sym="Upload" chevron #more/export
         item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
   ready
-    choice segmented "Vitals" #choice/vital
+    choice menu "Measurement" #choice/vital
       option "Weight" id="weight_kg" selected
       option "Blood pressure" id="blood_pressure"
       option "Blood glucose" id="glucose_mmol"

@@ -35,6 +35,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -79,6 +80,14 @@ internal object AppSession {
         val uiAsks = UiEffectAsks()
         @Volatile private var currentVaultOwnerId: String = ""
         private val initialOwnerReady = CompletableDeferred<String>()
+        private val foregroundChanges = Channel<Boolean>(Channel.UNLIMITED)
+        private var foregroundState: Boolean? = null
+
+        init {
+            scope.launch {
+                for (foreground in foregroundChanges) transitionForeground(foreground)
+            }
+        }
 
         suspend fun awaitCurrentVaultOwnerId(): String = initialOwnerReady.await()
         val activeVaultOwnerId: String get() = currentVaultOwnerId
@@ -132,7 +141,12 @@ internal object AppSession {
             )
         }
 
-        suspend fun foreground(on: Boolean) {
+        fun foreground(on: Boolean) {
+            foregroundChanges.trySend(on)
+        }
+
+        private suspend fun transitionForeground(on: Boolean) {
+            if (foregroundState == on) return
             if (on) {
                 effects.shareReturned()
                 rooms.foreground()
@@ -145,6 +159,7 @@ internal object AppSession {
                 unloadAssistModel()
             }
             screens.lifecycle(foreground = on)
+            foregroundState = on
         }
     }
 

@@ -771,7 +771,7 @@ impl RoomScreen for RemindersRoot {
                     &l.title,
                     Handler::Open(format!("reminders/list/{}", l.id)),
                 )
-                .mark(blocks::glyph_mark(
+                .mark(blocks::round_glyph_mark(
                     l.icon.as_deref().unwrap_or("List"),
                     centraid_design::list_color_key(&l.id, l.color.as_deref()),
                 ))
@@ -794,7 +794,7 @@ impl RoomScreen for RemindersRoot {
                 &words::inbox_title(EN),
                 Handler::Open("reminders/inbox".to_owned()),
             )
-            .mark(blocks::glyph_mark("Inbox", "graphite"))
+            .mark(blocks::round_glyph_mark("Inbox", "graphite"))
             .trailing(&inbox_count.to_string(), wire::RoomTone::Neutral)
             .into_block(),
         );
@@ -804,14 +804,15 @@ impl RoomScreen for RemindersRoot {
         if lists_more {
             list_section = list_section.next_page(&mut b.sel, "lists/more");
         }
-        let add_list = blocks::row(
+        let mut add_list = blocks::action(
             &mut b.sel,
             "lists/add",
             &words::add_list_row(EN),
+            "Plus",
             Handler::Open(NEW_LIST.to_owned()),
-        )
-        .mark(blocks::glyph_mark("Plus", ""))
-        .into_block();
+        );
+        add_list.link = true;
+        let add_list = blocks::action_pills(vec![add_list]);
         if holds || !lists.is_empty() || inbox_count > 0 {
             content.push(list_section.into_block());
             content.push(add_list);
@@ -4277,6 +4278,7 @@ impl RoomScreen for TaskForm {
                 "",
                 MAX_NOTES,
             )
+            .hint(&words::field_notes_hint(EN))
             .mentions(notes_sheet)
             .build(),
         );

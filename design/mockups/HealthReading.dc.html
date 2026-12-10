@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Add a Health reading</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+<style>body{margin:0}</style>
+</helmet>
+<div style="width:390px;height:844px;box-sizing:border-box;position:relative;overflow:hidden;background:var(--surface-page);font-family:var(--font-sans);color:var(--text-ink);">
+  <div style="padding:56px 16px 0;"><div style="height:44px;display:flex;align-items:center;gap:8px;color:var(--text-ink);font-size:16px;">‹ <span>Vitals</span></div></div>
+  <h1 style="margin:14px 20px 0;font-size:30px;font-weight:600;">Add reading</h1>
+  <div style="margin:20px 16px 0;border-radius:16px;background:var(--surface-card);padding:16px;">
+    <div style="font-size:13px;color:var(--text-meta);margin-bottom:6px;">Measurement</div>
+    <div style="height:52px;border:1px solid var(--surface-border);border-radius:12px;display:flex;align-items:center;justify-content:space-between;padding:0 14px;font-size:16px;">Body temperature <span style="color:var(--text-meta);">⌄</span></div>
+    <div style="margin-top:18px;font-size:13px;color:var(--text-meta);">Body temperature (°F)</div>
+    <div style="height:52px;margin-top:6px;border:1px solid var(--surface-border);border-radius:12px;display:flex;align-items:center;padding:0 14px;font-size:20px;">98.6</div>
+    <div style="margin-top:14px;padding:8px 0;border-top:1px solid var(--surface-line);font-size:14px;">Weight</div>
+    <div style="padding:8px 0;border-top:1px solid var(--surface-line);font-size:14px;">Blood pressure</div>
+    <div style="padding:8px 0;border-top:1px solid var(--surface-line);font-size:14px;">Blood glucose</div>
+    <div style="padding:8px 0;border-top:1px solid var(--surface-line);font-size:14px;font-weight:600;">Body temperature</div>
+  </div>
+  <div style="position:absolute;left:16px;right:16px;bottom:26px;height:52px;border-radius:26px;background:var(--accent);color:var(--on-accent);display:flex;align-items:center;justify-content:center;font-size:17px;font-weight:600;">Save</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>class Component extends DCLogic { renderVals() { return {}; } }</script>
+</body>
+</html>

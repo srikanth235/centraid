@@ -88,13 +88,9 @@ internal fun RoomSheetHeader(
         if (largest) {
             Spacer(Modifier.weight(1f))
         } else {
-            KitText(
-                title,
-                KitType.Row,
-                Surface.ink,
-                Modifier.weight(1f).semantics { heading() },
-                maxLines = 1,
-            )
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                KitText(title, KitType.Row, Surface.ink, Modifier.semantics { heading() }, maxLines = 1)
+            }
         }
         Box(Modifier.widthIn(min = 76.dp), contentAlignment = Alignment.CenterEnd) {
             if (save.save_label.isNotEmpty()) {

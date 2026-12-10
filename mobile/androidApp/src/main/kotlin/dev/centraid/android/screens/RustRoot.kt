@@ -23,10 +23,12 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.key
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -312,16 +314,47 @@ internal class RustRoot {
         val room = shown.room ?: return
         // A new note's key changes at its first autosave; remounting would drop the keyboard.
         key(shown.instance, if (room.kind == RoomKind.ROOM_KIND_EDITOR) "editor" else room.key) {
-            RoomView(
-                room = room,
-                onTap = { selectorId -> scope?.launch { roomClient.tap(shown.instance, selectorId) } },
-                onChange = { change -> scope?.launch { roomClient.change(shown.instance, change) } },
-                onScrolled = { anchor, fraction -> scope?.launch { roomClient.scrolled(shown.instance, anchor, fraction) } },
-                onCanvas = { event -> scope?.launch { roomClient.canvas(shown.instance, event) } },
-                onDismissed = {
-                    scope?.launch { roomClient.send(shown.instance, RoomEvent(dismissed = RoomDismissed())) }
-                },
-            )
+            val pending = remember { mutableStateMapOf<String, Unit>() }
+            val track = room.search?.open_ == true || room.ready?.blocks?.firstOrNull()?.photo_grid != null
+            val dispatch: (String) -> Unit = { selector ->
+                scope?.launch {
+                    if (!track) {
+                        roomClient.tap(shown.instance, selector)
+                    } else if (pending.put(selector, Unit) == null) {
+                        try {
+                            roomClient.tap(shown.instance, selector)
+                        } finally {
+                            pending.remove(selector)
+                        }
+                    }
+                }
+            }
+            Box {
+                RoomView(
+                    room = room,
+                    onTap = dispatch,
+                    onChange = { change -> scope?.launch { roomClient.change(shown.instance, change) } },
+                    onScrolled = { anchor, fraction -> scope?.launch { roomClient.scrolled(shown.instance, anchor, fraction) } },
+                    onCanvas = { event -> scope?.launch { roomClient.canvas(shown.instance, event) } },
+                    onDismissed = {
+                        scope?.launch { roomClient.send(shown.instance, RoomEvent(dismissed = RoomDismissed())) }
+                    },
+                )
+                if (pending.isNotEmpty()) {
+                    var visible by remember { mutableStateOf(false) }
+                    LaunchedEffect(Unit) {
+                        kotlinx.coroutines.delay(150)
+                        visible = true
+                    }
+                    if (visible) {
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth().height(2.dp),
+                            color = Surface.ink,
+                            trackColor = Surface.fill,
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -343,9 +376,10 @@ internal class RustRoot {
         DisposableEffect(lifecycleOwner, open) {
             val observer = LifecycleEventObserver { _, event ->
                 when (event) {
-                    Lifecycle.Event.ON_START -> scope?.launch { open.foreground(true) }
+                    Lifecycle.Event.ON_START -> open.foreground(true)
                     Lifecycle.Event.ON_STOP -> if (shouldBackgroundOnStop(lifecycleOwner)) {
-                        scope?.launch { open.foreground(false) }
+                        open.rooms.coverSecureRoomsImmediately()
+                        open.foreground(false)
                     }
                     else -> Unit
                 }

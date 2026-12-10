@@ -45,7 +45,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -60,6 +62,7 @@ import centraid.core.v1.RoomChartRule
 import centraid.core.v1.RoomChartScrubbed
 import centraid.core.v1.RoomChartSeries
 import centraid.core.v1.RoomTone
+import dev.centraid.design.KitWords
 import dev.centraid.android.R
 import dev.centraid.android.kit.HoldGridText
 import dev.centraid.android.kit.KitGeometry
@@ -134,6 +137,38 @@ internal fun ChartCanvas(
         }
     }
 
+    val orderedPoints = remember(chart.series) {
+        chart.series.flatMap { it.points }.sortedWith(compareBy<RoomChartPoint> { it.x }.thenBy { it.id })
+    }
+    val movePoint: (Int) -> Boolean = { direction ->
+        val currentIndex = orderedPoints.indexOfFirst { it.id == activePointId }
+        val nextIndex = if (currentIndex < 0) {
+            if (direction > 0) 0 else orderedPoints.lastIndex
+        } else {
+            currentIndex + direction
+        }
+        orderedPoints.getOrNull(nextIndex)?.let { point ->
+            activePointId = point.id
+            if (chart.selector_id.isNotEmpty()) {
+                onCanvas(
+                    RoomCanvasEvent(
+                        selector_id = chart.selector_id,
+                        chart_scrub = RoomChartScrubbed(point_id = point.id),
+                    ),
+                )
+            }
+            true
+        } ?: false
+    }
+    val pointActions = if (orderedPoints.size > 1) {
+        listOf(
+            CustomAccessibilityAction(KitWords.CHART_PREVIOUS_POINT) { movePoint(-1) },
+            CustomAccessibilityAction(KitWords.CHART_NEXT_POINT) { movePoint(1) },
+        )
+    } else {
+        emptyList()
+    }
+
     Column(
         modifier
             .fillMaxWidth()
@@ -142,6 +177,7 @@ internal fun ChartCanvas(
             .testTag(chart.selector_id.ifEmpty { "block-chart" })
             .semantics(mergeDescendants = true) {
                 if (spokenSummary.isNotEmpty()) contentDescription = spokenSummary
+                customActions = pointActions
             },
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {

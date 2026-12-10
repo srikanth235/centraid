@@ -35,6 +35,7 @@ pub struct SearchRequest {
     pub kinds: Vec<String>,
     pub mode: SearchMode,
     pub include_metrics: bool,
+    pub include_related: bool,
     pub original_query: Option<String>,
     pub query: String,
     pub page: PageRequest,
@@ -68,6 +69,7 @@ impl SearchRequest {
             kinds,
             mode: SearchMode::All,
             include_metrics,
+            include_related: true,
             original_query: None,
             query: query.into(),
             page: PageRequest::first(limit),
@@ -79,9 +81,17 @@ impl SearchRequest {
         self.mode = SearchMode::Any;
         self
     }
+
+    #[must_use]
+    pub fn direct(mut self) -> Self {
+        self.include_related = false;
+        self
+    }
+
     pub fn mentions(query: impl Into<String>, limit: usize) -> Self {
         let mut r = Self::across(Vec::<String>::new(), query, limit);
         r.mode = SearchMode::Mention;
+        r.include_related = false;
         r
     }
 

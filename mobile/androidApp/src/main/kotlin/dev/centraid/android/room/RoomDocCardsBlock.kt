@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -96,7 +97,12 @@ private fun DocCard(card: RoomDocCard, onTap: (String) -> Unit, modifier: Modifi
                 .border(KitGeometry.HAIRLINE, Surface.line, shape),
             contentAlignment = Alignment.Center,
         ) {
-            if (docPreview != null) {
+            if (docPreview is DocPreview.Lines && card.badge.isNotEmpty()) {
+                Column(Modifier.fillMaxSize()) {
+                    Box(Modifier.weight(1f).clip(shape)) { DocPreviewFill(docPreview) }
+                    FileBadge(card.badge)
+                }
+            } else if (docPreview != null) {
                 DocPreviewFill(docPreview)
             } else if (thumbPath != null) {
                 ContentImage(path = thumbPath)
@@ -108,18 +114,8 @@ private fun DocCard(card: RoomDocCard, onTap: (String) -> Unit, modifier: Modifi
                     size = 28.dp,
                 )
             }
-            if (card.badge.isNotEmpty()) {
-                Text(
-                    card.badge,
-                    style = kitTextStyle(KitType.Badge).copy(fontWeight = FontWeight.Bold),
-                    color = Surface.page,
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(8.dp)
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(Surface.ink)
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                )
+            if (card.badge.isNotEmpty() && docPreview !is DocPreview.Lines) {
+                FileBadge(card.badge, Modifier.align(Alignment.BottomStart))
             }
             if (card.selected) {
                 Box(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
@@ -138,11 +134,23 @@ private fun DocCard(card: RoomDocCard, onTap: (String) -> Unit, modifier: Modifi
             card.meta,
             style = kitTextStyle(KitType.Meta),
             color = Surface.meta,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
         )
         if (menu != null) {
             RoomDropdownMenu(menu, expanded = menuOpen, onDismiss = { menuOpen = false }, onTap = { menuOpen = false; onTap(it) })
         }
     }
+}
+
+@Composable
+private fun FileBadge(label: String, modifier: Modifier = Modifier) {
+    Text(
+        label,
+        style = kitTextStyle(KitType.Badge).copy(fontWeight = FontWeight.Bold),
+        color = Surface.page,
+        modifier = modifier
+            .padding(8.dp)
+            .clip(RoundedCornerShape(5.dp))
+            .background(Surface.ink)
+            .padding(horizontal = 6.dp, vertical = 2.dp),
+    )
 }

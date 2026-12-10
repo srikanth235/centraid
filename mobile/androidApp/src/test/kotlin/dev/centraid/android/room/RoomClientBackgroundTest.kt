@@ -45,7 +45,9 @@ class RoomClientBackgroundTest {
                     RoomShown(tab = "calendar", instance = 8, secure_epoch = 1, room = Room(secure = false)),
                 ))
                 room?.lifecycle?.phase == RoomLifecycle.Phase.PHASE_BACKGROUND -> {
-                    sawMaskedCache = client.tabs.value["locker"] == null && client.tabs.value["calendar"] != null
+                    val covered = client.tabs.value["locker"]?.room
+                    sawMaskedCache = covered?.secure == true && covered.loading != null && covered.ready == null &&
+                        client.tabs.value["calendar"] != null
                     RoomResponse(
                         secure_epoch = 2,
                         shown = listOf(RoomShown(tab = "locker", instance = 7, secure_epoch = 2, room = Room(secure = true))),
@@ -67,7 +69,10 @@ class RoomClientBackgroundTest {
         advanceUntilIdle()
 
         assertTrue(sawMaskedCache)
-        assertNull(client.tabs.value["locker"])
+        val covered = client.tabs.value["locker"]?.room
+        assertTrue(covered?.secure == true)
+        assertTrue(covered?.loading != null)
+        assertNull(covered?.ready)
         assertTrue(client.tabs.value.containsKey("calendar"))
         assertEquals(listOf(ownerCancel), performed)
         assertEquals(77L, coreAnswers.single().effect_id)
@@ -123,7 +128,11 @@ class RoomClientBackgroundTest {
         client.open("calendar", tab = "calendar")
         events.emit(Event(room = RoomShown(tab = "locker", instance = 21, secure_epoch = 1, room = Room(secure = true))))
         client.background()
-        assertNull(client.tabs.value["locker"])
+        val covered = requireNotNull(client.tabs.value["locker"])
+        assertEquals(21L, covered.instance)
+        assertTrue(covered.room?.secure == true)
+        assertTrue(covered.room?.loading != null)
+        assertNull(covered.room?.ready)
         assertTrue(client.tabs.value.containsKey("calendar"))
 
         client.foreground()

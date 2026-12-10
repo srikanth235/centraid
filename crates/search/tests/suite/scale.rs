@@ -286,3 +286,53 @@ fn year_three_queries_bound_rows_statements_steps_and_deletion_work() {
         assert!(!plan.contains("TEMP B-TREE"), "{ordering}: {plan}");
     }
 }
+
+#[test]
+fn direct_text_search_skips_repeated_fts_checks_over_relationship_edges() {
+    let mut connection = fixture();
+    connection
+        .execute(
+            "INSERT INTO edge SELECT source.id, target.id, 'about' \
+             FROM entity source JOIN entity target \
+             WHERE source.n BETWEEN 149981 AND 150000 \
+               AND target.n BETWEEN 149881 AND 149980",
+            [],
+        )
+        .expect("relationships");
+    let steps = Arc::new(AtomicU64::new(0));
+    let observed = Arc::clone(&steps);
+    connection
+        .progress_handler(
+            1,
+            Some(move || {
+                observed.fetch_add(1, Ordering::Relaxed);
+                false
+            }),
+        )
+        .expect("step counter");
+    let words = Words::default();
+
+    steps.store(0, Ordering::Relaxed);
+    let related = SqliteDoor::open(&connection, &words)
+        .expect("related door")
+        .query(&Principal::Owner, &SearchRequest::new("note", "common", 12))
+        .expect("related results");
+    assert_eq!(related.targets().expect("data").len(), 12);
+    let related_steps = steps.load(Ordering::Relaxed);
+
+    steps.store(0, Ordering::Relaxed);
+    let direct = SqliteDoor::open(&connection, &words)
+        .expect("direct door")
+        .query(
+            &Principal::Owner,
+            &SearchRequest::new("note", "common", 12).direct(),
+        )
+        .expect("direct results");
+    assert_eq!(direct.targets().expect("data").len(), 12);
+    let direct_steps = steps.load(Ordering::Relaxed);
+
+    assert!(
+        direct_steps < related_steps,
+        "direct search used {direct_steps} VM steps, related search used {related_steps}"
+    );
+}

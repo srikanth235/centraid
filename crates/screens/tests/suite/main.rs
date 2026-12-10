@@ -18,6 +18,7 @@ mod icon_keys;
 mod locale_tags;
 mod locker_journey;
 mod locker_lock_delay;
+mod money_amount_input;
 mod notes_import;
 mod off_thread;
 mod one_byte_formatter;

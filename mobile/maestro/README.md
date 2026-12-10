@@ -2,9 +2,11 @@
 
 The flows under `flows/` — Home, search, onboarding and Agenda's three (`agenda-day.yaml`, `agenda-todo.yaml` and `agenda-task-from-search.yaml`, which cover Day, To-do and a task opened from search: [#1128](https://github.com/srikanth235/centraid/issues/1128)) — and the protocol for the backup measurement ([#1080](https://github.com/srikanth235/centraid/issues/1080)), `backup-measurement.md`: the first backup of a 2,000-asset library in one evening, a night's photos confirmed by morning with the app closed on iOS, and a fresh phone's full grid within minutes of the words. It supersedes the iOS background-transfer experiment of [#1020](https://github.com/srikanth235/centraid/issues/1020), whose question — which transport — #1080 ruling 2 answered.
 
-## The flow has not run under Maestro
+## Running on Android
 
-There is no Android SDK, no Xcode, no emulator and no device on the machines that run `cargo xtask gate`. The flows are an **owner hand-off** (`flows/home.yaml` first among them): the flow is written, the CLI version is pinned, and the run is the owner's. `cargo xtask gate --profile nightly` reports its device lanes as a loud `Skipped` unless `CENTRAID_DEVICE_RUNNER` is set on a machine with phones attached, rather than as a pass (the `device-lanes` step), and that is the only honest status this directory can carry.
+Use `mobile/maestro/run-android.sh` with `DEVICE` set to the intended emulator or test phone. The default package is `dev.centraid`. Set `ANDROID_APP_ID` for a separate QA installation. Use a disposable vault because the onboarding flows clear app data. Start the seeded demo before running `--demo`.
+
+The repository gate reports device lanes as skipped unless a machine with attached devices supplies `CENTRAID_DEVICE_RUNNER`. Record actual Maestro results separately when running the scripts directly.
 
 ## The CLI is pinned
 
@@ -34,3 +36,7 @@ cd mobile/iosApp && export CENTRAID_IOS_DEPLOYMENT_TARGET=$(cat ../ios-deploymen
 xcodegen generate && xcodebuild -scheme Centraid -destination 'generic/platform=iOS' build
 maestro test ../maestro/flows
 ```
+
+## Android audit follow-up
+
+[LeEco audit results](leeco-audit.md) record the current fixes, device checks, design comparisons and interaction measurements.

@@ -20,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.semantics.SemanticsActions
 import centraid.core.v1.Room
@@ -89,6 +90,34 @@ class PhotoGridLazyTest {
         rule.onNodeWithContentDescription("Top photo").assertIsDisplayed()
         rule.onNodeWithContentDescription("Second photo").assertIsDisplayed()
         rule.runOnIdle { assertEquals(listOf(listOf("one", "two")), requests) }
+    }
+
+    @Test
+    fun thumbnailsLookOnlyOneRowPastTheViewport() {
+        assertEquals(IntRange.EMPTY, thumbnailRows(null, null, 10_000))
+        assertEquals(0..5, thumbnailRows(0, 4, 10_000))
+        assertEquals(499..505, thumbnailRows(500, 504, 10_000))
+        assertEquals(996..999, thumbnailRows(997, 999, 1_000))
+    }
+
+    @Test
+    fun newestLibraryRowClearsTheMeasuredFloatingBand() {
+        val tiles = (0 until 120).map { RoomPhotoTile(selector_id = "photo/$it") }
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                PhotoGridCanvas(
+                    grid = RoomPhotoGrid(library = true, sections = listOf(RoomPhotoSection(tiles = tiles))),
+                    onTap = {},
+                    onChange = {},
+                    onCanvas = {},
+                    modifier = Modifier.fillMaxSize(),
+                    footerInset = 112.dp,
+                )
+            }
+        }
+        val list = rule.onNodeWithTag("photo-grid-lazy-list").fetchSemanticsNode().boundsInRoot
+        val last = rule.onNodeWithTag("photo/119").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        org.junit.Assert.assertTrue(last.bottom <= list.bottom - with(rule.density) { 112.dp.toPx() })
     }
 
     @Test

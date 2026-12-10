@@ -16,7 +16,7 @@ name: first-launch
 - assertVisible:
     id: "room-welcome"
 - assertNotVisible:
-    id: "block-tiles"
+    id: "block-widgets"
 # ONE WELCOME SCREEN, not a deck: the title, the four points and both doors are on the first frame.
 - assertVisible: "Welcome to Centraid"
 - assertVisible:
@@ -56,5 +56,5 @@ name: first-launch
     commands:
       - extendedWaitUntil:
           visible:
-            id: "block-tiles"
+            id: "block-widgets"
           timeout: 30000

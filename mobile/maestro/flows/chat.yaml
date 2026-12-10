@@ -39,4 +39,4 @@ name: chat
 - tapOn:
     id: "tab/home"
 - assertVisible:
-    id: "block-tiles"
+    id: "block-widgets"

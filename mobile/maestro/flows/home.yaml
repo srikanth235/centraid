@@ -11,7 +11,7 @@ name: home
 - launchApp
 - assertVisible:
     id: "room-home"
-# The band's three places, and the springboard's glance over its tiles.
+# The band's three places, and the springboard’s status and widgets.
 - assertVisible:
     id: "tab/home"
 - assertVisible:
@@ -19,16 +19,25 @@ name: home
 - assertVisible:
     id: "tab/backup"
 - assertVisible:
-    id: "band/search"
+    id: "band[-/]search"
 - assertVisible:
-    id: "glance/today"
+    id: "home/status"
 - assertVisible:
-    id: "block-tiles"
+    id: "block-widgets"
 # EVERY APP IS A TILE ON HOME, empty or not. The tiles the room draws are all launchable.
+- scrollUntilVisible:
+    element:
+      id: "tile/calendar"
 - assertVisible:
     id: "tile/calendar"
+- scrollUntilVisible:
+    element:
+      id: "tile/notes"
 - assertVisible:
     id: "tile/notes"
+- scrollUntilVisible:
+    element:
+      id: "tile/people"
 - assertVisible:
     id: "tile/people"
 # A Home that could not load draws the failure sentence and no springboard: it does not invent
@@ -39,4 +48,4 @@ name: home
         id: "kit-failure"
     commands:
       - assertNotVisible:
-          id: "block-tiles"
+          id: "block-widgets"

@@ -1,13 +1,14 @@
-# The Calendar room's views: Day opens as an hour grid, and the view choice reaches Week, Month,
-# List and Year. The band holds Calendar and Calendars, with Home, search and More beside them.
-#
-# THE DEMO VAULT: a made vault is day zero and draws no grid, so this flow reads the seeded
-# "Demo vault" (`mobile/scripts/demo-vault.sh`). It changes no row, so the vault is left as it was.
-# Ids are the room's own selector ids (`crates/screens/tests/rooms/calendar_day.txt`).
+# The seeded Calendar opens on Day. Month and Year put the picker beside the grid.
 appId: dev.centraid.Centraid
 name: agenda-day
 ---
-- launchApp
+- launchApp:
+    stopApp: false
+    permissions:
+      all: deny
+- scrollUntilVisible:
+    element:
+      id: "tile/calendar"
 - tapOn:
     id: "tile/calendar"
 - assertVisible:
@@ -19,35 +20,36 @@ name: agenda-day
 - assertVisible:
     id: "band/more"
 - assertVisible:
-    id: "band/search"
-# Day is where the room opens: the grid, with its stepper and Today.
-- assertVisible:
-    id: "choice/view"
-- assertVisible:
-    id: "canvas-calendar-grid"
-- assertVisible:
-    id: "cal/today"
-# Each view of the choice draws the grid again.
-- tapOn:
-    id: "choice/view-week"
+    id: "band[-/]search"
 - assertVisible:
     id: "canvas-calendar-grid"
 - tapOn:
-    id: "choice/view-month"
+    id: "key/view"
+- tapOn:
+    id: "key/view/menu/week"
 - assertVisible:
     id: "canvas-calendar-grid"
 - tapOn:
-    id: "choice/view-year"
-- assertVisible:
-    id: "canvas-calendar-grid"
+    id: "key/view"
 - tapOn:
-    id: "choice/view-list"
+    id: "key/view/menu/month"
 - assertVisible:
-    id: "choice/view"
-# The header's plus is a new event.
+    id: "cal/prev"
+- tapOn:
+    id: "cal/view"
+- tapOn:
+    id: "cal/view/year"
+- assertVisible:
+    id: "cal/next"
+- tapOn:
+    id: "cal/view"
+- tapOn:
+    id: "cal/view/list"
 - assertVisible:
     id: "key/add"
 - tapOn:
-    id: "choice/view-day"
+    id: "key/view"
+- tapOn:
+    id: "key/view/menu/day"
 - assertVisible:
     id: "canvas-calendar-grid"

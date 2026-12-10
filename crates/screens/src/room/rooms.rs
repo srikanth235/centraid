@@ -235,6 +235,12 @@ struct Entry {
     asked: u64,
 }
 
+// The backup ledger publishes progress while the member types. Clearing search on
+// those notifications also removes the tap handlers for the displayed results.
+pub(super) fn invalidates_search(table: &str) -> bool {
+    table != "backup" && !table.starts_with("search_complete:")
+}
+
 pub struct Rooms {
     registry: Registry,
     stacks: BTreeMap<String, Vec<Entry>>,
@@ -938,6 +944,7 @@ impl Rooms {
             })
             .collect();
         let has_writes = written.iter().any(|s| !s.starts_with("search_complete:"));
+        let search_changed = written.iter().any(|s| invalidates_search(s));
         let mut shown = Vec::new();
         let tabs: Vec<String> = self.stacks.keys().cloned().collect();
         for tab in tabs {
@@ -967,11 +974,12 @@ impl Rooms {
                 if entry.reads.intersects(written.iter().copied())
                     || entry.watched.iter().any(|table| written.contains(table))
                     || secret_source_changed
-                    || entry.ui.search_pending
-                    || (entry.ui.search_open() && !written.is_empty())
+                    || (search_changed && (entry.ui.search_pending || entry.ui.search_open()))
                 {
-                    door.search_cancel(entry.ui.search_channel);
-                    entry.ui.refresh_search();
+                    if search_changed {
+                        door.search_cancel(entry.ui.search_channel);
+                        entry.ui.refresh_search();
+                    }
                     top_changed |= index == last;
                 }
             }
@@ -2051,6 +2059,41 @@ mod hue_tests {
             2
         );
         assert_eq!(rooms.changed(&ready, [first.as_str(), "entity"]).len(), 2);
+    }
+
+    #[test]
+    fn backup_progress_keeps_search_results_even_when_the_room_watches_the_ledger() {
+        let mut rooms =
+            Rooms::new(Registry::new().exact("pending-search", || Box::new(PendingSearch)));
+        let door = TestDoor::default();
+        rooms
+            .open(&door, "pending-search", "main", true)
+            .expect("room");
+        assert!(rooms.changed(&door, ["backup"]).is_empty());
+        let channel = rooms.stacks["main"][0].ui.search_channel;
+        let completion = format!("search_complete:{channel}");
+        let ready = TestDoor {
+            ready: vec![channel],
+        };
+        assert_eq!(
+            rooms.changed(&ready, ["backup", completion.as_str()]).len(),
+            1
+        );
+
+        let entry = &mut rooms.stacks.get_mut("main").unwrap()[0];
+        entry.watched.insert("backup");
+        entry.ui.search_pending = false;
+        entry.ui.append_search_page(
+            vec![centraid_search::Target {
+                id: "note".to_owned(),
+                ..Default::default()
+            }],
+            None,
+        );
+        assert_eq!(rooms.changed(&door, ["backup"]).len(), 1);
+        assert_eq!(rooms.stacks["main"][0].ui.search_hits()[0].id, "note");
+        assert_eq!(rooms.changed(&door, ["backup", "entity"]).len(), 1);
+        assert!(rooms.stacks["main"][0].ui.search_hits().is_empty());
     }
 
     #[test]

@@ -1,6 +1,7 @@
 package dev.centraid.android.room
 
 import dev.centraid.android.kit.IconKey
+import dev.centraid.android.kit.bandGround
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenu
@@ -389,7 +390,9 @@ internal fun NoteEditorCanvas(
                                         }
                                     }
                                     .testTag("$selectorId-body")
-                                    .semantics { contentDescription = KitWords.NOTE_EDITOR_BODY },
+                                    .semantics {
+                                        contentDescription = if (editor.body_only) KitWords.DOC_EDITOR_BODY else KitWords.NOTE_EDITOR_BODY
+                                    },
                             )
                         }
                     }
@@ -589,10 +592,13 @@ private fun NoteFormattingBar(
 ) {
     var styles by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
-    Column(Modifier.fillMaxWidth().testTag("$selectorId-toolbar")) {
-        RoomHairline()
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)
+            .testTag("$selectorId-toolbar"),
+    ) {
         Row(
-            Modifier.fillMaxWidth().background(Surface.card).padding(horizontal = 10.dp, vertical = 4.dp),
+            Modifier.fillMaxWidth().bandGround(RoundedCornerShape(28.dp))
+                .heightIn(min = 56.dp).padding(horizontal = 10.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -620,8 +626,8 @@ private fun NoteFormattingBar(
                 }
             }
             FormatTextKey("@", MarkdownFormatAction.MENTION, "$selectorId-fmt-mention", onAction)
-            if (onAddTag != null) IconKey("Tag", KitWords.NOTE_ADD_TAG, "$selectorId-fmt-tag", bordered = false, onPress = onAddTag)
-            IconKey("ChevronDown", KitWords.NOTE_HIDE_KEYBOARD, "$selectorId-fmt-hide", bordered = false) { focus.clearFocus() }
+            if (onAddTag != null) IconKey("Hash", KitWords.NOTE_ADD_TAG, "$selectorId-fmt-tag", bordered = false, onPress = onAddTag)
+            IconKey("KeyboardHide", KitWords.NOTE_HIDE_KEYBOARD, "$selectorId-fmt-hide", bordered = false) { focus.clearFocus() }
         }
     }
 }
