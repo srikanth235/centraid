@@ -634,7 +634,7 @@ private struct PhotoTileView: View {
                     if tile.originalComing {
                         CentraidIconView(iconKey: "ArrowDown", tint: Surface.ink, size: 12)
                             .frame(width: 22, height: 22)
-                            .background(Surface.page.opacity(0.8), in: Circle())
+                            .background(Surface.card.opacity(0.8), in: Circle())
                     }
                     if tile.existing {
                         CentraidIconView(iconKey: "Check", tint: Surface.page, size: 12)
@@ -700,6 +700,7 @@ private struct PhotoViewerView: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appAccent) private var accent
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     @State private var zoomScale: CGFloat = 1
     @State private var gestureScale: CGFloat = 1
@@ -947,16 +948,21 @@ private struct PhotoViewerView: View {
                     .padding(.horizontal, CentraidGeometry.pageMargin)
             }
             if viewer.hasOriginalLoad, !viewer.originalNote.isEmpty {
-                HStack(spacing: 12) {
+                let layout = dynamicTypeSize.isAccessibilitySize
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+                    : AnyLayout(HStackLayout(spacing: 12))
+                layout {
                     Text(viewer.originalNote)
                         .kitType(.meta)
                         .foregroundStyle(Surface.meta)
+                        .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Button { callbacks.tap(viewer.originalLoad.selectorID) } label: {
                         Text(viewer.originalLoad.label)
                             .kitType(.meta)
                             .kitStrong()
                             .foregroundStyle(Surface.ink)
+                            .fixedSize(horizontal: false, vertical: true)
                             .frame(minHeight: CentraidGeometry.targetMinCoarse)
                             .contentShape(Rectangle())
                     }
