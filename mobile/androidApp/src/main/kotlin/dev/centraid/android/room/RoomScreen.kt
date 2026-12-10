@@ -987,7 +987,7 @@ internal fun RoomFilterSlot(
             }
             Box(Modifier.size(38.dp).then(plate), contentAlignment = Alignment.Center) {
                 CentraidIcon(
-                    iconKey = "Menu",
+                    iconKey = "SortFilter",
                     tint = if (filter.filtering) Surface.page else Surface.ink,
                     size = 18.dp,
                 )
