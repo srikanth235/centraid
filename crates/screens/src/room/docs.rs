@@ -636,19 +636,6 @@ impl Filters {
     }
 }
 
-/// The shell keys menu rows by id: without one, three submenus draw as the first.
-fn group(
-    sel: &mut Sel,
-    id: &str,
-    label: &str,
-    items: Vec<wire::RoomMenuItem>,
-) -> wire::RoomMenuItem {
-    wire::RoomMenuItem {
-        selector_id: sel.anchor(id),
-        ..blocks::submenu(label, items)
-    }
-}
-
 fn choice(sel: &mut Sel, id: &str, label: &str, on: bool) -> wire::RoomMenuItem {
     let mut item = blocks::menu_item(sel, id, label, Handler::Tag(format!("pick:{id}")));
     item.checked = on;
@@ -678,7 +665,7 @@ impl Default for DocsList {
 }
 
 impl DocsList {
-    fn filter_menu(&self, b: &mut Build<'_>) -> wire::RoomMenu {
+    fn filter_menu(&self, b: &mut Build<'_>) -> (wire::RoomMenu, Vec<wire::RoomMenuSection>) {
         let type_on = TYPE_FILTERS
             .iter()
             .map(|(id, _)| *id)
@@ -711,7 +698,6 @@ impl DocsList {
             .labels
             .iter()
             .find(|(id, _)| b.ui.is_filtered(&format!("{LABEL_FILTER}{id}")));
-        let label_name = label_on.map_or_else(|| words::tag_any(EN), |(_, title)| title.clone());
         let mut labels = vec![choice(
             &mut b.sel,
             "label/any",
@@ -748,43 +734,20 @@ impl DocsList {
             item
         })
         .collect();
-        blocks::menu(
+        let menu = blocks::menu(
             "docs-filter-menu",
             vec![
-                blocks::menu_section(
-                    "",
-                    vec![
-                        group(
-                            &mut b.sel,
-                            "filter/type",
-                            &fill(
-                                &words::filter_type(EN),
-                                &[("value", &type_label(type_on.unwrap_or("")))],
-                            ),
-                            types,
-                        ),
-                        group(
-                            &mut b.sel,
-                            "filter/modified",
-                            &fill(
-                                &words::filter_modified(EN),
-                                &[("value", &modified_label(modified_on.unwrap_or("")))],
-                            ),
-                            modified,
-                        ),
-                        group(
-                            &mut b.sel,
-                            "filter/label",
-                            &fill(&words::filter_tag(EN), &[("value", &label_name)]),
-                            labels,
-                        ),
-                    ],
-                ),
                 blocks::menu_section(&words::filter_section_sort(EN), sorts),
                 blocks::menu_section(&words::filter_section_view(EN), views),
             ],
             &mut b.sel,
-        )
+        );
+        let filters = vec![
+            blocks::menu_section(&words::filter_type(EN), types),
+            blocks::menu_section(&words::filter_modified(EN), modified),
+            blocks::menu_section(&words::filter_tag(EN), labels),
+        ];
+        (menu, filters)
     }
 
     fn pick(&self, e: &mut Event<'_>, id: &str) {
@@ -944,7 +907,7 @@ impl RoomScreen for DocsList {
             } else {
                 String::new()
             })
-            .filter_select(&mut b.sel, filter_menu, b.ui);
+            .filter_select(&mut b.sel, filter_menu.0, filter_menu.1, b.ui);
         add_key(place, &mut b.sel, ADD_SHEET.to_owned())
             .band(band)
             .search(&mut b.sel, b.ui, &words::search_placeholder(EN))

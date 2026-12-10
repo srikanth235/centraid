@@ -10,7 +10,7 @@ use centraid_domain::apps::notes;
 use centraid_domain::read::Args;
 use centraid_screens::room::blocks;
 use centraid_screens::room::form::{self, Save};
-use centraid_screens::room::frame::room;
+use centraid_screens::room::frame::{room, split_filters};
 use centraid_screens::room::selector::{Act, Handler};
 use centraid_screens::room::{
     Build, Done, Door, Event, Input, Outcome, Refusal, Refused, Registry, RoomError, RoomScreen,
@@ -150,9 +150,10 @@ impl RoomScreen for List {
                 .into_block(),
         ];
         blocks_out.extend(rows);
+        let (funnel, filters) = split_filters(funnel, usize::MAX);
         room(wire::RoomKind::AppPlace, "notes")
             .title("Notes")
-            .filter(&mut b.sel, funnel, b.ui)
+            .filter(&mut b.sel, funnel, filters, b.ui)
             .search(&mut b.sel, b.ui, "Search notes")
             .ready(blocks_out)
             .secure()

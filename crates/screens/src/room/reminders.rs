@@ -823,7 +823,7 @@ impl RoomScreen for RemindersRoot {
         let funnel = view::funnel(&mut b.sel, every);
         let mut home = room(wire::RoomKind::AppPlace, REMINDERS)
             .title(&words::app_title(EN))
-            .filter(&mut b.sel, funnel, b.ui);
+            .filter(&mut b.sel, funnel, Vec::new(), b.ui);
         home = view_chip(home, &mut b.sel, every, false);
         home.key(
             &mut b.sel,
@@ -1153,13 +1153,13 @@ impl RoomScreen for SmartListPage {
             return page.ready(content).build();
         }
         if let Some(funnel) = funnel {
-            page = page.filter_select(&mut b.sel, funnel, b.ui);
+            page = page.filter_select(&mut b.sel, funnel, Vec::new(), b.ui);
             if let Some(shown) = today_shown {
                 page = view_chip(page, &mut b.sel, shown, true);
             }
         } else if !filtered.is_empty() {
             let only = view::select_only(&mut b.sel);
-            page = page.filter_select(&mut b.sel, only, b.ui);
+            page = page.filter_select(&mut b.sel, only, Vec::new(), b.ui);
         }
         if self.capturing {
             content.extend(capture_row(b));
@@ -1285,7 +1285,7 @@ impl RoomScreen for InboxList {
             .back(&mut b.sel, &words::app_title(EN));
         if !answer.rows.is_empty() {
             let only = view::select_only(&mut b.sel);
-            page = page.filter_select(&mut b.sel, only, b.ui);
+            page = page.filter_select(&mut b.sel, only, Vec::new(), b.ui);
         }
         let page = capture_key(page, &mut b.sel, self.capturing);
         page.selection(&mut b.sel, b.ui, &selected_count, selection)
@@ -1831,7 +1831,7 @@ impl RoomScreen for TaskListDetail {
         let mut page = room(wire::RoomKind::PushedPage, &self.key())
             .title(&list.title)
             .back(&mut b.sel, &words::app_title(EN))
-            .filter_select(&mut b.sel, funnel, b.ui);
+            .filter_select(&mut b.sel, funnel, Vec::new(), b.ui);
         page = view_chip(page, &mut b.sel, shown, false);
         page = if self.capturing {
             capture_key(page, &mut b.sel, true)

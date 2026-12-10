@@ -909,7 +909,8 @@ impl RoomScreen for TouchPage {
         item.checked = starred_only;
         let shows = blocks::menu_section(&words::filter_section_show(EN), vec![item]);
         let funnel = blocks::menu("filter", vec![shows], &mut b.sel);
-        frame = frame.filter(&mut b.sel, funnel, b.ui);
+        let (funnel, filters) = super::frame::split_filters(funnel, usize::MAX);
+        frame = frame.filter(&mut b.sel, funnel, filters, b.ui);
         if window.is_empty() || !first::holds(b, "person") {
             let card = people_card(b, home_words::first_open_touch(EN));
             return frame.ready(vec![card]).build();
@@ -1349,8 +1350,9 @@ impl RoomScreen for PeopleList {
             ],
             &mut b.sel,
         );
+        let (funnel, filters) = super::frame::split_filters(funnel, 1);
         frame = frame
-            .filter_select(&mut b.sel, funnel, b.ui)
+            .filter_select(&mut b.sel, funnel, filters, b.ui)
             .key(
                 &mut b.sel,
                 "key/add",

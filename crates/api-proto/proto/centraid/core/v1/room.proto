@@ -619,6 +619,8 @@ message RoomMenuItem {
   bool chevron = 9;
   // A figure at the row's end, before the chevron (Attachments: 2).
   string value = 10;
+  // The funnel menu's Filter item: a tap opens `RoomFilterMenu.filters` and sends nothing.
+  bool opens_filters = 11;
 }
 
 message RoomFilterMenu {
@@ -627,8 +629,11 @@ message RoomFilterMenu {
   string clear_selector_id = 3;
   // The active filters as one chip under the title; its remove clears them. Absent when not filtering.
   RoomChip chip = 60;
-  // The key's icon; empty draws the funnel (Photos' sort and filter key is the three lines).
-  string icon = 4;
+  reserved 4;
+  reserved "icon";
+  // The filters, drawn as an option sheet titled `filters.title` and opened from the menu's item marked
+  // `opens_filters`, or by the funnel itself when `menu` has no sections. Absent when the page has none.
+  RoomMenu filters = 5;
 }
 
 message RoomGlyph {

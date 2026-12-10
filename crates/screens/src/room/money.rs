@@ -1159,9 +1159,10 @@ impl RoomScreen for ActivityRoom {
             (None, None) => None,
         };
 
+        let (filter_menu, filters) = super::frame::split_filters(filter_menu, usize::MAX);
         let mut frame = room(wire::RoomKind::AppPlace, MONEY)
             .title(&words::title(EN))
-            .filter(&mut b.sel, filter_menu, b.ui)
+            .filter(&mut b.sel, filter_menu, filters, b.ui)
             .key(
                 &mut b.sel,
                 "key/add",
@@ -1655,9 +1656,10 @@ impl RoomScreen for SpendingRoom {
             )],
             &mut b.sel,
         );
+        let (menu, filters) = super::frame::split_filters(menu, usize::MAX);
         let mut frame = room(wire::RoomKind::AppPlace, SPENDING)
             .title(&words::spending_title(EN))
-            .filter(&mut b.sel, menu, b.ui)
+            .filter(&mut b.sel, menu, filters, b.ui)
             .band(money_band(&mut b.sel, SPENDING));
         if let Some(chosen) = accounts.iter().find(|acc| acc.id == account) {
             frame = frame.scope(

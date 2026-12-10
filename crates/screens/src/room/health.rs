@@ -2269,7 +2269,7 @@ impl RoomScreen for WorkoutsRoom {
             frame
         } else {
             let menu = blocks::menu("filter/menu", Vec::new(), &mut b.sel);
-            frame.filter_select(&mut b.sel, menu, b.ui)
+            frame.filter_select(&mut b.sel, menu, Vec::new(), b.ui)
         };
         frame
             .band(health_band(b, WORKOUTS))

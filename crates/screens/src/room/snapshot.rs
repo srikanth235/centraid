@@ -329,6 +329,9 @@ fn header_of(out: &mut Out, header: &wire::RoomHeader) {
         if let Some(menu) = &filter.menu {
             menu_of(out, 3, menu);
         }
+        if let Some(filters) = &filter.filters {
+            menu_of(out, 3, filters);
+        }
     }
 }
 
@@ -390,6 +393,7 @@ fn menu_item_of(out: &mut Out, depth: usize, item: &wire::RoomMenuItem) {
             ("checked", flag(item.checked)),
             ("disabled", flag(!item.enabled && item.submenu.is_empty())),
             ("chevron", flag(item.chevron)),
+            ("opens_filters", flag(item.opens_filters)),
             ("", sel(&item.selector_id)),
         ],
     );

@@ -185,36 +185,94 @@ impl Frame {
         self
     }
 
-    /// The funnel: its whole menu, solid when filtering, and "Clear filters" first.
+    /// The funnel: the menu (sort, view) and the filters, which live in their own sheet opened from
+    /// the menu's Filter item. Solid when filtering; "Clear filters" heads the sheet.
     #[must_use]
-    pub fn filter(mut self, sel: &mut Sel, menu: wire::RoomMenu, ui: &Ui) -> Self {
+    pub fn filter(
+        self,
+        sel: &mut Sel,
+        menu: wire::RoomMenu,
+        filters: Vec<wire::RoomMenuSection>,
+        ui: &Ui,
+    ) -> Self {
+        self.funnel(sel, menu, filters, ui, None)
+    }
+
+    fn funnel(
+        mut self,
+        sel: &mut Sel,
+        mut menu: wire::RoomMenu,
+        filters: Vec<wire::RoomMenuSection>,
+        ui: &Ui,
+        select: Option<wire::RoomMenuItem>,
+    ) -> Self {
         let filtering = ui.filtering();
         let clear_selector_id = sel.on("filter/clear", Handler::FilterClear);
-        let chip = filtering.then(|| {
-            let mut labels = Vec::new();
-            for section in &menu.sections {
-                active_labels(&section.items, ui, &mut labels);
+        let mut labels = Vec::new();
+        for section in &filters {
+            active_labels(&section.items, ui, &mut labels);
+        }
+        let summary = if filtering {
+            labels.join(" · ")
+        } else {
+            String::new()
+        };
+        let chip = (!summary.is_empty()).then(|| wire::RoomChip {
+            label: summary.clone(),
+            tone: wire::RoomTone::Unspecified as i32,
+            remove_selector_id: clear_selector_id.clone(),
+            icon: String::new(),
+            selector_id: String::new(),
+        });
+        let sheet = (!filters.is_empty()).then(|| {
+            let mut sections = filters;
+            if filtering {
+                let clear = wire::RoomMenuItem {
+                    selector_id: clear_selector_id.clone(),
+                    label: crate::strings::shared::kit_clear_filters(crate::strings::Locale::En),
+                    enabled: true,
+                    ..wire::RoomMenuItem::default()
+                };
+                sections.insert(0, super::blocks::menu_section("", vec![clear]));
             }
-            wire::RoomChip {
-                label: labels.join(" · "),
-                tone: wire::RoomTone::Unspecified as i32,
-                remove_selector_id: clear_selector_id.clone(),
-                icon: String::new(),
-                selector_id: String::new(),
+            let title = crate::strings::shared::kit_filter(crate::strings::Locale::En);
+            wire::RoomMenu {
+                title: title.clone(),
+                sheet: true,
+                ..super::blocks::menu("filter/sheet", sections, sel)
             }
         });
+        if let Some(sheet) = &sheet
+            && (!menu.sections.is_empty() || select.is_some())
+        {
+            let open = wire::RoomMenuItem {
+                selector_id: sel.anchor("filter/open"),
+                label: sheet.title.clone(),
+                secondary: summary,
+                enabled: true,
+                chevron: true,
+                opens_filters: true,
+                ..wire::RoomMenuItem::default()
+            };
+            menu.sections
+                .insert(0, super::blocks::menu_section("", vec![open]));
+        }
+        if let Some(select) = select {
+            menu.sections
+                .insert(0, super::blocks::menu_section("", vec![select]));
+        }
         self.header().filter = Some(wire::RoomFilterMenu {
             menu: Some(menu),
             filtering,
             clear_selector_id,
-            chip: chip.filter(|chip| !chip.label.is_empty()),
-            icon: String::new(),
+            chip,
+            filters: sheet,
         });
         self
     }
 
     /// A filter the device keeps (not one of this page's `Ui`): lights the funnel, names itself in
-    /// the chip, and puts "Clear filters" first.
+    /// the chip, and puts "Clear filters" first in the menu.
     #[must_use]
     pub fn kept_filter(mut self, sel: &mut Sel, label: &str, clear: Handler) -> Self {
         let words = crate::strings::shared::kit_clear_filters(crate::strings::Locale::En);
@@ -237,28 +295,23 @@ impl Frame {
         self
     }
 
-    /// Draws the filter key with `icon` instead of the funnel.
+    /// The funnel with "Select" as its first item: an app root's primary key is its `+`, so a list
+    /// that is not Photos finds its selection mode here, not on another key.
     #[must_use]
-    pub fn filter_icon(mut self, icon: &str) -> Self {
-        if let Some(filter) = self.header().filter.as_mut() {
-            filter.icon = icon.to_owned();
-        }
-        self
-    }
-
-    /// The funnel with "Select" as its first item: an app root has two header keys (the funnel and the
-    /// `+`), so a list that is not Photos finds its selection mode here, not on a third key.
-    #[must_use]
-    pub fn filter_select(self, sel: &mut Sel, mut menu: wire::RoomMenu, ui: &Ui) -> Self {
+    pub fn filter_select(
+        self,
+        sel: &mut Sel,
+        menu: wire::RoomMenu,
+        filters: Vec<wire::RoomMenuSection>,
+        ui: &Ui,
+    ) -> Self {
         let select = super::blocks::menu_item(
             sel,
             "filter/select",
             &crate::strings::shared::menu_select(crate::strings::Locale::En),
             Handler::SelectMode(true),
         );
-        menu.sections
-            .insert(0, super::blocks::menu_section("", vec![select]));
-        self.filter(sel, menu, ui)
+        self.funnel(sel, menu, filters, ui, Some(select))
     }
 
     #[must_use]
@@ -430,6 +483,19 @@ pub fn band(
     }
 }
 
+/// The menu's first `count` sections are its filters, which go to the Filter sheet.
+#[must_use]
+pub fn split_filters(
+    mut menu: wire::RoomMenu,
+    count: usize,
+) -> (wire::RoomMenu, Vec<wire::RoomMenuSection>) {
+    let filters = menu
+        .sections
+        .drain(..count.min(menu.sections.len()))
+        .collect();
+    (menu, filters)
+}
+
 fn active_labels(items: &[wire::RoomMenuItem], ui: &Ui, labels: &mut Vec<String>) {
     for item in items {
         if item.checked && ui.is_filtered(&item.selector_id) {
@@ -472,5 +538,84 @@ mod status_kind_tests {
             kind("Not allowed", "Undo", true),
             wire::StatusKind::Unspecified
         );
+    }
+}
+
+#[cfg(test)]
+mod funnel_tests {
+    use super::*;
+    use crate::room::blocks;
+    use crate::room::selector::Sel;
+
+    fn funnel(ui: &Ui, sort: bool) -> wire::RoomFilterMenu {
+        let mut sel = Sel::new();
+        let mut starred = blocks::menu_item(
+            &mut sel,
+            "filter/starred",
+            "Starred",
+            Handler::Filter("filter/starred".to_owned()),
+        );
+        starred.checked = ui.is_filtered("filter/starred");
+        let sorts = if sort {
+            let newest =
+                blocks::menu_item(&mut sel, "sort/new", "Newest", Handler::Tag("s".into()));
+            vec![blocks::menu_section("Sort", vec![newest])]
+        } else {
+            Vec::new()
+        };
+        let menu = blocks::menu("app-filter-menu", sorts, &mut sel);
+        let filters = vec![blocks::menu_section("Show", vec![starred])];
+        let frame = room(wire::RoomKind::AppPlace, "k").filter_select(&mut sel, menu, filters, ui);
+        frame.0.header.and_then(|h| h.filter).expect("a funnel")
+    }
+
+    fn labels(menu: &wire::RoomMenu) -> Vec<&str> {
+        menu.sections
+            .iter()
+            .flat_map(|s| s.items.iter().map(|i| i.label.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn the_menu_keeps_select_and_sort_and_the_filters_go_to_their_sheet() {
+        let funnel = funnel(&Ui::default(), true);
+        let menu = funnel.menu.expect("a menu");
+        assert_eq!(labels(&menu), ["Select", "Filter", "Newest"]);
+        assert!(menu.sections[1].items[0].opens_filters);
+        let sheet = funnel.filters.expect("a sheet");
+        assert!(sheet.sheet);
+        assert_eq!(labels(&sheet), ["Starred"]);
+    }
+
+    #[test]
+    fn a_filter_on_names_itself_on_the_filter_item_and_heads_the_sheet_with_clear() {
+        let mut ui = Ui::default();
+        ui.toggle_filter("filter/starred");
+        let funnel = funnel(&ui, false);
+        assert!(funnel.filtering);
+        let menu = funnel.menu.expect("a menu");
+        assert_eq!(menu.sections[1].items[0].secondary, "Starred");
+        let sheet = funnel.filters.expect("a sheet");
+        assert_eq!(labels(&sheet), ["Clear filters", "Starred"]);
+        assert_eq!(funnel.chip.expect("a chip").label, "Starred");
+    }
+
+    #[test]
+    fn a_funnel_with_only_filters_has_an_empty_menu_so_it_opens_the_sheet() {
+        let mut sel = Sel::new();
+        let menu = blocks::menu("photos-filter-menu", Vec::new(), &mut sel);
+        let item = blocks::menu_item(&mut sel, "filter/starred", "Starred", Handler::FilterClear);
+        let filters = vec![blocks::menu_section("Show", vec![item])];
+        let frame =
+            room(wire::RoomKind::AppPlace, "k").filter(&mut sel, menu, filters, &Ui::default());
+        let funnel = frame.0.header.and_then(|h| h.filter).expect("a funnel");
+        assert!(
+            funnel
+                .menu
+                .expect("the menu keeps its id")
+                .sections
+                .is_empty()
+        );
+        assert!(funnel.filters.is_some());
     }
 }

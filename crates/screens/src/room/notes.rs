@@ -1239,10 +1239,11 @@ impl RoomScreen for NotesList {
         let sel_label = words::selected_count(EN, picked.len() as u64);
         let band = notes_band(&mut b.sel, NOTES);
 
+        let (filter_menu, filters) = super::frame::split_filters(filter_menu, 1);
         room(wire::RoomKind::AppPlace, NOTES)
             .title(&words::title(EN))
             .subtitle(&count_str)
-            .filter_select(&mut b.sel, filter_menu, b.ui)
+            .filter_select(&mut b.sel, filter_menu, filters, b.ui)
             .key(
                 &mut b.sel,
                 "header/add",
@@ -1845,7 +1846,7 @@ impl RoomScreen for JournalList {
             } else {
                 &count_str
             })
-            .filter_select(&mut b.sel, journal_menu, b.ui)
+            .filter_select(&mut b.sel, journal_menu, Vec::new(), b.ui)
             .key(
                 &mut b.sel,
                 "header/add",
