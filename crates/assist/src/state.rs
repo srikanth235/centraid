@@ -1,9 +1,11 @@
 use std::collections::BTreeMap;
+use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
 use crate::escape::vault_text;
 use crate::ir::ActCall;
+use crate::manifest::compiled_manifest;
 
 pub const SALIENCE_RING_CAP: usize = 8;
 pub const WORKING_SET_ID_CAP: usize = 1_000;
@@ -14,19 +16,24 @@ pub const MAX_CHECKPOINT_BYTES: usize = 1_024;
 /// Qwen3.5's pinned generation prompt with `enable_thinking = false`.
 pub const ASSISTANT_START: &str = "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
 
-pub const STATIC_SYSTEM_PREFIX: &str = "\
-<|im_start|>system\n\
+#[must_use]
+pub fn static_system_prefix() -> &'static str {
+    static PREFIX: OnceLock<String> = OnceLock::new();
+    PREFIX.get_or_init(|| {
+        format!(
+            "<|im_start|>system\n\
 Compile the request to one call using the offered tools and live handles.\n\
 do(op(k=v), op2(id=$1)) writes up to three steps. Omit unknown fields.\n\
 find(kind, k=v) searches (can nest once inside do, calc, or chat). more(@s1) shows the next page.\n\
 calc(find(...)|@s1, sum|avg|count, field) aggregates. chat(), chat(@s1), or chat(find(...)) answers.\n\
 open(\"id\") opens a screen. undo() undoes the last commit. cancel() cancels the pending change.\n\
 Handles: @e rows, @? choices, @s sets, $1/$2 step refs, @d dates (@d0 focus), @m money, @n numbers, @p phones, @em emails, @reply last reply. Route Locker to open(\"locker.wall\").\n\
-<|im_end|>\n";
-
-#[must_use]
-pub fn static_system_prefix() -> &'static str {
-    STATIC_SYSTEM_PREFIX
+If EXTRA_TOOLS defines a new or updated op, prefer it over the static catalog.\n\
+{}\n\
+<|im_end|>\n",
+            compiled_manifest().render_static_catalog()
+        )
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

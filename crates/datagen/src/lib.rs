@@ -4,6 +4,7 @@ pub mod gbnf;
 mod pools;
 pub mod rng;
 pub mod synth;
+pub mod templates;
 pub mod tokenizer;
 pub mod vault_check;
 pub mod vision;

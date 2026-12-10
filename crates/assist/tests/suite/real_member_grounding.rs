@@ -261,22 +261,21 @@ fn audit_and_export_real_member_benchmark() {
         collect_required_tools(&parsed.ir, &mut req_tools);
         if !req_tools.is_empty() {
             tool_cases_total += 1;
+            let static_prefix = centraid_assist::state::static_system_prefix();
+            let prompt_tail = grounded.render_for_input(&state, &catalog, false);
             let missing: Vec<_> = req_tools
                 .iter()
-                .filter(|t| !grounded.candidate_ops.iter().any(|c| c == *t))
+                .filter(|t| {
+                    !static_prefix.contains(t.as_str()) && !prompt_tail.contains(t.as_str())
+                })
                 .cloned()
                 .collect();
             if missing.is_empty() {
                 tool_cases_hit += 1;
             } else {
                 tool_misses.push(format!(
-                    "{} [{} / {}] {:?} missing={:?} got={:?}",
-                    case.id,
-                    case.category,
-                    case.subcategory,
-                    case.user_text,
-                    missing,
-                    grounded.candidate_ops
+                    "{} [{} / {}] {:?} missing={:?}",
+                    case.id, case.category, case.subcategory, case.user_text, missing
                 ));
             }
         }
@@ -437,9 +436,10 @@ fn colloquial_dates_times_and_money_extract_cleanly() {
 }
 
 #[test]
-fn colloquial_phrases_linked_entities_and_pending_proposals_hit_top8_tools() {
+fn colloquial_phrases_linked_entities_and_pending_proposals_are_exposed_and_grammatical() {
     let grounder = PreGrounder::new();
     let catalog = compiled_manifest();
+    let static_prefix = centraid_assist::state::static_system_prefix();
     let state = SessionState::default();
     let now = Some("2026-12-08T09:00");
 
@@ -477,9 +477,13 @@ fn colloquial_phrases_linked_entities_and_pending_proposals_hit_top8_tools() {
         let g =
             grounder.ground_with_catalog(utterance, &[], &state, catalog, &hits, None, "UTC", now);
         assert!(
-            g.candidate_ops.iter().any(|op| op == expected_op),
-            "{utterance}: expected {expected_op} in {:?}",
-            g.candidate_ops
+            static_prefix.contains(expected_op),
+            "{utterance}: expected {expected_op} in static catalog"
+        );
+        let gbnf = compile_provenance_gbnf_with_state(&g, catalog, &state);
+        assert!(
+            gbnf.contains(expected_op),
+            "{utterance}: expected {expected_op} in GBNF"
         );
     }
 }

@@ -85,6 +85,8 @@ def wrap(model, job):
     for p in model.parameters():
         p.requires_grad_(False)
     model.config.use_cache = False
+    model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+    model.enable_input_require_grads()
     cfg = LoraConfig(r=job.lora.rank, lora_alpha=job.lora.alpha, lora_dropout=job.lora.dropout, bias="none",
                      target_modules=config.target_regex(job.lora.targets), task_type="CAUSAL_LM")
     try:

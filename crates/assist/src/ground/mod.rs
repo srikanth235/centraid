@@ -1,22 +1,17 @@
 mod extract;
 mod prompt;
-mod retrieve;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
 use crate::manifest::{CatalogManifest, compiled_manifest};
-use crate::model::Model;
 use crate::state::{EntityHandle, SALIENCE_RING_CAP, SessionState};
 
 pub(crate) use extract::prior_money;
-pub use prompt::{CONTEXT_TOKEN_BUDGET, TOOLS_TOKEN_BUDGET};
-pub use retrieve::TOP_K_CANDIDATES;
+pub use prompt::CONTEXT_TOKEN_BUDGET;
 
 use extract::extract_values;
-use retrieve::{RetrievalIndex, contains_whole_phrase};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ValueKind {
@@ -68,7 +63,6 @@ pub struct GroundedTurn {
     pub entities: Vec<EntityHandle>,
     pub visible_ids: Vec<String>,
     pub ambiguous: Vec<AmbiguousGroup>,
-    pub candidate_ops: Vec<String>,
 }
 
 impl GroundedTurn {
@@ -124,14 +118,12 @@ impl GroundedTurn {
 }
 
 #[derive(Debug, Default)]
-pub struct PreGrounder {
-    index: OnceLock<RetrievalIndex>,
-}
+pub struct PreGrounder;
 
 impl PreGrounder {
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        Self
     }
 
     #[must_use]
@@ -161,66 +153,11 @@ impl PreGrounder {
         user_text: &str,
         ocr_lines: &[String],
         state: &SessionState,
-        catalog: &CatalogManifest,
+        _catalog: &CatalogManifest,
         ceix_hits: &[CeixHit],
         focus: Option<&ScreenFocus>,
         tz: &str,
         now_iso: Option<&str>,
-    ) -> GroundedTurn {
-        self.ground_with_index(
-            user_text,
-            ocr_lines,
-            state,
-            catalog,
-            ceix_hits,
-            focus,
-            tz,
-            now_iso,
-            &RetrievalIndex::new(catalog),
-            None,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn ground_for_model(
-        &self,
-        user_text: &str,
-        ocr: &[String],
-        state: &SessionState,
-        catalog: &CatalogManifest,
-        hits: &[CeixHit],
-        focus: Option<&ScreenFocus>,
-        tz: &str,
-        model: &dyn Model,
-    ) -> GroundedTurn {
-        let index = self.index.get_or_init(|| RetrievalIndex::new(catalog));
-        self.ground_with_index(
-            user_text,
-            ocr,
-            state,
-            catalog,
-            hits,
-            focus,
-            tz,
-            None,
-            index,
-            Some(model),
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn ground_with_index(
-        &self,
-        user_text: &str,
-        ocr_lines: &[String],
-        state: &SessionState,
-        catalog: &CatalogManifest,
-        ceix_hits: &[CeixHit],
-        focus: Option<&ScreenFocus>,
-        tz: &str,
-        now_iso: Option<&str>,
-        index: &RetrievalIndex,
-        model: Option<&dyn Model>,
     ) -> GroundedTurn {
         let mut combined_ocr = state.active_ocr_lines();
         if !state
@@ -234,18 +171,6 @@ impl PreGrounder {
         let (entities, ambiguous) = link_entities(user_text, state, ceix_hits, focus);
         let event_anchor = focus.and_then(|f| f.event_start_iso.as_deref());
         let values = extract_values(user_text, &combined_ocr, state, tz, now_iso, event_anchor);
-        let candidate_ops = index.retrieve(
-            user_text,
-            &combined_ocr,
-            &values,
-            &entities,
-            focus
-                .and_then(|f| f.app.as_deref())
-                .or(state.scope_app.as_deref()),
-            state.pending_proposal.as_ref().map(|p| p.op.as_str()),
-            catalog,
-            model,
-        );
 
         GroundedTurn {
             user_text: user_text.to_owned(),
@@ -263,9 +188,25 @@ impl PreGrounder {
                 },
             ),
             ambiguous,
-            candidate_ops,
         }
     }
+}
+
+pub(crate) fn contains_whole_phrase(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return false;
+    }
+    haystack.match_indices(needle).any(|(start, matched)| {
+        let end = start + matched.len();
+        !haystack[..start]
+            .chars()
+            .next_back()
+            .is_some_and(char::is_alphanumeric)
+            && !haystack[end..]
+                .chars()
+                .next()
+                .is_some_and(char::is_alphanumeric)
+    })
 }
 
 fn link_entities(
@@ -429,15 +370,32 @@ mod tests {
             "UTC",
             Some("2026-12-01T09:00"),
         );
-        let prompt = g.render_for_input(&state, catalog, false);
-        assert!(prompt.contains("task.add("));
-        assert!(prompt.contains("?due:date"));
-        assert!(prompt.contains("?description:text"));
+        let static_prefix = crate::state::static_system_prefix();
+        assert!(static_prefix.contains("task.add("));
+        assert!(static_prefix.contains("due:d"));
+        assert!(static_prefix.contains("description"));
+        assert!(
+            g.render_for_input(&state, catalog, false)
+                .contains("Remind me to buy milk")
+        );
     }
 
     #[test]
-    fn split_budget_never_evicts_tools_to_fit_ocr() {
-        let catalog = compiled_manifest();
+    fn split_budget_never_evicts_extra_tools_to_fit_ocr() {
+        let mut catalog = compiled_manifest().clone();
+        catalog.actions.push(crate::manifest::ActionCard {
+            op: "vehicle.log_service".into(),
+            app: "vehicles".into(),
+            command: "vehicle.log_service".into(),
+            gloss: "record maintenance on vehicle".into(),
+            destructive: false,
+            fields: vec![crate::manifest::FieldCard {
+                name: "title".into(),
+                field_type: crate::manifest::FieldType::Text,
+                required: true,
+                cue: None,
+            }],
+        });
         let state = SessionState::default();
         let ocr: Vec<String> = (0..40)
             .map(|i| format!("Line {i}: item description with extra words to consume tokens"))
@@ -446,58 +404,17 @@ mod tests {
             "Log this receipt",
             &ocr,
             &state,
-            catalog,
+            &catalog,
             &[],
             None,
             "UTC",
             Some("2026-12-01T09:00"),
         );
-        let initial_ops = g.candidate_ops.clone();
-        g.fit_token_budget_for_input(&state, catalog, false, |s| s.split_whitespace().count());
-        assert_eq!(g.candidate_ops, initial_ops);
+        g.fit_token_budget_for_input(&state, &catalog, false, |s| s.split_whitespace().count());
         assert!(g.ocr_lines.len() < ocr.len());
-    }
-
-    #[test]
-    fn embedding_only_synonyms_reach_an_unkeyed_model_without_touching_member_history() {
-        struct Words;
-        impl Model for Words {
-            fn generate(
-                &self,
-                _: &crate::model::GenerateRequest,
-                _: &mut dyn FnMut(&str),
-            ) -> Result<crate::model::GenerateOutput, crate::model::ModelError> {
-                unreachable!()
-            }
-            fn has_vision(&self) -> bool {
-                false
-            }
-            fn has_adapter(&self) -> bool {
-                false
-            }
-            fn token_embedding(&self, word: &str) -> Option<Vec<f32>> {
-                match word {
-                    "canine" | "puppy" => Some(vec![0., 1.]),
-                    "table" => Some(vec![1., 0.]),
-                    _ => None,
-                }
-            }
-        }
-        let mut catalog = CatalogManifest::empty();
-        for n in 0..12 {
-            catalog.actions.push(crate::manifest::ActionCard {
-                op: format!("sample.item{n:02}"),
-                app: "samples".into(),
-                command: "test".into(),
-                gloss: if n == 11 { "puppy" } else { "table" }.into(),
-                destructive: false,
-                fields: vec![],
-            });
-        }
-        let index = RetrievalIndex::new(&catalog);
-        let ranked = index.retrieve("canine", &[], &[], &[], None, None, &catalog, Some(&Words));
-        assert_eq!(ranked.first().map(String::as_str), Some("sample.item11"));
-        assert!(!index.has_cached_embeddings());
+        let rendered = g.render_for_input(&state, &catalog, false);
+        assert!(rendered.contains("EXTRA_TOOLS:"));
+        assert!(rendered.contains("vehicle.log_service("));
     }
 
     #[test]
@@ -521,8 +438,9 @@ mod tests {
     }
 
     #[test]
-    fn ordinary_member_requests_offer_the_real_action_read_or_guide_and_all_companions() {
+    fn ordinary_member_requests_expose_full_catalog_and_gbnf() {
         let catalog = compiled_manifest();
+        let static_prefix = crate::state::static_system_prefix();
         let state = SessionState::default();
         for (ask, op) in [
             ("Remind me tomorrow to buy tea", "task.add"),
@@ -542,19 +460,9 @@ mod tests {
                 Some("2026-12-01T09:00"),
             );
             assert!(
-                g.candidate_ops.iter().any(|id| id == op),
-                "{ask}: {:?}",
-                g.candidate_ops
+                static_prefix.contains(op),
+                "{ask}: {op} missing from static prefix"
             );
-            assert!(g.candidate_ops.len() <= TOP_K_CANDIDATES);
-            for id in &g.candidate_ops {
-                for sibling in catalog.siblings_for(id) {
-                    assert!(
-                        g.candidate_ops.iter().any(|cand| cand == sibling),
-                        "{id} misses {sibling}"
-                    );
-                }
-            }
             let grammar = crate::grammar::compile_provenance_gbnf_with_state(&g, catalog, &state);
             assert!(grammar.contains(op));
         }

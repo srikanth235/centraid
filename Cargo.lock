@@ -589,6 +589,7 @@ dependencies = [
  "anyhow",
  "centraid-assist",
  "centraid-assist-llama",
+ "centraid-domain",
  "clap",
  "hex",
  "llama-cpp-2",

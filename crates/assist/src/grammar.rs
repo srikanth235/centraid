@@ -1,8 +1,36 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ground::{GroundedTurn, ValueKind};
 use crate::manifest::{ActionCard, CatalogManifest, FieldCard, FieldType, ReadCard};
 use crate::state::SessionState;
+
+struct EnumPool {
+    index: BTreeMap<Vec<String>, String>,
+    defs: Vec<String>,
+}
+
+impl EnumPool {
+    fn new() -> Self {
+        Self {
+            index: BTreeMap::new(),
+            defs: Vec::new(),
+        }
+    }
+
+    fn rule_for(&mut self, values: &[String]) -> Option<String> {
+        if values.is_empty() {
+            return None;
+        }
+        if let Some(name) = self.index.get(values) {
+            return Some(name.clone());
+        }
+        let name = format!("enum-{}", self.defs.len());
+        self.defs
+            .push(format!("{name} ::= {}", alt_literals(values)));
+        self.index.insert(values.to_vec(), name.clone());
+        Some(name)
+    }
+}
 
 #[must_use]
 pub fn compile_provenance_gbnf_with_state(
@@ -13,16 +41,17 @@ pub fn compile_provenance_gbnf_with_state(
     let handles = LiveHandles::collect(grounded, state);
     let mut rules = Vec::new();
     let mut root_alts = Vec::new();
+    let mut enums = EnumPool::new();
 
-    let candidate_actions = select_actions(grounded, catalog, state);
-    let candidate_reads = select_reads(grounded, catalog, &candidate_actions);
+    let candidate_actions = select_actions(catalog, state);
+    let candidate_reads = select_reads(catalog);
     let has_find = !candidate_reads.is_empty();
 
     if has_find {
         let mut find_alts = Vec::new();
         for (idx, card) in candidate_reads.iter().enumerate() {
             let rname = format!("find-op-{idx}");
-            rules.push(build_find_rule(&rname, card, &handles));
+            rules.push(build_find_rule(&rname, card, &handles, &mut enums));
             find_alts.push(rname);
         }
         rules.push(format!("find-expr ::= {}", find_alts.join(" | ")));
@@ -30,31 +59,87 @@ pub fn compile_provenance_gbnf_with_state(
     }
 
     if !candidate_actions.is_empty() {
+        let pending_ops: BTreeSet<&str> = state
+            .pending_calls()
+            .into_iter()
+            .flatten()
+            .map(|c| c.op.as_str())
+            .collect();
         let mut step1_alts = Vec::new();
         let mut step2_alts = Vec::new();
         let mut step3_alts = Vec::new();
 
         for (idx, card) in candidate_actions.iter().enumerate() {
-            let r1 = format!("do-s1-{idx}");
-            let r2 = format!("do-s2-{idx}");
-            let r3 = format!("do-s3-{idx}");
             let op_allow_find = has_find && supports_bulk_find(&card.op);
-            rules.push(build_action_rule(&r1, card, &handles, 0, op_allow_find));
-            rules.push(build_action_rule(&r2, card, &handles, 1, op_allow_find));
-            rules.push(build_action_rule(&r3, card, &handles, 2, op_allow_find));
-            step1_alts.push(r1);
-            step2_alts.push(r2);
-            step3_alts.push(r3);
+            let has_entity_ref = card
+                .fields
+                .iter()
+                .any(|f| matches!(f.field_type, FieldType::EntityRef));
+            let allow_step1 = !is_child_entity_op(card, op_allow_find)
+                || !handles.entity_atoms(0).is_empty()
+                || pending_ops.contains(card.op.as_str());
+
+            if has_entity_ref {
+                if allow_step1 {
+                    let r1 = format!("do-s1-{idx}");
+                    rules.push(build_action_rule(
+                        &r1,
+                        card,
+                        &handles,
+                        0,
+                        op_allow_find,
+                        &mut enums,
+                    ));
+                    step1_alts.push(r1);
+                }
+                let r2 = format!("do-s2-{idx}");
+                let r3 = format!("do-s3-{idx}");
+                rules.push(build_action_rule(
+                    &r2,
+                    card,
+                    &handles,
+                    1,
+                    op_allow_find,
+                    &mut enums,
+                ));
+                rules.push(build_action_rule(
+                    &r3,
+                    card,
+                    &handles,
+                    2,
+                    op_allow_find,
+                    &mut enums,
+                ));
+                step2_alts.push(r2);
+                step3_alts.push(r3);
+            } else {
+                let r_shared = format!("do-op-{idx}");
+                rules.push(build_action_rule(
+                    &r_shared,
+                    card,
+                    &handles,
+                    0,
+                    op_allow_find,
+                    &mut enums,
+                ));
+                if allow_step1 {
+                    step1_alts.push(r_shared.clone());
+                }
+                step2_alts.push(r_shared.clone());
+                step3_alts.push(r_shared);
+            }
         }
 
-        rules.push(format!("do-step-1 ::= {}", step1_alts.join(" | ")));
-        rules.push(format!("do-step-2 ::= {}", step2_alts.join(" | ")));
-        rules.push(format!("do-step-3 ::= {}", step3_alts.join(" | ")));
-        rules.push(
-            "do-call ::= \"do(\" do-step-1 (\", \" do-step-2 (\", \" do-step-3)?)? \")\""
-                .to_owned(),
-        );
-        root_alts.push("do-call");
+        if !step1_alts.is_empty() {
+            rules.push(format!("do-step-1 ::= {}", step1_alts.join(" | ")));
+            rules.push(format!("do-step-2 ::= {}", step2_alts.join(" | ")));
+            rules.push(format!("do-step-3 ::= {}", step3_alts.join(" | ")));
+            rules.push(
+                "do-call ::= \"do(\" do-step-1 (\", \" do-step-2 (\", \" do-step-3)?)? \")\""
+                    .to_owned(),
+            );
+            root_alts.push("do-call");
+        }
     }
 
     if !handles.sets.is_empty() {
@@ -78,10 +163,9 @@ pub fn compile_provenance_gbnf_with_state(
         root_alts.push("calc-call");
     }
 
-    let guide_alts: Vec<_> = grounded
-        .candidate_ops
+    let guide_alts: Vec<_> = catalog
+        .guides
         .iter()
-        .filter_map(|op| catalog.guide(op))
         .map(|g| format!("\"open(\\\"{}\\\")\"", gbnf_escape(&g.id)))
         .collect();
     if !guide_alts.is_empty() {
@@ -119,6 +203,8 @@ pub fn compile_provenance_gbnf_with_state(
             chat_arg_alts.join(" | ")
         ));
     }
+
+    rules.extend(enums.defs);
 
     if !handles.money.is_empty() {
         rules.push(format!("money-handle ::= {}", alt_literals(&handles.money)));
@@ -268,55 +354,24 @@ impl LiveHandles {
     }
 }
 
-fn select_actions<'a>(
-    grounded: &GroundedTurn,
-    catalog: &'a CatalogManifest,
-    state: &SessionState,
-) -> Vec<&'a ActionCard> {
-    let mut seen = BTreeSet::new();
-    let mut out = Vec::new();
-    for op in &grounded.candidate_ops {
-        if let Some(card) = catalog.action(op)
-            && seen.insert(card.op.as_str())
-        {
-            out.push(card);
-        }
-    }
-    if let Some(pending) = state.pending_calls() {
-        for call in pending {
-            if let Some(card) = catalog.action(&call.op)
-                && seen.insert(card.op.as_str())
-            {
-                out.push(card);
-            }
-        }
-    }
-    out
+fn select_actions<'a>(catalog: &'a CatalogManifest, _state: &SessionState) -> Vec<&'a ActionCard> {
+    catalog.actions.iter().collect()
 }
 
-fn select_reads<'a>(
-    grounded: &GroundedTurn,
-    catalog: &'a CatalogManifest,
-    candidate_actions: &[&ActionCard],
-) -> Vec<&'a ReadCard> {
-    let mut seen = BTreeSet::new();
-    let mut out = Vec::new();
-    for op in &grounded.candidate_ops {
-        if let Some(card) = catalog.read(op)
-            && seen.insert(card.kind.as_str())
-        {
-            out.push(card);
-        }
-    }
-    for action in candidate_actions {
-        let kind = action.op.split('.').next().unwrap_or(&action.op);
-        if let Some(card) = catalog.read(kind)
-            && seen.insert(card.kind.as_str())
-        {
-            out.push(card);
-        }
-    }
-    out
+fn select_reads(catalog: &CatalogManifest) -> Vec<&ReadCard> {
+    catalog.reads.iter().collect()
+}
+
+fn is_child_entity_op(card: &ActionCard, allow_find: bool) -> bool {
+    !allow_find
+        && card.fields.iter().any(|f| {
+            f.required
+                && matches!(f.field_type, FieldType::EntityRef)
+                && matches!(
+                    f.name.as_str(),
+                    "id" | "entity_id" | "point_id" | "date_id" | "from"
+                )
+        })
 }
 
 fn supports_bulk_find(op: &str) -> bool {
@@ -337,10 +392,11 @@ fn build_action_rule(
     handles: &LiveHandles,
     step: usize,
     allow_find: bool,
+    enums: &mut EnumPool,
 ) -> String {
     let mut slots: Vec<(&FieldCard, String)> = Vec::new();
     for field in &card.fields {
-        if let Some(val_expr) = field_value_gbnf(field, handles, step, allow_find) {
+        if let Some(val_expr) = field_value_gbnf(field, handles, step, allow_find, enums) {
             slots.push((
                 field,
                 format!("\"{}=\" {val_expr}", gbnf_escape(&field.name)),
@@ -390,7 +446,12 @@ fn build_action_rule(
     }
 }
 
-fn build_find_rule(rule_name: &str, card: &ReadCard, handles: &LiveHandles) -> String {
+fn build_find_rule(
+    rule_name: &str,
+    card: &ReadCard,
+    handles: &LiveHandles,
+    enums: &mut EnumPool,
+) -> String {
     let mut slot_exprs = Vec::new();
     for field in &card.fields {
         if field.name == "within" {
@@ -405,7 +466,7 @@ fn build_find_rule(rule_name: &str, card: &ReadCard, handles: &LiveHandles) -> S
             }
             continue;
         }
-        if let Some(val_expr) = field_value_gbnf(field, handles, 0, false) {
+        if let Some(val_expr) = field_value_gbnf(field, handles, 0, false, enums) {
             slot_exprs.push(format!("\"{}=\" {val_expr}", gbnf_escape(&field.name)));
         }
     }
@@ -425,6 +486,7 @@ fn field_value_gbnf(
     handles: &LiveHandles,
     step: usize,
     allow_find: bool,
+    enums: &mut EnumPool,
 ) -> Option<String> {
     match &field.field_type {
         FieldType::Money => (!handles.money.is_empty()).then(|| "money-handle".to_owned()),
@@ -479,13 +541,7 @@ fn field_value_gbnf(
         }
         FieldType::Bool => Some("bool-val".to_owned()),
         FieldType::Text => Some("text-val".to_owned()),
-        FieldType::Enum(values) => {
-            if values.is_empty() {
-                None
-            } else {
-                Some(format!("({})", alt_literals(values)))
-            }
-        }
+        FieldType::Enum(values) => enums.rule_for(values),
     }
 }
 
@@ -524,7 +580,7 @@ mod tests {
             ..SessionState::default()
         };
         let catalog = compiled_manifest();
-        let mut g = PreGrounder::new().ground_with_catalog(
+        let g = PreGrounder::new().ground_with_catalog(
             "Telephone +1 (555) 123-4567 or email alex@example.com today for $8",
             &[],
             &state,
@@ -534,16 +590,75 @@ mod tests {
             "UTC",
             Some("2026-12-01T10:00"),
         );
-        g.candidate_ops = vec![
-            "person.save_contact_point".into(),
-            "transaction.add".into(),
-            "note.create".into(),
-        ];
         let grammar = compile_provenance_gbnf_with_state(&g, catalog, &state);
         assert!(grammar.contains("\"value=\" (text-val | phone-handle | email-handle)"));
         assert!(grammar.contains("\"posted_on=\" date-handle"));
         assert!(grammar.contains("\"amount_minor=\" money-handle"));
         assert!(grammar.contains("text-val ::= \"@reply\" | quoted-str"));
+    }
+
+    #[test]
+    fn child_entity_ops_require_live_entity_on_step1_but_allow_step2_backref() {
+        let mut state = SessionState::default();
+        let catalog = compiled_manifest();
+        let g = PreGrounder::new().ground_with_catalog(
+            "Save business card Nina Gupta nina@acme.io +1 415 555 0192",
+            &[],
+            &state,
+            catalog,
+            &[],
+            None,
+            "UTC",
+            Some("2026-12-01T10:00"),
+        );
+        let gbnf = compile_provenance_gbnf_with_state(&g, catalog, &state);
+        let step1_line = gbnf
+            .lines()
+            .find(|l| l.starts_with("do-step-1 ::= "))
+            .expect("do-step-1 line");
+        let save_idx = catalog
+            .actions
+            .iter()
+            .position(|a| a.op == "person.save_contact_point")
+            .expect("save_contact_point idx");
+        assert!(
+            !step1_line.contains(&format!("do-s1-{save_idx}")),
+            "step1 must block child op without live entity: {step1_line}"
+        );
+        let step2_line = gbnf
+            .lines()
+            .find(|l| l.starts_with("do-step-2 ::= "))
+            .expect("do-step-2 line");
+        assert!(
+            step2_line.contains(&format!("do-s2-{save_idx}")),
+            "step2 must allow child op via $1: {step2_line}"
+        );
+
+        state.push_salient(EntityHandle {
+            handle: "@e1".into(),
+            kind: "person".into(),
+            entity_id: "p1".into(),
+            title: "Nina Gupta".into(),
+            exact: true,
+            last_committed: false,
+            deleted: false,
+        });
+        let g_with_entity = PreGrounder::new().ground_with_catalog(
+            "Save phone +1 415 555 0192 for Nina Gupta",
+            &[],
+            &state,
+            catalog,
+            &[],
+            None,
+            "UTC",
+            Some("2026-12-01T10:00"),
+        );
+        let gbnf_with_entity = compile_provenance_gbnf_with_state(&g_with_entity, catalog, &state);
+        let step1_live = gbnf_with_entity
+            .lines()
+            .find(|l| l.starts_with("do-step-1 ::= "))
+            .expect("do-step-1 line");
+        assert!(step1_live.contains(&format!("do-s1-{save_idx}")));
     }
 
     #[test]

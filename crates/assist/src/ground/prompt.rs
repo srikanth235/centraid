@@ -3,7 +3,6 @@ use crate::ground::GroundedTurn;
 use crate::manifest::CatalogManifest;
 use crate::state::SessionState;
 
-pub const TOOLS_TOKEN_BUDGET: usize = 380;
 pub const CONTEXT_TOKEN_BUDGET: usize = 260;
 
 impl GroundedTurn {
@@ -20,27 +19,6 @@ impl GroundedTurn {
         image: bool,
     ) -> String {
         self.render_dynamic_prompt_inner(Some(state), Some(catalog), image)
-    }
-
-    #[must_use]
-    pub(crate) fn render_tools_section(&self, catalog: &CatalogManifest) -> String {
-        if self.candidate_ops.is_empty() {
-            return String::new();
-        }
-        let mut out = String::from("TOOLS:\n");
-        for op in &self.candidate_ops {
-            if let Some(card) = catalog.action(op) {
-                out.push_str(&card.render_micro_card());
-                out.push('\n');
-            } else if let Some(read) = catalog.read(op) {
-                out.push_str(&read.render_micro_card());
-                out.push('\n');
-            } else if let Some(guide) = catalog.guide(op) {
-                out.push_str(&guide.render_micro_card());
-                out.push('\n');
-            }
-        }
-        out
     }
 
     #[must_use]
@@ -112,36 +90,10 @@ impl GroundedTurn {
     pub fn fit_token_budget_for_input(
         &mut self,
         state: &SessionState,
-        catalog: &CatalogManifest,
+        _catalog: &CatalogManifest,
         _image: bool,
         count: impl Fn(&str) -> usize,
     ) {
-        if count(&self.render_tools_section(catalog)) > TOOLS_TOKEN_BUDGET {
-            let ranked = std::mem::take(&mut self.candidate_ops);
-            for seed in &ranked {
-                if self.candidate_ops.contains(seed) {
-                    continue;
-                }
-                let start = self.candidate_ops.len();
-                self.candidate_ops.push(seed.clone());
-                let mut idx = start;
-                while idx < self.candidate_ops.len() {
-                    for sibling in catalog.siblings_for(&self.candidate_ops[idx]) {
-                        if !self.candidate_ops.iter().any(|s| s == sibling) {
-                            self.candidate_ops.push(sibling.to_owned());
-                        }
-                    }
-                    idx += 1;
-                }
-                if count(&self.render_tools_section(catalog)) > TOOLS_TOKEN_BUDGET {
-                    if start > 0 {
-                        self.candidate_ops.truncate(start);
-                    }
-                    break;
-                }
-            }
-        }
-
         while !self.ocr_lines.is_empty()
             && count(&self.render_context_section(Some(state))) > CONTEXT_TOKEN_BUDGET
         {
@@ -160,7 +112,11 @@ impl GroundedTurn {
             out.push_str("<__media__>\n");
         }
         if let Some(cat) = catalog {
-            out.push_str(&self.render_tools_section(cat));
+            let delta = cat.render_extra_tools_delta(crate::manifest::compiled_manifest());
+            if !delta.is_empty() {
+                out.push_str(&delta);
+                out.push('\n');
+            }
         }
         out.push_str(&self.render_context_section(state));
         out.push_str(crate::state::ASSISTANT_START);

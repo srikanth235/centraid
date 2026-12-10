@@ -246,7 +246,7 @@ impl TurnEngine {
                 });
             }
         };
-        let mut grounded = self.grounder.ground_for_model(
+        let mut grounded = self.grounder.ground_with_catalog(
             user_text,
             ocr_lines,
             state,
@@ -254,7 +254,7 @@ impl TurnEngine {
             &hits,
             focus.as_ref(),
             tz,
-            model,
+            None,
         );
         if model.token_count("").is_some() {
             grounded.fit_token_budget_for_input(state, &self.catalog, vision.is_some(), |text| {

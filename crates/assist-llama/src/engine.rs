@@ -42,7 +42,6 @@ use crate::cache::{
 use crate::cartridge::CartridgeStore;
 use crate::generate::{Backend, MEDIA_MARKER, SampleResult, run_from_checkpoint, run_observed};
 use crate::sampling;
-use crate::token_embeddings::TokenEmbeddings;
 
 fn backend(config: &Config) -> Result<&'static LlamaBackend, ModelError> {
     static BACKEND: OnceLock<Result<LlamaBackend, String>> = OnceLock::new();
@@ -182,7 +181,6 @@ impl ModelLoader for LlamaLoader {
                 .as_deref()
                 .and_then(address)
                 .map(str::to_owned),
-            embeddings: TokenEmbeddings::open(&paths.base_path).ok(),
             config: self.config.clone(),
         });
         {
@@ -337,7 +335,6 @@ pub struct LlamaModel {
     cartridge: Option<CartridgeStore>,
     base_digest: Option<String>,
     adapter_digest: Option<String>,
-    embeddings: Option<TokenEmbeddings>,
     config: Config,
 }
 
@@ -538,18 +535,6 @@ impl Model for LlamaModel {
                 .tokenize(text.as_bytes(), false, true)
                 .len(),
         )
-    }
-
-    fn token_embedding(&self, word: &str) -> Option<Vec<f32>> {
-        let held = self.loaded.lock().unwrap_or_else(PoisonError::into_inner);
-        let ids = held
-            .as_ref()?
-            .weights
-            .vocab()
-            .tokenize(word.as_bytes(), false, false);
-        self.embeddings
-            .as_ref()?
-            .mean(ids.into_iter().map(|token| token.0))
     }
 }
 

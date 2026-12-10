@@ -781,3 +781,159 @@ pub(super) fn grounded_cards(
         _ => Err("Choose an item or a search result.".into()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use centraid_assist::ir::{ActCall, QueryCall, SlotValue};
+    use centraid_assist::turn::{CommitOutcome, VaultDoor as _};
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn sql_execution_equivalence_normalizes_query_and_matches_category_singular_plural() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle = crate::Core::open(crate::CoreConfig::new(dir.path().join("vault.db")))
+            .expect("core opens");
+        handle
+            .with_vault(|vault| Ok(vault.found("Test", "Owner")?))
+            .expect("vault founded");
+        let door = handle.assist_door();
+
+        let add_note = vec![ActCall {
+            op: "note.create".to_owned(),
+            slots: BTreeMap::from([
+                (
+                    "title".to_owned(),
+                    SlotValue::Text("Interview prep".to_owned()),
+                ),
+                (
+                    "body".to_owned(),
+                    SlotValue::Text("System design questions".to_owned()),
+                ),
+            ]),
+        }];
+        let preview = door.dry_run_savepoint(&add_note, "UTC").unwrap();
+        door.commit_pending(&preview.proposal, "UTC").unwrap();
+
+        let add_cat = vec![ActCall {
+            op: "category.add".to_owned(),
+            slots: BTreeMap::from([(
+                "title".to_owned(),
+                SlotValue::Text("Restaurants".to_owned()),
+            )]),
+        }];
+        let cat_prev = door.dry_run_savepoint(&add_cat, "UTC").unwrap();
+        let cat_id = match door.commit_pending(&cat_prev.proposal, "UTC").unwrap() {
+            CommitOutcome::Applied {
+                committed_entities, ..
+            } => committed_entities[0].entity_id.clone(),
+            other => panic!("unexpected category commit: {other:?}"),
+        };
+
+        let add_acct = vec![ActCall {
+            op: "account.add".to_owned(),
+            slots: BTreeMap::from([
+                ("title".to_owned(), SlotValue::Text("Checking".to_owned())),
+                ("type".to_owned(), SlotValue::Enum("checking".to_owned())),
+            ]),
+        }];
+        let acct_prev = door.dry_run_savepoint(&add_acct, "UTC").unwrap();
+        let acct_id = match door.commit_pending(&acct_prev.proposal, "UTC").unwrap() {
+            CommitOutcome::Applied {
+                committed_entities, ..
+            } => committed_entities[0].entity_id.clone(),
+            other => panic!("unexpected account commit: {other:?}"),
+        };
+
+        let add_txn = vec![ActCall {
+            op: "txn.add".to_owned(),
+            slots: BTreeMap::from([
+                ("title".to_owned(), SlotValue::Text("Bistro".to_owned())),
+                (
+                    "amount_minor".to_owned(),
+                    SlotValue::Text("24.00 USD".to_owned()),
+                ),
+                (
+                    "posted_on".to_owned(),
+                    SlotValue::Text("2026-12-08".to_owned()),
+                ),
+                ("account_id".to_owned(), SlotValue::Text(acct_id)),
+                ("category_id".to_owned(), SlotValue::Text(cat_id)),
+            ]),
+        }];
+        let txn_prev = door.dry_run_savepoint(&add_txn, "UTC").unwrap();
+        match door.commit_pending(&txn_prev.proposal, "UTC").unwrap() {
+            CommitOutcome::Applied { .. } => {}
+            other => panic!("unexpected txn commit: {other:?}"),
+        }
+
+        let q_cat_sg = door
+            .execute_query(
+                &QueryCall {
+                    kind: "transaction".to_owned(),
+                    within: None,
+                    exclude: Vec::new(),
+                    filters: BTreeMap::from([(
+                        "category".to_owned(),
+                        SlotValue::Text("restaurant".to_owned()),
+                    )]),
+                    aggregate: None,
+                    page: Some(0),
+                },
+                "UTC",
+            )
+            .unwrap();
+        let q_cat_pl = door
+            .execute_query(
+                &QueryCall {
+                    kind: "transaction".to_owned(),
+                    within: None,
+                    exclude: Vec::new(),
+                    filters: BTreeMap::from([(
+                        "category".to_owned(),
+                        SlotValue::Text("restaurants".to_owned()),
+                    )]),
+                    aggregate: None,
+                    page: Some(0),
+                },
+                "UTC",
+            )
+            .unwrap();
+        assert_eq!(q_cat_sg.cards.len(), 1);
+        assert_eq!(q_cat_sg.cards, q_cat_pl.cards);
+
+        let q1 = door
+            .execute_query(
+                &QueryCall {
+                    kind: "note".to_owned(),
+                    within: None,
+                    exclude: Vec::new(),
+                    filters: BTreeMap::from([(
+                        "query".to_owned(),
+                        SlotValue::Text("interview prep notes".to_owned()),
+                    )]),
+                    aggregate: None,
+                    page: Some(0),
+                },
+                "UTC",
+            )
+            .unwrap();
+        let q2 = door
+            .execute_query(
+                &QueryCall {
+                    kind: "note".to_owned(),
+                    within: None,
+                    exclude: Vec::new(),
+                    filters: BTreeMap::from([(
+                        "query".to_owned(),
+                        SlotValue::Text("interview prep".to_owned()),
+                    )]),
+                    aggregate: None,
+                    page: Some(0),
+                },
+                "UTC",
+            )
+            .unwrap();
+        assert_eq!(q1.cards.len(), 1);
+        assert_eq!(q1.cards, q2.cards);
+    }
+}

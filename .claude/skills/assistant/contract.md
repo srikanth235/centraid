@@ -21,11 +21,9 @@ Every structured turn decodes into one of eight forms ([`crates/assist/src/ir.rs
 - Mid-stream decision `beam=2` (branching at any low-margin decision token `prob < 0.85` via sequence-state checkpoint) and `AstGuard` block Locker reads/writes, nesting depth > 1, self-referential transfers (`from == to`), deleted entities, and duplicate numeric handle reuse.
 - Rust computes `missing = required \ bound`: every proposed write renders the unified interactive Proposal Card (`ready = true` after `SAVEPOINT` dry-run, or `ready = false` with tappable filled/missing pills and quick-tap choices).
 
-## Compact Micro-Cards & Hashes
+## Full Static Catalog & Hashes
 
-- [`crates/assist/src/manifest.rs`](../../../crates/assist/src/manifest.rs) derives complete compact micro-cards from [`crates/domain`](../../../crates/domain/src/lib.rs) semantic types (`SemanticType`, `field_label`, `slot_prompt`):
-  `op(req:type, ?opt:enum[a|b(cue)]) // 5-word gloss`.
-- Top-8 candidates per turn are selected by BM25 + `embed_tokens`-SIF + sibling closure without stripping optional fields or mutating user/OCR text.
+- [`crates/assist/src/manifest.rs`](../../../crates/assist/src/manifest.rs) compiles **100% of domain actions, reads, and guides** into compact micro-cards from [`crates/domain`](../../../crates/domain/src/lib.rs) semantic types (`SemanticType`, `field_label`, `slot_prompt`). All 110 tools are pinned once inside the static system prefix (`KV-Cartridge`), while [`ground::prompt`](../../../crates/assist/src/ground/prompt.rs) emits `EXTRA_TOOLS:` only when a runtime catalog differs from the compiled snapshot.
 - `PROTOCOL_HASH` hashes the invariant meta-protocol; `CATALOG_HASH` hashes the compile-time domain schema.
   - Changing the meta-protocol moves `PROTOCOL_HASH` and fails `cargo test -p centraid-assist -- suite::model_record`.
   - Changing domain actions/fields moves `CATALOG_HASH` only; run `cargo xtask assist-drift` to inspect drift (zero-retrain meta-LoRA remains valid without forcing an immediate retrain).

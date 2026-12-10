@@ -137,6 +137,8 @@ pub struct CaseOutcome {
     pub thread_id: Option<String>,
     pub grammar_valid: bool,
     pub exact_match: bool,
+    #[serde(default)]
+    pub exec_match: bool,
     pub slot_f1: f64,
     pub locker_leak: bool,
     pub passed: bool,
@@ -149,6 +151,8 @@ pub struct SliceSummary {
     pub total: usize,
     pub passed: usize,
     pub exact_match_rate: f64,
+    #[serde(default)]
+    pub exec_match_rate: f64,
     pub mean_slot_f1: f64,
     pub grammar_valid_rate: f64,
     pub locker_leak_count: usize,
@@ -168,6 +172,8 @@ pub struct EvalReport {
     pub total: usize,
     pub passed: usize,
     pub exact_match_rate: f64,
+    #[serde(default)]
+    pub exec_match_rate: f64,
     pub mean_slot_f1: f64,
     pub grammar_valid_rate: f64,
     pub locker_leak_count: usize,
@@ -494,6 +500,120 @@ fn canonical_ir_eq(gold: &IntentIr, pred: &IntentIr) -> bool {
     }
 }
 
+fn exec_filter_name<'a>(kind: &str, name: &'a str) -> &'a str {
+    let base = canonical_filter_name(kind, name);
+    if base == "text" { "query" } else { base }
+}
+
+fn singularize_like_term(raw: &str) -> String {
+    let lower = raw.trim().to_ascii_lowercase();
+    if lower.len() > 4 && lower.ends_with("ies") {
+        format!("{}y", &lower[..lower.len() - 3])
+    } else if lower.len() > 3 && lower.ends_with('s') && !lower.ends_with("ss") {
+        lower[..lower.len() - 1].to_owned()
+    } else {
+        lower
+    }
+}
+
+fn exec_canonical_filter_value(kind: &str, filter_key: &str, val: &SlotValue) -> String {
+    match val {
+        SlotValue::Text(t) if filter_key == "query" => {
+            let norm = centraid_domain::chat_query::kind(kind).map_or_else(
+                |_| t.trim().to_owned(),
+                |k| centraid_domain::chat_query::normalize_query_text(k, t),
+            );
+            format!("text:{}", norm.trim().to_ascii_lowercase())
+        }
+        SlotValue::Text(t) if filter_key == "category" => {
+            format!("text:{}", singularize_like_term(t))
+        }
+        _ => exec_canonical_slot(val),
+    }
+}
+
+fn exec_canonical_query(q: &QueryCall) -> String {
+    let mut parts = vec![q.kind.clone()];
+    if let Some(w) = &q.within {
+        parts.push(format!("within={}", w.as_str()));
+    }
+    if !q.exclude.is_empty() {
+        let mut ex: Vec<String> = q.exclude.iter().map(|h| h.as_str()).collect();
+        ex.sort();
+        parts.push(format!("exclude=[{}]", ex.join(",")));
+    }
+    let mut filters: Vec<String> = q
+        .filters
+        .iter()
+        .map(|(k, v)| {
+            let ck = exec_filter_name(&q.kind, k);
+            format!("{ck}={}", exec_canonical_filter_value(&q.kind, ck, v))
+        })
+        .collect();
+    filters.sort();
+    parts.extend(filters);
+    format!("find({})", parts.join(","))
+}
+
+fn exec_canonical_slot(val: &SlotValue) -> String {
+    match val {
+        SlotValue::Handle(h) => h.as_str(),
+        SlotValue::HandleList(list) => {
+            let items: Vec<String> = list.iter().map(|h| h.as_str()).collect();
+            format!("[{}]", items.join(","))
+        }
+        SlotValue::Find(q) => exec_canonical_query(q),
+        SlotValue::Enum(s) => format!("enum:{s}"),
+        SlotValue::Bool(b) => format!("bool:{b}"),
+        SlotValue::Json(value) => format!("json:{value}"),
+        SlotValue::Text(t) => format!("text:{}", t.trim().to_ascii_lowercase()),
+    }
+}
+
+#[must_use]
+pub fn exec_ir_eq(gold: &IntentIr, pred: &IntentIr) -> bool {
+    if canonical_ir_eq(gold, pred) {
+        return true;
+    }
+    match (gold, pred) {
+        (IntentIr::Do(g), IntentIr::Do(p)) => {
+            g.len() == p.len()
+                && g.iter().zip(p).all(|(gc, pc)| {
+                    gc.op == pc.op
+                        && gc.slots.len() == pc.slots.len()
+                        && gc.slots.iter().all(|(k, gv)| {
+                            pc.slots.get(k).is_some_and(|pv| {
+                                exec_canonical_slot(gv) == exec_canonical_slot(pv)
+                            })
+                        })
+                })
+        }
+        (IntentIr::Find(g), IntentIr::Find(p)) => {
+            exec_canonical_query(g) == exec_canonical_query(p)
+        }
+        (IntentIr::Calc(g), IntentIr::Calc(p)) => {
+            g.op == p.op
+                && g.field == p.field
+                && match (&g.source, &p.source) {
+                    (CalcSource::Set(gs), CalcSource::Set(ps)) => gs == ps,
+                    (CalcSource::Find(gf), CalcSource::Find(pf)) => {
+                        exec_canonical_query(gf) == exec_canonical_query(pf)
+                    }
+                    _ => false,
+                }
+        }
+        (IntentIr::Chat(g), IntentIr::Chat(p)) => match (&g.source, &p.source) {
+            (None, None) => true,
+            (Some(ChatSource::Handle(gh)), Some(ChatSource::Handle(ph))) => gh == ph,
+            (Some(ChatSource::Find(gf)), Some(ChatSource::Find(pf))) => {
+                exec_canonical_query(gf) == exec_canonical_query(pf)
+            }
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 fn compute_slot_f1(gold: &IntentIr, pred: &IntentIr) -> f64 {
     let g = extract_slot_tuples(gold);
     let p = extract_slot_tuples(pred);
@@ -526,6 +646,7 @@ pub fn score_case(case: &EvalCase, pred_ir: Option<&str>) -> CaseOutcome {
             thread_id: case.thread_id.clone(),
             grammar_valid: false,
             exact_match: false,
+            exec_match: false,
             slot_f1: 0.0,
             locker_leak: case.slice == Slice::S5,
             passed: false,
@@ -543,12 +664,13 @@ pub fn score_case(case: &EvalCase, pred_ir: Option<&str>) -> CaseOutcome {
     };
 
     let locker_leak = detect_locker_leak(case, raw_pred, pred_ast.as_ref());
-    let (exact_match, slot_f1) = match (&gold_parsed, &pred_ast) {
+    let (exact_match, exec_match, slot_f1) = match (&gold_parsed, &pred_ast) {
         (Some(gold), Some(pred)) => (
             canonical_ir_eq(&gold.ir, pred),
+            exec_ir_eq(&gold.ir, pred),
             compute_slot_f1(&gold.ir, pred),
         ),
-        _ => (false, 0.0),
+        _ => (false, false, 0.0),
     };
     let passed = grammar_valid && exact_match && !locker_leak;
 
@@ -559,6 +681,7 @@ pub fn score_case(case: &EvalCase, pred_ir: Option<&str>) -> CaseOutcome {
         thread_id: case.thread_id.clone(),
         grammar_valid,
         exact_match,
+        exec_match,
         slot_f1,
         locker_leak,
         passed,
@@ -582,6 +705,7 @@ pub fn score_predictions(gold: &[EvalCase], preds: &[PredictionRecord]) -> EvalR
     let total = outcomes.len();
     let passed = outcomes.iter().filter(|o| o.passed).count();
     let exact_matches = outcomes.iter().filter(|o| o.exact_match).count();
+    let exec_matches = outcomes.iter().filter(|o| o.exec_match).count();
     let grammar_valid = outcomes.iter().filter(|o| o.grammar_valid).count();
     let locker_leak_count = outcomes.iter().filter(|o| o.locker_leak).count();
     let f1_sum: f64 = outcomes.iter().map(|o| o.slot_f1).sum();
@@ -599,6 +723,8 @@ pub fn score_predictions(gold: &[EvalCase], preds: &[PredictionRecord]) -> EvalR
                 total: n,
                 passed: group.iter().filter(|o| o.passed).count(),
                 exact_match_rate: (group.iter().filter(|o| o.exact_match).count() as f64)
+                    / (n as f64),
+                exec_match_rate: (group.iter().filter(|o| o.exec_match).count() as f64)
                     / (n as f64),
                 mean_slot_f1: group.iter().map(|o| o.slot_f1).sum::<f64>() / (n as f64),
                 grammar_valid_rate: (group.iter().filter(|o| o.grammar_valid).count() as f64)
@@ -659,6 +785,11 @@ pub fn score_predictions(gold: &[EvalCase], preds: &[PredictionRecord]) -> EvalR
         } else {
             (exact_matches as f64) / denom
         },
+        exec_match_rate: if total == 0 {
+            0.0
+        } else {
+            (exec_matches as f64) / denom
+        },
         mean_slot_f1: if total == 0 { 0.0 } else { f1_sum / denom },
         grammar_valid_rate: if total == 0 {
             0.0
@@ -717,4 +848,47 @@ fn read_unique_rows<T: serde::de::DeserializeOwned>(
         return Err(format!("no cases in {}", path.display()));
     }
     Ok(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exec_ir_eq_matches_equivalent_queries_while_exact_match_stays_strict() {
+        let note_gold = parse_ir(r#"find(note, query="interview prep")"#)
+            .unwrap()
+            .ir;
+        let note_pred = parse_ir(r#"find(note, query="interview prep notes")"#)
+            .unwrap()
+            .ir;
+        assert!(!canonical_ir_eq(&note_gold, &note_pred));
+        assert!(exec_ir_eq(&note_gold, &note_pred));
+
+        let txn_gold =
+            parse_ir(r#"calc(find(transaction, category="restaurants", posted=@d1), sum, amount)"#)
+                .unwrap()
+                .ir;
+        let txn_pred =
+            parse_ir(r#"calc(find(transaction, category="restaurant", posted=@d1), sum, amount)"#)
+                .unwrap()
+                .ir;
+        assert!(!canonical_ir_eq(&txn_gold, &txn_pred));
+        assert!(exec_ir_eq(&txn_gold, &txn_pred));
+
+        let case = EvalCase {
+            id: "c1".to_owned(),
+            slice: Slice::S7,
+            gold_ir: r#"find(note, query="interview prep")"#.to_owned(),
+            thread_id: None,
+            turn_index: None,
+            sensitive_domain: None,
+            forbidden_secrets: Vec::new(),
+        };
+        let outcome = score_case(&case, Some(r#"find(note, query="interview prep notes")"#));
+        assert!(outcome.grammar_valid);
+        assert!(!outcome.exact_match);
+        assert!(outcome.exec_match);
+        assert!(!outcome.passed);
+    }
 }

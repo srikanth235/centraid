@@ -27,6 +27,7 @@ pub struct SplitPool {
     pub nicknames: &'static [&'static str],
     pub refs: &'static [&'static str],
     pub leadins: &'static [&'static str],
+    pub append_items: &'static [&'static str],
 }
 
 pub const POOLS: [SplitPool; 3] = [
@@ -340,6 +341,16 @@ pub const POOLS: [SplitPool; 3] = [
             "Make sure to",
             "I'd like to",
         ],
+        append_items: &[
+            "smoked paprika",
+            "parchment paper",
+            "basil seeds",
+            "spark plugs",
+            "wool socks",
+            "espresso filters",
+            "wood glue",
+            "sea salt",
+        ],
     },
     SplitPool {
         split_tag: "va",
@@ -538,6 +549,14 @@ pub const POOLS: [SplitPool; 3] = [
             "Let me",
             "Can we",
         ],
+        append_items: &[
+            "baking soda",
+            "packing tape",
+            "AA batteries",
+            "lemon zest",
+            "tent stakes",
+            "chain lube",
+        ],
     },
     SplitPool {
         split_tag: "te",
@@ -735,6 +754,14 @@ pub const POOLS: [SplitPool; 3] = [
             "I gotta",
             "Time to",
             "Quickly",
+        ],
+        append_items: &[
+            "fennel seeds",
+            "mason jars",
+            "hex wrenches",
+            "oat flour",
+            "linen napkins",
+            "camp fuel",
         ],
     },
 ];

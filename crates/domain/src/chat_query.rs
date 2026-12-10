@@ -367,7 +367,8 @@ fn currency_of(kind: &ChatKind) -> Result<&'static str> {
     }
 }
 
-fn normalize_query_text(kind: &ChatKind, raw: &str) -> String {
+#[must_use]
+pub fn normalize_query_text(kind: &ChatKind, raw: &str) -> String {
     let trimmed = raw.trim();
     let words: Vec<&str> = trimmed.split_whitespace().collect();
     if words.len() >= 2

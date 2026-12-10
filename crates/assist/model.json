@@ -1,6 +1,6 @@
 {
   "current": {
-    "protocol_hash": "ab5adaaf4259fd555abceb1a9478fbbb6e89b39c066f73ccb8871fb695ddf40b",
+    "protocol_hash": "127b7304755442225a5a46c79df3e879ac39f71db095d61c055001bd474d0521",
     "base": {
       "url": "https://huggingface.co/ggml-org/Qwen3.5-0.8B-GGUF/resolve/8fea620810c4afa23dd6443f999a48574c1611a3/Qwen3.5-0.8B-Q4_0.gguf",
       "file_name": "Qwen3.5-0.8B-Q4_0.gguf",

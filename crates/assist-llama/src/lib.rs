@@ -7,8 +7,6 @@ pub mod cartridge;
 pub mod engine;
 pub mod generate;
 pub mod sampling;
-#[cfg(any(feature = "engine", test))]
-mod token_embeddings;
 pub mod wire;
 
 pub use cache::{
