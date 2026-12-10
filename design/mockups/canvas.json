@@ -1657,6 +1657,22 @@
       "x": 2560,
       "y": 0
     },
+    "ConnectApps.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "1 · Connect your apps (onboarding)",
+      "w": 390,
+      "x": 0,
+      "y": 80000
+    },
+    "ConnectAppsDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "1 · Connect your apps (onboarding) · dark",
+      "w": 390,
+      "x": 0,
+      "y": 80000
+    },
     "Courtyard.dc.html": {
       "h": 1500,
       "page": "icon",
@@ -1672,6 +1688,22 @@
       "w": 1200,
       "x": 0,
       "y": 0
+    },
+    "CourtyardSheet.dc.html": {
+      "h": 1240,
+      "page": "light",
+      "title": "2 · Your courtyard (from the Home mark)",
+      "w": 390,
+      "x": 470,
+      "y": 80000
+    },
+    "CourtyardSheetDark.dc.html": {
+      "h": 1240,
+      "page": "dark",
+      "title": "2 · Your courtyard (from the Home mark) · dark",
+      "w": 390,
+      "x": 470,
+      "y": 80000
     },
     "CradlePalettes.dc.html": {
       "h": 980,
@@ -6962,6 +6994,8 @@
     "LaunchScreen.dc.html",
     "Welcome.dc.html",
     "HomeWidgets.dc.html",
+    "ConnectApps.dc.html",
+    "CourtyardSheet.dc.html",
     "BackupSettings.dc.html",
     "Chat.dc.html",
     "RecoveryKey.dc.html",
