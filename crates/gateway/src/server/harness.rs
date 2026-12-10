@@ -272,13 +272,28 @@ impl Spawned {
         self.endpoint_addr.clone()
     }
 
-    /// A [`Destination`] pointing at this gateway.
+    /// A [`Destination`] pointing at this gateway; an address it listens on as every interface is
+    /// dialled as the loopback, which is what a client in this process can reach.
     #[must_use]
     pub fn destination(&self) -> Destination {
         Destination {
             gateway_id: self.endpoint_id,
             relay_url: self.relay_url.clone(),
-            addrs: self.addrs.iter().map(ToString::to_string).collect(),
+            addrs: self
+                .addrs
+                .iter()
+                .map(|addr| {
+                    let mut dialled = *addr;
+                    if addr.ip().is_unspecified() {
+                        dialled.set_ip(if addr.is_ipv4() {
+                            std::net::Ipv4Addr::LOCALHOST.into()
+                        } else {
+                            std::net::Ipv6Addr::LOCALHOST.into()
+                        });
+                    }
+                    dialled.to_string()
+                })
+                .collect(),
             custom_relay: self.custom_relay,
         }
     }

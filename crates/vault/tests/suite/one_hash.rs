@@ -106,6 +106,12 @@ const SHA256_ALLOWED: &[(&str, &str)] = &[
          reason as `assist/src/record.rs`",
     ),
     (
+        "screens/tests/suite/room_chat_live.rs",
+        "builds model records whose digests are the published files' SHA-256 to \
+         drive Chat's update and update-needed states; same reason as \
+         `assist/tests/suite/model_record.rs`. It hashes nothing inside a vault",
+    ),
+    (
         "xtask/src/dev_paths.rs",
         "names the environment variable a developer sets to the published SHA-256 of a \
          local model file; same reason as `assist/src/record.rs`",
@@ -115,6 +121,12 @@ const SHA256_ALLOWED: &[(&str, &str)] = &[
         "documents the `model-pin` command, which writes the published model file's \
          SHA-256 (the digest its publisher states) into the record; same reason as \
          `assist/src/record.rs`",
+    ),
+    (
+        "xtask/src/model_fake.rs",
+        "`cargo xtask model-fake` stages stand-in model files with a record whose \
+         digests are SHA-256, the digest the publisher states for a model file; \
+         same reason as `xtask/src/model_pin.rs`. It hashes nothing inside a vault",
     ),
     (
         "xtask/src/model_pin.rs",

@@ -31,7 +31,7 @@ pub const CLOCK_TOLERANCE_MS: i64 = 5 * MINUTE_MS;
 pub const BACKLOG_STOOD_MS: i64 = DAY_MS;
 
 /// Every reason that can hold items, in the order the line lists them.
-const REASONS: [wire::WaitReason; 15] = [
+const REASONS: [wire::WaitReason; 14] = [
     wire::WaitReason::Wifi,
     wire::WaitReason::Charger,
     wire::WaitReason::Gateway,
@@ -46,7 +46,6 @@ const REASONS: [wire::WaitReason; 15] = [
     wire::WaitReason::TooLarge,
     wire::WaitReason::RefusedOther,
     wire::WaitReason::PairAgain,
-    wire::WaitReason::NoRoom,
 ];
 
 /// No paired backup device has answered within [`STALE_MS`] (or none ever has). One predicate for
@@ -639,7 +638,6 @@ fn waiting_words(locale: Locale, reason: wire::WaitReason, count: u64) -> String
         R::TooLarge => words::backup_wait_too_large(locale),
         R::RefusedOther => words::backup_wait_refused_other(locale),
         R::PairAgain => words::backup_wait_pair_again(locale),
-        R::NoRoom => words::backup_wait_no_room(locale),
     }
 }
 
@@ -663,7 +661,6 @@ pub fn row_words(locale: Locale, reason: i32) -> String {
         R::TooLarge => words::backup_wait_too_large(locale),
         R::RefusedOther => words::backup_wait_refused_other(locale),
         R::PairAgain => words::backup_wait_pair_again(locale),
-        R::NoRoom => words::backup_class_wait_no_room(locale),
     }
 }
 
@@ -697,7 +694,6 @@ fn row_reason(reason: wire::WaitReason) -> wire::backup_waiting_row::Reason {
         R::TooLarge => W::TooLarge,
         R::RefusedOther => W::RefusedOther,
         R::PairAgain => W::PairAgain,
-        R::NoRoom => W::NoRoom,
     }
 }
 

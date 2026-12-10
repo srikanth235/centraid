@@ -264,3 +264,34 @@ fn a_gateway_holding_a_newer_centraids_backup_refuses_a_restore_as_from_a_newer_
         "{refused}"
     );
 }
+
+/// `cargo xtask backup-fake moved-on --words ...` over a directory a phone already backed up to,
+/// listening on every interface as the command does: the harness's own claim reaches the gateway
+/// it runs, and a phone that pairs again to the vault is read-only at the next epoch.
+#[test]
+fn moved_on_over_a_directory_that_already_holds_a_backup_claims_the_vault() {
+    let _guard = backup_memory_lock();
+    let runtime = runtime();
+    let data = tempfile::tempdir().expect("a directory");
+    backed_up(&runtime, data.path(), 1);
+    let seed = centraid_identity::RecoveryPhrase::parse(WORDS)
+        .expect("words")
+        .seed();
+    let keys = centraid_identity::derive::restore_vault_keys(&seed, 0).expect("derives");
+    let mut options = Options::new(Condition::MovedOn);
+    options.arm = centraid_gateway::server::fake::Arm::Now;
+    options.bind = "0.0.0.0:0".parse().expect("an address");
+    options.vault_key = Some(keys.identity.signing().clone());
+    let fake = runtime
+        .block_on(Fake::start(data.path(), options, None))
+        .unwrap_or_else(|error| panic!("the fake gateway claims the vault: {error}"));
+    assert!(fake.armed());
+    let epoch = fake
+        .gateway()
+        .shared()
+        .rules(|gateway| gateway.pairings())
+        .expect("the gateway lists its pairings")[0]
+        .vault
+        .writer_epoch;
+    assert_eq!(epoch, 2, "another phone took the next writer epoch");
+}
