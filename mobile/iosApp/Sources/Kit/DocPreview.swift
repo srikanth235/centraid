@@ -20,15 +20,7 @@ struct DocPreviewView: View {
                     .padding(fitPicture ? 10 : 0)
                     .background(fitPicture ? Surface.card : Color.clear)
             } else if typeSize < Theme.reflowSize, !picturesOnly, let lines = lines ?? (thumb.text.isEmpty ? nil : thumb.text) {
-                Text(lines)
-                    .kitType(.badge)
-                    .foregroundStyle(Surface.body)
-                    .lineLimit(4)
-                    .minimumScaleFactor(0.85)
-                    .padding(10)
-                    .padding(.bottom, textBottomInset)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .background(Surface.card)
+                DocPreviewTextImage(text: lines, bottomInset: textBottomInset)
             }
         }
         .task(id: thumb.contentHash) {
@@ -44,5 +36,57 @@ struct DocPreviewView: View {
                 lines = String(decoding: head, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false).prefix(8).joined(separator: "\n")
             }
         }
+    }
+}
+
+private struct DocPreviewTextImage: View {
+    let text: String
+    let bottomInset: CGFloat
+
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var preview: CGImage?
+
+    private var boundedText: String {
+        String(text.prefix(1_024))
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .prefix(8)
+            .joined(separator: "\n")
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            Group {
+                if let preview {
+                    Image(decorative: preview, scale: displayScale)
+                        .resizable()
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
+                } else {
+                    Color.clear
+                }
+            }
+            .task(id: "\(boundedText)|\(geometry.size.width)|\(geometry.size.height)|\(displayScale)|\(colorScheme)|\(dynamicTypeSize)") {
+                guard geometry.size.width > 0, geometry.size.height > 0 else { return }
+                preview = nil
+                let page = Text(boundedText)
+                    .kitType(.badge)
+                    .foregroundStyle(Surface.body)
+                    .environment(\.colorScheme, colorScheme)
+                    .environment(\.dynamicTypeSize, dynamicTypeSize)
+                    .frame(width: geometry.size.width, alignment: .topLeading)
+                    .fixedSize(horizontal: false, vertical: true)
+                let renderer = ImageRenderer(content: page)
+                renderer.scale = displayScale
+                guard let image = renderer.cgImage, !Task.isCancelled else { return }
+                preview = image
+            }
+        }
+        .padding(10)
+        .padding(.bottom, bottomInset)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Surface.card)
+        .accessibilityHidden(true)
     }
 }

@@ -820,7 +820,7 @@ private struct RoomReadyContent: View {
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .contentMargins(.bottom, 12, for: .scrollContent)
-                .softBottomScrollEdge()
+                .clearBottomScrollEdge()
                 .onAppear { applyRestore(using: proxy) }
                 .onChange(of: restore?.anchorSelectorID ?? "") { _, _ in
                     applyRestore(using: proxy)
@@ -877,7 +877,7 @@ private struct RoomReadyContent: View {
 
     private var eagerColumnContent: Bool {
         guard search == nil else { return false }
-        if blocks.contains(where: { if case .healthMetrics? = $0.kind { true } else { false } }) { return true }
+        if containsHealthMetrics(blocks) { return true }
         var hasChoice = false
         for block in blocks {
             guard case .section(let section)? = block.kind, section.style == .eyebrow,
@@ -891,6 +891,16 @@ private struct RoomReadyContent: View {
             }
         }
         return hasChoice
+    }
+
+    private func containsHealthMetrics(_ blocks: [Centraid_Core_V1_RoomBlock]) -> Bool {
+        blocks.contains { block in
+            switch block.kind {
+            case .healthMetrics?: true
+            case .section(let section)?: containsHealthMetrics(section.blocks)
+            default: false
+            }
+        }
     }
 
     private var railSections: [(letter: String, anchor: String)] {
@@ -942,7 +952,7 @@ private struct RoomReadyContent: View {
                 .frame(minHeight: geometry.size.height, alignment: .top)
             }
             .scrollDismissesKeyboard(.interactively)
-            .softBottomScrollEdge()
+            .clearBottomScrollEdge()
         }
     }
 

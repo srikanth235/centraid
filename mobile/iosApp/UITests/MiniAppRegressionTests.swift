@@ -33,7 +33,11 @@ final class MiniAppRegressionTests: XCTestCase {
                 let title = tile.staticTexts.firstMatch
                 let target = title.exists ? title : tile
                 let frame = target.frame
-                let bottom = app.el("tab/home").frame.minY - 12
+                let scroll = app.scrollViews.firstMatch
+                let bottom = min(
+                    app.el("tab/home").frame.minY - 12,
+                    scroll.exists ? scroll.frame.maxY - 20 : app.frame.maxY - 100
+                )
                 if frame.midY > 65 && frame.midY < bottom {
                     target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
                     XCTAssertTrue(app.el("band/home").waitForExistence(timeout: 10), "\(name) root opens")

@@ -384,15 +384,16 @@ private struct RoomWidgetMosaic: View {
             }
         }
         .frame(minHeight: 2 * CentraidGeometry.widgetRowFloor + CentraidGeometry.widgetGap)
-        .overlay(alignment: .bottomLeading) {
+        .overlay(alignment: .topLeading) {
             Text(mosaic.caption.isEmpty ? widget.name : "\(widget.name) · \(mosaic.caption)")
                 .centraidType("annotLabelOn")
                 .foregroundStyle(Surface.ink)
                 .lineLimit(2)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(Surface.card, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-            .padding(CentraidGeometry.widgetPad)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Surface.card, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                .padding(CentraidGeometry.widgetPad)
+                .accessibilityHidden(true)
         }
         .task(id: "\(callbacks.photoScope)|\(refs.joined(separator: "|"))") {
             guard let resolve = callbacks.photoPaths, !refs.isEmpty else { return }

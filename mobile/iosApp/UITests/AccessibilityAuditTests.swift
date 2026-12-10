@@ -5,9 +5,9 @@ import XCTest
 ///
 /// `performAccessibilityAudit()` over Home, every app's root and each root's main
 /// sheets, in light, dark and the largest text size the app follows, on the demo
-/// vault `mobile/scripts/verify-ios.sh` seeds. Nothing is excluded: every audit
-/// type runs on every screen, and an issue is a failure unless it is listed in
-/// `Exemptions` with the design rule that allows it.
+/// vault `mobile/scripts/verify-ios.sh` seeds. Every raw issue is logged. A contrast
+/// issue outside its root scroll viewport is cleared only after the same visible element
+/// is retested there and no longer reported.
 ///
 /// Every room is a Rust `Room` drawn by `RoomView`, addressed by its selector ids
 /// (`tile/<app>`, `band/more`, `key/add`). Chat is not visited (it needs the
@@ -17,12 +17,16 @@ final class AccessibilityAuditTests: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = true
         found = [:]
+        rawContrastCounts = [:]
+        visibleContrastCounts = [:]
         visualProofs = [:]
         homeTitle = ""
     }
 
     /// Issues found in this run, by `mode | screen | audit type`.
     private var found: [String: Int] = [:]
+    private var rawContrastCounts: [String: Int] = [:]
+    private var visibleContrastCounts: [String: Int] = [:]
 
     /// Required durable canvas attachments per visual mode. This ratchets coverage
     /// independently of the export script's nonempty-PNG check.
@@ -49,6 +53,8 @@ final class AccessibilityAuditTests: XCTestCase {
 
     /// Settles the run against the ratchet. Called last in every audit test.
     private func settle(mode: String) {
+        print("A11Y-RAW-TOTAL|\(mode)|contrast|\(rawContrastCounts[mode, default: 0])")
+        print("A11Y-VISIBLE-TOTAL|\(mode)|contrast|\(visibleContrastCounts[mode, default: 0])")
         if mode == "light" || mode == "dark" {
             let captured = visualProofs[mode] ?? []
             XCTAssertEqual(
@@ -70,6 +76,12 @@ final class AccessibilityAuditTests: XCTestCase {
     }
 
     // MARK: The three modes
+
+    @MainActor func testHomeDoesNotClipItsWidgetCaptions() {
+        let app = launch(textSize: nil, appearance: .light)
+        audit(app, mode: "home-focused", screen: "Home")
+        settle(mode: "home-focused")
+    }
 
     @MainActor func testBackupDoesNotExposeHomeBehindIt() throws {
         let app = launch(textSize: nil, appearance: .light)
@@ -183,6 +195,12 @@ final class AccessibilityAuditTests: XCTestCase {
                 add.tap()
                 dismissKeyboardBeforeFormAudit(app, screen: "\(root.name) Add")
                 audit(app, mode: mode, screen: "\(root.name) Add")
+                if root.name == "Reminders" {
+                    XCTAssertTrue(
+                        waitUntil(timeout: 5) { !app.keyboards.firstMatch.exists },
+                        "Reminders Add: auditing the relaid-out inline form does not reopen the dismissed keyboard"
+                    )
+                }
                 dismissSheet(app)
             }
             try goHome(app)
@@ -1225,8 +1243,355 @@ final class AccessibilityAuditTests: XCTestCase {
         let type: String
         let identifier: String
         let label: String
+        let elementType: UInt
         let frame: [Double]
         let detail: String
+    }
+
+    private struct VisibleContrastProof: Encodable {
+        let raw: RetainedFinding
+        let visibleFrame: [Double]
+        let matchedFinding: RetainedFinding?
+        let scrollAnchorIdentifier: String
+        let scrollAnchorLabel: String
+        let originalScrollAnchorFrame: [Double]
+        let finalScrollAnchorFrame: [Double]
+        let scrollAnchorRestored: Bool
+    }
+
+    private struct ScrollAnchor {
+        let element: XCUIElement
+        let identifier: String
+        let label: String
+        let frame: CGRect
+    }
+
+    private typealias AuditFinding = (XCUIAccessibilityAuditType, String, RetainedFinding)
+
+    private struct ContrastVerification {
+        let retained: [AuditFinding]
+        let visibleConfirmed: Int
+    }
+
+    @MainActor private func verifyVisibleContrastFindings(
+        _ app: XCUIApplication,
+        findings: [AuditFinding],
+        mode: String,
+        screen: String
+    ) -> ContrastVerification {
+        var visible: [AuditFinding] = []
+        var visibleConfirmed = 0
+        for (index, finding) in findings.enumerated() {
+            let record = finding.2
+            let originalFrame = CGRect(
+                x: CGFloat(record.frame[0]), y: CGFloat(record.frame[1]),
+                width: CGFloat(record.frame[2]), height: CGFloat(record.frame[3])
+            )
+            guard !originalFrame.isEmpty else {
+                print("A11Y-CONTRAST-UNVERIFIED|\(mode)|\(screen)|id=\(record.identifier)|label=\(record.label)|reason=unplaced")
+                visible.append(finding)
+                continue
+            }
+            let appFrame = app.frame
+            guard let scroll = rootContentScrollView(
+                app, identifier: record.identifier, label: record.label, elementType: record.elementType
+            ) else {
+                if appFrame.contains(originalFrame) {
+                    visible.append(finding)
+                    visibleConfirmed += 1
+                    print("A11Y-CONTRAST-VISIBLE|\(mode)|\(screen)|id=\(record.identifier)|label=\(record.label)|frame=\(originalFrame)|status=reported-in-app-frame")
+                } else {
+                    visible.append(finding)
+                    print("A11Y-CONTRAST-UNVERIFIED|\(mode)|\(screen)|id=\(record.identifier)|label=\(record.label)|frame=\(originalFrame)|reason=no-owning-scroll")
+                }
+                continue
+            }
+            let viewport = contentViewport(app, scroll: scroll)
+            if viewport.contains(originalFrame) {
+                visible.append(finding)
+                visibleConfirmed += 1
+                continue
+            }
+            guard let target = resolveAuditElement(
+                    scroll,
+                    identifier: record.identifier,
+                    label: record.label,
+                    elementType: record.elementType,
+                    near: originalFrame
+                  ) else {
+                XCTFail("\(mode) / \(screen): contrast candidate could not be uniquely resolved by identifier, exact label, and nearest frame: \(record.identifier)|\(record.label) \(originalFrame)")
+                visible.append(finding)
+                continue
+            }
+            guard let anchor = visibleScrollAnchor(in: scroll, viewport: viewport) else {
+                XCTFail("\(mode) / \(screen): contrast retest could not capture the root scroll anchor")
+                visible.append(finding)
+                continue
+            }
+            var restorationAttempted = false
+            defer {
+                if !restorationAttempted {
+                    let restored = restoreScrollAnchor(anchor, in: scroll, viewport: viewport, app: app)
+                    restorationAttempted = true
+                    XCTAssertTrue(restored, "\(mode) / \(screen): contrast retest restores its original scroll anchor after an incomplete retest")
+                }
+            }
+            guard scrollToVisible(target, in: scroll, viewport: viewport, app: app, original: originalFrame) else {
+                XCTFail("\(mode) / \(screen): contrast candidate could not be brought fully into the root scroll viewport: \(record.identifier)|\(record.label)")
+                visible.append(finding)
+                continue
+            }
+            let visibleFrame = target.frame
+            let proofScreenshot = app.screenshot()
+            let proofTree = Data(app.debugDescription.utf8)
+
+            var matchingVisibleIssues: [(CGRect, String)] = []
+            var retestSucceeded = true
+            do {
+                try app.performAccessibilityAudit(for: .contrast) { issue in
+                    let snapshot = try? issue.element?.snapshot()
+                    let issueFrame = snapshot?.frame ?? .zero
+                    if snapshot?.identifier == record.identifier,
+                       snapshot?.label == record.label,
+                       snapshot?.elementType.rawValue == record.elementType,
+                       viewport.contains(issueFrame) {
+                        matchingVisibleIssues.append((issueFrame, issue.detailedDescription))
+                    }
+                    return true
+                }
+            } catch {
+                retestSucceeded = false
+                XCTFail("\(mode) / \(screen): visible contrast retest failed: \(error)")
+            }
+            let matched = retestSucceeded && !matchingVisibleIssues.isEmpty
+            let status = !retestSucceeded ? "audit-failed" : (matched ? "reported" : "not-reported")
+            print("A11Y-CONTRAST-VISIBLE|\(mode)|\(screen)|id=\(record.identifier)|label=\(record.label)|frame=\(visibleFrame)|status=\(status)")
+            let rankedVisibleIssues = matchingVisibleIssues.sorted {
+                frameDistance($0.0, visibleFrame) < frameDistance($1.0, visibleFrame)
+            }
+            let ambiguousVisibleIssue = rankedVisibleIssues.count > 1
+                && abs(frameDistance(rankedVisibleIssues[0].0, visibleFrame) - frameDistance(rankedVisibleIssues[1].0, visibleFrame)) < 0.5
+            if ambiguousVisibleIssue {
+                XCTFail("\(mode) / \(screen): visible contrast retest returned ambiguous matches for \(record.identifier)|\(record.label)")
+            }
+            if matched {
+                let detail = rankedVisibleIssues.first?.1 ?? record.detail
+                let updated = RetainedFinding(
+                    mode: record.mode, screen: record.screen, type: record.type,
+                    identifier: record.identifier, label: record.label, elementType: record.elementType,
+                    frame: [visibleFrame.minX, visibleFrame.minY, visibleFrame.width, visibleFrame.height].map(Double.init),
+                    detail: detail
+                )
+                visible.append((finding.0, finding.1, updated))
+            } else if !retestSucceeded {
+                visible.append(finding)
+            } else {
+                print("A11Y-CONTRAST-RAW-ONLY|\(mode)|\(screen)|id=\(record.identifier)|label=\(record.label)")
+            }
+            let restored = restoreScrollAnchor(anchor, in: scroll, viewport: viewport, app: app)
+            restorationAttempted = true
+            XCTAssertTrue(restored, "\(mode) / \(screen): contrast retest restores its original scroll anchor")
+            let finalAnchorFrame = anchor.element.frame
+            let sameAnchor = anchor.element.identifier == anchor.identifier && anchor.element.label == anchor.label
+            XCTAssertTrue(sameAnchor, "\(mode) / \(screen): contrast retest restores the same semantic scroll anchor")
+            if !restored && !matched {
+                visible.append(finding)
+            }
+            if matched { visibleConfirmed += 1 }
+            let matchedFinding = matched ? RetainedFinding(
+                mode: record.mode, screen: record.screen, type: record.type,
+                identifier: record.identifier, label: record.label, elementType: record.elementType,
+                frame: [visibleFrame.minX, visibleFrame.minY, visibleFrame.width, visibleFrame.height].map(Double.init),
+                detail: rankedVisibleIssues.first?.1 ?? record.detail
+            ) : nil
+            saveVisibleContrastProof(
+                proofScreenshot,
+                tree: proofTree,
+                mode: mode,
+                screen: screen,
+                index: index,
+                identifier: record.identifier,
+                proof: VisibleContrastProof(
+                    raw: record,
+                    visibleFrame: [visibleFrame.minX, visibleFrame.minY, visibleFrame.width, visibleFrame.height].map(Double.init),
+                    matchedFinding: matchedFinding,
+                    scrollAnchorIdentifier: anchor.identifier,
+                    scrollAnchorLabel: anchor.label,
+                    originalScrollAnchorFrame: [anchor.frame.minX, anchor.frame.minY, anchor.frame.width, anchor.frame.height].map(Double.init),
+                    finalScrollAnchorFrame: [finalAnchorFrame.minX, finalAnchorFrame.minY, finalAnchorFrame.width, finalAnchorFrame.height].map(Double.init),
+                    scrollAnchorRestored: restored && sameAnchor
+                )
+            )
+        }
+        return ContrastVerification(retained: visible, visibleConfirmed: visibleConfirmed)
+    }
+
+    @MainActor private func contentViewport(_ app: XCUIApplication, scroll: XCUIElement) -> CGRect {
+        let appFrame = app.frame
+        let scrollFrame = scroll.frame.intersection(appFrame)
+        let navigationBar = app.navigationBars.allElementsBoundByIndex
+            .filter { !$0.frame.isEmpty && app.hittable($0) }
+            .max { $0.frame.maxY < $1.frame.maxY }
+        let navigationBottom = navigationBar.map { $0.frame.maxY } ?? scrollFrame.minY
+        let top = max(scrollFrame.minY, navigationBottom)
+        return CGRect(
+            x: scrollFrame.minX,
+            y: top,
+            width: scrollFrame.width,
+            height: max(0, scrollFrame.maxY - top)
+        )
+    }
+
+    @MainActor private func rootContentScrollView(
+        _ app: XCUIApplication,
+        identifier: String,
+        label: String,
+        elementType: UInt
+    ) -> XCUIElement? {
+        let appFrame = app.frame
+        let predicate = NSPredicate(format: "identifier == %@ AND label == %@", identifier, label)
+        return app.scrollViews.allElementsBoundByIndex
+            .filter { element in
+                let frame = element.frame
+                let containsCandidate = element.descendants(matching: .any).matching(predicate).allElementsBoundByIndex
+                    .contains { $0.elementType.rawValue == elementType }
+                return containsCandidate
+                    && frame.width >= appFrame.width - 24
+                    && frame.height >= 120
+                    && !frame.intersection(appFrame).isEmpty
+                    && app.hittable(element)
+            }
+            .max { $0.frame.height < $1.frame.height }
+    }
+
+    @MainActor private func resolveAuditElement(
+        _ root: XCUIElement,
+        identifier: String,
+        label: String,
+        elementType: UInt,
+        near frame: CGRect
+    ) -> XCUIElement? {
+        let predicate = NSPredicate(format: "identifier == %@ AND label == %@", identifier, label)
+        let matches = root.descendants(matching: .any).matching(predicate).allElementsBoundByIndex
+            .filter { $0.elementType.rawValue == elementType }
+        guard !matches.isEmpty else { return nil }
+        let ranked = matches.sorted { frameDistance($0.frame, frame) < frameDistance($1.frame, frame) }
+        if ranked.count > 1,
+           abs(frameDistance(ranked[0].frame, frame) - frameDistance(ranked[1].frame, frame)) < 0.5 {
+            return nil
+        }
+        return ranked.first
+    }
+
+    @MainActor private func visibleScrollAnchor(in scroll: XCUIElement, viewport: CGRect) -> ScrollAnchor? {
+        let candidates = scroll.descendants(matching: .any).allElementsBoundByIndex
+            .filter { element in
+                let frame = element.frame
+                return [.button, .staticText, .textField, .textView].contains(element.elementType)
+                    && frame.height > 0
+                    && viewport.contains(frame)
+            }
+        let ranked = candidates.sorted { lhs, rhs in
+            let lhsStableButton = lhs.elementType == .button && !lhs.identifier.isEmpty
+            let rhsStableButton = rhs.elementType == .button && !rhs.identifier.isEmpty
+            if lhsStableButton != rhsStableButton { return lhsStableButton }
+            return lhs.frame.minY < rhs.frame.minY
+        }
+        guard let element = ranked.first else { return nil }
+        return ScrollAnchor(element: element, identifier: element.identifier, label: element.label, frame: element.frame)
+    }
+
+    @MainActor private func scrollToVisible(
+        _ element: XCUIElement,
+        in scroll: XCUIElement,
+        viewport: CGRect,
+        app: XCUIApplication,
+        original: CGRect
+    ) -> Bool {
+        var previous = element.frame
+        for _ in 0..<24 {
+            let frame = element.frame
+            if !frame.isEmpty, viewport.contains(frame) { return true }
+            let reference = frame.isEmpty ? original : frame
+            let moveContentUp = reference.maxY > viewport.maxY
+            let distance = moveContentUp
+                ? reference.maxY - viewport.maxY
+                : viewport.minY - reference.minY
+            dragScroll(scroll, contentUp: moveContentUp, fraction: distance / max(viewport.height, 1) + 0.03)
+            _ = waitForStableHierarchy(app)
+            let current = element.frame
+            guard frameDistance(previous, current) >= 0.5 else { return false }
+            previous = current
+        }
+        return false
+    }
+
+    @MainActor private func restoreScrollAnchor(
+        _ anchor: ScrollAnchor,
+        in scroll: XCUIElement,
+        viewport: CGRect,
+        app: XCUIApplication
+    ) -> Bool {
+        var previous = anchor.element.frame
+        for _ in 0..<24 {
+            let frame = anchor.element.frame
+            if viewport.contains(frame), abs(frame.minY - anchor.frame.minY) < 2 { return true }
+            guard !frame.isEmpty else { return false }
+            let moveContentUp = frame.minY > anchor.frame.minY
+            let distance = abs(frame.minY - anchor.frame.minY)
+            dragScroll(scroll, contentUp: moveContentUp, fraction: distance / max(viewport.height, 1))
+            _ = waitForStableHierarchy(app)
+            let current = anchor.element.frame
+            guard frameDistance(previous, current) >= 0.5 else { return false }
+            previous = current
+        }
+        return false
+    }
+
+    @MainActor private func dragScroll(_ scroll: XCUIElement, contentUp: Bool, fraction: CGFloat) {
+        let travel = min(max(fraction, 0.003), 0.5)
+        let startY: CGFloat = contentUp ? 0.75 : 0.25
+        let endY = contentUp ? startY - travel : startY + travel
+        let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: startY))
+        let end = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: endY))
+        start.press(forDuration: 0.2, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+    }
+
+    private func frameDistance(_ lhs: CGRect, _ rhs: CGRect) -> CGFloat {
+        abs(lhs.minX - rhs.minX) + abs(lhs.minY - rhs.minY)
+            + abs(lhs.width - rhs.width) + abs(lhs.height - rhs.height)
+    }
+
+    @MainActor private func saveVisibleContrastProof(
+        _ screenshot: XCUIScreenshot,
+        tree: Data,
+        mode: String,
+        screen: String,
+        index: Int,
+        identifier: String,
+        proof: VisibleContrastProof
+    ) {
+        let safeID = identifier.replacingOccurrences(of: "/", with: "-")
+        let name = "A11Y-\(mode)-\(screen)-contrast-visible-\(index)-\(safeID)"
+        let screenshotAttachment = XCTAttachment(screenshot: screenshot)
+        screenshotAttachment.name = name
+        screenshotAttachment.lifetime = .keepAlways
+        add(screenshotAttachment)
+        let treeAttachment = XCTAttachment(data: tree, uniformTypeIdentifier: "public.plain-text")
+        treeAttachment.name = "\(name)-tree"
+        treeAttachment.lifetime = .keepAlways
+        add(treeAttachment)
+        let proofData = (try? JSONEncoder().encode(proof)) ?? Data()
+        let proofAttachment = XCTAttachment(data: proofData, uniformTypeIdentifier: "public.json")
+        proofAttachment.name = "\(name)-finding"
+        proofAttachment.lifetime = .keepAlways
+        add(proofAttachment)
+        if let directory = ProcessInfo.processInfo.environment["CENTRAID_UI_PROOF_DIR"] {
+            let base = URL(fileURLWithPath: directory).appendingPathComponent(name)
+            try? proofData.write(to: base.appendingPathExtension("json"))
+            try? screenshot.pngRepresentation.write(to: base.appendingPathExtension("png"))
+            try? String(decoding: tree, as: UTF8.self).write(to: base.appendingPathExtension("txt"), atomically: true, encoding: .utf8)
+        }
     }
 
     @MainActor private func audit(_ app: XCUIApplication, mode: String, screen: String, restore: (() -> Void)? = nil) {
@@ -1242,7 +1607,7 @@ final class AccessibilityAuditTests: XCTestCase {
             try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
         }
         var issues = 0
-        var flagged: [(XCUIAccessibilityAuditType, String, RetainedFinding)] = []
+        var flagged: [AuditFinding] = []
         for attempt in 0..<5 {
             flagged = []
             // BOUNDED BY CONSTRUCTION (#1202): every read of the app or of an issue's element is a query over
@@ -1256,6 +1621,7 @@ final class AccessibilityAuditTests: XCTestCase {
                     let id = snap?.identifier ?? ""
                     let label = snap?.label ?? ""
                     let frame = snap?.frame ?? .zero
+                    let elementType = snap?.elementType.rawValue ?? 0
                     print("A11Y-ISSUE|\(mode)|\(screen)|\(issue.auditType.rawValue)|\(issue.compactDescription)|id=\(id)|label=\(label)|type=\(snap?.elementType.rawValue ?? 0)|frame=\(frame)|\(issue.detailedDescription)")
                     let under = snap.map { $0.frame.height > 0 && $0.frame.maxY > appFrame.height - 96 } ?? true // no element: the audit could not place it, and the only unplaced contrast reads are of the blurred page under the band
                     if Self.exemptions.contains(where: { $0.matches(screen: screen, type: issue.auditType, id: id, label: label, frame: frame, in: appFrame, underBand: under, detail: issue.detailedDescription) }) {
@@ -1264,7 +1630,8 @@ final class AccessibilityAuditTests: XCTestCase {
                     print("A11Y-OPEN|\(mode)|\(screen)|\(issue.auditType.rawValue)|id=\(id)|label=\(label)|frame=\(frame)|\(issue.detailedDescription)")
                     let finding = RetainedFinding(
                         mode: mode, screen: screen, type: Self.typeName(issue.auditType), identifier: id,
-                        label: label, frame: [frame.minX, frame.minY, frame.width, frame.height].map(Double.init),
+                        label: label, elementType: elementType,
+                        frame: [frame.minX, frame.minY, frame.width, frame.height].map(Double.init),
                         detail: issue.detailedDescription
                     )
                     flagged.append((issue.auditType, "\(id)|\(label)", finding))
@@ -1293,6 +1660,16 @@ final class AccessibilityAuditTests: XCTestCase {
                 XCTFail("\(mode) / \(screen): \(error)")
             }
         }
+        let rawContrastCount = flagged.filter { $0.0 == .contrast }.count
+        let contrastFindings = flagged.filter { $0.0 == .contrast }
+        let contrastVerification = verifyVisibleContrastFindings(
+            app, findings: contrastFindings, mode: mode, screen: screen
+        )
+        flagged = flagged.filter { $0.0 != .contrast } + contrastVerification.retained
+        rawContrastCounts[mode, default: 0] += rawContrastCount
+        visibleContrastCounts[mode, default: 0] += contrastVerification.visibleConfirmed
+        print("A11Y-RAW-COUNT|\(mode)|\(screen)|contrast|\(rawContrastCount)")
+        print("A11Y-VISIBLE-CONFIRMED|\(mode)|\(screen)|contrast|\(contrastVerification.visibleConfirmed)")
         // THE TEXT-SIZE SWEEP IS CONFIRMED BEFORE IT COUNTS (#1202). `.dynamicType` changes the system's text size
         // under the app and reads what the app drew; a runner that is slow to relayout hands it a page it has
         // only half redrawn, and it reports whole pages of text as "partially unsupported": the same app failed

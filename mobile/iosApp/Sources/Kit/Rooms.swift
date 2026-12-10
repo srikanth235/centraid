@@ -545,4 +545,13 @@ extension View {
             self
         }
     }
+
+    @ViewBuilder
+    func clearBottomScrollEdge() -> some View {
+        if #available(iOS 26, *) {
+            scrollEdgeEffectHidden(true, for: .bottom)
+        } else {
+            self
+        }
+    }
 }

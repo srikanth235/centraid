@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// THE CONFIRM: the machine's `Confirm` (title, the one full sentence the copy
 /// table allows, the verb) in a `SheetRoom` the height of its words. **Destructive is
@@ -138,9 +139,6 @@ struct SheetRow: View {
     let onTap: () -> Void
 
     @Environment(\.isEnabled) private var enabled
-    @ScaledMetric(relativeTo: .body) private var labelInset: CGFloat = 1
-    @ScaledMetric(relativeTo: .footnote) private var detailInset: CGFloat = 1
-
     var body: some View {
         let ink = enabled ? (destructive ? StateColor.red.text : Surface.ink) : Surface.meta
         Button(action: onTap) {
@@ -157,19 +155,15 @@ struct SheetRow: View {
                         .accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(label)
-                        .kitType(.row)
-                        .foregroundStyle(ink)
+                    SheetRowText(text: label, role: KitType.row.role, color: ink)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(label)
                         // A SENTENCE WRAPS, never ends in an ellipsis (the Downloads sheet's choices).
-                        .fixedSize(horizontal: false, vertical: true)
                         .layoutPriority(1)
-                        .padding(.vertical, labelInset)
                     if !detail.isEmpty {
-                        Text(detail)
-                            .kitType(.meta)
-                            .foregroundStyle(Surface.body)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.vertical, detailInset)
+                        SheetRowText(text: detail, role: KitType.meta.role, color: Surface.body)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(detail)
                     }
                 }
                 Spacer(minLength: 0)
@@ -197,6 +191,38 @@ struct SheetRow: View {
         .buttonStyle(KitRowPress())
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier(identifier.isEmpty ? "kit-sheet-row" : identifier)
+    }
+}
+
+private struct SheetRowText: UIViewRepresentable {
+    let text: String
+    let role: String
+    let color: Color
+
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    func makeUIView(context: Context) -> UILabel {
+        let label = UILabel()
+        label.numberOfLines = 0
+        label.lineBreakMode = .byWordWrapping
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        label.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        label.isAccessibilityElement = false
+        label.adjustsFontForContentSizeCategory = true
+        return label
+    }
+
+    func updateUIView(_ label: UILabel, context: Context) {
+        label.text = text
+        label.font = Theme.uiFont(role, scheme, dynamicTypeSize)
+        label.textColor = UIColor(color)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UILabel, context: Context) -> CGSize? {
+        guard let width = proposal.width else { return nil }
+        let measured = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        return CGSize(width: min(width, measured.width), height: ceil(measured.height) + 2)
     }
 }
 
