@@ -606,12 +606,12 @@
     ],
     "overdue_tagged_read": [
       "overdue {tag} reminders",
-      "past-due tasks tagged {tag}",
-      "what {tag} tasks are past due?"
+      "overdue tasks tagged {tag}",
+      "which {tag} tasks are overdue?"
     ],
     "overdue_tagged_edit": [
       "shift overdue {tag} items to {ndate}",
-      "reschedule past-due {tag} tasks to {ndate}",
+      "reschedule overdue {tag} tasks to {ndate}",
       "move overdue {tag} todos to {ndate}"
     ],
     "account_bare_read": [
