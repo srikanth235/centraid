@@ -61,8 +61,8 @@
     <color name="centraid_state_green">#2B7B51</color>
     <color name="centraid_state_green_text">#2B7B51</color>
     <color name="centraid_state_green_tint">#E8F2EC</color>
-    <color name="centraid_state_red">#C8392F</color>
-    <color name="centraid_state_red_text">#C8392F</color>
+    <color name="centraid_state_red">#B52F26</color>
+    <color name="centraid_state_red_text">#B52F26</color>
     <color name="centraid_state_red_tint">#FDEDEB</color>
     <color name="centraid_list_blue">#1E72DC</color>
     <color name="centraid_list_graphite">#6E6B66</color>

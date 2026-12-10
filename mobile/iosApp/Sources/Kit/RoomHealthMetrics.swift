@@ -10,16 +10,23 @@ struct RoomHealthMetricsBlock: View {
 
     private var wide: [Centraid_Core_V1_RoomHealthMetric] { metrics.metrics.filter(\.wide) }
     private var small: [Centraid_Core_V1_RoomHealthMetric] { metrics.metrics.filter { !$0.wide } }
+    private var smallCardColumns: Int { dynamicTypeSize >= Theme.reflowSize ? 1 : 2 }
 
     var body: some View {
         VStack(spacing: 8) {
             ForEach(Array(wide.enumerated()), id: \.offset) { _, metric in
                 RoomHealthMetricCard(metric: metric, onTap: onTap)
             }
-            let columns = dynamicTypeSize >= Theme.reflowSize ? 1 : 2
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: columns), spacing: 8) {
-                ForEach(Array(small.enumerated()), id: \.offset) { _, metric in
-                    RoomHealthMetricCard(metric: metric, onTap: onTap)
+            VStack(spacing: 8) {
+                ForEach(Array(stride(from: 0, to: small.count, by: smallCardColumns)), id: \.self) { index in
+                    HStack(alignment: .top, spacing: 8) {
+                        RoomHealthMetricCard(metric: small[index], onTap: onTap)
+                        if smallCardColumns == 2, index + 1 < small.count {
+                            RoomHealthMetricCard(metric: small[index + 1], onTap: onTap)
+                        } else if smallCardColumns == 2 {
+                            Spacer(minLength: 0)
+                        }
+                    }
                 }
             }
         }
@@ -121,48 +128,53 @@ private struct RoomHealthMetricCard: View {
         let layout = stacked
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
             : AnyLayout(HStackLayout(alignment: .bottom, spacing: 8))
-        return Button { onTap(metric.selectorID) } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                head
-                layout {
-                    VStack(alignment: .leading, spacing: 2) {
-                        figure
-                        if !metric.typical.isEmpty || !metric.when.isEmpty { line }
-                    }
-                    if !stacked { Spacer(minLength: 8) }
-                    if metric.wide, !metric.sparkBp.isEmpty { spark }
-                }
-                if !metric.note.isEmpty {
-                    HStack(alignment: .center, spacing: 12) {
-                        Text(metric.note)
-                            .kitType(.meta)
-                            .foregroundStyle(Surface.meta)
-                        Spacer(minLength: 4)
-                        if metric.hasTake {
-                            Button { onTap(metric.take.selectorID) } label: {
-                                Text(metric.take.label)
-                                    .kitType(.meta)
-                                    .kitStrong()
-                                    .foregroundStyle(accent.text)
-                                    .frame(minHeight: 44)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .padding(.vertical, -12)
-                            .accessibilityIdentifier(metric.take.selectorID)
+        return VStack(alignment: .leading, spacing: 0) {
+            Button { onTap(metric.selectorID) } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                    head
+                    layout {
+                        VStack(alignment: .leading, spacing: 2) {
+                            figure
+                            if !metric.typical.isEmpty || !metric.when.isEmpty { line }
                         }
+                        if !stacked { Spacer(minLength: 8) }
+                        if metric.wide, !metric.sparkBp.isEmpty { spark }
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 14)
+                .padding(.top, 12)
+                .padding(.bottom, metric.note.isEmpty ? 12 : 6)
+                .contentShape(Rectangle())
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 12)
-            .background(Surface.card, in: RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .disabled(metric.selectorID.isEmpty)
+            .accessibilityIdentifier(metric.selectorID)
+            if !metric.note.isEmpty {
+                HStack(alignment: .center, spacing: 12) {
+                    Text(metric.note)
+                        .kitType(.meta)
+                        .foregroundStyle(Surface.meta)
+                        .accessibilityHidden(true)
+                    Spacer(minLength: 4)
+                    if metric.hasTake {
+                        Button { onTap(metric.take.selectorID) } label: {
+                            Text(metric.take.label)
+                                .kitType(.meta)
+                                .kitStrong()
+                                .foregroundStyle(accent.text)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier(metric.take.selectorID)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.bottom, 12)
+            }
         }
-        .buttonStyle(.plain)
-        .disabled(metric.selectorID.isEmpty)
-        .accessibilityLabel(metric.a11YLabel)
-        .accessibilityIdentifier(metric.selectorID)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Surface.card, in: RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous))
     }
 }

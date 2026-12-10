@@ -4,6 +4,7 @@ import SwiftUI
 struct RoomLeadChip: ToolbarContent {
     let key: Centraid_Core_V1_RoomKey
     let onTap: (String) -> Void
+    var accessibilityHidden = false
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
@@ -23,6 +24,7 @@ struct RoomLeadChip: ToolbarContent {
             }
             .accessibilityLabel(key.label)
             .accessibilityIdentifier(key.selectorID)
+            .accessibilityHidden(accessibilityHidden)
         }
     }
 }

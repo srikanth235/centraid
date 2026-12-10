@@ -6,6 +6,7 @@ struct DocPreviewView: View {
     let thumb: Centraid_Core_V1_RoomThumb
     var picturesOnly = false
     var textBottomInset: CGFloat = 0
+    var fitPicture = false
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.roomDocumentFile) private var documentFile
@@ -15,12 +16,15 @@ struct DocPreviewView: View {
     var body: some View {
         Group {
             if let picture {
-                ContentImage(path: picture)
+                ContentImage(path: picture, fit: fitPicture)
+                    .padding(fitPicture ? 10 : 0)
+                    .background(fitPicture ? Surface.card : Color.clear)
             } else if typeSize < Theme.reflowSize, !picturesOnly, let lines = lines ?? (thumb.text.isEmpty ? nil : thumb.text) {
                 Text(lines)
                     .kitType(.badge)
                     .foregroundStyle(Surface.body)
-                    .lineLimit(8)
+                    .lineLimit(4)
+                    .minimumScaleFactor(0.85)
                     .padding(10)
                     .padding(.bottom, textBottomInset)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

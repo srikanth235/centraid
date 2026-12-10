@@ -74,6 +74,17 @@ final class MiniAppRegressionTests: XCTestCase {
             launch()
             open(name)
             capture("\(name)-root-light")
+            if !["photos", "locker"].contains(name) {
+                let band = app.el("band/home")
+                for scroll in app.scrollViews.allElementsBoundByIndex
+                    where scroll.frame.width > app.frame.width * 0.7
+                        && scroll.frame.intersects(app.frame) {
+                    XCTAssertLessThanOrEqual(
+                        scroll.frame.maxY, band.frame.minY + 1,
+                        "\(name) scroll content ends above the floating controls"
+                    )
+                }
+            }
             if name == "locker" { continue }
             let tabs = app.buttons.allElementsBoundByIndex.map(\.identifier).filter { $0.hasPrefix("tab/") && !["tab/home", "tab/chat", "tab/backup"].contains($0) }
             for id in Array(Set(tabs)).sorted() {
@@ -232,6 +243,18 @@ final class MiniAppRegressionTests: XCTestCase {
         row.tap()
         XCTAssertTrue(app.staticTexts["Keep the receipt for the final leg"].firstMatch.waitForExistence(timeout: 10))
         capture("notes-confirmed-reopened")
+    }
+
+    @MainActor func testHealthMetricControlKeepsItsContext() {
+        launch(); open("health")
+        let exercise = app.buttons["metric/exercise_min"]
+        XCTAssertTrue(exercise.waitForExistence(timeout: 10))
+        XCTAssertTrue(exercise.label.contains("Exercise"))
+        XCTAssertTrue(exercise.label.contains("Typical"))
+        let sleep = app.buttons["metric/sleep_min"]
+        XCTAssertTrue(sleep.label.contains("Last night"))
+        XCTAssertTrue(sleep.label.contains("Within your typical"))
+        capture("health-metric-context")
     }
 
     @MainActor func testMoneyAnnouncesTheDayWithItsTotal() throws {

@@ -158,7 +158,10 @@ final class AccessibilityAuditTests: XCTestCase {
                     continue
                 }
                 XCTAssertEqual(moreTitle.label, root.name, "\(root.name) More sheet is titled with the app's name")
-                XCTAssertFalse(rootHeader.exists, "\(root.name) More hides the underlying page from accessibility")
+                XCTAssertTrue(
+                    waitUntil(timeout: 5) { !rootHeader.exists },
+                    "\(root.name) More hides the underlying page from accessibility"
+                )
                 guard moreTitle.label == root.name else {
                     dismissSheet(app)
                     try goHome(app)

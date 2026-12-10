@@ -57,14 +57,15 @@ extension EnvironmentValues {
 /// glass plate behind it.
 struct RootBarTitle: ToolbarContent {
     let title: String
+    var accessibilityHidden = false
     @Environment(\.overMedia) private var overMedia
 
     var body: some ToolbarContent {
         if #available(iOS 26, *) {
-            ToolbarItem(placement: .topBarLeading) { label }
+            ToolbarItem(placement: .topBarLeading) { label.accessibilityHidden(accessibilityHidden) }
                 .sharedBackgroundVisibility(.hidden)
         } else {
-            ToolbarItem(placement: .topBarLeading) { label }
+            ToolbarItem(placement: .topBarLeading) { label.accessibilityHidden(accessibilityHidden) }
         }
     }
 

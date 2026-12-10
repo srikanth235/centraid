@@ -138,6 +138,8 @@ struct SheetRow: View {
     let onTap: () -> Void
 
     @Environment(\.isEnabled) private var enabled
+    @ScaledMetric(relativeTo: .body) private var labelInset: CGFloat = 1
+    @ScaledMetric(relativeTo: .footnote) private var detailInset: CGFloat = 1
 
     var body: some View {
         let ink = enabled ? (destructive ? StateColor.red.text : Surface.ink) : Surface.meta
@@ -160,11 +162,14 @@ struct SheetRow: View {
                         .foregroundStyle(ink)
                         // A SENTENCE WRAPS, never ends in an ellipsis (the Downloads sheet's choices).
                         .fixedSize(horizontal: false, vertical: true)
+                        .layoutPriority(1)
+                        .padding(.vertical, labelInset)
                     if !detail.isEmpty {
                         Text(detail)
                             .kitType(.meta)
                             .foregroundStyle(Surface.body)
                             .fixedSize(horizontal: false, vertical: true)
+                            .padding(.vertical, detailInset)
                     }
                 }
                 Spacer(minLength: 0)
@@ -182,6 +187,7 @@ struct SheetRow: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
+            .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse + 8)
             .overlay(alignment: .bottom) {
                 Rectangle().fill(Surface.line).frame(height: CentraidGeometry.hairline).padding(.leading, 56)

@@ -110,7 +110,7 @@ struct RoomView: View {
     private var titleInContent: Bool { room.kind == .pushedPage && room.hasHeader && !ownsChrome && !compactBar }
 
     private var largeRootTitleInContent: Bool {
-        room.kind == .appPlace && room.hasHeader && !room.header.hasBack && !room.header.hasLead
+        room.key == "calendar" && room.kind == .appPlace && room.hasHeader && !room.header.hasBack && !room.header.hasLead
             && !room.header.title.isEmpty && bandTypeSize >= Theme.reflowSize
     }
 
@@ -306,6 +306,10 @@ struct RoomView: View {
             }
             roomBodyContent(readable: readable, search: searchResults)
                 .ignoresSafeArea(.container, edges: photoLibrary ? .bottom : [])
+            if !photoLibrary {
+                roomBottomChrome
+                    .readableColumn()
+                }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .overlay(alignment: .top) {
@@ -319,16 +323,18 @@ struct RoomView: View {
         .environment(\.proseCard, room.kind == .home)
         .modifier(CourtyardLanding(selector: room.hasHeader && room.header.hasLockup ? room.header.lockup.landedSelectorID : "", hasCard: hasSetupCard, onTap: callbacks.tap))
         .background((room.kind == .systemPlace || room.plainPage ? Surface.plainPage : Surface.page).ignoresSafeArea())
-        .navigationTitle(largeRootTitleInContent ? "" : room.header.title)
+        .navigationTitle(largeRootTitleInContent || moreMenuPresented ? "" : room.header.title)
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
         .toolbarBackground(photoLibrary ? .hidden : (largeLeadingTitle && !room.header.hasBack ? .visible : .automatic), for: .navigationBar)
         .toolbarBackground(room.kind == .systemPlace || room.plainPage ? Surface.plainPage : Surface.page, for: .navigationBar)
         .toolbarColorScheme(photoLibrary ? .dark : nil, for: .navigationBar)
         .toolbar {
-            if !lockedUp && !ownsChrome { roomToolbar(largeLeadingTitle: largeLeadingTitle) }
+            if !moreMenuPresented && !lockedUp && !ownsChrome {
+                roomToolbar(largeLeadingTitle: largeLeadingTitle)
+            }
         }
-        .toolbar(lockedUp || ownsChrome ? .hidden : .automatic, for: .navigationBar)
+        .toolbar(moreMenuPresented || lockedUp || ownsChrome ? .hidden : .automatic, for: .navigationBar)
         .safeAreaInset(edge: .top, spacing: 0) {
             // Home has no bar, and its lockup scrolls away: the page's colour stands under the
             // status bar so the widgets never run beneath the clock.
@@ -337,8 +343,10 @@ struct RoomView: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            roomBottomChrome
-                .readableColumn()
+            if photoLibrary {
+                roomBottomChrome
+                    .readableColumn()
+            }
         }
         .accessibilityHidden(moreMenuPresented)
         .sheet(isPresented: $moreMenuPresented) {
@@ -523,11 +531,15 @@ struct RoomView: View {
             RoomBackItem(back: header.back, round: titleInContent || room.kind == .editor, iconOnly: compactBar, onTap: callbacks.tap)
         }
         if !header.hasBack && header.hasLead {
-            RoomLeadChip(key: header.lead, onTap: callbacks.tap)
+            RoomLeadChip(
+                key: header.lead,
+                onTap: callbacks.tap,
+                accessibilityHidden: moreMenuPresented
+            )
         }
         if largeLeadingTitle && !header.hasBack && !header.hasLead && !header.title.isEmpty
             && !largeRootTitleInContent {
-            RootBarTitle(title: header.title)
+            RootBarTitle(title: header.title, accessibilityHidden: moreMenuPresented)
         }
     }
 
@@ -539,7 +551,11 @@ struct RoomView: View {
             }
         }
 
-        RoomTrailingKeys(keys: trailingKeys, onTap: callbacks.tap)
+        RoomTrailingKeys(
+            keys: trailingKeys,
+            onTap: callbacks.tap,
+            accessibilityHidden: moreMenuPresented
+        )
     }
 
     private var trailingKeys: [RoomTrailingKey] {
@@ -792,7 +808,7 @@ private struct RoomReadyContent: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     Group {
-                        if fixedControlSections {
+                        if eagerColumnContent {
                             VStack(spacing: 0) { columnContent }
                         } else {
                             LazyVStack(spacing: 0) { columnContent }
@@ -859,8 +875,9 @@ private struct RoomReadyContent: View {
         return false
     }
 
-    private var fixedControlSections: Bool {
+    private var eagerColumnContent: Bool {
         guard search == nil else { return false }
+        if blocks.contains(where: { if case .healthMetrics? = $0.kind { true } else { false } }) { return true }
         var hasChoice = false
         for block in blocks {
             guard case .section(let section)? = block.kind, section.style == .eyebrow,
@@ -1043,6 +1060,7 @@ enum RoomTrailingKey {
 struct RoomTrailingKeys: ToolbarContent {
     let keys: [RoomTrailingKey]
     let onTap: (String) -> Void
+    var accessibilityHidden = false
     @Environment(\.overMedia) private var overMedia
 
     var body: some ToolbarContent {
@@ -1066,6 +1084,7 @@ struct RoomTrailingKeys: ToolbarContent {
                     }
                 }
                 .mediaToolbarKey(overMedia)
+                .accessibilityHidden(accessibilityHidden)
                 .padding(.horizontal, toolbarInset(for: keys[index]))
             }
         }
@@ -1680,19 +1699,30 @@ private struct IndexRail: View {
     }
 
     var body: some View {
-        ViewThatFits(in: .vertical) {
-            rail.fixedSize(horizontal: false, vertical: true)
-            Menu {
-                ForEach(Array(letters.enumerated()), id: \.offset) { index, entry in
-                    Button(entry.letter) { pick(index) }
-                }
-            } label: {
-                Image(systemName: "list.bullet")
-                    .foregroundStyle(Surface.ink)
-                    .frame(minWidth: 44, minHeight: 44)
+        GeometryReader { geometry in
+            if CGFloat(letters.count) * rowHeight <= geometry.size.height {
+                rail
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+            } else {
+                jumpMenu
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
             }
-            .accessibilityLabel(KitWords.JUMP_TO_LETTER)
         }
+        .frame(width: max(railWidth + 2, 44))
+        .background(Surface.page)
+    }
+
+    private var jumpMenu: some View {
+        Menu {
+            ForEach(Array(letters.enumerated()), id: \.offset) { index, entry in
+                Button(entry.letter) { pick(index) }
+            }
+        } label: {
+            Image(systemName: "list.bullet")
+                .foregroundStyle(Surface.ink)
+                .frame(minWidth: 44, minHeight: 44)
+        }
+        .accessibilityLabel(KitWords.JUMP_TO_LETTER)
     }
 
     private var rail: some View {
@@ -1703,6 +1733,7 @@ private struct IndexRail: View {
                     .kitStrong()
                     .foregroundStyle(Surface.ink)
                     .frame(width: railWidth, height: rowHeight)
+                    .accessibilityHidden(true)
             }
         }
         .padding(.trailing, 2)

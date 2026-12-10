@@ -1564,6 +1564,7 @@ struct RoomFactsBlock: View {
 
 struct RoomChoiceBlock: View {
     @Environment(\.choiceInline) private var choiceInline
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let choice: Centraid_Core_V1_RoomChoice
     let callbacks: RoomCallbacks
 
@@ -1648,34 +1649,19 @@ struct RoomChoiceBlock: View {
                 .accessibilityIdentifier(choice.selectorID)
 
             case .chips:
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 4) {
-                        ForEach(choice.options, id: \.id) { option in
-                            KitChip(
-                                label: option.label,
-                                selected: option.selected,
-                                tight: true,
-                                filled: true,
-                                identifier: "\(choice.selectorID)-\(option.id)",
-                                action: { pick(option.id) }
-                            )
-                        }
+                KitWrapLayout(spacing: 4, lineSpacing: dynamicTypeSize >= Theme.reflowSize ? 8 : 4) {
+                    ForEach(choice.options, id: \.id) { option in
+                        KitChip(
+                            label: option.label,
+                            selected: option.selected,
+                            tight: dynamicTypeSize < Theme.reflowSize,
+                            filled: true,
+                            identifier: "\(choice.selectorID)-\(option.id)",
+                            action: { pick(option.id) }
+                        )
                     }
-                    .padding(.horizontal, CentraidGeometry.pageMargin)
-                    // CHIPS THAT DO NOT FIT ONE LINE WRAP ONTO THE NEXT (PersonEditor), none cut off at the edge.
-                    WrapLayout(spacing: 8) {
-                        ForEach(choice.options, id: \.id) { option in
-                            KitChip(
-                                label: option.label,
-                                selected: option.selected,
-                                filled: true,
-                                identifier: "\(choice.selectorID)-\(option.id)",
-                                action: { pick(option.id) }
-                            )
-                        }
-                    }
-                    .padding(.horizontal, CentraidGeometry.pageMargin)
                 }
+                .padding(.horizontal, CentraidGeometry.pageMargin)
 
             case .swatches:
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 8)], alignment: .leading, spacing: 8) {
@@ -1812,6 +1798,7 @@ struct RoomFigureBlock: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appAccent) private var accent
     @Environment(\.blockInCard) private var inCard
+    @Environment(\.isLargestText) private var largestText
 
     private var valueColor: Color {
         RoomToneStyle.color(figure.tone, scheme: scheme, accent: accent)
@@ -1834,9 +1821,8 @@ struct RoomFigureBlock: View {
 
     @ViewBuilder private var valueLine: some View {
         if !figure.valueParts.isEmpty {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) { partViews }
-                VStack(alignment: .leading, spacing: 2) { partViews }
+            KitWrapLayout(spacing: 8, lineSpacing: 2) {
+                partViews
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(figure.value)
@@ -1848,8 +1834,6 @@ struct RoomFigureBlock: View {
                 .foregroundStyle(valueColor)
         }
     }
-
-    @Environment(\.isLargestText) private var largestText
 
     private func figureColumn(_ column: Centraid_Core_V1_RoomFigureColumn) -> some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -1869,16 +1853,9 @@ struct RoomFigureBlock: View {
     /// AT THE LARGEST TEXT THE COLUMNS STACK, one to a line, the figure beside its name or, when the two
     /// do not share a line, under it: a figure is never cut across lines (the Money month's In, Out, Net).
     private func figureColumnStacked(_ column: Centraid_Core_V1_RoomFigureColumn) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                columnName(column)
-                Spacer(minLength: 8)
-                columnValue(column)
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                columnName(column)
-                columnValue(column)
-            }
+        KitWrapLayout(spacing: 8, lineSpacing: 2) {
+            columnName(column).fixedSize(horizontal: true, vertical: true)
+            columnValue(column).fixedSize(horizontal: true, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
@@ -2691,7 +2668,14 @@ private struct RoomDocCardView: View {
                     .aspectRatio(0.8, contentMode: .fit)
                     .overlay {
                         if let thumbLocation {
-                            ContentImage(path: thumbLocation.path, assetIdentifier: thumbLocation.assetIdentifier, targetEdge: 240)
+                            ContentImage(
+                                path: thumbLocation.path,
+                                assetIdentifier: thumbLocation.assetIdentifier,
+                                targetEdge: 240,
+                                fit: true
+                            )
+                            .padding(10)
+                            .background(Surface.card)
                         } else {
                             CentraidIconView(
                                 iconKey: card.glyph.icon,
@@ -2699,7 +2683,14 @@ private struct RoomDocCardView: View {
                                 size: 28
                             )
                         }
-                        if card.hasThumb { DocPreviewView(thumb: card.thumb, textBottomInset: card.badge.isEmpty ? 0 : 28) }
+                        if card.hasThumb {
+                            DocPreviewView(
+                                thumb: card.thumb,
+                                textBottomInset: card.badge.isEmpty ? 0 : 28,
+                                fitPicture: true
+                            )
+                            .accessibilityHidden(true)
+                        }
                     }
                     .clipShape(shape)
                     .overlay(alignment: .bottomLeading) {
