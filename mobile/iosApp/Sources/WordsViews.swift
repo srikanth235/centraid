@@ -290,6 +290,8 @@ struct WordsEntryView: View {
                         KitOutlineButton(label: state.anotherLabel) {
                             send(Self.event { $0.another = .init() })
                         }
+                        .environment(\.inChoiceStack, true)
+                        .background(Surface.card, in: KitPillShape())
                         .accessibilityIdentifier("words-another")
                     }
                     if !state.secondaryLabel.isEmpty {
