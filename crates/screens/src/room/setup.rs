@@ -33,7 +33,9 @@ const PAIR: &str = "courtyard:pair";
 const ROOMS: [u32; 4] = [ROOM_A, ROOM_B, ROOM_C, ROOM_D];
 
 /// The phone stores room A lists: the store key, the kind its Home tile counts, and its name.
-const STORES: [(&str, &str, fn(Locale) -> String); 5] = [
+type Name = fn(Locale) -> String;
+
+const STORES: [(&str, &str, Name); 5] = [
     ("calendar", "event", words::app_calendar),
     ("photos", "photo", words::app_photos),
     ("people", "person", words::app_people),
@@ -337,7 +339,6 @@ fn bar(at: usize, look: Look, next: bool) -> wire::RoomMark {
                 },
                 bar: true,
                 room,
-                ..wire::CourtyardMark::default()
             }),
             ..blocks::glyph("", "")
         })),
