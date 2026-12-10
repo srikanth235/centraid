@@ -2,6 +2,11 @@
   const out = (findings, extra) => {
     parent.postMessage({ boardCheck: Object.assign({ findings }, extra || {}) }, '*');
   };
+  const family = () => {
+    const frame = document.querySelector('x-dc > :is(div, main), body > :is(div, main)');
+    return (frame ? getComputedStyle(frame).fontFamily : 'Geist').split(',')[0].trim().replace(/^["']|["']$/g, '');
+  };
+  const query = () => '16px "' + family() + '"';
   const run = () => {
     const findings = [];
     const frame = document.querySelector('x-dc > :is(div, main), body > :is(div, main)');
@@ -133,11 +138,11 @@
       }
       return null;
     }
-    out([...new Set(findings)], { font: document.fonts.check('16px Geist') });
+    out([...new Set(findings)], { font: document.fonts.check(query()), fontFamily: family() });
   };
   const settle = () => {
     const ready = () => setTimeout(run, 50);
-    if (document.fonts && document.fonts.ready) document.fonts.load('16px Geist').then(() => document.fonts.ready).then(ready, ready);
+    if (document.fonts && document.fonts.ready) document.fonts.load(query()).then(() => document.fonts.ready).then(ready, ready);
     else ready();
   };
   if (document.readyState === 'complete') settle();

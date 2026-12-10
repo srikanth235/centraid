@@ -385,8 +385,13 @@ fn verdicts(dom: &str) -> Result<std::collections::BTreeMap<String, Vec<String>>
         if verdict["font"] == false {
             findings.insert(
                 0,
-                "Geist did not load, so text was measured in a fallback face (no network?)"
-                    .to_owned(),
+                format!(
+                    "{} did not load, so text was measured in a fallback face",
+                    verdict
+                        .get("fontFamily")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("Geist")
+                ),
             );
         }
         out.insert(name.clone(), findings);

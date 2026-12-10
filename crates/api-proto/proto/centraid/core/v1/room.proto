@@ -1193,6 +1193,7 @@ enum RoomRichSpanKind {
   // soft green wash, a removed one struck through in the meta colour.
   ROOM_RICH_SPAN_KIND_ADDED = 6;
   ROOM_RICH_SPAN_KIND_REMOVED = 7;
+  ROOM_RICH_SPAN_KIND_TRASHED = 8;
 }
 
 message RoomRichSpan {
@@ -1852,7 +1853,7 @@ message RoomNoteEditor {
   repeated RoomRichLine rich = 11;
   // The words alone, with no title line (a text document, whose name is its file's).
   bool body_only = 12;
-  // Drawn above the title: what the note is about ("About · Maya").
+  // Context chips precede the title; actionable tag chips follow it.
   repeated RoomChip chips = 13;
   // A star leads the line under the title.
   bool starred = 14;

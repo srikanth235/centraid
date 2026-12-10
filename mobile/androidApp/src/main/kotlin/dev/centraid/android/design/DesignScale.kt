@@ -9,6 +9,9 @@ public object CentraidScale {
     public const val ampmSize: Float = 8f
     public const val ampmWeight: Int = 500
     public const val ampmCaps: Boolean = false
+    public const val appTitleSize: Float = 28f
+    public const val appTitleWeight: Int = 500
+    public const val appTitleCaps: Boolean = false
     public const val badgeSize: Float = 11f
     public const val badgeWeight: Int = 600
     public const val badgeCaps: Boolean = false

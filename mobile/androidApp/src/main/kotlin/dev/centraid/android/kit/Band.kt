@@ -403,6 +403,9 @@ public fun AppBand(
      * and still pressable — a press is the member's way to start the unlock.
      */
     locked: Boolean = false,
+    homeSelectorId: String = "$app-band-home",
+    moreSelectorId: String = "$app-band-more",
+    tabSelectorId: (AppBandTab) -> String = { "$app-band-${it.key}" },
 ) {
     var placesOpen by remember { mutableStateOf(false) }
     val folded = segments.isNotEmpty() && !placesOpen
@@ -433,7 +436,7 @@ public fun AppBand(
         BandKey(
             iconKey = "Home",
             spoken = KitWords.BAND_HOME,
-            testTag = "$app-band-home",
+            testTag = homeSelectorId,
             onPress = onHome,
             alone = !folded && tabs.isEmpty() && onMore == null && searchKey == null,
         )
@@ -464,7 +467,7 @@ public fun AppBand(
                         label = tab.label,
                         selected = tab.selected && !locked,
                         locked = locked,
-                        testTag = "$app-band-${tab.key}",
+                        testTag = tabSelectorId(tab),
                         onPress = {
                             placesOpen = false
                             onSelect(tab.key)
@@ -477,7 +480,7 @@ public fun AppBand(
                         iconKey = "MoreHoriz",
                         label = KitWords.BAND_MORE,
                         selected = false,
-                        testTag = "$app-band-more",
+                        testTag = moreSelectorId,
                         onPress = onMore,
                         modifier = Modifier.weight(1f),
                     )

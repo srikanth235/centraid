@@ -49,11 +49,11 @@ public object CentraidCatalog {
      * — `SpringboardPolicy.SPRINGBOARD_ORDER` owns that.
      */
     public val apps: List<NativeApp> = listOf(
-        NativeApp(id = "notes", name = "Notes", desc = "Notes, notebooks and a journal.", iconKey = "Book", colorKey = "slate"),
-        NativeApp(id = "people", name = "People", desc = "Contacts and relationships.", iconKey = "AddressBook", colorKey = "violet"),
+        NativeApp(id = "notes", name = "Notes", desc = "Notes, notebooks and a journal.", iconKey = "FileText", colorKey = "slate"),
+        NativeApp(id = "people", name = "People", desc = "Contacts and relationships.", iconKey = "Users", colorKey = "violet"),
         NativeApp(id = "photos", name = "Photos", desc = "Browse and back up your photos.", iconKey = "Camera", colorKey = "amber"),
         NativeApp(id = "locker", name = "Locker", desc = "Private items behind a lock.", iconKey = "Lock", colorKey = "rose"),
-        NativeApp(id = "docs", name = "Docs", desc = "Read and organize your documents.", iconKey = "Folder", colorKey = "teal"),
+        NativeApp(id = "docs", name = "Docs", desc = "Read and organize your documents.", iconKey = "FileText", colorKey = "teal"),
         NativeApp(id = "calendar", name = "Calendar", desc = "Your events and invites.", iconKey = "Calendar", colorKey = "forest"),
         NativeApp(id = "reminders", name = "Reminders", desc = "Your tasks and lists.", iconKey = "Todo", colorKey = "pine"),
         NativeApp(id = "money", name = "Money", desc = "Spending, targets and cash flow.", iconKey = "Coin", colorKey = "indigo"),

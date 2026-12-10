@@ -641,10 +641,18 @@ final class AccessibilityAuditTests: XCTestCase {
         XCTAssertTrue(rowIsHittable, "the seeded note row is visible and can be opened")
         guard rowIsHittable else { return }
         row.tap()
+        let noteTitle = app.el("editor-title")
+        let tags = app.el("note-editor-tags")
+        XCTAssertTrue(noteTitle.waitForExistence(timeout: 10))
+        XCTAssertTrue(tags.waitForExistence(timeout: 10))
+        XCTAssertGreaterThanOrEqual(tags.frame.minY, noteTitle.frame.maxY)
+        let rendered = app.el("editor-rendered")
+        XCTAssertTrue(rendered.waitForExistence(timeout: 10))
+        rendered.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0)).withOffset(CGVector(dx: 0, dy: 8)).tap()
         XCTAssertTrue(app.el("editor-body").waitForExistence(timeout: 10))
         expectOrder(
             try readingOrder(app),
-            ["^Back to Notes$", "^Title$", "^Note$", "^Heading$", "^Bold$"],
+            ["^Back to Notes$", "^Title$", "^Note$", "^Checklist$", "^Text style$", "^Mention$"],
             flow: "open a note"
         )
     }
@@ -772,11 +780,8 @@ final class AccessibilityAuditTests: XCTestCase {
                 : nil
         }
 
-        // Home keeps its scroll position between visits. Reset near the top, then
-        // page toward the title until it is inside the real content viewport.
         func scrollTo() {
             if tile == nil || visibleTargetFrame() != nil { return }
-            for _ in 0..<4 { app.swipeDown() }
             var swipes = 0
             while visibleTargetFrame() == nil && swipes < 8 {
                 if title.exists && title.frame.midY < homeScroll.frame.minY {

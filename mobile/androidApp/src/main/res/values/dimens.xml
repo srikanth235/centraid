@@ -6,6 +6,7 @@
 -->
 <resources>
     <dimen name="centraid_text_ampm">8sp</dimen>
+    <dimen name="centraid_text_appTitle">28sp</dimen>
     <dimen name="centraid_text_badge">11sp</dimen>
     <dimen name="centraid_text_cell">10sp</dimen>
     <dimen name="centraid_text_group">12sp</dimen>
@@ -17,6 +18,7 @@
     <dimen name="centraid_text_title">34sp</dimen>
     <dimen name="centraid_radius_card">16dp</dimen>
     <integer name="centraid_weight_ampm">500</integer>
+    <integer name="centraid_weight_appTitle">500</integer>
     <integer name="centraid_weight_badge">600</integer>
     <integer name="centraid_weight_cell">500</integer>
     <integer name="centraid_weight_group">600</integer>

@@ -447,10 +447,14 @@ fn build_note_row(
 /// link. A title the rows do not hold yet (words not saved) is a plain link.
 fn rich_lines(b: &mut Build<'_>, id: Option<&str>, body: &str) -> Vec<wire::RoomRichLine> {
     let mut targets: BTreeMap<String, Option<(String, String, String)>> = BTreeMap::new();
+    let mut trashed = std::collections::BTreeSet::new();
     if let Some(id) = id
         && let Ok(rows) = b.run(&reads::MENTIONS, &Args::new().text("id", id))
     {
         for row in rows.rows {
+            if row.to_id.is_some() && row.target_kind.is_none() {
+                trashed.insert(row.wikilink.to_ascii_lowercase());
+            }
             let target = row
                 .to_id
                 .zip(row.target_kind)
@@ -497,6 +501,12 @@ fn rich_lines(b: &mut Build<'_>, id: Option<&str>, body: &str) -> Vec<wire::Room
                         Handler::Open(super::home::route_for_entity(kind, to_id)),
                     )
                 },
+            },
+            Some(None) if trashed.contains(&title.to_ascii_lowercase()) => rich_text::LinkTarget {
+                label: None,
+                kind: wire::RoomRichSpanKind::Trashed,
+                hue_key: String::new(),
+                selector_id: String::new(),
             },
             Some(None) => {
                 missing += 1;

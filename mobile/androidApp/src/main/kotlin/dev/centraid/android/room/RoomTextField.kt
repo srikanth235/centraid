@@ -8,6 +8,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -34,9 +36,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -116,6 +120,15 @@ internal fun RoomTextField(
         }
     }
     val focusRequester = remember(field.selector_id) { FocusRequester() }
+    val reveal = remember(field.selector_id) { BringIntoViewRequester() }
+    var focused by remember(field.selector_id) { mutableStateOf(false) }
+    val imeBottom = WindowInsets.ime.getBottom(LocalDensity.current)
+    LaunchedEffect(focused, field.note, fieldValue.text.isEmpty(), imeBottom) {
+        if (focused) {
+            androidx.compose.runtime.withFrameNanos { }
+            reveal.bringIntoView()
+        }
+    }
     LaunchedEffect(field.selector_id, field.focused) {
         if (field.focused) {
             runCatching { focusRequester.requestFocus() }
@@ -148,6 +161,7 @@ internal fun RoomTextField(
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .bringIntoViewRequester(reveal)
             .testTag(field.selector_id),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -212,6 +226,7 @@ internal fun RoomTextField(
                     .fillMaxWidth()
                     .padding(end = if (field.info_selector_id.isEmpty()) 0.dp else 32.dp)
                     .focusRequester(focusRequester)
+                    .onFocusChanged { focused = it.isFocused }
                     .testTag("${field.selector_id}-input")
                     .semantics {
                         if (field.label.isNotEmpty()) contentDescription = field.label

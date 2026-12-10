@@ -49,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -77,6 +78,7 @@ import androidx.compose.ui.unit.dp
 import centraid.core.v1.RoomAutosave
 import centraid.core.v1.RoomAutosavePhase
 import centraid.core.v1.RoomCanvasEvent
+import centraid.core.v1.RoomChip
 import centraid.core.v1.RoomNoteEdited
 import centraid.core.v1.RoomNoteEditor
 import centraid.core.v1.RoomNoteMentionCandidate
@@ -193,6 +195,8 @@ internal fun NoteEditorCanvas(
     var bodyValue by remember(selectorId) {
         mutableStateOf(TextFieldValue(text = editor.body, selection = TextRange(editor.body.length)))
     }
+    var bodyEditing by remember(selectorId) { mutableStateOf(editor.focused || bodyOnly || editor.body.isEmpty()) }
+    var bodyHadFocus by remember(selectorId) { mutableStateOf(false) }
     var lastTrigger by remember(selectorId) { mutableStateOf<DetectedNoteTrigger?>(null) }
 
 
@@ -208,6 +212,12 @@ internal fun NoteEditorCanvas(
     }
     LaunchedEffect(selectorId, editor.focused) {
         if (editor.focused && !editor.read_only) {
+            bodyEditing = true
+        }
+    }
+    LaunchedEffect(selectorId, bodyEditing) {
+        if (bodyEditing && !editor.read_only) {
+            androidx.compose.runtime.withFrameNanos { }
             runCatching { bodyFocus.requestFocus() }
         }
     }
@@ -293,23 +303,13 @@ internal fun NoteEditorCanvas(
                 NoteAutosaveStrip(autosave = autosave, onTap = onTap)
             }
 
+            NoteEditorContext(editor.chips)
             Column(
                 Modifier
                     .fillMaxWidth()
                     .padding(horizontal = KitGeometry.GUTTER),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                if (editor.chips.isNotEmpty()) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        editor.chips.forEach { chip ->
-                            if (chip.remove_selector_id.isEmpty() && chip.selector_id.isEmpty()) {
-                                dev.centraid.android.kit.StatusChipView(chip)
-                            } else {
-                                TagChip(chip, onTap)
-                            }
-                        }
-                    }
-                }
                 if (editor.read_only) {
                     if (!bodyOnly && editor.title.isNotEmpty()) {
                         KitText(
@@ -321,7 +321,9 @@ internal fun NoteEditorCanvas(
                                 .semantics { heading() },
                         )
                     }
-                    NoteReadOnlyBody(body = editor.body)
+                    NoteEditorTags(editor.chips, onTap)
+                    if (editor.rich.isNotEmpty()) RoomRichText(editor.rich, onTap)
+                    else KitText(editor.body, KitType.Row, Surface.ink)
                 } else {
                     if (!bodyOnly) {
                         Box(Modifier.fillMaxWidth()) {
@@ -346,37 +348,50 @@ internal fun NoteEditorCanvas(
                         }
                     }
 
-                    // A text document is typed on the same sheet of paper it is read on.
-                    val paper = if (bodyOnly) {
-                        Modifier.clip(RoundedCornerShape(22.dp)).background(Surface.card).padding(16.dp)
-                    } else {
-                        Modifier
-                    }
-                    Box(Modifier.fillMaxWidth().then(paper).heightIn(min = 140.dp).bringIntoViewRequester(caretReveal)) {
-                        if (bodyValue.text.isEmpty()) {
-                            KitText(KitWords.NOTE_EDITOR_BODY_HINT, KitType.Row, Surface.meta)
+                    NoteEditorTags(editor.chips, onTap)
+                    if (!bodyEditing && bodyValue.text.isNotEmpty() && editor.rich.isNotEmpty() && bodyValue.text == editor.body) {
+                        Box(Modifier.fillMaxWidth().clickable { bodyEditing = true }.testTag("$selectorId-rendered")) {
+                            RoomRichText(editor.rich, onTap)
                         }
-                        BasicTextField(
-                            value = bodyValue,
-                            onValueChange = { incoming ->
-                                val edited = incoming.text != bodyValue.text
-                                bodyValue = incoming
-                                emitEdit(titleValue.text, incoming.text)
-                                if (incoming.composition == null) {
-                                    checkTrigger(incoming, afterEdit = edited)
-                                }
-                            },
-                            textStyle = kitTextStyle(KitType.Row).copy(color = Surface.ink),
-                            onTextLayout = { bodyLayout = it },
-                            cursorBrush = SolidColor(notesAccent.fill),
-                            visualTransformation = markdownTransformation,
-                            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .focusRequester(bodyFocus)
-                                .testTag("$selectorId-body")
-                                .semantics { contentDescription = KitWords.NOTE_EDITOR_BODY },
-                        )
+                    } else {
+                        val paper = if (bodyOnly) {
+                            Modifier.clip(RoundedCornerShape(22.dp)).background(Surface.card).padding(16.dp)
+                        } else {
+                            Modifier
+                        }
+                        Box(Modifier.fillMaxWidth().then(paper).heightIn(min = 140.dp).bringIntoViewRequester(caretReveal)) {
+                            if (bodyValue.text.isEmpty()) {
+                                KitText(KitWords.NOTE_EDITOR_BODY_HINT, KitType.Row, Surface.meta)
+                            }
+                            BasicTextField(
+                                value = bodyValue,
+                                onValueChange = { incoming ->
+                                    val edited = incoming.text != bodyValue.text
+                                    bodyValue = incoming
+                                    emitEdit(titleValue.text, incoming.text)
+                                    if (incoming.composition == null) {
+                                        checkTrigger(incoming, afterEdit = edited)
+                                    }
+                                },
+                                textStyle = kitTextStyle(KitType.Row).copy(color = Surface.ink),
+                                onTextLayout = { bodyLayout = it },
+                                cursorBrush = SolidColor(notesAccent.fill),
+                                visualTransformation = markdownTransformation,
+                                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(bodyFocus)
+                                    .onFocusChanged {
+                                        if (it.isFocused) bodyHadFocus = true
+                                        else if (bodyHadFocus) {
+                                            bodyHadFocus = false
+                                            bodyEditing = false
+                                        }
+                                    }
+                                    .testTag("$selectorId-body")
+                                    .semantics { contentDescription = KitWords.NOTE_EDITOR_BODY },
+                            )
+                        }
                     }
                 }
             }
@@ -729,134 +744,23 @@ private fun wrapSelection(
 }
 
 @Composable
-private fun NoteReadOnlyBody(body: String) {
-    val notesAccent = appAccent("notes")
-    val lines = body.split("\n")
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .testTag("note-readonly-body"),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        lines.forEach { rawLine ->
-            val trimmed = rawLine.trimStart()
-            when {
-                trimmed.startsWith("# ") -> {
-                    KitText(
-                        text = trimmed.removePrefix("# "),
-                        rung = KitType.Section,
-                        color = Surface.ink,
-                        modifier = Modifier.padding(top = 4.dp).semantics { heading() },
-                    )
-                }
-                trimmed.startsWith("## ") -> {
-                    KitText(
-                        text = trimmed.removePrefix("## "),
-                        rung = KitType.Row,
-                        color = Surface.ink,
-                        modifier = Modifier.padding(top = 2.dp),
-                    )
-                }
-                trimmed.startsWith("- [x] ") || trimmed.startsWith("- [X] ") -> {
-                    NoteChecklistLine(
-                        text = trimmed.drop(6),
-                        checked = true,
-                        accentFill = notesAccent.fill,
-                    )
-                }
-                trimmed.startsWith("- [ ] ") -> {
-                    NoteChecklistLine(
-                        text = trimmed.drop(6),
-                        checked = false,
-                        accentFill = notesAccent.fill,
-                    )
-                }
-                trimmed.startsWith("- ") -> {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.Top,
-                    ) {
-                        KitText("•", KitType.Row, Surface.meta)
-                        Text(
-                            text = styleInlineMarkdown(
-                                text = trimmed.drop(2),
-                                accentText = notesAccent.text,
-                                accentTint = notesAccent.tint ?: Surface.fill,
-                                codeBg = Surface.fill,
-                            ),
-                            style = kitTextStyle(KitType.Row),
-                            color = Surface.ink,
-                        )
-                    }
-                }
-                rawLine.isBlank() -> Spacer(Modifier.size(6.dp))
-                else -> {
-                    Text(
-                        text = styleInlineMarkdown(
-                            text = rawLine,
-                            accentText = notesAccent.text,
-                            accentTint = notesAccent.tint ?: Surface.fill,
-                            codeBg = Surface.fill,
-                        ),
-                        style = kitTextStyle(KitType.Row),
-                        color = Surface.ink,
-                    )
-                }
-            }
+private fun NoteEditorContext(chips: List<RoomChip>) {
+    val context = chips.filter { it.selector_id.isEmpty() && it.remove_selector_id.isEmpty() }
+    if (context.isNotEmpty()) {
+        FlowRow(Modifier.padding(horizontal = KitGeometry.GUTTER), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            context.forEach { dev.centraid.android.kit.StatusChipView(it) }
         }
     }
 }
 
 @Composable
-private fun NoteChecklistLine(
-    text: String,
-    checked: Boolean,
-    accentFill: Color,
-) {
-    Row(
-        Modifier.fillMaxWidth().padding(vertical = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.Top,
-    ) {
-        Box(
-            Modifier
-                .padding(top = 1.dp)
-                .size(22.dp)
-                .clip(CircleShape)
-                .then(
-                    if (checked) {
-                        Modifier.background(accentFill)
-                    } else {
-                        Modifier.border(1.6.dp, Surface.border, CircleShape)
-                    },
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (checked) {
-                CentraidIcon("Check", tint = Color.White, size = 12.dp)
-            }
+private fun NoteEditorTags(chips: List<RoomChip>, onTap: (String) -> Unit) {
+    val tags = chips.filter { it.selector_id.isNotEmpty() || it.remove_selector_id.isNotEmpty() }
+    if (tags.isNotEmpty()) {
+        FlowRow(Modifier.testTag("note-editor-tags"), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            tags.forEach { TagChip(it, onTap) }
         }
-        Text(
-            text = text,
-            style = kitTextStyle(KitType.Row).copy(
-                textDecoration = if (checked) TextDecoration.LineThrough else TextDecoration.None,
-            ),
-            color = if (checked) Surface.meta else Surface.ink,
-            maxLines = 4,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
     }
-}
-
-private fun styleInlineMarkdown(
-    text: String,
-    accentText: Color,
-    accentTint: Color,
-    codeBg: Color,
-): AnnotatedString = buildAnnotatedString {
-    append(text)
-    applyMarkdownSpans(text, accentText, accentTint, codeBg)
 }
 
 private class MarkdownHighlightTransformation(

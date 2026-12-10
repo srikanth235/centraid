@@ -13,21 +13,7 @@ import androidx.compose.ui.unit.dp
 import dev.centraid.android.theme.centraidDark
 import dev.centraid.design.CentraidCatalog
 import dev.centraid.design.CentraidGeometry
-import dev.centraid.design.NativeAppMark
 
-/**
- * The Binding Layer app mark (#1020, wave A; v0 `kit/components/AppMark.tsx`).
- *
- * A quiet hue wash over the page with the single-tone shared icon stroke on it.
- * Both colours arrive already composited from
- * `cargo xtask design`, because `color-mix()` exists on
- * neither Compose nor SwiftUI and a blend computed twice is two blends.
- *
- * THE RADIUS IS A SHARE OF THE SIZE, not a token: an identity mark is a rounded
- * square whose silhouette has to hold at 22 and at 44, which no static radius
- * can do. Nothing else — no gradient, no gloss, no shadow, no identity-coloured
- * chrome beyond the chip wash.
- */
 @Composable
 public fun AppMark(
     appId: String,
@@ -36,13 +22,12 @@ public fun AppMark(
     muted: Boolean = false,
     mutedBackground: Color = Color.Transparent,
     mutedInk: Color = Color.Transparent,
+    filled: Boolean = false,
 ) {
     val app = appId
-    val marks = if (centraidDark()) CentraidCatalog.darkMarks else CentraidCatalog.lightMarks
-    val mark: NativeAppMark? = marks[app]
+    val accent = appAccent(app)
+    val dark = centraidDark()
     val iconKey = CentraidCatalog.byId[app]?.iconKey ?: return
-    // Between 14 and 16 like v0: a mark smaller than 14 loses the silhouette,
-    // and one larger than 16 crowds a 22pt chip.
     val iconSize = size.value.times(0.55f).toInt().coerceIn(14, 16).dp
     Box(
         modifier = modifier
@@ -50,8 +35,8 @@ public fun AppMark(
             .background(
                 color = when {
                     muted -> mutedBackground
-                    mark != null -> Color(mark.chipBackground)
-                    else -> Color.Transparent
+                    filled -> accent.fill
+                    else -> accent.tint ?: accent.wash(dark)
                 },
                 shape = RoundedCornerShape(
                     (size.value * CentraidGeometry.ICON_CHIP_RADIUS_RATIO).toFloat().dp,
@@ -63,8 +48,8 @@ public fun AppMark(
             iconKey = iconKey,
             tint = when {
                 muted -> mutedInk
-                mark != null -> Color(mark.markColor)
-                else -> Color.Unspecified
+                filled -> accent.onFill
+                else -> accent.text
             },
             size = iconSize,
         )

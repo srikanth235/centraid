@@ -235,6 +235,10 @@ ios_mark_share = 0.70
 size = 34
 weight = 600
 
+[type.appTitle]
+size = 28
+weight = 500
+
 # The hero title: the Locker item's and the Person's centred hero, one rung under the page title.
 [type.hero]
 size = 24
@@ -556,7 +560,7 @@ widgetAndroidRowFloor = 80
 id = "notes"
 name = "Notes"
 desc = "Notes, notebooks and a journal."
-icon_key = "Book"
+icon_key = "FileText"
 color_key = "slate"
 light_hue = "#3e6596"
 light_chip = "#e4e9ef"
@@ -569,7 +573,7 @@ dark_mark = "#7ea7dc"
 id = "people"
 name = "People"
 desc = "Contacts and relationships."
-icon_key = "AddressBook"
+icon_key = "Users"
 color_key = "violet"
 light_hue = "#7a5283"
 light_chip = "#ece7ec"
@@ -608,7 +612,7 @@ dark_mark = "#d48da2"
 id = "docs"
 name = "Docs"
 desc = "Read and organize your documents."
-icon_key = "Folder"
+icon_key = "FileText"
 color_key = "teal"
 light_hue = "#00707e"
 light_chip = "#dcebec"

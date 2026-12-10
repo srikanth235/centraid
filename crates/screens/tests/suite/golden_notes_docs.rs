@@ -289,3 +289,79 @@ fn a_document_whose_bytes_are_here_offers_share_and_one_that_is_not_offers_downl
     );
     assert!(!page.contains("header/menu/share"), "{page}");
 }
+
+#[test]
+fn note_rich_links_distinguish_live_missing_and_trashed_targets() {
+    fn editor(shown: &wire::RoomShown) -> &wire::RoomNoteEditor {
+        let room = shown.room.as_ref().expect("room");
+        let Some(wire::room::State::Ready(ready)) = &room.state else {
+            panic!("ready note");
+        };
+        ready
+            .blocks
+            .iter()
+            .find_map(|block| match &block.kind {
+                Some(wire::room_block::Kind::NoteEditor(editor)) => Some(editor),
+                _ => None,
+            })
+            .expect("editor")
+    }
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "rich-target-states");
+    let live = command(
+        &handle,
+        "note.create",
+        json!({"title": "Live plan", "body": "Here", "format": "markdown"}),
+        "live",
+    );
+    let old = command(
+        &handle,
+        "note.create",
+        json!({"title": "Old plan", "body": "Before", "format": "markdown"}),
+        "old",
+    );
+    let note = command(
+        &handle,
+        "note.create",
+        json!({"title": "Trip", "body": "Read [[Live plan]], [[Old plan]], and [[Unwritten]].\n- [ ] Pack", "format": "markdown"}),
+        "trip",
+    );
+    command(
+        &handle,
+        "entity.trash",
+        json!({"ids": [old["id"]]}),
+        "trash-old",
+    );
+    let route = format!("notes/note/{}", note["id"].as_str().expect("id"));
+    let shown = open(&handle, &route);
+    let rich = &editor(&shown).rich;
+    let span = |title: &str| {
+        rich.iter()
+            .flat_map(|line| &line.spans)
+            .find(|span| span.text == title)
+            .expect("link span")
+    };
+    assert_eq!(span("Live plan").kind, wire::RoomRichSpanKind::Link as i32);
+    assert!(
+        span("Live plan")
+            .selector_id
+            .contains(live["id"].as_str().expect("id"))
+    );
+    assert_eq!(
+        span("Unwritten").kind,
+        wire::RoomRichSpanKind::Missing as i32
+    );
+    assert!(!span("Unwritten").selector_id.is_empty());
+    assert_eq!(
+        span("Old plan").kind,
+        wire::RoomRichSpanKind::Trashed as i32
+    );
+    assert!(span("Old plan").selector_id.is_empty());
+    let checkbox = rich
+        .iter()
+        .find(|line| !line.toggle_selector_id.is_empty())
+        .expect("check");
+    send(&handle, &shown, tap(&checkbox.toggle_selector_id));
+    let reopened = open(&handle, &route);
+    assert!(editor(&reopened).rich.iter().any(|line| line.done));
+}

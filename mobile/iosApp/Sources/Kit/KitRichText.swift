@@ -165,7 +165,7 @@ struct KitRichText: View {
                 run.inlinePresentationIntent = intent
                 run.backgroundColor = Surface.fill
                 out += run
-            case .link, .mention, .missing:
+            case .link, .mention, .missing, .trashed:
                 let chipAccent = AppAccent(span.hueKey)
                 var run = AttributedString("\u{00A0}\(span.text)\u{00A0}")
                 run.font = semibold
@@ -173,6 +173,9 @@ struct KitRichText: View {
                 if span.kind == .missing {
                     run.foregroundColor = StateColor.red.text
                     run.backgroundColor = StateColor.red.tint
+                } else if span.kind == .trashed {
+                    run.foregroundColor = Surface.meta
+                    run.backgroundColor = Surface.fill
                 } else if span.hueKey.isEmpty {
                     run.foregroundColor = Surface.ink
                     run.backgroundColor = Surface.fill

@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -102,6 +103,7 @@ import kotlinx.coroutines.flow.map
 
 private val GRID_GAP = 2.dp
 private const val PHOTO_DISMISS_PULL_PX = 300f
+private const val PHOTO_TILE_MAX_DIMENSION = 512
 
 internal data class RoomPhotoContentResolver(
     val scopeKey: String,
@@ -458,18 +460,22 @@ internal fun PhotoGridCanvas(
             }
             val scrubber = grid.scrubber
             if (grid.library && scrubber != null && !grid.selecting) {
-                val info = state.layoutInfo.visibleItemsInfo
-                val last = info.lastOrNull()?.index ?: 0
-                val fromNewestTop = counts.take(last + 1).sum()
-                val visible = info.sumOf { counts.getOrElse(it.index) { 0 } }
+                val window by remember(state, counts, total) {
+                    derivedStateOf {
+                        val info = state.layoutInfo.visibleItemsInfo
+                        val last = info.lastOrNull()?.index ?: 0
+                        val fromNewestTop = counts.take(last + 1).sum()
+                        maxOf(total - fromNewestTop, 0) to info.sumOf { counts.getOrElse(it.index) { 0 } }
+                    }
+                }
                 Box(
                     Modifier.matchParentSize().padding(top = PHOTO_HEADER_INSET + 8.dp, bottom = 96.dp),
                     contentAlignment = Alignment.CenterEnd,
                 ) {
                     PhotoScrollIndicator(
                         total = total,
-                        topFromOldest = maxOf(total - fromNewestTop, 0),
-                        visible = visible,
+                        topFromOldest = window.first,
+                        visible = window.second,
                         a11yLabel = scrubber.a11y_label,
                         onDragging = { held -> if (held) awayState?.value = true },
                         onPosition = { fromOldest ->
@@ -578,7 +584,7 @@ private fun PhotoTileCell(
         contentAlignment = Alignment.Center,
     ) {
         if (imagePath != null) {
-            ContentImage(imagePath)
+            ContentImage(imagePath, maxDimension = PHOTO_TILE_MAX_DIMENSION)
         } else {
             val icon = when (tile.kind) {
                 RoomPhotoTileKind.ROOM_PHOTO_TILE_KIND_VIDEO -> "Play"
@@ -702,7 +708,7 @@ private fun PhotoViewerCanvas(
 
     Column(
         modifier
-            .fillMaxWidth()
+            .fillMaxSize()
             .graphicsLayer {
                 translationY = pull
                 alpha = 1f - (pull / 1500f).coerceAtMost(0.4f)
