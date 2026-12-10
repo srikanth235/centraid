@@ -950,8 +950,9 @@ internal fun RoomActionsBlock(
                     action.label,
                     style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
                     color = ink,
-                    maxLines = 1,
-                    modifier = Modifier.padding(horizontal = 12.dp),
+                    maxLines = if (rememberLargestText()) Int.MAX_VALUE else 1,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = if (rememberLargestText()) 10.dp else 0.dp),
                 )
             }
         }

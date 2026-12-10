@@ -617,7 +617,7 @@ struct ChatSetupView: View {
                     .overlay(CentraidIconView(iconKey: setup.icon, tint: warn ? StateColor.amber.text : Surface.ink, size: 24))
             }
             if setup.phase == .checking {
-                ProgressView()
+                KitSpinner(size: 36)
             }
             Text(setup.title)
                 .kitScaledFont(22, weight: .bold)

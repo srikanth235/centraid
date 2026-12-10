@@ -2368,8 +2368,8 @@ mod check_my_backup {
             .collect();
         let state = drawn(&Check::resting(true, Some((devices, Check::now_ms()))));
         for (row, (_, said)) in state.rows.iter().zip(reasons) {
-            assert_eq!(row.line, "Not checked.");
-            assert_eq!(row.detail, said);
+            assert_eq!(row.line, format!("Not checked. {said}"));
+            assert!(row.detail.is_empty());
             assert_eq!(row.tone, wire::BackupCheckTone::NotRun as i32);
         }
         assert_eq!(state.status.unwrap().sentence, "Nothing was checked.");
@@ -2584,6 +2584,15 @@ mod one_device_behind {
             data.destinations[0].held.split(" \u{b7} ").last(),
             Some("Full")
         );
+    }
+
+    #[test]
+    fn a_rollback_that_took_the_acknowledgements_still_names_the_device() {
+        let mut status = office(|d| d.rolled_back = true);
+        status.acked_at_ms = None;
+        let line = Page::open(status).data().line.expect("a line");
+        assert_eq!(line.status, "Office Mac has an older backup");
+        assert_eq!(line.sentence, line.status);
     }
 
     #[test]
