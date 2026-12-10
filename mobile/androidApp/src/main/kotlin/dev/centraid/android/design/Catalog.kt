@@ -395,6 +395,9 @@ public object CentraidCatalog {
             NativeIconPath(d = "M11 12l9-9", filled = false, evenOdd = false),
             NativeIconPath(d = "M17 6l3 3M14 9l3 3", filled = false, evenOdd = false),
         ),
+        "KeyboardHide" to listOf(
+            NativeIconPath(d = "M3 4h18v11H3zM7 8h.01M11 8h.01M15 8h.01M8 11.5h8M9 19l3 2 3-2", filled = false, evenOdd = false),
+        ),
         "Layers" to listOf(
             NativeIconPath(d = "m12 3 9 5-9 5-9-5 9-5zM3 12l9 5 9-5M3 16l9 5 9-5", filled = false, evenOdd = false),
         ),

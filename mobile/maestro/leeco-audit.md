@@ -1,6 +1,6 @@
 # Android audit follow-up on LeEco
 
-The draft PR contains fixes across all nine audited mini-apps, including inline Add Reminder and the full editor. Final LeEco checks passed both reminder flows, hardware Back, manual Vitals and opening search results in Calendar, Docs, People and Notes. Search and Photos Info improved in the recorded comparisons. Photo scrolling improved but remains uneven, and shared-list scrolling is still mixed. The report marks those performance limits as partial.
+The draft PR contains fixes across all nine audited mini-apps, including inline Add Reminder and the full editor. Final LeEco checks passed both reminder flows, hardware Back, manual Vitals and opening search results in Calendar, Docs, People and Notes. Search and Photos Info improved in the recorded comparisons. Photo scrolling improved but remains uneven, and shared-list scrolling is still mixed. The report marks those performance limits as partial. The Notes follow-up also corrects the Starred heading and badges, reduces excess section spacing, and aligns the editor background, floating toolbar and icons with the design. These changes passed physical LeEco checks.
 
 ## What changed
 
@@ -45,6 +45,8 @@ The draft PR contains fixes across all nine audited mini-apps, including inline 
 | P3 MON-03 · Money | Explain which totals include pending entries. | **Checked**. The saved pending income showed the explanation above the daily activity. |
 | P3 NAV-02 · Navigation | Size tabs for their labels, reserve touch width and allow overflow scrolling. | **Checked**. At 360 dp and font scale 1.35 the Android 16 emulator showed all the Money and Notes tab labels. The compact reminder layout also kept Notes above Undo after Next. |
 | Additional HOME · Home | Use the same surface for the shell tabs, Search and mini-app bars. Keep selected ink stronger. | **Checked**. Home, Chat and Backup use the light bar shared with Search. The selected tab keeps darker ink. Checked all three destinations on the LeEco. |
+| P2 NOT-02 · Notes | Use the light editor surface, floating rounded formatting bar, hash tag key and keyboard-hide icon. | **Checked**. LeEco screenshots show the light writing surface and rounded toolbar above the keyboard and at the foot of the saved editor. Tag and hide-keyboard icons match the reference. |
+| P2 NOT-03 · Notes | Align section icons and headings, use compact heading spacing and align badges with titles. | **Checked**. The Starred icon and label are vertically centred together. Section headings use compact spacing. Checklist counts and tag badges align with each note title. |
 
 ## Interaction timings
 
@@ -109,6 +111,8 @@ Search result opening failed in all four initial detail attempts on the first op
 The final package passed physical LeEco actions through both reminder flows, the keyboard Next action, hardware Back from four app roots, selection dismissal, the measurement menu and manual Vitals. Locker deliberately refuses screen capture. Its wording was checked in the accessibility tree, while privacy on return was checked with a disposable emulator credential.
 
 The local PR gate passed. Android, iOS and mobile-jvm CI passed. The repository CI gate failed only in cargo-deny, which reports the inherited Cargo.lock versions serde 1.0.229 and serde_core 1.0.229 as yanked. This PR does not change Cargo.lock. The local toolchain lacked cargo-deny and actionlint, so those checks were skipped locally. The CI policy check itself passed.
+
+The Notes follow-up compares blank and saved editors and Notes Home against the light boards. It checks the light writing surface, floating formatting bar above and below the keyboard, tag and keyboard icons, Starred heading alignment, section spacing and right-hand checklist counts.
 
 
 ## Method and limits

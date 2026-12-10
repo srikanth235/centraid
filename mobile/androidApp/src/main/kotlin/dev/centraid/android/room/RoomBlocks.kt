@@ -515,6 +515,8 @@ internal fun RoomSectionBlock(
     onCanvas: (RoomCanvasEvent) -> Unit = {},
     bringIntoViewBottomInset: Dp = 0.dp,
 ) {
+    val noteList = LocalAppAccentId.current.removePrefix("app.") == "notes" &&
+        section.selector_id in setOf("section/starred", "section/notes", "section/starters")
     if (section.style == RoomSectionStyle.ROOM_SECTION_STYLE_CARD) {
         RoomCardSectionBlock(section, onTap, onChange, modifier, onCanvas, bringIntoViewBottomInset)
         return
@@ -522,7 +524,11 @@ internal fun RoomSectionBlock(
     Column(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = KitGeometry.GUTTER, vertical = 6.dp)
+            .padding(horizontal = KitGeometry.GUTTER, vertical = if (noteList) 0.dp else 6.dp)
+            .then(
+                if (!noteList && section.style == RoomSectionStyle.ROOM_SECTION_STYLE_TITLE && section.heading.isNotEmpty())
+                    Modifier.padding(top = 12.dp) else Modifier,
+            )
             .testTag(section.selector_id.ifEmpty { "block-section" }),
     ) {
         if (section.heading.isNotEmpty() || section.trailing != null || section.trailing_after != null) {
@@ -533,11 +539,12 @@ internal fun RoomSectionBlock(
                         CentraidIcon(section.icon, tint = section.headingInk(Surface.ink), size = 16.dp, modifier = Modifier.padding(end = 6.dp))
                     }
                     when (section.style) {
-                        RoomSectionStyle.ROOM_SECTION_STYLE_TITLE -> KitText(
-                            section.heading,
-                            KitType.Section,
-                            section.headingInk(Surface.ink),
-                            headModifier.padding(top = 12.dp).semantics { heading() },
+                        RoomSectionStyle.ROOM_SECTION_STYLE_TITLE -> Text(
+                            text = section.heading,
+                            style = kitTextStyle(if (noteList) KitType.Meta else KitType.Section)
+                                .copy(fontWeight = FontWeight.SemiBold),
+                            color = section.headingInk(Surface.ink),
+                            modifier = headModifier.semantics { heading() },
                         )
                         RoomSectionStyle.ROOM_SECTION_STYLE_DAY -> Text(
                             section.heading,
@@ -576,7 +583,7 @@ internal fun RoomSectionBlock(
                 }
             }
             if (stacked) {
-                Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp)) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = if (noteList) 14.dp else 0.dp).padding(top = 8.dp, bottom = 6.dp)) {
                     if (section.heading.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) { headline(Modifier) }
                     if (section.count_label.isNotEmpty() || section.trailing != null || section.trailing_after != null) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { tail(Modifier) }
@@ -584,7 +591,7 @@ internal fun RoomSectionBlock(
                 }
             } else {
                 Row(
-                    Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = if (noteList) 14.dp else 0.dp).padding(top = 8.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (section.heading.isNotEmpty()) headline(Modifier.weight(1f)) else Spacer(Modifier.weight(1f))

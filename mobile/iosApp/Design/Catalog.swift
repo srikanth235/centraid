@@ -381,6 +381,9 @@ public enum CentraidCatalog {
             CentraidIconPath(d: "M11 12l9-9", filled: false, evenOdd: false),
             CentraidIconPath(d: "M17 6l3 3M14 9l3 3", filled: false, evenOdd: false),
         ],
+        "KeyboardHide": [
+            CentraidIconPath(d: "M3 4h18v11H3zM7 8h.01M11 8h.01M15 8h.01M8 11.5h8M9 19l3 2 3-2", filled: false, evenOdd: false),
+        ],
         "Layers": [
             CentraidIconPath(d: "m12 3 9 5-9 5-9-5 9-5zM3 12l9 5 9-5M3 16l9 5 9-5", filled: false, evenOdd: false),
         ],

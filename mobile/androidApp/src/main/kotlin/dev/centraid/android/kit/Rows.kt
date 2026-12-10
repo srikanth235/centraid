@@ -223,11 +223,16 @@ public fun CentraidRow(
             // title (#1202), so the figure keeps its width: beside it the title was left a few
             // letters wide and the figure was cut.
             if (!chipUnderFigure && !stackTrailing) {
-                chips.forEach { chip -> StatusChipView(chip, Modifier.padding(start = 8.dp)) }
+                chips.forEach { chip -> StatusChipView(chip, Modifier.align(Alignment.Top).padding(start = 8.dp, top = 2.dp)) }
             }
             if (!stackTrailing && (trailing.isNotEmpty() || pending)) {
                 // THE FIGURE: right-aligned, with its sub-label under it.
-                Column(Modifier.padding(start = 8.dp), horizontalAlignment = Alignment.End) {
+                Column(
+                    Modifier.padding(start = 8.dp).then(
+                        if (trailingTone == RoomTone.ROOM_TONE_ACCENT && !trailingFigure) Modifier.align(Alignment.Top) else Modifier,
+                    ),
+                    horizontalAlignment = Alignment.End,
+                ) {
                     TrailingFigure(Alignment.End)
                 }
             }
