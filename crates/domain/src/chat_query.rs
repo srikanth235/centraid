@@ -237,8 +237,23 @@ struct Field {
 
 fn field(kind: &ChatKind, key: &str, source: &Source) -> Result<Field> {
     if matches!(key, "title" | "text" | "query") {
+        let expr = if key == "title" {
+            source.title.to_owned()
+        } else {
+            match kind.id {
+                "note" => format!(
+                    "coalesce({},'') || ' ' || coalesce(t.body,'')",
+                    source.title
+                ),
+                "task" | "event" => format!(
+                    "coalesce({},'') || ' ' || coalesce(t.description,'')",
+                    source.title
+                ),
+                _ => source.title.to_owned(),
+            }
+        };
         return Ok(Field {
-            expr: source.title.to_owned(),
+            expr,
             ty: "text",
             unit: None,
         });

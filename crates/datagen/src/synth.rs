@@ -1777,34 +1777,91 @@ fn build_day1_notes_docs(
                         ceix_hits: Vec::new(),
                         state,
                         catalog_override: None,
-                        target_ir: format!("chat(find(note, body=\"{}\"))", escape_ir_str(note)),
+                        target_ir: format!("chat(find(note, query=\"{}\"))", escape_ir_str(note)),
                         standard_catalog: true,
                         pre_grounded: None,
                     });
                 }
             }
             2 => {
-                // Clean note reads without bogus tag=.
+                // Clean note reads: created=@d1, updated=@d1 (edited/modified), or query="...".
                 let state = SessionState {
                     scope_app: Some("notes".to_owned()),
                     ..SessionState::default()
                 };
-                if (i / 6) % 2 == 0 {
-                    let user_text = match (i / 12) % 2 {
-                        0 => format!("any notes from {dt}?"),
-                        _ => format!("show my notes from {dt}"),
-                    };
-                    let grounded = grounder.ground_with_catalog(
-                        &user_text,
-                        &[],
-                        &state,
-                        catalog,
-                        &[],
-                        None,
-                        FIXED_TZ,
-                        Some(FIXED_NOW_ISO),
-                    );
-                    if grounded.values.iter().any(|v| v.kind == ValueKind::Date) {
+                match (i / 6) % 3 {
+                    0 => {
+                        let user_text = match (i / 18) % 2 {
+                            0 => format!("any notes from {dt}?"),
+                            _ => format!("show my notes from {dt}"),
+                        };
+                        let grounded = grounder.ground_with_catalog(
+                            &user_text,
+                            &[],
+                            &state,
+                            catalog,
+                            &[],
+                            None,
+                            FIXED_TZ,
+                            Some(FIXED_NOW_ISO),
+                        );
+                        if grounded.values.iter().any(|v| v.kind == ValueKind::Date) {
+                            out.push(RawExample {
+                                slice: Slice::S1,
+                                pair: None,
+                                thread_id: None,
+                                turn_index: None,
+                                user_text,
+                                ocr_lines: Vec::new(),
+                                image_card: None,
+                                ceix_hits: Vec::new(),
+                                state,
+                                catalog_override: None,
+                                target_ir: "find(note, created=@d1)".to_owned(),
+                                standard_catalog: true,
+                                pre_grounded: Some(grounded),
+                            });
+                        }
+                    }
+                    1 => {
+                        let user_text = match (i / 18) % 2 {
+                            0 => format!("notes I updated {dt}"),
+                            _ => format!("show notes modified {dt}"),
+                        };
+                        let grounded = grounder.ground_with_catalog(
+                            &user_text,
+                            &[],
+                            &state,
+                            catalog,
+                            &[],
+                            None,
+                            FIXED_TZ,
+                            Some(FIXED_NOW_ISO),
+                        );
+                        if grounded.values.iter().any(|v| v.kind == ValueKind::Date) {
+                            out.push(RawExample {
+                                slice: Slice::S1,
+                                pair: None,
+                                thread_id: None,
+                                turn_index: None,
+                                user_text,
+                                ocr_lines: Vec::new(),
+                                image_card: None,
+                                ceix_hits: Vec::new(),
+                                state,
+                                catalog_override: None,
+                                target_ir: "find(note, updated=@d1)".to_owned(),
+                                standard_catalog: true,
+                                pre_grounded: Some(grounded),
+                            });
+                        }
+                    }
+                    _ => {
+                        let user_text = match (i / 18) % 3 {
+                            0 => format!("pull up my {note} note"),
+                            1 => format!("find my note about {note}"),
+                            _ => format!("search my notes for {note}"),
+                        };
                         out.push(RawExample {
                             slice: Slice::S1,
                             pair: None,
@@ -1816,31 +1873,11 @@ fn build_day1_notes_docs(
                             ceix_hits: Vec::new(),
                             state,
                             catalog_override: None,
-                            target_ir: "find(note, created=@d1)".to_owned(),
+                            target_ir: format!("find(note, query=\"{}\")", escape_ir_str(note)),
                             standard_catalog: true,
-                            pre_grounded: Some(grounded),
+                            pre_grounded: None,
                         });
                     }
-                } else {
-                    let user_text = match (i / 12) % 2 {
-                        0 => format!("pull up my {note} note"),
-                        _ => format!("find my note about {note}"),
-                    };
-                    out.push(RawExample {
-                        slice: Slice::S1,
-                        pair: None,
-                        thread_id: None,
-                        turn_index: None,
-                        user_text,
-                        ocr_lines: Vec::new(),
-                        image_card: None,
-                        ceix_hits: Vec::new(),
-                        state,
-                        catalog_override: None,
-                        target_ir: format!("find(note, body=\"{}\")", escape_ir_str(note)),
-                        standard_catalog: true,
-                        pre_grounded: None,
-                    });
                 }
             }
             3 => {
@@ -2882,7 +2919,7 @@ fn build_hard_contrastives(
                     ceix_hits: vec![hit(&format!("nt-dq-{i}"), "note", note, true)],
                     state: state.clone(),
                     catalog_override: None,
-                    target_ir: format!("find(note, body=\"{}\")", escape_ir_str(note)),
+                    target_ir: format!("find(note, query=\"{}\")", escape_ir_str(note)),
                     standard_catalog: true,
                     pre_grounded: None,
                 });
@@ -4218,9 +4255,60 @@ fn build_s6_multistep_chains(
         let dt = pick(pool.natural_dates, i);
         let event = pick(pool.events, i);
         let note = pick(pool.notes, i);
+        let task = pick(pool.tasks, i);
+        let task_title = capitalize_first(task);
+        let tag = pick(pool.tags, i);
         let city = pick(pool.places, i);
 
-        match i % 4 {
+        match i % 5 {
+            4 => {
+                let user_text = match (i / 5) % 2 {
+                    0 => format!("add a task to {task} {dt} and tag it {tag}"),
+                    _ => format!("remind me to {task} {dt} and tag it {tag}"),
+                };
+                let state = SessionState {
+                    scope_app: Some("reminders".to_owned()),
+                    ..SessionState::default()
+                };
+                let mut grounded = grounder.ground_with_catalog(
+                    &user_text,
+                    &[],
+                    &state,
+                    catalog,
+                    &[],
+                    None,
+                    FIXED_TZ,
+                    Some(FIXED_NOW_ISO),
+                );
+                for op in ["tag.add", "task.add"] {
+                    if !grounded.candidate_ops.iter().any(|c| c == op) {
+                        grounded.candidate_ops.retain(|c| c != op);
+                        grounded.candidate_ops.insert(0, op.to_owned());
+                        grounded.candidate_ops.truncate(8);
+                    }
+                }
+                if grounded.values.iter().any(|v| v.kind == ValueKind::Date) {
+                    out.push(RawExample {
+                        slice: Slice::S6,
+                        pair: None,
+                        thread_id: None,
+                        turn_index: None,
+                        user_text,
+                        ocr_lines: Vec::new(),
+                        image_card: None,
+                        ceix_hits: Vec::new(),
+                        state,
+                        catalog_override: None,
+                        target_ir: format!(
+                            "do(task.add(title=\"{}\", due=@d1), tag.add(id=$1, label=\"{}\"))",
+                            escape_ir_str(&task_title),
+                            escape_ir_str(tag)
+                        ),
+                        standard_catalog: true,
+                        pre_grounded: Some(grounded),
+                    });
+                }
+            }
             0 => {
                 let user_text = match (i / 4) % 3 {
                     0 => format!("schedule {event} with {person} {dt} and invite them"),
@@ -4779,39 +4867,74 @@ fn build_s10_vision_ocr(
                 });
             }
             _ => {
-                let raw_lines = [
-                    format!("NOTE: {note}"),
-                    format!("TODO: {task_title}"),
-                    format!("DUE: {dt}"),
-                ];
-                let ocr_lines: Vec<String> =
-                    raw_lines.iter().map(|l| inject_ocr_noise(l, rng)).collect();
-                let state = SessionState {
-                    scope_app: Some("reminders".to_owned()),
-                    ..SessionState::default()
-                };
-                let user_text = match (i / 5) % 2 {
-                    0 => format!("Add a task from this card to {task}"),
-                    _ => format!("{lead} remind me to {task} from this note card"),
-                };
-                out.push(RawExample {
-                    slice: Slice::S10,
-                    pair: None,
-                    thread_id: None,
-                    turn_index: None,
-                    user_text,
-                    ocr_lines,
-                    image_card: Some((CardKind::NoteCard, format!("NOTE {note}"))),
-                    ceix_hits: Vec::new(),
-                    state,
-                    catalog_override: None,
-                    target_ir: format!(
-                        "do(task.add(title=\"{}\", due=@d1))",
-                        escape_ir_str(&task_title)
-                    ),
-                    standard_catalog: true,
-                    pre_grounded: None,
-                });
+                if (i / 5) % 2 == 0 {
+                    let code = 1200 + (i * 73) % 8500;
+                    let raw_lines = [format!("INFO: {note}"), format!("CODE: {code}")];
+                    let ocr_lines: Vec<String> =
+                        raw_lines.iter().map(|l| inject_ocr_noise(l, rng)).collect();
+                    let body_text = raw_lines.join(" ");
+                    let note_phrase = match pool.split_tag {
+                        "tr" => "save this card as a note",
+                        "va" => "create a note from this photo",
+                        _ => "store this card in my notes",
+                    };
+                    out.push(RawExample {
+                        slice: Slice::S10,
+                        pair: None,
+                        thread_id: None,
+                        turn_index: None,
+                        user_text: note_phrase.to_owned(),
+                        ocr_lines,
+                        image_card: Some((CardKind::NoteCard, format!("NOTE {note}"))),
+                        ceix_hits: Vec::new(),
+                        state: SessionState {
+                            scope_app: Some("notes".to_owned()),
+                            ..SessionState::default()
+                        },
+                        catalog_override: None,
+                        target_ir: format!(
+                            "do(note.create(title=\"{}\", body=\"{}\"))",
+                            escape_ir_str(note),
+                            escape_ir_str(&body_text)
+                        ),
+                        standard_catalog: true,
+                        pre_grounded: None,
+                    });
+                } else {
+                    let raw_lines = [
+                        format!("NOTE: {note}"),
+                        format!("TODO: {task_title}"),
+                        format!("DUE: {dt}"),
+                    ];
+                    let ocr_lines: Vec<String> =
+                        raw_lines.iter().map(|l| inject_ocr_noise(l, rng)).collect();
+                    let state = SessionState {
+                        scope_app: Some("reminders".to_owned()),
+                        ..SessionState::default()
+                    };
+                    let user_text = match (i / 10) % 2 {
+                        0 => format!("Add a task from this card to {task}"),
+                        _ => format!("{lead} remind me to {task} from this note card"),
+                    };
+                    out.push(RawExample {
+                        slice: Slice::S10,
+                        pair: None,
+                        thread_id: None,
+                        turn_index: None,
+                        user_text,
+                        ocr_lines,
+                        image_card: Some((CardKind::NoteCard, format!("NOTE {note}"))),
+                        ceix_hits: Vec::new(),
+                        state,
+                        catalog_override: None,
+                        target_ir: format!(
+                            "do(task.add(title=\"{}\", due=@d1))",
+                            escape_ir_str(&task_title)
+                        ),
+                        standard_catalog: true,
+                        pre_grounded: None,
+                    });
+                }
             }
         }
     }

@@ -212,11 +212,18 @@ fn action_gloss(decl: &ActionDecl, op: &str) -> String {
 
 fn action_card_from_decl(decl: &ActionDecl, op: String) -> ActionCard {
     let has_id_slot = decl.input.iter().any(|f| !f.minted && f.name == "id");
+    let has_ids_slot = decl.input.iter().any(|f| !f.minted && f.name == "ids");
     let fields: Vec<FieldCard> = decl
         .input
         .iter()
         .filter(|f| !f.minted && (f.required || !is_chat_hidden_field(f.name, has_id_slot)))
-        .map(|f| infer_action_field(decl, f))
+        .map(|f| {
+            let mut card = infer_action_field(decl, f);
+            if has_id_slot && has_ids_slot && card.name == "id" {
+                card.required = true;
+            }
+            card
+        })
         .collect();
 
     let destructive = matches!(decl.confirm, Confirm::Outlined | Confirm::Owner)
@@ -290,10 +297,13 @@ fn read_card_from_kind(kind: &ChatKind) -> ReadCard {
             name: "updated".to_owned(),
             field_type: FieldType::Date,
             required: false,
-            cue: None,
+            cue: Some("edited,modified".to_owned()),
         });
     }
     for f in kind.fields {
+        if matches!(f.name, "body" | "description") {
+            continue;
+        }
         let (field_type, cue) = match f.kind {
             "date" => {
                 let cue = if kind.id == "task" && f.name == "completed" {

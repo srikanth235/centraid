@@ -334,6 +334,8 @@ fn canonical_filter_name<'a>(kind: &str, name: &'a str) -> &'a str {
             "person" => "last_contacted",
             _ => name,
         }
+    } else if matches!(name, "body" | "description") {
+        "query"
     } else {
         name
     }
