@@ -306,10 +306,6 @@ struct RoomView: View {
             }
             roomBodyContent(readable: readable, search: searchResults)
                 .ignoresSafeArea(.container, edges: photoLibrary ? .bottom : [])
-            if !photoLibrary {
-                roomBottomChrome
-                    .readableColumn()
-                }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .overlay(alignment: .top) {
@@ -326,7 +322,7 @@ struct RoomView: View {
         .navigationTitle(largeRootTitleInContent || moreMenuPresented ? "" : room.header.title)
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
-        .toolbarBackground(photoLibrary ? .hidden : (largeLeadingTitle && !room.header.hasBack ? .visible : .automatic), for: .navigationBar)
+        .toolbarBackground(photoLibrary ? .hidden : .automatic, for: .navigationBar)
         .toolbarBackground(room.kind == .systemPlace || room.plainPage ? Surface.plainPage : Surface.page, for: .navigationBar)
         .toolbarColorScheme(photoLibrary ? .dark : nil, for: .navigationBar)
         .toolbar {
@@ -342,11 +338,11 @@ struct RoomView: View {
                 Color.clear.frame(height: 0).background(Surface.page.ignoresSafeArea(edges: .top))
             }
         }
+        // THE CONTENT SCROLLS UNDER THE BAND (#1284): the chrome is an inset, so a list ends a band's height
+        // above the foot and shows through the clear gaps around the band's glass, never a page-coloured strip.
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if photoLibrary {
-                roomBottomChrome
-                    .readableColumn()
-            }
+            roomBottomChrome
+                .readableColumn()
         }
         .accessibilityHidden(moreMenuPresented)
         .sheet(isPresented: $moreMenuPresented) {
@@ -1172,44 +1168,66 @@ struct RoomFilterButton: View {
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.overMedia) private var overMedia
+    @State private var menuOpen = false
+    @State private var sheetOpen = false
+    @State private var sheetAfterMenu = false
+
+    private var opensSheetItself: Bool { filter.hasFilters && filter.menu.sections.isEmpty }
 
     var body: some View {
-        Menu {
-            if filter.filtering, !filter.clearSelectorID_p.isEmpty {
-                Section {
-                    Button(KitWords.DISMISS) { onTap(filter.clearSelectorID_p) }
-                        .accessibilityIdentifier(filter.clearSelectorID_p)
-                }
-            }
-            if filter.hasMenu {
-                RoomMenuContent(menu: filter.menu, onTap: onTap)
-            }
+        Button {
+            if opensSheetItself { sheetOpen = true } else { menuOpen = true }
         } label: {
             CentraidIconView(
-                iconKey: filter.icon.isEmpty ? "Filter" : filter.icon,
+                iconKey: "Filter",
                 tint: overMedia ? Color.white : Theme.color("text", scheme),
                 size: 18,
                 solid: filter.filtering
             )
+            .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // ANCHORED UNDER ITS KEY (#1284): the system menu grew out of the key over the title in the
+        // same row; a popover with its arrow on top always opens below the bar.
+        .popover(isPresented: $menuOpen, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+            KitMenuList(menu: filter.menu) { item in
+                if item.opensFilters {
+                    sheetAfterMenu = true
+                    menuOpen = false
+                } else {
+                    menuOpen = false
+                    onTap(item.selectorID)
+                }
+            }
+            .presentationCompactAdaptation(.popover)
+        }
+        .onChange(of: menuOpen) { _, open in
+            if !open, sheetAfterMenu {
+                sheetAfterMenu = false
+                sheetOpen = true
+            }
+        }
+        .sheet(isPresented: $sheetOpen) {
+            OptionSheet(title: filter.filters.title) {
+                RoomMenuBlock(menu: filter.filters) { selector in
+                    if selector == filter.clearSelectorID_p { sheetOpen = false }
+                    onTap(selector)
+                }
+            }
+            .accessibilityIdentifier(filter.filters.selectorID)
         }
         .accessibilityIdentifier(filter.hasMenu ? filter.menu.selectorID : "room-filter-menu")
         .accessibilityLabel(filterAccessibilityLabel)
         .headerKeyTarget()
     }
 
-    /// The menu's section headings are core-authored and describe the choices
-    /// this control opens (for example, the calendar's view selector).
+    /// The headings Rust wrote for the menu and the sheet ("Filter, Sort"); the kit's word when there are none.
     var filterAccessibilityLabel: String {
-        let headings = filter.menu.sections
-            .map(\.heading)
-            .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        if !headings.isEmpty {
-            return headings.joined(separator: ", ")
-        }
-        return filter.menu.sections
-            .flatMap(\.items)
-            .first(where: { !$0.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })?
-            .label ?? KitWords.SELECT
+        let headings = (filter.hasFilters ? [filter.filters.title] : [])
+            + filter.menu.sections.map(\.heading)
+        let named = headings.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        return named.isEmpty ? KitWords.FILTER : named.joined(separator: ", ")
     }
 }
 
@@ -1455,14 +1473,10 @@ private struct RoomBandBar: View {
         }
     }
 
-    /// SCROLLED AWAY FROM THE NEWEST, THE BAND IS THE TAB KEY AND THE ZOOM SWITCH ALONE (the board's), so
-    /// "Months" has the width it needs; the keys come back at the foot.
-    private var zoomOnly: Bool { collapsed && zoom != nil }
-
     private var appBand: some View {
         BandGlassGroup(spacing: BandMetrics.groupSpacing) {
             HStack(spacing: BandMetrics.plateGap) {
-                if !band.homeSelectorID.isEmpty, !zoomOnly {
+                if !band.homeSelectorID.isEmpty {
                     BandKey(
                         iconKey: "Home",
                         spoken: KitWords.BAND_HOME,
@@ -1470,33 +1484,25 @@ private struct RoomBandBar: View {
                         action: { onTap(band.homeSelectorID) }
                     )
                 }
-                if collapsed, let current = band.tabs.first(where: { $0.selected }) ?? band.tabs.first {
-                    BandKey(
-                        iconKey: current.icon,
-                        spoken: current.label,
-                        identifier: current.selectorID,
-                        action: { onTap(current.selectorID) }
+                if collapsed, let zoom {
+                    KitSegmented(
+                        options: [
+                            (key: Centraid_Core_V1_RoomPhotoZoom.years, label: KitWords.PHOTO_YEARS),
+                            (key: Centraid_Core_V1_RoomPhotoZoom.months, label: KitWords.PHOTO_MONTHS),
+                            (key: Centraid_Core_V1_RoomPhotoZoom.all, label: KitWords.PHOTO_ALL),
+                        ],
+                        selected: zoom,
+                        identifier: "photo-grid-zoom",
+                        segmentID: { zoom, _ in
+                            switch zoom {
+                            case .years: return "years"
+                            case .months: return "months"
+                            case .all, .unspecified, .UNRECOGNIZED: return "all"
+                            }
+                        },
+                        onSelect: onZoom
                     )
-                    if let zoom {
-                        KitSegmented(
-                            options: [
-                                (key: Centraid_Core_V1_RoomPhotoZoom.years, label: KitWords.PHOTO_YEARS),
-                                (key: Centraid_Core_V1_RoomPhotoZoom.months, label: KitWords.PHOTO_MONTHS),
-                                (key: Centraid_Core_V1_RoomPhotoZoom.all, label: KitWords.PHOTO_ALL),
-                            ],
-                            selected: zoom,
-                            identifier: "photo-grid-zoom",
-                            segmentID: { zoom, _ in
-                                switch zoom {
-                                case .years: return "years"
-                                case .months: return "months"
-                                case .all, .unspecified, .UNRECOGNIZED: return "all"
-                                }
-                            },
-                            onSelect: onZoom
-                        )
-                        .frame(maxWidth: .infinity)
-                    }
+                    .frame(maxWidth: .infinity)
                 } else if !band.tabs.isEmpty || band.hasMore || !band.moreSelectorID.isEmpty {
                     HStack(spacing: BandMetrics.groupGutter) {
                         ForEach(folded ? band.tabs.filter(\.selected) : band.tabs, id: \.selectorID) { tab in
@@ -1522,7 +1528,7 @@ private struct RoomBandBar: View {
                     .frame(maxWidth: .infinity)
                     .bandGround(Capsule(), solid: "bgElev")
                 }
-                if !band.searchSelectorID.isEmpty, !zoomOnly {
+                if !band.searchSelectorID.isEmpty {
                     BandKey(
                         iconKey: "Search",
                         spoken: KitWords.SEARCH,
@@ -1803,32 +1809,6 @@ private struct RoomActionBarView: View {
     }
 }
 
-private struct PhotoStatusGround: UIViewRepresentable {
-    final class Ground: UIView {
-        private let strip = UIView()
-
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            guard let window else { return }
-            if strip.superview == nil {
-                strip.backgroundColor = UIColor(Surface.page)
-                addSubview(strip)
-            }
-            let edge = convert(CGPoint(x: 0, y: window.safeAreaInsets.top), from: window).y
-            strip.frame = CGRect(x: 0, y: 0, width: bounds.width, height: min(bounds.height, max(0, edge)))
-        }
-
-        override func safeAreaInsetsDidChange() {
-            super.safeAreaInsetsDidChange()
-            setNeedsLayout()
-        }
-    }
-
-    func makeUIView(context: Context) -> Ground { Ground() }
-    func updateUIView(_ view: Ground, context: Context) { view.setNeedsLayout() }
-}
-
-
 struct PhotoHeaderScrim: View {
     let subtitle: String
 
@@ -1839,7 +1819,6 @@ struct PhotoHeaderScrim: View {
                 VStack(spacing: 0) {
                     Surface.tile.opacity(0.7)
                         .frame(height: headerHeight + geometry.size.height)
-                        .overlay { PhotoStatusGround() }
                     LinearGradient(
                         colors: [Surface.tile.opacity(0.7), .clear],
                         startPoint: .top,
