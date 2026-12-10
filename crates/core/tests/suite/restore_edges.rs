@@ -182,6 +182,35 @@ fn an_old_phone_learns_it_moved_at_its_first_contact() {
     assert_eq!(again.code(), wire::ErrorCode::VaultMoved, "{again}");
 }
 
+/// **A CLAIM THAT LANDED AND AN INSTALL THAT FAILED IS SAID AS BOTH, AND THE NEXT RESTORE FINISHES
+/// IT** (`RestoreUnfinished`, `.claude/skills/backup/harness.md`). The debug-only marker file in the
+/// shelf fails the install on the phone's own disk; the claim on the gateway is real.
+#[test]
+fn a_claim_that_landed_with_the_install_refused_is_unfinished_and_a_second_restore_finishes_it() {
+    let _guard = backup_memory_lock();
+    let gateway = gateway();
+    let old_dir = tempfile::tempdir().expect("a directory");
+    let old = phone(old_dir.path());
+    pair(&old, &gateway);
+    note(&old, "Before", "written before the move");
+    drain(&old, at_home());
+    let new_dir = tempfile::tempdir().expect("a directory");
+    let marker = new_dir.path().join("centraid-dev-restore-adopt-fail");
+    std::fs::write(&marker, b"").expect("the marker is written");
+
+    let unfinished = restore(new_dir.path(), &gateway);
+    assert!(unfinished.vaults.is_empty(), "{unfinished:?}");
+    assert_eq!(unfinished.unclaimed.len(), 1, "{unfinished:?}");
+    assert!(unfinished.unclaimed[0].claimed, "{unfinished:?}");
+    assert_eq!(gateway.writer(&vault_id()).0, 2, "the claim landed");
+    assert!(published_vaults(new_dir.path()).is_empty());
+
+    std::fs::remove_file(&marker).expect("the marker goes");
+    let finished = restore(new_dir.path(), &gateway);
+    assert_eq!(finished.vaults.len(), 1, "{finished:?}");
+    assert!(finished.unclaimed.is_empty(), "{finished:?}");
+}
+
 fn published_vaults(dir: &std::path::Path) -> Vec<String> {
     let mut found = Vec::new();
     for entry in std::fs::read_dir(dir).expect("lists") {
@@ -884,10 +913,63 @@ fn after_a_restore_only_what_is_new_is_sent() {
         "{owed:?}"
     );
     assert!(owed.previews_back <= owed.previews_total, "{owed:?}");
+    // PHOTOS ASKS WHICH OF ITS PHOTOS STILL SHOW A PREVIEW ALONE: both, each once, in the order
+    // asked; a hash the vault does not hold is not owed. Loading one original takes it off.
+    let unknown = vec![9_u8; 32];
+    let photo_hash = hex::decode(&photo_handle.content_hash).expect("hex");
+    let gone_hash = hex::decode(&gone_handle.content_hash).expect("hex");
+    let restore_state = |hashes: Vec<Vec<u8>>| {
+        let wire::response::Kind::RestoreState(state) = ask(
+            &phone,
+            wire::request::Kind::RestoreState(wire::RestoreStateRequest {
+                content_hashes: hashes,
+            }),
+        ) else {
+            panic!("a restore state answers");
+        };
+        state
+    };
+    let owed_now = restore_state(vec![
+        gone_hash.clone(),
+        photo_hash.clone(),
+        gone_hash.clone(),
+        unknown.clone(),
+    ]);
+    assert_eq!(
+        owed_now.progress,
+        Some(owed),
+        "the same counts as the status"
+    );
+    assert_eq!(
+        owed_now.not_back,
+        vec![gone_hash.clone(), photo_hash.clone()]
+    );
+    let wire::response::Kind::FetchOriginal(loaded) = ask(
+        &phone,
+        wire::request::Kind::FetchOriginal(wire::FetchOriginalRequest {
+            content_hash: photo_hash.clone(),
+        }),
+    ) else {
+        panic!("a fetch answers");
+    };
+    assert_eq!(loaded.outcome, wire::FetchOutcome::Landed as i32);
+    let after_load = restore_state(vec![gone_hash.clone(), photo_hash.clone()]);
+    assert_eq!(after_load.not_back, vec![gone_hash.clone()]);
+    assert_eq!(
+        after_load
+            .progress
+            .map(|p| (p.originals_total, p.originals_back)),
+        Some((2, 1))
+    );
     drain(&phone, at_home());
     assert!(
         status(&phone).restoring.is_none(),
         "every original is back, so nothing is owed"
+    );
+    assert_eq!(
+        restore_state(vec![gone_hash, photo_hash, unknown]),
+        wire::RestoreStateResponse::default(),
+        "no restore is owed, so nothing is said"
     );
     let backed = status(&phone);
     assert_eq!(

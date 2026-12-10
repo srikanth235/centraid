@@ -1203,6 +1203,11 @@ impl Scan<'_> {
     }
 
     fn adopt_locked(&self, staged: &Staged, paired: &GrantedToken) -> Result<wire::RestoredVault> {
+        if super::dev_adopt::fails(&staged.file) {
+            return Err(CoreError::from(centraid_vault::VaultError::DiskFull {
+                context: "installing the restored vault".to_owned(),
+            }));
+        }
         self.preserve_local(staged)?;
         let kept = staged.file.with_file_name(HELD);
         let aside = Aside::take(&kept)?;

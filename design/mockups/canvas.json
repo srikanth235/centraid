@@ -745,22 +745,6 @@
       "x": 1410,
       "y": 70840
     },
-    "BackupPhoneFull.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "4 · This phone is too full to back up (#1188)",
-      "w": 390,
-      "x": 8000,
-      "y": 940
-    },
-    "BackupPhoneFullDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "4 · This phone is too full to back up (#1188) · dark",
-      "w": 390,
-      "x": 8000,
-      "y": 940
-    },
     "BackupRefusing.dc.html": {
       "h": 844,
       "page": "light",
@@ -872,22 +856,6 @@
       "w": 390,
       "x": 7520,
       "y": 4700
-    },
-    "BackupStatusWrap.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "Backup: status wraps beneath the row",
-      "w": 390,
-      "x": 5640,
-      "y": 19720
-    },
-    "BackupStatusWrapDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "Backup: status wraps beneath the row · dark",
-      "w": 390,
-      "x": 5640,
-      "y": 19720
     },
     "BackupTooLarge.dc.html": {
       "h": 844,
@@ -7142,7 +7110,6 @@
     "ChatDeleteDark.dc.html",
     "BackupBehind.dc.html",
     "BackupBehindFull.dc.html",
-    "BackupPhoneFull.dc.html",
     "BackupRolledBack.dc.html",
     "BackupCheckRunning.dc.html",
     "BackupCheck.dc.html",
@@ -7172,7 +7139,6 @@
     "RestoreNewer.dc.html",
     "BackupWaiting.dc.html",
     "BackupBacklog.dc.html",
-    "BackupStatusWrap.dc.html",
     "BackupCheckKept.dc.html",
     "BackupCheckFailed.dc.html",
     "RestoreWorking.dc.html",

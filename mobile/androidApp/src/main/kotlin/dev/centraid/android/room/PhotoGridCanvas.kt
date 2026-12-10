@@ -592,7 +592,7 @@ private fun PhotoTileCell(
             Box(
                 Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(start = 6.dp, top = 6.dp, bottom = 6.dp, end = if (tile.selected) 36.dp else 6.dp)
+                    .padding(start = 6.dp, top = 6.dp, bottom = 6.dp, end = if (tile.selected || tile.original_coming) 36.dp else 6.dp)
                     .clip(RoundedCornerShape(6.dp))
                     .background(scrim)
                     .padding(horizontal = 6.dp, vertical = 2.dp),
@@ -613,6 +613,21 @@ private fun PhotoTileCell(
                 contentAlignment = Alignment.Center,
             ) {
                 CentraidIcon("Star", tint = Color.White, size = 12.dp, solid = true)
+            }
+        }
+
+        if (tile.original_coming) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(start = 6.dp, top = 6.dp, bottom = 6.dp, end = if (tile.selected || tile.existing) 36.dp else 6.dp)
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(Surface.page.copy(alpha = 0.8f))
+                    .testTag("${tile.selector_id}-original-coming"),
+                contentAlignment = Alignment.Center,
+            ) {
+                CentraidIcon("ArrowDown", tint = Surface.ink, size = 12.dp)
             }
         }
 
@@ -925,6 +940,26 @@ private fun PhotoViewerCanvas(
                 color = if (viewer.slideshow) fg.copy(alpha = 0.85f) else Surface.meta,
                 modifier = Modifier.padding(horizontal = KitGeometry.GUTTER),
             )
+        }
+
+        val load = viewer.original_load
+        if (!viewer.slideshow && viewer.original_note.isNotEmpty() && load != null) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                KitText(viewer.original_note, KitType.Meta, Surface.meta, Modifier.weight(1f))
+                Text(
+                    load.label,
+                    style = kitTextStyle(KitType.Meta).copy(fontWeight = FontWeight.SemiBold),
+                    color = Surface.ink,
+                    modifier = Modifier
+                        .clickable { onTap(load.selector_id) }
+                        .padding(vertical = 14.dp)
+                        .testTag(load.selector_id),
+                )
+            }
         }
 
         if (!viewer.slideshow && detailsOpen) {

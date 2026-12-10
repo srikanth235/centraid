@@ -153,11 +153,9 @@ fn a_gateway_that_refuses_an_upload_as_too_large_says_so() {
     rig.pass();
     let data = rig.page();
     assert_eq!(data.destinations[0].held, "Refused a file as too large");
-    assert!(
-        data.reason
-            .starts_with("Office Mac refused a file as over its "),
-        "{}",
-        data.reason
+    assert_eq!(
+        data.reason,
+        "Office Mac refused a file as over its 4.1 MB limit. Update Centraid on this phone and on Office Mac, then back up again."
     );
     assert_eq!(data.condition, wire::BackupCondition::Attention as i32);
 }
@@ -225,9 +223,10 @@ fn another_phone_taking_the_vault_leaves_this_one_read_only() {
         "the pass is told the vault moved"
     );
     let data = rig.page();
-    assert!(
-        sentence(&data).starts_with("Moved to another phone"),
-        "{data:?}"
+    assert!(sentence(&data) == "Moved to another phone", "{data:?}");
+    assert_eq!(
+        data.line.as_ref().map(|line| line.detail.as_str()),
+        Some("Read-only here.")
     );
     assert_eq!(
         data.reason,

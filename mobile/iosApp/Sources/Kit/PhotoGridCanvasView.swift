@@ -631,6 +631,11 @@ private struct PhotoTileView: View {
                             .padding(.vertical, 2)
                             .background(Color.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     }
+                    if tile.originalComing {
+                        CentraidIconView(iconKey: "ArrowDown", tint: Surface.ink, size: 12)
+                            .frame(width: 22, height: 22)
+                            .background(Surface.page.opacity(0.8), in: Circle())
+                    }
                     if tile.existing {
                         CentraidIconView(iconKey: "Check", tint: Surface.page, size: 12)
                             .frame(width: 22, height: 22)
@@ -940,6 +945,25 @@ private struct PhotoViewerView: View {
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, CentraidGeometry.pageMargin)
+            }
+            if viewer.hasOriginalLoad, !viewer.originalNote.isEmpty {
+                HStack(spacing: 12) {
+                    Text(viewer.originalNote)
+                        .kitType(.meta)
+                        .foregroundStyle(Surface.meta)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button { callbacks.tap(viewer.originalLoad.selectorID) } label: {
+                        Text(viewer.originalLoad.label)
+                            .kitType(.meta)
+                            .kitStrong()
+                            .foregroundStyle(Surface.ink)
+                            .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier(viewer.originalLoad.selectorID)
+                }
+                .padding(.horizontal, CentraidGeometry.pageMargin)
             }
             HStack(spacing: 12) {
                 if let lead = verbs.first {
