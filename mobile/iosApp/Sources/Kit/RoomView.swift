@@ -550,7 +550,8 @@ struct RoomView: View {
         RoomTrailingKeys(
             keys: trailingKeys,
             onTap: callbacks.tap,
-            accessibilityHidden: moreMenuPresented
+            accessibilityHidden: moreMenuPresented,
+            roomScheme: scheme
         )
     }
 
@@ -1067,6 +1068,7 @@ struct RoomTrailingKeys: ToolbarContent {
     let keys: [RoomTrailingKey]
     let onTap: (String) -> Void
     var accessibilityHidden = false
+    var roomScheme: ColorScheme = .light
     @Environment(\.overMedia) private var overMedia
 
     var body: some ToolbarContent {
@@ -1082,18 +1084,41 @@ struct RoomTrailingKeys: ToolbarContent {
     @ToolbarContentBuilder
     private func slot(_ index: Int) -> some ToolbarContent {
         if keys.indices.contains(index) {
-            ToolbarItem(placement: .primaryAction) {
-                Group {
-                    switch keys[index] {
-                    case .filter(let filter): RoomFilterButton(filter: filter, onTap: onTap)
-                    case .key(let key): RoomHeaderKeyView(key: key, onTap: onTap)
-                    }
+            if overMedia, #available(iOS 26, *) {
+                ToolbarItem(placement: .primaryAction) { mediaKey(keys[index]) }
+                    .sharedBackgroundVisibility(.hidden)
+            } else if overMedia {
+                ToolbarItem(placement: .primaryAction) { mediaKey(keys[index]) }
+            } else {
+                ToolbarItem(placement: .primaryAction) {
+                    face(keys[index])
+                        .padding(.horizontal, toolbarInset(for: keys[index]))
                 }
-                .mediaToolbarKey(overMedia)
-                .accessibilityHidden(accessibilityHidden)
-                .padding(.horizontal, toolbarInset(for: keys[index]))
             }
         }
+    }
+
+    private func face(_ key: RoomTrailingKey) -> some View {
+        Group {
+            switch key {
+            case .filter(let filter): RoomFilterButton(filter: filter, onTap: onTap)
+            case .key(let key): RoomHeaderKeyView(key: key, onTap: onTap)
+            }
+        }
+        .accessibilityHidden(accessibilityHidden)
+    }
+
+    /// A KEY OVER A PHOTOGRAPH WEARS THE BAND'S PLATE (#1284): the bar is dark over the photo scrim, so
+    /// its own glass would be dark too and lose the key on a dark photo; the band's light plate, in the
+    /// room's own scheme, reads on any photo.
+    private func mediaKey(_ key: RoomTrailingKey) -> some View {
+        let word: Bool = if case .key(let item) = key, item.role == .verb { true } else { false }
+        return face(key)
+            .environment(\.colorScheme, roomScheme)
+            .padding(.horizontal, word ? 8 : 0)
+            .frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
+            .bandGround(Capsule(), interactive: true)
+            .environment(\.colorScheme, roomScheme)
     }
 
     private func toolbarInset(for key: RoomTrailingKey) -> CGFloat {
@@ -1167,7 +1192,6 @@ struct RoomFilterButton: View {
     let onTap: (String) -> Void
 
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.overMedia) private var overMedia
     @State private var menuOpen = false
     @State private var sheetOpen = false
     @State private var sheetAfterMenu = false
@@ -1180,7 +1204,7 @@ struct RoomFilterButton: View {
         } label: {
             CentraidIconView(
                 iconKey: "SortFilter",
-                tint: filter.filtering ? Theme.color("bg", scheme) : overMedia ? Color.white : Theme.color("text", scheme),
+                tint: filter.filtering ? Theme.color("bg", scheme) : Theme.color("text", scheme),
                 size: 18
             )
             .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
@@ -1364,10 +1388,10 @@ private struct RoomSelectionBar: View {
                 size: 20
             )
             .frame(width: 48, height: 48)
-            .bandGround(Circle(), solid: "bgElev")
         }
         .buttonStyle(.plain)
         .disabled(!action.enabled)
+        .bandGround(Circle(), solid: "bgElev")
         .accessibilityLabel(action.label)
         .accessibilityIdentifier(action.selectorID)
     }
@@ -1381,6 +1405,9 @@ private struct RoomSelectionBar: View {
                 .kitStrong()
                 .foregroundStyle(Surface.ink)
                 .lineLimit(1)
+                .padding(.horizontal, 18)
+                .frame(minHeight: 48)
+                .bandGround(Capsule(), solid: "bgElev")
                 .frame(maxWidth: .infinity)
             if selection.actions.count > 1, let last = selection.actions.last { circle(last) }
         }

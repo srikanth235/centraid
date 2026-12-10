@@ -237,7 +237,11 @@ struct BandGround<S: InsettableShape>: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 26, *), BandMetrics.isGlass(reduceTransparency: reduceTransparency, contrast: contrast) {
             let glass = Glass.regular.tint(BandMetrics.glassTint)
-            content.glassEffect(interactive ? glass.interactive() : glass, in: shape)
+            // LIQUID GLASS ALONE LETS A BUSY PHOTO READ THROUGH THE PLATE (#1284): the card at the
+            // boards' glass opacity under the content keeps every plate as opaque as the boards draw it.
+            content
+                .background(shape.fill(BandMetrics.glassTint))
+                .glassEffect(interactive ? glass.interactive() : glass, in: shape)
         } else {
             content
                 .background {

@@ -419,17 +419,12 @@ struct ToolbarVerb: View {
     let action: () -> Void
 
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.overMedia) private var overMedia
 
     var body: some View {
         Button(action: action) {
-            if overMedia {
-                Text(label).foregroundStyle(Color.white)
-            } else {
-                Text(label)
-            }
+            Text(label)
         }
-            .tint(overMedia ? Surface.tile : Theme.color("text", scheme))
+            .tint(Theme.color("text", scheme))
             .accessibilityIdentifier(identifier)
     }
 }
@@ -453,19 +448,6 @@ struct ToolbarIcon: View {
 }
 
 extension View {
-    @ViewBuilder
-    func mediaToolbarKey(_ overMedia: Bool) -> some View {
-        if overMedia {
-            self
-                .menuStyle(.button)
-                .buttonStyle(.borderedProminent)
-                .buttonBorderShape(.capsule)
-                .tint(Surface.tile)
-                .foregroundStyle(Color.white)
-        } else {
-            self
-        }
-    }
 
     /// A HEADER KEY IS A 44 PT TARGET (#1202, S13): the bar's keys laid out 36 to 42 pt (the funnel, the
     /// filled key, the "…" menus), and the frame is what is measured. Applied to the key itself, outside
@@ -481,10 +463,9 @@ struct ToolbarIconFace: View {
     let iconKey: String
 
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.overMedia) private var overMedia
 
     var body: some View {
-        CentraidIconView(iconKey: iconKey, tint: overMedia ? Color.white : Theme.color("text", scheme), size: 18)
+        CentraidIconView(iconKey: iconKey, tint: Theme.color("text", scheme), size: 18)
     }
 }
 

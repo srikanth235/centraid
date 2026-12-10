@@ -416,7 +416,7 @@ struct PhotoGridCanvasView: View {
                                 )
                             })
                     }
-                    .padding(.bottom, 72)
+                    .padding(.bottom, grid.library ? 0 : 72)
                     .coordinateSpace(name: PhotoGridMath.contentSpace)
                     .onPreferenceChange(PhotoTileFrameKey.self) { tileFrames = $0 }
                 }
@@ -440,7 +440,7 @@ struct PhotoGridCanvasView: View {
                 )
                 .scrollDisabled(run != nil)
                 .simultaneousGesture(runGesture, including: grid.selecting ? .all : .subviews)
-                .softBottomScrollEdge()
+                .modifier(PhotoFootEdge(library: grid.library))
 
                 if grid.library, grid.hasScrubber, !grid.selecting {
                     PhotoScrollIndicator(
@@ -477,6 +477,7 @@ struct PhotoGridCanvasView: View {
                 updateLayout(width: containerWidth > 0 ? containerWidth : geo.size.width)
             }
         }
+        .ignoresSafeArea(edges: grid.library ? .bottom : [])
     }
 
     private func followScroll(tops: [String: CGFloat], viewport: CGFloat) {
@@ -1178,6 +1179,20 @@ private struct PhotoLibraryScroll: ViewModifier {
             content.defaultScrollAnchor(.bottom, for: .initialOffset)
         } else {
             content.defaultScrollAnchor(.bottom)
+        }
+    }
+}
+
+/// THE LIBRARY RUNS TO THE FOOT (#1284): the soft edge would lay the page's colour under the band as a
+/// strip across the photographs, so the Library keeps none and the other grids keep the soft fade.
+private struct PhotoFootEdge: ViewModifier {
+    let library: Bool
+
+    func body(content: Content) -> some View {
+        if library {
+            content.clearBottomScrollEdge()
+        } else {
+            content.softBottomScrollEdge()
         }
     }
 }
