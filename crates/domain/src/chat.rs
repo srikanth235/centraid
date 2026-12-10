@@ -855,7 +855,7 @@ pub const ENUM_CUES: &[(&str, &str, &[EnumCue])] = &[
         &[
             EnumCue {
                 value: "confirmed",
-                cues: &["booked", "scheduled"],
+                cues: &["scheduled"],
             },
             EnumCue {
                 value: "tentative",

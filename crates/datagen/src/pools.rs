@@ -115,7 +115,7 @@ pub const POOLS: [SplitPool; 3] = [
         ],
         notes: &[
             "Packing checklist",
-            "Sourdough starter notes",
+            "Sourdough starter",
             "Q3 roadmap ideas",
             "Book club quotes",
             "Camping stove setup",
@@ -125,11 +125,11 @@ pub const POOLS: [SplitPool; 3] = [
             "Podcast episode outline",
             "Reading list autumn",
             "Herb drying guide",
-            "Camera lens notes",
+            "Camera lens",
             "Trail gear weights",
             "Roast chicken brine",
             "Patio lighting plan",
-            "Weekend reading notes",
+            "Weekend reading",
         ],
         docs: &[
             "Lease agreement",

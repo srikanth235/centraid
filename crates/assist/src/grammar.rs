@@ -38,9 +38,10 @@ pub fn compile_provenance_gbnf_with_state(
             let r1 = format!("do-s1-{idx}");
             let r2 = format!("do-s2-{idx}");
             let r3 = format!("do-s3-{idx}");
-            rules.push(build_action_rule(&r1, card, &handles, 0, has_find));
-            rules.push(build_action_rule(&r2, card, &handles, 1, has_find));
-            rules.push(build_action_rule(&r3, card, &handles, 2, has_find));
+            let op_allow_find = has_find && supports_bulk_find(&card.op);
+            rules.push(build_action_rule(&r1, card, &handles, 0, op_allow_find));
+            rules.push(build_action_rule(&r2, card, &handles, 1, op_allow_find));
+            rules.push(build_action_rule(&r3, card, &handles, 2, op_allow_find));
             step1_alts.push(r1);
             step2_alts.push(r2);
             step3_alts.push(r3);
@@ -316,6 +317,18 @@ fn select_reads<'a>(
         }
     }
     out
+}
+
+fn supports_bulk_find(op: &str) -> bool {
+    op.ends_with(".edit")
+        || op.ends_with(".complete")
+        || op.ends_with(".cancel")
+        || op.ends_with(".reopen")
+        || op.ends_with(".trash")
+        || op.ends_with(".restore")
+        || op.ends_with(".move")
+        || op.starts_with("tag.")
+        || op.starts_with("flag.")
 }
 
 fn build_action_rule(

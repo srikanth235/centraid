@@ -367,6 +367,35 @@ fn currency_of(kind: &ChatKind) -> Result<&'static str> {
     }
 }
 
+fn normalize_query_text(kind: &ChatKind, raw: &str) -> String {
+    let trimmed = raw.trim();
+    let words: Vec<&str> = trimmed.split_whitespace().collect();
+    if words.len() >= 2
+        && let Some(last) = words.last()
+    {
+        let last_lower = last.to_ascii_lowercase();
+        let strip = match kind.id {
+            "note" => matches!(last_lower.as_str(), "note" | "notes"),
+            "document" => {
+                matches!(
+                    last_lower.as_str(),
+                    "doc" | "docs" | "document" | "documents"
+                )
+            }
+            "event" => matches!(last_lower.as_str(), "event" | "events"),
+            "task" => matches!(last_lower.as_str(), "task" | "tasks"),
+            _ => false,
+        };
+        if strip {
+            let stem = words[..words.len() - 1].join(" ");
+            if !stem.is_empty() {
+                return stem;
+            }
+        }
+    }
+    trimmed.to_owned()
+}
+
 fn predicate_sql(
     pred: &Predicate,
     kind: &ChatKind,
@@ -455,7 +484,13 @@ fn predicate_sql(
                 clauses.push(format!("{currency}={code_bind}"));
                 Bind::Int(minor_value(number, crate::money::minor_units(code))?)
             }
-            _ => Bind::Text(mapped.into()),
+            _ => {
+                if matches!(base_name, "query" | "text") {
+                    Bind::Text(normalize_query_text(kind, mapped))
+                } else {
+                    Bind::Text(mapped.into())
+                }
+            }
         };
         let p = bind(values, arg);
         let op = match cmp {
@@ -712,4 +747,37 @@ pub fn card(name: &str, key: Vec<u8>) -> Result<(&'static ChatKind, Compiled)> {
         sql.push_str(" AND e.kind=?2 AND e.deleted_at IS NULL");
     }
     Ok((kind, Compiled { sql, binds }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalize_query_text_strips_trailing_kind_noun_only_on_multi_word_queries() {
+        let note = kind("note").unwrap();
+        let doc = kind("document").unwrap();
+        let event = kind("event").unwrap();
+        let task = kind("task").unwrap();
+
+        assert_eq!(
+            normalize_query_text(note, "interview prep notes"),
+            "interview prep"
+        );
+        assert_eq!(
+            normalize_query_text(note, "trip packing NOTE"),
+            "trip packing"
+        );
+        assert_eq!(normalize_query_text(note, "notes"), "notes");
+        assert_eq!(normalize_query_text(note, "tax"), "tax");
+        assert_eq!(
+            normalize_query_text(doc, "car insurance card doc"),
+            "car insurance card"
+        );
+        assert_eq!(
+            normalize_query_text(event, "physical therapy events"),
+            "physical therapy"
+        );
+        assert_eq!(normalize_query_text(task, "buy milk task"), "buy milk");
+    }
 }

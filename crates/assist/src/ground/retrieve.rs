@@ -528,6 +528,11 @@ impl RetrievalIndex {
                     }
                 }
                 if catalog.read(&doc.id).is_some() && wants_read {
+                    if doc.id == "note"
+                        && (query_words.contains("note") || query_words.contains("notes"))
+                    {
+                        score += 0.45;
+                    }
                     if entity_kind_match {
                         score += 0.85;
                     } else if exact_terms > 0 || scope == Some(doc.app.as_str()) {

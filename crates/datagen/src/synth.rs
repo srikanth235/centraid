@@ -1201,11 +1201,14 @@ fn build_day1_tasks_calendar(
 
         match i % 8 {
             0 => {
-                let user_text = match (i / 8) % 5 {
+                let phrase_idx = (i / 8) % 7;
+                let user_text = match phrase_idx {
                     0 => format!("dont let me forget to {task} {dt}"),
                     1 => format!("remind me to {task} {dt}"),
                     2 => format!("gotta {task} {dt}"),
                     3 => format!("put {task} on my to do list for {dt}"),
+                    4 => format!("need to {task} {dt}"),
+                    5 => format!("have to {task} {dt}"),
                     _ => format!("set a reminder to {task} {dt}"),
                 };
                 let state = SessionState {
@@ -1226,7 +1229,7 @@ fn build_day1_tasks_calendar(
                     && grounded.candidate_ops.iter().any(|c| c == "task.add")
                 {
                     out.push(RawExample {
-                        slice: if (i / 8) % 5 == 0 || (i / 8) % 5 == 2 {
+                        slice: if matches!(phrase_idx, 0 | 2 | 4 | 5) {
                             Slice::S7
                         } else {
                             Slice::S1
@@ -1548,45 +1551,56 @@ fn build_day1_tasks_calendar(
                 });
             }
             _ => {
-                // Agenda & free-time reads: >=80% clean (no tag=), plus standalone overdue reads.
+                // Agenda & free-time reads: >=80% clean (no tag=), plus overdue & completed-on-date reads.
                 let with_tag = (i / 8) % 5 == 4;
                 if (i / 8) % 2 == 0 {
-                    let (user_text, target_ir) = if (i / 16) % 3 == 0 {
-                        if (i / 48) % 2 == 0 {
-                            (
-                                format!("show my overdue {tag} tasks"),
-                                format!(
-                                    "find(task, status=open, due_before=@d1, tag=\"{}\")",
-                                    escape_ir_str(tag)
-                                ),
-                            )
-                        } else {
-                            let q = match pool.split_tag {
-                                "tr" => "show my overdue tasks",
-                                "va" => "list my overdue tasks",
-                                _ => "which tasks are overdue?",
-                            };
-                            (
-                                q.to_owned(),
-                                "find(task, status=open, due_before=@d1)".to_owned(),
-                            )
+                    let (user_text, target_ir) = match (i / 16) % 4 {
+                        0 => {
+                            if (i / 64) % 2 == 0 {
+                                (
+                                    format!("show my overdue {tag} tasks"),
+                                    format!(
+                                        "find(task, status=open, due_before=@d1, tag=\"{}\")",
+                                        escape_ir_str(tag)
+                                    ),
+                                )
+                            } else {
+                                let q = match pool.split_tag {
+                                    "tr" => "show my overdue tasks",
+                                    "va" => "list my overdue tasks",
+                                    _ => "which tasks are overdue?",
+                                };
+                                (
+                                    q.to_owned(),
+                                    "find(task, status=open, due_before=@d1)".to_owned(),
+                                )
+                            }
                         }
-                    } else if with_tag {
-                        (
+                        1 => {
+                            let q = match (i / 64) % 4 {
+                                0 => format!("which tasks did I finish {dt}?"),
+                                1 => format!("show tasks I completed {dt}"),
+                                2 => format!("list tasks finished {dt}"),
+                                _ => format!("tasks I wrapped up {dt}"),
+                            };
+                            (q, "find(task, status=completed, completed=@d1)".to_owned())
+                        }
+                        _ if with_tag => (
                             format!("show my {tag} tasks due {dt}"),
                             format!(
                                 "find(task, status=open, due=@d1, tag=\"{}\")",
                                 escape_ir_str(tag)
                             ),
-                        )
-                    } else {
-                        let q = match (i / 16) % 4 {
-                            0 => format!("what's on my plate {dt}?"),
-                            1 => format!("what's due {dt}?"),
-                            2 => format!("show my open tasks due {dt}"),
-                            _ => format!("what do I have due {dt}?"),
-                        };
-                        (q, "find(task, status=open, due=@d1)".to_owned())
+                        ),
+                        _ => {
+                            let q = match (i / 16) % 4 {
+                                0 => format!("what's on my plate {dt}?"),
+                                1 => format!("what's due {dt}?"),
+                                2 => format!("show my open tasks due {dt}"),
+                                _ => format!("what do I have due {dt}?"),
+                            };
+                            (q, "find(task, status=open, due=@d1)".to_owned())
+                        }
                     };
                     let state = SessionState {
                         scope_app: Some("reminders".to_owned()),
@@ -1619,6 +1633,46 @@ fn build_day1_tasks_calendar(
                             pre_grounded: Some(grounded),
                         });
                     }
+                } else if (i / 16) % 4 == 0 {
+                    let ev_lower = event.to_lowercase();
+                    let user_text = match (i / 64) % 3 {
+                        0 => format!("did I already book {ev_lower}?"),
+                        1 => format!("is {ev_lower} on my calendar?"),
+                        _ => format!("check if I booked {ev_lower}"),
+                    };
+                    let state = SessionState {
+                        scope_app: Some("calendar".to_owned()),
+                        ..SessionState::default()
+                    };
+                    let mut grounded = grounder.ground_with_catalog(
+                        &user_text,
+                        &[],
+                        &state,
+                        catalog,
+                        &[],
+                        None,
+                        FIXED_TZ,
+                        Some(FIXED_NOW_ISO),
+                    );
+                    if !grounded.candidate_ops.iter().any(|c| c == "event") {
+                        grounded.candidate_ops.insert(0, "event".to_owned());
+                        grounded.candidate_ops.truncate(8);
+                    }
+                    out.push(RawExample {
+                        slice: Slice::S1,
+                        pair: None,
+                        thread_id: None,
+                        turn_index: None,
+                        user_text,
+                        ocr_lines: Vec::new(),
+                        image_card: None,
+                        ceix_hits: Vec::new(),
+                        state,
+                        catalog_override: None,
+                        target_ir: format!("find(event, query=\"{}\")", escape_ir_str(event)),
+                        standard_catalog: true,
+                        pre_grounded: Some(grounded),
+                    });
                 } else {
                     let (user_text, target_ir) = if with_tag {
                         (
@@ -1877,10 +1931,19 @@ fn build_day1_notes_docs(
                         }
                     }
                     _ => {
-                        let user_text = match (i / 18) % 3 {
-                            0 => format!("pull up my {note} note"),
-                            1 => format!("find my note about {note}"),
-                            _ => format!("search my notes for {note}"),
+                        let note_lower = note.to_lowercase();
+                        let (user_text, query_val) = match (i / 18) % 5 {
+                            0 => (format!("pull up my {note} note"), note.to_owned()),
+                            1 => (format!("find my note about {note}"), note.to_owned()),
+                            2 => (format!("search my notes for {note}"), note.to_owned()),
+                            3 => (
+                                format!("did I already start a {note_lower} note?"),
+                                note.to_owned(),
+                            ),
+                            _ => (
+                                format!("do I have a {note_lower} list note?"),
+                                format!("{note} list"),
+                            ),
                         };
                         out.push(RawExample {
                             slice: Slice::S1,
@@ -1893,7 +1956,10 @@ fn build_day1_notes_docs(
                             ceix_hits: Vec::new(),
                             state,
                             catalog_override: None,
-                            target_ir: format!("find(note, query=\"{}\")", escape_ir_str(note)),
+                            target_ir: format!(
+                                "find(note, query=\"{}\")",
+                                escape_ir_str(&query_val)
+                            ),
                             standard_catalog: true,
                             pre_grounded: None,
                         });
@@ -2098,10 +2164,44 @@ fn build_day1_notes_docs(
                     scope_app: Some("notes".to_owned()),
                     ..SessionState::default()
                 };
-                if (i / 6) % 4 == 3 {
-                    let user_text = match (i / 24) % 2 {
-                        0 => format!("add {snippet} to my {note} note"),
-                        _ => format!("update my {note} note with {snippet}"),
+                if (i / 6) % 2 == 0 {
+                    let append_items: &[&str] = match pool.split_tag {
+                        "tr" => &[
+                            "almond butter",
+                            "oat milk",
+                            "dish soap",
+                            "paper towels",
+                            "sparkling water",
+                            "basil leaves",
+                            "espresso beans",
+                            "sea salt",
+                        ],
+                        "va" => &[
+                            "maple syrup",
+                            "green tea",
+                            "laundry pods",
+                            "foil wrap",
+                            "lemon juice",
+                            "black pepper",
+                        ],
+                        _ => &[
+                            "brown rice",
+                            "garbanzo beans",
+                            "hand soap",
+                            "parchment paper",
+                            "soy sauce",
+                            "garlic cloves",
+                        ],
+                    };
+                    let body_val = if (i / 12) % 2 == 0 {
+                        pick(append_items, i / 24)
+                    } else {
+                        snippet
+                    };
+                    let user_text = match (i / 24) % 3 {
+                        0 => format!("add {body_val} to my {note} note"),
+                        1 => format!("put {body_val} on my {note} note"),
+                        _ => format!("update my {note} note with {body_val}"),
                     };
                     out.push(RawExample {
                         slice: Slice::S1,
@@ -2116,32 +2216,37 @@ fn build_day1_notes_docs(
                         catalog_override: None,
                         target_ir: format!(
                             "do(note.edit(id=@e1, body=\"{}\"))",
-                            escape_ir_str(snippet)
+                            escape_ir_str(body_val)
                         ),
                         standard_catalog: true,
                         pre_grounded: None,
                     });
                 } else {
-                    let (user_text, body) = match (i / 6) % 4 {
+                    let (user_text, body) = match (i / 12) % 3 {
                         0 => (
                             format!("jot down a note: {note} - {snippet}"),
                             snippet.to_owned(),
                         ),
-                        1 => (
-                            format!("quick note about {note}: {snippet}"),
-                            snippet.to_owned(),
-                        ),
-                        2 => {
+                        1 => {
                             let code = 1200 + (i * 73) % 8500;
                             (
                                 format!("jot down a note: {note} is {code}"),
                                 format!("{note} is {code}"),
                             )
                         }
-                        _ => (
-                            format!("take a note called {note} saying {snippet}"),
-                            snippet.to_owned(),
-                        ),
+                        _ => {
+                            if (i / 36) % 2 == 0 {
+                                (
+                                    format!("quick note about {note}: {snippet}"),
+                                    snippet.to_owned(),
+                                )
+                            } else {
+                                (
+                                    format!("take a note called {note} saying {snippet}"),
+                                    snippet.to_owned(),
+                                )
+                            }
+                        }
                     };
                     out.push(RawExample {
                         slice: Slice::S1,
@@ -2199,7 +2304,7 @@ fn build_day1_money(
             ..SessionState::default()
         };
 
-        match i % 7 {
+        match i % 8 {
             0..=2 => {
                 // Natural spending logs with no account named (omit account_id so Proposal Card asks).
                 let user_text = match i % 6 {
@@ -2249,7 +2354,7 @@ fn build_day1_money(
             }
             3 => {
                 // Underspecified S4 spending logs omitting both account_id and posted_on.
-                let user_text = match (i / 7) % 4 {
+                let user_text = match (i / 8) % 4 {
                     0 => format!("dropped {amt} at {merchant}"),
                     1 => format!("spent {bare} at {merchant}"),
                     2 => format!("blew {amt} at {merchant}"),
@@ -2293,7 +2398,7 @@ fn build_day1_money(
             }
             4 => {
                 // Spending log when an account entity @e1 IS named.
-                let user_text = match (i / 7) % 3 {
+                let user_text = match (i / 8) % 3 {
                     0 => format!("spent {amt} at {merchant} on {acct} {dt}"),
                     1 => format!("paid {amt} at {merchant} from {acct} {dt}"),
                     _ => format!("log {amt} at {merchant} in {acct} {dt}"),
@@ -2338,7 +2443,7 @@ fn build_day1_money(
             }
             5 => {
                 // Spend sum aggregate using amount (not amount_minor) + category.
-                let user_text = match (i / 7) % 3 {
+                let user_text = match (i / 8) % 3 {
                     0 => format!("how much did I spend on {category} {agg_dt}?"),
                     1 => format!("total {category} spending {agg_dt}"),
                     _ => format!("what did I spend on {category} {agg_dt}?"),
@@ -2374,9 +2479,9 @@ fn build_day1_money(
                     });
                 }
             }
-            _ => {
+            6 => {
                 // Spend avg aggregate using amount + category.
-                let user_text = match (i / 7) % 3 {
+                let user_text = match (i / 8) % 3 {
                     0 => format!("average {category} spend {agg_dt}"),
                     1 => format!("what's my average {category} spending {agg_dt}?"),
                     _ => format!("avg {category} spend {agg_dt}"),
@@ -2410,6 +2515,86 @@ fn build_day1_money(
                         standard_catalog: true,
                         pre_grounded: Some(grounded),
                     });
+                }
+            }
+            _ => {
+                if (i / 8) % 2 == 0 {
+                    let phrases: &[&str] = match pool.split_tag {
+                        "tr" => &[
+                            "show my accounts",
+                            "list my bank accounts",
+                            "what accounts do I have?",
+                        ],
+                        "va" => &["show all my bank accounts", "list all accounts"],
+                        _ => &["pull up my bank accounts", "view my accounts"],
+                    };
+                    let user_text = pick(phrases, i / 16).to_owned();
+                    let mut grounded = grounder.ground_with_catalog(
+                        &user_text,
+                        &[],
+                        &state,
+                        catalog,
+                        &[],
+                        None,
+                        FIXED_TZ,
+                        Some(FIXED_NOW_ISO),
+                    );
+                    if !grounded.candidate_ops.iter().any(|c| c == "account") {
+                        grounded.candidate_ops.insert(0, "account".to_owned());
+                        grounded.candidate_ops.truncate(8);
+                    }
+                    out.push(RawExample {
+                        slice: Slice::S1,
+                        pair: None,
+                        thread_id: None,
+                        turn_index: None,
+                        user_text,
+                        ocr_lines: Vec::new(),
+                        image_card: None,
+                        ceix_hits: Vec::new(),
+                        state,
+                        catalog_override: None,
+                        target_ir: "find(account)".to_owned(),
+                        standard_catalog: true,
+                        pre_grounded: Some(grounded),
+                    });
+                } else {
+                    let merch_lower = merchant.to_lowercase();
+                    let user_text = match (i / 16) % 2 {
+                        0 => format!("did I log my {merch_lower} trip {dt}?"),
+                        _ => format!("did I record {merch_lower} {dt}?"),
+                    };
+                    let mut grounded = grounder.ground_with_catalog(
+                        &user_text,
+                        &[],
+                        &state,
+                        catalog,
+                        &[],
+                        None,
+                        FIXED_TZ,
+                        Some(FIXED_NOW_ISO),
+                    );
+                    if grounded.values.iter().any(|v| v.kind == ValueKind::Date) {
+                        if !grounded.candidate_ops.iter().any(|c| c == "transaction") {
+                            grounded.candidate_ops.insert(0, "transaction".to_owned());
+                            grounded.candidate_ops.truncate(8);
+                        }
+                        out.push(RawExample {
+                            slice: Slice::S1,
+                            pair: None,
+                            thread_id: None,
+                            turn_index: None,
+                            user_text,
+                            ocr_lines: Vec::new(),
+                            image_card: None,
+                            ceix_hits: Vec::new(),
+                            state,
+                            catalog_override: None,
+                            target_ir: "find(transaction, posted=@d1)".to_owned(),
+                            standard_catalog: true,
+                            pre_grounded: Some(grounded),
+                        });
+                    }
                 }
             }
         }
@@ -4709,6 +4894,7 @@ fn build_s10_vision_ocr(
             "add this person as a contact",
             "save this business card",
             "add this contact",
+            "save this person",
         ],
         "va" => &[
             "save this card as a contact",
@@ -4778,21 +4964,30 @@ fn build_s10_vision_ocr(
                 });
             }
             1 => {
-                let raw_lines = [
-                    format!("NAME: {person}"),
-                    format!("PHONE: {phone}"),
-                    format!("EMAIL: {email}"),
-                    format!("OFFICE: {city}"),
-                ];
-                let ocr_lines: Vec<String> =
-                    raw_lines.iter().map(|l| inject_ocr_noise(l, rng)).collect();
+                let ocr_lines: Vec<String> = if (i / 5) % 2 == 0 {
+                    vec![
+                        inject_ocr_noise(&person.to_uppercase(), rng),
+                        email.to_owned(),
+                        phone.to_owned(),
+                    ]
+                } else {
+                    [
+                        format!("NAME: {person}"),
+                        format!("PHONE: {phone}"),
+                        format!("EMAIL: {email}"),
+                        format!("OFFICE: {city}"),
+                    ]
+                    .iter()
+                    .map(|l| inject_ocr_noise(l, rng))
+                    .collect()
+                };
                 let state = SessionState {
                     scope_app: Some("people".to_owned()),
                     ..SessionState::default()
                 };
-                if (i / 5) % 2 == 0 {
+                if (i / 5) % 3 != 2 {
                     // New contact multi-step $1 chain from OCR business card.
-                    let user_text = pick(card_save_phrases, i / 10).to_owned();
+                    let user_text = pick(card_save_phrases, i / 5).to_owned();
                     let mut grounded = grounder.ground_with_catalog(
                         &user_text,
                         &ocr_lines,
@@ -4812,7 +5007,7 @@ fn build_s10_vision_ocr(
                     }
                     let has_email = grounded.values.iter().any(|v| v.kind == ValueKind::Email);
                     let has_phone = grounded.values.iter().any(|v| v.kind == ValueKind::Phone);
-                    let target_ir = if has_email && ((i / 10) % 2 == 0 || !has_phone) {
+                    let target_ir = if has_email {
                         Some(format!(
                             "do(person.add(title=\"{}\"), person.save_contact_point(id=$1, kind=\"email\", value=@em1))",
                             escape_ir_str(person)
@@ -4843,7 +5038,7 @@ fn build_s10_vision_ocr(
                         });
                     }
                 } else {
-                    let user_text = match (i / 10) % 2 {
+                    let user_text = match (i / 15) % 2 {
                         0 => format!("Save contact point from this business card for {person}"),
                         _ => format!("{lead} save {person}'s phone from this card"),
                     };
