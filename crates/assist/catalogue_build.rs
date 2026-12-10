@@ -198,11 +198,17 @@ fn infer_action_field(decl: &ActionDecl, field: &centraid_domain::action::Field)
 fn action_gloss(decl: &ActionDecl, op: &str) -> String {
     match op {
         "task.add" => "create task or reminder to-do".to_owned(),
+        "task.reopen" => "uncheck or reopen completed task".to_owned(),
         "reminder.add" => "add alarm offset before an existing event or task".to_owned(),
         "event.propose" => "schedule calendar event or meeting".to_owned(),
         "touch.log" => "log past interaction with a person".to_owned(),
         "person.add_note" => "attach a note about a person".to_owned(),
         "container.create" => "create album, notebook, folder, list, or calendar".to_owned(),
+        "entity.move" => "move item into another folder or parent".to_owned(),
+        "transaction.add" => "log money expense, purchase, or income".to_owned(),
+        "workout.log" => "log physical exercise or workout session".to_owned(),
+        "reading.add" => "log health vital or body metric reading".to_owned(),
+        "measurement.log" => "log body weight or measurement".to_owned(),
         _ => match decl.qualifier {
             Some(q) => format!("{} {} ({})", decl.verb.replace('_', " "), decl.kind, q),
             None => format!("{} {}", decl.verb.replace('_', " "), decl.kind),
@@ -366,7 +372,7 @@ fn default_guides() -> Vec<GuideCard> {
             app: "locker".to_owned(),
             title: "Open Locker".to_owned(),
             route: "@screen.locker".to_owned(),
-            gloss: "open Locker for secrets passwords passkeys".to_owned(),
+            gloss: "open Locker for secrets, passwords, 2FA/TOTP codes, passkeys".to_owned(),
         },
         GuideCard {
             id: "locker.create".to_owned(),

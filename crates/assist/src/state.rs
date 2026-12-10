@@ -27,7 +27,7 @@ do(op(k=v), op2(id=$1)) writes up to three steps. Omit unknown fields.\n\
 find(kind, k=v) searches (can nest once inside do, calc, or chat). more(@s1) shows the next page.\n\
 calc(find(...)|@s1, sum|avg|count, field) aggregates. chat(), chat(@s1), or chat(find(...)) answers.\n\
 open(\"id\") opens a screen. undo() undoes the last commit. cancel() cancels the pending change.\n\
-Handles: @e rows, @? choices, @s sets, $1/$2 step refs, @d dates (@d0 focus), @m money, @n numbers, @p phones, @em emails, @reply last reply. Route Locker to open(\"locker.wall\").\n\
+Handles: @e(kind) rows, @?(kind) choices, @s sets, $1/$2 step refs, @d dates (@d0 focus), @m money, @n numbers, @p phones, @em emails, @reply last reply. Route Locker to open(\"locker.wall\").\n\
 If EXTRA_TOOLS defines a new or updated op, prefer it over the static catalog.\n\
 {}\n\
 <|im_end|>\n",

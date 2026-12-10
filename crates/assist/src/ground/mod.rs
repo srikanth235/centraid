@@ -598,7 +598,7 @@ mod tests {
         assert_eq!(g.ambiguous[0].handle, "@?1");
         assert_eq!(g.ambiguous[0].candidates.len(), 2);
         let rendered = g.render_dynamic_prompt();
-        assert!(rendered.contains("@?1=alex[AMBIGUOUS: @e1, @e2]"));
+        assert!(rendered.contains("@?1(person)=alex[AMBIGUOUS: @e1, @e2]"));
 
         let g_exact = PreGrounder::new().ground_with_catalog(
             "Had coffee with Alex Chen",

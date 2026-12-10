@@ -517,7 +517,11 @@
     "locker.wall": [
       "{lead} unlock my password locker for {topic}",
       "{lead} check saved passkeys and logins for {topic}",
-      "{lead} pull up credentials inside locker for {topic}"
+      "{lead} pull up credentials inside locker for {topic}",
+      "{lead} get my 2fa code for {topic}",
+      "{lead} check two-factor code for {topic}",
+      "{lead} show my {topic} login password",
+      "{lead} look up my {topic} authenticator code"
     ],
     "locker.create": [
       "{lead} store a brand new secret in locker for {topic}",

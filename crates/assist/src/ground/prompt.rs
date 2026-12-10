@@ -45,6 +45,11 @@ impl GroundedTurn {
             for entity in &self.entities {
                 out.push(' ');
                 out.push_str(&entity.handle);
+                if !entity.kind.is_empty() {
+                    out.push('(');
+                    out.push_str(&vault_text(&entity.kind));
+                    out.push(')');
+                }
                 out.push('=');
                 out.push_str(&vault_text(&entity.title));
                 if let Some(idx) = self
@@ -66,8 +71,18 @@ impl GroundedTurn {
             }
             for group in &self.ambiguous {
                 let refs: Vec<&str> = group.candidates.iter().map(|c| c.handle.as_str()).collect();
+                let shared_kind = group
+                    .candidates
+                    .first()
+                    .map(|c| c.kind.as_str())
+                    .filter(|k| !k.is_empty() && group.candidates.iter().all(|c| c.kind == *k));
                 out.push(' ');
                 out.push_str(&group.handle);
+                if let Some(kind) = shared_kind {
+                    out.push('(');
+                    out.push_str(&vault_text(kind));
+                    out.push(')');
+                }
                 out.push('=');
                 out.push_str(&vault_text(&group.surface));
                 out.push_str("[AMBIGUOUS: ");
