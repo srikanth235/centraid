@@ -417,6 +417,14 @@
       "x": 1410,
       "y": 30680
     },
+    "AppFrame.dc.html": {
+      "h": 1100,
+      "page": "rules",
+      "title": "App frame",
+      "w": 390,
+      "x": 3840,
+      "y": 0
+    },
     "AroundThis.dc.html": {
       "h": 844,
       "page": "light",
@@ -2023,6 +2031,22 @@
       "title": "2 · Filter and sort menu · dark",
       "w": 390,
       "x": 470,
+      "y": 17400
+    },
+    "FilterSheet.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "2 · Filter sheet",
+      "w": 390,
+      "x": 3760,
+      "y": 17400
+    },
+    "FilterSheetDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "2 · Filter sheet · dark",
+      "w": 390,
+      "x": 3760,
       "y": 17400
     },
     "FirstHome.dc.html": {
@@ -4170,7 +4194,7 @@
       "y": 960
     },
     "PartFilter.dc.html": {
-      "h": 800,
+      "h": 1200,
       "page": "parts",
       "title": "Part · Filter",
       "w": 390,
@@ -4178,7 +4202,7 @@
       "y": 2008
     },
     "PartFilterDark.dc.html": {
-      "h": 800,
+      "h": 1200,
       "page": "dark",
       "title": "Part · Filter · dark",
       "w": 390,
@@ -6928,6 +6952,7 @@
   "order": [
     "DesignRules.dc.html",
     "Decisions.dc.html",
+    "AppFrame.dc.html",
     "CodeMap.dc.html",
     "CradlePalettes.dc.html",
     "QuartersIcon.dc.html",
@@ -7046,6 +7071,7 @@
     "LockerExport.dc.html",
     "Search.dc.html",
     "FilterMenu.dc.html",
+    "FilterSheet.dc.html",
     "MoreMenu.dc.html",
     "Trash.dc.html",
     "LockScreen.dc.html",
