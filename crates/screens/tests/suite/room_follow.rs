@@ -399,6 +399,92 @@ fn background_triggers_read_without_asking_and_a_store_not_enrolled_is_never_rea
     );
 }
 
+fn observe(shell: &Shell<'_>, system: &str, grant: wire::FollowGrant) -> wire::FollowResponse {
+    shell.call(wire::FollowRequest {
+        verb: wire::FollowVerb::ObserveAccess as i32,
+        access: [(system.to_owned(), grant as i32)].into_iter().collect(),
+        ..Default::default()
+    })
+}
+
+#[test]
+fn current_phone_access_restores_settings_without_enrolling_or_prompting() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    for (system, app) in [
+        ("contacts", "people"),
+        ("calendar", "calendar"),
+        ("reminders", "reminders"),
+        ("camera_roll", "photos"),
+    ] {
+        assert_eq!(observe(&shell, system, wire::FollowGrant::Refused).asked, 0);
+        let page = open_text(&handle, app);
+        assert!(page.contains(&format!("#first/{app}/settings")), "{page}");
+        assert_eq!(observe(&shell, system, wire::FollowGrant::Granted).asked, 0);
+        let page = open_text(&handle, app);
+        assert!(!page.contains(&format!("#first/{app}/settings")), "{page}");
+        assert!(
+            !shell
+                .verb(wire::FollowVerb::Status, system)
+                .status
+                .unwrap()
+                .enrolled
+        );
+    }
+    assert!(shell.pump().is_empty());
+}
+
+#[test]
+fn revoking_during_a_read_rejects_the_old_answer_and_regrant_resumes_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    people_enrolled(&mut shell);
+    shell.verb(wire::FollowVerb::Trigger, "contacts");
+    let pending = shell.pump();
+    observe(&shell, "contacts", wire::FollowGrant::Restricted);
+    assert!(
+        shell
+            .answer(&pending[0], wire::FollowGrant::Granted, contacts(&[]))
+            .stale
+    );
+    assert_eq!(shell.verb(wire::FollowVerb::Trigger, "contacts").asked, 0);
+    assert_eq!(
+        observe(&shell, "contacts", wire::FollowGrant::Limited).asked,
+        1
+    );
+    assert_eq!(
+        observe(&shell, "contacts", wire::FollowGrant::Limited).asked,
+        0
+    );
+    let asks = shell.pump();
+    assert_eq!(asks.len(), 1);
+    assert!(!read_of(&asks[0]).ask_permission);
+}
+
+#[test]
+fn an_empty_followed_reminders_list_offers_writing_and_recovers_revoked_access() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    shell.open("reminders");
+    shell.tap("Connect Reminders");
+    let asks = shell.pump();
+    shell.answer(
+        &asks[0],
+        wire::FollowGrant::Granted,
+        json!({"snapshots":[]}),
+    );
+    shell.pump();
+    let page = open_text(&handle, "reminders");
+    assert!(!page.contains("#first/reminders/action"), "{page}");
+    assert!(page.contains("Add the first thing"), "{page}");
+    observe(&shell, "reminders", wire::FollowGrant::Refused);
+    let page = open_text(&handle, "reminders");
+    assert!(page.contains("#first/reminders/settings"), "{page}");
+}
+
 #[test]
 fn a_refused_permission_says_so_makes_no_reads_after_and_offers_settings() {
     let dir = tempfile::tempdir().unwrap();
@@ -715,6 +801,10 @@ fn health_pass_merges_workouts_readings_and_daily_totals_together() {
         status.read && status.incomplete && status.count == 3,
         "{status:?}"
     );
+    let summary = open_text(&handle, "health");
+    assert!(summary.contains("data may be missing"), "{summary}");
+    assert!(!summary.contains("Nothing yet today"), "{summary}");
+    assert!(summary.contains("#health/access"), "{summary}");
     let page = open_text(&handle, "follow/store/health");
     assert!(
         page.contains("fact \"Workouts\" \"1\"")

@@ -985,6 +985,22 @@
       "x": 0,
       "y": 3480
     },
+    "CalendarImportIcs.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Calendar · Import .ics from text or Files",
+      "w": 390,
+      "x": 1880,
+      "y": 3480
+    },
+    "CalendarImportIcsDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Calendar · Import .ics from text or Files · dark",
+      "w": 390,
+      "x": 1880,
+      "y": 3480
+    },
     "CalendarMonth.dc.html": {
       "h": 844,
       "page": "light",
@@ -2801,6 +2817,22 @@
       "x": 0,
       "y": 9280
     },
+    "MoneyAccountNew.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "2 · New account",
+      "w": 390,
+      "x": 1880,
+      "y": 5800
+    },
+    "MoneyAccountNewDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "2 · New account · dark",
+      "w": 390,
+      "x": 1880,
+      "y": 5800
+    },
     "MoneyAccounts.dc.html": {
       "h": 844,
       "page": "light",
@@ -2952,6 +2984,22 @@
       "w": 390,
       "x": 5170,
       "y": 10440
+    },
+    "MoneyImportDuplicate.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "3 · Statement already imported",
+      "w": 390,
+      "x": 2350,
+      "y": 12400
+    },
+    "MoneyImportDuplicateDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "3 · Statement already imported · dark",
+      "w": 390,
+      "x": 2350,
+      "y": 12400
     },
     "MoneyImportOfxAccounts.dc.html": {
       "h": 844,
@@ -4090,20 +4138,20 @@
       "y": 2008
     },
     "PartHeader.dc.html": {
-      "h": 1200,
+      "h": 1360,
       "page": "parts",
       "title": "Part · Header",
       "w": 390,
       "x": 1410,
-      "y": 2008
+      "y": 7260
     },
     "PartHeaderDark.dc.html": {
-      "h": 1200,
+      "h": 1360,
       "page": "dark",
       "title": "Part · Header · dark",
       "w": 390,
       "x": 1410,
-      "y": 2008
+      "y": 7260
     },
     "PartHeaderLockup.dc.html": {
       "h": 800,
@@ -4729,6 +4777,22 @@
       "x": 3290,
       "y": 13920
     },
+    "PersonFromSearch.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "2 · A person from search",
+      "w": 390,
+      "x": 940,
+      "y": 5800
+    },
+    "PersonFromSearchDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "2 · A person from search · dark",
+      "w": 390,
+      "x": 940,
+      "y": 5800
+    },
     "PersonLinks.dc.html": {
       "h": 760,
       "page": "light",
@@ -4759,6 +4823,22 @@
       "title": "2 · A person, its menu · dark",
       "w": 390,
       "x": 940,
+      "y": 5800
+    },
+    "PersonTouchKind.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "2 · Choose touch type",
+      "w": 390,
+      "x": 1410,
+      "y": 5800
+    },
+    "PersonTouchKindDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "2 · Choose touch type · dark",
+      "w": 390,
+      "x": 1410,
       "y": 5800
     },
     "PersonTrashConfirm.dc.html": {
@@ -6794,6 +6874,7 @@
     "PairDevicePaired.dc.html",
     "BackupRunning.dc.html",
     "Calendar.dc.html",
+    "CalendarImportIcs.dc.html",
     "CalendarMonth.dc.html",
     "CalendarYear.dc.html",
     "CalendarSelection.dc.html",
@@ -6821,6 +6902,8 @@
     "LockerItem.dc.html",
     "People.dc.html",
     "Person.dc.html",
+    "PersonTouchKind.dc.html",
+    "PersonFromSearch.dc.html",
     "Docs.dc.html",
     "DocsFolder.dc.html",
     "DocViewer.dc.html",
@@ -6831,12 +6914,14 @@
     "HealthConnect.dc.html",
     "Money.dc.html",
     "MoneySpending.dc.html",
+    "MoneyAccountNew.dc.html",
     "MoneyAccounts.dc.html",
     "MoneyCategories.dc.html",
     "MoneyRules.dc.html",
     "MoneyRecurring.dc.html",
     "MoneyTarget.dc.html",
     "MoneyImport.dc.html",
+    "MoneyImportDuplicate.dc.html",
     "MoneyImportUnchanged.dc.html",
     "MoneyFilteredEmpty.dc.html",
     "MoneyFilteredEmptyDark.dc.html",

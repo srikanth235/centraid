@@ -51,7 +51,6 @@ private struct RoomHealthMetricCard: View {
                     .kitType(.meta)
                     .kitStrong(!metric.icon.isEmpty)
                     .foregroundStyle(metric.icon.isEmpty || metric.plainLabel ? Surface.meta : accent.text)
-                    .lineLimit(stacked ? nil : 1)
                     .fixedSize(horizontal: false, vertical: true)
             }
             if !stacked { Spacer(minLength: 4) }
@@ -65,34 +64,36 @@ private struct RoomHealthMetricCard: View {
     }
 
     private var figure: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 4) {
-            if !metric.valueParts.isEmpty {
-                ForEach(Array(metric.valueParts.enumerated()), id: \.offset) { _, part in
-                    if part.unit {
-                        Text(part.text)
-                            .kitType(.meta)
-                            .foregroundStyle(Surface.meta)
-                    } else {
-                        Text(part.text)
-                            .font(.system(metric.wide ? .title : .title2, design: .default).weight(.bold))
-                            .monospacedDigit()
-                            .foregroundStyle(Surface.ink)
-                    }
+        KitWrapLayout(spacing: 4, lineSpacing: 2) { parts }
+    }
+
+    @ViewBuilder private var parts: some View {
+        if !metric.valueParts.isEmpty {
+            ForEach(Array(metric.valueParts.enumerated()), id: \.offset) { _, part in
+                if part.unit {
+                    Text(part.text)
+                        .kitType(.meta)
+                        .foregroundStyle(Surface.meta)
+                } else {
+                    Text(part.text)
+                        .kitType(metric.wide ? .title : .section)
+                        .kitStrong()
+                        .monospacedDigit()
+                        .foregroundStyle(Surface.ink)
                 }
-            } else {
-                Text(metric.value)
-                    .font(.system(metric.wide ? .title : .title2, design: .default).weight(.bold))
-                    .monospacedDigit()
-                    .foregroundStyle(Surface.ink)
             }
-            if !metric.unit.isEmpty {
-                Text(metric.unit)
-                    .kitType(.meta)
-                    .foregroundStyle(Surface.meta)
-            }
+        } else {
+            Text(metric.value)
+                .kitType(metric.wide ? .title : .section)
+                .kitStrong()
+                .monospacedDigit()
+                .foregroundStyle(Surface.ink)
         }
-        .lineLimit(1)
-        .minimumScaleFactor(0.5)
+        if !metric.unit.isEmpty {
+            Text(metric.unit)
+                .kitType(.meta)
+                .foregroundStyle(Surface.meta)
+        }
     }
 
     private var line: some View {

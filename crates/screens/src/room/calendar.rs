@@ -5962,8 +5962,7 @@ impl RoomScreen for ImportIcsRoom {
             MAX_ICS,
         )
         .hint(&words::field_ics_hint(EN))
-        .required()
-        .focused();
+        .required();
         if let Some(err) = &self.error {
             field = field.error(err);
         }
@@ -5981,80 +5980,140 @@ impl RoomScreen for ImportIcsRoom {
             },
         );
         let form_block = form::form(vec![field.build()], Vec::new(), Save::Explicit(save_spec));
+        let choose_file = blocks::action_stack(vec![blocks::action(
+            &mut b.sel,
+            "ics/choose-file",
+            &words::ics_choose_file(EN),
+            "",
+            Handler::Tag("ics:choose-file".to_owned()),
+        )]);
         room(wire::RoomKind::PushedPage, IMPORT_ICS)
             .title(&words::more_import_ics(EN))
             .back(&mut b.sel, &words::app_title(EN))
-            .ready(vec![form_block])
+            .ready(vec![choose_file, form_block])
             .build()
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
-        match tag {
-            "form:cancel" => Outcome::pop(),
-            "form:save" => {
-                let raw = e.ui.fields.value("ics").unwrap_or("");
-                let parsed = centraid_core::device::inbox::parse_ics_calendar(raw);
-                if parsed
-                    .method
-                    .as_deref()
-                    .is_some_and(|method| !method.eq_ignore_ascii_case("PUBLISH"))
-                    || parsed.unsupported_recurrence_id_count > 0
-                    || parsed.invalid_event_count > 0
-                    || parsed.duplicate_uid_count > 0
-                {
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if tag == "ics:choose-file" {
+            return Outcome::effect(
+                "import:ics:file-result",
+                wire::shell_effect::Kind::PickFile(wire::ShellPickFile {
+                    types: vec!["text/calendar".to_owned(), "ics".to_owned()],
+                    multiple: false,
+                }),
+            );
+        }
+        if tag == "import:ics:file-result" {
+            let Input::Effect(result) = input else {
+                return Outcome::default();
+            };
+            match result.outcome.as_ref() {
+                Some(wire::shell_effect_result::Outcome::Failed(failed)) if failed.cancelled => {
+                    return Outcome::default();
+                }
+                Some(wire::shell_effect_result::Outcome::Picked(picked)) => {
+                    let Some(file) = picked.items.first() else {
+                        self.error = Some(words::error_ics_invalid(EN));
+                        return Outcome::default();
+                    };
+                    let Some(staged) = file.stage_handle.as_ref() else {
+                        self.error = Some(words::error_ics_invalid(EN));
+                        return Outcome::default();
+                    };
+                    let raw = match e.door.held_bytes(&staged.content_hash, MAX_ICS as u64) {
+                        Ok(bytes) => match String::from_utf8(bytes) {
+                            Ok(raw) => raw,
+                            Err(_) => {
+                                self.error = Some(words::error_ics_invalid(EN));
+                                return Outcome::default();
+                            }
+                        },
+                        Err(_) => {
+                            self.error = Some(words::error_ics_invalid(EN));
+                            return Outcome::default();
+                        }
+                    };
+                    return self.import_text(e, &raw);
+                }
+                _ => {
                     self.error = Some(words::error_ics_invalid(EN));
                     return Outcome::default();
                 }
-                if parsed.events.is_empty() {
-                    self.error = Some(words::error_ics_empty(EN));
-                    return Outcome::default();
-                }
-                self.error = None;
-                let event_count = parsed.events.len() as u64;
-                let input = json!({
-                    "events": parsed.events,
-                    "arrived_via": "ics",
-                    "arrived_label": words::origin_ics(EN),
-                });
-                let done = match e.door.act(&Act::new("event.import_ics", input)) {
-                    Ok(done) => done,
-                    Err(refused) => return Outcome::refuse(&refused.0),
-                };
-                let imported = done
-                    .output
-                    .as_ref()
-                    .and_then(|output| output.get("imported"))
-                    .and_then(Value::as_u64)
-                    .unwrap_or(event_count);
-                let skipped = done
-                    .output
-                    .as_ref()
-                    .and_then(|output| output.get("skipped"))
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0);
-                let sentence = if skipped == 0 {
-                    words::status_ics_imported(EN, imported)
-                } else {
-                    fill(
-                        &words::status_ics_import_summary(EN),
-                        &[
-                            ("imported", &imported.to_string()),
-                            ("skipped", &skipped.to_string()),
-                        ],
-                    )
-                };
-                Outcome {
-                    nav: super::screen::Nav::Pop,
-                    status: Some(super::screen::Status {
-                        sentence,
-                        undo: done.undo,
-                        refused: false,
-                        seq: 0,
-                    }),
-                    ..Outcome::default()
-                }
+            }
+        }
+        match tag {
+            "form:cancel" => Outcome::pop(),
+            "form:save" => {
+                let raw = e.ui.fields.value("ics").unwrap_or("").to_owned();
+                self.import_text(e, &raw)
             }
             _ => Outcome::default(),
+        }
+    }
+}
+
+impl ImportIcsRoom {
+    fn import_text(&mut self, e: &mut Event<'_>, raw: &str) -> Outcome {
+        let parsed = centraid_core::device::inbox::parse_ics_calendar(raw);
+        if parsed
+            .method
+            .as_deref()
+            .is_some_and(|method| !method.eq_ignore_ascii_case("PUBLISH"))
+            || parsed.unsupported_recurrence_id_count > 0
+            || parsed.invalid_event_count > 0
+            || parsed.duplicate_uid_count > 0
+        {
+            self.error = Some(words::error_ics_invalid(EN));
+            return Outcome::default();
+        }
+        if parsed.events.is_empty() {
+            self.error = Some(words::error_ics_empty(EN));
+            return Outcome::default();
+        }
+        self.error = None;
+        let event_count = parsed.events.len() as u64;
+        let input = json!({
+            "events": parsed.events,
+            "arrived_via": "ics",
+            "arrived_label": words::origin_ics(EN),
+        });
+        let done = match e.door.act(&Act::new("event.import_ics", input)) {
+            Ok(done) => done,
+            Err(refused) => return Outcome::refuse(&refused.0),
+        };
+        let imported = done
+            .output
+            .as_ref()
+            .and_then(|output| output.get("imported"))
+            .and_then(Value::as_u64)
+            .unwrap_or(event_count);
+        let skipped = done
+            .output
+            .as_ref()
+            .and_then(|output| output.get("skipped"))
+            .and_then(Value::as_u64)
+            .unwrap_or(0);
+        let sentence = if skipped == 0 {
+            words::status_ics_imported(EN, imported)
+        } else {
+            fill(
+                &words::status_ics_import_summary(EN),
+                &[
+                    ("imported", &imported.to_string()),
+                    ("skipped", &skipped.to_string()),
+                ],
+            )
+        };
+        Outcome {
+            nav: super::screen::Nav::Pop,
+            status: Some(super::screen::Status {
+                sentence,
+                undo: done.undo,
+                refused: false,
+                seq: 0,
+            }),
+            ..Outcome::default()
         }
     }
 }

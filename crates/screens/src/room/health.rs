@@ -373,6 +373,17 @@ impl RoomScreen for ConnectRoom {
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         let store = store_name(b.door);
+        b.watch(&[super::follow::WATCH]);
+        if let Some(status) = super::follow::status(b.door, "health").filter(|s| s.enrolled) {
+            return room(wire::RoomKind::PushedPage, CONNECT)
+                .title(&words::connect_title(EN))
+                .back(&mut b.sel, &words::title(EN))
+                .ready(vec![
+                    blocks::prose(&read_caption(&status, &b.door.today(), &store)),
+                    review_access(b),
+                ])
+                .build();
+        }
         let with_store = |template: String| fill(&template, &[("store", &store)]);
         let points = [
             (words::metric_steps(EN), words::connect_steps(EN)),
@@ -487,6 +498,31 @@ impl RoomScreen for ExportChoiceRoom {
 #[derive(Default)]
 struct SummaryRoom;
 
+fn review_access(b: &mut Build<'_>) -> wire::RoomBlock {
+    blocks::action_stack(vec![blocks::action(
+        &mut b.sel,
+        "health/access",
+        &words::review_access(EN),
+        "",
+        Handler::Open("follow/store/health".to_owned()),
+    )])
+}
+
+fn read_caption(status: &wire::FollowStatus, day: &str, store: &str) -> String {
+    let template = if super::follow::uncertain(status) {
+        words::partial_read(EN)
+    } else {
+        words::read_from(EN)
+    };
+    fill(
+        &template,
+        &[
+            ("day", &crate::kit::civil::long_day(EN, day)),
+            ("store", store),
+        ],
+    )
+}
+
 fn store_name(door: &dyn Door) -> String {
     if door.reminders_source() {
         words::store_apple(EN)
@@ -561,8 +597,8 @@ impl RoomScreen for SummaryRoom {
                 Err(refused) => return summary_failed(b, &refused.0),
             }
         }
-        let phone_health_enrolled =
-            super::follow::status(b.door, "health").is_some_and(|status| status.enrolled);
+        let status = super::follow::status(b.door, "health").unwrap_or_default();
+        let phone_health_enrolled = status.enrolled;
         let store = store_name(b.door);
 
         let mut blocks_out = Vec::new();
@@ -578,6 +614,9 @@ impl RoomScreen for SummaryRoom {
             );
             blocks_out.push(card);
         } else {
+            if status.enrolled && super::follow::uncertain(&status) {
+                blocks_out.push(review_access(b));
+            }
             let mut says_fields = Vec::new();
             for row in &totals {
                 if row.origin_id.is_some()
@@ -601,7 +640,14 @@ impl RoomScreen for SummaryRoom {
                 }
             }
             let weight = latest_weight(b, &owner, &day);
-            let cards = summary_cards(&mut b.sel, units, &day, &series, weight);
+            let cards = summary_cards(
+                &mut b.sel,
+                units,
+                &day,
+                &series,
+                weight,
+                status.enrolled && super::follow::uncertain(&status),
+            );
             blocks_out.push(
                 blocks::section(&mut b.sel, "section/pinned", &words::pinned(EN))
                     .style(wire::RoomSectionStyle::Title)
@@ -636,14 +682,8 @@ impl RoomScreen for SummaryRoom {
             }
         }
 
-        let subtitle = if phone_health_enrolled && !first::refused(b.door, "health") {
-            fill(
-                &words::read_from(EN),
-                &[
-                    ("day", &crate::kit::civil::long_day(EN, &day)),
-                    ("store", &store),
-                ],
-            )
+        let subtitle = if phone_health_enrolled {
+            read_caption(&status, &day, &store)
         } else if first_open {
             String::new()
         } else {
@@ -780,6 +820,7 @@ fn summary_cards(
     today: &str,
     series: &BTreeMap<&str, Vec<(String, f64, String)>>,
     weight: Option<(f64, String, String)>,
+    uncertain: bool,
 ) -> Vec<wire::RoomHealthMetric> {
     let mut cards = Vec::new();
     for metric in SUMMARY_METRICS {
@@ -795,7 +836,11 @@ fn summary_cards(
                 .collect::<Vec<_>>(),
         );
         let when = if value.is_none() {
-            words::summary_today_nothing(EN)
+            if uncertain {
+                words::summary_unavailable(EN)
+            } else {
+                words::summary_today_nothing(EN)
+            }
         } else if metric == "sleep_min" {
             words::when_last_night(EN)
         } else if matches!(metric, "steps" | "active_energy_kcal" | "exercise_min") {
@@ -851,7 +896,11 @@ fn summary_cards(
                 format!("metric/{metric}"),
                 Handler::Open(format!("health/metric/{metric}")),
             ),
-            a11y_label: format!("{label_words}, {figure} {label}").trim().to_owned(),
+            a11y_label: if value.is_none() {
+                format!("{label_words}, {when}")
+            } else {
+                format!("{label_words}, {figure} {label}").trim().to_owned()
+            },
             label: label_words,
             icon: metric_icon(metric).to_owned(),
             when,
@@ -1994,7 +2043,7 @@ impl RoomScreen for WorkoutsRoom {
                 .iter()
                 .filter(|workout| picked.contains(&workout.id))
                 .all(|workout| workout.starred_at.is_some());
-        let blocks_out = if page.rows.is_empty() {
+        let mut blocks_out = if page.rows.is_empty() {
             if unconnected(b) {
                 vec![connect_card(
                     b,
@@ -2140,15 +2189,12 @@ impl RoomScreen for WorkoutsRoom {
 
         let selection = workout_selection_actions(&mut b.sel, &picked, Some(unstar));
         let selected_count = shared::selected_count(EN, picked.len() as u64);
-        let subtitle = if first::following(b.door, "health") && !first::refused(b.door, "health") {
-            let store = store_name(b.door);
-            fill(
-                &words::read_from(EN),
-                &[
-                    ("day", &crate::kit::civil::long_day(EN, &b.door.today())),
-                    ("store", &store),
-                ],
-            )
+        let status = super::follow::status(b.door, "health").unwrap_or_default();
+        if status.enrolled && super::follow::uncertain(&status) {
+            blocks_out.insert(0, review_access(b));
+        }
+        let subtitle = if status.enrolled {
+            read_caption(&status, &b.door.today(), &store_name(b.door))
         } else {
             String::new()
         };

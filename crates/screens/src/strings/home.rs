@@ -52,6 +52,7 @@ catalog! {
     plain search_scope_all = ("All apps", "All apps");
     plain app_calendar = ("Calendar", "Calendar");
     plain app_docs = ("Docs", "Docs");
+    plain setup_partial = ("{app} (partial)", "{app} (partial)");
     plain app_health = ("Health", "Health");
     plain app_notes = ("Notes", "Notes");
     plain app_people = ("People", "People");

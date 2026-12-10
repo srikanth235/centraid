@@ -254,6 +254,7 @@ struct SheetRoom<Content: View>: View {
     /// measured height of the room, and the platform's own sheet ground on iOS 26. A list taller
     /// than the screen scrolls inside it.
     var fit: Bool = false
+    var opaqueBackground: Bool = false
     /// THE CONTENT IS A LIST OR A SCROLL VIEW THAT SCROLLS ITSELF (#1202): at accessibility sizes the
     /// room is not wrapped in a `ScrollView` of its own, in which a `List` has no height and
     /// collapsed to nothing (the Vaults sheet drew its title over a blank sheet). A sheet that
@@ -273,6 +274,7 @@ struct SheetRoom<Content: View>: View {
         outlines: [SheetOutline] = [],
         titleIdentifier: String = "",
         fit: Bool = false,
+        opaqueBackground: Bool = false,
         scrollsItself: Bool = false,
         @ViewBuilder content: @escaping () -> Content
     ) {
@@ -282,6 +284,7 @@ struct SheetRoom<Content: View>: View {
         self.outlines = outlines
         self.titleIdentifier = titleIdentifier
         self.fit = fit
+        self.opaqueBackground = opaqueBackground
         self.scrollsItself = scrollsItself
         self.content = content
     }
@@ -294,21 +297,24 @@ struct SheetRoom<Content: View>: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { floor = $0 }
-            .modifier(SheetPresentation(detents: natural > 0 ? [.height(natural + floor)] : [.medium]))
+            .modifier(SheetPresentation(
+                detents: natural > 0 ? [.height(natural + floor)] : [.medium],
+                opaqueBackground: opaqueBackground
+            ))
         } else if dynamicTypeSize.isAccessibilitySize, !scrollsItself {
             // A SHEET TALLER THAN ITS DETENT SCROLLS AT ACCESSIBILITY SIZES (#1202): squeezed into
             // the half sheet, the title was cut to "New entry fo..." and the fields under it with it.
             ScrollView { room }
                 .scrollBounceBehavior(.basedOnSize)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .modifier(SheetPresentation())
+                .modifier(SheetPresentation(opaqueBackground: opaqueBackground))
         } else {
             room
                 // THE ROOM FILLS ITS SHEET, top-aligned: sized to its content, it
                 // floated mid-sheet as a band of `bgElev` between two slabs of the
                 // system's own sheet ground.
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .modifier(SheetPresentation())
+                .modifier(SheetPresentation(opaqueBackground: opaqueBackground))
         }
     }
 
@@ -375,11 +381,12 @@ struct SheetRoom<Content: View>: View {
 /// hosting controller of its own) can state them again on the sheet's root.
 struct SheetPresentation: ViewModifier {
     var detents: Set<PresentationDetent> = [.medium, .large]
+    var opaqueBackground: Bool = false
     @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
         content
-            .modifier(SheetGround())
+            .modifier(SheetGround(opaque: opaqueBackground))
             .presentationDragIndicator(.visible)
             .presentationDetents(detents)
             // THE TEXT-SIZE CAP, STATED AGAIN: a sheet does not inherit the app
@@ -395,11 +402,12 @@ struct SheetPresentation: ViewModifier {
 /// ruling 26, 20 November): the sheet stays compact glass for everyone else, and text on it
 /// never sits over a blurred page for a member who asked for none.
 private struct SheetGround: ViewModifier {
+    var opaque = false
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
 
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, *), !(reduceTransparency || contrast == .increased) {
+        if #available(iOS 26.0, *), !(opaque || reduceTransparency || contrast == .increased) {
             content
         } else {
             content.presentationBackground(Surface.sheet)

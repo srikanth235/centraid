@@ -71,6 +71,16 @@ final class AccessibilityAuditTests: XCTestCase {
 
     // MARK: The three modes
 
+    @MainActor func testBackupDoesNotExposeHomeBehindIt() throws {
+        let app = launch(textSize: nil, appearance: .light)
+        try open(app, tile: nil, id: "tab/backup")
+        XCTAssertTrue(app.el("backup-screen").waitForExistence(timeout: 15))
+        XCTAssertFalse(app.el("home-setup").exists)
+        XCTAssertFalse(app.el("tile/calendar").exists)
+        audit(app, mode: "backup-focused", screen: "Backup")
+        settle(mode: "backup-focused")
+    }
+
     @MainActor func testAuditLight() throws {
         try tour(mode: "light", appearance: .light, textSize: nil)
     }
@@ -136,11 +146,10 @@ final class AccessibilityAuditTests: XCTestCase {
             }
             audit(app, mode: mode, screen: root.name)
             if root.more, app.el("band/more").exists {
-                let rootHeader = app.el("kit-header-title")
-                let rootTitle = root.name == "Calendar" ? "" : rootHeader.label
-                if root.name != "Calendar" {
-                    XCTAssertFalse(rootTitle.isEmpty, "\(root.name) root has a title before opening More")
-                }
+                let month = app.el("header/month")
+                let rootHeader = root.name == "Calendar" && month.exists ? month : app.el("kit-header-title")
+                let rootTitle = rootHeader.label
+                XCTAssertFalse(rootTitle.isEmpty, "\(root.name) root has a title before opening More")
                 app.el("band/more").tap()
                 let moreTitle = app.el("kit-sheet-title")
                 guard moreTitle.waitForExistence(timeout: 10) else {
@@ -149,6 +158,7 @@ final class AccessibilityAuditTests: XCTestCase {
                     continue
                 }
                 XCTAssertEqual(moreTitle.label, root.name, "\(root.name) More sheet is titled with the app's name")
+                XCTAssertFalse(rootHeader.exists, "\(root.name) More hides the underlying page from accessibility")
                 guard moreTitle.label == root.name else {
                     dismissSheet(app)
                     try goHome(app)
@@ -161,9 +171,7 @@ final class AccessibilityAuditTests: XCTestCase {
                 dismissSheet(app)
                 XCTAssertTrue(
                     waitUntil(timeout: 10) {
-                        !moreTitle.exists && (root.name == "Calendar"
-                            ? app.el("header/month").exists
-                            : rootHeader.exists && rootHeader.label == rootTitle)
+                        !moreTitle.exists && rootHeader.exists && rootHeader.label == rootTitle
                     },
                     "dismissing \(root.name) More returns to the \(root.name) root"
                 )
@@ -238,7 +246,7 @@ final class AccessibilityAuditTests: XCTestCase {
                 screen: "Notes Add"
             )
             guard let scroll else { return }
-            dragScrollAboveKeyboard(app, scroll: scroll, field: title, keyboard: keyboard, screen: "Notes Add")
+            dragScrollToDismissKeyboard(app, scroll: scroll, field: title, keyboard: keyboard, screen: "Notes Add")
             XCTAssertTrue(waitUntil(timeout: 5) { !keyboard.exists }, "Notes Add: scrolling dismisses the keyboard")
             XCTAssertTrue(title.exists && body().exists, "Notes Add: the same autosave editor remains open")
             XCTAssertEqual(title.value as? String, originalTitle, "Notes Add: keyboard dismissal preserves the title")
@@ -263,7 +271,7 @@ final class AccessibilityAuditTests: XCTestCase {
             screen: screen
         )
         guard let scroll else { return }
-        dragScrollAboveKeyboard(app, scroll: scroll, field: primaryField, keyboard: keyboard, screen: screen)
+        dragScrollToDismissKeyboard(app, scroll: scroll, field: primaryField, keyboard: keyboard, screen: screen)
         XCTAssertTrue(
             waitUntil(timeout: 5) { !keyboard.exists },
             "\(screen): scrolling the open form dismisses the keyboard before auditing app content"
@@ -297,9 +305,6 @@ final class AccessibilityAuditTests: XCTestCase {
         }
     }
 
-    /// Reuse one geometry calculation for scroll selection and the actual gesture. Its
-    /// viewport begins below the real status/navigation chrome and no earlier than the active
-    /// field's top; its x coordinate stays in a noneditable gutter beside that field.
     @MainActor private func keyboardDismissPlan(
         _ app: XCUIApplication,
         scroll: XCUIElement,
@@ -362,8 +367,8 @@ final class AccessibilityAuditTests: XCTestCase {
         }
 
         let plan = KeyboardDismissPlan(
-            start: CGPoint(x: gutter, y: safeTop),
-            end: CGPoint(x: gutter, y: safeBottom),
+            start: CGPoint(x: gutter, y: min(safeBottom - 60, max(safeTop, fieldFrame.midY))),
+            end: CGPoint(x: gutter, y: appFrame.maxY - 12),
             scrollFrame: scrollFrame,
             fieldFrame: fieldFrame,
             keyboardFrame: keyboardFrame,
@@ -409,12 +414,7 @@ final class AccessibilityAuditTests: XCTestCase {
         return chosen?.0
     }
 
-    /// Scroll downward only inside the visible part of the app, ending above the keyboard. A
-    /// broad `swipeDown()` on a scroll view can cross the software keyboard while a field is
-    /// focused; iOS interprets that path as QuickPath input (for example, inserting “The only”).
-    /// The bounded drag exercises the room's interactive keyboard dismissal without crossing
-    /// the keyboard or touching a field's text-selection region.
-    @MainActor private func dragScrollAboveKeyboard(
+    @MainActor private func dragScrollToDismissKeyboard(
         _ app: XCUIApplication,
         scroll: XCUIElement,
         field: XCUIElement,
@@ -426,9 +426,9 @@ final class AccessibilityAuditTests: XCTestCase {
             XCTFail("\(screen): no safe keyboard-dismiss gesture after selecting the form scroll; \(assessment.diagnostic)")
             return
         }
-        let origin = scroll.coordinate(withNormalizedOffset: .zero)
-        let start = origin.withOffset(CGVector(dx: plan.start.x - plan.scrollFrame.minX, dy: plan.start.y - plan.scrollFrame.minY))
-        let end = origin.withOffset(CGVector(dx: plan.end.x - plan.scrollFrame.minX, dy: plan.end.y - plan.scrollFrame.minY))
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let start = origin.withOffset(CGVector(dx: plan.start.x, dy: plan.start.y))
+        let end = origin.withOffset(CGVector(dx: plan.end.x, dy: plan.end.y))
         start.press(forDuration: 0.05, thenDragTo: end)
     }
 
@@ -726,9 +726,11 @@ final class AccessibilityAuditTests: XCTestCase {
             app.launchEnvironment["CENTRAID_DEV_SEED"] = seed
         }
         app.launch()
-        XCTAssertTrue(app.el("tile/people").waitForExistence(timeout: 60), "Home draws its tiles")
+        let home = app.el("tab/home")
+        XCTAssertTrue(home.waitForExistence(timeout: 60), "Home navigation appears")
+        XCTAssertTrue(home.isSelected, "Home is the current place")
         let title = app.el("kit-header-title")
-        XCTAssertTrue(title.waitForExistence(timeout: 10), "Home header appears after its tiles")
+        XCTAssertTrue(title.waitForExistence(timeout: 10), "Home header appears")
         XCTAssertTrue(waitUntil(timeout: 10) { title.exists && !title.label.isEmpty }, "Home header has a title")
         homeTitle = title.label
         return app
@@ -826,8 +828,9 @@ final class AccessibilityAuditTests: XCTestCase {
     /// it avoids asking XCTest for a tab's activation point while a NavigationStack
     /// cover is animating.
     @MainActor private func homeShowing(_ app: XCUIApplication) -> Bool {
-        let title = app.el("kit-header-title")
-        guard title.exists, !title.label.isEmpty, title.label == homeTitle else { return false }
+        let header = app.el("kit-header-title")
+        guard header.exists, let title = try? header.snapshot(),
+              !title.label.isEmpty, title.label == homeTitle else { return false }
         return title.frame.intersects(app.frame)
     }
 
@@ -1326,6 +1329,12 @@ final class AccessibilityAuditTests: XCTestCase {
             if let data = try? JSONEncoder().encode(finding) {
                 print("A11Y-RETAINED|\(String(decoding: data, as: UTF8.self))")
             }
+        }
+        if let directory = ProcessInfo.processInfo.environment["CENTRAID_UI_PROOF_DIR"] {
+            let name = "\(mode)-\(screen)-settled".replacingOccurrences(of: " ", with: "-")
+            let target = URL(fileURLWithPath: directory).appendingPathComponent(name)
+            try? app.screenshot().pngRepresentation.write(to: target.appendingPathExtension("png"))
+            try? app.debugDescription.write(to: target.appendingPathExtension("txt"), atomically: true, encoding: .utf8)
         }
         print(issues == 0 ? "A11Y-PASS|\(mode)|\(screen)" : "A11Y-FAIL|\(mode)|\(screen)|\(issues)")
     }

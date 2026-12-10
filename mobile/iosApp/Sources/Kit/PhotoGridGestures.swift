@@ -153,7 +153,7 @@ struct PhotoScrollIndicator: View {
 /// it scrubs.
 struct PhotoStrip: View {
     let items: [Centraid_Core_V1_RoomPhotoStripItem]
-    let contentPaths: [String: String]
+    let contentPaths: [String: PhotoContentLocation]
     let onPage: (UInt32) -> Void
 
     @Environment(\.colorScheme) private var scheme
@@ -210,14 +210,16 @@ struct PhotoStrip: View {
     private func thumb(_ item: Centraid_Core_V1_RoomPhotoStripItem) -> some View {
         let side = item.current ? large : small
         let ref = item.thumb.ref
-        let path = contentPaths[ref] ?? PhotoGridCanvasView.localFilePath(ref)
+        let location = contentPaths[ref] ?? PhotoGridCanvasView.localFilePath(ref).map {
+            PhotoContentLocation(path: $0, assetIdentifier: nil)
+        }
         return Button {
             if !item.current { onPage(item.index) }
         } label: {
             ZStack {
                 CanvasHue.color(for: item.thumb.hueKey, scheme: scheme, accent: accent)
-                if let path {
-                    ContentImage(path: path)
+                if let location {
+                    ContentImage(path: location.path, assetIdentifier: location.assetIdentifier, targetEdge: side)
                 }
             }
             .frame(width: side, height: side)

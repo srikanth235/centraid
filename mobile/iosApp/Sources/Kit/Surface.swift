@@ -284,14 +284,14 @@ extension View {
     /// holds to `lines` where the row has the room, and takes up to `wide` once the text is
     /// large, so what the member reads is not cut to an ellipsis (a word dropped from the end
     /// of a name is a word lost). The row grows with its text; a fixed height is a bug.
-    func kitLineLimit(_ lines: Int = 1, wide: Int = 3) -> some View {
+    func kitLineLimit(_ lines: Int? = 1, wide: Int = 3) -> some View {
         modifier(KitLineLimit(lines: lines, wide: wide))
     }
 }
 
 private struct KitLineLimit: ViewModifier {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    let lines: Int
+    let lines: Int?
     let wide: Int
 
     func body(content: Content) -> some View {

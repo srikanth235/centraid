@@ -29,18 +29,10 @@ struct RoomSheetHeader: View {
     }
 
     private var compactHeader: some View {
-        HStack(spacing: 8) {
-            HStack {
-                cancelButton
-                Spacer(minLength: 0)
-            }
-            .frame(minWidth: 76)
-            headerTitle.fixedSize()
-            HStack {
-                Spacer(minLength: 0)
-                saveButton
-            }
-            .frame(minWidth: 76)
+        CenteredEditorHeader {
+            ZStack { cancelButton }
+            headerTitle.lineLimit(1)
+            ZStack { saveButton }
         }
     }
 
@@ -63,6 +55,7 @@ struct RoomSheetHeader: View {
             .kitStrong()
             .foregroundStyle(Surface.ink)
             .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("kit-header-title")
     }
 
     @ViewBuilder private var cancelButton: some View {
@@ -86,13 +79,14 @@ struct RoomSheetHeader: View {
         if !save.saveLabel.isEmpty {
             Button { onTap(save.saveSelectorID) } label: {
                 Text(save.saveLabel)
+                    .multilineTextAlignment(.center)
                     .kitType(.row)
                     .kitStrong()
-                    .fixedSize(horizontal: true, vertical: false)
                     .padding(.horizontal, 18)
                     .padding(.vertical, 8)
                     .frame(minHeight: CentraidGeometry.targetMinCoarse)
             }
+            .fixedSize(horizontal: false, vertical: true)
             .buttonStyle(RoomSheetSaveStyle())
             .disabled(!save.saveEnabled)
             .accessibilityIdentifier(save.saveSelectorID)
@@ -100,8 +94,25 @@ struct RoomSheetHeader: View {
     }
 }
 
+private struct CenteredEditorHeader: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let side = max(sizes[0].width, sizes[2].width)
+        let minimum = sizes[1].width + 2 * (side + 8)
+        return CGSize(width: max(minimum, proposal.width ?? 0), height: sizes.map(\.height).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (view, anchor) in zip(subviews, [UnitPoint.leading, .center, .trailing]) {
+            view.place(at: CGPoint(x: bounds.minX + bounds.width * anchor.x, y: bounds.midY),
+                       anchor: anchor, proposal: .unspecified)
+        }
+    }
+}
+
 private struct RoomSheetSaveStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorScheme) private var scheme
 
     func makeBody(configuration: Configuration) -> some View {
@@ -111,7 +122,7 @@ private struct RoomSheetSaveStyle: ButtonStyle {
                 enabled
                     ? (configuration.isPressed ? Theme.color("accentInkHover", scheme) : AppAccent.shell.fill)
                     : Surface.border,
-                in: Capsule()
+                in: RoundedRectangle(cornerRadius: typeSize >= .xxxLarge ? 36 : 22, style: .continuous)
             )
     }
 }

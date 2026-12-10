@@ -237,6 +237,27 @@ final class CanvasTests: XCTestCase {
         XCTAssertEqual(byID["ev-d"]?.laneCount, 1)
     }
 
+    func testCalendarMinimumHeightCardsKeepNearbyStartsInSeparateLanes() {
+        let items = [("reminder", 900, 930), ("event", 930, 990)].map { id, start, end in
+            Centraid_Core_V1_RoomCalendarItem.with {
+                $0.selectorID = id
+                $0.startMinute = UInt32(start)
+                $0.endMinute = UInt32(end)
+            }
+        }
+
+        for minimumHeight in [44, 68] {
+            let placements = CalendarGridMath.assignLanes(
+                items,
+                minimumDurationMinutes: UInt32(minimumHeight)
+            )
+            let byID = Dictionary(uniqueKeysWithValues: placements.map { ($0.id, $0) })
+            XCTAssertEqual(byID["reminder"]?.laneCount, 2)
+            XCTAssertEqual(byID["event"]?.laneCount, 2)
+            XCTAssertNotEqual(byID["reminder"]?.lane, byID["event"]?.lane)
+        }
+    }
+
     func testCalendarGridYearPayloadGroupsRealDaysIntoMondayAlignedMonths() {
         XCTAssertEqual(CalendarGridMath.snapMinute(-10), 0)
         XCTAssertEqual(CalendarGridMath.snapMinute(68), 75)
@@ -286,6 +307,12 @@ final class CanvasTests: XCTestCase {
     }
 
     // MARK: - NoteEditorCanvasView
+
+    func testReopenedEditorNumbersEditsAfterTheCurrentRevision() {
+        var sync = NoteEditorSync()
+        XCTAssertEqual(sync.nextSeq(after: 12), 13)
+        XCTAssertEqual(sync.nextSeq(after: 11), 14)
+    }
 
     func testNoteEditorSyncPreventsCaretJump() {
         var sync = NoteEditorSync()

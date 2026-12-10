@@ -13,6 +13,28 @@ use super::super::selector::Handler;
 use super::{EN, SEND_COPY_MAX_BYTES, capture_local, short_day, stamp_date};
 use crate::strings::{fill, photos as words, shared};
 
+enum EditSource {
+    Store(String),
+    OsLibrary(String),
+}
+
+fn edit_source(url: &wire::ContentUrl) -> Option<EditSource> {
+    match wire::ContentSource::try_from(url.source).ok()? {
+        wire::ContentSource::Store
+            if url.path.as_deref().is_some_and(|path| !path.is_empty())
+                && url.os_ref.is_empty() =>
+        {
+            Some(EditSource::Store(url.path.clone()?))
+        }
+        wire::ContentSource::OsLibrary
+            if url.path.as_deref().is_none_or(str::is_empty) && !url.os_ref.is_empty() =>
+        {
+            Some(EditSource::OsLibrary(url.os_ref.clone()))
+        }
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum Ratio {
     #[default]
@@ -172,11 +194,34 @@ impl PhotoEditor {
         let Some(photo) = photo else {
             return Outcome::refuse(&words::not_found(EN));
         };
-        let Ok(bytes) = e.door.held_bytes(&photo.blob, SEND_COPY_MAX_BYTES) else {
+        if u64::try_from(photo.size).unwrap_or(u64::MAX) > SEND_COPY_MAX_BYTES {
+            return Outcome::refuse(&shared::original_unavailable(EN));
+        }
+        let located = e.door.call(&wire::Request {
+            kind: Some(wire::request::Kind::ContentUrls(wire::ContentUrlRequest {
+                refs: vec![wire::ContentRef {
+                    content_id: photo.blob.clone(),
+                    owner_type: "photo".to_owned(),
+                    owner_id: photo.id.clone(),
+                    picture: false,
+                }],
+            })),
+        });
+        let source = match located.map(|response| response.kind) {
+            Ok(Some(wire::response::Kind::ContentUrls(urls))) => urls
+                .urls
+                .into_iter()
+                .find(|url| url.content_id == photo.blob)
+                .as_ref()
+                .and_then(edit_source),
+            _ => None,
+        };
+        let Some(source) = source else {
             return Outcome::refuse(&shared::original_unavailable(EN));
         };
-        let Ok(path) = e.door.stage_export(&bytes) else {
-            return Outcome::refuse(&shared::export_prepare_failed(EN));
+        let (path, os_ref) = match source {
+            EditSource::Store(path) => (path, String::new()),
+            EditSource::OsLibrary(os_ref) => (String::new(), os_ref),
         };
         let (crop_x_milli, crop_y_milli, crop_w_milli, crop_h_milli) =
             self.plan.crop_milli(photo.width, photo.height);
@@ -190,6 +235,7 @@ impl PhotoEditor {
             &super::super::attachments::edited_tag(&self.id),
             wire::shell_effect::Kind::RenderEdit(wire::ShellRenderEdit {
                 path,
+                os_ref,
                 name: format!("{stem}.jpg"),
                 quarters: self.plan.quarters % 4,
                 straighten: self.plan.straighten,
@@ -402,7 +448,37 @@ fn signed_degrees(degrees: i64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Plan, Ratio};
+    use super::{EditSource, Plan, Ratio, edit_source};
+    use centraid_api_proto::core_v1 as wire;
+
+    #[test]
+    fn edit_source_keeps_store_paths_and_opaque_library_refs_separate() {
+        assert!(matches!(
+            edit_source(&wire::ContentUrl {
+                source: wire::ContentSource::Store as i32,
+                path: Some("/vault/held/original".to_owned()),
+                ..Default::default()
+            }),
+            Some(EditSource::Store(path)) if path == "/vault/held/original"
+        ));
+        assert!(matches!(
+            edit_source(&wire::ContentUrl {
+                source: wire::ContentSource::OsLibrary as i32,
+                os_ref: "opaque-asset#r1700000000000".to_owned(),
+                ..Default::default()
+            }),
+            Some(EditSource::OsLibrary(reference)) if reference == "opaque-asset#r1700000000000"
+        ));
+        assert!(
+            edit_source(&wire::ContentUrl {
+                source: wire::ContentSource::OsLibrary as i32,
+                path: Some("/untrusted/path".to_owned()),
+                os_ref: "opaque-asset".to_owned(),
+                ..Default::default()
+            })
+            .is_none()
+        );
+    }
 
     #[test]
     fn a_dragged_crop_stays_inside_the_frame_and_wins_over_the_ratio() {

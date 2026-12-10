@@ -665,7 +665,7 @@ internal fun RoomRowBlock(
             }
         }
     }
-    val tap = if (row.selector_id.isNotEmpty()) ({ onTap(row.selector_id) }) else null
+    val tap = if (!row.informational && row.selector_id.isNotEmpty()) ({ onTap(row.selector_id) }) else null
     val content: @Composable () -> Unit = {
         Row(
             Modifier

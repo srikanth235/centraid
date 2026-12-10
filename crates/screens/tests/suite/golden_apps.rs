@@ -261,8 +261,94 @@ fn golden_home_and_all_nine_apps_render_ready_and_roundtrip_items() {
         )
         .contains("Ada Lovelace")
     );
+    let person_detail = open_detail(&handle, &format!("person/{person_id}"), "people");
+    let person_room = person_detail.room.as_ref().expect("person detail");
+    let wire::room::State::Ready(person_ready) =
+        person_room.state.as_ref().expect("person is ready")
+    else {
+        panic!("person detail is ready");
+    };
+    let picker_selector = person_ready
+        .blocks
+        .iter()
+        .find_map(|block| match block.kind.as_ref() {
+            Some(wire::room_block::Kind::Hero(hero)) => hero
+                .primary
+                .as_ref()
+                .map(|action| action.selector_id.clone()),
+            _ => None,
+        })
+        .expect("Log a touch opens its kind picker");
+    let picker_response = room_call(
+        &handle,
+        wire::room_request::Kind::Send(wire::RoomSend {
+            instance: person_detail.instance,
+            event: Some(wire::RoomEvent {
+                kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
+                    selector_id: picker_selector,
+                })),
+            }),
+        }),
+    );
+    let touch_kinds = picker_response
+        .shown
+        .last()
+        .expect("touch kind sheet")
+        .clone();
+    let touch_room = touch_kinds.room.as_ref().expect("touch kind sheet");
+    let wire::room::State::Ready(ready) = touch_room.state.as_ref().expect("touch kinds loaded")
+    else {
+        panic!("touch kinds are ready");
+    };
+    let message_selector = ready
+        .blocks
+        .iter()
+        .filter_map(|block| match block.kind.as_ref() {
+            Some(wire::room_block::Kind::Section(section)) => Some(&section.blocks),
+            _ => None,
+        })
+        .flatten()
+        .find_map(|block| match block.kind.as_ref() {
+            Some(wire::room_block::Kind::Row(row)) if row.title == "Message" => {
+                Some(row.selector_id.clone())
+            }
+            _ => None,
+        })
+        .expect("Message is an available touch kind");
+    let logged = room_call(
+        &handle,
+        wire::room_request::Kind::Send(wire::RoomSend {
+            instance: touch_kinds.instance,
+            event: Some(wire::RoomEvent {
+                kind: Some(wire::room_event::Kind::Tap(wire::RoomTap {
+                    selector_id: message_selector,
+                })),
+            }),
+        }),
+    );
+    let person_after_touch = logged.shown.last().expect("person detail returns");
+    assert_eq!(
+        person_after_touch.room.as_ref().expect("person room").key,
+        format!("person/{person_id}")
+    );
+    assert_eq!(
+        person_after_touch
+            .room
+            .as_ref()
+            .and_then(|room| room.status_line.as_ref())
+            .map(|line| line.sentence.as_str()),
+        Some("Touch logged · Message")
+    );
 
-    // 5. Money: account + transaction.
+    // 5. Money: a new transaction offers account setup before the vault has an account.
+    open_root(&handle, "money");
+    let empty_transaction = open_detail(&handle, "money/new", "money");
+    assert!(
+        assert_ready(&empty_transaction, "empty transaction")
+            .contains("An account is required to save a transaction")
+    );
+
+    // Money: account + transaction.
     let acct_id = cmd(
         &handle,
         "account.add",

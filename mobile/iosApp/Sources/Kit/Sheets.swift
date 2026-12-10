@@ -210,7 +210,7 @@ struct OptionSheet<Rows: View>: View {
     }
 
     var body: some View {
-        SheetRoom(title: title, status: status, fit: true) {
+        SheetRoom(title: title, status: status, fit: true, opaqueBackground: true) {
             // THE LAST ROW'S HAIRLINE FALLS OUTSIDE THE CLIP, so the group never ends on a rule;
             // the row's own inset is taken back so its words stand under the title's.
             VStack(spacing: 0) { rows() }.sheetRowGroup()

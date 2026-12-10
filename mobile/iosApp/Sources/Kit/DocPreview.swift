@@ -7,6 +7,7 @@ struct DocPreviewView: View {
     var picturesOnly = false
     var textBottomInset: CGFloat = 0
 
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.roomDocumentFile) private var documentFile
     @State private var picture: String?
     @State private var lines: String?
@@ -15,7 +16,7 @@ struct DocPreviewView: View {
         Group {
             if let picture {
                 ContentImage(path: picture)
-            } else if !picturesOnly, let lines = lines ?? (thumb.text.isEmpty ? nil : thumb.text) {
+            } else if typeSize < Theme.reflowSize, !picturesOnly, let lines = lines ?? (thumb.text.isEmpty ? nil : thumb.text) {
                 Text(lines)
                     .kitType(.badge)
                     .foregroundStyle(Surface.body)

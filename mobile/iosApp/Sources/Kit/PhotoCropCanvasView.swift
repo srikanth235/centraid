@@ -8,7 +8,7 @@ struct PhotoCropCanvasView: View {
     let crop: Centraid_Core_V1_RoomPhotoCrop
     let callbacks: RoomCallbacks
 
-    @State private var path: String?
+    @State private var location: PhotoContentLocation?
     @State private var dragOffset: CGSize = .zero
     @State private var pinchScale: CGFloat = 1
     @State private var straighten: Double = 0
@@ -44,20 +44,12 @@ struct PhotoCropCanvasView: View {
                   RoomStore.isOpaquePhotoReference(crop.photo.ref) else { return }
             let loaded = await resolve([crop.photo.ref])
             guard !Task.isCancelled else { return }
-            path = loaded[crop.photo.ref]
+            location = loaded[crop.photo.ref]
         }
     }
 
     private var cropStage: some View {
         VStack(spacing: 12) {
-            if !crop.hint.isEmpty {
-                Text(crop.hint)
-                    .kitType(.meta)
-                    .foregroundStyle(Surface.meta)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, CentraidGeometry.pageMargin)
-            }
             GeometryReader { proxy in
                 let frame = fitted(in: proxy.size)
                 let live = liveCrop(in: frame)
@@ -79,6 +71,14 @@ struct PhotoCropCanvasView: View {
                 .accessibilityIdentifier(crop.selectorID)
             }
             .frame(minHeight: 240)
+            if !crop.hint.isEmpty {
+                Text(crop.hint)
+                    .kitType(.meta)
+                    .foregroundStyle(Surface.meta)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, CentraidGeometry.pageMargin)
+            }
         }
         .padding(.vertical, 8)
     }
@@ -123,8 +123,12 @@ struct PhotoCropCanvasView: View {
         let radians = abs(straighten) * .pi / 180
         let cover = cos(radians) + sin(radians) * max(turnedAspect, 1 / turnedAspect)
         return Group {
-            if let path {
-                ContentImage(path: path)
+            if let location {
+                ContentImage(
+                    path: location.path,
+                    assetIdentifier: location.assetIdentifier,
+                    targetEdge: max(frame.width, frame.height)
+                )
             } else {
                 Rectangle().fill(KitHue.color(crop.photo.hueKey, scheme: .light) ?? Surface.fill)
             }

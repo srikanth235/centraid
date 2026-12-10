@@ -100,37 +100,27 @@ struct RoomSetupBlock: View {
     }
 
     private func stepRow(_ step: Centraid_Core_V1_RoomSetupStep) -> some View {
-        ViewThatFits(in: .horizontal) {
+        let layout = typeSize >= .xxLarge
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
             HStack(spacing: 12) {
                 CourtyardBar(step.room)
                 Text(step.title)
                     .kitType(.row)
                     .foregroundStyle(Surface.ink)
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if !step.detail.isEmpty {
-                    Text(step.detail)
-                        .kitType(.meta)
-                        .foregroundStyle(Surface.meta)
-                }
-                action(step)
             }
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 12) {
-                    CourtyardBar(step.room)
-                    Text(step.title)
-                        .kitType(.row)
-                        .foregroundStyle(Surface.ink)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                if !step.detail.isEmpty {
-                    Text(step.detail)
-                        .kitType(.meta)
-                        .foregroundStyle(Surface.meta)
-                        .padding(.leading, 22)
-                }
-                action(step)
-                    .padding(.leading, 22)
+            if !step.detail.isEmpty {
+                Text(step.detail)
+                    .kitType(.meta)
+                    .foregroundStyle(Surface.meta)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.leading, typeSize >= .xxLarge ? 22 : 0)
             }
+            action(step)
+                .padding(.leading, typeSize >= .xxLarge ? 22 : 0)
         }
         .padding(.vertical, step.hasAction ? 8 : 11)
         .accessibilityElement(children: step.hasAction ? .contain : .combine)
@@ -144,7 +134,8 @@ struct RoomSetupBlock: View {
                     .kitType(.meta)
                     .kitStrong()
                     .foregroundStyle(step.action.quiet ? Surface.ink : AppAccent.shell.onFill)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, 4)
                     .padding(.horizontal, 16)
                     .frame(minHeight: 36)
                     .background(step.action.quiet ? Surface.card : AppAccent.shell.fill, in: Capsule())

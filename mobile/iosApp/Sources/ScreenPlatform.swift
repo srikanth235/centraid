@@ -175,19 +175,7 @@ enum FilePerformer {
                 for source in urls {
                     let scoped = source.startAccessingSecurityScopedResource()
                     defer { if scoped { source.stopAccessingSecurityScopedResource() } }
-                    let directory = FileManager.default.temporaryDirectory.appendingPathComponent("room-picks", isDirectory: true)
-                    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                    let name = source.lastPathComponent
-                    let suffix = source.pathExtension.isEmpty ? "" : ".\(source.pathExtension)"
-                    let destination = directory.appendingPathComponent(UUID().uuidString + suffix)
-                    try FileManager.default.copyItem(at: source, to: destination)
-                    try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication], ofItemAtPath: destination.path)
-                    var picked = Centraid_Core_V1_ShellPickedItem()
-                    picked.path = destination.path
-                    picked.name = name
-                    picked.mediaType = UTType(filenameExtension: source.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-                    picked.size = UInt64((try? destination.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
-                    items.append(picked)
+                    items.append(try copyPickedFile(source))
                 }
                 done(.success(items))
             } catch {
@@ -294,14 +282,63 @@ enum FilePerformer {
     }
 
     private static func presenter() -> UIViewController? {
-        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
-              var top = scene.windows.first(where: \.isKeyWindow)?.rootViewController else { return nil }
-        while let next = top.presentedViewController { top = next }
-        return top
+        guard let scene = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .first(where: { $0.activationState == .foregroundActive }),
+              let root = scene.windows.first(where: \.isKeyWindow)?.rootViewController else { return nil }
+        return visiblePresenter(from: root)
+    }
+
+    private static func visiblePresenter(from controller: UIViewController) -> UIViewController? {
+        guard !controller.isBeingDismissed, controller.viewIfLoaded?.window != nil else { return nil }
+        if let presented = controller.presentedViewController {
+            guard !presented.isBeingDismissed else { return nil }
+            return visiblePresenter(from: presented)
+        }
+        return controller
+    }
+
+    static func copyPickedFile(_ source: URL) throws -> Centraid_Core_V1_ShellPickedItem {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("room-picks", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let destination = source.pathExtension.isEmpty
+            ? directory.appendingPathComponent(UUID().uuidString)
+            : directory.appendingPathComponent(UUID().uuidString).appendingPathExtension(source.pathExtension)
+        var coordinationError: NSError?
+        var copyError: Error?
+        NSFileCoordinator().coordinate(readingItemAt: source, options: [], error: &coordinationError) { readable in
+            do {
+                try FileManager.default.copyItem(at: readable, to: destination)
+                try FileManager.default.setAttributes(
+                    [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+                    ofItemAtPath: destination.path
+                )
+            } catch {
+                copyError = error
+            }
+        }
+        if let copyError {
+            try? FileManager.default.removeItem(at: destination)
+            throw copyError
+        }
+        if let coordinationError {
+            try? FileManager.default.removeItem(at: destination)
+            throw coordinationError
+        }
+        var picked = Centraid_Core_V1_ShellPickedItem()
+        picked.path = destination.path
+        picked.name = source.lastPathComponent
+        picked.mediaType = UTType(filenameExtension: source.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+        picked.size = UInt64((try? destination.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
+        return picked
     }
 
     private static func present(_ picker: UIDocumentPickerViewController, _ holder: PickerHolder) {
-        guard let top = presenter() else { holder.finish([]); return }
+        guard let top = presenter() else {
+            if deferPresentationUntilDismissal({ present(picker, holder) }) { return }
+            holder.finish([])
+            return
+        }
         holders.append(holder)
         holder.onFinish = { holders.removeAll { $0 === holder } }
         picker.delegate = holder
@@ -309,7 +346,11 @@ enum FilePerformer {
     }
 
     private static func present(_ picker: PHPickerViewController, _ holder: PhotoPickerHolder) {
-        guard let top = presenter() else { holder.finish([]); return }
+        guard let top = presenter() else {
+            if deferPresentationUntilDismissal({ present(picker, holder) }) { return }
+            holder.finish([])
+            return
+        }
         photoHolders.append(holder)
         holder.onFinish = { photoHolders.removeAll { $0 === holder } }
         picker.delegate = holder
@@ -317,11 +358,37 @@ enum FilePerformer {
     }
 
     private static func present(_ picker: VNDocumentCameraViewController, _ holder: DocumentScannerHolder) {
-        guard let top = presenter() else { holder.finish(.failure(.reason(EffectReason.unavailable))); return }
+        guard let top = presenter() else {
+            if deferPresentationUntilDismissal({ present(picker, holder) }) { return }
+            holder.finish(.failure(.reason(EffectReason.unavailable)))
+            return
+        }
         scannerHolders.append(holder)
         holder.onFinish = { scannerHolders.removeAll { $0 === holder } }
         picker.delegate = holder
         top.present(picker, animated: true)
+    }
+
+    private static func deferPresentationUntilDismissal(_ retry: @escaping @MainActor () -> Void) -> Bool {
+        guard let scene = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .first(where: { $0.activationState == .foregroundActive }),
+              let root = scene.windows.first(where: \.isKeyWindow)?.rootViewController,
+              let dismissing = dismissalInProgress(from: root),
+              let coordinator = dismissing.transitionCoordinator else { return false }
+        coordinator.animate(alongsideTransition: nil) { _ in
+            Task { @MainActor in retry() }
+        }
+        return true
+    }
+
+    private static func dismissalInProgress(from controller: UIViewController) -> UIViewController? {
+        if controller.isBeingDismissed { return controller }
+        if let presented = controller.presentedViewController {
+            if presented.isBeingDismissed { return presented }
+            return dismissalInProgress(from: presented)
+        }
+        return nil
     }
 
     final class PickerHolder: NSObject, UIDocumentPickerDelegate {

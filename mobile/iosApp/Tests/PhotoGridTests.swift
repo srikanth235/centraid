@@ -5,6 +5,16 @@ import XCTest
 @testable import CentraidApp
 
 final class PhotoGridTests: XCTestCase {
+    func testCancelledPhotoLibraryRequestIgnoresLateImage() async {
+        let request = PhotoImageRequest()
+        let result = await withCheckedContinuation { continuation in
+            request.install(continuation)
+            request.cancel()
+            request.finish(UIImage())
+        }
+        XCTAssertNil(result)
+    }
+
     func testAspectRatioClampsAndDefaults() {
         XCTAssertEqual(PhotoGridMath.aspectRatio(for: 0), 1.0, accuracy: 0.001)
         XCTAssertEqual(PhotoGridMath.aspectRatio(for: 1333), 1.333, accuracy: 0.001)
@@ -215,6 +225,11 @@ final class PhotoGridTests: XCTestCase {
         )
         XCTAssertNotNil(UIImage(data: imageData))
         try imageData.write(to: image)
+        let extensionless = folder.appendingPathComponent(String(repeating: "a", count: 64))
+        try imageData.write(to: extensionless)
+        let cachedImage = try XCTUnwrap(ImageCache.shared.image(at: extensionless.path))
+        XCTAssertEqual(cachedImage.cgImage?.width, 1)
+        XCTAssertEqual(cachedImage.cgImage?.height, 1)
 
         XCTAssertTrue(RoomStore.isOpaquePhotoReference("photo:seeded-front"))
         XCTAssertTrue(RoomStore.isOpaquePhotoReference(String(repeating: "a", count: 64)))
@@ -229,8 +244,8 @@ final class PhotoGridTests: XCTestCase {
             ["photo:seeded-front", String(repeating: "a", count: 64), "file://\(image.path)"],
             instance: 41
         )
-        XCTAssertEqual(resolved["photo:seeded-front"], image.path)
-        XCTAssertEqual(resolved[String(repeating: "a", count: 64)], image.path)
+        XCTAssertEqual(resolved["photo:seeded-front"], PhotoContentLocation(path: image.path, assetIdentifier: nil))
+        XCTAssertEqual(resolved[String(repeating: "a", count: 64)], PhotoContentLocation(path: image.path, assetIdentifier: nil))
         let request = await core.lastContentRequest()
         XCTAssertEqual(request?.refs.map(\.contentID), [String(repeating: "a", count: 64), "photo:seeded-front"])
         XCTAssertEqual(request?.refs.map(\.ownerType), ["photo", "photo"])
@@ -238,14 +253,14 @@ final class PhotoGridTests: XCTestCase {
         XCTAssertEqual(request?.refs.map(\.picture), [true, true])
 
         let libraryOnlyCore = PhotoContentPathTestCore(
-            path: image.path,
+            path: "",
             source: .osLibrary,
-            embeddable: false
+            osRef: "photo-library-id#r1700000000000"
         )
         let libraryOnlyStore = RoomStore(core: libraryOnlyCore)
         libraryOnlyStore.apply(photoRoom(instance: 45))
         let libraryOnly = await libraryOnlyStore.photoContentPaths(["photo:seeded-front"], instance: 45)
-        XCTAssertTrue(libraryOnly.isEmpty)
+        XCTAssertEqual(libraryOnly["photo:seeded-front"], PhotoContentLocation(path: nil, assetIdentifier: "photo-library-id"))
 
         let delayedCore = PhotoContentPathTestCore(path: image.path, delayed: true)
         let delayedStore = RoomStore(core: delayedCore)
@@ -363,6 +378,7 @@ private actor PhotoContentPathTestCore: ScreenCore {
     private let delayed: Bool
     private let source: Centraid_Core_V1_ContentSource
     private let embeddable: Bool
+    private let osRef: String
     private var lastRequest: Centraid_Core_V1_ContentUrlRequest?
     private var pending: CheckedContinuation<Centraid_Core_V1_Response, Never>?
 
@@ -370,11 +386,13 @@ private actor PhotoContentPathTestCore: ScreenCore {
         path: String,
         delayed: Bool = false,
         source: Centraid_Core_V1_ContentSource = .store,
+        osRef: String = "",
         embeddable: Bool = true
     ) {
         self.path = path
         self.delayed = delayed
         self.source = source
+        self.osRef = osRef
         self.embeddable = embeddable
         let stream = AsyncStream<Centraid_Core_V1_Request>.makeStream()
         requests = stream.stream
@@ -412,6 +430,7 @@ private actor PhotoContentPathTestCore: ScreenCore {
             var url = Centraid_Core_V1_ContentUrl()
             url.contentID = ref.contentID
             url.path = path
+            url.osRef = osRef
             url.mediaType = "image/png"
             url.embeddable = embeddable
             url.source = source

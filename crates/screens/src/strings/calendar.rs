@@ -59,6 +59,7 @@ catalog! {
     plain recurring_time_edit_blocked = ("Choose an event day to change its time.", "Choose an event day to change its time.");
     plain more_import_ics = ("Import .ics", "Import .ics");
     plain more_import_ics_meta = ("Events from a calendar file", "Events from a calendar file");
+    plain ics_choose_file = ("Choose .ics file", "Choose .ics file");
     plain more_export = ("Export", "Export");
     plain empty_title = ("Nothing scheduled", "Nothing scheduled");
     plain empty_body = ("Add an event or import an .ics file.", "Add an event or import an .ics file.");

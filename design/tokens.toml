@@ -361,6 +361,12 @@ font_size = 15.0
 line_height = 21.0
 weight = 600
 
+[native.type.emptyHeading]
+family = "sans"
+font_size = 18.0
+line_height = 23.0
+weight = 600
+
 [native.type.sheetKey]
 family = "sans"
 font_size = 16.0

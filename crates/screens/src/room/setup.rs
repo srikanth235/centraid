@@ -69,8 +69,18 @@ pub fn read(b: &mut Build<'_>) -> State {
     let apps = STORES
         .iter()
         .filter(|(store, _)| *store != "reminders" || reminders)
-        .filter(|(store, _)| first::following(b.door, store))
-        .map(|(_, name)| name(EN))
+        .filter_map(|(store, name)| {
+            let status = super::follow::status(b.door, first::system(store))?;
+            if !status.enrolled || status.blocked != 0 {
+                return None;
+            }
+            let name = name(EN);
+            Some(if *store == "health" && super::follow::uncertain(&status) {
+                fill(&words::setup_partial(EN), &[("app", &name)])
+            } else {
+                name
+            })
+        })
         .collect();
     let backup = shell::the_line(b.door)
         .ok()

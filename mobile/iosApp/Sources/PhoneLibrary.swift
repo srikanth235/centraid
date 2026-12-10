@@ -634,24 +634,33 @@ enum PhoneLibrary {
             return nil
         }
         defer { stream.close() }
-        do {
-            guard case .data = await stream.first() else {
+        return await withTaskCancellationHandler {
+            do {
+                guard case .data = await stream.first(), !Task.isCancelled else {
+                    try? file.close()
+                    try? FileManager.default.removeItem(at: target)
+                    return nil
+                }
+                while true {
+                    try Task.checkCancellation()
+                    let slice = try await stream.read(max: 64 * 1024)
+                    if slice.isEmpty { break }
+                    try file.write(contentsOf: slice)
+                }
+                try file.synchronize()
+                try file.close()
+                guard !Task.isCancelled else {
+                    try? FileManager.default.removeItem(at: target)
+                    return nil
+                }
+                return target
+            } catch {
                 try? file.close()
                 try? FileManager.default.removeItem(at: target)
                 return nil
             }
-            while true {
-                let slice = try await stream.read(max: 64 * 1024)
-                if slice.isEmpty { break }
-                try file.write(contentsOf: slice)
-            }
-            try file.synchronize()
-            try file.close()
-            return target
-        } catch {
-            try? file.close()
-            try? FileManager.default.removeItem(at: target)
-            return nil
+        } onCancel: {
+            stream.close()
         }
     }
 

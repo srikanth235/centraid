@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 final class PhotosHeaderContrastTests: XCTestCase {
@@ -36,6 +37,16 @@ final class PhotosHeaderContrastTests: XCTestCase {
                 XCTAssertLessThan(subtitle.frame.height, 80, "Subtitle bounds exclude the decorative header and fade")
             }
             let image = app.screenshot()
+            XCTAssertEqual(
+                try Self.sampleLuminance(image, screenWidth: app.frame.width, x: 6, y: 9) < 0.4,
+                mode == "dark",
+                "The status bar stays on the page ground while the Photos grid scrolls beneath it"
+            )
+            XCTAssertLessThan(
+                try Self.sampleLuminance(image, screenWidth: app.frame.width, x: 6, y: select.frame.midY),
+                0.4,
+                "The Photos title stays on its dark overlay below the light status-bar ground"
+            )
             let attachment = XCTAttachment(screenshot: image)
             attachment.name = "photos-header-\(mode)"
             attachment.lifetime = .keepAlways
@@ -66,5 +77,19 @@ final class PhotosHeaderContrastTests: XCTestCase {
             XCTAssertTrue(select.waitForExistence(timeout: 10))
             app.terminate()
         }
+    }
+
+    private static func sampleLuminance(_ screenshot: XCUIScreenshot, screenWidth: CGFloat, x: CGFloat, y: CGFloat) throws -> Double {
+        let image = try XCTUnwrap(screenshot.image.cgImage)
+        let scale = CGFloat(image.width) / max(screenWidth, 1)
+        let sample = CGRect(x: x * scale, y: y * scale, width: 4 * scale, height: 4 * scale)
+        let region = try XCTUnwrap(image.cropping(to: sample))
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.draw(region, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        return (Double(bytes[0]) + Double(bytes[1]) + Double(bytes[2])) / 765
     }
 }

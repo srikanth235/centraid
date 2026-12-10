@@ -5,7 +5,7 @@ struct RoomCallbacks {
     let change: (String, UInt64, Centraid_Core_V1_RoomChange.OneOf_Value) -> Void
     let scrolled: (String, UInt32) -> Void
     let canvas: (Centraid_Core_V1_RoomCanvasEvent) -> Void
-    let photoPaths: (@MainActor ([String]) async -> [String: String])?
+    let photoPaths: (@MainActor ([String]) async -> [String: PhotoContentLocation])?
     let videoPath: (@MainActor (String) async -> String?)?
     let documentFile: (@MainActor (String) async -> String?)?
     let photoScope: String
@@ -159,7 +159,7 @@ struct RoomChipView: View {
                 Text(chip.label)
                     .kitType(.badge)
                     .kitHeld()
-                    .foregroundStyle(accent.text)
+                    .foregroundStyle(Surface.ink)
                     .lineLimit(1)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 3)
@@ -233,6 +233,7 @@ struct RoomMarkView: View {
     let onTap: (String) -> Void
     var size: CGFloat = 32
     var initialsIdentifier: String = ""
+    var checkLabel: String = ""
 
     @Environment(\.colorScheme) private var scheme
     @ScaledMetric private var scaleBase: CGFloat = 1
@@ -265,7 +266,7 @@ struct RoomMarkView: View {
         case .check(let check)?:
             KitCheckBox(
                 state: checkState(check.state),
-                label: "",
+                label: checkLabel,
                 identifier: check.selectorID,
                 round: !check.square,
                 tint: check.hueKey.isEmpty ? nil : KitHue.color(check.hueKey, scheme: scheme),
@@ -293,7 +294,7 @@ struct RoomThumbMark: View {
     let size: CGFloat
 
     @Environment(\.roomPhotoPaths) private var photoPaths
-    @State private var path: String?
+    @State private var location: PhotoContentLocation?
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: size * CentraidGeometry.iconChipRadiusRatio, style: .continuous)
@@ -301,8 +302,8 @@ struct RoomThumbMark: View {
             .fill(Surface.fill)
             .frame(width: size, height: size)
             .overlay {
-                if let path {
-                    ContentImage(path: path)
+                if let location {
+                    ContentImage(path: location.path, assetIdentifier: location.assetIdentifier, targetEdge: size)
                 } else {
                     CentraidIconView(iconKey: thumb.contentHash.isEmpty ? "Image" : "File", tint: Surface.meta, size: size * 0.5)
                 }
@@ -314,7 +315,7 @@ struct RoomThumbMark: View {
                 guard let resolve = photoPaths, RoomStore.isOpaquePhotoReference(thumb.ref) else { return }
                 let loaded = await resolve([thumb.ref])
                 guard !Task.isCancelled else { return }
-                path = loaded[thumb.ref]
+                location = loaded[thumb.ref]
             }
     }
 }
@@ -328,7 +329,7 @@ private struct RoomDocumentFileKey: EnvironmentKey {
 }
 
 private struct RoomPhotoPathsKey: EnvironmentKey {
-    static let defaultValue: (@MainActor ([String]) async -> [String: String])? = nil
+    static let defaultValue: (@MainActor ([String]) async -> [String: PhotoContentLocation])? = nil
 }
 
 extension EnvironmentValues {
@@ -344,7 +345,7 @@ extension EnvironmentValues {
     }
 
     /// How a row's photo finds its content path (the room's own resolver).
-    var roomPhotoPaths: (@MainActor ([String]) async -> [String: String])? {
+    var roomPhotoPaths: (@MainActor ([String]) async -> [String: PhotoContentLocation])? {
         get { self[RoomPhotoPathsKey.self] }
         set { self[RoomPhotoPathsKey.self] = newValue }
     }
@@ -762,7 +763,7 @@ struct RoomSectionBlock: View {
                 let layout = largestText
                     ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
                     : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 6))
-                layout {
+                let line = layout {
                     if showsHeading {
                         heading
                             .modifier(OptionalIdentifier(identifier: headingIdentifier))
@@ -796,6 +797,12 @@ struct RoomSectionBlock: View {
                 .padding(.horizontal, CentraidGeometry.pageMargin)
                 .padding(.top, section.style == .title ? 20 : 16)
                 .padding(.bottom, section.style == .title ? 12 : 6)
+                if section.style == .day, showsHeading, !section.countLabel.isEmpty,
+                   !section.hasTrailing, !section.hasTrailingAfter {
+                    line.accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
+                } else {
+                    line
+                }
             }
             if allRows && !section.rail {
                 VStack(spacing: 0) {
@@ -901,7 +908,7 @@ struct RoomRowBlock: View {
 
     var body: some View {
         let content = Group {
-            if row.selectorID.isEmpty {
+            if row.selectorID.isEmpty || row.informational {
                 rowBody
             } else if row.toggleSelectorID.isEmpty {
                 Button {
@@ -980,7 +987,7 @@ struct RoomRowBlock: View {
             if markSelectorID.isEmpty {
                 content
             } else {
-                content.accessibilityAction(named: Text(KitWords.toggleMark(label: row.title))) {
+                content.accessibilityAction(named: Text(KitWords.toggleMark(label: row.a11YLabel.isEmpty ? row.title : row.a11YLabel))) {
                     onTap(markSelectorID)
                 }
             }
@@ -1013,9 +1020,10 @@ struct RoomRowBlock: View {
 
     private var rowBody: some View {
         let stacked = dynamicTypeSize.isAccessibilitySize
+        let alignCheck = !stacked && !markSelectorID.isEmpty
         let layout = stacked
             ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-            : AnyLayout(HStackLayout(spacing: 12))
+            : AnyLayout(HStackLayout(alignment: alignCheck ? .firstLineCenter : .center, spacing: 12))
         return layout {
             if row.picking {
                 RoomPickBox(on: row.selected)
@@ -1023,7 +1031,8 @@ struct RoomRowBlock: View {
             if row.hasMark {
                 RoomMarkView(
                     mark: row.mark, onTap: onTap, size: 32,
-                    initialsIdentifier: peopleIdentifier("avatar-initials")
+                    initialsIdentifier: peopleIdentifier("avatar-initials"),
+                    checkLabel: KitWords.toggleMark(label: row.a11YLabel.isEmpty ? row.title : row.a11YLabel)
                 )
             }
             VStack(alignment: .leading, spacing: 2) {
@@ -1031,9 +1040,10 @@ struct RoomRowBlock: View {
                     Text(titleRuns)
                         .kitType(.row)
                         .modifier(RoomFactFace(mono: row.titleMono))
-                        .foregroundStyle(row.destructive ? StateColor.red.text : (row.dimmed ? Surface.meta : Surface.ink))
-                        .kitLineLimit(2, wide: 6)
+                        .foregroundStyle(row.destructive ? StateColor.red.text : Surface.ink)
+                        .kitLineLimit(row.boxHue.isEmpty ? 2 : nil, wide: 6)
                         .modifier(OptionalIdentifier(identifier: peopleIdentifier("row-name")))
+                        .alignFirstLineCenter()
                     if row.starred {
                         CentraidIconView(iconKey: "Star", tint: accent.text, size: 14)
                             .accessibilityHidden(true)
@@ -1059,9 +1069,9 @@ struct RoomRowBlock: View {
                         }
                         if !metaText.isEmpty || !row.metaAccent.isEmpty {
                             (Text(personTinted(metaText.replacingOccurrences(of: " · ", with: "\u{00A0}· ")))
-                                .foregroundColor(row.metaTone == .alert ? StateColor.red.text : Surface.meta)
+                                .foregroundColor(row.metaTone == .alert ? StateColor.red.text : Surface.body)
                                 + Text(row.metaAccent.isEmpty ? "" : (metaText.isEmpty ? "" : "\u{00A0}· ") + row.metaAccent)
-                                .foregroundColor(accent.text))
+                                .foregroundColor(Surface.ink))
                                 .kitType(.meta)
                                 .kitLineLimit(2, wide: 6)
                                 .modifier(OptionalIdentifier(identifier: peopleIdentifier("row-meta")))
@@ -1074,6 +1084,7 @@ struct RoomRowBlock: View {
                     }
                 }
             }
+            .padding(.vertical, alignCheck ? 10 : 0)
             if !stacked { Spacer(minLength: 8) }
             if !row.trailing.isEmpty || (!row.chips.isEmpty && !row.chipsInline) {
                 VStack(alignment: stacked ? .leading : .trailing, spacing: 4) {
@@ -1082,13 +1093,15 @@ struct RoomRowBlock: View {
                             .centraidType(row.trailingFigure ? "smallStrong" : "small")
                             .monospacedDigit()
                             .foregroundStyle(
-                                row.dimmed
-                                    ? Surface.meta
+                                row.trailingTone == .accent
+                                    ? Surface.ink
+                                    : row.dimmed
+                                    ? Surface.body
                                     : RoomToneStyle.color(
                                         row.trailingTone,
                                         scheme: scheme,
                                         accent: accent,
-                                        neutral: row.trailingFigure ? Surface.ink : Surface.meta
+                                        neutral: row.trailingFigure ? Surface.ink : Surface.body
                                     )
                             )
                             .kitLineLimit(1, wide: 2)
@@ -1126,7 +1139,7 @@ struct RoomRowBlock: View {
         }
         .padding(.horizontal, inset)
         .padding(.leading, row.indent ? 28 : 0)
-        .padding(.vertical, 8)
+        .padding(.vertical, alignCheck ? 0 : 8)
         .frame(minHeight: CentraidGeometry.targetMinCoarse)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(row.selected ? Theme.color("bgSel", scheme) : Color.clear)
@@ -1885,12 +1898,15 @@ struct RoomFigureBlock: View {
 
     var body: some View {
         let stack = VStack(alignment: .leading, spacing: 4) {
-            if !figure.label.isEmpty {
-                Text(figure.label)
-                    .kitType(figure.bare ? .group : .meta)
-                    .foregroundStyle(Surface.meta)
+            VStack(alignment: .leading, spacing: 4) {
+                if !figure.label.isEmpty {
+                    Text(figure.label)
+                        .kitType(figure.bare ? .group : .meta)
+                        .foregroundStyle(Surface.meta)
+                }
+                valueLine
             }
-            valueLine
+            .accessibilityElement(children: .combine)
             if !figure.chips.isEmpty {
                 HStack(spacing: 6) {
                     ForEach(Array(figure.chips.enumerated()), id: \.offset) { _, chip in
@@ -1908,28 +1924,20 @@ struct RoomFigureBlock: View {
                     .padding(.top, 6)
             }
             if !figure.caption.isEmpty || !figure.trailing.isEmpty {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .firstTextBaseline) {
-                        Text(figure.caption)
+                let layout = largestText
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                    : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+                layout {
+                    Text(figure.caption)
+                        .kitType(.meta)
+                        .foregroundStyle(Surface.meta)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if !figure.trailing.isEmpty {
+                        Text(figure.trailing)
                             .kitType(.meta)
                             .foregroundStyle(Surface.meta)
-                        Spacer(minLength: 8)
-                        if !figure.trailing.isEmpty {
-                            Text(figure.trailing)
-                                .kitType(.meta)
-                                .foregroundStyle(Surface.meta)
-                        }
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(figure.caption)
-                            .kitType(.meta)
-                            .foregroundStyle(Surface.meta)
-                        if !figure.trailing.isEmpty {
-                            Text(figure.trailing)
-                                .kitType(.meta)
-                                .foregroundStyle(Surface.meta)
-                        }
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
@@ -2189,14 +2197,14 @@ struct RoomMediaBlock: View {
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.roomPhotoPaths) private var photoPaths
-    @State private var path: String?
+    @State private var location: PhotoContentLocation?
 
     var body: some View {
         let ratio = media.aspectMilli > 0 ? CGFloat(media.aspectMilli) / 1000.0 : 16.0 / 9.0
         let tile = VStack(alignment: .leading, spacing: 6) {
             ZStack(alignment: .bottomTrailing) {
-                if let path {
-                    ContentImage(path: path, fit: true)
+                if let location {
+                    ContentImage(path: location.path, assetIdentifier: location.assetIdentifier, fit: true)
                         .frame(maxWidth: .infinity)
                         .shadow(color: Color.black.opacity(0.12), radius: 12, y: 4)
                 } else {
@@ -2242,7 +2250,7 @@ struct RoomMediaBlock: View {
             guard let resolve = photoPaths, RoomStore.isOpaquePhotoReference(media.thumb.ref) else { return }
             let loaded = await resolve([media.thumb.ref])
             guard !Task.isCancelled else { return }
-            path = loaded[media.thumb.ref]
+            location = loaded[media.thumb.ref]
         }
     }
 
@@ -2501,8 +2509,13 @@ private struct TrashRowView: View {
     let accent: Color
     let onTap: (String) -> Void
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
-        HStack(spacing: 12) {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 12))
+        return layout {
             if row.hasMark {
                 RoomMarkView(mark: row.mark, onTap: onTap, size: 30)
             }
@@ -2510,6 +2523,7 @@ private struct TrashRowView: View {
                 Text(row.title)
                     .kitType(.row)
                     .foregroundStyle(Surface.ink)
+                    .modifier(OptionalIdentifier(identifier: row.selectorID))
                 if !row.meta.isEmpty {
                     Text(row.meta)
                         .kitType(.meta)
@@ -2527,6 +2541,7 @@ private struct TrashRowView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("\(KitWords.TRASH_RESTORE), \(row.title)")
                 .accessibilityIdentifier(row.restoreSelectorID)
             }
             if !row.purgeSelectorID.isEmpty {
@@ -2536,14 +2551,13 @@ private struct TrashRowView: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(KitWords.TRASH_PURGE)
+                .accessibilityLabel("\(KitWords.TRASH_PURGE), \(row.title)")
                 .accessibilityIdentifier(row.purgeSelectorID)
             }
         }
         .padding(.leading, 14)
         .padding(.trailing, 6)
         .padding(.vertical, 10)
-        .modifier(OptionalIdentifier(identifier: row.selectorID))
     }
 }
 
@@ -2649,10 +2663,7 @@ struct RoomDocCardsBlock: View {
             spacing: 16
         ) {
             ForEach(Array(cards.cards.enumerated()), id: \.offset) { _, card in
-                // ONE COLUMN AT THE LARGEST TEXT: a small centred card, so two documents stay in view.
                 RoomDocCardView(card: card, callbacks: callbacks)
-                    .frame(maxWidth: dynamicTypeSize >= Theme.reflowSize ? 180 : .infinity)
-                    .frame(maxWidth: .infinity)
             }
         }
         .padding(.horizontal, CentraidGeometry.pageMargin)
@@ -2664,7 +2675,8 @@ private struct RoomDocCardView: View {
     let card: Centraid_Core_V1_RoomDocCard
     let callbacks: RoomCallbacks
 
-    @State private var thumbPath: String?
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var thumbLocation: PhotoContentLocation?
 
     private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: CentraidScale.cardRadius, style: .continuous)
@@ -2672,14 +2684,14 @@ private struct RoomDocCardView: View {
 
     var body: some View {
         Button { callbacks.tap(card.selectorID) } label: {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: typeSize >= Theme.reflowSize ? .center : .leading, spacing: 6) {
                 shape
                     .fill(Surface.card)
                     .overlay(shape.strokeBorder(Surface.line, lineWidth: CentraidGeometry.hairline))
                     .aspectRatio(0.8, contentMode: .fit)
                     .overlay {
-                        if let thumbPath {
-                            ContentImage(path: thumbPath)
+                        if let thumbLocation {
+                            ContentImage(path: thumbLocation.path, assetIdentifier: thumbLocation.assetIdentifier, targetEdge: 240)
                         } else {
                             CentraidIconView(
                                 iconKey: card.glyph.icon,
@@ -2694,7 +2706,7 @@ private struct RoomDocCardView: View {
                         if !card.badge.isEmpty {
                             Text(card.badge)
                                 .kitType(.badge)
-                                .kitHeld()
+                                .fixedSize()
                                 .kitStrong()
                                 .foregroundStyle(Surface.page)
                                 .padding(.horizontal, 6)
@@ -2710,18 +2722,20 @@ private struct RoomDocCardView: View {
                                 .padding(8)
                         }
                     }
+                    .frame(maxWidth: typeSize >= Theme.reflowSize ? 120 : .infinity)
                 Text(card.title)
                     .kitType(.row)
                     .foregroundStyle(Surface.ink)
-                    .kitLineLimit(2, wide: 6)
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("docs-tile-text/title/\(card.selectorID)")
                 Text(card.meta)
                     .kitType(.meta)
                     .foregroundStyle(Surface.meta)
-                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("docs-tile-text/meta/\(card.selectorID)")
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .multilineTextAlignment(typeSize >= Theme.reflowSize ? .center : .leading)
+            .frame(maxWidth: .infinity, alignment: typeSize >= Theme.reflowSize ? .center : .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -2733,7 +2747,7 @@ private struct RoomDocCardView: View {
                   RoomStore.isOpaquePhotoReference(card.thumb.ref) else { return }
             let loaded = await resolve([card.thumb.ref])
             guard !Task.isCancelled else { return }
-            thumbPath = loaded[card.thumb.ref]
+            thumbLocation = loaded[card.thumb.ref]
         }
     }
 }

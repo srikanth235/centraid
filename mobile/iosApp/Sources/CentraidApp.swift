@@ -133,18 +133,34 @@ private struct ShellRoot: View {
 
     var body: some View {
         if let rooms = shell.rooms {
-            RoomHostView(store: rooms)
-                .overlay {
-                    if let screens = shell.screens {
-                        BackupPlaceView(shell: shell, store: screens)
-                    }
-                }
+            if let screens = shell.screens {
+                ShellPlaces(shell: shell, rooms: rooms, screens: screens)
+            } else {
+                RoomHostView(store: rooms)
+            }
         } else if shell.vaultDamaged {
             VaultDamagedView()
                 .onAppear { LaunchHandoff.shared.firstScreenDrawn() }
         } else {
             BarePaper()
         }
+    }
+}
+
+private struct ShellPlaces: View {
+    let shell: ShellModel
+    @ObservedObject var rooms: RoomStore
+    @ObservedObject var screens: ScreenStore
+
+    private var backupSelected: Bool { screens.navigation?.selectedTab == RustScreens.backupTab }
+
+    var body: some View {
+        RoomHostView(store: rooms)
+            .accessibilityHidden(backupSelected)
+            .allowsHitTesting(!backupSelected)
+            .overlay {
+                BackupPlaceView(shell: shell, store: screens)
+            }
     }
 }
 #endif

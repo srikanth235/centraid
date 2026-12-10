@@ -7,6 +7,11 @@ catalog! {
     plain tab_workouts = ("Workouts", "Workouts");
     plain tab_vitals = ("Vitals", "Vitals");
     plain tab_trends = ("Trends", "Trends");
+    plain partial_read = ("{day} · Some {store} data may be missing.", "{day} · Some {store} data may be missing.");
+    plain review_access = ("Review access", "Review access");
+    plain review_apple = ("In the Health app, tap your profile, then Apps and Services. Choose Centraid to review what it can read. Apple Health keeps read permissions private, so missing data can also mean there are no samples.", "In the Health app, tap your profile, then Apps and Services. Choose Centraid to review what it can read. Apple Health keeps read permissions private, so missing data can also mean there are no samples.");
+    plain review_connect = ("In Health Connect, open App permissions and choose Centraid to review what it can read.", "In Health Connect, open App permissions and choose Centraid to review what it can read.");
+    plain summary_unavailable = ("No data available", "No data available");
     plain read_from = ("{day} · read from {store}", "{day} · read from {store}");
     plain store_apple = ("Apple Health", "Apple Health");
     plain store_connect = ("Health Connect", "Health Connect");

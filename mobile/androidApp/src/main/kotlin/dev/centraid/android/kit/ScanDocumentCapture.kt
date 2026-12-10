@@ -238,6 +238,42 @@ internal fun renderOrientedPageBitmap(photo: File, maxPixels: Long = MAX_DECODE_
     }
 }
 
+internal fun renderOrientedPageBitmap(
+    resolver: android.content.ContentResolver,
+    uri: Uri,
+    maxPixels: Long = MAX_DECODE_PIXELS.toLong(),
+): Bitmap {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    requireNotNull(resolver.openInputStream(uri)) { "library photo is unavailable" }.use {
+        BitmapFactory.decodeStream(it, null, bounds)
+    }
+    require(bounds.outWidth > 0 && bounds.outHeight > 0) { "library photo returned no image" }
+    val sample = boundedDecodeSampleSize(bounds.outWidth, bounds.outHeight, maxPixels)
+    val decoded = requireNotNull(resolver.openInputStream(uri)) { "library photo is unavailable" }.use {
+        BitmapFactory.decodeStream(
+            it,
+            null,
+            BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.ARGB_8888 },
+        )
+    } ?: error("library photo could not be decoded")
+    return try {
+        val orientation = requireNotNull(resolver.openInputStream(uri)) { "library photo is unavailable" }.use {
+            ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        }
+        val matrix = matrixForExifOrientation(orientation)
+        if (orientation == ExifInterface.ORIENTATION_NORMAL || orientation == ExifInterface.ORIENTATION_UNDEFINED) {
+            decoded
+        } else {
+            Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true).also {
+                if (it !== decoded) decoded.recycle()
+            }
+        }
+    } catch (failure: Throwable) {
+        decoded.recycle()
+        throw failure
+    }
+}
+
 private fun writeBitmapPage(document: PdfDocument, pageNumber: Int, oriented: Bitmap) {
     val landscape = oriented.width > oriented.height
     val pageWidth = if (landscape) A4_LONG else A4_SHORT

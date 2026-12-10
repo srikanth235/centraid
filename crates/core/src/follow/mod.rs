@@ -969,6 +969,22 @@ impl crate::handle::HandleState {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
         });
         match verb {
+            wire::FollowVerb::ObserveAccess => {
+                let access = request
+                    .access
+                    .iter()
+                    .map(|(system, grant)| {
+                        let store = store(system)?;
+                        if matches!(store, Store::Files | Store::Health) {
+                            return Err(refused("this store has no single permission".to_owned()));
+                        }
+                        let grant = wire::FollowGrant::try_from(*grant)
+                            .map_err(|_| refused("unknown permission".to_owned()))?;
+                        Ok((store, grant))
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                self.observe_access(&access)
+            }
             wire::FollowVerb::Enrol => self.follow_enrol(store(&request.system)?),
             wire::FollowVerb::Trigger => {
                 let stores: Vec<Store> = if request.system.is_empty() {
@@ -1024,6 +1040,45 @@ impl crate::handle::HandleState {
     /// foreground. These are permission-free refreshes, as on an app return.
     pub fn resume_follow(&self) {
         let _ = self.follow_trigger(&Store::ALL);
+    }
+
+    fn observe_access(
+        &self,
+        access: &[(Store, wire::FollowGrant)],
+    ) -> Result<wire::FollowResponse> {
+        use wire::FollowGrant as Grant;
+        let mut changed = false;
+        let mut resume = Vec::new();
+        {
+            let mut inner = self.follower.lock();
+            for &(store, grant) in access {
+                let previous = inner.reports.get(&store).and_then(|report| report.blocked);
+                let blocked = match grant {
+                    Grant::Refused | Grant::Restricted => Some(grant),
+                    Grant::Granted | Grant::Limited | Grant::Unspecified
+                        if matches!(previous, Some(Grant::Refused | Grant::Restricted)) =>
+                    {
+                        None
+                    }
+                    _ => continue,
+                };
+                if previous == blocked {
+                    continue;
+                }
+                if blocked.is_some() {
+                    inner.current.remove(&store);
+                    inner.queued.remove(&store);
+                } else if grant != Grant::Unspecified && !inner.current.contains_key(&store) {
+                    resume.push(store);
+                }
+                inner.reports.entry(store).or_default().blocked = blocked;
+                changed = true;
+            }
+        }
+        if changed {
+            self.follow_changed();
+        }
+        self.follow_trigger(&resume)
     }
 
     fn follow_enrol(&self, store: Store) -> Result<wire::FollowResponse> {
@@ -1084,15 +1139,17 @@ impl crate::handle::HandleState {
         store: Store,
         request: &wire::FollowRequest,
     ) -> Result<wire::FollowResponse> {
-        let current = self.follower.lock().current.get(&store).copied();
-        if current != Some(request.ask_id) {
-            return Ok(wire::FollowResponse {
-                stale: true,
-                output_json: "{}".to_owned(),
-                ..Default::default()
-            });
+        {
+            let mut inner = self.follower.lock();
+            if inner.current.get(&store) != Some(&request.ask_id) {
+                return Ok(wire::FollowResponse {
+                    stale: true,
+                    output_json: "{}".to_owned(),
+                    ..Default::default()
+                });
+            }
+            inner.current.remove(&store);
         }
-        self.follower.lock().current.remove(&store);
         let grant = wire::FollowGrant::try_from(request.grant).unwrap_or_default();
         let mut response = wire::FollowResponse {
             output_json: "{}".to_owned(),

@@ -704,7 +704,8 @@ impl RoomScreen for RemindersRoot {
         let holds = first::holds(b, "task");
         let mut content = vec![super::reminders_smart::smart_lists(&mut b.sel, EN, counts)];
         if !holds {
-            let by_hand = !b.door.reminders_source();
+            let by_hand = !b.door.reminders_source()
+                || (first::following(b.door, "reminders") && !first::refused(b.door, "reminders"));
             let refused = (!by_hand && first::refused(b.door, "reminders")).then(|| {
                 (
                     home_words::refused_reminders_title(EN),

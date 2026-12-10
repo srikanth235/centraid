@@ -819,6 +819,7 @@ message RoomRow {
   bool current = 84;
   // The title is drawn in the monospace face (a rule's match text).
   bool title_mono = 85;
+  bool informational = 86;
 }
 
 message RoomSection {
@@ -2336,8 +2337,8 @@ message ShellPickPhoto {
 // The document scanner. Answered with `ShellPicked` (one page per item).
 message ShellScanDocument {}
 
-// Draw an edited copy of the photo the core materialised at `path`: flip, turn, then crop, and
-// encode it as a JPEG named `name`. The original is never written. Answered with `ShellPicked`
+// Draw an edited copy from exactly one local `path` or PhotoKit `os_ref`: flip, turn, then crop,
+// and encode it as a JPEG named `name`. The original is never written. Answered with `ShellPicked`
 // (the new file, staged), like a picked photo.
 message ShellRenderEdit {
   string path = 1;
@@ -2352,6 +2353,8 @@ message ShellRenderEdit {
   uint32 crop_y_milli = 7;
   uint32 crop_w_milli = 8;
   uint32 crop_h_milli = 9;
+  // Opaque operating-system photo-library reference; mutually exclusive with `path`.
+  string os_ref = 10;
 }
 
 // Copy to the clipboard. `sealed` marks it sensitive; it is cleared after `lease_s` seconds if still ours.
@@ -2458,6 +2461,7 @@ enum FollowVerb {
   FOLLOW_VERB_TRIGGER = 4;
   // What a room says about the store: answered in `FollowResponse.status`.
   FOLLOW_VERB_STATUS = 5;
+  FOLLOW_VERB_OBSERVE_ACCESS = 6;
 }
 
 // What the OS said to a read.
@@ -2491,6 +2495,8 @@ message FollowRequest {
   repeated string refused = 7;
   // PASS (Health on Android): Health Connect would not read in the background.
   bool background_refused = 8;
+  // Observing the current OS grants must never enrol a store or request permission.
+  map<string, FollowGrant> access = 9;
 }
 
 message FollowResponse {

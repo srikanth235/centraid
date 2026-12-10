@@ -256,14 +256,15 @@ private struct RoomWidgetBody: View {
         VStack(alignment: .leading, spacing: 6) {
             header(trailing: widget.countLabel)
             ForEach(Array(list.titles.enumerated()), id: \.offset) { _, title in
-                HStack(spacing: 6) {
+                HStack(alignment: .firstLineCenter, spacing: 6) {
                     Circle()
                         .strokeBorder(meta, lineWidth: 1.4)
                         .frame(width: 12, height: 12)
                     Text(title)
                         .centraidType("annotLabel")
                         .foregroundStyle(ink)
-                        .kitLineLimit(1, wide: 2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .alignFirstLineCenter()
                 }
             }
             Spacer(minLength: 0)
@@ -357,7 +358,7 @@ private struct RoomWidgetMosaic: View {
     let mosaic: Centraid_Core_V1_RoomWidgetMosaic
     let callbacks: RoomCallbacks
 
-    @State private var paths: [String: String] = [:]
+    @State private var paths: [String: PhotoContentLocation] = [:]
 
     private var refs: [String] {
         mosaic.thumbs.map(\.ref).filter(RoomStore.isOpaquePhotoReference)
@@ -367,8 +368,8 @@ private struct RoomWidgetMosaic: View {
         Rectangle()
             .fill(Surface.line)
             .overlay {
-                if index < mosaic.thumbs.count, let path = paths[mosaic.thumbs[index].ref] {
-                    ContentImage(path: path)
+                if index < mosaic.thumbs.count, let location = paths[mosaic.thumbs[index].ref] {
+                    ContentImage(path: location.path, assetIdentifier: location.assetIdentifier, targetEdge: 180)
                 }
             }
             .clipped()

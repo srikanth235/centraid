@@ -176,6 +176,14 @@ pub fn status(door: &dyn Door, system: &str) -> Option<wire::FollowStatus> {
     }
 }
 
+pub(super) fn uncertain(status: &wire::FollowStatus) -> bool {
+    !status.read
+        || status.incomplete
+        || status.doubted > 0
+        || !status.refused.is_empty()
+        || status.blocked != 0
+}
+
 /// The sentence a partial or doubted pass leaves, in the words every store shares.
 #[must_use]
 pub fn partial(status: &wire::FollowStatus, system: &str) -> Option<String> {
@@ -382,6 +390,14 @@ impl RoomScreen for StorePage {
             }
             if let Some(line) = partial(&status, system) {
                 content.push(blocks::prose(&line));
+            }
+            if system == "health" {
+                let guidance = if b.door.reminders_source() {
+                    crate::strings::health::review_apple(EN)
+                } else {
+                    crate::strings::health::review_connect(EN)
+                };
+                content.push(blocks::prose(&guidance));
             }
         } else {
             content.push(blocks::inline_facts(vec![blocks::fact(

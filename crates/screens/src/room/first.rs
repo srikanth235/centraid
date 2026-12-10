@@ -231,7 +231,7 @@ pub fn first_open(b: &mut Build<'_>, card: FirstOpen<'_>) -> wire::RoomBlock {
 }
 
 /// The core's system for one of the stores a day-one widget or card names.
-fn system(store: &str) -> &str {
+pub(super) fn system(store: &str) -> &str {
     match store {
         "photos" => "camera_roll",
         "people" => "contacts",
