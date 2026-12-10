@@ -236,18 +236,19 @@ struct BandGround<S: InsettableShape>: ViewModifier {
 
     func body(content: Content) -> some View {
         if #available(iOS 26, *), BandMetrics.isGlass(reduceTransparency: reduceTransparency, contrast: contrast) {
-            let glass = Glass.regular.tint(BandMetrics.glassTint)
+            let tint = BandMetrics.glassTint(scheme)
+            let glass = Glass.regular.tint(tint)
             // LIQUID GLASS ALONE LETS A BUSY PHOTO READ THROUGH THE PLATE (#1284): the card at the
             // boards' glass opacity under the content keeps every plate as opaque as the boards draw it.
             content
-                .background(shape.fill(BandMetrics.glassTint))
+                .background(shape.fill(tint))
                 .glassEffect(interactive ? glass.interactive() : glass, in: shape)
         } else {
             content
                 .background {
                     if BandMetrics.isGlass(reduceTransparency: reduceTransparency, contrast: contrast) {
                         shape.fill(.thinMaterial)
-                        shape.fill(BandMetrics.glassTint)
+                        shape.fill(BandMetrics.glassTint(scheme))
                     } else {
                         shape.fill(Surface.card)
                     }
@@ -311,7 +312,13 @@ extension View {
 enum BandMetrics {
     /// The card over the glass at the boards' `glass-card` opacity: Liquid Glass refracts more than the
     /// boards' blur, so this is what keeps rows, even at the largest text, from reading through it.
-    static let glassTint = Surface.card.opacity(0.85)
+    /// Resolved from the SwiftUI scheme, not the asset's trait: a toolbar over photographs runs dark
+    /// traits, and a plate there must stay the room's own card.
+    static func glassTint(_ scheme: ColorScheme) -> Color {
+        var environment = EnvironmentValues()
+        environment.colorScheme = scheme
+        return Color(Surface.card.resolve(in: environment)).opacity(0.85)
+    }
 
     /// Glass unless the member asked not to read through a blur, by either of
     /// the two settings that say so: Reduce Transparency, or Increase Contrast.
