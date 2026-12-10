@@ -222,6 +222,9 @@ final class RoomStore: ObservableObject {
             for await change in changes {
                 if Task.isCancelled { break }
                 if change.table == "appearance" { await self?.refreshAppearance() }
+                if change.table == "shelf" || change.table == "vault" {
+                    await self?.observeStoreAccess()
+                }
                 if Self.widgetSnapshotTables.contains(change.table) {
                     if change.table == "vault", let self {
                         self.clearWidgetSnapshots()
@@ -232,6 +235,7 @@ final class RoomStore: ObservableObject {
             }
         }
         await refreshAppearance()
+        await observeStoreAccess()
         await open(key: "home", tab: RustScreens.homeTab, root: true)
         started = true
         starting = false
@@ -362,7 +366,26 @@ final class RoomStore: ObservableObject {
         lifecycle.phase = foreground ? .foreground : .background
         var roomReq = Centraid_Core_V1_RoomRequest()
         roomReq.kind = .lifecycle(lifecycle)
-        Task { [weak self] in await self?.sendRoomRequest(roomReq) }
+        Task { [weak self] in
+            if foreground { await self?.observeStoreAccess() }
+            await self?.sendRoomRequest(roomReq)
+        }
+    }
+
+    private func observeStoreAccess() async {
+        #if os(iOS)
+        var follow = Centraid_Core_V1_FollowRequest()
+        follow.verb = .observeAccess
+        follow.access = [
+            "contacts": Self.followGrant(CNContactStore.authorizationStatus(for: .contacts)),
+            "calendar": Self.followGrant(EKEventStore.authorizationStatus(for: .event)),
+            "reminders": Self.followGrant(EKEventStore.authorizationStatus(for: .reminder)),
+            "camera_roll": Self.followGrant(PHPhotoLibrary.authorizationStatus(for: .readWrite)),
+        ]
+        var request = Centraid_Core_V1_Request()
+        request.kind = .follow(follow)
+        _ = try? await core.call(request)
+        #endif
     }
 
     private static func maskSecureRoom(_ shown: Centraid_Core_V1_RoomShown) -> Centraid_Core_V1_RoomShown {
@@ -375,8 +398,91 @@ final class RoomStore: ObservableObject {
     }
 
     private var sendChain: Task<Void, Never>?
+    private final class QueuedEdit {
+        let instance: UInt64
+        var event: Centraid_Core_V1_RoomCanvasEvent
+
+        init(_ instance: UInt64, _ event: Centraid_Core_V1_RoomCanvasEvent) {
+            self.instance = instance
+            self.event = event
+        }
+
+        func extend(_ instance: UInt64, _ next: Centraid_Core_V1_RoomCanvasEvent) -> Bool {
+            guard self.instance == instance, event.selectorID == next.selectorID,
+                  case .noteEdit(let a)? = event.kind, case .noteEdit(let b)? = next.kind,
+                  b.seq > a.seq else { return false }
+            // Return is an edit in its own right. The core uses the preceding body to continue a list.
+            let typingTitle = a.body == b.body && b.title.hasPrefix(a.title)
+            let typingBody = a.title == b.title && !a.body.hasSuffix("\n") && b.body.hasPrefix(a.body)
+                && !b.body.utf8.dropFirst(a.body.utf8.count).contains(10)
+            guard typingTitle || typingBody else { return false }
+            event = next
+            return true
+        }
+    }
+    private var editTail: QueuedEdit?
+    private var latestEdit: [UInt64: QueuedEdit] = [:]
+    @Published private var editStatus: [UInt64: String] = [:]
+    #if os(iOS)
+    private var editGrace: ForegroundGrace?
+    #endif
+
+    func presentingEdits(in shown: Centraid_Core_V1_RoomShown) -> Centraid_Core_V1_RoomShown {
+        guard let label = editStatus[shown.instance], case .ready(var ready)? = shown.room.state else { return shown }
+        var result = shown
+        for index in ready.blocks.indices {
+            guard case .noteEditor(var editor)? = ready.blocks[index].kind else { continue }
+            if editor.hasAutosave {
+                editor.autosave.label = label
+                editor.autosave.refused = latestEdit[shown.instance] == nil
+                editor.autosave.phase = editor.autosave.refused ? .refused : .saving
+                ready.blocks[index].kind = .noteEditor(editor)
+                result.room.state = .ready(ready)
+            } else {
+                result.room.header.title = label
+            }
+            break
+        }
+        return result
+    }
+
+    private func enqueueEdit(_ instance: UInt64, _ event: Centraid_Core_V1_RoomCanvasEvent) {
+        if editTail?.extend(instance, event) == true { return }
+        let edit = QueuedEdit(instance, event)
+        editTail = edit
+        latestEdit[instance] = edit
+        if editStatus[instance] != KitWords.PENDING { editStatus[instance] = KitWords.PENDING }
+        #if os(iOS)
+        if editGrace == nil { editGrace = ForegroundGrace(name: "Save edits") }
+        #endif
+        let previous = sendChain
+        sendChain = Task { [weak self] in
+            await previous?.value
+            guard let self else { return }
+            if editTail === edit { editTail = nil }
+            let request = Self.roomSend(instance: instance, event: .canvas(edit.event))
+            let sent = await sendRoomRequest(request, instance: instance)
+            guard latestEdit[instance] === edit else { return }
+            latestEdit[instance] = nil
+            editStatus[instance] = sent ? nil : KitWords.CORE_REQUEST_FAILED
+            #if os(iOS)
+            if latestEdit.isEmpty {
+                editGrace?.end()
+                editGrace = nil
+            }
+            #endif
+        }
+    }
 
     func send(instance: UInt64, event: Centraid_Core_V1_RoomEvent.OneOf_Kind) {
+        if case .canvas(let canvas) = event, case .noteEdit? = canvas.kind {
+            enqueueEdit(instance, canvas)
+            return
+        }
+        enqueue(Self.roomSend(instance: instance, event: event), instance: instance)
+    }
+
+    private static func roomSend(instance: UInt64, event: Centraid_Core_V1_RoomEvent.OneOf_Kind) -> Centraid_Core_V1_RoomRequest {
         var roomEvent = Centraid_Core_V1_RoomEvent()
         roomEvent.kind = event
         var send = Centraid_Core_V1_RoomSend()
@@ -384,12 +490,13 @@ final class RoomStore: ObservableObject {
         send.event = roomEvent
         var roomReq = Centraid_Core_V1_RoomRequest()
         roomReq.kind = .send(send)
-        enqueue(roomReq, instance: send.instance)
+        return roomReq
     }
 
     /// In order, one at a time: a form's last field change must reach the core before the Save
     /// tap that follows it, or the save reads the field as it was.
     private func enqueue(_ roomReq: Centraid_Core_V1_RoomRequest, instance: UInt64? = nil, quiet: Bool = false) {
+        editTail = nil
         let previous = sendChain
         sendChain = Task { [weak self] in
             await previous?.value
@@ -530,12 +637,12 @@ final class RoomStore: ObservableObject {
         instance: UInt64,
         accepts: @Sendable (String) -> Bool = RoomStore.drawsWhole,
         picture: Bool = true
-    ) async -> [String: String] {
+    ) async -> [String: PhotoContentLocation] {
         let refs = Array(Set(references.filter(Self.isOpaquePhotoReference))).sorted()
         guard !refs.isEmpty else { return [:] }
         guard isActivePhotoRoom(instance) else { return [:] }
 
-        var paths: [String: String] = [:]
+        var locations: [String: PhotoContentLocation] = [:]
         for start in stride(from: 0, to: refs.count, by: 100) {
             guard !Task.isCancelled, isActivePhotoRoom(instance) else { return [:] }
             let slice = Array(refs[start..<min(start + 100, refs.count)])
@@ -555,20 +662,26 @@ final class RoomStore: ObservableObject {
                 case .contentUrls(let answer)? = response.kind
             else { continue }
             guard !Task.isCancelled, isActivePhotoRoom(instance) else { return [:] }
-            for url in answer.urls where url.source == .store && url.embeddable && accepts(url.mediaType) {
-                guard slice.contains(url.contentID), url.hasPath, !url.path.isEmpty,
-                      FileManager.default.fileExists(atPath: url.path)
-                else { continue }
-                paths[url.contentID] = url.path
+            for url in answer.urls where url.embeddable && accepts(url.mediaType) {
+                guard slice.contains(url.contentID) else { continue }
+                if url.source == .store, url.hasPath, !url.path.isEmpty,
+                   FileManager.default.fileExists(atPath: url.path) {
+                    locations[url.contentID] = PhotoContentLocation(path: url.path, assetIdentifier: nil)
+                } else if url.source == .osLibrary, !url.osRef.isEmpty {
+                    locations[url.contentID] = PhotoContentLocation(
+                        path: nil,
+                        assetIdentifier: LibraryRefs.identifier(of: url.osRef)
+                    )
+                }
             }
         }
-        return Task.isCancelled || !isActivePhotoRoom(instance) ? [:] : paths
+        return Task.isCancelled || !isActivePhotoRoom(instance) ? [:] : locations
     }
 
     func photoVideoPath(_ reference: String, instance: UInt64) async -> String? {
         await photoContentPaths(
             [reference], instance: instance, accepts: { $0.hasPrefix("video/") }, picture: false
-        )[reference]
+        )[reference]?.path
     }
 
     /// The file a document preview draws from: the blob named by its hex hash, fetched into the Store when it is not there.
@@ -2766,7 +2879,9 @@ final class RoomStore: ObservableObject {
             }
         case .renderEdit(let edit)?:
             Task { @MainActor [weak self] in
-                let drawn = await Task.detached(priority: .userInitiated) { PhotoEditRenderer.render(edit) }.value
+                let drawn = await Task.detached(priority: .userInitiated) {
+                    await PhotoEditRenderer.render(edit)
+                }.value
                 guard let drawn, let staged = await self?.stagePickedItems([drawn]) else {
                     self?.answer(effect, instance: instance, failed: EffectReason.unreadable)
                     return
@@ -2822,6 +2937,7 @@ final class RoomStore: ObservableObject {
         report.cacheDir = ChatModelStore.cacheDirectory.path
         var roomReq = Centraid_Core_V1_RoomRequest()
         roomReq.kind = .facts(report)
+        editTail = nil
         let previous = sendChain
         let sent = Task { [weak self] () -> Bool in
             await previous?.value

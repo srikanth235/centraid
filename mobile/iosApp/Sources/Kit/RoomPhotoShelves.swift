@@ -9,7 +9,7 @@ struct RoomPhotoShelvesBlock: View {
     let callbacks: RoomCallbacks
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @State private var paths: [String: String] = [:]
+    @State private var paths: [String: PhotoContentLocation] = [:]
 
     private static let side: CGFloat = 150
 
@@ -58,9 +58,9 @@ struct RoomPhotoShelvesBlock: View {
     }
 
     private func card(_ shelf: Centraid_Core_V1_RoomPhotoShelf, side: CGFloat?, wordsFill: Bool = false) -> some View {
-        let path: String? = shelf.hasCover ? paths[shelf.cover.ref] : nil
+        let location: PhotoContentLocation? = shelf.hasCover ? paths[shelf.cover.ref] : nil
         return VStack(alignment: .leading, spacing: 0) {
-            RoomPhotoShelfCard(shelf: shelf, path: path, side: side, wordsFill: wordsFill) {
+            RoomPhotoShelfCard(shelf: shelf, location: location, side: side, wordsFill: wordsFill) {
                 callbacks.tap(shelf.selectorID)
             }
             if shelf.hasAction, !shelf.action.label.isEmpty {
@@ -75,7 +75,7 @@ struct RoomPhotoShelvesBlock: View {
 
 private struct RoomPhotoShelfCard: View {
     let shelf: Centraid_Core_V1_RoomPhotoShelf
-    let path: String?
+    let location: PhotoContentLocation?
     /// The card's width; nil fills its column (the grid), the cover kept square.
     let side: CGFloat?
     /// The words take the column's width though the cover keeps `side` (the stacked strip).
@@ -87,8 +87,8 @@ private struct RoomPhotoShelfCard: View {
     }
 
     @ViewBuilder private var face: some View {
-        if let path {
-            ContentImage(path: path)
+        if let location {
+            ContentImage(path: location.path, assetIdentifier: location.assetIdentifier, targetEdge: side ?? 360)
         } else {
             CentraidIconView(iconKey: shelf.glyph.icon, tint: AppAccent(shelf.glyph.hueKey).text, size: 28)
         }

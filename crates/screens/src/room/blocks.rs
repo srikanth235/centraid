@@ -471,6 +471,7 @@ pub fn row(sel: &mut Sel, id: &str, title: &str, handler: Handler) -> Row {
 pub fn still_row(sel: &mut Sel, id: &str, title: &str) -> Row {
     Row(wire::RoomRow {
         selector_id: sel.anchor(id),
+        informational: true,
         title: title.to_owned(),
         ..wire::RoomRow::default()
     })

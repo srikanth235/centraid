@@ -837,6 +837,57 @@ fn a_touch_is_logged_with_several_people_edited_and_trashed_and_spawns_no_note()
 }
 
 #[test]
+fn undoing_a_logged_touch_refreshes_each_persons_last_touch() {
+    let w = World::new("people_touch_undo");
+    let (ada, bea) = (add(&w, "Ada"), add(&w, "Bea"));
+    w.ok(
+        "touch.log",
+        json!({ "people": [ada], "kind": "Call", "starts": "2026-01-31T10:00:00Z" }),
+    );
+    let touch = id_of(
+        &w.ok(
+            "touch.log",
+            json!({ "people": [ada, bea], "kind": "Message", "starts": "2026-02-01T10:00:00Z" }),
+        ),
+        "id",
+    );
+
+    assert_eq!(
+        w.one::<Option<i64>>("SELECT last_touch_at FROM person WHERE id = ?1", &[&ada]),
+        Some(
+            centraid_vault::time::recurrence::parse_instant_ms("2026-02-01T10:00:00.000Z")
+                .expect("touch time")
+        ),
+    );
+    assert_eq!(
+        w.one::<Option<i64>>("SELECT last_touch_at FROM person WHERE id = ?1", &[&bea]),
+        Some(
+            centraid_vault::time::recurrence::parse_instant_ms("2026-02-01T10:00:00.000Z")
+                .expect("touch time")
+        ),
+    );
+
+    w.ok(
+        "history.restore_many",
+        json!({ "trash_items": [{ "id": touch, "expected_rev": 0 }] }),
+    );
+
+    assert_eq!(
+        w.one::<Option<i64>>("SELECT last_touch_at FROM person WHERE id = ?1", &[&ada]),
+        Some(
+            centraid_vault::time::recurrence::parse_instant_ms("2026-01-31T10:00:00.000Z")
+                .expect("older touch time")
+        ),
+        "undo must restore the older touch as the persisted last-touch value"
+    );
+    assert_eq!(
+        w.one::<Option<i64>>("SELECT last_touch_at FROM person WHERE id = ?1", &[&bea]),
+        None,
+        "undo must clear the persisted last-touch value for a person with no older touch"
+    );
+}
+
+#[test]
 fn last_contacted_is_computed_at_read_and_a_cadence_says_who_is_due() {
     let w = World::new("people_cadence");
     let (ada, bob, cy) = (add(&w, "Ada"), add(&w, "Bob"), add(&w, "Cy"));

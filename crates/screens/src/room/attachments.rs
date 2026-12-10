@@ -94,11 +94,8 @@ pub fn handle(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
             if kind == "edited" && !is_image {
                 return Some(Outcome::refuse(&shared::attachment_unavailable(EN)));
             }
-            let (command, arrived_via) = match (kind, is_image) {
-                ("photo" | "edited", true) => ("photo.add", "picker"),
-                ("scan", true) => ("photo.add", "scan"),
-                ("scan", false) => ("document.add", "scan"),
-                _ => ("document.add", "picker"),
+            let Some((command, arrived_via)) = content_route(kind, is_image) else {
+                return Some(Outcome::refuse(&shared::attachment_unavailable(EN)));
             };
             let mut input = json!({
                 "arrived_label": title,
@@ -125,6 +122,16 @@ pub fn handle(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
             })
         }
         _ => Some(Outcome::refuse(&shared::attachment_unavailable(EN))),
+    }
+}
+
+fn content_route(kind: &str, is_image: bool) -> Option<(&'static str, &'static str)> {
+    match (kind, is_image) {
+        ("photo" | "edited", true) => Some(("photo.add", "picker")),
+        ("scan", true) => Some(("photo.add", "scan")),
+        ("scan", false) => Some(("document.add", "scan")),
+        ("file", _) => Some(("document.add", "upload")),
+        _ => None,
     }
 }
 
@@ -200,7 +207,7 @@ mod tests {
     use centraid_domain::apps::entity::AttachmentRow;
 
     use super::super::selector::{Handler, Sel};
-    use super::{add_menu, display_name, item, valid_hash};
+    use super::{add_menu, content_route, display_name, item, valid_hash};
 
     fn attached(kind: &str, media_type: &str, size: Option<i64>) -> AttachmentRow {
         AttachmentRow {
@@ -259,5 +266,22 @@ mod tests {
         assert_eq!(display_name("/tmp/scan.pdf"), "scan.pdf");
         assert_eq!(display_name("C:\\tmp\\scan.pdf"), "scan.pdf");
         assert_eq!(display_name("../"), "Attachment");
+    }
+
+    #[test]
+    fn imported_content_uses_a_via_allowed_for_its_document_or_photo_kind() {
+        assert_eq!(
+            content_route("file", false),
+            Some(("document.add", "upload"))
+        );
+        assert_eq!(
+            content_route("file", true),
+            Some(("document.add", "upload"))
+        );
+        assert_eq!(content_route("scan", false), Some(("document.add", "scan")));
+        assert_eq!(content_route("scan", true), Some(("photo.add", "scan")));
+        assert_eq!(content_route("edited", true), Some(("photo.add", "picker")));
+        assert_eq!(content_route("edited", false), None);
+        assert_eq!(content_route("unknown", false), None);
     }
 }

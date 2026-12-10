@@ -8,6 +8,8 @@ import centraid.core.v1.ShellFailed
 import centraid.core.v1.ShellPicked
 import centraid.core.v1.ShellPickedItem
 import centraid.core.v1.ShellRenderEdit
+import dev.centraid.android.backup.LibraryRefs
+import dev.centraid.android.session.LibraryRoll
 import dev.centraid.android.session.Stage
 import dev.centraid.core.CentraidCore
 import java.io.File
@@ -17,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 private const val MAX_EDIT_PIXELS = 24_000_000L
+private const val MAX_EDIT_BYTES = 500_000_000L
 private const val JPEG_QUALITY = 92
 
 internal data class CropPixels(val x: Int, val y: Int, val w: Int, val h: Int)
@@ -33,8 +36,8 @@ internal fun cropPixels(edit: ShellRenderEdit, width: Int, height: Int): CropPix
     return CropPixels(halfUp(cx * width).coerceIn(0, width - w), halfUp(cy * height).coerceIn(0, height - h), w, h)
 }
 
-private fun drawEdit(edit: ShellRenderEdit, target: File) {
-    var image = renderOrientedPageBitmap(File(edit.path), MAX_EDIT_PIXELS)
+private fun drawEdit(edit: ShellRenderEdit, source: Bitmap, target: File) {
+    var image = source
     fun replace(next: Bitmap) {
         if (next !== image) image.recycle()
         image = next
@@ -54,14 +57,29 @@ private fun drawEdit(edit: ShellRenderEdit, target: File) {
     }
 }
 
-/** Draw the editor's plan over the staged original and hand the new JPEG to core-owned staging. */
+/** Draw the editor's plan over the local image and hand the new JPEG to core-owned staging. */
 internal suspend fun renderPhotoEdit(context: Context, core: CentraidCore, edit: ShellRenderEdit): ShellEffectResult =
     withContext(Dispatchers.IO) {
         val directory = File(context.cacheDir, "shared-copies/edits").apply { mkdirs() }
         var target: File? = null
         try {
+            if (edit.path.isNotEmpty() == edit.os_ref.isNotEmpty()) {
+                return@withContext ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNREADABLE))
+            }
             val drawn = File.createTempFile("edit-", ".jpg", directory).also { target = it }
-            drawEdit(edit, drawn)
+            val original = if (edit.path.isNotEmpty()) {
+                val file = File(edit.path)
+                if (file.isFile && file.length() in 1..MAX_EDIT_BYTES) {
+                    renderOrientedPageBitmap(file, MAX_EDIT_PIXELS)
+                } else {
+                    null
+                }
+            } else {
+                libraryUri(edit.os_ref)?.let { uri ->
+                    renderOrientedPageBitmap(context.contentResolver, uri, MAX_EDIT_PIXELS)
+                }
+            } ?: return@withContext ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNREADABLE))
+            drawEdit(edit, original, drawn)
             val staged = drawn.inputStream().use { input ->
                 Stage.stage(core, "image/jpeg", drawn.length(), read = Stage.slices(input))
             }
@@ -88,3 +106,9 @@ internal suspend fun renderPhotoEdit(context: Context, core: CentraidCore, edit:
             target?.delete()
         }
     }
+
+private fun libraryUri(osRef: String): android.net.Uri? {
+    val row = LibraryRefs.row(osRef) ?: return null
+    if (row.video) return null
+    return LibraryRoll.uriOf(osRef)
+}

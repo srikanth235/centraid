@@ -711,7 +711,7 @@ internal fun RoomRowBlock(
             }
         }
     }
-    val tap = if (row.selector_id.isNotEmpty()) ({ onTap(row.selector_id) }) else null
+    val tap = if (!row.informational && row.selector_id.isNotEmpty()) ({ onTap(row.selector_id) }) else null
     val inboxTask = row.selector_id.startsWith("inbox-task/")
     val content: @Composable () -> Unit = {
         Row(

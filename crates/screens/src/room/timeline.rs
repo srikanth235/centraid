@@ -507,12 +507,25 @@ impl RoomScreen for HistoryPage {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let fallback = if self.kind == Kind::Note {
+            b.run(&notes::BY_ID, &Args::new().text("id", &self.id))
+                .ok()
+                .and_then(|answer| answer.rows.into_iter().next())
+                .map_or_else(|| self.parent_title.clone(), |note| note.title)
+        } else {
+            self.parent_title.clone()
+        };
+        let back_label = if self.kind == Kind::Note {
+            fallback
+        } else {
+            b.parent_or(&fallback)
+        };
         let loaded = match load(b, self.kind, &self.id) {
             Ok(loaded) => loaded,
             Err(error) => {
                 return room(wire::RoomKind::PushedPage, &self.key)
                     .title(&shared::history_title(EN))
-                    .back_from(b, &self.parent_title)
+                    .back(&mut b.sel, &back_label)
                     .failed(&mut b.sel, &error, &shared::kit_retry(EN))
                     .build();
             }
@@ -520,7 +533,7 @@ impl RoomScreen for HistoryPage {
         if self.kind == Kind::Doc && loaded.entries.iter().all(|entry| entry.seq.is_none()) {
             return room(wire::RoomKind::PushedPage, &self.key)
                 .title(&shared::versions_title(EN))
-                .back_from(b, &self.parent_title)
+                .back(&mut b.sel, &back_label)
                 .ready(vec![blocks::empty(
                     super::blocks::glyph("History", ""),
                     &shared::empty_versions_title(EN),
@@ -570,7 +583,7 @@ impl RoomScreen for HistoryPage {
         room(wire::RoomKind::PushedPage, &self.key)
             .title(&shared::history_title(EN))
             .subtitle(&subtitle)
-            .back_from(b, &self.parent_title)
+            .back(&mut b.sel, &back_label)
             .ready(content)
             .build()
     }

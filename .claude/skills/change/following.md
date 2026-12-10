@@ -44,7 +44,7 @@ The effect channel is described in app-plane section 17. iOS follow effects are 
 | `open_settings` | iOS `UIApplication.openSettingsURLString`; Android `ACTION_APPLICATION_DETAILS_SETTINGS`. Answer `ShellDone` |
 | `release_grant` (`ref`) | Release the folder's grant (D9) |
 
-The shell also sends `TRIGGER` with no `system` each time the app comes forward and once when a granted background window opens (Android Health only, by the owner's decision). It sends nothing else, asks the OS only inside an ask whose `ask_permission` is true, and sends no snapshot of its own accord.
+The shell also sends `TRIGGER` with no `system` each time the app comes forward and once when a granted background window opens (Android Health only, by the owner's decision). On launch, vault changes and foreground entry, iOS also sends `OBSERVE_ACCESS` for Contacts, Calendar, Reminders and Photos. This reads current authorization without a prompt. The core reconstructs refusal and restriction in memory, discards superseded reads and resumes eligible enrolled stores when access returns. HealthKit cannot attest to per-type read access, so Summary and Workouts qualify incomplete reads and Home marks Health partial. The shell prompts only inside an ask whose `ask_permission` is true.
 
 ## Adding or changing a followed store
 

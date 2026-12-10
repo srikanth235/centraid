@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use centraid_api_proto::core_v1 as wire;
-use centraid_domain::apps::entity as entity_reads;
 use centraid_domain::apps::people as reads;
+use centraid_domain::apps::{chat as chat_reads, entity as entity_reads};
 use centraid_domain::read::{Args, Read};
 use rand::RngCore as _;
 use serde_json::{Map, Value, json};
@@ -151,6 +151,12 @@ pub fn registry() -> Registry {
                 }
                 if let Some(id) = rest.strip_suffix("/trash-confirm") {
                     return Some(Box::new(TrashPersonConfirm { id: id.to_owned() }));
+                }
+                if let Some(id) = rest.strip_suffix("/touch-kind") {
+                    return Some(Box::new(TouchKindSheet {
+                        person_id: id.to_owned(),
+                        kinds: Vec::new(),
+                    }));
                 }
                 if let Some((id, source)) = rest.split_once("/with/") {
                     return Some(Box::new(WithSection {
@@ -1724,7 +1730,7 @@ impl RoomScreen for PersonDetail {
             Err(refused) => {
                 return room(wire::RoomKind::PushedPage, &self.key())
                     .title(&words::title(EN))
-                    .back(&mut b.sel, &words::title(EN))
+                    .back_from(b, &words::title(EN))
                     .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
                     .build();
             }
@@ -1732,7 +1738,7 @@ impl RoomScreen for PersonDetail {
         let Some(person) = detail else {
             return room(wire::RoomKind::PushedPage, &self.key())
                 .title(&words::title(EN))
-                .back(&mut b.sel, &words::title(EN))
+                .back_from(b, &words::title(EN))
                 .ready(vec![blocks::empty(
                     glyph("User", ""),
                     &words::not_found(EN),
@@ -1838,7 +1844,7 @@ impl RoomScreen for PersonDetail {
                 "hero/catch_up",
                 &words::catch_up(EN),
                 "Activity",
-                Handler::Tag("catch_up".to_owned()),
+                Handler::Open(format!("person/{}/touch-kind", self.id)),
             ));
         let role_org: Vec<&str> = [
             person.role.as_deref(),
@@ -2421,7 +2427,7 @@ impl RoomScreen for PersonDetail {
 
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&person.title)
-            .back(&mut b.sel, &words::title(EN))
+            .back_from(b, &words::title(EN))
             .menu_key(&mut b.sel, "key/more", &words::menu_more(EN), overflow)
             .key(
                 &mut b.sel,
@@ -2457,17 +2463,7 @@ impl RoomScreen for PersonDetail {
             );
         }
         if tag == "catch_up" {
-            let act = Act::new(
-                "touch.log",
-                json!({
-                    "kind": "Call",
-                    "people": [&self.id],
-                }),
-            );
-            return match e.door.act(&act) {
-                Ok(done) => Outcome::done(&words::catch_up_logged(EN), done.undo),
-                Err(refused) => Outcome::refuse(&refused.0),
-            };
+            return Outcome::push(&format!("person/{}/touch-kind", self.id));
         }
         if tag == "here_note" {
             let act = Act::new(
@@ -2561,6 +2557,97 @@ impl RoomScreen for PersonDetail {
             };
         }
         Outcome::default()
+    }
+}
+
+struct TouchKindSheet {
+    person_id: String,
+    kinds: Vec<chat_reads::ConceptRow>,
+}
+
+impl RoomScreen for TouchKindSheet {
+    fn key(&self) -> String {
+        format!("person/{}/touch-kind", self.person_id)
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let person = match b.run(&reads::BY_ID, &Args::new().text("id", &self.person_id)) {
+            Ok(answer) => answer.rows.into_iter().next(),
+            Err(refused) => {
+                return room(wire::RoomKind::Sheet, &self.key())
+                    .title(&words::catch_up(EN))
+                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        let Some(person) = person else {
+            return room(wire::RoomKind::Sheet, &self.key())
+                .title(&words::catch_up(EN))
+                .ready(vec![blocks::empty(
+                    glyph("User", ""),
+                    &words::not_found(EN),
+                    "",
+                    None,
+                )])
+                .build();
+        };
+        let kinds = match b.run(
+            &chat_reads::CONCEPTS_BY_KIND,
+            &Args::new().text("kind", "touch_kind"),
+        ) {
+            Ok(answer) => answer.rows,
+            Err(refused) => {
+                return room(wire::RoomKind::Sheet, &self.key())
+                    .title(&words::catch_up(EN))
+                    .back(&mut b.sel, &person.title)
+                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                    .build();
+            }
+        };
+        self.kinds.clone_from(&kinds);
+        let rows: Vec<wire::RoomBlock> = kinds
+            .iter()
+            .map(|kind| {
+                blocks::row(
+                    &mut b.sel,
+                    &format!("kind/{}", kind.id),
+                    &kind.title,
+                    Handler::Tag(format!("touch-kind:{}", kind.id)),
+                )
+                .chevron()
+                .into_block()
+            })
+            .collect();
+        room(wire::RoomKind::Sheet, &self.key())
+            .title(&words::catch_up(EN))
+            .back(&mut b.sel, &person.title)
+            .ready(vec![
+                blocks::section(&mut b.sel, "section/kinds", "")
+                    .blocks(rows)
+                    .into_block(),
+            ])
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+        let Some(id) = tag.strip_prefix("touch-kind:") else {
+            return Outcome::default();
+        };
+        let Some(kind) = self.kinds.iter().find(|kind| kind.id == id) else {
+            return Outcome::refuse(&shared::read_failed(EN));
+        };
+        match e.door.act(&Act::new(
+            "touch.log",
+            json!({ "kind": kind.title.as_str(), "people": [&self.person_id] }),
+        )) {
+            Ok(done) => {
+                let sentence = fill(&words::catch_up_logged(EN), &[("kind", &kind.title)]);
+                let mut outcome = Outcome::done(&sentence, done.undo);
+                outcome.nav = super::screen::Nav::Pop;
+                outcome
+            }
+            Err(refused) => Outcome::refuse(&refused.0),
+        }
     }
 }
 

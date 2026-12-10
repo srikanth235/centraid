@@ -1,15 +1,32 @@
 import CoreImage
 import Foundation
 import ImageIO
+import Photos
+import UIKit
 
 /// Draws an edited copy (`ShellRenderEdit`): flip, turn, then crop in thousandths of the turned
-/// frame, and a JPEG at 0.92. Decoded from the bytes, not the path: a held file is named by its
-/// digest and has no extension, so only ImageIO's sniffing can tell its type.
+/// frame, and a JPEG at 0.92. The local image decoder sniffs the file contents, not its extension.
 enum PhotoEditRenderer {
-    static func render(_ edit: Centraid_Core_V1_ShellRenderEdit) -> Centraid_Core_V1_ShellPickedItem? {
-        guard let bytes = try? Data(contentsOf: URL(fileURLWithPath: edit.path)),
-              let decoded = CIImage(data: bytes, options: [.applyOrientationProperty: true])
-        else { return nil }
+    private static let maximumEditPixels: Int64 = 24_000_000
+    private static let maximumOutputBytes: UInt64 = 500_000_000
+
+    static func render(_ edit: Centraid_Core_V1_ShellRenderEdit) async -> Centraid_Core_V1_ShellPickedItem? {
+        guard !Task.isCancelled, edit.path.isEmpty != edit.osRef.isEmpty else { return nil }
+        let decoded: CIImage
+        if !edit.path.isEmpty {
+            guard let local = CIImage(
+                contentsOf: URL(fileURLWithPath: edit.path),
+                options: [.applyOrientationProperty: true]
+            ) else { return nil }
+            decoded = local
+        } else {
+            guard let original = await localPhotoImage(ref: edit.osRef), !Task.isCancelled,
+                  let cgImage = original.cgImage else { return nil }
+            decoded = CIImage(cgImage: cgImage).oriented(forExifOrientation: Self.exifOrientation(original.imageOrientation))
+        }
+        guard !Task.isCancelled,
+              decoded.extent.width > 0, decoded.extent.height > 0,
+              decoded.extent.width * decoded.extent.height <= CGFloat(maximumEditPixels) else { return nil }
 
         var image = decoded.transformed(
             by: CGAffineTransform(translationX: -decoded.extent.minX, y: -decoded.extent.minY)
@@ -46,22 +63,93 @@ enum PhotoEditRenderer {
 
         let space = image.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!
         let quality = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
-        guard let jpeg = CIContext().jpegRepresentation(of: image, colorSpace: space, options: [quality: 0.92])
-        else { return nil }
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("room-picks", isDirectory: true)
         let file = directory.appendingPathComponent("edit-\(UUID().uuidString).jpg")
+        var keepOutput = false
+        defer { if !keepOutput { try? FileManager.default.removeItem(at: file) } }
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try jpeg.write(to: file, options: .atomic)
+            try CIContext().writeJPEGRepresentation(
+                of: image,
+                to: file,
+                colorSpace: space,
+                options: [quality: 0.92]
+            )
         } catch {
             return nil
         }
+        guard !Task.isCancelled,
+              let size = try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber,
+              size.uint64Value > 0, size.uint64Value <= maximumOutputBytes else { return nil }
+        keepOutput = true
         var item = Centraid_Core_V1_ShellPickedItem()
         item.path = file.path
         item.name = edit.name
         item.mediaType = "image/jpeg"
-        item.size = UInt64(jpeg.count)
+        item.size = size.uint64Value
         return item
+    }
+
+    private static func localPhotoImage(ref: String) async -> UIImage? {
+        guard LibraryRefs.isKnown(ref) else { return nil }
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        guard status == .authorized || status == .limited,
+              let asset = PHAsset.fetchAssets(
+                withLocalIdentifiers: [LibraryRefs.identifier(of: ref)], options: nil
+              ).firstObject,
+              Int64(asset.pixelWidth) * Int64(asset.pixelHeight) <= maximumEditPixels,
+              LibraryRefs.witness(of: ref).map({ $0 == PhoneLibrary.modifiedMillis(of: asset) }) ?? true else {
+            return nil
+        }
+        let options = PHImageRequestOptions()
+        options.version = .original
+        options.deliveryMode = .highQualityFormat
+        options.resizeMode = .none
+        options.isNetworkAccessAllowed = false
+        let manager = PHImageManager.default()
+        let request = PhotoImageRequest()
+        let image: UIImage? = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                request.install(continuation)
+                let id = manager.requestImage(
+                    for: asset,
+                    targetSize: CGSize(width: asset.pixelWidth, height: asset.pixelHeight),
+                    contentMode: .aspectFit,
+                    options: options
+                ) { image, info in
+                    guard info?[PHImageResultIsDegradedKey] as? Bool != true else { return }
+                    request.finish(image)
+                }
+                request.setRequestID(id) { requestID in
+                    Task { @MainActor in PHImageManager.default().cancelImageRequest(requestID) }
+                }
+            }
+        } onCancel: {
+            request.cancel()
+        }
+        guard !Task.isCancelled,
+              PHPhotoLibrary.authorizationStatus(for: .readWrite) == status,
+              let current = PHAsset.fetchAssets(
+                withLocalIdentifiers: [LibraryRefs.identifier(of: ref)], options: nil
+              ).firstObject,
+              LibraryRefs.witness(of: ref).map({ $0 == PhoneLibrary.modifiedMillis(of: current) }) ?? true else {
+            return nil
+        }
+        return image
+    }
+
+    private static func exifOrientation(_ orientation: UIImage.Orientation) -> Int32 {
+        switch orientation {
+        case .up: 1
+        case .upMirrored: 2
+        case .down: 3
+        case .downMirrored: 4
+        case .leftMirrored: 5
+        case .right: 6
+        case .rightMirrored: 7
+        case .left: 8
+        @unknown default: 1
+        }
     }
 
     /// Whole pixels, rounded half up and kept inside the frame, at least a tenth of each side.

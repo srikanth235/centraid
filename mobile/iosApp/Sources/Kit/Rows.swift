@@ -1,5 +1,21 @@
 import SwiftUI
 
+private enum FirstLineCenter: AlignmentID {
+    static func defaultValue(in dimensions: ViewDimensions) -> CGFloat { dimensions[VerticalAlignment.center] }
+}
+
+extension VerticalAlignment {
+    static let firstLineCenter = VerticalAlignment(FirstLineCenter.self)
+}
+
+extension View {
+    func alignFirstLineCenter() -> some View {
+        alignmentGuide(.firstLineCenter) { size in
+            (size.height - (size[.lastTextBaseline] - size[.firstTextBaseline])) / 2
+        }
+    }
+}
+
 /// The press every tappable kit row shows: `bgPress` under the row while held.
 struct KitRowPress: ButtonStyle {
     @Environment(\.colorScheme) private var scheme

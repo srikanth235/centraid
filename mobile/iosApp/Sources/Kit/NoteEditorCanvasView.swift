@@ -19,8 +19,8 @@ enum NoteCaret {
 struct NoteEditorSync: Equatable, Sendable {
     private(set) var lastSentSeq: UInt64 = 0
 
-    mutating func nextSeq() -> UInt64 {
-        lastSentSeq &+= 1
+    mutating func nextSeq(after revision: UInt64 = 0) -> UInt64 {
+        lastSentSeq = max(lastSentSeq, revision) &+ 1
         return lastSentSeq
     }
 
@@ -511,9 +511,7 @@ struct NoteEditorCanvasView: View {
     private func autosaveStrip(_ autosave: Centraid_Core_V1_RoomAutosave) -> some View {
         if !autosave.label.isEmpty || !autosave.reloadLabel.isEmpty {
             HStack(spacing: 8) {
-                if autosave.phase == .saving {
-                    KitSpinner(label: autosave.label)
-                } else if !autosave.label.isEmpty {
+                if !autosave.label.isEmpty {
                     Text(autosave.label)
                         .kitType(.meta)
                         .foregroundStyle(autosave.refused ? StateColor.red.text : Surface.meta)
@@ -725,7 +723,7 @@ struct NoteEditorCanvasView: View {
         guard localTitle != lastEmittedTitle || localBody != lastEmittedBody else { return false }
         lastEmittedTitle = localTitle
         lastEmittedBody = localBody
-        let seq = sync.nextSeq()
+        let seq = sync.nextSeq(after: editor.rev)
         guard !editor.selectorID.isEmpty else { return false }
         var edited = Centraid_Core_V1_RoomNoteEdited()
         edited.title = localTitle

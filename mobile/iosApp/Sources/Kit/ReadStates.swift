@@ -341,8 +341,8 @@ struct EmptyStateView: View {
                     .accessibilityHidden(true)
             }
             Text(empty.headline)
-                .kitType(.row)
-                .fontWeight(.semibold)
+                .centraidType("emptyHeading")
+                .accessibilityAddTraits(.isHeader)
                 .foregroundStyle(Surface.ink)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)

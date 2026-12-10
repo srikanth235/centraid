@@ -101,20 +101,14 @@ struct BackupHomeView: View {
                         .accessibilityHidden(true)
                     Text(unpaired.title)
                         .kitType(.section)
+                        .fixedSize(horizontal: false, vertical: true)
                         .foregroundStyle(Surface.ink)
                         .multilineTextAlignment(.center)
                         .accessibilityAddTraits(.isHeader)
                     sentence(unpaired.body)
                         .multilineTextAlignment(.center)
-                    let pair = KitInkButton(label: unpaired.actionLabel, identifier: "backup-add-destination") {
+                    KitInkButton(label: unpaired.actionLabel, identifier: "backup-add-destination") {
                         open(model.addDestination)
-                    }
-                    // THE BUTTON HUGS ITS LABEL WHILE THE LABEL FITS ONE LINE, and takes the card's width
-                    // (the label wrapping inside it) once it does not: forced to its one-line width it
-                    // pushed the whole page wider than the screen at the largest text.
-                    ViewThatFits(in: .horizontal) {
-                        pair.fixedSize(horizontal: true, vertical: false)
-                        pair
                     }
                     .padding(.top, 6)
                 }

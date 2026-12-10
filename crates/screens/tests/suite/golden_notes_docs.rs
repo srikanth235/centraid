@@ -38,6 +38,42 @@ fn status_sentence(response: &wire::RoomResponse) -> String {
 }
 
 #[test]
+fn note_history_back_names_the_note() {
+    for (seed, title, shown) in [
+        ("history-short", "Lisbon trip", "Lisbon trip"),
+        ("history-long", "Lunch with Ada", ""),
+    ] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle = phone(dir.path(), seed);
+        let created = send(
+            &handle,
+            &open(&handle, "notes/new"),
+            note_edit(title, "A note", 1),
+        );
+        let key = created
+            .shown
+            .last()
+            .and_then(|shown| shown.room.as_ref())
+            .expect("note editor")
+            .key
+            .clone();
+        let history = push(&handle, &format!("{key}/versions"));
+        let back = &history
+            .room
+            .as_ref()
+            .expect("history page")
+            .header
+            .as_ref()
+            .expect("header")
+            .back
+            .as_ref()
+            .expect("back control");
+        assert_eq!(back.label, title);
+        assert_eq!(back.shown, shown);
+    }
+}
+
+#[test]
 fn notes_journey_typed_words_survive_leaving_and_stale_saves_are_refused() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "golden-notes");

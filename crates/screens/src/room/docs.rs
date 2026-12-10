@@ -1128,7 +1128,15 @@ impl RoomScreen for AddDocSheet {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
-        if let Some(outcome) = super::attachments::handle(e, tag, input) {
+        if let Some(mut outcome) = super::attachments::handle(e, tag, input) {
+            if tag == "attachment:pick:file:"
+                && outcome
+                    .status
+                    .as_ref()
+                    .is_some_and(|status| !status.refused)
+            {
+                outcome.nav = super::screen::Nav::Pop;
+            }
             return outcome;
         }
         match tag {

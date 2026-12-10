@@ -760,6 +760,9 @@ fn trash_row(
         "UPDATE entity SET deleted_at = ?2, purge_at = ?3, trashed_by = ?4 WHERE id = ?1",
         rusqlite::params![id_bytes, stamp.0, stamp.1, by_bytes],
     )?;
+    if found.kind == Kind::Touch {
+        crate::commands::touch::refresh_last_touch_for_touch(ctx.connection(), id)?;
+    }
     trashed.push(id.to_owned());
     // Only what is still live follows: a row trashed on its own earlier stays what it was, and
     // so stays out of this holder's restore.
@@ -1209,11 +1212,6 @@ fn trash(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         // A row an earlier one of the same list already took with it keeps its holder's name.
         if find(ctx.connection(), &id)?.is_some_and(|found| found.deleted_at.is_none()) {
             trash_one(ctx, &id, &stamp, &mut trashed)?;
-        }
-    }
-    for id in &trashed {
-        if find(ctx.connection(), id)?.is_some_and(|found| found.kind == Kind::Touch) {
-            crate::commands::touch::refresh_last_touch_for_touch(ctx.connection(), id)?;
         }
     }
     Ok(serde_json::json!({ "trashed": trashed, "purge_at": crate::clock::format_iso_ms(stamp.1) }))

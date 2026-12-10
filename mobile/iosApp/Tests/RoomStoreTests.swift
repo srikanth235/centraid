@@ -13,6 +13,74 @@ import XCTest
 
 @MainActor
 final class RoomStoreTests: XCTestCase {
+    func testTypingKeepsTheLatestTextAndPreservesReturnsAndOtherActions() async {
+        let core = RoomEffectTestCore()
+        let store = RoomStore(core: core)
+        var shown = Centraid_Core_V1_RoomShown()
+        shown.instance = 7
+        var editor = Centraid_Core_V1_RoomNoteEditor()
+        editor.autosave.label = "Saved"
+        var block = Centraid_Core_V1_RoomBlock()
+        block.kind = .noteEditor(editor)
+        shown.room.state = .ready(.with { $0.blocks = [block] })
+        func status() -> String? {
+            guard case .ready(let ready)? = store.presentingEdits(in: shown).room.state,
+                  case .noteEditor(let note)? = ready.blocks.first?.kind else { return nil }
+            return note.autosave.label
+        }
+        func type(_ seq: UInt64, _ text: String) {
+            store.canvas(instance: 7, selectorID: "editor", kind: .noteEdit(.with {
+                $0.seq = seq
+                $0.body = text
+            }))
+        }
+        type(1, "a")
+        type(2, "ab")
+        type(3, "abc")
+        type(4, "abc\n")
+        type(5, "abc\nd")
+        store.tap(instance: 7, selectorID: "menu")
+        type(6, "abc\nde")
+        XCTAssertEqual(status(), KitWords.PENDING)
+        _ = await store.reportDeviceFacts(.init())
+        XCTAssertEqual(status(), "Saved")
+        var calls: [String] = []
+        for await request in core.requests {
+            guard case .room(let room)? = request.kind else { continue }
+            if case .facts? = room.kind { break }
+            guard case .send(let send)? = room.kind else { continue }
+            switch send.event.kind {
+            case .canvas(let event)?:
+                if case .noteEdit(let edit)? = event.kind { calls.append(edit.body) }
+            case .tap(let tap)?: calls.append(tap.selectorID)
+            default: break
+            }
+        }
+        XCTAssertEqual(calls, ["abc", "abc\n", "abc\nd", "menu", "abc\nde"])
+    }
+
+    func testPickedFilesAreCoordinatedAndCopiedWithTheirOriginalNames() throws {
+        let sourceDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: sourceDirectory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: sourceDirectory) }
+
+        for (name, bytes, mediaType) in [
+            ("Harbour.txt", Data("Harbour notes".utf8), "text/plain"),
+            ("Visual.png", Data([0x89, 0x50, 0x4e, 0x47]), "image/png"),
+            ("ticket.pdf", Data("%PDF".utf8), "application/pdf"),
+        ] {
+            let source = sourceDirectory.appendingPathComponent(name)
+            try bytes.write(to: source)
+            let picked = try FilePerformer.copyPickedFile(source)
+            let destination = URL(fileURLWithPath: picked.path)
+            XCTAssertEqual(picked.name, name)
+            XCTAssertEqual(picked.mediaType, mediaType)
+            XCTAssertEqual(picked.size, UInt64(bytes.count))
+            XCTAssertEqual(try Data(contentsOf: destination), bytes)
+            try FileManager.default.removeItem(at: destination)
+        }
+    }
+
     func testRecentAndContainerRowsScrollAboveTheSearchField() throws {
         func descendants(_ root: UIView) -> [UIView] {
             root.subviews.flatMap { [$0] + descendants($0) }

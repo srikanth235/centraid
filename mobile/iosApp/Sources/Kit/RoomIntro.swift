@@ -9,9 +9,39 @@ struct RoomIntroBlock: View {
     private static let markSize: CGFloat = 72
 
     @Environment(\.launchHandoff) private var handoff
-    @State private var pageHeight: CGFloat = 0
 
     var body: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                explanation
+                    .padding(.horizontal, 24)
+                    .padding(.top, 40)
+                    .padding(.bottom, 16)
+            }
+            VStack(spacing: 8) {
+                if intro.hasPrimary {
+                    KitInkButton(label: intro.primary.label, identifier: intro.primary.selectorID) {
+                        onTap(intro.primary.selectorID)
+                    }
+                }
+                if intro.hasSecondary {
+                    Button { onTap(intro.secondary.selectorID) } label: {
+                        Text(intro.secondary.label)
+                            .centraidType("sheetKey")
+                            .foregroundStyle(Surface.ink)
+                            .frame(maxWidth: .infinity, minHeight: 48)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier(intro.secondary.selectorID)
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 12)
+        }
+    }
+
+    private var explanation: some View {
         VStack(alignment: .leading, spacing: 0) {
             mark
             Text(intro.title)
@@ -42,34 +72,6 @@ struct RoomIntroBlock: View {
             }
             .kitBorderedCard()
             .padding(.top, 30)
-            Spacer(minLength: 32)
-            VStack(spacing: 8) {
-                if intro.hasPrimary {
-                    KitInkButton(label: intro.primary.label, identifier: intro.primary.selectorID) {
-                        onTap(intro.primary.selectorID)
-                    }
-                }
-                if intro.hasSecondary {
-                    Button { onTap(intro.secondary.selectorID) } label: {
-                        Text(intro.secondary.label)
-                            .centraidType("sheetKey")
-                            .foregroundStyle(Surface.ink)
-                            .frame(maxWidth: .infinity, minHeight: 48)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier(intro.secondary.selectorID)
-                }
-            }
-        }
-        .padding(.horizontal, 24)
-        .padding(.top, 40)
-        .padding(.bottom, 24)
-        .frame(minHeight: pageHeight, alignment: .top)
-        .background {
-            Color.clear
-                .containerRelativeFrame(.vertical)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pageHeight = $0 }
         }
     }
 

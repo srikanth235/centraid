@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Calendar · Import .ics (dark)</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>body{margin:0}button{font:inherit;color:inherit}</style>
+</helmet>
+<div data-theme="dark" style="width:390px;height:844px;box-sizing:border-box;position:relative;overflow:hidden;background:var(--surface-page);font-family:Geist,system-ui,sans-serif;color:var(--text-ink);">
+  <div style="display:flex;align-items:center;gap:10px;padding:56px 20px 0;">
+    <a href="CalendarDark.dc.html" aria-label="Back to Calendar" style="width:44px;height:44px;border-radius:22px;border:1px solid var(--surface-border);background:var(--glass-card);display:flex;align-items:center;justify-content:center;color:var(--text-ink);"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"></path></svg></a>
+  </div>
+  <h1 style="margin:12px 20px 0;font-size:34px;font-weight:600;letter-spacing:-0.5px;">Import .ics</h1>
+  <p style="margin:2px 20px 12px;font-size:16px;color:var(--text-meta);line-height:1.4;">Paste calendar text or choose a saved file.</p>
+  <button style="margin:0 16px 12px;width:calc(100% - 32px);height:48px;border:1px solid var(--surface-border);border-radius:24px;background:var(--surface-card);font-size:16px;font-weight:600;">Choose .ics file</button>
+  <div style="margin:0 16px;background:var(--surface-card);border-radius:16px;padding:14px;">
+    <label for="ics" style="display:block;font-size:16px;font-weight:600;margin-bottom:8px;">.ics text</label>
+    <textarea id="ics" aria-label="Paste .ics text" style="width:100%;height:160px;box-sizing:border-box;border:1px solid var(--surface-border);border-radius:12px;background:var(--surface-page);padding:12px;font:14px Geist,system-ui,sans-serif;color:var(--text-ink);resize:none;">BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+SUMMARY:Harbour walk
+DTSTART:20261210T153000Z
+DTEND:20261210T163000Z
+END:VEVENT
+END:VCALENDAR</textarea>
+  </div>
+  <button style="position:absolute;left:16px;right:16px;bottom:24px;height:52px;border:0;border-radius:26px;background:var(--accent);color:var(--on-accent);font-size:16px;font-weight:600;">Import</button>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic { renderVals() { return {}; } }
+</script>
+</body>
+</html>

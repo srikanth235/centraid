@@ -40,6 +40,7 @@ public enum KitWords {
     public static let HEALTH_CONNECT_RATIONALE_CONTINUE = "Continue"
     public static let HEALTH_LABEL = "Health"
     public static let FOLLOW_HEALTH_NOTE = "Connect your phone's health data to read it here."
+    public static let JUMP_TO_LETTER = "Jump to letter"
     public static let LOADING_MORE = "Loading more"
     public static let NEXT = "Next"
     public static let NOTE_FORMAT_BOLD = "Bold"

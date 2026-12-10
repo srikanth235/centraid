@@ -3264,6 +3264,16 @@ impl RoomScreen for TxnForm {
             }
         }
 
+        if self.editing_id.is_none() && self.account_id.is_empty() && !accounts.is_empty() {
+            self.account_id = last_used_account(b.door)
+                .filter(|id| accounts.iter().any(|account| &account.id == id))
+                .or_else(|| accounts.first().map(|account| account.id.clone()))
+                .unwrap_or_default();
+            if !self.account_id.is_empty() {
+                self.persist_draft(b.door);
+            }
+        }
+
         let title = if self.editing_id.is_some() {
             words::edit_txn_title(EN)
         } else {
@@ -3354,14 +3364,16 @@ impl RoomScreen for TxnForm {
             .iter()
             .map(|a| blocks::option(&a.id, &a.title, a.id == self.account_id))
             .collect();
-        let account_field = form::choice(
-            &mut b.sel,
-            "account",
-            &words::field_account(EN),
-            wire::RoomChoiceStyle::Menu,
-            account_options,
-        )
-        .required();
+        let account_field = (!accounts.is_empty()).then(|| {
+            form::choice(
+                &mut b.sel,
+                "account",
+                &words::field_account(EN),
+                wire::RoomChoiceStyle::Menu,
+                account_options,
+            )
+            .required()
+        });
 
         let title_field = form::text(
             &mut b.sel,
@@ -3514,14 +3526,11 @@ impl RoomScreen for TxnForm {
             },
         ));
 
-        let mut fields = vec![
-            amount_field.build(),
-            direction_field.build(),
-            account_field.build(),
-            title_field.build(),
-            date_field.build(),
-            memo_field.build(),
-        ];
+        let mut fields = vec![amount_field.build(), direction_field.build()];
+        if let Some(account_field) = account_field {
+            fields.push(account_field.build());
+        }
+        fields.extend([title_field.build(), date_field.build(), memo_field.build()]);
         // A line typed by hand has no bank-side facts to copy; they are corrected on edit.
         if self.editing_id.is_some() {
             fields.push(check_field.build());
@@ -3544,6 +3553,19 @@ impl RoomScreen for TxnForm {
                 .chevron()
                 .into_block(),
             );
+            if accounts.is_empty() {
+                content.push(
+                    blocks::row(
+                        &mut b.sel,
+                        "new/account",
+                        &words::transaction_account_setup(EN),
+                        Handler::Open(NEW_ACCOUNT.to_owned()),
+                    )
+                    .meta(&words::transaction_account_required(EN))
+                    .chevron()
+                    .into_block(),
+                );
+            }
         }
         content.push(form_block);
         room(wire::RoomKind::Editor, &self.key())
@@ -4381,6 +4403,7 @@ impl RoomScreen for CsvImportRoom {
         let mut show_remember_layout = false;
 
         let mut can_import = false;
+        let mut new_row_count = 0_u64;
         if let Some(error) = parse_error {
             blocks_out.push(blocks::empty(
                 glyph("Upload", "app.money"),
@@ -4428,6 +4451,13 @@ impl RoomScreen for CsvImportRoom {
                     .map_or("", |account| account.title.as_str());
                 self.import_into = (account_title.to_owned(), currency.clone());
                 let known = known_lines(b, &self.account_id);
+                new_row_count = u64::try_from(
+                    self.import_rows
+                        .iter()
+                        .filter(|row| !known.contains(&row.external_id))
+                        .count(),
+                )
+                .unwrap_or_default();
                 blocks_out.extend(Self::summary(&parsed, account_title, &currency, &known));
                 let mut rows = Vec::new();
                 for row in &parsed.rows {
@@ -4522,8 +4552,10 @@ impl RoomScreen for CsvImportRoom {
             Explicit {
                 save_label: &if self.import_rows.is_empty() || !can_import {
                     words::csv_import(EN)
+                } else if new_row_count == 0 {
+                    words::csv_check_for_changes(EN)
                 } else {
-                    words::csv_import_rows(EN, self.import_rows.len() as u64)
+                    words::csv_import_rows(EN, new_row_count)
                 },
                 save: Handler::Tag("csv:import".to_owned()),
                 cancel_label: &words::csv_start_over(EN),
@@ -4533,7 +4565,16 @@ impl RoomScreen for CsvImportRoom {
                 drafted: false,
             },
         ));
-        blocks_out.push(blocks::prose(&words::csv_nothing_saved(EN)));
+        let explanation = if has_input && can_import {
+            if new_row_count == 0 {
+                words::csv_no_new_rows_explanation(EN)
+            } else {
+                words::csv_new_rows_explanation(EN)
+            }
+        } else {
+            words::csv_nothing_saved(EN)
+        };
+        blocks_out.push(blocks::prose(&explanation));
         blocks_out.push(form::form(form_fields, Vec::new(), save));
 
         let mut frame = room(wire::RoomKind::PushedPage, IMPORT_CSV)
@@ -5376,6 +5417,7 @@ impl RoomScreen for NewAccountForm {
                 }
                 match e.door.act(&Act::new("account.add", input)) {
                     Ok(done) => {
+                        save_last_used_account(e.door, &id);
                         self.clear_draft(e.door);
                         Outcome {
                             nav: super::screen::Nav::Pop,

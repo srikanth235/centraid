@@ -51,6 +51,7 @@ struct RoomTextField: View {
 
     @State private var typed = ""
     @State private var sync = RoomTextSync()
+    @State private var initialFocusConsumed = false
     @FocusState private var isFocused: Bool
     @Environment(\.roomCardField) private var inCard
     @Environment(\.appAccent) private var accent
@@ -167,7 +168,10 @@ struct RoomTextField: View {
             sync.resume(after: text.acceptedSeq)
             typed = text.value
             lastSent = text.value
-            if focusedOnAppear { isFocused = true }
+            if focusedOnAppear && !initialFocusConsumed {
+                initialFocusConsumed = true
+                isFocused = true
+            }
         }
         .onChange(of: typed) { _, next in
             if wrapsLine, next.contains("\n") {
@@ -195,7 +199,10 @@ struct RoomTextField: View {
             }
         }
         .onChange(of: focusedOnAppear) { _, now in
-            if now { isFocused = true }
+            if now {
+                initialFocusConsumed = true
+                isFocused = true
+            }
         }
     }
 

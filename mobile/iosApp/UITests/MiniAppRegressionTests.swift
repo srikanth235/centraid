@@ -15,7 +15,10 @@ final class MiniAppRegressionTests: XCTestCase {
         app.launchEnvironment["CENTRAID_DEV_SEED"] = ProcessInfo.processInfo.environment["CENTRAID_DEV_SEED"]
         if let size { app.launchArguments = ["-UIPreferredContentSizeCategoryName", size] }
         app.launch()
-        XCTAssertTrue(app.el("tile/people").waitForExistence(timeout: 40))
+        let home = app.el("tab/home")
+        XCTAssertTrue(home.waitForExistence(timeout: 40))
+        XCTAssertTrue(home.isSelected)
+        XCTAssertTrue(app.el("kit-header-title").waitForExistence(timeout: 10))
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         for label in ["Don’t Allow", "Don't Allow", "Not Now"] {
             let button = springboard.buttons[label].firstMatch
@@ -25,16 +28,30 @@ final class MiniAppRegressionTests: XCTestCase {
 
     @MainActor private func open(_ name: String) {
         let tile = app.el("tile/\(name)")
-        for _ in 0..<8 {
+        for _ in 0..<14 {
             if tile.exists {
                 let title = tile.staticTexts.firstMatch
-                let frame = title.exists ? title.frame : tile.frame
-                if frame.minY > 80 && frame.maxY < app.frame.maxY - 115 {
-                    app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
+                let target = title.exists ? title : tile
+                let frame = target.frame
+                let scroll = app.scrollViews.firstMatch
+                let bottom = min(
+                    app.el("tab/home").frame.minY - 12,
+                    scroll.exists ? scroll.frame.maxY - 20 : app.frame.maxY - 100
+                )
+                if frame.midY > 65 && frame.midY < bottom {
+                    target.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
                     XCTAssertTrue(app.el("band/home").waitForExistence(timeout: 10), "\(name) root opens")
                     return
                 }
-                if frame.minY < 80 { app.swipeDown(); continue }
+                let top: CGFloat = 100
+                let middle = (top + bottom) / 2
+                let distance = max(top - bottom, min(bottom - top, frame.midY - middle))
+                let startY = distance > 0 ? bottom : top
+                let origin = app.coordinate(withNormalizedOffset: .zero)
+                let start = origin.withOffset(CGVector(dx: 10, dy: startY))
+                let end = origin.withOffset(CGVector(dx: 10, dy: startY - distance))
+                start.press(forDuration: 0.05, thenDragTo: end, withVelocity: 450, thenHoldForDuration: 0.2)
+                continue
             }
             app.swipeUp()
         }
@@ -61,6 +78,17 @@ final class MiniAppRegressionTests: XCTestCase {
             launch()
             open(name)
             capture("\(name)-root-light")
+            if !["photos", "locker"].contains(name) {
+                let band = app.el("band/home")
+                for scroll in app.scrollViews.allElementsBoundByIndex
+                    where scroll.frame.width > app.frame.width * 0.7
+                        && scroll.frame.intersects(app.frame) {
+                    XCTAssertLessThanOrEqual(
+                        scroll.frame.maxY, band.frame.minY + 1,
+                        "\(name) scroll content ends above the floating controls"
+                    )
+                }
+            }
             if name == "locker" { continue }
             let tabs = app.buttons.allElementsBoundByIndex.map(\.identifier).filter { $0.hasPrefix("tab/") && !["tab/home", "tab/chat", "tab/backup"].contains($0) }
             for id in Array(Set(tabs)).sorted() {
@@ -140,6 +168,14 @@ final class MiniAppRegressionTests: XCTestCase {
             let field = app.textFields.matching(identifier: fieldID).firstMatch
             XCTAssertTrue(field.waitForExistence(timeout: 10), "\(name) primary field exists")
             guard field.exists else { capture("\(name)-durable-field-missing"); continue }
+            let action = app.buttons.matching(identifier: "form/save").firstMatch
+            XCTAssertTrue(action.exists)
+            if action.exists {
+                XCTAssertGreaterThanOrEqual(action.frame.width, 60, "The Save label fits between its horizontal insets")
+                let heading = app.el("kit-header-title")
+                XCTAssertEqual(heading.frame.midX, app.frame.midX, accuracy: 1)
+                XCTAssertLessThan(heading.frame.maxX, action.frame.minX)
+            }
             field.tap(); field.typeText(title)
             capture("\(name)-draft-before-relaunch")
             launch(); open(name); add()
@@ -188,7 +224,51 @@ final class MiniAppRegressionTests: XCTestCase {
         XCTAssertEqual(app.el("back").label, "Back to Notes")
         XCTAssertGreaterThan(app.el("back").frame.width, 60)
         XCTAssertTrue(waitFor { self.app.debugDescription.contains("Offline audit content") })
+        XCTAssertTrue(app.staticTexts["first item"].firstMatch.waitForExistence(timeout: 10))
         capture("notes-autosave-after-relaunch")
+    }
+
+    @MainActor func testSavedNoteIncludesTheLastLineAfterRelaunch() {
+        launch(); open("notes"); add()
+        let title = "Last line \(runID)"
+        let field = app.textFields["editor-title"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText(title)
+        let body = app.textViews["editor-body"]
+        body.tap()
+        body.typeText("Train tickets\nKeep the receipt for the final leg")
+        let status = app.staticTexts["note-autosave-status"]
+        XCTAssertTrue(waitFor { status.exists && status.label.hasPrefix("Saved") })
+        capture("notes-confirmed")
+        launch(); open("notes")
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        row.tap()
+        XCTAssertTrue(app.staticTexts["Keep the receipt for the final leg"].firstMatch.waitForExistence(timeout: 10))
+        capture("notes-confirmed-reopened")
+    }
+
+    @MainActor func testHealthMetricControlKeepsItsContext() {
+        launch(); open("health")
+        let exercise = app.buttons["metric/exercise_min"]
+        XCTAssertTrue(exercise.waitForExistence(timeout: 10))
+        XCTAssertTrue(exercise.label.contains("Exercise"))
+        XCTAssertTrue(exercise.label.contains("Typical"))
+        let sleep = app.buttons["metric/sleep_min"]
+        XCTAssertTrue(sleep.label.contains("Last night"))
+        XCTAssertTrue(sleep.label.contains("Within your typical"))
+        capture("health-metric-context")
+    }
+
+    @MainActor func testMoneyAnnouncesTheDayWithItsTotal() throws {
+        launch(); open("money")
+        let day = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS %@", "Today", "₹")
+        ).firstMatch
+        XCTAssertTrue(day.waitForExistence(timeout: 10))
+        capture("money-day-total")
+        try app.performAccessibilityAudit(for: .sufficientElementDescription)
     }
 
     @MainActor func testMoneyTransactionSurvivesRelaunch() {
@@ -281,9 +361,73 @@ final class MiniAppRegressionTests: XCTestCase {
         XCTAssertTrue(app.el("back").waitForExistence(timeout: 10))
         capture("people-settled-ana-detail")
     }
+    @MainActor func testUndoMessageRestoresPreviousContactHistory() {
+        launch()
+        open("people")
+        let match = NSPredicate(format: "label BEGINSWITH %@", "Bea Okafor,")
+        let person = app.buttons.matching(match).firstMatch
+        XCTAssertTrue(person.waitForExistence(timeout: 10))
+        guard person.exists else { return }
+        let original = person.label
+        XCTAssertTrue(original.contains("No touch logged yet"))
+        if person.frame.maxY > app.frame.maxY - 100 {
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -180)),
+                        withVelocity: 300, thenHoldForDuration: 0.2)
+        }
+        person.tap()
+        app.el("reach/log").tap()
+        app.el("kind/touch_kind:message").tap()
+        app.el("status/undo").tap()
+        XCTAssertTrue(app.staticTexts["Undone"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["Last touch today"].exists)
+        capture("people-message-undone")
+        launch()
+        open("people")
+        let restored = app.buttons.matching(match).firstMatch
+        XCTAssertTrue(restored.waitForExistence(timeout: 10))
+        XCTAssertEqual(restored.label, original)
+        capture("people-history-after-relaunch")
+    }
+
+    @MainActor func testTodayChecksNameTheirReminder() {
+        launch()
+        capture("home-reminder-alignment")
+        open("reminders")
+        app.el("smart/today").tap()
+        let checks = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND identifier ENDSWITH %@", "task/", "/check"))
+        XCTAssertTrue(checks.firstMatch.waitForExistence(timeout: 10))
+        for check in checks.allElementsBoundByIndex {
+            XCTAssertFalse(check.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            XCTAssertGreaterThanOrEqual(check.frame.width, 43.9)
+            XCTAssertGreaterThanOrEqual(check.frame.height, 43.9)
+        }
+        let single = app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", "Renew passport")).firstMatch
+        XCTAssertTrue(single.exists)
+        guard single.exists else { return }
+        for name in ["Renew passport", "Pay electricity bill and confirm"] {
+            let title = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
+            let ring = checks.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
+            XCTAssertTrue(title.exists && ring.exists)
+            guard title.exists && ring.exists else { continue }
+            XCTAssertEqual(ring.frame.midY, title.frame.minY + single.frame.height / 2, accuracy: 1,
+                           "Completion stays beside the first line when there is a date below the title")
+        }
+        capture("today-named-checks")
+    }
+
+    @MainActor private func openCalendarDay() {
+        open("calendar")
+        if app.buttons["Month"].exists {
+            let days = app.buttons.matching(NSPredicate(format: "identifier IN %@", ["kit-held", "cal/grid"]))
+            days.allElementsBoundByIndex.first(where: { $0.isSelected })?.tap()
+        }
+        XCTAssertTrue(app.el("header/month").waitForExistence(timeout: 10))
+    }
+
     @MainActor func testCalendarReminderControlsHaveAccessibleTargets() {
         launch()
-        open("calendar")
+        openCalendarDay()
         let checks = app.buttons.matching(NSPredicate(format: "identifier ENDSWITH %@", "/check")).allElementsBoundByIndex
         XCTAssertFalse(checks.isEmpty)
         let pixelsPerPoint = CGFloat(app.screenshot().image.cgImage?.width ?? 0) / app.frame.width
@@ -333,7 +477,7 @@ final class MiniAppRegressionTests: XCTestCase {
 
     @MainActor func testCalendarLongOverdueTitleRemainsReadable() {
         launch()
-        open("calendar")
+        openCalendarDay()
         let title = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Pay electricity bill and confirm")).firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 10))
         guard title.exists else { return }
@@ -351,6 +495,19 @@ final class MiniAppRegressionTests: XCTestCase {
                 start.press(forDuration: 0.05, thenDragTo: end, withVelocity: 100, thenHoldForDuration: 0.2)
             }
             XCTAssertTrue(scroll.frame.contains(title.frame), "The complete title can be scrolled into view")
+        }
+        let single = app.staticTexts["Renew passport"].firstMatch
+        XCTAssertTrue(single.exists)
+        guard single.exists else { return }
+        for text in [single, title] {
+            let ring = app.buttons.matching(NSPredicate(
+                format: "identifier BEGINSWITH 'overdue/task/' AND identifier ENDSWITH '/check' AND label BEGINSWITH %@",
+                text.label
+            )).firstMatch
+            XCTAssertTrue(ring.exists)
+            guard ring.exists else { continue }
+            XCTAssertEqual(ring.frame.midY, text.frame.minY + single.frame.height / 2, accuracy: 1,
+                           "The ring is centered on the first line, including when the title wraps")
         }
         capture("calendar-overdue-title-wrapped")
     }

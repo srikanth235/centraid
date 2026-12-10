@@ -72,7 +72,7 @@ catalog! {
     counted selected_count = ("1 selected", "{n} selected");
 
     plain catch_up = ("Log a touch", "Log a touch");
-    plain catch_up_logged = ("Touch logged", "Touch logged");
+    plain catch_up_logged = ("Touch logged · {kind}", "Touch logged · {kind}");
     plain menu_more = ("More", "More");
     plain menu_edit = ("Edit", "Edit");
     plain menu_star = ("Star", "Star");

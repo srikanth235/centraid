@@ -150,7 +150,7 @@ dark_tint = "#3F2636"
 
 # States. In words and badges red, amber and green only ever mean a state.
 [state.red]
-light = "#C8392F"
+light = "#B52F26"
 dark_fill = "#CD483D"
 dark_text = "#F27A6D"
 tint = "#FDEDEB"
@@ -359,6 +359,12 @@ weight = 400
 family = "sans"
 font_size = 15.0
 line_height = 21.0
+weight = 600
+
+[native.type.emptyHeading]
+family = "sans"
+font_size = 18.0
+line_height = 23.0
 weight = 600
 
 [native.type.sheetKey]

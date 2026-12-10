@@ -41,11 +41,20 @@ private struct PhotoScrollStateKey: EnvironmentKey {
     static var defaultValue: PhotoScrollState? { nil }
 }
 
+private struct PhotoHeaderInsetKey: EnvironmentKey {
+    static let defaultValue = PhotoGridMath.headerInset
+}
+
 private struct OverMediaKey: EnvironmentKey {
     static var defaultValue: Bool { false }
 }
 
 extension EnvironmentValues {
+    var photoHeaderInset: CGFloat {
+        get { self[PhotoHeaderInsetKey.self] }
+        set { self[PhotoHeaderInsetKey.self] = newValue }
+    }
+
     var photoScroll: PhotoScrollState? {
         get { self[PhotoScrollStateKey.self] }
         set { self[PhotoScrollStateKey.self] = newValue }
@@ -242,7 +251,7 @@ struct PhotoGridCanvasView: View {
     @State private var containerWidth: CGFloat = 0
     @State private var layoutZoom: Centraid_Core_V1_RoomPhotoZoom = .unspecified
     @State private var sectionLayouts: [PhotoSectionLayout] = []
-    @State private var contentPaths: [String: String] = [:]
+    @State private var contentPaths: [String: PhotoContentLocation] = [:]
     @State private var resolvedComing: Set<String> = []
     @State private var pendingIndex: Int?
     @State private var topSectionID = ""
@@ -310,8 +319,10 @@ struct PhotoGridCanvasView: View {
         return "\(callbacks.photoScope)|\(photoReferences.sorted().joined(separator: "|"))|\(coming)"
     }
 
-    private func imagePath(for reference: String) -> String? {
-        contentPaths[reference] ?? Self.localFilePath(reference)
+    private func imageLocation(for reference: String) -> PhotoContentLocation? {
+        contentPaths[reference] ?? Self.localFilePath(reference).map {
+            PhotoContentLocation(path: $0, assetIdentifier: nil)
+        }
     }
 
     static func localFilePath(_ reference: String) -> String? {
@@ -344,7 +355,8 @@ struct PhotoGridCanvasView: View {
         grid.hasScrubber ? Int(grid.scrubber.total) : loadedCount
     }
 
-    private var headerInset: CGFloat { grid.library ? PhotoGridMath.headerInset : 0 }
+    @Environment(\.photoHeaderInset) private var measuredHeaderInset
+    private var headerInset: CGFloat { grid.library ? measuredHeaderInset : 0 }
 
     private var gridContent: some View {
         GeometryReader { geo in
@@ -370,7 +382,7 @@ struct PhotoGridCanvasView: View {
                                             ForEach(row.items) { item in
                                                 PhotoTileView(
                                                     item: item,
-                                                    imagePath: imagePath(for: item.tile.thumb.ref),
+                                                    imageLocation: imageLocation(for: item.tile.thumb.ref),
                                                     reportsFrame: grid.selecting,
                                                     onTap: callbacks.tap
                                                 )
@@ -603,7 +615,7 @@ struct PhotoGridCanvasView: View {
 
 private struct PhotoTileView: View {
     let item: PhotoSquareItem
-    let imagePath: String?
+    let imageLocation: PhotoContentLocation?
     let reportsFrame: Bool
     let onTap: (String) -> Void
 
@@ -620,8 +632,12 @@ private struct PhotoTileView: View {
         } label: {
             ZStack {
                 placeholderFill
-                if let imagePath {
-                    ContentImage(path: imagePath)
+                if let imageLocation {
+                    ContentImage(
+                        path: imageLocation.path,
+                        assetIdentifier: imageLocation.assetIdentifier,
+                        targetEdge: item.side
+                    )
                         .frame(width: item.side, height: item.side)
                 }
             }
@@ -710,7 +726,7 @@ private struct PhotoTileView: View {
 private struct PhotoViewerView: View {
     let viewer: Centraid_Core_V1_RoomPhotoViewer
     let callbacks: RoomCallbacks
-    let contentPaths: [String: String]
+    let contentPaths: [String: PhotoContentLocation]
     let slideshowSleep: PhotoSlideshowSleep
 
     @Environment(\.colorScheme) private var scheme
@@ -840,7 +856,9 @@ private struct PhotoViewerView: View {
             ? PhotoGridMath.aspectRatio(for: viewer.current.aspectMilli)
             : 1.0
         let ref = viewer.hasCurrent && viewer.current.hasThumb ? viewer.current.thumb.ref : ""
-        let imagePath = contentPaths[ref] ?? PhotoGridCanvasView.localFilePath(ref)
+        let imageLocation = contentPaths[ref] ?? PhotoGridCanvasView.localFilePath(ref).map {
+            PhotoContentLocation(path: $0, assetIdentifier: nil)
+        }
         let hueKey = viewer.hasCurrent && viewer.current.hasThumb ? viewer.current.thumb.hueKey : ""
         let alt = viewer.hasCurrent && viewer.current.hasThumb ? viewer.current.thumb.alt : ""
         let position = viewer.count > 0
@@ -856,8 +874,12 @@ private struct PhotoViewerView: View {
                 }
                 if let video {
                     PhotoVideoSurface(player: video.player)
-                } else if let imagePath {
-                    ContentImage(path: imagePath)
+                } else if let imageLocation {
+                    ContentImage(
+                        path: imageLocation.path,
+                        assetIdentifier: imageLocation.assetIdentifier,
+                        targetEdge: max(size.width, size.height)
+                    )
                 } else if viewer.hasCurrent {
                     CentraidIconView(iconKey: mediaIcon(viewer.current.kind), tint: Surface.meta, size: 36)
                 }

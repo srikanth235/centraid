@@ -97,6 +97,7 @@ catalog! {
     plain hide = ("Hide {label}", "Hide {label}");
     plain copy = ("Copy {label}", "Copy {label}");
     plain set_moment = ("Set {label}", "Set {label}");
+    plain jump_to_letter = ("Jump to letter", "Jump to letter");
     plain toggle_mark = ("Toggle {label}", "Toggle {label}");
     plain date_invalid = ("Enter a valid date.", "Enter a valid date.");
     plain phone_says = ("Phone says", "Phone says");
@@ -250,7 +251,7 @@ catalog! {
     plain footer_scan = ("Scan", "Scan");
     plain footer_photo = ("Photo", "Photo");
     plain footer_kind_size = ("{kind} · {size}", "{kind} · {size}");
-    plain attachment_unavailable = ("The attachment could not be added.", "The attachment could not be added.");
+    plain attachment_unavailable = ("The attachment could not be added. Try choosing it again.", "The attachment could not be added. Try choosing it again.");
     plain link_remove_named = ("Remove link to {title}", "Remove link to {title}");
     plain mention_remove_named = ("Remove mention in {title}", "Remove mention in {title}");
     plain link_kind_document = ("Document", "Document");

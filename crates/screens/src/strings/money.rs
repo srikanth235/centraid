@@ -150,6 +150,8 @@ catalog! {
     plain field_amount_invalid = ("Enter a valid amount with correctly grouped digits.", "Enter a valid amount with correctly grouped digits.");
     plain field_amount_too_large = ("Enter a smaller amount.", "Enter a smaller amount.");
     plain field_account_required = ("Choose an account", "Choose an account");
+    plain transaction_account_setup = ("Add an account", "Add an account");
+    plain transaction_account_required = ("An account is required to save a transaction", "An account is required to save a transaction");
     plain field_splits_mismatch = ("Split parts must sum to the amount.", "Split parts must sum to the amount.");
 
     plain repeat_splits = ("Splits", "Splits");
@@ -215,7 +217,10 @@ catalog! {
     plain csv_twice = ("Twice in file", "Twice in file");
     plain csv_cant_read = ("Can’t read", "Can’t read");
     plain csv_row_line = ("Row {line}", "Row {line}");
-    counted csv_import_rows = ("Import 1 row", "Import {n} rows");
+    counted csv_import_rows = ("Import 1 new row", "Import {n} new rows");
+    plain csv_check_for_changes = ("Check for changes", "Check for changes");
+    plain csv_no_new_rows_explanation = ("No new rows. Existing matches will be checked for changes.", "No new rows. Existing matches will be checked for changes.");
+    plain csv_new_rows_explanation = ("New rows will be added. Existing matches will be checked for changes.", "New rows will be added. Existing matches will be checked for changes.");
     plain csv_nothing_saved = ("Nothing is saved until you import.", "Nothing is saved until you import.");
     plain csv_start_over = ("Start over", "Start over");
     plain csv_sign_question = ("Which direction means money out?", "Which direction means money out?");
