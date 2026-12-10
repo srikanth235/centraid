@@ -205,14 +205,22 @@ pub fn line(
         detail(locale, reading)
     };
     let Some(acked) = reading.last_ack_ms else {
-        return finish(wire::BackupLine {
+        let never = wire::BackupLine {
             waiting,
             sentence: words::backup_line_never(locale),
             status: words::backup_status_never(locale),
             detail,
             tone: Tone::Attention as i32,
             ..Default::default()
-        });
+        };
+        // A rollback takes the acknowledgements with it, yet a backup exists there: say whose.
+        return finish(
+            if worst(reading).is_some_and(|d| d.footing() == Footing::RolledBack) {
+                name_the_one_behind(locale, reading, never)
+            } else {
+                never
+            },
+        );
     };
     if reading.pending_writes > 0 || reading.discovery_pending > 0 {
         let sentence = if reading.pending_writes > 0 {
