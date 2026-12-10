@@ -15,10 +15,20 @@ struct RoomLockupBar: View {
     @Environment(\.launchHandoff) private var handoff
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @Environment(\.courtyardBackedUp) private var backedUp
+
     private var lockup: Centraid_Core_V1_RoomLockup { header.lockup }
 
-    /// The vault's mark is a white tile with the letter in ink, as the boards draw it; it wears no hue.
-    private var mark: (ground: Color, ink: Color) { (Surface.card, Surface.ink) }
+    /// The courtyard mark Rust sends; the first backup's landing fills room B before Rust says so.
+    private var face: CourtyardFace {
+        var face = CourtyardFace(lockup.courtyard)
+        if backedUp {
+            face.lit |= CourtyardRoom.backups.bit
+            face.half &= ~CourtyardRoom.backups.bit
+            face.coming &= ~CourtyardRoom.backups.bit
+        }
+        return face
+    }
 
     private var dot: Color {
         switch lockup.statusTone {
@@ -74,20 +84,22 @@ struct RoomLockupBar: View {
     }
 
     private var markView: some View {
-        Text(lockup.initial)
-            .centraidType("smallStrong")
-            .foregroundStyle(mark.ink)
-            .lineLimit(1)
-            .minimumScaleFactor(0.5)
-            .frame(width: markSide, height: markSide)
-            .background(mark.ground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        Button {
+            if !lockup.courtyardSelectorID.isEmpty { onTap(lockup.courtyardSelectorID) }
+        } label: {
+            CourtyardMark(face: face, size: markSide)
+                .frame(width: markSide, height: markSide)
+                .hitArea()
+        }
+        .buttonStyle(.plain)
             .rotationEffect(.degrees(reduceMotion ? 0 : CourtyardChoreography.pullAngle(pull: pull)))
             .animation(.easeOut(duration: CourtyardTiming.snapBack), value: pull == 0)
             .opacity(handoff.hidesTarget ? 0 : 1)
             .animation(.easeIn(duration: 0.2), value: handoff.hidesTarget)
-            .launchTarget(isMark: false)
-            .accessibilityHidden(true)
-            .accessibilityIdentifier("home-vault-mark")
+            .launchTarget(isMark: true)
+            .accessibilityLabel(lockup.courtyardLabel)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier(lockup.courtyardSelectorID.isEmpty ? "home-vault-mark" : lockup.courtyardSelectorID)
     }
 
     private var keys: some View {

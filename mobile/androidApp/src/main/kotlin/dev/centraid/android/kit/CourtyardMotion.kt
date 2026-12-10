@@ -37,11 +37,6 @@ internal object CourtyardTiming {
     /** A room that becomes lit fills in. */
     const val FILL_IN_MS: Int = 500
 
-    /** Home's setup card settles closed: the rooms pulse once, then the card folds away. */
-    const val SETTLE_PULSE_MS: Int = 240
-    const val COLLAPSE_MS: Int = 280
-    const val PULSE_GROWTH: Float = 0.08f
-
     /** The unlock: the rooms step out [DOORS_STEP_DP] and back. */
     const val DOORS_OUT_MS: Int = 200
     const val DOORS_BACK_MS: Int = 250
@@ -62,7 +57,7 @@ internal object CourtyardTiming {
     const val LIMIT_MS: Int = 600
 
     val all: List<Int> = listOf(
-        LAUNCH_TOTAL_MS, HANDOFF_MS, FILL_IN_MS, SETTLE_PULSE_MS + COLLAPSE_MS, DOORS_OUT_MS + DOORS_BACK_MS,
+        LAUNCH_TOTAL_MS, HANDOFF_MS, FILL_IN_MS, DOORS_OUT_MS + DOORS_BACK_MS,
         LOADER_CYCLE_MS, BREATH_MS, PULL_SNAP_MS,
     )
 

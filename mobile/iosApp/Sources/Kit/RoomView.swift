@@ -100,11 +100,6 @@ struct RoomView: View {
 
     private var lockedUp: Bool { room.hasHeader && room.header.hasLockup }
 
-    private var hasSetupCard: Bool {
-        guard case .ready(let ready)? = room.state else { return false }
-        return ready.blocks.contains { if case .setup? = $0.kind { true } else { false } }
-    }
-
     /// A pushed page draws its title large at the top of its content, under the round back key, and
     /// scrolls it away with the content; a hero first (a person, a workout) is the title itself.
     private var titleInContent: Bool { room.kind == .pushedPage && room.hasHeader && !ownsChrome && !compactBar }
@@ -317,7 +312,7 @@ struct RoomView: View {
             }
         }
         .environment(\.proseCard, room.kind == .home)
-        .modifier(CourtyardLanding(selector: room.hasHeader && room.header.hasLockup ? room.header.lockup.landedSelectorID : "", hasCard: hasSetupCard, onTap: callbacks.tap))
+        .modifier(CourtyardLanding(selector: room.hasHeader && room.header.hasLockup ? room.header.lockup.landedSelectorID : "", onTap: callbacks.tap))
         .background((room.kind == .systemPlace || room.plainPage ? Surface.plainPage : Surface.page).ignoresSafeArea())
         .navigationTitle(largeRootTitleInContent || moreMenuPresented ? "" : room.header.title)
         .navigationBarTitleDisplayMode(.inline)

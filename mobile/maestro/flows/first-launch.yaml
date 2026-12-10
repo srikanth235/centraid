@@ -54,6 +54,13 @@ name: first-launch
       notVisible:
         id: "room-welcome"
     commands:
+      # CONNECT YOUR APPS: one screen after Welcome, a switch per store; Continue goes Home.
+      - extendedWaitUntil:
+          visible:
+            id: "connect/continue"
+          timeout: 30000
+      - tapOn:
+          id: "connect/continue"
       - extendedWaitUntil:
           visible:
             id: "block-widgets"

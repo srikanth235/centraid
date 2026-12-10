@@ -67,6 +67,7 @@ pub fn registry() -> Registry {
         .merge(super::person_links::registry())
         .merge(super::chat::registry())
         .merge(super::home::registry())
+        .merge(super::setup::registry())
 }
 
 fn on_ios(door: &dyn super::door::Door) -> bool {

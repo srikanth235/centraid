@@ -217,6 +217,44 @@ pub const LIVE_COUNTS_BY_KIND: Read<Held> = read(
     Held::of,
 );
 
+/// The latest import of each way in: one row for items that arrived from a file (a statement, a
+/// vCard, a calendar file, a Markdown note, an Apple Health export) and still live, one for statements
+/// followed into Money. `at` is empty where there is none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LastImport {
+    pub label: Option<String>,
+    pub at: Option<i64>,
+}
+
+impl LastImport {
+    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            label: row.get("label")?,
+            at: row.get("at")?,
+        })
+    }
+}
+
+pub const LAST_IMPORTS: Read<LastImport> = read(
+    ReadDecl {
+        name: "entity.last_imports",
+        shape: Shape::Aggregate,
+        sql: "SELECT e.arrived_label AS label, max(e.created_at) AS at \
+              FROM entity e INDEXED BY entity_by_arrival \
+              WHERE e.arrived_via IN ('csv', 'ics', 'vcard', 'markdown', 'apple_health') \
+                AND e.deleted_at IS NULL \
+              UNION ALL \
+              SELECT o.label AS label, max(o.created_at) AS at \
+              FROM origin o WHERE o.system = 'statement'",
+        params: &[],
+        reads: &["entity", "origin"],
+        across: &[],
+        bound: 2,
+        cursor: &[],
+    },
+    LastImport::of,
+);
+
 pub const HELD: Read<String> = read(
     ReadDecl {
         name: "entity.held",
@@ -1007,6 +1045,7 @@ pub const READS: &[ReadDecl] = &[
     IN_HOME.decl,
     HELD_COUNTS.decl,
     LIVE_COUNTS_BY_KIND.decl,
+    LAST_IMPORTS.decl,
     HELD.decl,
     VAULT_INFO.decl,
     REVISION_HEAD.decl,

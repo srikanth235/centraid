@@ -16,6 +16,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Velocity
 import centraid.core.v1.HapticKind
+import dev.centraid.android.kit.CourtyardMarkView
 import dev.centraid.android.kit.CourtyardTiming
 import dev.centraid.android.kit.hapticOf
 import dev.centraid.android.kit.launchTarget
@@ -28,7 +29,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -71,21 +71,17 @@ internal fun RoomLockupView(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Box(
+        CourtyardMarkView(
+            lockup.courtyard,
             Modifier
-                .size(40.dp)
                 .launchTarget(hidden = false)
                 .graphicsLayer { rotationZ = turn() }
-                .clip(RoundedCornerShape(14.dp))
-                .background(Surface.fill),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                lockup.initial,
-                style = centraidType("smallStrong"),
-                color = Surface.ink,
-            )
-        }
+                .clickable(enabled = lockup.courtyard_selector_id.isNotEmpty()) { onTap(lockup.courtyard_selector_id) }
+                .testTag(lockup.courtyard_selector_id.ifEmpty { "home/courtyard" }),
+            size = 40.dp,
+            fillIn = true,
+            description = lockup.courtyard_label,
+        )
         Column(Modifier.weight(1f)) {
             Text(
                 name,

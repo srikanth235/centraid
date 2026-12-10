@@ -111,8 +111,8 @@ fn a_running_restore_lists_the_key_records_previews_and_photos_with_the_records_
         shown
             .courtyard
             .as_ref()
-            .map(|mark| (mark.lit, mark.coming, mark.outline)),
-        Some((1, 2, true)),
+            .map(|mark| (mark.lit, mark.coming, mark.half)),
+        Some((1, 2, 0)),
         "the recovery key is in, the records are coming back"
     );
     assert!(shown.progress.is_empty(), "the list says it from here");

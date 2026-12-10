@@ -242,7 +242,10 @@ struct RoomMarkView: View {
         switch mark.kind {
         case .glyph(let glyph)?:
             let fill: Color? = KitHue.color(glyph.hueKey, scheme: scheme)
-            if glyph.hasMark {
+            if glyph.hasMark, glyph.mark.bar {
+                CourtyardBar(glyph.mark)
+                    .frame(width: size, height: size)
+            } else if glyph.hasMark {
                 CourtyardMark(glyph.mark, size: size)
             } else if glyph.tinted, let fill {
                 let side = size * min(scaleBase, 2)

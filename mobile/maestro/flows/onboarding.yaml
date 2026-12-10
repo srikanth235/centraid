@@ -36,6 +36,13 @@ name: onboarding
           id: "words-save-copy"
       - tapOn:
           id: "words-make-primary"
+# CONNECT YOUR APPS: one screen after Welcome, a switch per store; Continue goes Home.
+- extendedWaitUntil:
+    visible:
+      id: "connect/continue"
+    timeout: 30000
+- tapOn:
+    id: "connect/continue"
 # ONE VAULT, THE MEMBER'S: the springboard, with its status and widgets.
 - extendedWaitUntil:
     visible:

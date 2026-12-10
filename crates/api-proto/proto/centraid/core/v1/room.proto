@@ -115,10 +115,7 @@ message RoomCrumb {
 // WHERE THIS VAULT STANDS, said under its name on Home. The words, the tone and the one verb are
 // finished here; the shell draws the mark, the dot and the verb in its own metrics.
 message RoomLockup {
-  // The vault's one-letter mark, upper-cased.
-  string initial = 1;
-  // The mark's colour: a party wheel key ("rose"). Empty draws the neutral card.
-  string hue_key = 2;
+  reserved 1, 2;
   // "Backed up 10 min ago", "Not backed up yet". Empty draws no line.
   string status = 3;
   // NEUTRAL is backed up or catching up, SEAM waits on the member, WARNING is urgent.
@@ -128,9 +125,15 @@ message RoomLockup {
   // Where a tap on the line goes (Backup). Empty when there is no line.
   string status_selector_id = 6;
   // Set once, the first time the vault's backup reads as acknowledged: the shell fills room B of the
-  // courtyard mark on screen (the setup card's), plays one success haptic, then sends this selector. The
-  // core never sets it again. Empty otherwise.
+  // lockup's courtyard mark, plays one success haptic, then sends this selector. The core never sets it
+  // again. Empty otherwise.
   string landed_selector_id = 7;
+  // The courtyard mark drawn as the lockup's mark: each room lit, half-filled, dashed (the next step) or
+  // unlit. A tap sends `courtyard_selector_id`, which opens the "Your courtyard" sheet.
+  CourtyardMark courtyard = 8;
+  // Said for the mark ("Your courtyard: Apps partly connected, Backups done, …").
+  string courtyard_label = 9;
+  string courtyard_selector_id = 10;
 }
 
 message RoomBack {
@@ -652,38 +655,27 @@ message RoomGlyph {
 message CourtyardMark {
   // Rooms drawn solid in their colour: bit 0 = A, bit 1 = B, bit 2 = C, bit 3 = D.
   uint32 lit = 1;
-  // Rooms drawn as a dashed outline in their colour: the step in hand.
+  // Rooms drawn as a dashed outline in their colour: the next step.
   uint32 coming = 2;
-  // Rooms in neither mask draw the neutral fill; with `outline` they draw a dashed neutral outline.
-  bool outline = 3;
+  reserved 3;
   // One room as a small vertical bar (a step's marker), not the whole mark. The room is the one bit set
-  // in `lit` or `coming`; with neither set it is the neutral dashed bar.
+  // in `lit`, `half` or `coming`; with none set it is the neutral bar.
   bool bar = 4;
-  // The room a `bar` is, when neither mask names it (bit as in `lit`).
+  // The room a `bar` is, when no mask names it (bit as in `lit`).
   uint32 room = 5;
+  // Rooms drawn half-filled: the neutral fill with the room's colour over its first half, clockwise
+  // (A's left, B's top, C's right, D's bottom). Rooms in no mask draw the neutral fill.
+  uint32 half = 6;
 }
 
-// Home's setup card: the mark fills one room per step, then the card settles closed once.
+// Home's day-one card: the courtyard mark and the next step ("Next: Connect your apps · 1 of 4"). Drawn
+// only while day one lasts; a tap sends `selector_id`, which opens the "Your courtyard" sheet.
 message RoomSetup {
   string title = 1;
   string body = 2;
   CourtyardMark mark = 3;
-  // Said for the mark ("Two of four rooms ready").
-  string mark_label = 4;
-  repeated RoomSetupStep steps = 5;
-  // Set once all four steps are done: the shell plays the card's settle (the rooms pulse once, the card
-  // folds away, 600 ms at most), then sends this selector. The core then never draws the card again.
-  string settle_selector_id = 6;
-}
-
-message RoomSetupStep {
-  CourtyardMark room = 1;
-  string title = 2;
-  // What the step holds once done ("Calendar, Photos, People"); empty while undone.
-  string detail = 3;
-  bool done = 4;
-  // A pill while undone ("Download", "Import"); absent when done or when the step has none.
-  RoomAction action = 5;
+  reserved 4, 5, 6;
+  string selector_id = 7;
 }
 
 message RoomThumb {

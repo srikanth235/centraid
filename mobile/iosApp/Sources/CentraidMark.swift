@@ -9,9 +9,9 @@ import SwiftUI
 /// any surface. The four colours are the brand colours from `design/tokens.toml` (`[brand]`); they
 /// do not change in dark.
 ///
-/// A room lit is its colour; a room coming is a dashed outline in its colour; the rest are the
-/// neutral fill, or with `outline` a dashed neutral outline. A room newly lit fills in; Reduce
-/// Motion makes it the plain change.
+/// A room lit is its colour; a half room is the neutral fill with its colour over the first half,
+/// clockwise; a room coming is a dashed outline in its colour; the rest are the neutral fill. A
+/// room newly lit fills in; Reduce Motion makes it the plain change.
 enum CourtyardGrid {
     static let roomRadius: CGFloat = 8
     static let extent: CGFloat = 92
@@ -21,7 +21,6 @@ enum CourtyardGrid {
 
 enum CourtyardPalette {
     static let unlit = Surface.fill
-    static let unlitOutline = Surface.border
     static func brand(_ room: CourtyardRoom) -> Color { Color(room.brandAsset) }
 }
 
@@ -84,11 +83,16 @@ private struct CourtyardRoomView: View {
         ZStack {
             RoundedRectangle(cornerRadius: CourtyardGrid.roomRadius, style: .continuous)
                 .fill(CourtyardPalette.unlit)
-                .opacity(state == .unlit ? 1 : 0)
-            RoundedRectangle(cornerRadius: CourtyardGrid.roomRadius - 1, style: .continuous)
-                .inset(by: 1)
-                .stroke(CourtyardPalette.unlitOutline, style: StrokeStyle(lineWidth: 2, dash: CourtyardGrid.dash))
-                .opacity(state == .outlined ? 1 : 0)
+                .opacity(state == .unlit || state == .half ? 1 : 0)
+            RoundedRectangle(cornerRadius: CourtyardGrid.roomRadius, style: .continuous)
+                .fill(CourtyardPalette.brand(room))
+                .mask(alignment: room.halfAlignment) {
+                    Rectangle().frame(
+                        width: room.isWide ? frame.width / 2 : frame.width,
+                        height: room.isWide ? frame.height : frame.height / 2
+                    )
+                }
+                .opacity(state == .half ? 1 : 0)
             RoundedRectangle(cornerRadius: CourtyardGrid.roomRadius - 1, style: .continuous)
                 .inset(by: 1)
                 .stroke(CourtyardPalette.brand(room), style: StrokeStyle(lineWidth: 2, dash: CourtyardGrid.dash))
@@ -104,8 +108,9 @@ private struct CourtyardRoomView: View {
     }
 }
 
-/// One room as the small vertical bar that marks a step: the room's colour solid when it is in,
-/// a dashed outline in its colour when it is the step in hand, a dashed neutral one otherwise.
+/// One room as the small vertical bar that marks a step: the room's colour solid when it is in, its
+/// lower half in colour when it is partly in, a dashed outline in its colour when it is the next
+/// step, the neutral fill otherwise.
 struct CourtyardBar: View {
     let face: CourtyardFace
 
@@ -119,18 +124,19 @@ struct CourtyardBar: View {
 
     var body: some View {
         let state = face.barState
-        let color = face.barRoom.map(CourtyardPalette.brand) ?? CourtyardPalette.unlitOutline
+        let color = face.barRoom.map(CourtyardPalette.brand) ?? CourtyardPalette.unlit
         ZStack {
             RoundedRectangle(cornerRadius: 4, style: .continuous)
+                .fill(CourtyardPalette.unlit)
+                .opacity(state == .unlit || state == .half ? 1 : 0)
+            RoundedRectangle(cornerRadius: 4, style: .continuous)
                 .fill(color)
-                .opacity(state == .lit ? 1 : 0)
+                .mask(alignment: .bottom) { Rectangle().frame(height: state == .half ? height / 2 : height) }
+                .opacity(state == .lit || state == .half ? 1 : 0)
             RoundedRectangle(cornerRadius: 3, style: .continuous)
                 .inset(by: 1)
-                .stroke(
-                    state == .coming ? color : CourtyardPalette.unlitOutline,
-                    style: StrokeStyle(lineWidth: 2, dash: [3, 3])
-                )
-                .opacity(state == .lit ? 0 : 1)
+                .stroke(color, style: StrokeStyle(lineWidth: 2, dash: [3, 3]))
+                .opacity(state == .coming ? 1 : 0)
         }
         .frame(width: width, height: height)
         .courtyardAnimation(.easeOut(duration: CourtyardTiming.fill), value: face, reduced: reduceMotion)

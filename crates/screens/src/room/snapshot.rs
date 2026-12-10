@@ -287,8 +287,9 @@ fn header_of(out: &mut Out, header: &wire::RoomHeader) {
             2,
             "lockup",
             &[
-                ("", q(&lockup.initial)),
-                ("hue", q(&lockup.hue_key)),
+                ("courtyard", courtyard_of(lockup.courtyard.as_ref())),
+                ("said", q(&lockup.courtyard_label)),
+                ("open", sel(&lockup.courtyard_selector_id)),
                 ("status", q(&lockup.status)),
                 ("tone", tone),
                 ("verb", q(&lockup.status_verb)),
@@ -434,17 +435,17 @@ fn courtyard_of(mark: Option<&wire::CourtyardMark>) -> String {
     if mark.lit != 0 {
         parts.push(format!("lit:{}", rooms_of(mark.lit)));
     }
+    if mark.half != 0 {
+        parts.push(format!("half:{}", rooms_of(mark.half)));
+    }
     if mark.coming != 0 {
         parts.push(format!("coming:{}", rooms_of(mark.coming)));
     }
     if mark.bar {
         parts.push(format!(
             "bar:{}",
-            rooms_of(mark.room | mark.lit | mark.coming)
+            rooms_of(mark.room | mark.lit | mark.half | mark.coming)
         ));
-    }
-    if mark.outline {
-        parts.push("outline".to_owned());
     }
     if parts.is_empty() {
         "neutral".to_owned()
@@ -673,25 +674,9 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     ("", q(&setup.title)),
                     ("body", q(&setup.body)),
                     ("mark", courtyard_of(setup.mark.as_ref())),
-                    ("label", q(&setup.mark_label)),
-                    ("settle", sel(&setup.settle_selector_id)),
+                    ("", sel(&setup.selector_id)),
                 ],
             );
-            for step in &setup.steps {
-                out.line(
-                    depth + 1,
-                    "step",
-                    &[
-                        ("", q(&step.title)),
-                        ("room", courtyard_of(step.room.as_ref())),
-                        ("detail", q(&step.detail)),
-                        ("done", set(step.done)),
-                    ],
-                );
-                if let Some(action) = &step.action {
-                    action_of(out, depth + 2, "action", action);
-                }
-            }
         }
         B::Hero(hero) => {
             out.line(
