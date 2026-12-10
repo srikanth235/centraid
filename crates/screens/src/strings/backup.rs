@@ -76,7 +76,8 @@ catalog! {
     counted backup_line_backlog = ("{count} photo not backed up. The oldest was added {when}.", "{count} photos not backed up. The oldest was added {when}.");
     plain backup_line_done = ("Backed up {when}.", "Backed up {when}.");
     plain backup_ago_short_minutes = ("{n} min ago", "{n} min ago");
-    plain backup_line_frozen = ("Moved to another phone. Read-only here.", "Moved to another phone. Read-only here.");
+    plain backup_line_frozen = ("Moved to another phone", "Moved to another phone");
+    plain backup_detail_frozen = ("Read-only here.", "Read-only here.");
     plain backup_line_never = ("Not backed up yet.", "Not backed up yet.");
     plain backup_line_damaged = ("This phone's vault is damaged. No new backup is made.", "This phone's vault is damaged. No new backup is made.");
     plain backup_detail_damaged = ("The backups already on your backup devices are untouched.", "The backups already on your backup devices are untouched.");

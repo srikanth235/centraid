@@ -259,6 +259,24 @@ message RestoreProgress {
   uint64 originals_back = 4;
 }
 
+// WHAT A RESTORE STILL OWES, FOR THESE PHOTOS: the Photos room asks it to say how far the restore
+// has got and which photos still show a preview alone. Read from the device state; nothing is
+// dialled.
+message RestoreStateRequest {
+  // 32 raw bytes each: the BLAKE3 of an original. At most 2,000 are read; the rest are not
+  // answered.
+  repeated bytes content_hashes = 1;
+}
+
+message RestoreStateResponse {
+  // Absent when no restore is under way, and then `not_back` is empty.
+  optional RestoreProgress progress = 1;
+  // OF `RestoreStateRequest.content_hashes`, the originals this phone does not hold yet, in the
+  // order asked and without repeats. One the member freed on purpose, or the OS library holds, is
+  // not listed: a restore does not owe it.
+  repeated bytes not_back = 2;
+}
+
 // WHICH GATEWAYS HOLD ONE ORIGINAL WHOLE (#1209, R4). The delete warning asks before a photo
 // is deleted that no gateway holds whole. Read from the device state; nothing is dialled.
 message HeldWholeRequest {

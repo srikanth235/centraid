@@ -223,9 +223,10 @@ fn another_phone_taking_the_vault_leaves_this_one_read_only() {
         "the pass is told the vault moved"
     );
     let data = rig.page();
-    assert!(
-        sentence(&data).starts_with("Moved to another phone"),
-        "{data:?}"
+    assert!(sentence(&data) == "Moved to another phone", "{data:?}");
+    assert_eq!(
+        data.line.as_ref().map(|line| line.detail.as_str()),
+        Some("Read-only here.")
     );
     assert_eq!(
         data.reason,

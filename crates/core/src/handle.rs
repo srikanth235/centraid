@@ -2136,6 +2136,9 @@ impl HandleState {
             K::HeldWhole(request) => Ok(response(wire::response::Kind::HeldWhole(
                 crate::phone::held_whole(&self.plane, self.keyring()?, request)?,
             ))),
+            K::RestoreState(request) => Ok(response(wire::response::Kind::RestoreState(
+                crate::phone::restore_state(&self.plane, request)?,
+            ))),
             K::ForgetDestination(request) => {
                 let runtime = self.runtime_handle()?;
                 Ok(response(wire::response::Kind::ForgetDestination(
@@ -4164,6 +4167,8 @@ fn request_kind(request: &wire::Request) -> RequestKind {
             | K::BackupStatus(_)
             // WHICH GATEWAYS HOLD ONE ORIGINAL WHOLE reads the device state and dials nothing.
             | K::HeldWhole(_)
+            // WHAT A RESTORE STILL OWES reads the same device state: counts and at most 2,000 keys.
+            | K::RestoreState(_)
             // THE ORIGINALS ASK IS BOUNDED: one small file, and for a census
             // one listing of the store and one read of the library's rows. It
             // moves no byte and dials nothing.

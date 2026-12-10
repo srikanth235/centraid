@@ -589,7 +589,12 @@ fn no_gateway_paired_is_an_offer_to_pair_not_a_status() {
 #[test]
 fn a_moved_vault_says_so_above_everything_else() {
     let line = lined(&steady(), true);
-    assert_eq!(line.sentence, words::backup_line_frozen(EN));
+    assert_eq!(line.sentence, "Moved to another phone");
+    assert_eq!(line.detail, "Read-only here.");
+    assert_eq!(
+        line.accessibility_label,
+        "Moved to another phone. Read-only here"
+    );
     assert_eq!(line.tone, Tone::Urgent as i32);
 }
 
