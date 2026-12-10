@@ -176,6 +176,8 @@ The simulator bundle is the one route, and it is the right one: `FontRegistratio
 
 To reproduce the CI verification after installing the tools and rebuilding the simulator Rust archive, run `bash mobile/scripts/verify-ios.sh` from the repository root. It creates its own simulator using an installed runtime supported by the selected SDK (or runs on an existing one named in `CENTRAID_IOS_SIMULATOR`, which it leaves standing) and writes logs/results under `target/ios-verification`. It requires a supported runtime and fails when none is installed.
 
+Concurrent verification runs need separate simulator UDIDs and artifact/derived-data directories. Set a distinct `CENTRAID_IOS_ARTIFACTS` for each `verify-ios.sh` run and let it create its private simulator. An existing simulator supplied through `CENTRAID_IOS_SIMULATOR` must be used exclusively: installing another build of `CentraidUITests-Runner` on it terminates the active runner with SIGKILL, even when the builds use separate derived-data directories.
+
 ### What iOS performs
 
 `Sources/Core.swift` (`actor Core`) is the Swift binding of the five symbols; `Sources/ScreenStore.swift` holds navigation, views and the effect performers; `Sources/RustScreenHost.swift` is the one place that maps `ViewState.kind` to a view. The platform work behind the effects lives beside them:

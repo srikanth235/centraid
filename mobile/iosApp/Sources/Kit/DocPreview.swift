@@ -5,6 +5,7 @@ import SwiftUI
 struct DocPreviewView: View {
     let thumb: Centraid_Core_V1_RoomThumb
     var picturesOnly = false
+    var textBottomInset: CGFloat = 0
 
     @Environment(\.roomDocumentFile) private var documentFile
     @State private var picture: String?
@@ -20,6 +21,7 @@ struct DocPreviewView: View {
                     .foregroundStyle(Surface.body)
                     .lineLimit(8)
                     .padding(10)
+                    .padding(.bottom, textBottomInset)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .background(Surface.card)
             }

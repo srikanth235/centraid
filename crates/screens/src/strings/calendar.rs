@@ -46,7 +46,7 @@ catalog! {
     plain grid_all_day = ("all-day", "all-day");
     plain search_placeholder = ("Search Calendar", "Search Calendar");
     plain empty_search_title = ("Nothing matches", "Nothing matches");
-    plain empty_search_body = ("No event or task matches “{term}”.", "No event or task matches “{term}”.");
+    plain empty_search_body = ("No event matches “{term}”.", "No event matches “{term}”.");
     plain add_event = ("New event", "New event");
     plain add_calendar = ("New calendar", "New calendar");
     plain edit_calendar = ("Edit calendar", "Edit calendar");

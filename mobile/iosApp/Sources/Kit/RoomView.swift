@@ -492,7 +492,7 @@ struct RoomView: View {
     private func roomLeadingItems(largeLeadingTitle: Bool) -> some ToolbarContent {
         let header = room.header
         if header.hasBack {
-            RoomBackItem(back: header.back, round: titleInContent, iconOnly: compactBar || room.kind == .editor, onTap: callbacks.tap)
+            RoomBackItem(back: header.back, round: titleInContent || room.kind == .editor, iconOnly: compactBar, onTap: callbacks.tap)
         }
         if !header.hasBack && header.hasLead {
             RoomLeadChip(key: header.lead, onTap: callbacks.tap)
@@ -777,10 +777,11 @@ private struct RoomReadyContent: View {
                 .onChange(of: restore?.anchorSelectorID ?? "") { _, _ in
                     applyRestore(using: proxy)
                 }
-                .overlay(alignment: .trailing) {
+                .safeAreaInset(edge: .trailing, spacing: 0) {
                     if !railSections.isEmpty {
                         IndexRail(letters: railSections) { proxy.scrollTo($0, anchor: .top) }
                             .dynamicTypeSize(...Theme.reflowSize)
+                            .background(Surface.page)
                     }
                 }
             }
@@ -1011,6 +1012,7 @@ enum RoomTrailingKey {
 struct RoomTrailingKeys: ToolbarContent {
     let keys: [RoomTrailingKey]
     let onTap: (String) -> Void
+    @Environment(\.overMedia) private var overMedia
 
     var body: some ToolbarContent {
         slot(0)
@@ -1026,10 +1028,13 @@ struct RoomTrailingKeys: ToolbarContent {
     private func slot(_ index: Int) -> some ToolbarContent {
         if keys.indices.contains(index) {
             ToolbarItem(placement: .primaryAction) {
-                switch keys[index] {
-                case .filter(let filter): RoomFilterButton(filter: filter, onTap: onTap)
-                case .key(let key): RoomHeaderKeyView(key: key, onTap: onTap)
+                Group {
+                    switch keys[index] {
+                    case .filter(let filter): RoomFilterButton(filter: filter, onTap: onTap)
+                    case .key(let key): RoomHeaderKeyView(key: key, onTap: onTap)
+                    }
                 }
+                .mediaToolbarKey(overMedia)
             }
         }
     }
@@ -1629,7 +1634,7 @@ private struct IndexRail: View {
             ForEach(Array(letters.enumerated()), id: \.offset) { _, entry in
                 Text(entry.letter)
                     .font(.caption2.weight(.bold))
-                    .foregroundStyle(Surface.meta)
+                    .foregroundStyle(Surface.ink)
                     .frame(width: railWidth, height: rowHeight)
             }
         }
@@ -1691,29 +1696,31 @@ struct PhotoHeaderScrim: View {
     let subtitle: String
 
     var body: some View {
-        Text(subtitle)
-            .kitType(.meta)
-            .foregroundStyle(Color.white)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
-            .padding(.horizontal, CentraidGeometry.pageMargin)
-            .background(alignment: .top) {
-                GeometryReader { geometry in
-                    let headerHeight = max(0, geometry.frame(in: .global).minY)
-                    VStack(spacing: 0) {
-                        Surface.tile.opacity(0.7)
-                            .frame(height: headerHeight + geometry.size.height)
-                        LinearGradient(
-                            colors: [Surface.tile.opacity(0.7), .clear],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                        .frame(height: 80)
-                    }
-                    .offset(y: -headerHeight)
+        ZStack(alignment: .topLeading) {
+            GeometryReader { geometry in
+                let headerHeight = max(0, geometry.frame(in: .global).minY)
+                VStack(spacing: 0) {
+                    Surface.tile.opacity(0.7)
+                        .frame(height: headerHeight + geometry.size.height)
+                    LinearGradient(
+                        colors: [Surface.tile.opacity(0.7), .clear],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .frame(height: 80)
                 }
+                .offset(y: -headerHeight)
                 .allowsHitTesting(false)
+                .accessibilityHidden(true)
             }
-            .accessibilityIdentifier("photo-subtitle")
+            Text(subtitle)
+                .kitType(.meta)
+                .foregroundStyle(Color.white)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+                .padding(.horizontal, CentraidGeometry.pageMargin)
+                .accessibilityIdentifier("photo-subtitle")
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 }

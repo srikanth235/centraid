@@ -8,7 +8,7 @@ use centraid_domain::read::Args;
 use serde_json::json;
 
 use super::promise_support::{
-    command, last, open, phone, phone_without_bytes, read, rendered, send, stage_bytes, tap,
+    command, last, open, phone, phone_without_bytes, push, read, rendered, send, stage_bytes, tap,
     text_change,
 };
 
@@ -247,6 +247,54 @@ fn bar_ids(rendered: &str) -> Vec<String> {
         .filter_map(|line| line.split('#').nth(1))
         .map(|id| id.split_whitespace().next().unwrap_or_default().to_owned())
         .collect()
+}
+
+#[test]
+fn document_return_names_the_opening_page() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "doc-return");
+    let id = doc_with_bytes(&handle, "Packing", "packing");
+    let parent = open(&handle, "docs");
+    let parent_title = &parent
+        .room
+        .as_ref()
+        .expect("Docs")
+        .header
+        .as_ref()
+        .expect("header")
+        .title;
+    let detail = push(&handle, &format!("docs/doc/{id}"));
+    let header = detail
+        .room
+        .as_ref()
+        .expect("document")
+        .header
+        .as_ref()
+        .expect("header");
+    assert_eq!(&header.back.as_ref().expect("return").label, parent_title);
+    let returned = last(send(&handle, &detail, tap("back")));
+    assert_eq!(returned.room.as_ref().expect("parent").key, "docs");
+}
+
+#[test]
+fn health_metric_is_a_pushed_page_without_the_root_band() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "health-metric-chrome");
+    open(&handle, "health");
+    let detail = push(&handle, "health/metric/steps");
+    let room = detail.room.as_ref().expect("metric");
+    assert_eq!(room.kind, wire::RoomKind::PushedPage as i32);
+    assert!(room.band.is_none());
+    assert_eq!(
+        room.header
+            .as_ref()
+            .expect("header")
+            .back
+            .as_ref()
+            .expect("return")
+            .label,
+        "Summary"
+    );
 }
 
 #[test]

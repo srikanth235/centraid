@@ -1392,9 +1392,7 @@ impl RoomScreen for MetricRoom {
             )],
             &mut b.sel,
         );
-        let band = health_band(b, HEALTH);
         let frame = room(wire::RoomKind::PushedPage, &self.key())
-            .band(band)
             .title(&label_words)
             .back(&mut b.sel, &words::tab_summary(EN))
             .menu_key(

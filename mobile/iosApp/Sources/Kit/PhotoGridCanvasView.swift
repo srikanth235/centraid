@@ -267,10 +267,11 @@ struct PhotoGridCanvasView: View {
                 )
             } else {
                 gridContent
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("photo-grid")
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityIdentifier("photo-grid")
         .task(id: contentLoadID) {
             guard let resolve = callbacks.photoPaths else { return }
             let refs = Set(photoReferences.filter(RoomStore.isOpaquePhotoReference))
@@ -869,6 +870,7 @@ private struct PhotoViewerView: View {
             .contentShape(Rectangle())
             .accessibilityLabel(alt.isEmpty ? KitWords.PHOTO_KIND_PHOTO : alt)
             .accessibilityValue(position)
+            .accessibilityIdentifier("viewer/media")
             .onTapGesture(count: 2) {
                 toggleDoubleTapZoom()
             }
@@ -1000,6 +1002,7 @@ private struct PhotoViewerView: View {
                     .padding(.horizontal, 8)
                     .frame(minHeight: 56)
                     .bandGround(Capsule(), solid: "bgElev")
+                    .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("photo-viewer-toolbar-pill")
                 }
                 Spacer(minLength: 0)
