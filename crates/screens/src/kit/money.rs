@@ -234,9 +234,8 @@ pub fn compact(amount: &Amount, locale: &str) -> String {
 }
 
 /// Parse what a member typed into minor units at `exponent`: digits with at
-/// most `exponent` decimals, a `.` or `,` as the point (the last one is the
-/// point when it leaves no more places than the currency keeps, the others are
-/// grouping), no sign, never a float. `None` when it is not an amount.
+/// most `exponent` decimals, a `.` or `,` as the point, valid western or Indian
+/// digit grouping, no sign, never a float. `None` when it is not an amount.
 #[must_use]
 pub fn parse(text: &str, exponent: u32) -> Option<i64> {
     let cleaned: String = text
@@ -244,38 +243,56 @@ pub fn parse(text: &str, exponent: u32) -> Option<i64> {
         .chars()
         .filter(|c| !matches!(c, ' ' | '\u{a0}'))
         .collect();
-    if cleaned.is_empty() {
+    if !cleaned.bytes().any(|byte| byte.is_ascii_digit()) {
         return None;
     }
-    let digits = |s: &str| s.chars().all(|c| c.is_ascii_digit());
-    let point = cleaned.rfind(['.', ',']);
-    let (whole, fraction) = match point {
-        Some(at) if exponent > 0 && cleaned.len() - at - 1 <= exponent as usize => {
-            let whole: String = cleaned[..at]
-                .chars()
-                .filter(|c| !matches!(c, '.' | ','))
-                .collect();
-            (whole, cleaned[at + 1..].to_owned())
+    let digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
+    let grouping_is_valid = |whole: &str, separator: char| {
+        let groups: Vec<&str> = whole.split(separator).collect();
+        if groups.len() == 1 {
+            return digits(whole);
         }
-        Some(_) if exponent == 0 => (
-            cleaned
-                .chars()
-                .filter(|c| !matches!(c, '.' | ','))
-                .collect(),
-            String::new(),
-        ),
+        if !groups.iter().all(|group| digits(group)) {
+            return false;
+        }
+        let first_len = groups[0].len();
+        let tail_lens: Vec<usize> = groups.iter().skip(1).map(|group| group.len()).collect();
+        (1..=3).contains(&first_len) && tail_lens.iter().all(|&len| len == 3)
+            || (1..=2).contains(&first_len)
+                && tail_lens.last() == Some(&3)
+                && tail_lens[..tail_lens.len() - 1].iter().all(|&len| len == 2)
+    };
+    let last_separator = cleaned.rfind(['.', ',']);
+    let (whole, fraction) = match last_separator {
+        Some(at) if exponent > 0 && cleaned.len() - at - 1 <= exponent as usize => {
+            let decimal = cleaned.as_bytes()[at] as char;
+            let grouping = if decimal == '.' { ',' } else { '.' };
+            let whole = &cleaned[..at];
+            if whole.is_empty() {
+                ("0".to_owned(), cleaned[at + 1..].to_owned())
+            } else {
+                if whole.contains(decimal) || !grouping_is_valid(whole, grouping) {
+                    return None;
+                }
+                (whole.replace(grouping, ""), cleaned[at + 1..].to_owned())
+            }
+        }
+        Some(_) if exponent == 0 => {
+            let separator = cleaned.chars().find(|c| matches!(c, '.' | ','))?;
+            if cleaned.contains(if separator == '.' { ',' } else { '.' })
+                || !grouping_is_valid(&cleaned, separator)
+            {
+                return None;
+            }
+            (cleaned.replace(separator, ""), String::new())
+        }
         Some(_) => return None,
         None => (cleaned, String::new()),
     };
-    if (whole.is_empty() && fraction.is_empty()) || !digits(&whole) || !digits(&fraction) {
+    if !digits(&whole) || !fraction.chars().all(|c| c.is_ascii_digit()) {
         return None;
     }
     let padded = format!("{fraction:0<width$}", width = exponent as usize);
-    let whole = if whole.is_empty() {
-        "0"
-    } else {
-        whole.as_str()
-    };
     format!("{whole}{padded}").parse().ok()
 }
 
@@ -344,12 +361,17 @@ mod tests {
         assert_eq!(parse("12,34", 2), Some(1234));
         assert_eq!(parse("1,234.5", 2), Some(123_450));
         assert_eq!(parse("1.234,50", 2), Some(123_450));
+        assert_eq!(parse("1,23,456.78", 2), Some(12_345_678));
+        assert_eq!(parse("12.3.4", 2), None);
+        assert_eq!(parse("1,23.4,5", 2), None);
         assert_eq!(parse("12.345", 2), None);
         assert_eq!(parse("500", 0), Some(500));
         assert_eq!(parse("1,500", 0), Some(1500));
         assert_eq!(parse("-5", 2), None);
         assert_eq!(parse("abc", 2), None);
         assert_eq!(parse("", 2), None);
+        assert_eq!(parse(".", 2), None);
+        assert_eq!(parse(",", 2), None);
         assert_eq!(parse(".5", 2), Some(50));
     }
 

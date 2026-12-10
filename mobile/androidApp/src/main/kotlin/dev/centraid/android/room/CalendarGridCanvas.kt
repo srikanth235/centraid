@@ -56,6 +56,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.RoomCalendarCreateAt
@@ -91,7 +93,7 @@ import kotlin.math.min
 private const val DEFAULT_START_HOUR = 8
 private const val DEFAULT_END_HOUR = 18
 private val HOUR_ROW_HEIGHT = 56.dp
-private val COMPACT_HOUR_ROW_HEIGHT = 48.dp
+private val COMPACT_HOUR_ROW_HEIGHT = 88.dp
 
 @Composable
 internal fun CalendarGridCanvas(
@@ -186,6 +188,20 @@ private fun CalendarControlStrip(
             .testTag("calendar-controls"),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        val year = grid.view == RoomCalendarView.ROOM_CALENDAR_VIEW_YEAR
+        if (year) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                CalendarRoundKey(grid.prev_label, "ChevronLeft", grid.prev_selector_id, onTap)
+                Text(
+                    grid.days.firstOrNull()?.day.orEmpty().take(4),
+                    style = kitTextStyle(KitType.Title),
+                    color = Surface.ink,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f).semantics { heading() },
+                )
+                CalendarRoundKey(grid.next_label, "ChevronRight", grid.next_selector_id, onTap)
+            }
+        }
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -233,8 +249,10 @@ private fun CalendarControlStrip(
             if (grid.today_selector_id.isNotEmpty()) {
                 CalendarRoundKey(grid.today_label.ifEmpty { KitWords.TODAY }, "", grid.today_selector_id, onTap)
             }
-            CalendarRoundKey(grid.prev_label, "ChevronLeft", grid.prev_selector_id, onTap)
-            CalendarRoundKey(grid.next_label, "ChevronRight", grid.next_selector_id, onTap)
+            if (!year) {
+                CalendarRoundKey(grid.prev_label, "ChevronLeft", grid.prev_selector_id, onTap)
+                CalendarRoundKey(grid.next_label, "ChevronRight", grid.next_selector_id, onTap)
+            }
         }
         if (grid.range_label.isNotEmpty() && grid.view != RoomCalendarView.ROOM_CALENDAR_VIEW_YEAR) {
             KitText(grid.range_label, KitType.Meta, Surface.meta, maxLines = 1)
@@ -505,9 +523,11 @@ private fun CalendarSingleDayTimeGrid(
                             .fillMaxWidth()
                             .height(HOUR_ROW_HEIGHT)
                             .combinedClickable(
-                                onClick = {},
                                 onLongClick = { onCreateAt(day.day, hour * 60, false) },
+                                onClickLabel = slotLabel(day, hourMarks[hour]),
+                                onClick = { onCreateAt(day.day, hour * 60, false) },
                             )
+                            .semantics { contentDescription = slotLabel(day, hourMarks[hour]) }
                             .testTag("calendar-slot-${day.day}-$hour"),
                     ) {
                         RoomHairline()
@@ -636,8 +656,10 @@ private fun CalendarWeekView(
                                             .height(COMPACT_HOUR_ROW_HEIGHT)
                                             .combinedClickable(
                                                 onClick = { onPickDay(day.day) },
+                                                onLongClickLabel = slotLabel(day, hourMarks[hour]),
                                                 onLongClick = { onCreateAt(day.day, hour * 60, false) },
                                             )
+                                            .semantics { contentDescription = slotTime(day, hourMarks[hour]) }
                                             .testTag("calendar-slot-${day.day}-$hour"),
                                     ) {
                                         RoomHairline()
@@ -655,6 +677,7 @@ private fun CalendarWeekView(
                                 CalendarTimedBlock(
                                     item = placed.item,
                                     compact = true,
+                                    vertical = laneW < 38.dp || (placed.item.kind == RoomCalendarItemKind.ROOM_CALENDAR_ITEM_KIND_TASK && heightDp > laneW),
                                     onTap = onTap,
                                     modifier = Modifier
                                         .offset(x = leftDp, y = topDp)
@@ -850,9 +873,6 @@ private fun CalendarYearView(
                 .testTag("calendar-view-year"),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            months.firstOrNull()?.value?.firstOrNull()?.let { first ->
-                KitText(first.day.take(4), KitType.Section, Surface.ink, Modifier.semantics { heading() })
-            }
             months.chunked(monthsPerRow).forEach { rowMonths ->
                 Row(
                     Modifier.fillMaxWidth(),
@@ -935,6 +955,7 @@ private fun CalendarTimedBlock(
     item: RoomCalendarItem,
     compact: Boolean,
     onTap: (String) -> Unit,
+    vertical: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val itemColor = resolveCalendarItemColor(item)
@@ -959,6 +980,30 @@ private fun CalendarTimedBlock(
                 .fillMaxHeight()
                 .background(if (item.overdue) StateColor.Red.fill else itemColor),
         )
+        if (vertical) {
+            Column(Modifier.weight(1f).padding(vertical = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (isTask) CalendarTaskCircle(item, if (item.overdue) StateColor.Red.fill else itemColor, onTap)
+                Text(
+                    item.title,
+                    style = kitTextStyle(KitType.Badge).copy(
+                        fontWeight = FontWeight.SemiBold,
+                        textDecoration = if (item.done) TextDecoration.LineThrough else TextDecoration.None,
+                    ),
+                    color = if (item.done) Surface.meta else Surface.ink,
+                    overflow = TextOverflow.Ellipsis,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f).fillMaxWidth().layout { measurable, bounds ->
+                        val text = measurable.measure(Constraints.fixed(bounds.maxHeight, bounds.maxWidth))
+                        layout(bounds.maxWidth, bounds.maxHeight) {
+                            text.placeWithLayer((bounds.maxWidth - text.width) / 2, (bounds.maxHeight - text.height) / 2) {
+                                rotationZ = 90f
+                            }
+                        }
+                    },
+                )
+            }
+            return@Row
+        }
         Column(
             Modifier
                 .weight(1f)
@@ -1265,7 +1310,15 @@ private fun minuteToDp(minute: Int, startHour: Int, hourHeight: Dp): Dp {
     return hourHeight * (offsetMinutes / 60f)
 }
 
-internal data class CalendarHourMark(val hour: String, val ampm: String)
+internal fun slotTime(day: RoomCalendarDay, mark: CalendarHourMark): String =
+    day.label.ifEmpty { day.day } + ", " + mark.spoken
+
+private fun slotLabel(day: RoomCalendarDay, mark: CalendarHourMark): String =
+    KitWords.createCalendarEventAt(day.label.ifEmpty { day.day }, mark.spoken)
+
+internal data class CalendarHourMark(val hour: String, val ampm: String) {
+    val spoken: String get() = "$hour $ampm".trimEnd()
+}
 
 /** The gutter's hours as Apple's Calendar draws them: "5 AM" and the noon word, or "05:00" on a 24-hour clock. */
 internal fun calendarHourMarks(twentyFourHour: Boolean, am: String, pm: String, noon: String): List<CalendarHourMark> =

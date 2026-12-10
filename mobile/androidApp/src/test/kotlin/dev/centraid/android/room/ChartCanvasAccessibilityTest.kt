@@ -1,0 +1,95 @@
+package dev.centraid.android.room
+
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import dev.centraid.design.KitWords
+import centraid.core.v1.RoomChart
+import centraid.core.v1.RoomChartPoint
+import centraid.core.v1.RoomChartSeries
+import dev.centraid.android.theme.CentraidTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(qualifiers = "w411dp-h891dp-xhdpi", sdk = [34])
+class ChartCanvasAccessibilityTest {
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun chartActionsMoveBetweenPointsAndAnnounceMonthSeriesAndAmount() {
+        val chart = RoomChart(
+            selector_id = "cashflow-chart",
+            summary = "In and Out · last 6 months",
+            series = listOf(
+                RoomChartSeries(
+                    id = "inflow:INR",
+                    label = "In",
+                    points = listOf(
+                        RoomChartPoint(
+                            id = "in:2026-10",
+                            x = 0.0,
+                            y = 100.0,
+                            x_label = "Oct 2026",
+                            y_label = "In · ₹100",
+                            a11y_label = "Oct 2026 In: ₹100",
+                        ),
+                    ),
+                ),
+                RoomChartSeries(
+                    id = "outflow:INR",
+                    label = "Out",
+                    points = listOf(
+                        RoomChartPoint(
+                            id = "out:2026-10",
+                            x = 0.0,
+                            y = 50.0,
+                            x_label = "Oct 2026",
+                            y_label = "Out · ₹50",
+                            a11y_label = "Oct 2026 Out: ₹50",
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val selected = mutableListOf<String>()
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                ChartCanvas(chart, onCanvas = { selected += requireNotNull(it.chart_scrub).point_id })
+            }
+        }
+
+        val chartNode = rule.onNodeWithTag("cashflow-chart")
+        fun selectPoint(label: String) {
+            rule.runOnIdle {
+                val actions = chartNode.fetchSemanticsNode().config[SemanticsActions.CustomActions]
+                val action = actions.first { it.label == label }
+                assertTrue(action.action())
+            }
+        }
+        fun assertSpokenContains(expected: String) {
+            rule.runOnIdle {
+                val descriptions = chartNode.fetchSemanticsNode().config[SemanticsProperties.ContentDescription]
+                assertTrue(descriptions.any { it.contains(expected) })
+            }
+        }
+        selectPoint(KitWords.CHART_NEXT_POINT)
+        assertSpokenContains("Oct 2026 In: ₹100")
+        selectPoint(KitWords.CHART_NEXT_POINT)
+        assertSpokenContains("Oct 2026 Out: ₹50")
+        selectPoint(KitWords.CHART_PREVIOUS_POINT)
+        assertSpokenContains("Oct 2026 In: ₹100")
+        rule.runOnIdle {
+            assertEquals(listOf("in:2026-10", "out:2026-10", "in:2026-10"), selected)
+        }
+    }
+}

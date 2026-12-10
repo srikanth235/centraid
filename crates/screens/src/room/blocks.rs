@@ -79,6 +79,17 @@ pub fn tinted_glyph_mark(icon: &str, hue_key: &str) -> wire::RoomMark {
     }
 }
 
+#[must_use]
+pub fn round_glyph_mark(icon: &str, hue_key: &str) -> wire::RoomMark {
+    wire::RoomMark {
+        kind: Some(wire::room_mark::Kind::Glyph(wire::RoomGlyph {
+            tinted: true,
+            filled: true,
+            ..glyph(icon, hue_key)
+        })),
+    }
+}
+
 /// A notification drawn as the phone shows it: the app's tile, its source, title and body.
 #[must_use]
 pub fn notice(

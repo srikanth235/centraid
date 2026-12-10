@@ -389,7 +389,9 @@ internal fun NoteEditorCanvas(
                                         }
                                     }
                                     .testTag("$selectorId-body")
-                                    .semantics { contentDescription = KitWords.NOTE_EDITOR_BODY },
+                                    .semantics {
+                                        contentDescription = if (editor.body_only) KitWords.DOC_EDITOR_BODY else KitWords.NOTE_EDITOR_BODY
+                                    },
                             )
                         }
                     }

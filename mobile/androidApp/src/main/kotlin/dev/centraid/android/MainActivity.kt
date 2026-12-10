@@ -89,6 +89,19 @@ public class MainActivity : FragmentActivity() {
         if (hasFocus) ClipboardDeadline.sweep(applicationContext)
     }
 
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        AppSession.current.value?.let {
+            it.rooms.coverSecureRoomsImmediately()
+            it.foreground(false)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        AppSession.current.value?.foreground(true)
+    }
+
     /**
      * A tap on a notification, or the shortcut or widget button (#1173), reached an activity that was
      * already running: the tap is reported at once if the session is, else with the launch's.

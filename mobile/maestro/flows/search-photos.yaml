@@ -16,7 +16,7 @@ name: search-photos
 - tapOn:
     id: "tile/photos"
 - tapOn:
-    id: "band/search"
+    id: "band[-/]search"
 - inputText: "emrald"
 # The slip finds the photograph, and the line names the word searched.
 - extendedWaitUntil:

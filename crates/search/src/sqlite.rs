@@ -318,14 +318,20 @@ impl<'a> SqliteDoor<'a> {
             } else {
                 "coalesce((SELECT min(rowid) FROM raw WHERE rowid>0),?3)"
             };
+            // Start at the bounded matches. A target-first plan repeats both MATCH probes for every unrelated entry.
+            let expanded = if request.include_related {
+                format!("SELECT s.rowid n,s.id,s.kind,s.display_title,s.facets,s.match_body,s.context_text,s.match_summary,s.sort_at,s.flags,s.rank,'' source,s.rid FROM sources s
+                UNION ALL SELECT t.rowid,t.id,t.kind,t.display_title,t.facets,s.match_body,s.context_text,t.summary_json,t.sort_at,t.flags,s.rank,s.display_title,s.rid FROM sources s CROSS JOIN main.edge l ON l.from_id=s.id AND {RELATION_SOURCE} CROSS JOIN search_entry t ON t.id=l.to_id WHERE t.kind!='locker_item' AND NOT EXISTS(SELECT 1 FROM main.search_owed o WHERE o.n=t.rowid) AND s.rid=(SELECT rowid FROM search WHERE search MATCH (?5||' AND {{scope}}:r_'||t.rowid) ORDER BY rowid DESC LIMIT 1) AND NOT EXISTS(SELECT 1 FROM search WHERE search MATCH (?5||' AND {{scope}}:e_'||t.rowid))")
+            } else {
+                "SELECT s.rowid n,s.id,s.kind,s.display_title,s.facets,s.match_body,s.context_text,s.match_summary,s.sort_at,s.flags,s.rank,'' source,s.rid FROM sources s".to_owned()
+            };
             let sql=format!("WITH {raw},
                 source_rows AS MATERIALIZED (SELECT raw.rowid rid,raw.rank,s.*,coalesce(p.body,s.body_text) match_body,CASE WHEN p.page>0 THEN json_set(s.summary_json,'$.page',p.page) ELSE s.summary_json END match_summary FROM raw LEFT JOIN search_part p ON raw.rowid<0 AND p.rowid=-raw.rowid JOIN search_entry s ON s.rowid=CASE WHEN raw.rowid<0 THEN p.entity_n ELSE raw.rowid END
                 WHERE NOT EXISTS(SELECT 1 FROM main.search_owed o WHERE o.n=s.rowid)),
                 dedup AS MATERIALIZED (SELECT max(rid) chosen,* FROM source_rows GROUP BY rowid),
                 sources AS MATERIALIZED (SELECT * FROM dedup s WHERE rid>0 OR rid=(SELECT rowid FROM search WHERE search MATCH (?5 || ' AND {{scope}}:e_' || s.rowid) ORDER BY rowid DESC LIMIT 1)),
                 meta AS (SELECT count(*) size,coalesce((SELECT rank FROM raw ORDER BY rank DESC,rowid DESC LIMIT 1),?2) last_rank,{last_source} last_id,{last_part} last_part FROM raw),
-                expanded AS (SELECT s.rowid n,s.id,s.kind,s.display_title,s.facets,s.match_body,s.context_text,s.match_summary,s.sort_at,s.flags,s.rank,'' source,s.rid FROM sources s
-                UNION ALL SELECT t.rowid,t.id,t.kind,t.display_title,t.facets,s.match_body,s.context_text,t.summary_json,t.sort_at,t.flags,s.rank,s.display_title,s.rid FROM sources s JOIN main.edge l ON l.from_id=s.id AND {RELATION_SOURCE} JOIN search_entry t ON t.id=l.to_id WHERE t.kind!='locker_item' AND NOT EXISTS(SELECT 1 FROM main.search_owed o WHERE o.n=t.rowid) AND s.rid=(SELECT rowid FROM search WHERE search MATCH (?5||' AND {{scope}}:r_'||t.rowid) ORDER BY rowid DESC LIMIT 1) AND NOT EXISTS(SELECT 1 FROM search WHERE search MATCH (?5||' AND {{scope}}:e_'||t.rowid))),
+                expanded AS MATERIALIZED ({expanded}),
                 chosen AS MATERIALIZED (SELECT * FROM expanded WHERE kind IN ({kind_list}) AND (NOT ?7 OR flags & 2=0) AND (rid<>?3 OR n>?6) AND (rid<>{part_boundary} OR n>{part_target}) ORDER BY {expanded_order} LIMIT {cap})
                 SELECT e.*,m.size,m.last_rank,m.last_id,(SELECT count(*) FROM chosen),(SELECT rank FROM chosen ORDER BY {expanded_last} LIMIT 1),(SELECT rid FROM chosen ORDER BY {expanded_last} LIMIT 1),(SELECT n FROM chosen ORDER BY {expanded_last} LIMIT 1)  ,m.last_part FROM meta m LEFT JOIN chosen e ON true", part_target=cursor.part_target);
             let mut stmt = self.connection.prepare_cached(&sql).map_err(sqlite)?;
@@ -510,14 +516,10 @@ impl<'a> SqliteDoor<'a> {
             return Ok((Vec::new(), after, false));
         };
         let ordinary = self.expression(request, kinds, "title facets body context")?;
+        // CROSS JOIN keeps the trigram matches first. Otherwise SQLite can run MATCH once per entry.
         let sql = format!(
-            "SELECT e.rowid,e.id,e.kind,e.display_title,e.facets,e.body_text,e.context_text,e.summary_json,e.sort_at,e.flags,g.rank FROM search_gram g JOIN search_entry e ON e.rowid=g.rowid WHERE search_gram MATCH ?1 AND g.rowid>0 AND g.rowid<?2 AND e.kind IN ({}) AND NOT EXISTS(SELECT 1 FROM main.search_owed o WHERE o.n=e.rowid) AND NOT EXISTS(SELECT 1 FROM search WHERE search.rowid=e.rowid AND search MATCH ?3) AND (?5=0 OR e.flags & 2=0) ORDER BY g.rowid DESC LIMIT ?4",
-            kinds
-                .iter()
-                .map(|k| format!("'{}'", k.as_str()))
-                .chain(request.include_metrics.then(|| "'metric'".to_owned()))
-                .collect::<Vec<_>>()
-                .join(",")
+            "SELECT e.rowid,e.id,e.kind,e.display_title,e.facets,e.body_text,e.context_text,e.summary_json,e.sort_at,e.flags,g.rank FROM search_gram g CROSS JOIN search_entry e ON e.rowid=g.rowid WHERE search_gram MATCH ?1 AND g.rowid>0 AND g.rowid<?2 AND e.kind IN ({}) AND NOT EXISTS(SELECT 1 FROM main.search_owed o WHERE o.n=e.rowid) AND NOT EXISTS(SELECT 1 FROM search WHERE search.rowid=e.rowid AND search MATCH ?3) AND (?5=0 OR e.flags & 2=0) ORDER BY g.rowid DESC LIMIT ?4",
+            sql_kinds(kinds, request.include_metrics)
         );
         let exclude_journal = notes_scope(request);
         let mut statement = self.connection.prepare_cached(&sql).map_err(sqlite)?;
@@ -1092,7 +1094,8 @@ fn request_key(request: &SearchRequest) -> String {
             request.mode,
             request.include_metrics,
             &request.excluded_ids,
-            &request.original_query
+            &request.original_query,
+            request.include_related
         )
     )
 }

@@ -34,6 +34,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -51,6 +54,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import centraid.core.v1.RoomAutosave
 import centraid.core.v1.RoomAutosavePhase
 import centraid.core.v1.RoomChange
@@ -91,42 +95,60 @@ import java.util.TimeZone
 /** A field drawn inside the selected row of the list above it ("On a date  Thursday 31 December"). */
 internal val LocalChoiceInline = compositionLocalOf<(@Composable () -> Unit)?> { null }
 
+internal val LocalFlatFields = compositionLocalOf { false }
+
 @Composable
 internal fun RoomFormBlock(
     form: RoomForm,
     onTap: (String) -> Unit,
     onChange: (RoomChange) -> Unit,
     modifier: Modifier = Modifier,
+    bringIntoViewBottomInset: Dp = 0.dp,
 ) {
+    val capture = form.fields.firstOrNull()?.info_selector_id == "capture/info"
+    val cards = form.fields.any { it.icon != null }
+    var notesHeight by remember { mutableIntStateOf(0) }
+    val notesInset = with(LocalDensity.current) { notesHeight.toDp() }
     Column(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = KitGeometry.GUTTER)
+            .padding(horizontal = if (capture) 12.dp else KitGeometry.GUTTER)
             .testTag("block-form"),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(if (capture) 0.dp else 12.dp),
     ) {
         val shown: @Composable (Int) -> Unit = { index ->
             val field = form.fields[index]
             val inside = form.fields.getOrNull(index + 1)?.takeIf { it.inline_with_previous }
             CompositionLocalProvider(
-                LocalChoiceInline provides inside?.let { { RoomFieldView(field = it, onTap = onTap, onChange = onChange) } },
+                LocalFlatFields provides (capture || cards),
+                LocalChoiceInline provides inside?.let { { RoomFieldView(field = it, onTap = onTap, onChange = onChange, bringIntoViewBottomInset = bringIntoViewBottomInset) } },
             ) {
-                RoomFieldView(field = field, onTap = onTap, onChange = onChange)
+                val isNotes = capture && field.selector_id == "field/capture_notes"
+                RoomFieldView(
+                    field = field,
+                    onTap = onTap,
+                    onChange = onChange,
+                    modifier = if (isNotes) Modifier.padding(start = 34.dp).onSizeChanged { notesHeight = it.height } else Modifier,
+                    bringIntoViewBottomInset = bringIntoViewBottomInset + if (capture && index == 0) notesInset + 8.dp else 0.dp,
+                )
             }
         }
         val lines = form.fields.indices.filterNot { it > 0 && form.fields[it].inline_with_previous }
-        if (form.fields.none { it.icon != null }) {
+        if (!cards) {
             lines.forEach { shown(it) }
         } else {
             iconCards(lines) { form.fields[it].starts_group }.forEach { card ->
                 Column(Modifier.fillMaxWidth().kitCard()) {
                     card.forEachIndexed { at, index ->
+                        val field = form.fields[index]
+                        val inset = if (field.text != null || field.moment != null) 10.dp else 2.dp
                         Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = inset),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Box(Modifier.size(32.dp)) {
-                                form.fields[index].icon?.let { RoomMarkView(RoomMark(glyph = it), onTap, size = 32.dp) }
+                            field.icon?.let {
+                                RoomMarkView(RoomMark(glyph = it), onTap, size = 32.dp)
                             }
                             Box(Modifier.weight(1f)) { shown(index) }
                         }
@@ -153,15 +175,16 @@ internal fun RoomFieldView(
     onTap: (String) -> Unit,
     onChange: (RoomChange) -> Unit,
     modifier: Modifier = Modifier,
+    bringIntoViewBottomInset: Dp = 0.dp,
 ) {
     val accessory = field.accessory
     if (accessory == null) {
-        RoomFieldBody(field, onTap, onChange, modifier)
+        RoomFieldBody(field, onTap, onChange, modifier, bringIntoViewBottomInset)
         return
     }
     if (field.text == null && field.note.isNotEmpty()) {
         Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            RoomFieldBody(field, onTap, onChange, Modifier)
+            RoomFieldBody(field, onTap, onChange, Modifier, bringIntoViewBottomInset)
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -183,7 +206,7 @@ internal fun RoomFieldView(
         return
     }
     Box(modifier) {
-        RoomFieldBody(field, onTap, onChange, Modifier)
+        RoomFieldBody(field, onTap, onChange, Modifier, bringIntoViewBottomInset)
         Box(Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 6.dp)) {
             KitLink(
                 label = accessory.label,
@@ -200,6 +223,7 @@ private fun RoomFieldBody(
     onTap: (String) -> Unit,
     onChange: (RoomChange) -> Unit,
     modifier: Modifier = Modifier,
+    bringIntoViewBottomInset: Dp = 0.dp,
 ) {
     when {
         field.text != null -> RoomTextField(
@@ -208,6 +232,7 @@ private fun RoomFieldBody(
             onChange = onChange,
             onTap = onTap,
             modifier = modifier,
+            bringIntoViewBottomInset = bringIntoViewBottomInset,
         )
         field.money != null -> RoomMoneyField(
             field = field,
@@ -222,7 +247,7 @@ private fun RoomFieldBody(
             modifier = modifier,
         )
         field.choice != null -> Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            RoomChoiceBlock(choice = field.choice!!, onChange = onChange)
+            RoomChoiceBlock(choice = field.choice!!, onChange = onChange, inForm = true)
             if (field.hint.isNotEmpty()) KitText(field.hint, KitType.Meta, Surface.meta)
         }
         field.toggle != null -> RoomToggleField(
@@ -327,17 +352,19 @@ private fun RoomMomentField(
         if (moment.chips) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 KitChip(
-                    label = moment.day_label,
-                    selected = moment.value_.isNotEmpty(),
+                    label = moment.day_label.ifEmpty { moment.display.ifEmpty { field.label } },
+                    selected = false,
                     onClick = { showDate = true },
                     modifier = Modifier.testTag("${field.selector_id}-day"),
                 )
-                KitChip(
-                    label = moment.time_label,
-                    selected = moment.value_.isNotEmpty(),
-                    onClick = { showTime = true },
-                    modifier = Modifier.testTag("${field.selector_id}-time"),
-                )
+                if (moment.time_label.isNotEmpty()) {
+                    KitChip(
+                        label = moment.time_label,
+                        selected = false,
+                        onClick = { showTime = true },
+                        modifier = Modifier.testTag("${field.selector_id}-time"),
+                    )
+                }
                 if (moment.clearable && moment.value_.isNotEmpty()) {
                     IconKey("X", KitWords.DISMISS, "${field.selector_id}-clear", bordered = false) {
                         seq += 1L
@@ -476,7 +503,7 @@ private fun RoomToggleField(
             .fillMaxWidth()
             .kitCard()
             .heightIn(min = KitGeometry.ROW_MIN)
-            .padding(horizontal = 14.dp, vertical = 6.dp)
+            .then(if (LocalFlatFields.current) Modifier else Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
             .testTag(field.selector_id),
         verticalAlignment = Alignment.CenterVertically,
     ) {

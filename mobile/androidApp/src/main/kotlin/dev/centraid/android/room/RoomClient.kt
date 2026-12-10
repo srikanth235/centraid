@@ -319,18 +319,29 @@ internal class RoomClient internal constructor(
         var activeOwners: Int = 1
     }
 
-    suspend fun background() {
-        // Mask synchronously before waiting behind an in-flight room request. ON_STOP can be
-        // followed by an app-switcher capture before the queued Core lifecycle request runs.
+    fun coverSecureRoomsImmediately() {
         synchronized(secureCacheLock) {
+            if (backgrounded) return@synchronized
             backgrounded = true
-            val cachedEpoch = byTab.value.values
+            val secureSnapshots = (byTab.value.values + underByTab.value.values)
                 .filter { it.room?.secure == true }
+            val cachedEpoch = secureSnapshots
                 .maxOfOrNull { it.secure_epoch } ?: 0L
             minimumSecureEpoch = maxOf(minimumSecureEpoch, cachedEpoch) + 1L
-            byTab.value = byTab.value.filterValues { it.room?.secure != true }
-            underByTab.value = underByTab.value.filterValues { it.room?.secure != true }
+            secureSnapshots.forEach { rememberSecureRevision(it.instance, it.revision) }
+            byTab.value = byTab.value.mapValues { (_, shown) ->
+                if (shown.room?.secure == true) {
+                    maskedSecureSnapshot(shown)
+                } else shown
+            }
+            underByTab.value = underByTab.value.mapValues { (_, shown) ->
+                if (shown.room?.secure == true) maskedSecureSnapshot(shown) else shown
+            }
         }
+    }
+
+    suspend fun background() {
+        coverSecureRoomsImmediately()
         sendLock.withLock {
             val outcome = callCore(
                 Envelope(

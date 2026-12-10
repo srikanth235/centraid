@@ -4,15 +4,15 @@
 #
 # THE DEMO VAULT (`mobile/scripts/demo-vault.sh`): the starter note "This note is yours" holds the
 # word "yours", and "yuors" is its two neighbours swapped. Ids are Home's room selector ids
-# (`band/search`, `search`, `search/close`). The Ask row to the Chat tab is not driven here.
+# (`band[-/]search`, `search/input/.*`, `search/close`). The Ask row to the Chat tab is not driven here.
 appId: dev.centraid.Centraid
 name: search-correction
 ---
 - launchApp
 - tapOn:
-    id: "band/search"
+    id: "band[-/]search"
 - tapOn:
-    id: "search"
+    id: "search/input/.*"
 - inputText: "yuors"
 # The slip finds the row, and the field says what was searched for.
 - extendedWaitUntil:

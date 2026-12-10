@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -62,6 +61,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.RoomCanvasEvent
 import centraid.core.v1.RoomChange
@@ -83,6 +83,7 @@ import centraid.core.v1.RoomShown
 import centraid.core.v1.RoomTransition
 import dev.centraid.android.kit.CentraidIcon
 import dev.centraid.android.kit.ContentImage
+import dev.centraid.android.kit.clearContentImageCachePath
 import dev.centraid.android.kit.IconKey
 import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.kit.KitLink
@@ -104,6 +105,12 @@ import kotlinx.coroutines.flow.map
 private val GRID_GAP = 2.dp
 private const val PHOTO_DISMISS_PULL_PX = 300f
 private const val PHOTO_TILE_MAX_DIMENSION = 512
+
+internal fun thumbnailRows(first: Int?, last: Int?, size: Int): IntRange {
+    if (first == null || last == null || size == 0) return IntRange.EMPTY
+    return (first - 1).coerceAtLeast(0)..(last + 1).coerceAtMost(size - 1)
+}
+
 
 internal data class RoomPhotoContentResolver(
     val scopeKey: String,
@@ -195,6 +202,7 @@ internal fun PhotoGridCanvas(
     onChange: (RoomChange) -> Unit,
     onCanvas: (RoomCanvasEvent) -> Unit,
     modifier: Modifier = Modifier,
+    footerInset: Dp = 0.dp,
 ) {
     val resolver = LocalRoomPhotoContentResolver.current
     val stateHolder = LocalRoomPhotoGridStateHolder.current
@@ -214,6 +222,9 @@ internal fun PhotoGridCanvas(
     LaunchedEffect(resolver.scopeKey, refs, coming) {
         val wanted = refs.toHashSet()
         val landed = resolvedComing - coming
+        resolvedPaths.filterKeys { it !in wanted || it in landed }.values.distinct().forEach { path ->
+            clearContentImageCachePath(resolver.scopeKey, path)
+        }
         resolvedPaths = resolvedPaths.filterKeys { it in wanted && it !in landed }
         resolvedComing = coming
     }
@@ -281,12 +292,13 @@ internal fun PhotoGridCanvas(
             if (grid.library) perSection.asReversed().flatMap { it.asReversed() } else perSection.flatten()
         }
         val photoGrid: @Composable () -> Unit = {
-            val state = rememberLazyListState()
+            val state = rememberRoomListState()
             val scope = rememberCoroutineScope()
             val awayState = LocalPhotoScrollAway.current
             val dateState = LocalPhotoScrollDate.current
             val counts = remember(rows) { rows.map { (it as? PhotoGridLayoutItem.Tiles)?.row?.tiles?.size ?: 0 } }
-            val loaded = counts.sum()
+            val countPrefix = remember(counts) { PhotoIndicatorMath.countPrefix(counts) }
+            val loaded = countPrefix.last()
             val total = grid.scrubber?.total ?: loaded
             androidx.compose.runtime.LaunchedEffect(state) {
                 androidx.compose.runtime.snapshotFlow {
@@ -324,13 +336,13 @@ internal fun PhotoGridCanvas(
                 }
             }
             LaunchedEffect(resolver.scopeKey, state, rows) {
-                snapshotFlow { state.layoutInfo.visibleItemsInfo.map { it.key.toString() } }
-                .distinctUntilChanged()
-                .map { visibleKeys ->
-                    val visible = visibleKeys.toHashSet()
-                    rows.asSequence()
-                        .filterIsInstance<PhotoGridLayoutItem.Tiles>()
-                        .filter { it.key in visible }
+                snapshotFlow {
+                    val visible = state.layoutInfo.visibleItemsInfo
+                    thumbnailRows(visible.firstOrNull()?.index, visible.lastOrNull()?.index, rows.size)
+                }
+                .map { indices ->
+                    indices.asSequence()
+                        .mapNotNull { rows.getOrNull(it) as? PhotoGridLayoutItem.Tiles }
                         .flatMap { it.row.tiles.asSequence() }
                         .mapNotNull { it.thumb?.ref?.takeIf(::shouldResolvePhotoReference) }
                         .distinct()
@@ -347,21 +359,25 @@ internal fun PhotoGridCanvas(
                 }
             }
             val footerHeight = (if (grid.next_page_selector_id.isNotEmpty()) 60.dp else 0.dp) + 60.dp
-            val estimatedContentHeight = (rows.sumOf { item ->
+            val estimatedContentHeight = remember(rows, footerHeight) { (rows.sumOf { item ->
             when (item) {
                 is PhotoGridLayoutItem.Heading -> 46.0
                 is PhotoGridLayoutItem.Tiles -> item.row.sideDp.toDouble() + GRID_GAP.value.toDouble()
             }
-            }.dp + footerHeight + 32.dp).coerceAtLeast(120.dp)
-            val viewportHeight = LocalConfiguration.current.screenHeightDp.dp
+            }.dp + footerHeight + 80.dp).coerceAtLeast(120.dp) }
+            val viewportHeight = if (grid.library && maxHeight != Dp.Infinity) maxHeight else LocalConfiguration.current.screenHeightDp.dp
             Box(Modifier.fillMaxWidth()) {
             LazyColumn(
             state = state,
             reverseLayout = grid.library,
-            contentPadding = PaddingValues(top = if (grid.library) PHOTO_HEADER_INSET else 0.dp),
+            contentPadding = if (grid.library) {
+                PaddingValues(top = PHOTO_HEADER_INSET, bottom = footerInset + 8.dp)
+            } else {
+                PaddingValues(0.dp)
+            },
             modifier = Modifier
                 .fillMaxWidth()
-                .height(estimatedContentHeight.coerceAtMost(viewportHeight))
+                .height(if (grid.library) viewportHeight else estimatedContentHeight.coerceAtMost(viewportHeight))
                 .onGloballyPositioned { listOrigin = it.positionInRoot() }
                 .pointerInput(grid.zoom, grid.selecting) {
                     if (grid.selecting) return@pointerInput
@@ -429,7 +445,7 @@ internal fun PhotoGridCanvas(
                 .testTag("photo-grid-lazy-list"),
             verticalArrangement = Arrangement.spacedBy(GRID_GAP),
             ) {
-            items(rows, key = PhotoGridLayoutItem::key) { item ->
+            items(rows, key = PhotoGridLayoutItem::key, contentType = { it is PhotoGridLayoutItem.Heading }) { item ->
                 when (item) {
                     is PhotoGridLayoutItem.Heading -> KitText(
                         text = item.text,
@@ -447,7 +463,7 @@ internal fun PhotoGridCanvas(
                         item.row.tiles.forEach { tile ->
                             PhotoTileCell(
                                 tile = tile,
-                                resolvedPaths = resolvedPaths,
+                                resolvedPath = resolvedPaths[tile.thumb?.ref.orEmpty()],
                                 onTap = onTap,
                                 selecting = grid.selecting,
                                 modifier = Modifier
@@ -483,7 +499,7 @@ internal fun PhotoGridCanvas(
                     derivedStateOf {
                         val info = state.layoutInfo.visibleItemsInfo
                         val last = info.lastOrNull()?.index ?: 0
-                        val fromNewestTop = counts.take(last + 1).sum()
+                        val fromNewestTop = countPrefix.getOrElse(last + 1) { countPrefix.last() }
                         maxOf(total - fromNewestTop, 0) to info.sumOf { counts.getOrElse(it.index) { 0 } }
                     }
                 }
@@ -576,7 +592,7 @@ internal fun PhotoZoomBar(
 @Composable
 private fun PhotoTileCell(
     tile: RoomPhotoTile,
-    resolvedPaths: Map<String, String>,
+    resolvedPath: String?,
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
     selecting: Boolean = false,
@@ -584,8 +600,8 @@ private fun PhotoTileCell(
     val accent = appAccent("photos")
     val tint = resolveCanvasHueColor(tile.thumb?.hue_key.orEmpty(), Surface.fill)
     val ref = tile.thumb?.ref.orEmpty()
-    val imagePath = remember(ref, resolvedPaths[ref]) {
-        ref.takeIf { it.isNotEmpty() && java.io.File(it).isAbsolute } ?: resolvedPaths[ref]
+    val imagePath = remember(ref, resolvedPath) {
+        ref.takeIf { it.isNotEmpty() && java.io.File(it).isAbsolute } ?: resolvedPath
     }
     val scrim = centraidColor("stage").copy(alpha = 0.72f)
     val spoken = tile.a11y_label.ifEmpty { tile.thumb?.alt.orEmpty() }

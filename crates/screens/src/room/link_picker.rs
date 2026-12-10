@@ -251,8 +251,19 @@ pub fn handle_unlink(e: &mut Event<'_>, tag: &str, source: &str) -> Option<Outco
     })
 }
 
+const UNLINKED_KINDS: [&str; 6] = ["note", "event", "task", "touch", "workout", "txn"];
 const UNLINKED_SEARCH: usize = 12;
 const UNLINKED_SHOWN: usize = 5;
+
+fn unlinked_search(id: &str, title: &str) -> SearchRequest {
+    SearchRequest::across(
+        UNLINKED_KINDS.iter().map(|kind| (*kind).to_owned()),
+        title,
+        UNLINKED_SEARCH,
+    )
+    .direct()
+    .excluding(vec![id.to_owned()])
+}
 
 /// Items whose own words write this item's exact title plain: the vault's search finds the
 /// candidates, and the words themselves say whether the name is there (`entity.names_plainly`).
@@ -267,8 +278,7 @@ fn unlinked_mentions(b: &mut Build<'_>, id: &str) -> Option<wire::RoomBlock> {
     if title.trim().is_empty() {
         return None;
     }
-    let request = SearchRequest::across(Vec::<String>::new(), title.clone(), UNLINKED_SEARCH)
-        .excluding(vec![id.to_owned()]);
+    let request = unlinked_search(id, &title);
     let SearchAnswer::Data { page, .. } = b.door.search_page(&request).ok()? else {
         return None;
     };
@@ -304,4 +314,19 @@ fn unlinked_mentions(b: &mut Build<'_>, id: &str) -> Option<wire::RoomBlock> {
         );
     }
     (!rows.is_empty()).then(|| blocks::mentioned_in(&shared::footer_unlinked(EN), rows))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unlinked_mentions_search_only_text_sources_and_exclude_the_target() {
+        let request = unlinked_search("photo-1", "Morning walk");
+        assert_eq!(request.kinds.len(), UNLINKED_KINDS.len());
+        assert_eq!(request.kinds, UNLINKED_KINDS.map(str::to_owned));
+        assert_eq!(request.page.limit, UNLINKED_SEARCH);
+        assert_eq!(request.excluded_ids, vec!["photo-1".to_owned()]);
+        assert!(!request.include_related);
+    }
 }

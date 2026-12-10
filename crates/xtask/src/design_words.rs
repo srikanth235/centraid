@@ -40,7 +40,7 @@ pub const OTHER_SOURCES: [(&str, &str); 10] = [
 
 /// Member name to the Rust key. Exactly the words a native kit view reads; a
 /// word nothing native draws stays Rust's alone.
-const CONSTANTS: [(&str, &str); 83] = [
+const CONSTANTS: [(&str, &str); 87] = [
     ("ADD_ATTACHMENT", "kit_add_attachment"),
     ("ALL_DAY", "all_day"),
     ("BACK", "back"),
@@ -48,6 +48,8 @@ const CONSTANTS: [(&str, &str); 83] = [
     ("BAND_HOME", "kit_band_home"),
     ("BAND_MORE", "kit_band_more"),
     ("CANCEL", "kit_cancel"),
+    ("CHART_NEXT_POINT", "chart_next_point"),
+    ("CHART_PREVIOUS_POINT", "chart_previous_point"),
     ("CALENDAR_STATE_OVERDUE", "calendar::calendar_state_overdue"),
     (
         "CALENDAR_STATE_TENTATIVE",
@@ -62,6 +64,7 @@ const CONSTANTS: [(&str, &str); 83] = [
     ("DELETE", "kit_delete"),
     ("DETAILS", "kit_details"),
     ("DISMISS", "kit_dismiss"),
+    ("DOC_EDITOR_BODY", "docs::field_body"),
     ("DOC_SCAN_DEFAULT_FILENAME", "docs::scan_default_filename"),
     ("DONE", "kit_done"),
     ("FLAG", "kit_flag"),
@@ -94,6 +97,7 @@ const CONSTANTS: [(&str, &str); 83] = [
     ("NOTE_FORMAT_STYLE", "notes::format_style"),
     ("NOTE_ADD_TAG", "notes::format_add_tag"),
     ("NOTE_HIDE_KEYBOARD", "notes::format_hide_keyboard"),
+    ("JUMP_TO_SECTION", "kit_jump_to_section"),
     ("NOTE_EDITOR_TITLE", "notes::field_title"),
     ("NOTE_EDITOR_BODY", "notes::field_body"),
     ("NOTE_EDITOR_BODY_HINT", "notes::field_body_hint"),

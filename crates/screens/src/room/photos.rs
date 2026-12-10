@@ -1763,209 +1763,212 @@ impl RoomScreen for PhotoViewer {
 
         let local = capture_local(b.door, &photo);
         let mut details_blocks = Vec::new();
-        if let (Some(source_id), Some(source_title)) = (
-            photo.edited_from.as_deref(),
-            photo.edited_from_title.as_deref(),
-        ) {
-            let source = blocks::fact(
-                &words::fact_edited_from(EN),
-                source_title,
-                wire::RoomFactKind::Text,
-            );
-            details_blocks.push(blocks::facts(vec![blocks::fact_actions(
-                &mut b.sel,
-                source,
-                "fact/edited-from",
-                Some(Handler::Open(format!("photos/photo/{source_id}"))),
-                None,
-            )]));
-        }
-        if let (Some(place_id), Some(place_title)) =
-            (photo.place_id.as_deref(), photo.place_title.as_deref())
-        {
-            let place_menu = blocks::menu(
-                "fact/place/menu",
-                vec![blocks::menu_section(
-                    "",
-                    vec![
-                        blocks::menu_item(
-                            &mut b.sel,
-                            "fact/place/change",
-                            &words::place_change(EN),
-                            Handler::Open(format!("photos/photo/{}/place", self.id)),
-                        ),
-                        blocks::menu_item(
-                            &mut b.sel,
-                            "fact/place/remove",
-                            &words::place_remove(EN),
-                            Handler::Tag("place:remove".to_owned()),
-                        ),
-                    ]
-                    .into_iter()
-                    .chain(exact_location(photo.lat, photo.lon).map(|_| {
-                        blocks::menu_item(
-                            &mut b.sel,
-                            "fact/place/copy",
-                            &words::place_copy_exact(EN),
-                            Handler::Tag("place:copy".to_owned()),
-                        )
-                    }))
-                    .collect(),
-                )],
-                &mut b.sel,
-            );
-            let locality = b
-                .run(&reads::PLACE_BY_ID, &Args::new().text("id", place_id))
-                .ok()
-                .and_then(|answer| answer.rows.into_iter().next())
-                .and_then(|place| place.locality)
-                .filter(|locality| !locality.trim().is_empty());
-            let here = b
-                .run(&reads::PLACE_COUNTS, &Args::new())
-                .ok()
-                .and_then(|answer| {
-                    answer
-                        .rows
-                        .into_iter()
-                        .find(|tally| tally.place == place_id)
-                })
-                .map(|tally| words::photos_here(EN, u64::try_from(tally.count).unwrap_or(0)));
-            let place_line = locality
-                .into_iter()
-                .chain(here)
-                .collect::<Vec<_>>()
-                .join(" · ");
-            let place_line = if place_line.is_empty() {
-                words::fact_place(EN)
-            } else {
-                place_line
-            };
-            details_blocks.push(
-                blocks::row(
+        if self.details_open {
+            if let (Some(source_id), Some(source_title)) = (
+                photo.edited_from.as_deref(),
+                photo.edited_from_title.as_deref(),
+            ) {
+                let source = blocks::fact(
+                    &words::fact_edited_from(EN),
+                    source_title,
+                    wire::RoomFactKind::Text,
+                );
+                details_blocks.push(blocks::facts(vec![blocks::fact_actions(
                     &mut b.sel,
-                    "fact/place",
-                    place_title,
-                    Handler::Open(format!("photos/place/{place_id}")),
-                )
-                .meta(&place_line)
-                .mark(blocks::glyph_mark("MapPin", "photos"))
-                .menu_inline(place_menu)
-                .into_block(),
-            );
-        }
-        let mut kept_in = Vec::new();
-        if let Ok(albums) = b.run(&reads::PHOTO_ALBUMS, &Args::new().text("id", &self.id))
-            && !albums.rows.is_empty()
-        {
-            let titles: Vec<&str> = albums
-                .rows
-                .iter()
-                .map(|album| album.title.as_str())
-                .collect();
-            kept_in.push(blocks::fact(
-                &words::fact_albums(EN),
-                &titles.join(" · "),
-                wire::RoomFactKind::Text,
-            ));
-        }
-        if photo
-            .companion_blob
-            .as_deref()
-            .is_some_and(|blob| !blob.is_empty())
-        {
-            let paired = photo
-                .companion_media_type
-                .as_deref()
-                .filter(|m| !m.is_empty())
-                .map(format_name)
-                .unwrap_or_else(|| words::kind_photo(EN));
-            kept_in.push(blocks::fact(
-                &words::fact_paired_copy(EN),
-                &paired,
-                wire::RoomFactKind::Text,
-            ));
-        }
-        if !kept_in.is_empty() {
-            details_blocks.push(blocks::inline_facts(kept_in));
-        }
-        if let Ok(labels) = b.run(
-            &centraid_domain::apps::notes::NOTE_TAGS,
-            &Args::new().text("id", &self.id),
-        ) {
-            let organize = Handler::Open(super::organize::route(std::slice::from_ref(&self.id)));
-            let titles: Vec<&str> = labels.rows.iter().map(|tag| tag.title.as_str()).collect();
-            let chips = titles
-                .iter()
-                .map(|title| blocks::chip(title, wire::RoomTone::Neutral))
-                .collect();
-            let add = blocks::action(
-                &mut b.sel,
-                "fact/labels/add",
-                &words::tag_add(EN),
-                "Plus",
-                organize,
-            );
-            let spoken = if titles.is_empty() {
-                words::fact_tags(EN)
-            } else {
-                format!("{}: {}", words::fact_tags(EN), titles.join(" · "))
-            };
-            details_blocks.push(blocks::tags(
-                &mut b.sel,
-                "fact/labels",
-                chips,
-                Some(add),
-                &spoken,
-            ));
-        }
-        if let Ok(att) = b.run(
-            &entity_reads::ATTACHMENTS,
-            &Args::new().text("id", &self.id),
-        ) {
-            let items: Vec<_> = att
-                .rows
-                .iter()
-                .map(|item| {
-                    super::attachments::item(
+                    source,
+                    "fact/edited-from",
+                    Some(Handler::Open(format!("photos/photo/{source_id}"))),
+                    None,
+                )]));
+            }
+            if let (Some(place_id), Some(place_title)) =
+                (photo.place_id.as_deref(), photo.place_title.as_deref())
+            {
+                let place_menu = blocks::menu(
+                    "fact/place/menu",
+                    vec![blocks::menu_section(
+                        "",
+                        vec![
+                            blocks::menu_item(
+                                &mut b.sel,
+                                "fact/place/change",
+                                &words::place_change(EN),
+                                Handler::Open(format!("photos/photo/{}/place", self.id)),
+                            ),
+                            blocks::menu_item(
+                                &mut b.sel,
+                                "fact/place/remove",
+                                &words::place_remove(EN),
+                                Handler::Tag("place:remove".to_owned()),
+                            ),
+                        ]
+                        .into_iter()
+                        .chain(exact_location(photo.lat, photo.lon).map(|_| {
+                            blocks::menu_item(
+                                &mut b.sel,
+                                "fact/place/copy",
+                                &words::place_copy_exact(EN),
+                                Handler::Tag("place:copy".to_owned()),
+                            )
+                        }))
+                        .collect(),
+                    )],
+                    &mut b.sel,
+                );
+                let locality = b
+                    .run(&reads::PLACE_BY_ID, &Args::new().text("id", place_id))
+                    .ok()
+                    .and_then(|answer| answer.rows.into_iter().next())
+                    .and_then(|place| place.locality)
+                    .filter(|locality| !locality.trim().is_empty());
+                let here = b
+                    .run(&reads::PLACE_COUNTS, &Args::new())
+                    .ok()
+                    .and_then(|answer| {
+                        answer
+                            .rows
+                            .into_iter()
+                            .find(|tally| tally.place == place_id)
+                    })
+                    .map(|tally| words::photos_here(EN, u64::try_from(tally.count).unwrap_or(0)));
+                let place_line = locality
+                    .into_iter()
+                    .chain(here)
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                let place_line = if place_line.is_empty() {
+                    words::fact_place(EN)
+                } else {
+                    place_line
+                };
+                details_blocks.push(
+                    blocks::row(
                         &mut b.sel,
-                        item,
-                        Handler::Open(super::home::route_for_entity(&item.kind, &item.id)),
-                        "photos",
+                        "fact/place",
+                        place_title,
+                        Handler::Open(format!("photos/place/{place_id}")),
                     )
-                })
-                .collect();
-            let add_menu = super::attachments::add_menu(&mut b.sel);
-            details_blocks.push(blocks::attachments(items, Some(add_menu)));
-        }
+                    .meta(&place_line)
+                    .mark(blocks::glyph_mark("MapPin", "photos"))
+                    .menu_inline(place_menu)
+                    .into_block(),
+                );
+            }
+            let mut kept_in = Vec::new();
+            if let Ok(albums) = b.run(&reads::PHOTO_ALBUMS, &Args::new().text("id", &self.id))
+                && !albums.rows.is_empty()
+            {
+                let titles: Vec<&str> = albums
+                    .rows
+                    .iter()
+                    .map(|album| album.title.as_str())
+                    .collect();
+                kept_in.push(blocks::fact(
+                    &words::fact_albums(EN),
+                    &titles.join(" · "),
+                    wire::RoomFactKind::Text,
+                ));
+            }
+            if photo
+                .companion_blob
+                .as_deref()
+                .is_some_and(|blob| !blob.is_empty())
+            {
+                let paired = photo
+                    .companion_media_type
+                    .as_deref()
+                    .filter(|m| !m.is_empty())
+                    .map(format_name)
+                    .unwrap_or_else(|| words::kind_photo(EN));
+                kept_in.push(blocks::fact(
+                    &words::fact_paired_copy(EN),
+                    &paired,
+                    wire::RoomFactKind::Text,
+                ));
+            }
+            if !kept_in.is_empty() {
+                details_blocks.push(blocks::inline_facts(kept_in));
+            }
+            if let Ok(labels) = b.run(
+                &centraid_domain::apps::notes::NOTE_TAGS,
+                &Args::new().text("id", &self.id),
+            ) {
+                let organize =
+                    Handler::Open(super::organize::route(std::slice::from_ref(&self.id)));
+                let titles: Vec<&str> = labels.rows.iter().map(|tag| tag.title.as_str()).collect();
+                let chips = titles
+                    .iter()
+                    .map(|title| blocks::chip(title, wire::RoomTone::Neutral))
+                    .collect();
+                let add = blocks::action(
+                    &mut b.sel,
+                    "fact/labels/add",
+                    &words::tag_add(EN),
+                    "Plus",
+                    organize,
+                );
+                let spoken = if titles.is_empty() {
+                    words::fact_tags(EN)
+                } else {
+                    format!("{}: {}", words::fact_tags(EN), titles.join(" · "))
+                };
+                details_blocks.push(blocks::tags(
+                    &mut b.sel,
+                    "fact/labels",
+                    chips,
+                    Some(add),
+                    &spoken,
+                ));
+            }
+            if let Ok(att) = b.run(
+                &entity_reads::ATTACHMENTS,
+                &Args::new().text("id", &self.id),
+            ) {
+                let items: Vec<_> = att
+                    .rows
+                    .iter()
+                    .map(|item| {
+                        super::attachments::item(
+                            &mut b.sel,
+                            item,
+                            Handler::Open(super::home::route_for_entity(&item.kind, &item.id)),
+                            "photos",
+                        )
+                    })
+                    .collect();
+                let add_menu = super::attachments::add_menu(&mut b.sel);
+                details_blocks.push(blocks::attachments(items, Some(add_menu)));
+            }
 
-        details_blocks.push(super::person_links::section(
-            b,
-            &self.id,
-            super::person_links::Tie::Depicts,
-        ));
-        if let Ok(connected) = super::link_picker::connected(b, &self.id) {
-            details_blocks.extend(connected.linked);
-            details_blocks.extend(connected.mentioned);
-            details_blocks.extend(connected.unlinked);
-            details_blocks.extend(connected.around);
-        }
-
-        if let Ok(rev) = b.run(
-            &entity_reads::REVISION_HEAD,
-            &Args::new().text("id", &self.id),
-        ) && let Some(head) = rev.rows.first()
-            && head.count > 0
-        {
-            details_blocks.push(blocks::earlier_versions(
-                &mut b.sel,
-                u32::try_from(head.count).unwrap_or(u32::MAX),
-                Handler::Open(format!("photos/photo/{}/versions", self.id)),
+            details_blocks.push(super::person_links::section(
+                b,
+                &self.id,
+                super::person_links::Tie::Depicts,
             ));
-        }
+            if let Ok(connected) = super::link_picker::connected(b, &self.id) {
+                details_blocks.extend(connected.linked);
+                details_blocks.extend(connected.mentioned);
+                details_blocks.extend(connected.unlinked);
+                details_blocks.extend(connected.around);
+            }
 
-        if let Some(label) = photo.arrived_label.as_deref() {
-            let line = fill(&shared::origin_line(EN), &[("label", label)]);
-            details_blocks.push(blocks::origin(&mut b.sel, &line, None));
+            if let Ok(rev) = b.run(
+                &entity_reads::REVISION_HEAD,
+                &Args::new().text("id", &self.id),
+            ) && let Some(head) = rev.rows.first()
+                && head.count > 0
+            {
+                details_blocks.push(blocks::earlier_versions(
+                    &mut b.sel,
+                    u32::try_from(head.count).unwrap_or(u32::MAX),
+                    Handler::Open(format!("photos/photo/{}/versions", self.id)),
+                ));
+            }
+
+            if let Some(label) = photo.arrived_label.as_deref() {
+                let line = fill(&shared::origin_line(EN), &[("label", label)]);
+                details_blocks.push(blocks::origin(&mut b.sel, &line, None));
+            }
         }
 
         let star_act = if photo.starred {

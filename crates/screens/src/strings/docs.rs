@@ -11,6 +11,7 @@ catalog! {
     plain tab_browse = ("Browse", "Browse");
     plain tab_starred = ("Starred", "Starred");
     plain breadcrumb = ("{parent} › {child}", "{parent} › {child}");
+    plain library_meta = ("{file} · {date}", "{file} · {date}");
     plain folder_subtitle = ("{path} · {count}", "{path} · {count}");
     counted recents_count = ("Changed lately · 1 document in Docs", "Changed lately · {n} documents in Docs");
 

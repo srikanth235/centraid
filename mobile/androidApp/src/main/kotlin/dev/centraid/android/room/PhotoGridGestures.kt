@@ -48,6 +48,12 @@ import kotlin.math.roundToInt
 
 /** The pure parts of the Photos grid's touch behaviours, so they are tested without a screen. */
 internal object PhotoIndicatorMath {
+    /** Prefix sums for layout-item photo counts, including the zero-count start. */
+    fun countPrefix(counts: List<Int>): List<Int> = buildList(counts.size + 1) {
+        add(0)
+        counts.forEach { add(last() + it) }
+    }
+
     /** The photo, counted from the oldest of the whole library, a finger [fraction] down the track stands for. */
     fun libraryIndex(fraction: Float, total: Int): Int {
         if (total <= 0) return 0
@@ -202,8 +208,7 @@ internal fun PhotoStrip(
     onPage: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // Neighbours are narrow slivers; the current one is whole and ringed.
-    val small = 24.dp
+    val small = 48.dp
     val large = 52.dp
     val gap = 4.dp
     val density = LocalDensity.current
@@ -253,7 +258,7 @@ internal fun PhotoStrip(
                 Box(
                     Modifier
                         .width(side)
-                        .height(if (item.current) large else 40.dp)
+                        .height(if (item.current) large else 48.dp)
                         .clip(RoundedCornerShape(6.dp))
                         .background(tint.copy(alpha = 0.28f))
                         .then(

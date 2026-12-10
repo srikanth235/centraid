@@ -20,9 +20,9 @@ name: search-chat
 - assertVisible:
     id: "room-chat/threads"
 - tapOn:
-    id: "band/search"
+    id: "band[-/]search"
 - tapOn:
-    id: "search"
+    id: "search/input/.*"
 - inputText: "meeting"
 - assertVisible:
     id: "thread/43268b44-6247-7599-853a-b80cfff7a81f"

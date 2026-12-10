@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.zIndex
+import androidx.compose.ui.unit.Dp
 import centraid.core.v1.RoomChange
 import centraid.core.v1.RoomRow
 import dev.centraid.android.kit.RowLift
@@ -34,12 +35,17 @@ internal fun droppedBefore(ids: List<String>, heights: List<Int>, from: Int, dra
 
 /** A group of rows where the ones Rust marks movable are lifted by a long press and dragged. */
 @Composable
-internal fun ReorderRows(rows: List<RoomRow>, onChange: (RoomChange) -> Unit, row: @Composable (Int, RowLift?) -> Unit) {
+internal fun ReorderRows(
+    rows: List<RoomRow>,
+    onChange: (RoomChange) -> Unit,
+    rowSpacing: Dp = GROUP_GAP,
+    row: @Composable (Int, RowLift?) -> Unit,
+) {
     val heights = remember(rows.size) { mutableStateListOf<Int>().apply { repeat(rows.size) { add(0) } } }
     var lifted by remember { mutableIntStateOf(-1) }
     var dragged by remember { mutableFloatStateOf(0f) }
     var seq by remember { mutableIntStateOf(0) }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(GROUP_GAP)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(rowSpacing)) {
         rows.forEachIndexed { index, item ->
             val lift = if (item.move_selector_id.isEmpty()) {
                 null

@@ -21,9 +21,9 @@ name: agenda-task-from-search
     timeout: 5000
 - launchApp
 - tapOn:
-    id: "band/search"
+    id: "band[-/]search"
 - tapOn:
-    id: "search"
+    id: "search/input/.*"
 - inputText: "Flow task"
 - extendedWaitUntil:
     visible:
@@ -46,9 +46,9 @@ name: agenda-task-from-search
 - tapOn:
     id: "tile/reminders"
 - tapOn:
-    id: "band/search"
+    id: "band[-/]search"
 - tapOn:
-    id: "search"
+    id: "search/input/.*"
 - inputText: "Flow task"
 - extendedWaitUntil:
     visible: "Flow task"
