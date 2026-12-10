@@ -133,7 +133,7 @@ pub fn line(
             sentence: words::backup_line_frozen(locale),
             detail: words::backup_detail_frozen(locale),
             status: words::backup_status_frozen(locale),
-            tone: Tone::Urgent as i32,
+            tone: Tone::Attention as i32,
             ..Default::default()
         });
     }

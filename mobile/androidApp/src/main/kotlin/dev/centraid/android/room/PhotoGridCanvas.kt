@@ -130,6 +130,20 @@ internal fun rememberResolvedPath(ref: String?): String? {
     return path
 }
 
+/**
+ * The refs whose original is still coming back, so the path drawn for them is the preview standing
+ * in. A ref that leaves this set is resolved again, which is how the original replaces its preview.
+ */
+internal fun comingRefs(grid: RoomPhotoGrid): Set<String> = buildSet {
+    grid.sections.forEach { section ->
+        section.tiles.forEach { tile ->
+            if (tile.original_coming) tile.thumb?.ref?.takeIf(String::isNotEmpty)?.let(::add)
+        }
+    }
+    grid.viewer?.takeIf { it.original_note.isNotEmpty() }?.current?.thumb?.ref
+        ?.takeIf(String::isNotEmpty)?.let(::add)
+}
+
 internal val LocalRoomPhotoGridStateHolder = compositionLocalOf<SaveableStateHolder?> { null }
 
 /** Keeps only photo-grid scroll state for instances that remain on a Rust-owned room stack. */
@@ -192,14 +206,19 @@ internal fun PhotoGridCanvas(
             viewer?.strip?.mapNotNullTo(this) { item -> item.thumb?.ref?.takeIf(String::isNotEmpty) }
         }.distinct()
     }
+    val coming = remember(grid.sections, viewer) { comingRefs(grid) }
     var resolvedPaths by remember(resolver.scopeKey) { mutableStateOf<Map<String, String>>(emptyMap()) }
-    LaunchedEffect(resolver.scopeKey, refs) {
-        resolvedPaths = resolvedPaths.filterKeys(refs.toHashSet()::contains)
+    var resolvedComing by remember(resolver.scopeKey) { mutableStateOf<Set<String>>(emptySet()) }
+    LaunchedEffect(resolver.scopeKey, refs, coming) {
+        val wanted = refs.toHashSet()
+        val landed = resolvedComing - coming
+        resolvedPaths = resolvedPaths.filterKeys { it in wanted && it !in landed }
+        resolvedComing = coming
     }
 
     if (viewer != null) {
         val viewerRefs = refs.filter(::shouldResolvePhotoReference)
-        LaunchedEffect(resolver.scopeKey, viewerRefs) {
+        LaunchedEffect(resolver.scopeKey, viewerRefs, coming) {
             if (resolver.scopeKey.isNotEmpty()) {
                 val missing = viewerRefs.filterNot(resolvedPaths::containsKey)
                 if (missing.isNotEmpty()) {

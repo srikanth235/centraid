@@ -1637,7 +1637,7 @@ message RoomPhotoTile {
   // A picker tile whose photo is already in the album: a muted check on a dimmed tile, not a pick.
   bool existing = 9;
   // A restore has brought this photo's preview back but not its original yet: a small down arrow
-  // in a light circle at the tile's lower leading corner.
+  // in a light circle at the tile's lower trailing corner.
   bool original_coming = 10;
 }
 

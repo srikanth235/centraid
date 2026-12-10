@@ -696,12 +696,18 @@ impl Backup {
                     &[("size", &bytes(destination.held_bytes))],
                 )
             }),
-            Some(states::standing_words(locale, destination)).filter(|said| !said.is_empty()),
+            states::refused_behind(locale, destination),
         ]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
         .join(" \u{b7} ");
+        let standing = states::standing_words(locale, destination);
+        let held_and_standing = [held.as_str(), &standing]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" \u{b7} ");
         // THE NOTES under it, a field of their own: an old backup that cannot be read, a piece
         // sent again, deletes held for a week (#1191, B16).
         let undo_label = if states::can_undo(destination) {
@@ -717,7 +723,7 @@ impl Backup {
             String::new()
         };
         let notes = states::notes(locale, zone, destination);
-        let accessibility_label = [label.as_str(), &held, &backed_up, &detail]
+        let accessibility_label = [label.as_str(), &held_and_standing, &backed_up, &detail]
             .into_iter()
             .chain(notes.iter().map(String::as_str))
             .filter(|part| !part.is_empty())
@@ -734,6 +740,8 @@ impl Backup {
             undo_label,
             attention: destination.pair_again,
             open: Some(routes::device(&destination.gateway_id)),
+            standing_warns: states::standing_warns(destination),
+            standing,
         }
     }
 
