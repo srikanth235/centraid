@@ -403,6 +403,60 @@ fn save_zoom(door: &dyn Door, zoom: wire::RoomPhotoZoom) {
     let _ = door.device_put(VIEW_PREF_KEY, &payload);
 }
 
+struct Restoring {
+    sentence: String,
+    coming: BTreeSet<String>,
+}
+
+fn restoring<'a>(
+    door: &dyn Door,
+    photos: impl Iterator<Item = (&'a str, &'a str)>,
+) -> Option<Restoring> {
+    let mut owners: BTreeMap<[u8; 32], Vec<&str>> = BTreeMap::new();
+    for (id, blob) in photos {
+        if let Some(hash) = centraid_vault::blob::decode_hash(blob) {
+            owners.entry(hash).or_default().push(id);
+        }
+    }
+    let answer = match door
+        .call(&wire::Request {
+            kind: Some(wire::request::Kind::RestoreState(
+                wire::RestoreStateRequest {
+                    content_hashes: owners.keys().map(|hash| hash.to_vec()).collect(),
+                },
+            )),
+        })
+        .ok()?
+        .kind
+    {
+        Some(wire::response::Kind::RestoreState(answer)) => answer,
+        _ => return None,
+    };
+    let sentence = crate::backup::line::restore_sentence(EN, &answer.progress?)?;
+    let coming = answer
+        .not_back
+        .iter()
+        .filter_map(|hash| <[u8; 32]>::try_from(hash.as_slice()).ok())
+        .filter_map(|hash| owners.get(&hash))
+        .flatten()
+        .map(|id| (*id).to_owned())
+        .collect();
+    Some(Restoring { sentence, coming })
+}
+
+fn mark_original_coming(sections: &mut [wire::RoomPhotoSection], coming: &BTreeSet<String>) {
+    for tile in sections
+        .iter_mut()
+        .flat_map(|section| section.tiles.iter_mut())
+    {
+        let id = tile.thumb.as_ref().map_or("", |thumb| thumb.r#ref.as_str());
+        if coming.contains(id) {
+            tile.original_coming = true;
+            tile.a11y_label = format!("{}. {}", tile.a11y_label, words::original_coming_tile(EN));
+        }
+    }
+}
+
 fn unconfirmed_hashes(door: &dyn Door, blobs: impl Iterator<Item = [u8; 32]>) -> Vec<Vec<u8>> {
     let hashes: Vec<_> = blobs
         .map(|hash| hash.to_vec())
@@ -765,6 +819,7 @@ fn build_photo_sections(
             selected: is_picked(id),
             a11y_label: label,
             existing: false,
+            original_coming: false,
         });
     }
     let mut sections: Vec<wire::RoomPhotoSection> = grouped
@@ -827,6 +882,7 @@ fn detail_tile(
         selected,
         a11y_label: label,
         existing: false,
+        original_coming: false,
     }
 }
 
@@ -1291,6 +1347,7 @@ impl RoomScreen for LibraryPage {
 
         let mut content = Vec::new();
         let mut total = 0_u32;
+        let mut restore_line = None;
         if !term.is_empty() {
             content = search_content(b, &term, selecting);
             if content.is_empty() {
@@ -1347,10 +1404,17 @@ impl RoomScreen for LibraryPage {
             } else {
                 zoom
             };
-            let sections =
+            let mut sections =
                 build_photo_sections(&mut b.sel, &rows, grouped_by, true, selecting, |id| {
                     b.ui.is_picked(id)
                 });
+            if let Some(restoring) = restoring(
+                b.door,
+                rows.iter().map(|row| (row.id.as_str(), row.blob.as_str())),
+            ) {
+                mark_original_coming(&mut sections, &restoring.coming);
+                restore_line = Some(restoring.sentence);
+            }
             let next_page = if answer.next.is_some() {
                 b.sel.on("grid/more", Handler::NextPage("grid".to_owned()))
             } else {
@@ -1390,7 +1454,9 @@ impl RoomScreen for LibraryPage {
             }));
         }
 
-        let count_line = if total > 0 && !selecting {
+        let count_line = if let Some(sentence) = restore_line.filter(|_| !selecting) {
+            sentence
+        } else if total > 0 && !selecting {
             words::photos_count(EN, u64::from(total))
         } else {
             String::new()
@@ -2054,6 +2120,25 @@ impl RoomScreen for PhotoViewer {
             },
         ];
 
+        let coming = restoring(
+            b.door,
+            std::iter::once((photo.id.as_str(), photo.blob.as_str())),
+        )
+        .is_some_and(|restoring| restoring.coming.contains(&photo.id));
+        let (original_note, original_load) = if coming {
+            (
+                words::original_coming_note(EN),
+                Some(blocks::action(
+                    &mut b.sel,
+                    "viewer/original-load",
+                    &words::original_coming_load(EN),
+                    "",
+                    Handler::Tag("original:load".to_owned()),
+                )),
+            )
+        } else {
+            (String::new(), None)
+        };
         let tile_selector_id = format!("tile/{}", self.id);
         b.sel
             .on(&tile_selector_id, Handler::Tag("photo:page".to_owned()));
@@ -2067,6 +2152,8 @@ impl RoomScreen for PhotoViewer {
             menu: Some(menu.clone()),
             details: details_blocks,
             info: Some(info::build(b, &self.id, &photo, &local)),
+            original_note,
+            original_load,
             details_open: self.details_open,
             slideshow: false,
             toolbar,
@@ -2211,7 +2298,7 @@ impl RoomScreen for PhotoViewer {
                 }
             }
             "send-copy" => send_copy(e, &self.id),
-            "download" => {
+            "download" | "original:load" => {
                 let reader = match e.door.reader() {
                     Ok(reader) => reader,
                     Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
@@ -2383,6 +2470,8 @@ impl RoomScreen for SlideshowStage {
                 strip: Vec::new(),
                 owns_chrome: false,
                 info: None,
+                original_note: String::new(),
+                original_load: None,
             }),
             ..Default::default()
         });
@@ -2803,6 +2892,7 @@ impl RoomScreen for AddPhotosToAlbum {
                     selected,
                     a11y_label: a11y,
                     existing: already,
+                    original_coming: false,
                 });
             }
             let next_page_selector_id = if library.next.is_some() {
@@ -4924,5 +5014,144 @@ mod free_space_tests {
             .is_none()
         );
         assert!(confirmed_deleted_items(&items, &["asset-2#still".to_owned()]).is_none());
+    }
+}
+
+#[cfg(test)]
+mod restoring_tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    struct RestoreDoor {
+        answer: wire::RestoreStateResponse,
+        asked: Mutex<Vec<Vec<Vec<u8>>>>,
+    }
+
+    impl Door for RestoreDoor {
+        fn undo_generation(&self) -> u64 {
+            0
+        }
+
+        fn act(&self, _act: &Act) -> Result<super::super::door::Done, super::super::door::Refused> {
+            unreachable!("asking what a restore owes does not act")
+        }
+
+        fn undo(&self) -> Result<super::super::door::Done, super::super::door::Refused> {
+            unreachable!("asking what a restore owes does not undo")
+        }
+
+        fn now_ms(&self) -> i64 {
+            0
+        }
+
+        fn call(
+            &self,
+            request: &wire::Request,
+        ) -> Result<wire::Response, super::super::door::Refused> {
+            let Some(wire::request::Kind::RestoreState(asked)) = &request.kind else {
+                unreachable!("only the restore state is asked");
+            };
+            self.asked
+                .lock()
+                .unwrap()
+                .push(asked.content_hashes.clone());
+            Ok(wire::Response {
+                kind: Some(wire::response::Kind::RestoreState(self.answer.clone())),
+            })
+        }
+    }
+
+    fn door(progress: Option<wire::RestoreProgress>, not_back: Vec<Vec<u8>>) -> RestoreDoor {
+        RestoreDoor {
+            answer: wire::RestoreStateResponse { progress, not_back },
+            asked: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn photos() -> Vec<(String, String)> {
+        vec![
+            ("a".to_owned(), "11".repeat(32)),
+            ("b".to_owned(), "22".repeat(32)),
+            ("c".to_owned(), "11".repeat(32)),
+            ("d".to_owned(), "not a hash".to_owned()),
+        ]
+    }
+
+    fn originals(back: u64) -> Option<wire::RestoreProgress> {
+        Some(wire::RestoreProgress {
+            previews_total: 1_282,
+            previews_back: 1_282,
+            originals_total: 1_282,
+            originals_back: back,
+        })
+    }
+
+    #[test]
+    fn a_restore_names_its_count_and_every_photo_whose_original_is_owed() {
+        let door = door(originals(410), vec![vec![0x11; 32]]);
+        let photos = photos();
+        let owed = restoring(
+            &door,
+            photos.iter().map(|(id, blob)| (id.as_str(), blob.as_str())),
+        )
+        .expect("a restore is under way");
+        assert_eq!(owed.sentence, "Restoring photos. 410 of 1,282 back.");
+        assert_eq!(
+            owed.coming.iter().map(String::as_str).collect::<Vec<_>>(),
+            ["a", "c"],
+            "both photos of the owed original, and not the one that is back"
+        );
+        assert_eq!(
+            *door.asked.lock().unwrap(),
+            vec![vec![vec![0x11; 32], vec![0x22; 32]]],
+            "one ask, each original once"
+        );
+
+        let mut sections = vec![wire::RoomPhotoSection {
+            tiles: ["a", "b"]
+                .into_iter()
+                .map(|id| wire::RoomPhotoTile {
+                    thumb: Some(wire::RoomThumb {
+                        r#ref: id.to_owned(),
+                        ..Default::default()
+                    }),
+                    a11y_label: "Wed 4 Nov".to_owned(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        }];
+        mark_original_coming(&mut sections, &owed.coming);
+        let tiles = &sections[0].tiles;
+        assert!(tiles[0].original_coming && !tiles[1].original_coming);
+        assert_eq!(tiles[0].a11y_label, "Wed 4 Nov. Original still coming back");
+        assert_eq!(tiles[1].a11y_label, "Wed 4 Nov");
+    }
+
+    #[test]
+    fn previews_are_said_first_and_nothing_is_said_once_everything_is_back() {
+        let previews = door(
+            Some(wire::RestoreProgress {
+                previews_total: 1_240,
+                previews_back: 312,
+                originals_total: 1_282,
+                originals_back: 0,
+            }),
+            Vec::new(),
+        );
+        let owed = restoring(&previews, std::iter::empty()).expect("previews are owed");
+        assert_eq!(owed.sentence, "Restoring previews. 312 of 1,240 back.");
+        assert!(owed.coming.is_empty());
+
+        let photos = photos();
+        let each = |door: &RestoreDoor| {
+            restoring(
+                door,
+                photos.iter().map(|(id, blob)| (id.as_str(), blob.as_str())),
+            )
+            .is_none()
+        };
+        assert!(each(&door(originals(1_282), Vec::new())), "all back");
+        assert!(each(&door(None, Vec::new())), "no restore");
     }
 }
