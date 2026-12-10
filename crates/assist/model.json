@@ -2,10 +2,10 @@
   "current": {
     "protocol_hash": "9be3bdb6fdc0a0b27d9b41c4ac9841b01852a091920c2ee0de183625ee8b03b2",
     "base": {
-      "url": "https://huggingface.co/ggml-org/Qwen3.5-0.8B-GGUF/resolve/8fea620810c4afa23dd6443f999a48574c1611a3/Qwen3.5-0.8B-Q4_0.gguf",
-      "file_name": "Qwen3.5-0.8B-Q4_0.gguf",
-      "sha256": "57d1997790d1744fba5b40a7317df71ea5e2acee28c47e78f0cce39c0703f8cf",
-      "bytes": 563036064,
+      "url": "https://huggingface.co/srikanth235/centraid-assist-weights/resolve/1f3643163366ec3e2d27252611f8cd8e439debb3/Qwen3.5-0.8B-Q4_0-embq4k.gguf",
+      "file_name": "Qwen3.5-0.8B-Q4_0-embq4k.gguf",
+      "sha256": "d91bde48ce8ba781ed757cfd35373081f4e8c497219b1da10fda06fbbd24f1c6",
+      "bytes": 435896224,
       "special_tokens": [
         "</think>",
         "</tool_call>",
@@ -44,12 +44,32 @@
       "special_tokens_source": "file"
     },
     "mmproj": {
-      "url": "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0/mmproj-F16.gguf",
+      "url": "https://huggingface.co/srikanth235/centraid-assist-weights/resolve/1f3643163366ec3e2d27252611f8cd8e439debb3/Qwen3.5-0.8B-mmproj-F16.gguf",
       "file_name": "Qwen3.5-0.8B-mmproj-F16.gguf",
       "sha256": "56e4c6cfe73b0c82e3e82bc518d7591997e61d81f723fc41a586f4fa69ea2453",
       "bytes": 204987232
     },
-    "adapter": null
+    "adapter": {
+      "asset": {
+        "url": "https://huggingface.co/srikanth235/centraid-assist-weights/resolve/1f3643163366ec3e2d27252611f8cd8e439debb3/centraid-meta-lora-v8.gguf",
+        "file_name": "centraid-meta-lora-v8.gguf",
+        "sha256": "3b700ad346fea9099c2326eeb5826cf2972ecb10958555068b29283ec5217ba1",
+        "bytes": 20469120
+      },
+      "dataset_tag": "srikanth235/centraid-assist-data@v8",
+      "dataset_sha256": "4d69d15f8111faaf69fede4f4be1187f0772489141456abb63bfddd2d6992b0e",
+      "heldout_tag": "srikanth235/centraid-assist-heldout@v8",
+      "trained_catalog_hash": "09cc985b2a71fa4cbcf6cb5150dccc4b877ac9c42aba348d0414d41e5d0e7dde",
+      "protocol_hash": "9be3bdb6fdc0a0b27d9b41c4ac9841b01852a091920c2ee0de183625ee8b03b2",
+      "base_sha256": "d91bde48ce8ba781ed757cfd35373081f4e8c497219b1da10fda06fbbd24f1c6",
+      "git_commit": "fd5e9e583ea1c84cc5ff2a3adf85a931eee8f8d7",
+      "seed": 42,
+      "eval": {
+        "id_em": 0.95,
+        "unseen_em": 0.95,
+        "schema_mutation_em": 1.0
+      }
+    }
   },
   "compatible": []
 }
