@@ -623,7 +623,7 @@ private fun PhotoTileCell(
                     .padding(start = 6.dp, top = 6.dp, bottom = 6.dp, end = if (tile.selected || tile.existing) 36.dp else 6.dp)
                     .size(22.dp)
                     .clip(CircleShape)
-                    .background(Surface.page.copy(alpha = 0.8f))
+                    .background(Surface.card.copy(alpha = 0.8f))
                     .testTag("${tile.selector_id}-original-coming"),
                 contentAlignment = Alignment.Center,
             ) {
