@@ -36,3 +36,7 @@ cd mobile/iosApp && export CENTRAID_IOS_DEPLOYMENT_TARGET=$(cat ../ios-deploymen
 xcodegen generate && xcodebuild -scheme Centraid -destination 'generic/platform=iOS' build
 maestro test ../maestro/flows
 ```
+
+## Android audit follow-up
+
+[LeEco audit results](leeco-audit.md) record the current fixes, device checks, design comparisons and interaction measurements.
