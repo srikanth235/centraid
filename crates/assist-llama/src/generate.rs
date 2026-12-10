@@ -190,6 +190,21 @@ fn longest(stop: &[String]) -> usize {
     stop.iter().map(String::len).max().unwrap_or(0)
 }
 
+fn in_quoted_string(text: &str) -> bool {
+    let mut in_quote = false;
+    let mut escaped = false;
+    for ch in text.chars() {
+        if escaped {
+            escaped = false;
+        } else if ch == '\\' && in_quote {
+            escaped = true;
+        } else if ch == '"' {
+            in_quote = !in_quote;
+        }
+    }
+    in_quote
+}
+
 enum Segment<T> {
     Text(Vec<T>),
     Image,
@@ -351,6 +366,7 @@ pub(crate) fn run_observed<B: Backend>(
         }
         if let (Some(prob), Some((second_token, second_prob))) = (sampled.prob, sampled.runner_up)
             && prob < DECISION_PROB_THRESHOLD
+            && !in_quoted_string(&text)
             && lowest_low_margin.is_none_or(|prev| prob < prev)
         {
             lowest_low_margin = Some(prob);
@@ -1056,6 +1072,46 @@ mod tests {
             fake.stats.snapshot().text_prefill_count,
             prefills_before_branch,
             "checkpoint branch must perform zero second prompt prefill"
+        );
+    }
+
+    #[test]
+    fn checkpoint_skips_low_margin_tokens_inside_quoted_string() {
+        let mut fake = WarmFake::new();
+        let req = base_request("done");
+        let mut samples = Vec::new();
+        for b in br#"do(t="buy "# {
+            samples.push(SampleResult {
+                token: u16::from(*b),
+                prob: Some(0.99),
+                runner_up: None,
+            });
+        }
+        samples.push(SampleResult {
+            token: u16::from(b'x'),
+            prob: Some(0.55),
+            runner_up: Some((u16::from(b'y'), 0.44)),
+        });
+        for b in br#"")"# {
+            samples.push(SampleResult {
+                token: u16::from(*b),
+                prob: Some(0.99),
+                runner_up: None,
+            });
+        }
+        samples.push(SampleResult {
+            token: END,
+            prob: Some(0.99),
+            runner_up: None,
+        });
+
+        fake.load_script(samples, &req);
+        let out = run(&mut fake, &req, &mut |_| {}).unwrap();
+        assert_eq!(out.text, r#"do(t="buy x")"#);
+        assert_eq!(out.decision_prob, Some(0.99));
+        assert!(
+            fake.checkpoint.is_none(),
+            "must not snapshot inside quoted string"
         );
     }
 }

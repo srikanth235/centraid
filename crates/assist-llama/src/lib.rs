@@ -29,8 +29,8 @@ pub const ON_SIMULATOR: bool = cfg!(all(
     any(target_abi = "sim", target_arch = "x86_64")
 ));
 
-/// Default context window (8192 tokens).
-pub const DEFAULT_CONTEXT: u32 = 8192;
+/// Default context window (4096 tokens).
+pub const DEFAULT_CONTEXT: u32 = 4096;
 
 /// Engine configuration for the target device.
 #[derive(Debug, Clone)]
@@ -48,7 +48,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             context: DEFAULT_CONTEXT,
-            chunk: 128,
+            chunk: 512,
             gpu_layers: if cfg!(target_vendor = "apple") && !ON_SIMULATOR {
                 999
             } else {
@@ -68,6 +68,14 @@ impl Config {
         self.threads.unwrap_or_else(|| {
             let cores = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
             i32::try_from(cores.min(4)).unwrap_or(4)
+        })
+    }
+
+    #[must_use]
+    pub fn batch_threads(&self) -> i32 {
+        self.threads.unwrap_or_else(|| {
+            let cores = std::thread::available_parallelism().map_or(6, std::num::NonZero::get);
+            i32::try_from(cores.min(6)).unwrap_or(6)
         })
     }
 }
@@ -173,19 +181,32 @@ mod tests {
         const FULL_ATTENTION_LAYERS: u64 = 6;
         const KV_HEADS: u64 = 2;
         const HEAD_DIM: u64 = 256;
-        const F16: u64 = 2;
+        const Q8_0_ELEMS: u64 = 32;
+        const Q8_0_BYTES: u64 = 34;
         const LINEAR_LAYERS: u64 = 18;
         const RECURRENT: u64 = 16 * 128 * 128 * 4;
         const CONVOLUTION: u64 = 3 * 6144 * 4;
+        const PINNED_SEQ_SLOTS: u64 = 2;
         const MIB: u64 = 1 << 20;
 
-        let per_token = FULL_ATTENTION_LAYERS * 2 * KV_HEADS * HEAD_DIM * F16;
-        assert_eq!(per_token, 12 * 1024, "12 KiB a token");
-        let grown = per_token * u64::from(Config::default().context);
-        let fixed = LINEAR_LAYERS * (RECURRENT + CONVOLUTION);
-        assert_eq!(grown, 96 * MIB, "at 8192 tokens");
-        assert!(fixed < 20 * MIB, "{fixed} bytes");
-        assert!((grown + fixed) / MIB < 120, "{} MiB", (grown + fixed) / MIB);
+        let f16_kv_bytes = FULL_ATTENTION_LAYERS
+            * 2
+            * KV_HEADS
+            * HEAD_DIM
+            * 2
+            * u64::from(Config::default().context);
+        let q8_kv_bytes = f16_kv_bytes * Q8_0_BYTES / (2 * Q8_0_ELEMS);
+        let recurrent_bytes = PINNED_SEQ_SLOTS * LINEAR_LAYERS * (RECURRENT + CONVOLUTION);
+        assert!(q8_kv_bytes <= 26 * MIB, "Q8_0 KV {q8_kv_bytes} bytes");
+        assert!(
+            recurrent_bytes < 40 * MIB,
+            "recurrent {recurrent_bytes} bytes"
+        );
+        assert!(
+            (q8_kv_bytes + recurrent_bytes) / MIB < 70,
+            "{} MiB",
+            (q8_kv_bytes + recurrent_bytes) / MIB
+        );
     }
 
     #[test]
@@ -194,6 +215,7 @@ mod tests {
         assert_eq!(config.context, DEFAULT_CONTEXT);
         assert!(config.chunk > 0 && config.chunk <= config.context);
         assert!((1..=4).contains(&config.threads()));
+        assert!((1..=6).contains(&config.batch_threads()));
         assert_eq!(
             config.gpu_layers > 0,
             cfg!(target_vendor = "apple") && !ON_SIMULATOR
