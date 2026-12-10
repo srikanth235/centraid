@@ -1,5 +1,8 @@
 package dev.centraid.android.room
 
+import dev.centraid.android.kit.KitMenu
+import dev.centraid.android.kit.KitMenuItem
+import dev.centraid.android.kit.KitMenuCheck
 import dev.centraid.android.kit.OutlineButton
 import androidx.compose.ui.graphics.compositeOver
 import dev.centraid.android.kit.RowLift
@@ -29,8 +32,6 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -1294,14 +1295,14 @@ internal fun RoomChoiceBlock(
                         )
                         CentraidIcon("ChevronDown", tint = Surface.ink, size = 12.dp)
                     }
-                    DropdownMenu(
+                    KitMenu(
                         expanded = expanded,
                         onDismissRequest = { expanded = false },
                         modifier = Modifier.menuTestIds(),
                         containerColor = Surface.card,
                     ) {
                         choice.options.forEach { option ->
-                            DropdownMenuItem(
+                            KitMenuItem(
                                 text = { Text(option.label, color = Surface.ink) },
                                 leadingIcon = {
                                     if (option.selected) {
@@ -1369,14 +1370,14 @@ internal fun RoomChoiceBlock(
                             CentraidIcon("ChevronDown", tint = Surface.meta, size = 14.dp)
                         }
                     }
-                    DropdownMenu(
+                    KitMenu(
                         expanded = expanded,
                         onDismissRequest = { expanded = false },
                         modifier = Modifier.menuTestIds(),
                         containerColor = Surface.card,
                     ) {
                         choice.options.forEach { option ->
-                            DropdownMenuItem(
+                            KitMenuItem(
                                 text = { Text(option.label, color = Surface.ink) },
                                 leadingIcon = {
                                     if (option.selected) {
@@ -2227,7 +2228,7 @@ internal fun RoomDropdownMenu(
         }
         return
     }
-    DropdownMenu(
+    KitMenu(
         expanded = expanded,
         onDismissRequest = {
             activeSubmenu = null
@@ -2238,14 +2239,15 @@ internal fun RoomDropdownMenu(
     ) {
         val sub = activeSubmenu
         if (sub != null) {
-            DropdownMenuItem(
+            KitMenuItem(
                 text = { Text(sub.label, style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold), color = Surface.ink) },
                 leadingIcon = { CentraidIcon("ChevronLeft", tint = Surface.meta, size = 16.dp) },
                 onClick = { activeSubmenu = null },
             )
             RoomHairline()
+            val subChoice = sub.submenu.any { it.checked }
             sub.submenu.forEach { child ->
-                RoomDropdownItem(child, onTap = {
+                RoomDropdownItem(child, choice = subChoice, onTap = {
                     activeSubmenu = null
                     onTap(child.selector_id)
                 }, onOpenSubmenu = {})
@@ -2261,9 +2263,11 @@ internal fun RoomDropdownMenu(
                         Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                     )
                 }
+                val choice = section.items.any { it.checked }
                 section.items.forEach { item ->
                     RoomDropdownItem(
                         item = item,
+                        choice = choice,
                         onTap = { onTap(item.selector_id) },
                         onOpenSubmenu = { activeSubmenu = item },
                     )
@@ -2274,13 +2278,14 @@ internal fun RoomDropdownMenu(
 }
 
 @Composable
-private fun RoomDropdownItem(
+internal fun RoomDropdownItem(
     item: RoomMenuItem,
+    choice: Boolean = false,
     onTap: () -> Unit,
     onOpenSubmenu: () -> Unit,
 ) {
     val hasSub = item.submenu.isNotEmpty()
-    DropdownMenuItem(
+    KitMenuItem(
         text = {
             Column(Modifier.padding(vertical = 4.dp)) {
                 Text(
@@ -2299,7 +2304,7 @@ private fun RoomDropdownItem(
             }
         },
         leadingIcon = when {
-            item.checked -> ({ CentraidIcon("Check", tint = Surface.ink, size = 16.dp) })
+            choice -> ({ KitMenuCheck(item.checked) })
             item.icon.isNotEmpty() -> ({ CentraidIcon(item.icon, tint = if (item.destructive) StateColor.Red.text else Surface.ink, size = 16.dp) })
             else -> null
         },

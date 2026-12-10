@@ -1,10 +1,10 @@
 package dev.centraid.android.room
 
+import dev.centraid.android.kit.KitMenu
+import dev.centraid.android.kit.KitMenuItem
 import dev.centraid.android.kit.IconKey
 import dev.centraid.android.kit.bandGround
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -612,7 +612,7 @@ private fun NoteFormattingBar(
             FormatIconKey("ListChecks", MarkdownFormatAction.CHECKLIST, "$selectorId-fmt-checklist", onAction)
             Box {
                 IconKeyText("Aa", KitWords.NOTE_FORMAT_STYLE, "$selectorId-fmt-style") { styles = true }
-                DropdownMenu(expanded = styles, onDismissRequest = { styles = false }) {
+                KitMenu(expanded = styles, onDismissRequest = { styles = false }) {
                     listOf(
                         MarkdownFormatAction.HEADING,
                         MarkdownFormatAction.BULLET,
@@ -621,7 +621,7 @@ private fun NoteFormattingBar(
                         MarkdownFormatAction.CODE,
                         MarkdownFormatAction.WIKI_LINK,
                     ).forEach { action ->
-                        DropdownMenuItem(
+                        KitMenuItem(
                             text = { KitText(action.label, KitType.Row, Surface.ink) },
                             onClick = {
                                 styles = false

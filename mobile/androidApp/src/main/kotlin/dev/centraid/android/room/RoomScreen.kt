@@ -1,5 +1,6 @@
 package dev.centraid.android.room
 
+import dev.centraid.android.kit.BandKey
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import centraid.core.v1.RoomCrumb
@@ -39,8 +40,6 @@ import androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalBottomSheetProperties
@@ -486,6 +485,18 @@ private fun RoomStandardLayout(
             }
             if (letters.size > 1 && !rememberLargestText()) {
                 RoomIndexRail(letters, listState, Modifier.align(Alignment.CenterEnd))
+            }
+            if (!photoLibrary && listState.canScrollBackward) {
+                // WHAT SCROLLS UNDER THE HEADER FADES INTO IT (#1284), never a hard cut at its edge.
+                val ground = if (room.plain_page || isPlainList(room)) Surface.plainPage else Surface.page
+                Box(
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(24.dp)
+                        .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(ground, ground.copy(alpha = 0f))))
+                        .testTag("room-header-fade"),
+                )
             }
             if (photoLibrary) {
                 Box(
@@ -954,13 +965,15 @@ internal fun RoomFilterSlot(
     modifier: Modifier = Modifier,
 ) {
     var open by remember { mutableStateOf(false) }
+    var sheetOpen by remember { mutableStateOf(false) }
+    val opensSheetItself = filter.filters != null && filter.menu?.sections.isNullOrEmpty()
     val accent = appAccent("")
     Box(modifier) {
         Box(
             Modifier
                 .size(KitGeometry.ROW_MIN)
                 .clip(CircleShape)
-                .clickable { open = true }
+                .clickable { if (opensSheetItself) sheetOpen = true else open = true }
                 .testTag(filter.menu?.selector_id?.ifEmpty { "room-filter" } ?: "room-filter")
                 .clearAndSetSemantics {
                     contentDescription = KitWords.FILTER
@@ -975,64 +988,38 @@ internal fun RoomFilterSlot(
             }
             Box(Modifier.size(38.dp).then(plate), contentAlignment = Alignment.Center) {
                 CentraidIcon(
-                    iconKey = filter.icon.ifEmpty { "Filter" },
+                    iconKey = "Filter",
                     tint = if (filter.filtering) accent.onFill else Surface.ink,
                     size = 18.dp,
                     solid = filter.filtering,
                 )
             }
         }
-        DropdownMenu(
-            expanded = open,
-            onDismissRequest = { open = false },
-            modifier = Modifier.menuTestIds().testTag("room-filter-menu"),
-            containerColor = Surface.card,
-        ) {
-            if (filter.filtering && filter.clear_selector_id.isNotEmpty()) {
-                DropdownMenuItem(
-                    text = { Text(KitWords.CLEAR_FILTERS, color = Surface.ink) },
-                    onClick = {
-                        open = false
-                        onTap(filter.clear_selector_id)
-                    },
-                    modifier = Modifier.testTag(filter.clear_selector_id),
-                )
-                RoomHairline()
-            }
-            filter.menu?.sections?.forEachIndexed { sIdx, section ->
-                if (sIdx > 0) RoomHairline()
-                if (section.heading.isNotEmpty()) {
-                    KitText(
-                        section.heading,
-                        KitType.Group,
-                        Surface.meta,
-                        Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    )
-                }
-                section.items.forEach { item ->
-                    DropdownMenuItem(
-                        text = { Text(item.label, color = Surface.ink) },
-                        leadingIcon = {
-                            if (item.checked) {
-                                CentraidIcon("Check", tint = accent.text, size = 16.dp)
-                            } else {
-                                Spacer(Modifier.size(16.dp))
-                            }
-                        },
-                        enabled = item.enabled,
-                        onClick = {
-                            open = false
-                            onTap(item.selector_id)
-                        },
-                        modifier = Modifier.testTag(item.selector_id),
-                    )
-                }
+        filter.menu?.let { menu ->
+            RoomDropdownMenu(
+                menu = menu,
+                expanded = open,
+                onDismiss = { open = false },
+                onTap = { id ->
+                    open = false
+                    val item = menu.sections.flatMap { it.items }.firstOrNull { it.selector_id == id }
+                    if (item?.opens_filters == true) sheetOpen = true else onTap(id)
+                },
+            )
+        }
+        val filters = filter.filters
+        if (sheetOpen && filters != null) {
+            SheetRoom(title = filters.title, onDismiss = { sheetOpen = false }, expanded = true) {
+                RoomMenuBlock(filters.copy(title = ""), onTap = { id ->
+                    if (id == filter.clear_selector_id) sheetOpen = false
+                    onTap(id)
+                })
             }
         }
     }
 }
 
-/** Scrolled away from the newest photo: the tabs fold into the current tab's key, the zoom switch sits beside it. */
+/** Scrolled away from the newest photo: the zoom switch takes the tabs' place between Home and Search. */
 @Composable
 private fun RoomCollapsedPhotosBand(
     band: RoomBand,
@@ -1040,7 +1027,6 @@ private fun RoomCollapsedPhotosBand(
     onTap: (String) -> Unit,
     onCanvas: (RoomCanvasEvent) -> Unit,
 ) {
-    val current = band.tabs.firstOrNull { it.selected } ?: band.tabs.firstOrNull()
     Row(
         Modifier
             .fillMaxWidth()
@@ -1048,8 +1034,8 @@ private fun RoomCollapsedPhotosBand(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (current != null) {
-            IconKey(current.icon, current.label, current.selector_id) { onTap(current.selector_id) }
+        if (band.home_selector_id.isNotEmpty()) {
+            BandKey("Home", KitWords.BAND_HOME, band.home_selector_id, onPress = { onTap(band.home_selector_id) })
         }
         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
             PhotoZoomBar(zoom) { chosen ->
@@ -1064,7 +1050,7 @@ private fun RoomCollapsedPhotosBand(
             }
         }
         if (band.search_selector_id.isNotEmpty()) {
-            IconKey("Search", KitWords.SEARCH, band.search_selector_id) { onTap(band.search_selector_id) }
+            BandKey("Search", KitWords.SEARCH, "band-search", onPress = { onTap(band.search_selector_id) })
         }
     }
 }

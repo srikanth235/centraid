@@ -1,5 +1,7 @@
 package dev.centraid.android.room
 
+import dev.centraid.android.kit.KitMenu
+import dev.centraid.android.kit.KitMenuItem
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -33,8 +35,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -410,9 +410,9 @@ private fun ChatMessage(message: RoomChatMessage, onTap: (String) -> Unit) {
                     .combinedClickable(onClick = {}, onLongClick = { menuOpen = true })
                     .padding(horizontal = 14.dp, vertical = 10.dp),
             )
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            KitMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                 message.actions.forEach { action ->
-                    DropdownMenuItem(
+                    KitMenuItem(
                         text = { Text(action.label) },
                         enabled = action.enabled,
                         onClick = {

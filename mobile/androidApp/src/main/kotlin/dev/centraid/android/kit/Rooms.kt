@@ -37,8 +37,6 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.ModalBottomSheet
@@ -461,14 +459,14 @@ public fun AnchoredOptionMenu(
     onDismiss: () -> Unit,
     testTag: String,
 ) {
-    DropdownMenu(
+    KitMenu(
         expanded = expanded,
         onDismissRequest = onDismiss,
         modifier = Modifier.menuTestIds().testTag(testTag).semantics { contentDescription = title },
         containerColor = Surface.card,
     ) {
         options.forEach { option ->
-            DropdownMenuItem(
+            KitMenuItem(
                 text = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
