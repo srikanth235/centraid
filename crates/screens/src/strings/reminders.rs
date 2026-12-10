@@ -138,6 +138,8 @@ catalog! {
     plain filter_starred_only = ("Starred only", "Starred only");
     plain filter_completed = ("Completed", "Completed");
     plain filter_sort = ("Sort", "Sort");
+    plain filter_show_every = ("Show in every list", "Show in every list");
+    plain filter_sort_every = ("Sort every list", "Sort every list");
     plain sort_manual = ("Manual", "Manual");
     plain sort_due = ("Due date", "Due date");
     plain sort_priority = ("Priority", "Priority");

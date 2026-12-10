@@ -820,7 +820,7 @@ impl RoomScreen for RemindersRoot {
         }
 
         let every = view::load(b.door, view::EVERY_LIST, false);
-        let funnel = view::funnel(&mut b.sel, every);
+        let funnel = view::funnel(&mut b.sel, every, true);
         let mut home = room(wire::RoomKind::AppPlace, REMINDERS)
             .title(&words::app_title(EN))
             .filter(&mut b.sel, funnel, Vec::new(), b.ui);
@@ -1112,7 +1112,7 @@ impl RoomScreen for SmartListPage {
                     .into_block(),
                 );
             }
-            funnel = Some(view::funnel(&mut b.sel, today_view));
+            funnel = Some(view::funnel(&mut b.sel, today_view, false));
             today_shown = Some(today_view);
         } else {
             let rows: Vec<wire::RoomBlock> = filtered
@@ -1824,7 +1824,7 @@ impl RoomScreen for TaskListDetail {
         );
         menu.title.clone_from(&list.title);
         menu.sheet = true;
-        let funnel = view::funnel(&mut b.sel, shown);
+        let funnel = view::funnel(&mut b.sel, shown, false);
 
         let selection = task_selection_actions(&mut b.sel, &picked, unstar);
         let selected_count = shared::selected_count(EN, picked.len() as u64);

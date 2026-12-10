@@ -80,7 +80,7 @@ Calendar follows Apple's: a dated reminder is a row of its day, and the day is w
 | A repeating reminder | every occurrence on its day: the open one is the real row and ticks; a later one is the series' projection, drawn read-only (its circle opens the reminder instead of ticking) | one row for the whole series, a tick on an occurrence that has no row |
 | Overdue on Calendar | Day on today: an Overdue group above the day, oldest first, each row saying how long ago, ticking like any other; no Catch up verb (that page is Reminders'). Deliberately beyond Apple, whose Calendar shows no overdue reminders (owner, re-confirmed 2026-12-04) | the group on any other day, in red beyond the state colour |
 | Overdue in Reminders | the Today list opens with an Overdue section at the top, its Catch up verb leading to the Catch up page; the Catch up page stays where it is | a separate "You were away" notice: Apple has none, so there is none |
-| The Reminders home | the smart lists, My lists, the Inbox's count (the true total of open reminders in it, never the board window's), and the filter funnel, which stays | a count that stops at 100 |
+| The Reminders home | the smart lists, My lists, the Inbox's count (the true total of open reminders in it, never the board window's), and the filter funnel, which stays: it sets the view every list without its own starts from, so its headings say so ("Show in every list", "Sort every list") | a count that stops at 100 |
 
 The hour gutter of Day and Week follows the phone's 12 or 24-hour setting (2026-12-09).
 
