@@ -77,12 +77,14 @@ private fun DocCard(card: RoomDocCard, onTap: (String) -> Unit, modifier: Modifi
     val menu = card.menu
     Column(
         modifier
+            .clip(shape).background(Surface.fill)
             .combinedClickable(
                 onClick = { onTap(card.selector_id) },
                 onLongClick = if (menu != null) ({ menuOpen = true }) else null,
             )
             .semantics { contentDescription = card.a11y_label }
-            .testTag(card.selector_id),
+            .testTag(card.selector_id)
+            .padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Box(
@@ -127,7 +129,7 @@ private fun DocCard(card: RoomDocCard, onTap: (String) -> Unit, modifier: Modifi
         }
         Text(
             card.title,
-            style = kitTextStyle(KitType.Row),
+            style = kitTextStyle(KitType.Meta),
             color = Surface.ink,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
@@ -136,7 +138,7 @@ private fun DocCard(card: RoomDocCard, onTap: (String) -> Unit, modifier: Modifi
             card.meta,
             style = kitTextStyle(KitType.Meta),
             color = Surface.meta,
-            maxLines = 2,
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
         if (menu != null) {

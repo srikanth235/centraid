@@ -10,6 +10,9 @@ public enum CentraidScale {
     public static let ampmSize: CGFloat = 8
     public static let ampmWeight = 500
     public static let ampmCaps = false
+    public static let appTitleSize: CGFloat = 28
+    public static let appTitleWeight = 500
+    public static let appTitleCaps = false
     public static let badgeSize: CGFloat = 11
     public static let badgeWeight = 600
     public static let badgeCaps = false

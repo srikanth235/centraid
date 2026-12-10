@@ -342,15 +342,11 @@ struct NoteEditorCanvasView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                if !editor.chips.isEmpty {
+                if !contextChips.isEmpty {
                     KitWrapLayout(spacing: 8, lineSpacing: 8) {
-                        ForEach(Array(editor.chips.enumerated()), id: \.offset) { _, chip in
-                            if chip.removeSelectorID.isEmpty && chip.selectorID.isEmpty {
-                                RoomChipView(chip: chip, onTap: onTap)
-                                    .environment(\.appAccent, AppAccent("locker"))
-                            } else {
-                                RoomTagChip(chip: chip, onTap: onTap)
-                            }
+                        ForEach(Array(contextChips.enumerated()), id: \.offset) { _, chip in
+                            RoomChipView(chip: chip, onTap: onTap)
+                                .environment(\.appAccent, AppAccent("locker"))
                         }
                     }
                     .padding(.horizontal, CentraidGeometry.pageMargin)
@@ -435,6 +431,7 @@ struct NoteEditorCanvasView: View {
                     .textSelection(.enabled)
                     .accessibilityAddTraits(.isHeader)
             }
+            tagChipsView
             if !editor.rich.isEmpty {
                 KitRichText(lines: editor.rich, onTap: onTap)
             } else if !localBody.isEmpty {
@@ -447,6 +444,26 @@ struct NoteEditorCanvasView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, CentraidGeometry.pageMargin)
+    }
+
+    private var contextChips: [Centraid_Core_V1_RoomChip] {
+        editor.chips.filter { $0.selectorID.isEmpty && $0.removeSelectorID.isEmpty }
+    }
+
+    private var tagChips: [Centraid_Core_V1_RoomChip] {
+        editor.chips.filter { !$0.selectorID.isEmpty || !$0.removeSelectorID.isEmpty }
+    }
+
+    @ViewBuilder
+    private var tagChipsView: some View {
+        if !tagChips.isEmpty {
+            KitWrapLayout(spacing: 8, lineSpacing: 8) {
+                ForEach(Array(tagChips.enumerated()), id: \.offset) { _, chip in
+                    RoomTagChip(chip: chip, onTap: onTap)
+                }
+            }
+            .accessibilityIdentifier("note-editor-tags")
+        }
     }
 
     private var editableContent: some View {
@@ -464,6 +481,7 @@ struct NoteEditorCanvasView: View {
                 KitHairline()
             }
 
+            tagChipsView
             if !bodyEditing && !localBody.isEmpty && !editor.rich.isEmpty && localBody == editor.body {
                 KitRichText(lines: editor.rich, onTap: onTap)
                     .frame(maxWidth: .infinity, minHeight: 220, alignment: .topLeading)

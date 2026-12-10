@@ -722,7 +722,7 @@ internal fun RoomHeaderSlot(
         } else if (titleBelow) {
             Spacer(Modifier.weight(1f))
         } else {
-            if (appMark in APP_MARKS) AppMark(appMark, size = 28.dp)
+            if (appMark in APP_MARKS) AppMark(appMark, size = 28.dp, filled = true)
             Column(
                 Modifier.weight(1f),
                 horizontalAlignment = if (kind == RoomKind.ROOM_KIND_EDITOR) Alignment.CenterHorizontally else Alignment.Start,
@@ -731,7 +731,7 @@ internal fun RoomHeaderSlot(
             if (header.title.isNotEmpty()) {
                 KitText(
                     header.title,
-                    if (inline) KitType.Section else KitType.Title,
+                    if (inline) KitType.Section else if (kind == RoomKind.ROOM_KIND_APP_PLACE) KitType.AppTitle else KitType.Title,
                     if (overMedia) Color.White else Surface.ink,
                     Modifier.semantics { heading() },
                     maxLines = if (inline) 1 else 2,
@@ -1077,6 +1077,9 @@ internal fun RoomBandSlot(
             onSelect = { selectorId -> onTap(selectorId) },
             onHome = { if (band.home_selector_id.isNotEmpty()) onTap(band.home_selector_id) },
             onMore = onMore,
+            homeSelectorId = band.home_selector_id,
+            moreSelectorId = band.more_selector_id.ifEmpty { band.more?.selector_id.orEmpty() },
+            tabSelectorId = { it.key },
             modifier = modifier,
         )
     }
