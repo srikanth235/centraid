@@ -1336,11 +1336,14 @@ impl RoomScreen for LibraryPage {
         );
         f_starred.checked = only_starred;
 
-        let filter_menu = blocks::menu("photos-filter-menu", Vec::new(), &mut b.sel);
-        let filters = vec![blocks::menu_section(
-            &words::filter_section_show(EN),
-            vec![f_all, f_starred],
-        )];
+        let filter_menu = blocks::menu(
+            "photos-filter-menu",
+            vec![blocks::menu_section(
+                &words::filter_section_show(EN),
+                vec![f_all, f_starred],
+            )],
+            &mut b.sel,
+        );
 
         let mut content = Vec::new();
         let mut total = 0_u32;
@@ -1469,7 +1472,7 @@ impl RoomScreen for LibraryPage {
             frame
                 .title(&words::title(EN))
                 .subtitle(&count_line)
-                .filter(&mut b.sel, filter_menu, filters, b.ui)
+                .filter(&mut b.sel, filter_menu, Vec::new(), b.ui)
                 .key(
                     &mut b.sel,
                     "header/select",

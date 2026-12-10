@@ -209,7 +209,7 @@ impl Frame {
         let filtering = ui.filtering();
         let clear_selector_id = sel.on("filter/clear", Handler::FilterClear);
         let mut labels = Vec::new();
-        for section in &filters {
+        for section in filters.iter().chain(&menu.sections) {
             active_labels(&section.items, ui, &mut labels);
         }
         let summary = if filtering {
