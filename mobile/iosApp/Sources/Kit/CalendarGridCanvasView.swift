@@ -695,6 +695,7 @@ struct CalendarGridCanvasView: View {
                         .foregroundStyle(Surface.meta)
                     CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 14)
                 }
+                .frame(minHeight: CentraidGeometry.targetMinCoarse)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -755,7 +756,6 @@ struct CalendarGridCanvasView: View {
         Text(title)
             .kitType(.row)
             .foregroundStyle(Surface.ink)
-            .lineLimit(dynamicTypeSize >= Theme.reflowSize ? nil : 1)
             .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -894,6 +894,7 @@ struct CalendarGridCanvasView: View {
                         style: StrokeStyle(lineWidth: 1, dash: [3, 2])
                     )
             )
+            .contentShape(CalendarHitTarget())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(item.a11YLabel.isEmpty ? item.title : item.a11YLabel)
@@ -1265,7 +1266,14 @@ private struct CalendarHourMarkView: View {
     }
 }
 
-/// A reminder's circle ticks it; a repeating reminder's later occurrence only opens.
+private struct CalendarHitTarget: Shape {
+    func path(in rect: CGRect) -> Path {
+        let width = max(rect.width, CentraidGeometry.targetMinCoarse)
+        let height = max(rect.height, CentraidGeometry.targetMinCoarse)
+        return Path(CGRect(x: rect.midX - width / 2, y: rect.midY - height / 2, width: width, height: height))
+    }
+}
+
 private struct CalendarCheckTap: ViewModifier {
     let item: Centraid_Core_V1_RoomCalendarItem
     let onTap: (String) -> Void
@@ -1276,9 +1284,10 @@ private struct CalendarCheckTap: ViewModifier {
             content
         } else {
             content
-                .contentShape(Rectangle().inset(by: -10))
+                .contentShape(CalendarHitTarget())
                 .highPriorityGesture(TapGesture().onEnded { onTap(target) })
-                .accessibilityAddTraits(.isButton)
+                .accessibilityLabel(item.a11YLabel.isEmpty ? item.title : item.a11YLabel)
+                .accessibilityAddTraits(item.done ? [.isButton, .isSelected] : .isButton)
                 .accessibilityIdentifier(target)
         }
     }

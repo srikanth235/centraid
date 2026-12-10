@@ -132,16 +132,14 @@ struct KitChipFace: View {
     var trailingIcon: String = ""
     /// Hugs its label with a short margin, for a row of equal chips that must share one line.
     var tight = false
-    /// A chosen chip is filled in the app's colour with white text (a choice among days).
     var filled = false
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isEnabled) private var enabled
-    @Environment(\.appAccent) private var accent
 
     var body: some View {
         let fill = filled && selected
-        let ink = fill ? accent.onFill : (enabled ? Theme.color(selected ? "text" : "textSoft", scheme) : Theme.color("textDisabled", scheme))
+        let ink = fill ? Surface.page : (enabled ? Theme.color(selected ? "text" : "textSoft", scheme) : Theme.color("textDisabled", scheme))
         let faint = enabled ? Theme.color("textFaint", scheme) : Theme.color("textDisabled", scheme)
         HStack(spacing: 4) {
             // THE BOLD LABEL SETS THE WIDTH, selected or not: a chip must not change size under
@@ -170,7 +168,7 @@ struct KitChipFace: View {
         }
         .padding(.horizontal, tight ? 4 : 12)
         .frame(minHeight: 32)
-        .background(Capsule().fill(fill ? accent.fill : Theme.color(selected ? "bgSunken" : "bg", scheme)))
+        .background(Capsule().fill(fill ? Surface.ink : Theme.color(selected ? "bgSunken" : "bg", scheme)))
         .overlay(
             Capsule().strokeBorder(
                 fill ? Color.clear : Theme.color(selected ? "lineStrong" : "line", scheme),
@@ -415,12 +413,6 @@ extension View {
 
 // MARK: - Toolbar
 
-/// A WORD IN THE NAVIGATION BAR. A plain system button with no style and no
-/// font: the bar draws it (glass on iOS), so a screen that styles it is
-/// fighting the platform. Its ink is `text`, not the root's `link`: a bar
-/// verb sits beside the back chevron, the bar glyphs and an editor's close,
-/// all of which are `text`, and one blue word among them reads as a link.
-/// The bar still greys it when disabled.
 struct ToolbarVerb: View {
     let label: String
     var identifier: String = ""
@@ -430,8 +422,14 @@ struct ToolbarVerb: View {
     @Environment(\.overMedia) private var overMedia
 
     var body: some View {
-        Button(label, action: action)
-            .tint(overMedia ? Color.white : Theme.color("text", scheme))
+        Button(action: action) {
+            if overMedia {
+                Text(label).foregroundStyle(Color.white)
+            } else {
+                Text(label)
+            }
+        }
+            .tint(overMedia ? Surface.tile : Theme.color("text", scheme))
             .accessibilityIdentifier(identifier)
     }
 }
@@ -455,6 +453,20 @@ struct ToolbarIcon: View {
 }
 
 extension View {
+    @ViewBuilder
+    func mediaToolbarKey(_ overMedia: Bool) -> some View {
+        if overMedia {
+            self
+                .menuStyle(.button)
+                .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.capsule)
+                .tint(Surface.tile)
+                .foregroundStyle(Color.white)
+        } else {
+            self
+        }
+    }
+
     /// A HEADER KEY IS A 44 PT TARGET (#1202, S13): the bar's keys laid out 36 to 42 pt (the funnel, the
     /// filled key, the "…" menus), and the frame is what is measured. Applied to the key itself, outside
     /// its label, so the glass the bar draws around it keeps the size it has.

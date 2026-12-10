@@ -205,7 +205,7 @@ private struct RoomInitialsMark: View {
     var body: some View {
         let hue: Color? = KitHue.color(initials.hueKey, scheme: scheme)
         let ground: Color = hue.map { $0.opacity(0.16) } ?? Surface.fill
-        let letter: Color = hue == nil ? Surface.meta : Surface.ink
+        let letter: Color = hue == nil ? Surface.body : Surface.ink
         Group {
             if initials.round {
                 Circle().fill(ground)
@@ -2687,7 +2687,7 @@ private struct RoomDocCardView: View {
                                 size: 28
                             )
                         }
-                        if card.hasThumb { DocPreviewView(thumb: card.thumb) }
+                        if card.hasThumb { DocPreviewView(thumb: card.thumb, textBottomInset: card.badge.isEmpty ? 0 : 28) }
                     }
                     .clipShape(shape)
                     .overlay(alignment: .bottomLeading) {

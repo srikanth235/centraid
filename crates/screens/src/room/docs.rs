@@ -2469,9 +2469,6 @@ impl RoomScreen for DocDetail {
             Some(folder) => folder_path(b, folder),
             None => Vec::new(),
         };
-        let parent = path
-            .last()
-            .map_or_else(|| words::title(EN), |(_, name)| name.clone());
         let first_key = if missing {
             (
                 "bar/download",
@@ -2534,7 +2531,7 @@ impl RoomScreen for DocDetail {
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&file_name(&doc.title, &doc.media_type))
             .subtitle(&breadcrumb(path.iter().map(|(_, name)| name.as_str())))
-            .back(&mut b.sel, &parent)
+            .back_from(b, &words::title(EN))
             .menu_key(&mut b.sel, "header/more", &words::menu_more(EN), menu)
             .action_bar(&mut b.sel, bar)
             .ready(content)

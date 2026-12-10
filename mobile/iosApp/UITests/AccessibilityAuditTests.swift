@@ -652,7 +652,7 @@ final class AccessibilityAuditTests: XCTestCase {
         XCTAssertTrue(app.el("editor-body").waitForExistence(timeout: 10))
         expectOrder(
             try readingOrder(app),
-            ["^Back to Notes$", "^Title$", "^Note$", "^Checklist$", "^Text style$", "^Mention$"],
+            ["^Back to Notes$", "^Title$", "^Note$", "^Checklist$", "^Text style$", "^Mention$", "^Hide keyboard$"],
             flow: "open a note"
         )
     }
@@ -884,8 +884,13 @@ final class AccessibilityAuditTests: XCTestCase {
         let window = app.frame
         guard !frame.isEmpty, window.contains(CGPoint(x: frame.midX, y: frame.midY)) else { return false }
         let origin = app.coordinate(withNormalizedOffset: .zero)
-        origin.withOffset(CGVector(dx: frame.midX, dy: frame.midY))
-            .press(forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: frame.midX, dy: window.maxY - 8)))
+        origin.withOffset(CGVector(dx: window.midX, dy: max(window.minY + 8, frame.minY - 14)))
+            .press(
+                forDuration: 0.05,
+                thenDragTo: origin.withOffset(CGVector(dx: window.midX, dy: window.maxY - 8)),
+                withVelocity: 500,
+                thenHoldForDuration: 0.2
+            )
         return waitUntil(timeout: 5) { !title.exists }
     }
 
@@ -1208,6 +1213,16 @@ final class AccessibilityAuditTests: XCTestCase {
         }
     }
 
+    private struct RetainedFinding: Encodable {
+        let mode: String
+        let screen: String
+        let type: String
+        let identifier: String
+        let label: String
+        let frame: [Double]
+        let detail: String
+    }
+
     @MainActor private func audit(_ app: XCUIApplication, mode: String, screen: String, restore: (() -> Void)? = nil) {
         // Let the screen settle: the audit reads a hierarchy, not a transition.
         _ = app.wait(for: .runningForeground, timeout: 5)
@@ -1221,7 +1236,7 @@ final class AccessibilityAuditTests: XCTestCase {
             try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
         }
         var issues = 0
-        var flagged: [(XCUIAccessibilityAuditType, String)] = []
+        var flagged: [(XCUIAccessibilityAuditType, String, RetainedFinding)] = []
         for attempt in 0..<5 {
             flagged = []
             // BOUNDED BY CONSTRUCTION (#1202): every read of the app or of an issue's element is a query over
@@ -1241,7 +1256,12 @@ final class AccessibilityAuditTests: XCTestCase {
                         return true
                     }
                     print("A11Y-OPEN|\(mode)|\(screen)|\(issue.auditType.rawValue)|id=\(id)|label=\(label)|frame=\(frame)|\(issue.detailedDescription)")
-                    flagged.append((issue.auditType, "\(id)|\(label)"))
+                    let finding = RetainedFinding(
+                        mode: mode, screen: screen, type: Self.typeName(issue.auditType), identifier: id,
+                        label: label, frame: [frame.minX, frame.minY, frame.width, frame.height].map(Double.init),
+                        detail: issue.detailedDescription
+                    )
+                    flagged.append((issue.auditType, "\(id)|\(label)", finding))
                     // Handled here: whether the count is acceptable is `settle`'s to say.
                     return true
                 }
@@ -1300,9 +1320,12 @@ final class AccessibilityAuditTests: XCTestCase {
             let name = "\(mode)-\(screen)-after-audit".replacingOccurrences(of: " ", with: "-")
             try? app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
         }
-        for (type, key) in flagged where type != .dynamicType || standing.contains(key) {
+        for (type, key, finding) in flagged where type != .dynamicType || standing.contains(key) {
             issues += 1
             found["\(mode)|\(screen)|\(Self.typeName(type))", default: 0] += 1
+            if let data = try? JSONEncoder().encode(finding) {
+                print("A11Y-RETAINED|\(String(decoding: data, as: UTF8.self))")
+            }
         }
         print(issues == 0 ? "A11Y-PASS|\(mode)|\(screen)" : "A11Y-FAIL|\(mode)|\(screen)|\(issues)")
     }
