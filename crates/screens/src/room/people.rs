@@ -852,7 +852,7 @@ fn lowered(text: &str) -> String {
         .unwrap_or_default()
 }
 
-fn capitalised(text: &str) -> String {
+pub(super) fn capitalised(text: &str) -> String {
     let mut chars = text.chars();
     chars
         .next()

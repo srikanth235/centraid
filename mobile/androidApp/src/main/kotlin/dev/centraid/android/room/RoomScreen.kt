@@ -688,9 +688,10 @@ internal fun RoomSheetBody(
             .testTag("room-sheet"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // A confirm block draws its own title.
-        val confirmTitled = room.ready?.blocks.orEmpty().any { it.confirm?.title?.isNotEmpty() == true }
-        val title = if (confirmTitled) "" else room.header_?.title.orEmpty()
+        // A confirm block or a leading hero draws its own title.
+        val blocks = room.ready?.blocks.orEmpty()
+        val selfTitled = blocks.any { it.confirm?.title?.isNotEmpty() == true } || blocks.firstOrNull()?.hero != null
+        val title = if (selfTitled) "" else room.header_?.title.orEmpty()
         val sheetSave = explicitSaveOf(room.ready?.blocks.orEmpty())
         if (sheetSave != null) {
             RoomSheetHeader(title, sheetSave, room.header_?.back?.selector_id.orEmpty(), onTap)

@@ -611,7 +611,7 @@ pub fn connect(b: &mut Build<'_>) -> wire::Room {
             blocks::still_row(
                 &mut b.sel,
                 &format!("connect/{store}"),
-                &follow::store_name(b.door, system),
+                &super::people::capitalised(&follow::store_name(b.door, system)),
             )
             .toggle_key(&mut b.sel, &format!("connect/{store}/switch"), on, handler)
             .into_block(),
@@ -628,7 +628,6 @@ pub fn connect(b: &mut Build<'_>) -> wire::Room {
         Handler::Tag(CONNECTED_TAG.to_owned()),
     );
     room(wire::RoomKind::SystemPlace, CONNECT)
-        .title(&words::connect_title(EN))
         .ready(vec![
             blocks::hero(&words::connect_title(EN))
                 .mark(wire::RoomMark {
