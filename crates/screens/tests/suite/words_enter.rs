@@ -108,7 +108,10 @@ fn a_running_restore_lists_the_key_records_previews_and_photos_with_the_records_
         "Your vault opens when your records are back. Photos come after."
     );
     assert_eq!(
-        shown.courtyard.as_ref().map(|mark| (mark.lit, mark.coming, mark.outline)),
+        shown
+            .courtyard
+            .as_ref()
+            .map(|mark| (mark.lit, mark.coming, mark.outline)),
         Some((1, 2, true)),
         "the recovery key is in, the records are coming back"
     );
