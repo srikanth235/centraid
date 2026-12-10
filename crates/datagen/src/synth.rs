@@ -1548,10 +1548,30 @@ fn build_day1_tasks_calendar(
                 });
             }
             _ => {
-                // Agenda & free-time reads: >=80% clean (no tag=), only include tag= when explicitly named.
+                // Agenda & free-time reads: >=80% clean (no tag=), plus standalone overdue reads.
                 let with_tag = (i / 8) % 5 == 4;
                 if (i / 8) % 2 == 0 {
-                    let (user_text, target_ir) = if with_tag {
+                    let (user_text, target_ir) = if (i / 16) % 3 == 0 {
+                        if (i / 48) % 2 == 0 {
+                            (
+                                format!("show my overdue {tag} tasks"),
+                                format!(
+                                    "find(task, status=open, due_before=@d1, tag=\"{}\")",
+                                    escape_ir_str(tag)
+                                ),
+                            )
+                        } else {
+                            let q = match pool.split_tag {
+                                "tr" => "show my overdue tasks",
+                                "va" => "list my overdue tasks",
+                                _ => "which tasks are overdue?",
+                            };
+                            (
+                                q.to_owned(),
+                                "find(task, status=open, due_before=@d1)".to_owned(),
+                            )
+                        }
+                    } else if with_tag {
                         (
                             format!("show my {tag} tasks due {dt}"),
                             format!(
@@ -1888,12 +1908,18 @@ fn build_day1_notes_docs(
                 };
                 match (i / 6) % 6 {
                     0 => {
+                        let user_text = match (i / 36) % 4 {
+                            0 => format!("pull up my {doc}"),
+                            1 => format!("find my {doc} doc"),
+                            2 => format!("did I trash my {doc}?"),
+                            _ => format!("did I remove my {doc} doc?"),
+                        };
                         out.push(RawExample {
                             slice: Slice::S1,
                             pair: None,
                             thread_id: None,
                             turn_index: None,
-                            user_text: format!("pull up my {doc}"),
+                            user_text,
                             ocr_lines: Vec::new(),
                             image_card: None,
                             ceix_hits: vec![hit(&format!("doc-lu-{i}"), "document", doc, true)],
@@ -2096,10 +2122,26 @@ fn build_day1_notes_docs(
                         pre_grounded: None,
                     });
                 } else {
-                    let user_text = match (i / 6) % 3 {
-                        0 => format!("jot down a note: {note} - {snippet}"),
-                        1 => format!("quick note about {note}: {snippet}"),
-                        _ => format!("take a note called {note} saying {snippet}"),
+                    let (user_text, body) = match (i / 6) % 4 {
+                        0 => (
+                            format!("jot down a note: {note} - {snippet}"),
+                            snippet.to_owned(),
+                        ),
+                        1 => (
+                            format!("quick note about {note}: {snippet}"),
+                            snippet.to_owned(),
+                        ),
+                        2 => {
+                            let code = 1200 + (i * 73) % 8500;
+                            (
+                                format!("jot down a note: {note} is {code}"),
+                                format!("{note} is {code}"),
+                            )
+                        }
+                        _ => (
+                            format!("take a note called {note} saying {snippet}"),
+                            snippet.to_owned(),
+                        ),
                     };
                     out.push(RawExample {
                         slice: Slice::S1,
@@ -2115,7 +2157,7 @@ fn build_day1_notes_docs(
                         target_ir: format!(
                             "do(note.create(title=\"{}\", body=\"{}\"))",
                             escape_ir_str(note),
-                            escape_ir_str(snippet)
+                            escape_ir_str(&body)
                         ),
                         standard_catalog: true,
                         pre_grounded: None,
@@ -4011,6 +4053,15 @@ fn build_s4_proposal_edits(pool: &SplitPool, count: usize, out: &mut Vec<RawExam
         match i % 3 {
             0 => {
                 // Active event.propose proposal: user changes time without repeating title.
+                let mut slots =
+                    BTreeMap::from([("title".to_owned(), SlotValue::Text(event.to_owned()))]);
+                let is_complete_edit = (i / 3) % 2 == 0;
+                if is_complete_edit {
+                    slots.insert(
+                        "starts".to_owned(),
+                        SlotValue::Text("2026-12-10T11:00".to_owned()),
+                    );
+                }
                 let mut state = SessionState {
                     scope_app: Some("calendar".to_owned()),
                     pending_proposal: Some(Proposal {
@@ -4018,15 +4069,16 @@ fn build_s4_proposal_edits(pool: &SplitPool, count: usize, out: &mut Vec<RawExam
                         op: "event.propose".to_owned(),
                         calls: vec![ActCall {
                             op: "event.propose".to_owned(),
-                            slots: BTreeMap::from([(
-                                "title".to_owned(),
-                                SlotValue::Text(event.to_owned()),
-                            )]),
+                            slots,
                         }],
-                        ready: false,
+                        ready: is_complete_edit,
                         destructive: false,
                         fields: Vec::new(),
-                        missing_slots: vec!["0:starts".to_owned()],
+                        missing_slots: if is_complete_edit {
+                            Vec::new()
+                        } else {
+                            vec!["0:starts".to_owned()]
+                        },
                         editor_route: Some("@screen.calendar.event".to_owned()),
                         summary_lines: vec![format!("Schedule {event}")],
                         pre_images: BTreeMap::new(),
@@ -4310,10 +4362,29 @@ fn build_s6_multistep_chains(
                 }
             }
             0 => {
-                let user_text = match (i / 4) % 3 {
-                    0 => format!("schedule {event} with {person} {dt} and invite them"),
-                    1 => format!("book {event} with {person} {dt} and invite them"),
-                    _ => format!("schedule {event} in {city} {dt} and invite {person}"),
+                let first_name = person.split_whitespace().next().unwrap_or(person);
+                let meal = pick(&["lunch", "coffee", "dinner", "breakfast"], i / 5);
+                let pronoun = if (i / 10) % 2 == 0 { "her" } else { "him" };
+                let (user_text, event_title) = match (i / 5) % 4 {
+                    0 => (
+                        format!("schedule {event} with {person} {dt} and invite them"),
+                        event.to_owned(),
+                    ),
+                    1 => (
+                        format!("book {event} with {person} {dt} and invite them"),
+                        event.to_owned(),
+                    ),
+                    2 => (
+                        format!(
+                            "schedule {meal} with {} {dt} and invite {pronoun}",
+                            first_name.to_lowercase()
+                        ),
+                        format!("{} with {first_name}", capitalize_first(meal)),
+                    ),
+                    _ => (
+                        format!("schedule {event} in {city} {dt} and invite {person}"),
+                        event.to_owned(),
+                    ),
                 };
                 let state = SessionState {
                     scope_app: Some("calendar".to_owned()),
@@ -4351,7 +4422,7 @@ fn build_s6_multistep_chains(
                         catalog_override: None,
                         target_ir: format!(
                             "do(event.propose(title=\"{}\", starts=@d1), event.add_guest(id=$1, person_id=@e1))",
-                            escape_ir_str(event)
+                            escape_ir_str(&event_title)
                         ),
                         standard_catalog: true,
                         pre_grounded: Some(grounded),
@@ -4869,14 +4940,23 @@ fn build_s10_vision_ocr(
             _ => {
                 if (i / 5) % 2 == 0 {
                     let code = 1200 + (i * 73) % 8500;
-                    let raw_lines = [format!("INFO: {note}"), format!("CODE: {code}")];
+                    let prefix = match (i / 10) % 4 {
+                        0 => "INFO",
+                        1 => "WIFI",
+                        2 => "GATE",
+                        _ => "PIN",
+                    };
+                    let raw_lines = [format!("{prefix}: {note}"), format!("CODE: {code}")];
                     let ocr_lines: Vec<String> =
                         raw_lines.iter().map(|l| inject_ocr_noise(l, rng)).collect();
                     let body_text = raw_lines.join(" ");
-                    let note_phrase = match pool.split_tag {
-                        "tr" => "save this card as a note",
-                        "va" => "create a note from this photo",
-                        _ => "store this card in my notes",
+                    let note_phrase = match (pool.split_tag, (i / 10) % 2) {
+                        ("tr", 0) => "save this card as a note",
+                        ("tr", _) => "write this down as a note",
+                        ("va", 0) => "create a note from this photo",
+                        ("va", _) => "record this card in my notes",
+                        (_, 0) => "store this card in my notes",
+                        _ => "keep this card in notes",
                     };
                     out.push(RawExample {
                         slice: Slice::S10,

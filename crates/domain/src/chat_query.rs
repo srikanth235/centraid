@@ -249,6 +249,10 @@ fn field(kind: &ChatKind, key: &str, source: &Source) -> Result<Field> {
                     "coalesce({},'') || ' ' || coalesce(t.description,'')",
                     source.title
                 ),
+                "document" => format!(
+                    "coalesce({},'') || ' ' || coalesce((SELECT d.text FROM derivative d WHERE d.blob=t.blob AND d.variant='text'),'')",
+                    source.title
+                ),
                 _ => source.title.to_owned(),
             }
         };

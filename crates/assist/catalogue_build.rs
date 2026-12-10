@@ -330,12 +330,14 @@ fn read_card_from_kind(kind: &ChatKind) -> ReadCard {
             cue,
         });
     }
-    push_field(FieldCard {
-        name: "tag".to_owned(),
-        field_type: FieldType::Text,
-        required: false,
-        cue: None,
-    });
+    if kind.name_source.0 == "entity" {
+        push_field(FieldCard {
+            name: "tag".to_owned(),
+            field_type: FieldType::Text,
+            required: false,
+            cue: (kind.id == "task").then(|| "work,personal,errands".to_owned()),
+        });
+    }
     push_field(FieldCard {
         name: "within".to_owned(),
         field_type: FieldType::Set,

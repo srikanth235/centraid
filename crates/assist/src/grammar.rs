@@ -325,18 +325,53 @@ fn build_action_rule(
     step: usize,
     allow_find: bool,
 ) -> String {
-    let mut slot_exprs = Vec::new();
+    let mut slots: Vec<(&FieldCard, String)> = Vec::new();
     for field in &card.fields {
         if let Some(val_expr) = field_value_gbnf(field, handles, step, allow_find) {
-            slot_exprs.push(format!("\"{}=\" {val_expr}", gbnf_escape(&field.name)));
+            slots.push((
+                field,
+                format!("\"{}=\" {val_expr}", gbnf_escape(&field.name)),
+            ));
         }
     }
-    if slot_exprs.is_empty() {
-        format!("{rule_name} ::= \"{}()\"", gbnf_escape(&card.op))
+    if slots.is_empty() {
+        return format!("{rule_name} ::= \"{}()\"", gbnf_escape(&card.op));
+    }
+
+    let has_concrete_ref = step > 0 || !handles.entities.is_empty() || !handles.sets.is_empty();
+    let anchor_idx = has_concrete_ref
+        .then(|| slots.iter().position(|(f, _)| f.required && f.name == "id"))
+        .flatten();
+
+    let all_joined = slots
+        .iter()
+        .map(|(_, expr)| expr.as_str())
+        .collect::<Vec<_>>()
+        .join(" | ");
+
+    if let Some(idx) = anchor_idx {
+        let req_expr = &slots[idx].1;
+        let others: Vec<&str> = slots
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != idx)
+            .map(|(_, (_, expr))| expr.as_str())
+            .collect();
+        if others.is_empty() {
+            format!(
+                "{rule_name} ::= \"{}(\" {req_expr} \")\"",
+                gbnf_escape(&card.op)
+            )
+        } else {
+            let other_joined = others.join(" | ");
+            format!(
+                "{rule_name} ::= \"{}(\" (({other_joined}) \", \")* ({req_expr}) (\", \" ({all_joined}))* \")\"",
+                gbnf_escape(&card.op)
+            )
+        }
     } else {
-        let joined = slot_exprs.join(" | ");
         format!(
-            "{rule_name} ::= \"{}(\" (({joined}) (\", \" ({joined}))*)? \")\"",
+            "{rule_name} ::= \"{}(\" (({all_joined}) (\", \" ({all_joined}))*)? \")\"",
             gbnf_escape(&card.op)
         )
     }
