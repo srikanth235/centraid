@@ -26,8 +26,8 @@ room app_place key="reminders"
       tile "Completed" sym="Check" hue="graphite" trailing="Logbook" say="Completed" #smart/completed
     empty glyph="Check" body="Things to do, by day and by list. Or tap + to write one."
       action "Connect your reminders" #first/reminders/action
-    section #section/my-lists "My Lists"
+    section #section/my-lists "My lists"
       row #list/inbox "Inbox" trailing="0" mark=glyph:Inbox
       actions
-        pill "Add List" sym="Plus" destructive=false disabled=false #lists/add
+        pill "Add list" sym="Plus" destructive=false disabled=false #lists/add
   search placeholder="Search Reminders" #search

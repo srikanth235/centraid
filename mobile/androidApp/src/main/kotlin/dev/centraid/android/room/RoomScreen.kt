@@ -78,6 +78,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
@@ -1285,12 +1286,12 @@ internal fun RoomSearchSlot(
     }
 }
 
-/** While selecting, the keys are "…" (Select all) and Done; an icon bar's count is said in the bar alone. */
+/** While selecting, the keys are "…" and Done; an icon bar's count is said in the bar alone. */
 private fun selectingHeader(header: RoomHeader, selection: RoomSelection): RoomHeader = header.copy(
     subtitle = selection.label.takeIf { !selection.icon_bar && it.isNotEmpty() && it != header.title } ?: header.subtitle,
     filter = null,
     keys = listOfNotNull(
-        selection.more?.takeIf { !selection.icon_bar }?.let { more ->
+        selection.more?.let { more ->
             RoomKey(
                 selector_id = more.selector_id,
                 role = RoomKeyRole.ROOM_KEY_ROLE_MENU,
@@ -1339,20 +1340,9 @@ internal fun RoomSelectionSlot(
                 style = kitTextStyle(KitType.Meta).copy(fontWeight = FontWeight.SemiBold),
                 color = Surface.ink,
                 maxLines = 1,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f),
             )
-            selection.more?.let { more ->
-                RoomKeyButton(
-                    RoomKey(
-                        selector_id = more.selector_id,
-                        role = RoomKeyRole.ROOM_KEY_ROLE_MENU,
-                        icon = "MoreHoriz",
-                        label = KitWords.BAND_MORE,
-                        enabled = true,
-                        menu = more,
-                    ),
-                    onTap,
-                )
-            }
             val last = selection.actions.takeIf { it.size > 1 }?.last()
             if (last != null) {
                 IconKey(last.icon, last.label, last.selector_id, enabled = last.enabled) { onTap(last.selector_id) }

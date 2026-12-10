@@ -151,7 +151,7 @@ private struct GroupHead: View {
     }
 }
 
-/// The kit's one segmented track: System · Light · Dark, or Phone's setting · Metric · Imperial.
+/// The kit's one segmented track: System · Light · Dark, or System · Metric · Imperial.
 private struct SettingsSegmented: View {
     let choices: [Centraid_Core_V1_SettingsChoice]
     var identifier: String = "settings-appearance"

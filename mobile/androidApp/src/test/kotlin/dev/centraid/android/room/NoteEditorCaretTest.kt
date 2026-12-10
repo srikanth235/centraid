@@ -1,7 +1,10 @@
 package dev.centraid.android.room
 
+import centraid.core.v1.RoomNoteEditor
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NoteEditorCaretTest {
@@ -38,5 +41,20 @@ class NoteEditorCaretTest {
     @Test
     fun identicalBodiesKeepTheCaretAtTheEnd() {
         assertEquals(4, caretAfterRemoteBody("same", "same"))
+    }
+
+    @Test
+    fun missingLinkBarShowsOnlyOnTheLinkWithNoSuggestions() {
+        val body = "Plan: [[Old plan]] then @Li"
+        val editor = RoomNoteEditor(
+            body = body,
+            missing_label = "No note called Old plan",
+            missing_start = "Plan: ".length,
+            missing_end = "Plan: [[Old plan]]".length,
+        )
+        assertTrue(noteMissingShown(editor, "Plan: [[Ol".length, mentionOpen = false))
+        assertFalse(noteMissingShown(editor, body.length, mentionOpen = false))
+        assertFalse(noteMissingShown(editor, "Plan: [[Ol".length, mentionOpen = true))
+        assertFalse(noteMissingShown(editor.copy(missing_end = 0, missing_start = 0), 0, mentionOpen = false))
     }
 }

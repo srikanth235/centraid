@@ -552,6 +552,23 @@ fn first_missing_link(b: &mut Build<'_>, id: Option<&str>) -> Option<String> {
         .map(|row| row.wikilink)
 }
 
+/// Where `[[title]]` (or `[[title|shown]]`) first stands in `body`, in UTF-16 units, its "]]" included.
+fn link_span(body: &str, title: &str) -> Option<(u32, u32)> {
+    let open = format!("[[{title}");
+    let mut from = 0;
+    while let Some(found) = body[from..].find(&open) {
+        let start = from + found;
+        let after = start + open.len();
+        if body[after..].starts_with("]]") || body[after..].starts_with('|') {
+            let end = after + body[after..].find("]]")? + 2;
+            let units = |byte: usize| u32::try_from(body[..byte].encode_utf16().count()).ok();
+            return Some((units(start)?, units(end)?));
+        }
+        from = after;
+    }
+    None
+}
+
 /// The first line of the body that is not the title, as plain words: list, checklist, quote
 /// and heading marks dropped, a `[[link]]` as its words.
 fn snippet_of(head: &str, title: &str) -> String {
@@ -2239,8 +2256,10 @@ impl RoomScreen for NoteEditor {
         }
 
         let rich = rich_lines(b, self.id.as_deref(), &self.body);
-        let (missing_label, missing_action) = match first_missing_link(b, self.id.as_deref()) {
-            Some(title) => (
+        let missing = first_missing_link(b, self.id.as_deref())
+            .and_then(|title| link_span(&self.body, &title).map(|span| (title, span)));
+        let (missing_label, missing_action, (missing_start, missing_end)) = match missing {
+            Some((title, span)) => (
                 fill(&words::missing_title(EN), &[("title", &title)]),
                 Some(blocks::action(
                     &mut b.sel,
@@ -2249,8 +2268,9 @@ impl RoomScreen for NoteEditor {
                     "",
                     Handler::Open(format!("notes/missing/{title}")),
                 )),
+                span,
             ),
-            None => (String::new(), None),
+            None => (String::new(), None, (0, 0)),
         };
         let editor_sel = blocks::canvas(&mut b.sel, "editor", "editor");
         let editor_block = blocks::note_editor(wire::RoomNoteEditor {
@@ -2290,6 +2310,8 @@ impl RoomScreen for NoteEditor {
             starred,
             missing_label,
             missing_action,
+            missing_start,
+            missing_end,
         });
 
         let mut blocks_out = vec![editor_block];
@@ -3846,5 +3868,24 @@ impl RoomScreen for NotePropertiesSheet {
             return self.save_props(e, &next);
         }
         Outcome::default()
+    }
+}
+
+#[cfg(test)]
+mod link_span_tests {
+    use super::link_span;
+
+    #[test]
+    fn a_link_span_is_counted_in_utf16_units_with_its_brackets() {
+        assert_eq!(
+            link_span("Plan: [[Old plan]] then", "Old plan"),
+            Some((6, 18))
+        );
+        assert_eq!(link_span("é [[Old plan|it]]", "Old plan"), Some((2, 17)));
+        assert_eq!(
+            link_span("[[Old planet]] [[Old plan]]", "Old plan"),
+            Some((15, 27))
+        );
+        assert_eq!(link_span("Old plan", "Old plan"), None);
     }
 }

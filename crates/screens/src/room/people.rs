@@ -2811,8 +2811,6 @@ struct PersonForm {
     contacts: Vec<ContactDraft>,
     dates: Vec<DateDraft>,
     next_slot: usize,
-    autosave_phase: wire::RoomAutosavePhase,
-    autosave_label: String,
 }
 
 impl PersonForm {
@@ -2832,8 +2830,6 @@ impl PersonForm {
             contacts: Vec::new(),
             dates: Vec::new(),
             next_slot: 1,
-            autosave_phase: wire::RoomAutosavePhase::Clean,
-            autosave_label: String::new(),
         }
     }
 
@@ -2853,8 +2849,6 @@ impl PersonForm {
             contacts: Vec::new(),
             dates: Vec::new(),
             next_slot: 1,
-            autosave_phase: wire::RoomAutosavePhase::Clean,
-            autosave_label: String::new(),
         }
     }
 
@@ -3052,12 +3046,7 @@ impl PersonForm {
         self.drafted || self.values(fields) != self.loaded_values
     }
 
-    /// Writes the form through `person.save`. `quiet` is the autosave of an existing person.
-    fn commit(
-        &mut self,
-        e: &mut Event<'_>,
-        quiet: bool,
-    ) -> Result<super::door::Done, Box<Outcome>> {
+    fn commit(&mut self, e: &mut Event<'_>) -> Result<super::door::Done, Box<Outcome>> {
         let name =
             e.ui.fields
                 .get("name")
@@ -3189,45 +3178,12 @@ impl PersonForm {
         payload.insert("mentions".to_owned(), e.ui.fields.pins_of(&PROSE));
         payload.insert("contacts".to_owned(), Value::Array(contacts));
         payload.insert("dates".to_owned(), Value::Array(dates));
-        let mut act = Act::new("person.save", Value::Object(payload));
-        if quiet {
-            act = act.quiet();
-        }
+        let act = Act::new("person.save", Value::Object(payload));
         let done = match e.door.act(&act) {
             Ok(done) => done,
             Err(refused) => return Err(Box::new(Outcome::refuse(&refused.0))),
         };
         Ok(done)
-    }
-
-    /// An existing person saves as it is edited: the page shows Saved, or why it did not.
-    fn autosave(&mut self, e: &mut Event<'_>) {
-        let Some(id) = self.editing.clone() else {
-            return;
-        };
-        match self.commit(e, true) {
-            Ok(_) => {
-                if let Some(head) = e
-                    .door
-                    .reader()
-                    .ok()
-                    .and_then(|reader| {
-                        reader
-                            .run(&entity_reads::REVISION_HEAD, &Args::new().text("id", &id))
-                            .ok()
-                    })
-                    .and_then(|answer| answer.rows.into_iter().next())
-                {
-                    self.expected_rev = Some(head.seq);
-                }
-                self.autosave_phase = wire::RoomAutosavePhase::Saved;
-                self.autosave_label = shared::autosave_saved(EN);
-            }
-            Err(_) => {
-                self.autosave_phase = wire::RoomAutosavePhase::Refused;
-                self.autosave_label = shared::autosave_not_saved(EN);
-            }
-        }
     }
 
     fn persist_draft(&mut self, e: &Event<'_>) {
@@ -3651,29 +3607,19 @@ impl RoomScreen for PersonForm {
                 .fields
                 .get("name")
                 .is_some_and(|f| !f.value().trim().is_empty());
-        let explicit = if self.editing.is_some() {
-            wire::RoomExplicitSave {
-                save_label: shared::kit_done(EN),
-                save_selector_id: b.sel.on("form/save", Handler::Tag("done".to_owned())),
-                save_enabled: true,
-                saved_label: self.autosave_label.clone(),
-                ..wire::RoomExplicitSave::default()
-            }
-        } else {
-            let dirty = self.is_dirty(&b.ui.fields);
-            form::explicit(
-                &mut b.sel,
-                Explicit {
-                    save_label: &shared::kit_save(EN),
-                    save: Handler::Tag("save".to_owned()),
-                    cancel_label: &shared::kit_cancel(EN),
-                    cancel: Handler::Tag("cancel".to_owned()),
-                    save_enabled,
-                    dirty,
-                    drafted: self.drafted,
-                },
-            )
-        };
+        let dirty = self.is_dirty(&b.ui.fields);
+        let explicit = form::explicit(
+            &mut b.sel,
+            Explicit {
+                save_label: &shared::kit_save(EN),
+                save: Handler::Tag("save".to_owned()),
+                cancel_label: &shared::kit_cancel(EN),
+                cancel: Handler::Tag("cancel".to_owned()),
+                save_enabled: save_enabled && (self.editing.is_none() || dirty),
+                dirty,
+                drafted: self.drafted,
+            },
+        );
         let form_block = form::form(fields, repeats, Save::Explicit(explicit));
 
         room(wire::RoomKind::Editor, &self.key())
@@ -3685,7 +3631,6 @@ impl RoomScreen for PersonForm {
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         if super::mention::pick_any(&mut e.ui.fields, &PROSE, tag).is_some() {
             self.persist_draft(e);
-            self.autosave(e);
             return Outcome::default();
         }
         match tag {
@@ -3714,9 +3659,8 @@ impl RoomScreen for PersonForm {
                 });
                 return Outcome::default();
             }
-            "done" => return Outcome::pop(),
             "cancel" => {
-                if self.editing.is_none() && self.is_dirty(&e.ui.fields) {
+                if self.is_dirty(&e.ui.fields) {
                     self.confirm_discard = true;
                     return Outcome::default();
                 }
@@ -3731,7 +3675,7 @@ impl RoomScreen for PersonForm {
                 return Outcome::default();
             }
             "save" => {
-                let done = match self.commit(e, false) {
+                let done = match self.commit(e) {
                     Ok(done) => done,
                     Err(outcome) => return *outcome,
                 };
@@ -3760,7 +3704,6 @@ impl RoomScreen for PersonForm {
             if let Some(pos) = self.contacts.iter().position(|c| c.slot == slot) {
                 self.contacts.remove(pos);
                 self.contact_errors.remove(&slot);
-                self.autosave(e);
             }
             return Outcome::default();
         }
@@ -3770,7 +3713,6 @@ impl RoomScreen for PersonForm {
             if let Some(pos) = self.dates.iter().position(|d| d.slot == slot) {
                 self.dates.remove(pos);
                 self.date_errors.remove(&slot);
-                self.autosave(e);
             }
             return Outcome::default();
         }
@@ -3803,7 +3745,6 @@ impl RoomScreen for PersonForm {
             {
                 dt.kind.clone_from(choice);
             }
-            self.autosave(e);
             return Outcome::default();
         }
 
@@ -3845,7 +3786,6 @@ impl RoomScreen for PersonForm {
                     field.set(&date.date);
                 }
                 self.persist_draft(e);
-                self.autosave(e);
             }
             return Outcome::default();
         }
@@ -3876,7 +3816,6 @@ impl RoomScreen for PersonForm {
                 field.set(value);
             }
             self.persist_draft(e);
-            self.autosave(e);
         }
         Outcome::default()
     }

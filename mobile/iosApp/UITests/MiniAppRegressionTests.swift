@@ -13,6 +13,7 @@ final class MiniAppRegressionTests: XCTestCase {
         app = XCUIApplication()
         app.launchEnvironment["CENTRAID_UI_APPEARANCE"] = scheme
         app.launchEnvironment["CENTRAID_DEV_SEED"] = ProcessInfo.processInfo.environment["CENTRAID_DEV_SEED"]
+        app.launchEnvironment["CENTRAID_UI_TEST_RUN"] = runID
         if let size { app.launchArguments = ["-UIPreferredContentSizeCategoryName", size] }
         app.launch()
         let home = app.el("tab/home")

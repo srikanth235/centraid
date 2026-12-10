@@ -408,7 +408,7 @@ impl RoomScreen for TagForm {
             },
         );
         room(wire::RoomKind::Editor, &self.key())
-            .title(&shared::new_tag(EN))
+            .title(&shared::new_tag_title(EN))
             .back_from(b, &shared::organize(EN))
             .ready(vec![form::form(
                 vec![label],

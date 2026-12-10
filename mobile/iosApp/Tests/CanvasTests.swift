@@ -370,6 +370,16 @@ final class CanvasTests: XCTestCase {
         XCTAssertEqual(middle, ("Ask [[Lia]]" as NSString).length)
     }
 
+    func testMissingLinkBarShowsOnlyOnTheLinkWithNoSuggestions() {
+        let start = ("Plan: " as NSString).length
+        let end = ("Plan: [[Old plan]]" as NSString).length
+        XCTAssertTrue(NoteMissingLink.shown(start: start, end: end, caret: start + 3, mentionOpen: false))
+        XCTAssertTrue(NoteMissingLink.shown(start: start, end: end, caret: end, mentionOpen: false))
+        XCTAssertFalse(NoteMissingLink.shown(start: start, end: end, caret: end + 4, mentionOpen: false))
+        XCTAssertFalse(NoteMissingLink.shown(start: start, end: end, caret: start + 3, mentionOpen: true))
+        XCTAssertFalse(NoteMissingLink.shown(start: 0, end: 0, caret: 0, mentionOpen: false))
+    }
+
     func testNoteTriggerDetector() {
         XCTAssertEqual(
             NoteTriggerDetector.detect(in: "See [[Lisbon"),

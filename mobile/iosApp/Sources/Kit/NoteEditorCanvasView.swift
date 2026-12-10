@@ -16,6 +16,13 @@ enum NoteCaret {
     }
 }
 
+enum NoteMissingLink {
+    /// The missing-link bar stands only while the caret is inside that link and no suggestion list is up.
+    static func shown(start: Int, end: Int, caret: Int, mentionOpen: Bool) -> Bool {
+        !mentionOpen && end > start && caret >= start && caret <= end
+    }
+}
+
 struct NoteEditorSync: Equatable, Sendable {
     private(set) var lastSentSeq: UInt64 = 0
 
@@ -339,6 +346,13 @@ struct NoteEditorCanvasView: View {
         editor.hasSuggest && (!editor.suggest.candidates.isEmpty || !editor.suggest.unavailable.isEmpty)
     }
 
+    private var missingShown: Bool {
+        editor.hasMissingAction && !editor.missingLabel.isEmpty && NoteMissingLink.shown(
+            start: Int(editor.missingStart), end: Int(editor.missingEnd),
+            caret: bodySelection.location, mentionOpen: mentionListOpen
+        )
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
@@ -378,7 +392,7 @@ struct NoteEditorCanvasView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !editor.readOnly {
                 VStack(spacing: 0) {
-                    if editor.hasMissingAction, !editor.missingLabel.isEmpty {
+                    if missingShown {
                         missingBar
                     }
                     if mentionListOpen {
@@ -533,43 +547,44 @@ struct NoteEditorCanvasView: View {
 
     private func suggestionSheet(_ suggest: Centraid_Core_V1_RoomNoteMentionSuggest) -> some View {
         let rowHeight: CGFloat = 48
-        let height = min(CGFloat(max(suggest.candidates.count, suggest.unavailable.isEmpty ? 0 : 1)) * rowHeight, rowHeight * 3 + 24)
-        return ScrollView(.vertical, showsIndicators: false) {
-            VStack(spacing: 0) {
-                if !suggest.unavailable.isEmpty { Text(suggest.unavailable).kitType(.meta).foregroundStyle(Surface.meta).padding(12) }
-                ForEach(suggest.candidates, id: \.selectorID) { candidate in
-                    let accent = AppAccent(candidate.appKey)
-                    Button { onTap(candidate.selectorID) } label: {
-                        HStack(spacing: 12) {
-                            CentraidIconView(iconKey: candidate.icon, tint: accent.fill, size: 15)
-                                .frame(width: 30, height: 30)
-                                .background(
-                                    accent.tint ?? accent.wash(dark: colorScheme == .dark),
-                                    in: RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                )
-                            Text(candidate.title)
-                                .kitType(.row)
-                                .fontWeight(.medium)
-                                .foregroundStyle(Surface.ink)
+        let list = VStack(spacing: 0) {
+            if !suggest.unavailable.isEmpty { Text(suggest.unavailable).kitType(.meta).foregroundStyle(Surface.meta).padding(12) }
+            ForEach(suggest.candidates, id: \.selectorID) { candidate in
+                let accent = AppAccent(candidate.appKey)
+                Button { onTap(candidate.selectorID) } label: {
+                    HStack(spacing: 12) {
+                        CentraidIconView(iconKey: candidate.icon, tint: accent.fill, size: 15)
+                            .frame(width: 30, height: 30)
+                            .background(
+                                accent.tint ?? accent.wash(dark: colorScheme == .dark),
+                                in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            )
+                        Text(candidate.title)
+                            .kitType(.row)
+                            .fontWeight(.medium)
+                            .foregroundStyle(Surface.ink)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        if !candidate.noun.isEmpty {
+                            Text(candidate.noun)
+                                .kitType(.meta)
+                                .foregroundStyle(Surface.meta)
                                 .lineLimit(1)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            if !candidate.noun.isEmpty {
-                                Text(candidate.noun)
-                                    .kitType(.meta)
-                                    .foregroundStyle(Surface.meta)
-                                    .lineLimit(1)
-                            }
                         }
-                        .padding(.horizontal, CentraidGeometry.pageMargin)
-                        .frame(minHeight: rowHeight)
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier(candidate.selectorID)
+                    .padding(.horizontal, CentraidGeometry.pageMargin)
+                    .frame(minHeight: rowHeight)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(candidate.selectorID)
             }
         }
-        .frame(height: height)
+        return ViewThatFits(in: .vertical) {
+            list
+            ScrollView(.vertical, showsIndicators: false) { list }
+        }
+        .frame(maxHeight: rowHeight * 3 + 24)
         .background(Surface.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Surface.border, lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))

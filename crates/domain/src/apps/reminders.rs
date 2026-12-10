@@ -200,7 +200,7 @@ pub const SMART_COUNTS: Read<SmartCounts> = read(
     },
 );
 
-/// Open tasks in one list: the count beside it under My Lists.
+/// Open tasks in one list: the count beside it under My lists.
 pub const LIST_OPEN_COUNT: Read<i64> = read(
     ReadDecl {
         name: "reminders.list_open_count",

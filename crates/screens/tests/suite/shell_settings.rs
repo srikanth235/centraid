@@ -396,7 +396,7 @@ fn the_units_row_shows_phones_setting_until_the_member_chooses() {
                 .iter()
                 .map(|choice| choice.label.as_str())
                 .collect::<Vec<_>>(),
-            ["Phone's setting", "Metric", "Imperial"]
+            ["System", "Metric", "Imperial"]
         );
         assert!(units.note.contains("follows your region"));
         assert_eq!(
@@ -442,7 +442,7 @@ fn choosing_units_writes_the_device_store_and_the_row_reads_it_back() {
         ]
     );
 
-    // Phone's setting clears the stored choice: the write is an empty value, and the row is back.
+    // System clears the stored choice: the write is an empty value, and the row is back.
     let before = d.effects.len();
     sheet_event(
         &mut d,
@@ -454,7 +454,7 @@ fn choosing_units_writes_the_device_store_and_the_row_reads_it_back() {
             request.effect.as_ref().and_then(|e| e.kind.as_ref()),
             Some(wire::effect::Kind::Secrets(batch)) if batch.ops.iter().any(|op| op.key == "units" && op.value.is_empty())
         )),
-        "Phone's setting clears the stored choice"
+        "System clears the stored choice"
     );
     answer(&mut d, i, units_write, units_answer(true));
     assert_eq!(
@@ -488,7 +488,7 @@ fn a_refused_units_write_keeps_the_old_choice() {
             ("metric".to_owned(), false),
             ("imperial".to_owned(), false)
         ],
-        "Phone's setting stays"
+        "System stays"
     );
     let line = state(&d, i).status.expect("a refused write says so");
     assert_eq!(line.sentence, "Couldn't save your units. Try again.");

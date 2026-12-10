@@ -2161,7 +2161,10 @@ fn before_pairing_the_page_is_one_card_two_steps_and_a_footnote() {
     assert_eq!(card.steps[0].before, "On a computer you own, run ");
     assert_eq!(card.steps[0].command, "centraid-gateway pair");
     assert_eq!(card.steps[0].after, ".");
-    assert_eq!(card.steps[1].before, "Scan the QR code it shows.");
+    assert_eq!(
+        card.steps[1].before,
+        "Scan the QR code, or type the 8-character code."
+    );
     assert_eq!(card.steps[1].command, "");
     assert_eq!(card.foot, "The recovery key comes after the first backup.");
     // The card's action is the page's pairing route.

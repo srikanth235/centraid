@@ -6,7 +6,7 @@ catalog! {
     plain list_all = ("All", "All");
     plain list_starred = ("Starred", "Starred");
     plain list_completed = ("Completed", "Completed");
-    plain section_my_lists = ("My Lists", "My Lists");
+    plain section_my_lists = ("My lists", "My lists");
     plain inbox_title = ("Inbox", "Inbox");
     counted inbox_count = ("1 open", "{n} open");
     plain section_overdue = ("Overdue", "Overdue");
@@ -122,7 +122,7 @@ catalog! {
     plain status_open = ("Open", "Open");
     plain status_done = ("Completed", "Completed");
     plain status_cancelled = ("Cancelled", "Cancelled");
-    plain add_list_row = ("Add List", "Add List");
+    plain add_list_row = ("Add list", "Add list");
     counted completed_count = ("1 completed", "{n} completed");
     counted done_count = ("1 done", "{n} done");
     counted subtask_count = ("1 subtask", "{n} subtasks");

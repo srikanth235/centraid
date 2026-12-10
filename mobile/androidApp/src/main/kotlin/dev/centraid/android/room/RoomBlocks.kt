@@ -458,6 +458,9 @@ private fun RoomSection.headingInk(ordinary: Color): Color =
 /** A section drew the card: a figure inside it keeps off its own card and margins. */
 internal val LocalBlockInCard = compositionLocalOf { false }
 
+/** A block inside a section already stands at the section's gutter. */
+internal val LocalBlockInSection = compositionLocalOf { false }
+
 @Composable
 private fun RoomCardSectionBlock(
     section: RoomSection,
@@ -612,14 +615,16 @@ internal fun RoomSectionBlock(
             }
         } else {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                section.blocks.forEach { child ->
-                    RoomBlockView(
-                        child,
-                        onTap = onTap,
-                        onChange = onChange,
-                        onCanvas = onCanvas,
-                        bringIntoViewBottomInset = bringIntoViewBottomInset,
-                    )
+                CompositionLocalProvider(LocalBlockInSection provides true) {
+                    section.blocks.forEach { child ->
+                        RoomBlockView(
+                            child,
+                            onTap = onTap,
+                            onChange = onChange,
+                            onCanvas = onCanvas,
+                            bringIntoViewBottomInset = bringIntoViewBottomInset,
+                        )
+                    }
                 }
             }
         }
@@ -1023,7 +1028,13 @@ internal fun RoomFactsBlock(
     Column(
         modifier
             .fillMaxWidth()
-            .then(if (LocalBlockInCard.current) Modifier else Modifier.padding(horizontal = KitGeometry.GUTTER).kitCard())
+            .then(
+                when {
+                    LocalBlockInCard.current -> Modifier
+                    LocalBlockInSection.current -> Modifier.kitCard()
+                    else -> Modifier.padding(horizontal = KitGeometry.GUTTER).kitCard()
+                },
+            )
             .testTag("block-facts"),
     ) {
         facts.facts.forEachIndexed { index, fact ->

@@ -24,7 +24,7 @@ room app_place key="reminders"
       tile "All" count="4" sym="Inbox" hue="graphite" say="All, 4" #smart/all
       tile "Starred" count="1" sym="Star" hue="mustard" say="Starred, 1" #smart/starred
       tile "Completed" sym="Check" hue="graphite" trailing="Logbook" say="Completed" #smart/completed
-    section #section/my-lists "My Lists"
+    section #section/my-lists "My lists"
       row #list/inbox "Inbox" trailing="1" mark=glyph:Inbox
       row #list/01900000-0000-7000-8000-000000000201 "Work" trailing="2" mark=glyph:List swipe="Move to trash" #list/01900000-0000-7000-8000-000000000201/swipe
         menu #list/01900000-0000-7000-8000-000000000201/menu
@@ -32,5 +32,5 @@ room app_place key="reminders"
             item "Edit list" #list/01900000-0000-7000-8000-000000000201/edit
             item "Move to trash" destructive #list/01900000-0000-7000-8000-000000000201/trash
       actions
-        pill "Add List" sym="Plus" destructive=false disabled=false #lists/add
+        pill "Add list" sym="Plus" destructive=false disabled=false #lists/add
   search placeholder="Search Reminders" #search

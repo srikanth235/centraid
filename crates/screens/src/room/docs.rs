@@ -2181,6 +2181,8 @@ impl DocDetail {
             starred: false,
             missing_label: String::new(),
             missing_action: None,
+            missing_start: 0,
+            missing_end: 0,
         });
         Some(
             room(wire::RoomKind::Editor, &format!("{}/editing", self.key()))

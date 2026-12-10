@@ -1873,6 +1873,10 @@ message RoomNoteEditor {
   // called Packing list"), with the one key that makes it.
   string missing_label = 15;
   RoomAction missing_action = 16;
+  // The link's span in the body, in UTF-16 units with the end after its "]]": the bar shows only
+  // while the caret is inside it and no suggestion list is up.
+  uint32 missing_start = 17;
+  uint32 missing_end = 18;
 }
 
 enum RoomChartMark {

@@ -10,10 +10,10 @@ room pushed_page key="settings"
       prose "System follows your phone. Text follows your phone's text size."
     section #section/units "Units" style=eyebrow
       choice segmented #choice/units
-        option "Phone's setting" id="phone" selected
+        option "System" id="phone" selected
         option "Metric" id="metric"
         option "Imperial" id="imperial"
-      prose "Distances, weights and temperatures. Phone's setting follows your region."
+      prose "Distances, weights and temperatures. System follows your region."
     section #section/locker "Lock Locker when I leave" style=eyebrow
       choice segmented #choice/locker-lock
         option "Immediately" id="now" selected

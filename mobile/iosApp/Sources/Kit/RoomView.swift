@@ -561,7 +561,7 @@ struct RoomView: View {
     private var trailingKeys: [RoomTrailingKey] {
         if selecting {
             var keys: [RoomTrailingKey] = []
-            if room.selection.hasMore, !room.selection.iconBar {
+            if room.selection.hasMore {
                 keys.append(.key(Centraid_Core_V1_RoomKey.with {
                     $0.selectorID = room.selection.more.selectorID
                     $0.role = .menu
@@ -1358,21 +1358,12 @@ private struct RoomSelectionBar: View {
     private var iconBar: some View {
         HStack {
             if let first = selection.actions.first { circle(first) }
-            Spacer(minLength: 8)
             Text(selection.label)
                 .kitType(.meta)
                 .kitStrong()
                 .foregroundStyle(Surface.ink)
                 .lineLimit(1)
-            Spacer(minLength: 8)
-            if selection.hasMore {
-                RoomMenuKey(menu: selection.more, onTap: onTap) {
-                    ToolbarIconFace(iconKey: "MoreHoriz")
-                }
-                .accessibilityLabel(KitWords.BAND_MORE)
-                .accessibilityIdentifier(selection.more.selectorID)
-                .headerKeyTarget()
-            }
+                .frame(maxWidth: .infinity)
             if selection.actions.count > 1, let last = selection.actions.last { circle(last) }
         }
         .padding(.horizontal, BandMetrics.inset)

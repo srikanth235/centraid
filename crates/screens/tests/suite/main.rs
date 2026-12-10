@@ -29,6 +29,7 @@ mod pairing;
 mod passes_platform;
 mod people_import;
 mod permission_words;
+mod person_edit_form;
 mod person_links;
 mod promise_support;
 mod reminders_capture;

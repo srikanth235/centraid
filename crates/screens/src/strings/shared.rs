@@ -25,6 +25,7 @@ catalog! {
     plain add_tag = ("Add a tag", "Add a tag");
     plain kit_add_attachment = ("Add attachment", "Add attachment");
     plain new_tag = ("Create a tag…", "Create a tag…");
+    plain new_tag_title = ("New tag", "New tag");
     plain tag_name = ("Tag name", "Tag name");
 
     // How fetching one original back ended (`SharedCopy.FETCH_*`).

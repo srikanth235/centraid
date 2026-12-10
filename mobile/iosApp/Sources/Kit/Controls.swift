@@ -245,7 +245,7 @@ struct KitSegmented<Key: Hashable>: View {
             }
         }
         // A FILLING TRACK TAKES THE HEIGHT OF ITS TALLEST SEGMENT (#1202, S13): a label too long for its
-        // third ("Phone's setting" on an iPhone SE) wraps whole onto a second line, and the others stand
+        // third (a long label on an iPhone SE) wraps whole onto a second line, and the others stand
         // as tall as it, so the lit one is never a short card beside a tall one.
         .fixedSize(horizontal: false, vertical: fills && !stacked)
         .padding(3)

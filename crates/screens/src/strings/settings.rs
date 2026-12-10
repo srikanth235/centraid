@@ -14,7 +14,7 @@ catalog! {
     plain settings_launcher_refused = ("Couldn't save your app icon. Try again.", "Couldn't save your app icon. Try again.");
     plain settings_appearance_note = ("System follows your phone. Text follows your phone's text size.", "System follows your phone. Text follows your phone's text size.");
     plain settings_units = ("Units", "Units");
-    plain settings_units_phone = ("Phone's setting", "Phone's setting");
+    plain settings_units_phone = ("System", "System");
     plain settings_notifications = ("Notifications", "Notifications");
     plain settings_details = ("Show details on the lock screen", "Show details on the lock screen");
     plain settings_details_on = ("On", "On");
@@ -39,7 +39,7 @@ catalog! {
     plain settings_appearance_refused = ("Couldn't save your appearance. Try again.", "Couldn't save your appearance. Try again.");
     plain settings_units_metric = ("Metric", "Metric");
     plain settings_units_imperial = ("Imperial", "Imperial");
-    plain settings_units_note = ("Distances, weights and temperatures. Phone's setting follows your region.", "Distances, weights and temperatures. Phone's setting follows your region.");
+    plain settings_units_note = ("Distances, weights and temperatures. System follows your region.", "Distances, weights and temperatures. System follows your region.");
     plain settings_download_settings = ("Download settings", "Download settings");
     plain settings_downloads = ("Downloads", "Downloads");
     plain settings_downloads_note = (

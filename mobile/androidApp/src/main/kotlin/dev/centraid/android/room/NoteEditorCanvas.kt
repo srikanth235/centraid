@@ -419,7 +419,7 @@ internal fun NoteEditorCanvas(
             Spacer(Modifier.height(noteMentionListHeight(maxOf(suggest.candidates.size, if (suggest.unavailable.isEmpty()) 0 else 1))))
             NoteMentionDock(suggest = suggest, onTap = onTap)
         }
-        if (!editor.read_only && editor.missing_label.isNotEmpty()) {
+        if (noteMissingShown(editor, bodyValue.selection.start, mentionOpen)) {
             Row(
                 Modifier.fillMaxWidth().background(Surface.card).padding(horizontal = KitGeometry.GUTTER, vertical = 6.dp).testTag("$selectorId-missing"),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -491,8 +491,15 @@ private fun NoteAutosaveStrip(
 
 private val NoteMentionRowHeight = 48.dp
 
+private val NoteMentionListMax = NoteMentionRowHeight * 3 + 24.dp
+
 private fun noteMentionListHeight(count: Int): Dp =
-    minOf(NoteMentionRowHeight * count, NoteMentionRowHeight * 3 + 24.dp)
+    minOf(NoteMentionRowHeight * count, NoteMentionListMax)
+
+/** The missing-link bar stands only while the caret is inside that link and no suggestion list is up. */
+internal fun noteMissingShown(editor: RoomNoteEditor, caret: Int, mentionOpen: Boolean): Boolean =
+    !editor.read_only && !mentionOpen && editor.missing_label.isNotEmpty() &&
+        caret >= editor.missing_start && caret <= editor.missing_end && editor.missing_end > editor.missing_start
 
 @Composable
 private fun NoteMentionDock(
@@ -526,7 +533,7 @@ private fun NoteMentionDock(
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .height(noteMentionListHeight(maxOf(suggest.candidates.size, if (suggest.unavailable.isEmpty()) 0 else 1)))
+                    .heightIn(max = NoteMentionListMax)
                     .verticalScroll(rememberScrollState()),
             ) {
                 if (suggest.unavailable.isNotEmpty()) KitText(suggest.unavailable, KitType.Meta, Surface.meta, Modifier.padding(12.dp))
