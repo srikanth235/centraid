@@ -583,7 +583,7 @@ private fun WordsHeldCard(found: String, place: String) {
 }
 
 /** The courtyard above a running restore. */
-private val RESTORE_MARK = 140.dp
+private val RESTORE_MARK = 120.dp
 
 /** RestoreRecords: what is coming back, in order, each step's room as its marker, the running step with its progress bar. */
 @Composable
@@ -639,12 +639,12 @@ private fun WordsOfferRows(rows: List<WordsOfferRow>) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
-                    Modifier.size(32.dp).wordsBox(fill = if (row.opens) StateColor.Green.tint else StateColor.Red.tint, border = null).clearAndSetSemantics { },
+                    Modifier.size(32.dp).wordsBox(fill = if (row.opens) StateColor.Green.fill else StateColor.Red.fill, border = null).clearAndSetSemantics { },
                     contentAlignment = Alignment.Center,
                 ) {
                     CentraidIcon(
                         iconKey = if (row.opens) "Check" else "X",
-                        tint = if (row.opens) StateColor.Green.text else StateColor.Red.text,
+                        tint = Color.White,
                         size = 18.dp,
                     )
                 }
