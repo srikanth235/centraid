@@ -967,7 +967,6 @@ internal fun RoomFilterSlot(
     var open by remember { mutableStateOf(false) }
     var sheetOpen by remember { mutableStateOf(false) }
     val opensSheetItself = filter.filters != null && filter.menu?.sections.isNullOrEmpty()
-    val accent = appAccent("")
     Box(modifier) {
         Box(
             Modifier
@@ -982,16 +981,15 @@ internal fun RoomFilterSlot(
             contentAlignment = Alignment.Center,
         ) {
             val plate = if (filter.filtering) {
-                Modifier.clip(CircleShape).background(accent.fill)
+                Modifier.clip(CircleShape).background(Surface.ink)
             } else {
                 Modifier.clip(CircleShape).background(Surface.card).border(KitGeometry.HAIRLINE, Surface.border, CircleShape)
             }
             Box(Modifier.size(38.dp).then(plate), contentAlignment = Alignment.Center) {
                 CentraidIcon(
-                    iconKey = "Filter",
-                    tint = if (filter.filtering) accent.onFill else Surface.ink,
+                    iconKey = "Menu",
+                    tint = if (filter.filtering) Surface.page else Surface.ink,
                     size = 18.dp,
-                    solid = filter.filtering,
                 )
             }
         }

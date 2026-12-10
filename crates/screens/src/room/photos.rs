@@ -1365,7 +1365,7 @@ impl RoomScreen for LibraryPage {
                     &mut b.sel,
                     "filters/clear",
                     &shared::kit_clear_filters(EN),
-                    "Filter",
+                    "Menu",
                     Handler::FilterClear,
                 );
                 clear_filters.quiet = true;

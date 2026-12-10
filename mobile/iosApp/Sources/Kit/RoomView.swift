@@ -1179,12 +1179,12 @@ struct RoomFilterButton: View {
             if opensSheetItself { sheetOpen = true } else { menuOpen = true }
         } label: {
             CentraidIconView(
-                iconKey: "Filter",
-                tint: overMedia ? Color.white : Theme.color("text", scheme),
-                size: 18,
-                solid: filter.filtering
+                iconKey: "Menu",
+                tint: filter.filtering ? Theme.color("bg", scheme) : overMedia ? Color.white : Theme.color("text", scheme),
+                size: 18
             )
             .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
+            .background(Circle().fill(filter.filtering ? Theme.color("text", scheme) : Color.clear))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

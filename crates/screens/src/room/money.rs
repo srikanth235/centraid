@@ -1226,7 +1226,7 @@ impl RoomScreen for ActivityRoom {
                     &mut b.sel,
                     "filters/clear",
                     &shared::kit_clear_filters(EN),
-                    "Filter",
+                    "Menu",
                     Handler::Tag("filters:clear".to_owned()),
                 );
                 clear.quiet = true;
