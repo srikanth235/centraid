@@ -528,7 +528,8 @@ final class RoomStore: ObservableObject {
     func photoContentPaths(
         _ references: [String],
         instance: UInt64,
-        accepts: @Sendable (String) -> Bool = RoomStore.drawsWhole
+        accepts: @Sendable (String) -> Bool = RoomStore.drawsWhole,
+        picture: Bool = true
     ) async -> [String: String] {
         let refs = Array(Set(references.filter(Self.isOpaquePhotoReference))).sorted()
         guard !refs.isEmpty else { return [:] }
@@ -545,6 +546,7 @@ final class RoomStore: ObservableObject {
                         $0.contentID = id
                         $0.ownerType = "photo"
                         $0.ownerID = id
+                        $0.picture = picture
                     }
                 }
             }
@@ -564,7 +566,9 @@ final class RoomStore: ObservableObject {
     }
 
     func photoVideoPath(_ reference: String, instance: UInt64) async -> String? {
-        await photoContentPaths([reference], instance: instance, accepts: { $0.hasPrefix("video/") })[reference]
+        await photoContentPaths(
+            [reference], instance: instance, accepts: { $0.hasPrefix("video/") }, picture: false
+        )[reference]
     }
 
     /// The file a document preview draws from: the blob named by its hex hash, fetched into the Store when it is not there.

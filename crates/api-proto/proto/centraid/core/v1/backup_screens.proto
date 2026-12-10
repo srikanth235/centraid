@@ -128,8 +128,9 @@ message BackupDestinationRow {
   // 5 was `pair_again`: nothing read it (#1152).
   reserved 5;
   reserved "pair_again";
-  // What it holds, finished: "Holds 5.1 GB". Empty when it holds nothing
-  // this phone recorded (#1144).
+  // What it holds, finished: "Holds 5.1 GB", and for a device refusing what it is sent, what it
+  // still misses: "Holds 4.7 GB · 184 photos behind". Empty when it holds nothing this phone
+  // recorded (#1144). Drawn on one line with `standing` after it: "Holds 4.2 GB · Up to date".
   string held = 6;
   // WHEN THIS GATEWAY LAST ACKNOWLEDGED A BACKUP, on its own clock, finished: "Last backup 2
   // hours ago" or "Not backed up yet". The row's `detail` says when it was reached; this says
@@ -146,6 +147,11 @@ message BackupDestinationRow {
   bool attention = 10;
   // The device's own page: the row is a key with a chevron that pushes it (Forget lives there).
   Route open = 11;
+  // How it stands, finished: "Up to date", "184 photos behind", "Another phone took over". Empty
+  // for a device to pair again (its `detail` says so).
+  string standing = 12;
+  // `standing` is something someone has to act on: drawn in the state amber, `held` stays grey.
+  bool standing_warns = 13;
 }
 
 // A backup device's own page, drawn from `BackupHomeData.device`: its row, then the one destructive

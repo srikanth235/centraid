@@ -72,6 +72,15 @@ fn status(destinations: Vec<wire::Destination>) -> wire::BackupStatusResponse {
     }
 }
 
+/// A device row's second line as both shells draw it: what it holds, then how it stands.
+fn row_line(row: &wire::BackupDestinationRow) -> String {
+    [row.held.as_str(), &row.standing]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" \u{b7} ")
+}
+
 fn reading(status: &wire::BackupStatusResponse) -> Reading {
     Reading::from_wire(status)
 }
@@ -595,7 +604,7 @@ fn a_moved_vault_says_so_above_everything_else() {
         line.accessibility_label,
         "Moved to another phone. Read-only here"
     );
-    assert_eq!(line.tone, Tone::Urgent as i32);
+    assert_eq!(line.tone, Tone::Attention as i32);
 }
 
 #[test]
@@ -1979,7 +1988,10 @@ fn in_this_backup_has_one_row_per_class_in_the_order_records_previews_originals(
     );
     // NO SECOND LIST of what is not backed up, and none of it per app.
     // EACH BACKUP DEVICE SAYS WHAT IT HOLDS.
-    assert_eq!(data.destinations[0].held, "Holds 5.1 GB \u{b7} Up to date");
+    assert_eq!(
+        row_line(&data.destinations[0]),
+        "Holds 5.1 GB \u{b7} Up to date"
+    );
 }
 
 #[test]
@@ -2457,7 +2469,7 @@ mod one_device_behind {
             });
             status.waiting = waiting(&[(wire::WaitReason::Wifi, 212)]);
             let data = Page::open(status).data();
-            let behind = &data.destinations[0].held;
+            let behind = &row_line(&data.destinations[0]);
             assert!(!behind.ends_with("Up to date"), "{behind}");
             if lagging > 0 {
                 assert!(
@@ -2486,10 +2498,10 @@ mod one_device_behind {
         }))
         .data();
         assert_eq!(full.mark, "AlertCircle");
-        assert_eq!(
-            full.destinations[0].held,
-            "Holds 4.7 GB \u{b7} 184 photos behind \u{b7} Full"
-        );
+        let row = &full.destinations[0];
+        assert_eq!(row.held, "Holds 4.7 GB \u{b7} 184 photos behind");
+        assert_eq!(row.standing, "Full");
+        assert!(row.standing_warns);
         let pair_again = Page::open(office(|d| d.pair_again = true)).data();
         assert_eq!(pair_again.mark, "AlertCircle");
     }
@@ -2501,7 +2513,7 @@ mod one_device_behind {
         let data = Page::open(office(|d| d.last_ack_ms = 0)).data();
         let row = &data.destinations[0];
         assert_eq!(row.backed_up, "Not backed up yet");
-        assert!(row.held.ends_with("Catching up"), "{}", row.held);
+        assert_eq!(row.standing, "Catching up");
     }
 
     #[test]
@@ -2531,7 +2543,8 @@ mod one_device_behind {
                 .ends_with("Check it's awake and on the same network as this phone.")
         );
         let row = &data.destinations[0];
-        assert!(row.held.ends_with("184 photos behind"), "{}", row.held);
+        assert_eq!(row.standing, "184 photos behind");
+        assert!(!row.standing_warns);
         assert_eq!(data.apps[1].note, "184 waiting for Office Mac");
         assert_eq!(data.apps[1].status, "Waiting");
     }
@@ -2556,8 +2569,8 @@ mod one_device_behind {
             "Office Mac refused a file as over its 83.8 MB limit. Update Centraid on this phone and on Office Mac, then back up again."
         );
         assert_eq!(
-            too_large.destinations[0].held.split(" \u{b7} ").last(),
-            Some("Refused a file as too large")
+            too_large.destinations[0].standing,
+            "Refused a file as too large"
         );
 
         let other = Page::open(office(|d| {
@@ -2585,10 +2598,7 @@ mod one_device_behind {
             data.reason,
             "Office Mac has no room left. Free some space on it, then back up again."
         );
-        assert_eq!(
-            data.destinations[0].held.split(" \u{b7} ").last(),
-            Some("Full")
-        );
+        assert_eq!(data.destinations[0].standing, "Full");
     }
 
     #[test]
@@ -2603,9 +2613,39 @@ mod one_device_behind {
             "It holds an older backup than this phone sent. Back up now to bring it up to date."
         );
         assert_eq!(
-            data.destinations[0].held.split(" \u{b7} ").last(),
-            Some("Older backup than this phone sent")
+            data.destinations[0].standing,
+            "Older backup than this phone sent"
         );
+    }
+
+    /// **A STOPPED DEVICE'S STANDING IS AMBER, ITS SIZE GREY** (BackupMovedOn, BackupPaused,
+    /// BackupTooOld): the row carries the standing apart from what it holds, and says whether
+    /// someone has to act on it.
+    #[test]
+    fn a_stopped_device_warns_in_its_standing_and_a_current_one_does_not() {
+        use wire::DestinationReach as R;
+        for (reach, said) in [
+            (R::Moved, "Another phone took over"),
+            (R::Frozen, "Paused by whoever runs it"),
+            (R::GatewayOld, "Needs an update"),
+        ] {
+            let data = Page::open(office(|d| d.reach_state = reach as i32)).data();
+            let row = &data.destinations[0];
+            assert_eq!(row.held, "Holds 4.7 GB", "{reach:?}");
+            assert_eq!(row.standing, said, "{reach:?}");
+            assert!(row.standing_warns, "{reach:?}");
+            assert!(
+                row.accessibility_label
+                    .contains(&format!("Holds 4.7 GB \u{b7} {said}")),
+                "{}",
+                row.accessibility_label
+            );
+        }
+        let current = Page::open(office(|_| {})).data();
+        let row = &current.destinations[0];
+        assert_eq!(row.held, "Holds 4.7 GB");
+        assert_eq!(row.standing, "Up to date");
+        assert!(!row.standing_warns);
     }
 }
 
@@ -3173,7 +3213,7 @@ mod what_a_member_reads {
     fn the_paired_device_says_when_it_has_never_acknowledged_a_backup() {
         let data = Page::open(one(|r| r.destinations[0].last_ack_ms = 0)).data();
         assert_eq!(data.destinations[0].backed_up, "Not backed up yet");
-        assert!(data.destinations[0].held.ends_with("Catching up"));
+        assert_eq!(data.destinations[0].standing, "Catching up");
     }
 
     #[test]
@@ -3182,7 +3222,9 @@ mod what_a_member_reads {
             r.destinations[0].held_bytes = 5_100_000_000;
         }))
         .data();
-        assert_eq!(data.destinations[0].held, "Holds 5.1 GB \u{b7} Up to date");
+        assert_eq!(data.destinations[0].held, "Holds 5.1 GB");
+        assert_eq!(data.destinations[0].standing, "Up to date");
+        assert!(!data.destinations[0].standing_warns);
         assert_eq!(
             data.destinations[0].detail,
             "192.168.1.20:7443 \u{b7} Reached 1 minute ago"
@@ -3557,9 +3599,12 @@ mod one_state_one_sentence {
     fn a_device_that_passed_holds_its_size_and_nothing_it_cannot_open() {
         let data = Page::open(paired_device(office(|_| {}))).data();
         for row in &data.destinations {
-            assert!(!row.held.contains("can't open"), "{}", row.held);
+            assert!(!row_line(row).contains("can't open"), "{}", row_line(row));
         }
-        assert_eq!(data.destinations[0].held, "Holds 4.7 GB \u{b7} Up to date");
+        assert_eq!(
+            row_line(&data.destinations[0]),
+            "Holds 4.7 GB \u{b7} Up to date"
+        );
     }
 
     #[test]
@@ -3578,10 +3623,10 @@ mod one_state_one_sentence {
             assert!(!class.note.contains("Office Mac"), "{}", class.note);
         }
         assert!(
-            !data.destinations[0].held.contains("Catching up")
-                && !data.destinations[0].held.contains("behind"),
+            !row_line(&data.destinations[0]).contains("Catching up")
+                && !row_line(&data.destinations[0]).contains("behind"),
             "{}",
-            data.destinations[0].held
+            row_line(&data.destinations[0])
         );
         assert_eq!(
             data.destinations[0].detail.matches("Pair it again").count(),

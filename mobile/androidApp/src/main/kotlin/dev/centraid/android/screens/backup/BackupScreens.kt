@@ -729,7 +729,7 @@ private fun BackupDevicePageView(parentTitle: String, device: BackupDevicePage, 
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(CardRadius)).background(Surface.card).padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                if (row.held.isNotEmpty()) Text(row.held, style = centraidType("body"), color = Surface.ink)
+                if (row.held.isNotEmpty() || row.standing.isNotEmpty()) HeldLine(row, centraidType("body"), Surface.ink)
                 if (row.backed_up.isNotEmpty()) Sentence(row.backed_up, amber = row.attention)
                 if (row.detail.isNotEmpty()) Sentence(row.detail, amber = row.attention)
                 row.notes.forEach { note -> Sentence(note, amber = true) }
@@ -768,6 +768,22 @@ private fun BackupDevicePageView(parentTitle: String, device: BackupDevicePage, 
     }
 }
 
+/** WHAT A DEVICE HOLDS, THEN HOW IT STANDS, one line that wraps as one; the standing is amber when someone has to act on it (BackupMovedOn, BackupBehindFull). */
+@Composable
+private fun HeldLine(row: BackupDestinationRow, style: androidx.compose.ui.text.TextStyle, ink: Color) {
+    val separator = if (row.held.isEmpty() || row.standing.isEmpty()) "" else " \u00B7 "
+    Text(
+        androidx.compose.ui.text.buildAnnotatedString {
+            append(unitsJoined(row.held) + separator)
+            withStyle(androidx.compose.ui.text.SpanStyle(color = if (row.standing_warns) StateColor.Amber.text else ink)) {
+                append(row.standing)
+            }
+        },
+        style = style,
+        color = ink,
+    )
+}
+
 /** A DEVICE ON THE LIST IS A KEY WITH A CHEVRON (BackupDevice): its name, what it holds and how it stands, its notes in amber (BackupDeviceNotes, BackupHeld); its own page carries Undo and Forget. */
 @Composable
 private fun DeviceKey(row: BackupDestinationRow, onOpen: (Route) -> Unit) {
@@ -786,7 +802,7 @@ private fun DeviceKey(row: BackupDestinationRow, onOpen: (Route) -> Unit) {
         KitTile(iconKey = "Monitor", size = 32.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             if (stacked) WholeTokensText(row.label, centraidType("body"), Surface.ink) else Text(row.label, style = centraidType("body"), color = Surface.ink)
-            if (row.held.isNotEmpty()) Sentence(row.held)
+            if (row.held.isNotEmpty() || row.standing.isNotEmpty()) HeldLine(row, centraidType("annotLabel"), Surface.meta)
             if (row.backed_up.isNotEmpty()) Sentence(row.backed_up, amber = row.attention)
             row.notes.forEach { note -> Sentence(note, amber = true) }
         }
@@ -838,7 +854,7 @@ private fun Destinations(model: BackupHomeData, onEvent: (BackupHomeEvent) -> Un
                 } else {
                     Text(row.label, style = centraidType("body"), color = Surface.ink)
                 }
-                if (row.held.isNotEmpty()) Sentence(row.held)
+                if (row.held.isNotEmpty() || row.standing.isNotEmpty()) HeldLine(row, centraidType("annotLabel"), Surface.meta)
                 if (row.backed_up.isNotEmpty()) Sentence(row.backed_up, amber = row.attention)
                 if (row.detail.isNotEmpty()) Sentence(row.detail, amber = row.attention)
                 row.notes.forEach { note -> Sentence(note, amber = true) }

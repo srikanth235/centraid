@@ -117,7 +117,7 @@ class RoomClientPhotoContentTest {
             listOf("photo:seeded-front", "hash-present", "missing-store", "os-library-only", "non-embeddable", "video-store"),
             asked.map { it.content_id },
         )
-        assertTrue(asked.all { it.owner_type == "photo" && it.owner_id == it.content_id })
+        assertTrue(asked.all { it.owner_type == "photo" && it.owner_id == it.content_id && it.picture })
         assertEquals(
             mapOf("photo:seeded-front" to png.absolutePath, "hash-present" to png.absolutePath),
             paths,

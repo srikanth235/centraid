@@ -141,7 +141,7 @@ fn a_gateway_that_was_never_updated_reads_as_needing_an_update() {
         data.reason,
         "Office Mac runs an older version than this phone. Update it, then back up again."
     );
-    assert_eq!(data.destinations[0].held, "Needs an update");
+    assert_eq!(data.destinations[0].standing, "Needs an update");
 }
 
 #[test]
@@ -152,7 +152,7 @@ fn a_gateway_that_refuses_an_upload_as_too_large_says_so() {
     rig.write("Tides");
     rig.pass();
     let data = rig.page();
-    assert_eq!(data.destinations[0].held, "Refused a file as too large");
+    assert_eq!(data.destinations[0].standing, "Refused a file as too large");
     assert_eq!(
         data.reason,
         "Office Mac refused a file as over its 4.1 MB limit. Update Centraid on this phone and on Office Mac, then back up again."
@@ -168,7 +168,7 @@ fn a_gateway_with_no_room_for_an_upload_reads_as_full() {
     rig.write("Tides");
     rig.pass();
     let data = rig.page();
-    assert_eq!(data.destinations[0].held, "Full");
+    assert_eq!(data.destinations[0].standing, "Full");
     assert_eq!(
         data.reason,
         "Office Mac has no room left. Free some space on it, then back up again."
@@ -232,7 +232,7 @@ fn another_phone_taking_the_vault_leaves_this_one_read_only() {
         data.reason,
         "Not you? Ask whoever runs your backup device to pause it."
     );
-    assert_eq!(data.destinations[0].held, "Another phone took over");
+    assert_eq!(data.destinations[0].standing, "Another phone took over");
 }
 
 const DAY_MS: i64 = 86_400_000;

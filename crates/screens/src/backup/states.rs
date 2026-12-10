@@ -11,23 +11,9 @@ use super::line;
 use super::reading::{Destination, Footing};
 use crate::strings::{Locale, backup_check, backup_home, custody, fill};
 
-/// How a device stands, for its row: its worst state in a few words. A device that refuses what it
-/// is sent says what it is still missing first ("184 photos behind \u{b7} Full").
+/// How a device stands, for its row: its worst state in a few words ("Full", "Up to date").
 #[must_use]
 pub fn standing_words(locale: Locale, destination: &Destination) -> String {
-    let behind = || {
-        fill(
-            &backup_home::row_behind(locale, destination.behind_files),
-            &[("count", &line::grouped(destination.behind_files))],
-        )
-    };
-    let refusing = |said: String| {
-        if destination.behind_files == 0 {
-            said
-        } else {
-            format!("{} \u{b7} {said}", behind())
-        }
-    };
     match destination.footing() {
         // A DEVICE THAT HAS NEVER ACKNOWLEDGED A BACKUP IS NOT "UP TO DATE": the row's second line says
         // "Not backed up yet", and the two must not disagree.
@@ -35,9 +21,9 @@ pub fn standing_words(locale: Locale, destination: &Destination) -> String {
             backup_home::row_catching_up(locale)
         }
         Footing::Current => backup_home::row_up_to_date(locale),
-        Footing::Full => refusing(backup_home::row_full(locale)),
-        Footing::TooLarge => refusing(backup_home::row_too_large(locale)),
-        Footing::Refusing => refusing(backup_home::row_refusing(locale)),
+        Footing::Full => backup_home::row_full(locale),
+        Footing::TooLarge => backup_home::row_too_large(locale),
+        Footing::Refusing => backup_home::row_refusing(locale),
         Footing::RolledBack => backup_home::row_older(locale),
         Footing::Paused => backup_home::row_paused(locale),
         Footing::TooOld => backup_home::row_too_old(locale),
@@ -46,9 +32,34 @@ pub fn standing_words(locale: Locale, destination: &Destination) -> String {
         Footing::Behind => match destination.behind_files {
             0 if destination.records_behind => backup_home::row_records_waiting(locale),
             0 => backup_home::row_catching_up(locale),
-            _ => behind(),
+            _ => behind(locale, destination),
         },
     }
+}
+
+/// Whether a device's standing is something someone has to act on (drawn amber): anything but
+/// up to date or merely behind.
+#[must_use]
+pub fn standing_warns(destination: &Destination) -> bool {
+    !matches!(destination.footing(), Footing::Current | Footing::Behind)
+}
+
+/// What a device that refuses what it is sent is still missing ("184 photos behind"), said in
+/// grey before its amber standing ("Full"). `None` for any other device, or one missing nothing.
+#[must_use]
+pub fn refused_behind(locale: Locale, destination: &Destination) -> Option<String> {
+    (matches!(
+        destination.footing(),
+        Footing::Full | Footing::TooLarge | Footing::Refusing
+    ) && destination.behind_files != 0)
+        .then(|| behind(locale, destination))
+}
+
+fn behind(locale: Locale, destination: &Destination) -> String {
+    fill(
+        &backup_home::row_behind(locale, destination.behind_files),
+        &[("count", &line::grouped(destination.behind_files))],
+    )
 }
 
 /// "3 old files go Friday 20 November": deletes this phone made on a device that it holds for a

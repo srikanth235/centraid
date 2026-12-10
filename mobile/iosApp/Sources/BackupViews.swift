@@ -524,6 +524,17 @@ struct BackupHomeView: View {
         }
     }
 
+    /// WHAT A DEVICE HOLDS, THEN HOW IT STANDS, one line that wraps as one; the standing is amber when
+    /// someone has to act on it (BackupMovedOn, BackupBehindFull).
+    private func heldLine(_ row: Centraid_Core_V1_BackupDestinationRow, rung: KitType, ink: Color) -> some View {
+        let held = Self.unitsJoined(row.held)
+        let separator = held.isEmpty || row.standing.isEmpty ? "" : " \u{B7} "
+        let standing = Text(row.standing).foregroundStyle(row.standingWarns ? StateColor.amber.text : ink)
+        return (Text(held + separator).foregroundStyle(ink) + standing)
+            .kitType(rung)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
     /// A NUMBER AND ITS UNIT STAY ON ONE LINE (#1202): "928 KB" broke as "928 / KB" at the largest text.
     /// Display only; the words are Rust's.
     private static func unitsJoined(_ text: String) -> String {
@@ -612,7 +623,7 @@ struct BackupHomeView: View {
                 layout {
                     VStack(alignment: .leading, spacing: 1) {
                         deviceText(row.label, rung: .row, ink: Surface.ink)
-                        if !row.held.isEmpty { deviceText(row.held, rung: .meta, ink: Surface.meta) }
+                        if !row.held.isEmpty || !row.standing.isEmpty { heldLine(row, rung: .meta, ink: Surface.meta) }
                         if !row.backedUp.isEmpty { deviceText(row.backedUp, rung: .meta, ink: row.attention ? StateColor.amber.text : Surface.meta) }
                         if !row.detail.isEmpty { deviceText(row.detail, rung: .meta, ink: row.attention ? StateColor.amber.text : Surface.meta) }
                         ForEach(Array(row.notes.enumerated()), id: \.offset) { _, note in
@@ -658,7 +669,7 @@ struct BackupHomeView: View {
                     KitTile(iconKey: "Monitor", size: 32)
                     VStack(alignment: .leading, spacing: 1) {
                         deviceText(row.label, rung: .row, ink: Surface.ink)
-                        if !row.held.isEmpty { deviceText(row.held, rung: .meta, ink: Surface.meta) }
+                        if !row.held.isEmpty || !row.standing.isEmpty { heldLine(row, rung: .meta, ink: Surface.meta) }
                         if !row.backedUp.isEmpty {
                             deviceText(row.backedUp, rung: .meta, ink: row.attention ? StateColor.amber.text : Surface.meta)
                         }
@@ -690,7 +701,7 @@ struct BackupHomeView: View {
                 KitHeader(title: row.label)
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 4) {
-                        if !row.held.isEmpty { deviceText(row.held, rung: .row, ink: Surface.ink) }
+                        if !row.held.isEmpty || !row.standing.isEmpty { heldLine(row, rung: .row, ink: Surface.ink) }
                         if !row.backedUp.isEmpty { deviceText(row.backedUp, rung: .meta, ink: row.attention ? StateColor.amber.text : Surface.meta) }
                         if !row.detail.isEmpty { deviceText(row.detail, rung: .meta, ink: row.attention ? StateColor.amber.text : Surface.meta) }
                         ForEach(Array(row.notes.enumerated()), id: \.offset) { _, note in
