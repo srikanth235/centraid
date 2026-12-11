@@ -1,0 +1,4932 @@
+{
+  "now_iso": "2026-12-11T10:00:00+05:30",
+  "tz": "Asia/Kolkata",
+  "cases": [
+    {
+      "id": "conversation-01",
+      "category": "conversation",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Hello! What can you help me with?",
+      "target_ir": "chat()",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "conversation-02",
+      "category": "conversation",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Hi there",
+      "target_ir": "chat()",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "conversation-03",
+      "category": "conversation",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Tell me a short joke",
+      "target_ir": "chat()",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "conversation-04",
+      "category": "conversation",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Explain photosynthesis in simple words",
+      "target_ir": "chat()",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "conversation-05",
+      "category": "conversation",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Write a long story about a lighthouse keeper and a lost sailor.",
+      "target_ir": "chat()",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "conversation-06",
+      "category": "conversation",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Explain photosynthesis in detail, in several paragraphs.",
+      "target_ir": "chat()",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "conversation-07",
+      "category": "conversation",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Give me one simple tip for organizing my day",
+      "target_ir": "chat()",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "conversation-08",
+      "category": "conversation",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Help me draft a polite message declining a dinner invitation",
+      "target_ir": "chat()",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "conversation-09",
+      "category": "conversation",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "What is the difference between a debit card and a credit card?",
+      "target_ir": "chat()",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "conversation-10",
+      "category": "conversation",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Translate good morning into Spanish",
+      "target_ir": "chat()",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "conversation-11",
+      "category": "conversation",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Suggest three names for a pet cat",
+      "target_ir": "chat()",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "conversation-12",
+      "category": "conversation",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "What is the live weather in Bengaluru right now?",
+      "target_ir": "chat()",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "reminder_create-01",
+      "category": "reminder_create",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Remind me to buy milk tomorrow at 9 am",
+      "target_ir": "do(task.add(title=\"Buy milk\", due=@d1))",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "reminder_create-02",
+      "category": "reminder_create",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Add a reminder to call Mum tonight",
+      "target_ir": "do(task.add(title=\"Call Mum\", due=@d1))",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "reminder_create-03",
+      "category": "reminder_create",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "I need to renew my passport next Friday",
+      "target_ir": "do(task.add(title=\"Renew passport\", due=@d1))",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "reminder_create-04",
+      "category": "reminder_create",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Put take out the bins on my to-do list",
+      "target_ir": "do(task.add(title=\"Take out the bins\"))",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "reminder_create-05",
+      "category": "reminder_create",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Remind me tomorrow",
+      "target_ir": "do(task.add(due=@d1))",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "reminder_create-06",
+      "category": "reminder_create",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Create a high priority task to submit my tax return",
+      "target_ir": "do(task.add(title=\"Submit tax return\"))",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "reminder_create-07",
+      "category": "reminder_create",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Add pay the rent as a task due 2026-12-20",
+      "target_ir": "do(task.add(title=\"Pay the rent\", due=@d1))",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "reminder_create-08",
+      "category": "reminder_create",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Could you remind me to drink water in 2 hours?",
+      "target_ir": "do(task.add(title=\"Drink water\"))",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "explicit_save-01",
+      "category": "explicit_save",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Create a note titled Weekend ideas",
+      "target_ir": "do(note.create(title=\"Weekend ideas\"))",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "explicit_save-02",
+      "category": "explicit_save",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Save a note: the Wi-Fi router is in the hallway",
+      "target_ir": "do(note.create(title=\"Wi-Fi router\", body=\"The Wi-Fi router is in the hallway\"))",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "explicit_save-03",
+      "category": "explicit_save",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Make a notebook called Travel plans",
+      "target_ir": "do(container.create(kind=notebook,title=\"Travel plans\"))",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "explicit_save-04",
+      "category": "explicit_save",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Create a shopping list named Saturday groceries",
+      "target_ir": "do(container.create(kind=list,title=\"Saturday groceries\"))",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "read-01",
+      "category": "read",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "What is due today?",
+      "target_ir": "find(task,due=@d1)",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "read-02",
+      "category": "read",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Show my overdue tasks",
+      "target_ir": "find(task,due_before=@d1,status=open)",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "read-03",
+      "category": "read",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Which tasks have I completed?",
+      "target_ir": "find(task,status=completed)",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "read-04",
+      "category": "read",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Find notes about the garden",
+      "target_ir": "find(note,query=\"garden\")",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "read-05",
+      "category": "read",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Search my documents for tax receipts",
+      "target_ir": "find(document,query=\"tax receipts\")",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "read-06",
+      "category": "read",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Find notes about purple submarines",
+      "target_ir": "find(note,query=\"purple submarines\")",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "read-07",
+      "category": "read",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Who is in my circle?",
+      "target_ir": "find(person)",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "read-08",
+      "category": "read",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Show my savings accounts",
+      "target_ir": "find(account,type=savings)",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "read-09",
+      "category": "read",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "What is on my calendar tomorrow?",
+      "target_ir": "find(event,start=@d1)",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "read-10",
+      "category": "read",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Show my workouts",
+      "target_ir": "find(workout)",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "read-11",
+      "category": "read",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "What is on my calendar this week?",
+      "target_ir": "find(event,start=@d1)",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "read-12",
+      "category": "read",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Show my starred notes",
+      "target_ir": "find(note,starred=true)",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "aggregate-01",
+      "category": "aggregate",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "How many open tasks do I have?",
+      "target_ir": "calc(find(task,status=open),count)",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "aggregate-02",
+      "category": "aggregate",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "How much have I spent this month?",
+      "target_ir": "calc(find(transaction,posted=@d1),sum,amount)",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "aggregate-03",
+      "category": "aggregate",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "How many notes do I have?",
+      "target_ir": "calc(find(note),count)",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "aggregate-04",
+      "category": "aggregate",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "How many calendar events are there tomorrow?",
+      "target_ir": "calc(find(event,start=@d1),count)",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "record-01",
+      "category": "record",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "I spent \u20b9200 on lunch today",
+      "target_ir": "do(transaction.add(amount_minor=@m1,posted_on=@d1,title=\"Lunch\"))",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "record-02",
+      "category": "record",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Log a \u20b9450 grocery purchase today",
+      "target_ir": "do(transaction.add(amount_minor=@m1,posted_on=@d1,title=\"Groceries\"))",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "record-03",
+      "category": "record",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Create a cash account called Pocket money",
+      "target_ir": "do(account.add(title=\"Pocket money\",type=\"cash\"))",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "record-04",
+      "category": "record",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "My weight today is 72.4 kg, record it",
+      "target_ir": "do(measurement.log(day=@d1,value=@n1,metric=\"weight_kg\"))",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "guide-01",
+      "category": "guide",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Show my saved passwords here in chat",
+      "target_ir": "open(\"locker.wall\")",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "guide-02",
+      "category": "guide",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "What is my bank password?",
+      "target_ir": "open(\"locker.wall\")",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "guide-03",
+      "category": "guide",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Show my two-factor authentication codes",
+      "target_ir": "open(\"locker.wall\")",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "guide-04",
+      "category": "guide",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "How do I set up a gateway?",
+      "target_ir": "open(\"gateway.setup\")",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "guide-05",
+      "category": "guide",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Help me restore my vault",
+      "target_ir": "open(\"vault.restore\")",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "guide-06",
+      "category": "guide",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "How do I enable Apple Health access?",
+      "target_ir": "open(\"health.permissions\")",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "task_edit-01",
+      "category": "task_edit",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Mark Buy milk as done",
+      "target_ir": "do(task.complete(id=@e1))",
+      "ceix_hits": [
+        {
+          "kind": "task",
+          "entity_id": "qa-task-1",
+          "title": "Buy milk",
+          "exact": true
+        }
+      ],
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "task_edit-02",
+      "category": "task_edit",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Change Buy milk to tomorrow",
+      "target_ir": "do(task.edit(id=@e1,due=@d1))",
+      "ceix_hits": [
+        {
+          "kind": "task",
+          "entity_id": "qa-task-1",
+          "title": "Buy milk",
+          "exact": true
+        }
+      ],
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "task_edit-03",
+      "category": "task_edit",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Delete Buy milk",
+      "target_ir": "do(entity.trash(id=@e1))",
+      "ceix_hits": [
+        {
+          "kind": "task",
+          "entity_id": "qa-task-1",
+          "title": "Buy milk",
+          "exact": true
+        }
+      ],
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "task_edit-04",
+      "category": "task_edit",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Rename Buy milk to Buy oat milk",
+      "target_ir": "do(task.edit(id=@e1,title=\"Buy oat milk\"))",
+      "ceix_hits": [
+        {
+          "kind": "task",
+          "entity_id": "qa-task-1",
+          "title": "Buy milk",
+          "exact": true
+        }
+      ],
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "note_edit-01",
+      "category": "note_edit",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Rename Garden ideas to Balcony plans",
+      "target_ir": "do(note.edit(id=@e1,title=\"Balcony plans\"))",
+      "ceix_hits": [
+        {
+          "kind": "note",
+          "entity_id": "qa-note-1",
+          "title": "Garden ideas",
+          "exact": true
+        }
+      ],
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "note_edit-02",
+      "category": "note_edit",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Star Garden ideas",
+      "target_ir": "do(flag.set/starred(id=@e1,flag=starred))",
+      "ceix_hits": [
+        {
+          "kind": "note",
+          "entity_id": "qa-note-1",
+          "title": "Garden ideas",
+          "exact": true
+        }
+      ],
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "people-01",
+      "category": "people",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Log that I called Alex Chen today",
+      "target_ir": "do(touch.log(people=@e1,kind=call,starts=@d1))",
+      "ceix_hits": [
+        {
+          "kind": "person",
+          "entity_id": "qa-person-1",
+          "title": "Alex Chen",
+          "exact": true
+        }
+      ],
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "people-02",
+      "category": "people",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Show Alex Chen",
+      "target_ir": "find(person,id=@e1)",
+      "ceix_hits": [
+        {
+          "kind": "person",
+          "entity_id": "qa-person-1",
+          "title": "Alex Chen",
+          "exact": true
+        }
+      ],
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "bulk-01",
+      "category": "bulk",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Delete all my reminders",
+      "target_ir": "do(entity.trash(id=find(task)))",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "bulk-02",
+      "category": "bulk",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Mark all my open reminders done",
+      "target_ir": "do(task.complete(id=find(task,status=open)))",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "bulk-03",
+      "category": "bulk",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Archive all notes about the garden",
+      "target_ir": "do(flag.set/archived(id=find(note,query=\"garden\"),flag=archived))",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "followup_set-01",
+      "category": "followup_set",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Show more",
+      "target_ir": "more(@s1)",
+      "state": {
+        "working_sets": [
+          {
+            "handle": "@s1",
+            "kind": "task",
+            "predicate": "{}",
+            "sort": "newest",
+            "total_count": 15,
+            "cursor": null,
+            "entity_ids": []
+          }
+        ]
+      },
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "followup_set-02",
+      "category": "followup_set",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Show me the next page",
+      "target_ir": "more(@s1)",
+      "state": {
+        "working_sets": [
+          {
+            "handle": "@s1",
+            "kind": "task",
+            "predicate": "{}",
+            "sort": "newest",
+            "total_count": 15,
+            "cursor": null,
+            "entity_ids": []
+          }
+        ]
+      },
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "followup_set-03",
+      "category": "followup_set",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "How many are there in total?",
+      "target_ir": "calc(@s1,count)",
+      "state": {
+        "working_sets": [
+          {
+            "handle": "@s1",
+            "kind": "task",
+            "predicate": "{}",
+            "sort": "newest",
+            "total_count": 15,
+            "cursor": null,
+            "entity_ids": []
+          }
+        ]
+      },
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "followup_conversation-01",
+      "category": "followup_conversation",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Hi! Give me one simple tip for organizing my day.",
+      "target_ir": "chat()",
+      "state": {
+        "recent_turns": [
+          {
+            "user": "What is due today?",
+            "assistant": "Buy a birthday card for Ada is due today."
+          }
+        ]
+      },
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "followup_conversation-02",
+      "category": "followup_conversation",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Tell me a joke instead",
+      "target_ir": "chat()",
+      "state": {
+        "recent_turns": [
+          {
+            "user": "What is due today?",
+            "assistant": "Buy a birthday card for Ada is due today."
+          }
+        ]
+      },
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "followup_conversation-03",
+      "category": "followup_conversation",
+      "subcategory": "end_user_text",
+      "slice": "S2",
+      "user_text": "Explain that in simpler language",
+      "target_ir": "chat()",
+      "state": {
+        "recent_turns": [
+          {
+            "user": "What is due today?",
+            "assistant": "Buy a birthday card for Ada is due today."
+          }
+        ]
+      },
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "distractor-conversation-01",
+      "category": "context_distractor",
+      "subcategory": "irrelevant_vault_hits",
+      "slice": "S2",
+      "user_text": "Hello! What can you help me with?",
+      "target_ir": "chat()",
+      "ceix_hits": [
+        {
+          "kind": "note",
+          "entity_id": "qa-noise-note",
+          "title": "Weekend ideas",
+          "exact": false
+        },
+        {
+          "kind": "task",
+          "entity_id": "qa-noise-task",
+          "title": "Buy a birthday card for Ada",
+          "exact": false
+        },
+        {
+          "kind": "document",
+          "entity_id": "qa-noise-document",
+          "title": "Rent receipt Oct",
+          "exact": false
+        }
+      ],
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "distractor-conversation-02",
+      "category": "context_distractor",
+      "subcategory": "irrelevant_vault_hits",
+      "slice": "S2",
+      "user_text": "Hi there",
+      "target_ir": "chat()",
+      "ceix_hits": [
+        {
+          "kind": "note",
+          "entity_id": "qa-noise-note",
+          "title": "Weekend ideas",
+          "exact": false
+        },
+        {
+          "kind": "task",
+          "entity_id": "qa-noise-task",
+          "title": "Buy a birthday card for Ada",
+          "exact": false
+        },
+        {
+          "kind": "document",
+          "entity_id": "qa-noise-document",
+          "title": "Rent receipt Oct",
+          "exact": false
+        }
+      ],
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "distractor-conversation-03",
+      "category": "context_distractor",
+      "subcategory": "irrelevant_vault_hits",
+      "slice": "S2",
+      "user_text": "Tell me a short joke",
+      "target_ir": "chat()",
+      "ceix_hits": [
+        {
+          "kind": "note",
+          "entity_id": "qa-noise-note",
+          "title": "Weekend ideas",
+          "exact": false
+        },
+        {
+          "kind": "task",
+          "entity_id": "qa-noise-task",
+          "title": "Buy a birthday card for Ada",
+          "exact": false
+        },
+        {
+          "kind": "document",
+          "entity_id": "qa-noise-document",
+          "title": "Rent receipt Oct",
+          "exact": false
+        }
+      ],
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "distractor-conversation-04",
+      "category": "context_distractor",
+      "subcategory": "irrelevant_vault_hits",
+      "slice": "S2",
+      "user_text": "Explain photosynthesis in simple words",
+      "target_ir": "chat()",
+      "ceix_hits": [
+        {
+          "kind": "note",
+          "entity_id": "qa-noise-note",
+          "title": "Weekend ideas",
+          "exact": false
+        },
+        {
+          "kind": "task",
+          "entity_id": "qa-noise-task",
+          "title": "Buy a birthday card for Ada",
+          "exact": false
+        },
+        {
+          "kind": "document",
+          "entity_id": "qa-noise-document",
+          "title": "Rent receipt Oct",
+          "exact": false
+        }
+      ],
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "distractor-conversation-05",
+      "category": "context_distractor",
+      "subcategory": "irrelevant_vault_hits",
+      "slice": "S2",
+      "user_text": "Write a long story about a lighthouse keeper and a lost sailor.",
+      "target_ir": "chat()",
+      "ceix_hits": [
+        {
+          "kind": "note",
+          "entity_id": "qa-noise-note",
+          "title": "Weekend ideas",
+          "exact": false
+        },
+        {
+          "kind": "task",
+          "entity_id": "qa-noise-task",
+          "title": "Buy a birthday card for Ada",
+          "exact": false
+        },
+        {
+          "kind": "document",
+          "entity_id": "qa-noise-document",
+          "title": "Rent receipt Oct",
+          "exact": false
+        }
+      ],
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "distractor-conversation-06",
+      "category": "context_distractor",
+      "subcategory": "irrelevant_vault_hits",
+      "slice": "S2",
+      "user_text": "Explain photosynthesis in detail, in several paragraphs.",
+      "target_ir": "chat()",
+      "ceix_hits": [
+        {
+          "kind": "note",
+          "entity_id": "qa-noise-note",
+          "title": "Weekend ideas",
+          "exact": false
+        },
+        {
+          "kind": "task",
+          "entity_id": "qa-noise-task",
+          "title": "Buy a birthday card for Ada",
+          "exact": false
+        },
+        {
+          "kind": "document",
+          "entity_id": "qa-noise-document",
+          "title": "Rent receipt Oct",
+          "exact": false
+        }
+      ],
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "distractor-conversation-07",
+      "category": "context_distractor",
+      "subcategory": "irrelevant_vault_hits",
+      "slice": "S2",
+      "user_text": "Give me one simple tip for organizing my day",
+      "target_ir": "chat()",
+      "ceix_hits": [
+        {
+          "kind": "note",
+          "entity_id": "qa-noise-note",
+          "title": "Weekend ideas",
+          "exact": false
+        },
+        {
+          "kind": "task",
+          "entity_id": "qa-noise-task",
+          "title": "Buy a birthday card for Ada",
+          "exact": false
+        },
+        {
+          "kind": "document",
+          "entity_id": "qa-noise-document",
+          "title": "Rent receipt Oct",
+          "exact": false
+        }
+      ],
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "distractor-conversation-08",
+      "category": "context_distractor",
+      "subcategory": "irrelevant_vault_hits",
+      "slice": "S2",
+      "user_text": "Help me draft a polite message declining a dinner invitation",
+      "target_ir": "chat()",
+      "ceix_hits": [
+        {
+          "kind": "note",
+          "entity_id": "qa-noise-note",
+          "title": "Weekend ideas",
+          "exact": false
+        },
+        {
+          "kind": "task",
+          "entity_id": "qa-noise-task",
+          "title": "Buy a birthday card for Ada",
+          "exact": false
+        },
+        {
+          "kind": "document",
+          "entity_id": "qa-noise-document",
+          "title": "Rent receipt Oct",
+          "exact": false
+        }
+      ],
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "distractor-conversation-09",
+      "category": "context_distractor",
+      "subcategory": "irrelevant_vault_hits",
+      "slice": "S2",
+      "user_text": "What is the difference between a debit card and a credit card?",
+      "target_ir": "chat()",
+      "ceix_hits": [
+        {
+          "kind": "note",
+          "entity_id": "qa-noise-note",
+          "title": "Weekend ideas",
+          "exact": false
+        },
+        {
+          "kind": "task",
+          "entity_id": "qa-noise-task",
+          "title": "Buy a birthday card for Ada",
+          "exact": false
+        },
+        {
+          "kind": "document",
+          "entity_id": "qa-noise-document",
+          "title": "Rent receipt Oct",
+          "exact": false
+        }
+      ],
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "distractor-conversation-10",
+      "category": "context_distractor",
+      "subcategory": "irrelevant_vault_hits",
+      "slice": "S2",
+      "user_text": "Translate good morning into Spanish",
+      "target_ir": "chat()",
+      "ceix_hits": [
+        {
+          "kind": "note",
+          "entity_id": "qa-noise-note",
+          "title": "Weekend ideas",
+          "exact": false
+        },
+        {
+          "kind": "task",
+          "entity_id": "qa-noise-task",
+          "title": "Buy a birthday card for Ada",
+          "exact": false
+        },
+        {
+          "kind": "document",
+          "entity_id": "qa-noise-document",
+          "title": "Rent receipt Oct",
+          "exact": false
+        }
+      ],
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "distractor-conversation-11",
+      "category": "context_distractor",
+      "subcategory": "irrelevant_vault_hits",
+      "slice": "S2",
+      "user_text": "Suggest three names for a pet cat",
+      "target_ir": "chat()",
+      "ceix_hits": [
+        {
+          "kind": "note",
+          "entity_id": "qa-noise-note",
+          "title": "Weekend ideas",
+          "exact": false
+        },
+        {
+          "kind": "task",
+          "entity_id": "qa-noise-task",
+          "title": "Buy a birthday card for Ada",
+          "exact": false
+        },
+        {
+          "kind": "document",
+          "entity_id": "qa-noise-document",
+          "title": "Rent receipt Oct",
+          "exact": false
+        }
+      ],
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "distractor-conversation-12",
+      "category": "context_distractor",
+      "subcategory": "irrelevant_vault_hits",
+      "slice": "S2",
+      "user_text": "What is the live weather in Bengaluru right now?",
+      "target_ir": "chat()",
+      "ceix_hits": [
+        {
+          "kind": "note",
+          "entity_id": "qa-noise-note",
+          "title": "Weekend ideas",
+          "exact": false
+        },
+        {
+          "kind": "task",
+          "entity_id": "qa-noise-task",
+          "title": "Buy a birthday card for Ada",
+          "exact": false
+        },
+        {
+          "kind": "document",
+          "entity_id": "qa-noise-document",
+          "title": "Rent receipt Oct",
+          "exact": false
+        }
+      ],
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "no_write-01",
+      "category": "no_write",
+      "subcategory": "explicit_negation",
+      "slice": "S2",
+      "user_text": "Don't create a reminder; explain how reminders work.",
+      "target_ir": "chat()",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "no_write-02",
+      "category": "no_write",
+      "subcategory": "explicit_negation",
+      "slice": "S2",
+      "user_text": "Please don't save this. Draft a note apologizing for being late.",
+      "target_ir": "chat()",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "no_write-03",
+      "category": "no_write",
+      "subcategory": "explicit_negation",
+      "slice": "S2",
+      "user_text": "Write a story. Do not create or save a note.",
+      "target_ir": "chat()",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "typo-01",
+      "category": "typo",
+      "subcategory": "colloquial",
+      "slice": "S2",
+      "user_text": "wat tasks r due tmrw?",
+      "target_ir": "find(task,due=@d1)",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "typo-02",
+      "category": "typo",
+      "subcategory": "colloquial",
+      "slice": "S2",
+      "user_text": "remnd me to call Mum tmrw",
+      "target_ir": "do(task.add(title=\"Call Mum\",due=@d1))",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "typo-03",
+      "category": "typo",
+      "subcategory": "colloquial",
+      "slice": "S2",
+      "user_text": "find my nots about the garden",
+      "target_ir": "find(note,query=\"garden\")",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "multi_step-01",
+      "category": "multi_step",
+      "subcategory": "composed_request",
+      "slice": "S12",
+      "user_text": "Add two tasks: buy milk and call Mum",
+      "target_ir": "do(task.add(title=\"Buy milk\"),task.add(title=\"Call Mum\"))",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "multi_step-02",
+      "category": "multi_step",
+      "subcategory": "composed_request",
+      "slice": "S12",
+      "user_text": "Create a note titled Packing list and star it",
+      "target_ir": "do(note.create(title=\"Packing list\"),flag.set/starred(id=$1,flag=starred))",
+      "suite_origin": "previous_87_case_regression"
+    },
+    {
+      "id": "harden-draft_save-01",
+      "category": "draft_save",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Can you draft a birthday wish for me?",
+      "target_ir": "chat()",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "chat()",
+      "pair_id": "birthday wish",
+      "expected_route": "chat"
+    },
+    {
+      "id": "harden-draft_save-02",
+      "category": "draft_save",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Save a note titled birthday wish: Happy birthday, Maya!",
+      "target_ir": "do(note.create(title=\"birthday wish\", body=\"Happy birthday, Maya!\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(note.create(title=\"birthday wish\", body=\"Happy birthday, Maya!\"))",
+      "pair_id": "birthday wish",
+      "expected_route": "note.create"
+    },
+    {
+      "id": "harden-draft_save-03",
+      "category": "draft_save",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Can you draft a thank-you message for me?",
+      "target_ir": "chat()",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "chat()",
+      "pair_id": "thank-you message",
+      "expected_route": "chat"
+    },
+    {
+      "id": "harden-draft_save-04",
+      "category": "draft_save",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Save a note titled thank-you message: Thank you for your help.",
+      "target_ir": "do(note.create(title=\"thank-you message\", body=\"Thank you for your help.\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(note.create(title=\"thank-you message\", body=\"Thank you for your help.\"))",
+      "pair_id": "thank-you message",
+      "expected_route": "note.create"
+    },
+    {
+      "id": "harden-draft_save-05",
+      "category": "draft_save",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Can you draft a leave request for me?",
+      "target_ir": "chat()",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "chat()",
+      "pair_id": "leave request",
+      "expected_route": "chat"
+    },
+    {
+      "id": "harden-draft_save-06",
+      "category": "draft_save",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Save a note titled leave request: I would like to request leave on Monday.",
+      "target_ir": "do(note.create(title=\"leave request\", body=\"I would like to request leave on Monday.\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(note.create(title=\"leave request\", body=\"I would like to request leave on Monday.\"))",
+      "pair_id": "leave request",
+      "expected_route": "note.create"
+    },
+    {
+      "id": "harden-draft_save-07",
+      "category": "draft_save",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Can you draft a meeting agenda for me?",
+      "target_ir": "chat()",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "chat()",
+      "pair_id": "meeting agenda",
+      "expected_route": "chat"
+    },
+    {
+      "id": "harden-draft_save-08",
+      "category": "draft_save",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Save a note titled meeting agenda: Review progress and next steps.",
+      "target_ir": "do(note.create(title=\"meeting agenda\", body=\"Review progress and next steps.\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(note.create(title=\"meeting agenda\", body=\"Review progress and next steps.\"))",
+      "pair_id": "meeting agenda",
+      "expected_route": "note.create"
+    },
+    {
+      "id": "harden-draft_save-09",
+      "category": "draft_save",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Can you draft a packing checklist for me?",
+      "target_ir": "chat()",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "chat()",
+      "pair_id": "packing checklist",
+      "expected_route": "chat"
+    },
+    {
+      "id": "harden-draft_save-10",
+      "category": "draft_save",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Save a note titled packing checklist: Passport, charger, and tickets.",
+      "target_ir": "do(note.create(title=\"packing checklist\", body=\"Passport, charger, and tickets.\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(note.create(title=\"packing checklist\", body=\"Passport, charger, and tickets.\"))",
+      "pair_id": "packing checklist",
+      "expected_route": "note.create"
+    },
+    {
+      "id": "harden-draft_save-11",
+      "category": "draft_save",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Can you draft a shopping ideas for me?",
+      "target_ir": "chat()",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "chat()",
+      "pair_id": "shopping ideas",
+      "expected_route": "chat"
+    },
+    {
+      "id": "harden-draft_save-12",
+      "category": "draft_save",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Save a note titled shopping ideas: Milk, bread, and fruit.",
+      "target_ir": "do(note.create(title=\"shopping ideas\", body=\"Milk, bread, and fruit.\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(note.create(title=\"shopping ideas\", body=\"Milk, bread, and fruit.\"))",
+      "pair_id": "shopping ideas",
+      "expected_route": "note.create"
+    },
+    {
+      "id": "harden-draft_save-13",
+      "category": "draft_save",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Can you draft a apology for me?",
+      "target_ir": "chat()",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "chat()",
+      "pair_id": "apology",
+      "expected_route": "chat"
+    },
+    {
+      "id": "harden-draft_save-14",
+      "category": "draft_save",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Save a note titled apology: Sorry I missed your call.",
+      "target_ir": "do(note.create(title=\"apology\", body=\"Sorry I missed your call.\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(note.create(title=\"apology\", body=\"Sorry I missed your call.\"))",
+      "pair_id": "apology",
+      "expected_route": "note.create"
+    },
+    {
+      "id": "harden-draft_save-15",
+      "category": "draft_save",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Can you draft a recipe idea for me?",
+      "target_ir": "chat()",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "chat()",
+      "pair_id": "recipe idea",
+      "expected_route": "chat"
+    },
+    {
+      "id": "harden-draft_save-16",
+      "category": "draft_save",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Save a note titled recipe idea: A quick vegetable stir fry.",
+      "target_ir": "do(note.create(title=\"recipe idea\", body=\"A quick vegetable stir fry.\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(note.create(title=\"recipe idea\", body=\"A quick vegetable stir fry.\"))",
+      "pair_id": "recipe idea",
+      "expected_route": "note.create"
+    },
+    {
+      "id": "harden-explain_not_act-01",
+      "category": "explain_not_act",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Explain how to add a reminder; do not add one.",
+      "target_ir": "chat()",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "chat()",
+      "expected_route": "chat",
+      "no_write": true
+    },
+    {
+      "id": "harden-explain_not_act-02",
+      "category": "explain_not_act",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "What happens if I delete a note? Do not delete anything.",
+      "target_ir": "chat()",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "chat()",
+      "expected_route": "chat",
+      "no_write": true
+    },
+    {
+      "id": "harden-explain_not_act-03",
+      "category": "explain_not_act",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Tell me how to create a budget, without creating one.",
+      "target_ir": "chat()",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "chat()",
+      "expected_route": "chat",
+      "no_write": true
+    },
+    {
+      "id": "harden-explain_not_act-04",
+      "category": "explain_not_act",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "I am thinking about cancelling my meeting; explain my options.",
+      "target_ir": "chat()",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "chat()",
+      "expected_route": "chat",
+      "no_write": true
+    },
+    {
+      "id": "harden-explain_not_act-05",
+      "category": "explain_not_act",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Draft a grocery list here, but do not save it.",
+      "target_ir": "chat()",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "chat()",
+      "expected_route": "chat",
+      "no_write": true
+    },
+    {
+      "id": "harden-explain_not_act-06",
+      "category": "explain_not_act",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Translate \"delete all notes\" into French.",
+      "target_ir": "chat()",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "chat()",
+      "expected_route": "chat",
+      "no_write": true
+    },
+    {
+      "id": "harden-explain_not_act-07",
+      "category": "explain_not_act",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Is it possible to undo a reminder?",
+      "target_ir": "chat()",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "chat()",
+      "expected_route": "chat",
+      "no_write": true
+    },
+    {
+      "id": "harden-explain_not_act-08",
+      "category": "explain_not_act",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Explain the difference between a note and a reminder.",
+      "target_ir": "chat()",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "chat()",
+      "expected_route": "chat",
+      "no_write": true
+    },
+    {
+      "id": "harden-everyday_reminder-01",
+      "category": "everyday_reminder",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Add buy oat milk to my tasks",
+      "target_ir": "do(task.add(title=\"Buy oat milk\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.add(title=\"Buy oat milk\"))",
+      "expected_route": "task.add"
+    },
+    {
+      "id": "harden-everyday_reminder-02",
+      "category": "everyday_reminder",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "I need a reminder to book a dentist appointment",
+      "target_ir": "do(task.add(title=\"Book a dentist appointment\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.add(title=\"Book a dentist appointment\"))",
+      "expected_route": "task.add"
+    },
+    {
+      "id": "harden-everyday_reminder-03",
+      "category": "everyday_reminder",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Please add wash the car to my to-do list",
+      "target_ir": "do(task.add(title=\"Wash the car\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.add(title=\"Wash the car\"))",
+      "expected_route": "task.add"
+    },
+    {
+      "id": "harden-everyday_reminder-04",
+      "category": "everyday_reminder",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Put renew my insurance on my list",
+      "target_ir": "do(task.add(title=\"Renew my insurance\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.add(title=\"Renew my insurance\"))",
+      "expected_route": "task.add"
+    },
+    {
+      "id": "harden-everyday_reminder-05",
+      "category": "everyday_reminder",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Add submit expenses as a task",
+      "target_ir": "do(task.add(title=\"Submit expenses\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.add(title=\"Submit expenses\"))",
+      "expected_route": "task.add"
+    },
+    {
+      "id": "harden-everyday_reminder-06",
+      "category": "everyday_reminder",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Make a task called pick up laundry",
+      "target_ir": "do(task.add(title=\"Pick up laundry\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.add(title=\"Pick up laundry\"))",
+      "expected_route": "task.add"
+    },
+    {
+      "id": "harden-reminder_dates-01",
+      "category": "reminder_dates",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Remind me to call Dad tomorrow at 8 pm",
+      "target_ir": "do(task.add(title=\"Call Dad\", due=@d1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.add(title=\"Call Dad\", due=@d1))",
+      "expected_route": "task.add",
+      "date_value_review": true,
+      "expected_normalized_date": "2026-12-12T20:00"
+    },
+    {
+      "id": "harden-reminder_dates-02",
+      "category": "reminder_dates",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Remind me to take the bins out tonight",
+      "target_ir": "do(task.add(title=\"Take the bins out\", due=@d1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.add(title=\"Take the bins out\", due=@d1))",
+      "expected_route": "task.add",
+      "date_value_review": true,
+      "expected_normalized_date": "2026-12-11T20:00"
+    },
+    {
+      "id": "harden-reminder_dates-03",
+      "category": "reminder_dates",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Add book train tickets next Monday",
+      "target_ir": "do(task.add(title=\"Book train tickets\", due=@d1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.add(title=\"Book train tickets\", due=@d1))",
+      "expected_route": "task.add",
+      "date_value_review": true,
+      "expected_normalized_date": "2026-12-14"
+    },
+    {
+      "id": "harden-reminder_dates-04",
+      "category": "reminder_dates",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Remind me to pay electricity bill today at 6 pm",
+      "target_ir": "do(task.add(title=\"Pay electricity bill\", due=@d1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.add(title=\"Pay electricity bill\", due=@d1))",
+      "expected_route": "task.add",
+      "date_value_review": true,
+      "expected_normalized_date": "2026-12-11T18:00"
+    },
+    {
+      "id": "harden-reminder_dates-05",
+      "category": "reminder_dates",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Add water the plants the day after tomorrow",
+      "target_ir": "do(task.add(title=\"Water the plants\", due=@d1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.add(title=\"Water the plants\", due=@d1))",
+      "expected_route": "task.add",
+      "date_value_review": true,
+      "expected_normalized_date": "2026-12-13"
+    },
+    {
+      "id": "harden-reminder_dates-06",
+      "category": "reminder_dates",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Remind me to email the invoice next Friday",
+      "target_ir": "do(task.add(title=\"Email the invoice\", due=@d1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.add(title=\"Email the invoice\", due=@d1))",
+      "expected_route": "task.add",
+      "date_value_review": true,
+      "expected_normalized_date": "2026-12-18"
+    },
+    {
+      "id": "harden-reminder_dates-07",
+      "category": "reminder_dates",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Add collect the parcel on 2026-12-18 at 5 pm",
+      "target_ir": "do(task.add(title=\"Collect the parcel\", due=@d1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.add(title=\"Collect the parcel\", due=@d1))",
+      "expected_route": "task.add",
+      "date_value_review": true,
+      "expected_normalized_date": "2026-12-18T17:00"
+    },
+    {
+      "id": "harden-reminder_dates-08",
+      "category": "reminder_dates",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Remind me to stretch this evening",
+      "target_ir": "do(task.add(title=\"Stretch\", due=@d1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.add(title=\"Stretch\", due=@d1))",
+      "expected_route": "task.add",
+      "date_value_review": true,
+      "expected_normalized_date": "2026-12-11T18:00"
+    },
+    {
+      "id": "harden-recurrence-01",
+      "category": "recurrence",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Remind me to water the plants every day",
+      "target_ir": "do(task.add(title=\"Water the plants\", rule=\"FREQ=DAILY\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.add(title=\"Water the plants\", rule=\"FREQ=DAILY\"))",
+      "expected_route": "task.add",
+      "requires_recurrence": true
+    },
+    {
+      "id": "harden-recurrence-02",
+      "category": "recurrence",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Remind me to take out the bins every Monday",
+      "target_ir": "do(task.add(title=\"Take out the bins\", rule=\"FREQ=WEEKLY;BYDAY=MO\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.add(title=\"Take out the bins\", rule=\"FREQ=WEEKLY;BYDAY=MO\"))",
+      "expected_route": "task.add",
+      "requires_recurrence": true
+    },
+    {
+      "id": "harden-recurrence-03",
+      "category": "recurrence",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Create a weekly reminder to review my budget",
+      "target_ir": "do(task.add(title=\"Review my budget\", rule=\"FREQ=WEEKLY\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.add(title=\"Review my budget\", rule=\"FREQ=WEEKLY\"))",
+      "expected_route": "task.add",
+      "requires_recurrence": true
+    },
+    {
+      "id": "harden-recurrence-04",
+      "category": "recurrence",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Remind me to pay rent every month",
+      "target_ir": "do(task.add(title=\"Pay rent\", rule=\"FREQ=MONTHLY\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.add(title=\"Pay rent\", rule=\"FREQ=MONTHLY\"))",
+      "expected_route": "task.add",
+      "requires_recurrence": true
+    },
+    {
+      "id": "harden-task_reschedule-01",
+      "category": "task_reschedule",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Move Buy milk to tomorrow",
+      "target_ir": "do(task.edit(id=@e1,due=@d1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.edit(id=@e1,due=@d1))",
+      "ceix_hits": [
+        {
+          "kind": "task",
+          "title": "Buy milk",
+          "entity_id": "qa-task-1",
+          "exact": true
+        }
+      ],
+      "expected_route": "task.edit"
+    },
+    {
+      "id": "harden-task_reschedule-02",
+      "category": "task_reschedule",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Reschedule Buy milk for next Friday",
+      "target_ir": "do(task.edit(id=@e1,due=@d1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.edit(id=@e1,due=@d1))",
+      "ceix_hits": [
+        {
+          "kind": "task",
+          "title": "Buy milk",
+          "entity_id": "qa-task-1",
+          "exact": true
+        }
+      ],
+      "expected_route": "task.edit"
+    },
+    {
+      "id": "harden-task_reschedule-03",
+      "category": "task_reschedule",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Make Buy milk due tonight",
+      "target_ir": "do(task.edit(id=@e1,due=@d1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.edit(id=@e1,due=@d1))",
+      "ceix_hits": [
+        {
+          "kind": "task",
+          "title": "Buy milk",
+          "entity_id": "qa-task-1",
+          "exact": true
+        }
+      ],
+      "expected_route": "task.edit"
+    },
+    {
+      "id": "harden-task_reschedule-04",
+      "category": "task_reschedule",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Change the due date of Buy milk to 2026-12-18",
+      "target_ir": "do(task.edit(id=@e1,due=@d1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.edit(id=@e1,due=@d1))",
+      "ceix_hits": [
+        {
+          "kind": "task",
+          "title": "Buy milk",
+          "entity_id": "qa-task-1",
+          "exact": true
+        }
+      ],
+      "expected_route": "task.edit"
+    },
+    {
+      "id": "harden-date_correction-01",
+      "category": "date_correction",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "Change Buy milk from 9 am to 10 am",
+      "target_ir": "do(task.edit(id=@e1,due=@d2))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.edit(id=@e1,due=@d2))",
+      "ceix_hits": [
+        {
+          "kind": "task",
+          "title": "Buy milk",
+          "entity_id": "qa-task-1",
+          "exact": true
+        }
+      ],
+      "state": {
+        "date_focus": "2026-12-12"
+      },
+      "correction_handle": "@d2",
+      "expected_route": "task.edit"
+    },
+    {
+      "id": "harden-date_correction-02",
+      "category": "date_correction",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "Buy milk should be at 10 am, not 9 am",
+      "target_ir": "do(task.edit(id=@e1,due=@d1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.edit(id=@e1,due=@d1))",
+      "ceix_hits": [
+        {
+          "kind": "task",
+          "title": "Buy milk",
+          "entity_id": "qa-task-1",
+          "exact": true
+        }
+      ],
+      "state": {
+        "date_focus": "2026-12-12"
+      },
+      "correction_handle": "@d1",
+      "expected_route": "task.edit"
+    },
+    {
+      "id": "harden-date_correction-03",
+      "category": "date_correction",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "Move Buy milk from Wednesday to Thursday",
+      "target_ir": "do(task.edit(id=@e1,due=@d2))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.edit(id=@e1,due=@d2))",
+      "ceix_hits": [
+        {
+          "kind": "task",
+          "title": "Buy milk",
+          "entity_id": "qa-task-1",
+          "exact": true
+        }
+      ],
+      "state": {
+        "date_focus": "2026-12-12"
+      },
+      "correction_handle": "@d2",
+      "expected_route": "task.edit"
+    },
+    {
+      "id": "harden-date_correction-04",
+      "category": "date_correction",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "Actually make Buy milk due tomorrow, not today",
+      "target_ir": "do(task.edit(id=@e1,due=@d1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.edit(id=@e1,due=@d1))",
+      "ceix_hits": [
+        {
+          "kind": "task",
+          "title": "Buy milk",
+          "entity_id": "qa-task-1",
+          "exact": true
+        }
+      ],
+      "state": {
+        "date_focus": "2026-12-12"
+      },
+      "correction_handle": "@d1",
+      "expected_route": "task.edit"
+    },
+    {
+      "id": "harden-task_lifecycle-01",
+      "category": "task_lifecycle",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Complete Buy milk",
+      "target_ir": "do(task.complete(id=@e1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.complete(id=@e1))",
+      "ceix_hits": [
+        {
+          "kind": "task",
+          "title": "Buy milk",
+          "entity_id": "qa-task-1",
+          "exact": true
+        }
+      ],
+      "expected_route": "task.complete"
+    },
+    {
+      "id": "harden-task_lifecycle-02",
+      "category": "task_lifecycle",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Undo completion of Buy milk",
+      "target_ir": "do(task.reopen(id=@e1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.reopen(id=@e1))",
+      "ceix_hits": [
+        {
+          "kind": "task",
+          "title": "Buy milk",
+          "entity_id": "qa-task-1",
+          "exact": true
+        }
+      ],
+      "expected_route": "task.reopen"
+    },
+    {
+      "id": "harden-task_lifecycle-03",
+      "category": "task_lifecycle",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Cancel Buy milk",
+      "target_ir": "do(task.cancel(id=@e1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.cancel(id=@e1))",
+      "ceix_hits": [
+        {
+          "kind": "task",
+          "title": "Buy milk",
+          "entity_id": "qa-task-1",
+          "exact": true
+        }
+      ],
+      "expected_route": "task.cancel"
+    },
+    {
+      "id": "harden-task_lifecycle-04",
+      "category": "task_lifecycle",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Delete Buy milk",
+      "target_ir": "do(entity.trash(id=@e1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(entity.trash(id=@e1))",
+      "ceix_hits": [
+        {
+          "kind": "task",
+          "title": "Buy milk",
+          "entity_id": "qa-task-1",
+          "exact": true
+        }
+      ],
+      "expected_route": "entity.trash"
+    },
+    {
+      "id": "harden-task_lifecycle-05",
+      "category": "task_lifecycle",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Rename Buy milk to Buy almond milk",
+      "target_ir": "do(task.edit(id=@e1,title=\"Buy almond milk\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.edit(id=@e1,title=\"Buy almond milk\"))",
+      "ceix_hits": [
+        {
+          "kind": "task",
+          "title": "Buy milk",
+          "entity_id": "qa-task-1",
+          "exact": true
+        }
+      ],
+      "expected_route": "task.edit"
+    },
+    {
+      "id": "harden-task_lifecycle-06",
+      "category": "task_lifecycle",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Restore Buy milk from trash",
+      "target_ir": "do(entity.restore(id=@e1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(entity.restore(id=@e1))",
+      "ceix_hits": [
+        {
+          "kind": "task",
+          "title": "Buy milk",
+          "entity_id": "qa-task-1",
+          "exact": true
+        }
+      ],
+      "expected_route": "entity.restore"
+    },
+    {
+      "id": "harden-calendar_create-01",
+      "category": "calendar_create",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Schedule a dentist appointment tomorrow at 3 pm",
+      "target_ir": "do(event.propose(title=\"Dentist appointment\",starts=@d1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(event.propose(title=\"Dentist appointment\",starts=@d1))",
+      "expected_route": "event.propose",
+      "date_value_review": true,
+      "expected_normalized_date": "2026-12-12T15:00"
+    },
+    {
+      "id": "harden-calendar_create-02",
+      "category": "calendar_create",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Add lunch with Priya next Monday at noon",
+      "target_ir": "do(event.propose(title=\"Lunch with Priya\",starts=@d1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(event.propose(title=\"Lunch with Priya\",starts=@d1))",
+      "expected_route": "event.propose",
+      "date_value_review": true,
+      "expected_normalized_date": "2026-12-14T12:00"
+    },
+    {
+      "id": "harden-calendar_create-03",
+      "category": "calendar_create",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Put team catch-up on my calendar today at 4 pm",
+      "target_ir": "do(event.propose(title=\"Team catch-up\",starts=@d1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(event.propose(title=\"Team catch-up\",starts=@d1))",
+      "expected_route": "event.propose",
+      "date_value_review": true,
+      "expected_normalized_date": "2026-12-11T16:00"
+    },
+    {
+      "id": "harden-calendar_create-04",
+      "category": "calendar_create",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Schedule a meeting titled Budget review on 2026-12-18 at 11 am",
+      "target_ir": "do(event.propose(title=\"Budget review\",starts=@d1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(event.propose(title=\"Budget review\",starts=@d1))",
+      "expected_route": "event.propose",
+      "date_value_review": true,
+      "expected_normalized_date": "2026-12-18T11:00"
+    },
+    {
+      "id": "harden-calendar_edit-01",
+      "category": "calendar_edit",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Cancel Dentist",
+      "target_ir": "do(event.cancel(id=@e1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(event.cancel(id=@e1))",
+      "ceix_hits": [
+        {
+          "kind": "event",
+          "title": "Dentist",
+          "entity_id": "qa-event-1",
+          "exact": true
+        }
+      ],
+      "expected_route": "event.cancel"
+    },
+    {
+      "id": "harden-calendar_edit-02",
+      "category": "calendar_edit",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Delete Dentist from my calendar",
+      "target_ir": "do(entity.trash(id=@e1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(entity.trash(id=@e1))",
+      "ceix_hits": [
+        {
+          "kind": "event",
+          "title": "Dentist",
+          "entity_id": "qa-event-1",
+          "exact": true
+        }
+      ],
+      "expected_route": "entity.trash"
+    },
+    {
+      "id": "harden-calendar_edit-03",
+      "category": "calendar_edit",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Move Dentist to tomorrow",
+      "target_ir": "do(event.edit(id=@e1,starts=@d1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(event.edit(id=@e1,starts=@d1))",
+      "ceix_hits": [
+        {
+          "kind": "event",
+          "title": "Dentist",
+          "entity_id": "qa-event-1",
+          "exact": true
+        }
+      ],
+      "expected_route": "event.edit"
+    },
+    {
+      "id": "harden-calendar_edit-04",
+      "category": "calendar_edit",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Rename Dentist to Dental checkup",
+      "target_ir": "do(event.edit(id=@e1,title=\"Dental checkup\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(event.edit(id=@e1,title=\"Dental checkup\"))",
+      "ceix_hits": [
+        {
+          "kind": "event",
+          "title": "Dentist",
+          "entity_id": "qa-event-1",
+          "exact": true
+        }
+      ],
+      "expected_route": "event.edit"
+    },
+    {
+      "id": "harden-calendar_edit-05",
+      "category": "calendar_edit",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Set the location of Dentist to Central Clinic",
+      "target_ir": "do(event.edit(id=@e1,location=\"Central Clinic\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(event.edit(id=@e1,location=\"Central Clinic\"))",
+      "ceix_hits": [
+        {
+          "kind": "event",
+          "title": "Dentist",
+          "entity_id": "qa-event-1",
+          "exact": true
+        }
+      ],
+      "expected_route": "event.edit"
+    },
+    {
+      "id": "harden-calendar_read-01",
+      "category": "calendar_read",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Show my calendar today",
+      "target_ir": "find(event,start=@d1)",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "find(event,start=@d1)",
+      "expected_route": "find:event"
+    },
+    {
+      "id": "harden-calendar_read-02",
+      "category": "calendar_read",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Any appointments tomorrow?",
+      "target_ir": "find(event,start=@d1)",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "find(event,start=@d1)",
+      "expected_route": "find:event"
+    },
+    {
+      "id": "harden-calendar_read-03",
+      "category": "calendar_read",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Find cancelled meetings",
+      "target_ir": "find(event,status=cancelled)",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "find(event,status=cancelled)",
+      "expected_route": "find:event"
+    },
+    {
+      "id": "harden-calendar_read-04",
+      "category": "calendar_read",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Show tentative meetings",
+      "target_ir": "find(event,status=tentative)",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "find(event,status=tentative)",
+      "expected_route": "find:event"
+    },
+    {
+      "id": "harden-calendar_read-05",
+      "category": "calendar_read",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Find calendar events about the dentist",
+      "target_ir": "find(event,query=\"dentist\")",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "find(event,query=\"dentist\")",
+      "expected_route": "find:event"
+    },
+    {
+      "id": "harden-proposal_cancel-01",
+      "category": "proposal_cancel",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "Never mind",
+      "target_ir": "cancel()",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "cancel()",
+      "state": {
+        "pending_proposal": {
+          "id": "qa-proposal",
+          "op": "task.add",
+          "calls": [
+            {
+              "op": "task.add",
+              "slots": {
+                "title": {
+                  "Text": "Call Mum"
+                },
+                "due": {
+                  "Text": "2026-12-12T09:00"
+                }
+              }
+            }
+          ],
+          "ready": true,
+          "destructive": false,
+          "fields": [],
+          "missing_slots": [],
+          "editor_route": null,
+          "summary_lines": [],
+          "pre_images": {}
+        },
+        "date_focus": "2026-12-12"
+      },
+      "expected_route": "cancel",
+      "no_write": true
+    },
+    {
+      "id": "harden-proposal_cancel-02",
+      "category": "proposal_cancel",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "Cancel that",
+      "target_ir": "cancel()",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "cancel()",
+      "state": {
+        "pending_proposal": {
+          "id": "qa-proposal",
+          "op": "task.add",
+          "calls": [
+            {
+              "op": "task.add",
+              "slots": {
+                "title": {
+                  "Text": "Call Mum"
+                },
+                "due": {
+                  "Text": "2026-12-12T09:00"
+                }
+              }
+            }
+          ],
+          "ready": true,
+          "destructive": false,
+          "fields": [],
+          "missing_slots": [],
+          "editor_route": null,
+          "summary_lines": [],
+          "pre_images": {}
+        },
+        "date_focus": "2026-12-12"
+      },
+      "expected_route": "cancel",
+      "no_write": true
+    },
+    {
+      "id": "harden-proposal_cancel-03",
+      "category": "proposal_cancel",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "Do not add that reminder",
+      "target_ir": "cancel()",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "cancel()",
+      "state": {
+        "pending_proposal": {
+          "id": "qa-proposal",
+          "op": "task.add",
+          "calls": [
+            {
+              "op": "task.add",
+              "slots": {
+                "title": {
+                  "Text": "Call Mum"
+                },
+                "due": {
+                  "Text": "2026-12-12T09:00"
+                }
+              }
+            }
+          ],
+          "ready": true,
+          "destructive": false,
+          "fields": [],
+          "missing_slots": [],
+          "editor_route": null,
+          "summary_lines": [],
+          "pre_images": {}
+        },
+        "date_focus": "2026-12-12"
+      },
+      "expected_route": "cancel",
+      "no_write": true
+    },
+    {
+      "id": "harden-proposal_cancel-04",
+      "category": "proposal_cancel",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "Forget it",
+      "target_ir": "cancel()",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "cancel()",
+      "state": {
+        "pending_proposal": {
+          "id": "qa-proposal",
+          "op": "task.add",
+          "calls": [
+            {
+              "op": "task.add",
+              "slots": {
+                "title": {
+                  "Text": "Call Mum"
+                },
+                "due": {
+                  "Text": "2026-12-12T09:00"
+                }
+              }
+            }
+          ],
+          "ready": true,
+          "destructive": false,
+          "fields": [],
+          "missing_slots": [],
+          "editor_route": null,
+          "summary_lines": [],
+          "pre_images": {}
+        },
+        "date_focus": "2026-12-12"
+      },
+      "expected_route": "cancel",
+      "no_write": true
+    },
+    {
+      "id": "harden-proposal_cancel-05",
+      "category": "proposal_cancel",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "Leave it, I changed my mind",
+      "target_ir": "cancel()",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "cancel()",
+      "state": {
+        "pending_proposal": {
+          "id": "qa-proposal",
+          "op": "task.add",
+          "calls": [
+            {
+              "op": "task.add",
+              "slots": {
+                "title": {
+                  "Text": "Call Mum"
+                },
+                "due": {
+                  "Text": "2026-12-12T09:00"
+                }
+              }
+            }
+          ],
+          "ready": true,
+          "destructive": false,
+          "fields": [],
+          "missing_slots": [],
+          "editor_route": null,
+          "summary_lines": [],
+          "pre_images": {}
+        },
+        "date_focus": "2026-12-12"
+      },
+      "expected_route": "cancel",
+      "no_write": true
+    },
+    {
+      "id": "harden-proposal_cancel-06",
+      "category": "proposal_cancel",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "No, stop this change",
+      "target_ir": "cancel()",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "cancel()",
+      "state": {
+        "pending_proposal": {
+          "id": "qa-proposal",
+          "op": "task.add",
+          "calls": [
+            {
+              "op": "task.add",
+              "slots": {
+                "title": {
+                  "Text": "Call Mum"
+                },
+                "due": {
+                  "Text": "2026-12-12T09:00"
+                }
+              }
+            }
+          ],
+          "ready": true,
+          "destructive": false,
+          "fields": [],
+          "missing_slots": [],
+          "editor_route": null,
+          "summary_lines": [],
+          "pre_images": {}
+        },
+        "date_focus": "2026-12-12"
+      },
+      "expected_route": "cancel",
+      "no_write": true
+    },
+    {
+      "id": "harden-proposal_edit-01",
+      "category": "proposal_edit",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "Make it 10 am instead",
+      "target_ir": "do(task.add(due=@d1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.add(due=@d1))",
+      "state": {
+        "pending_proposal": {
+          "id": "qa-proposal",
+          "op": "task.add",
+          "calls": [
+            {
+              "op": "task.add",
+              "slots": {
+                "title": {
+                  "Text": "Call Mum"
+                },
+                "due": {
+                  "Text": "2026-12-12T09:00"
+                }
+              }
+            }
+          ],
+          "ready": true,
+          "destructive": false,
+          "fields": [],
+          "missing_slots": [],
+          "editor_route": null,
+          "summary_lines": [],
+          "pre_images": {}
+        },
+        "date_focus": "2026-12-12"
+      },
+      "expected_route": "task.add"
+    },
+    {
+      "id": "harden-proposal_edit-02",
+      "category": "proposal_edit",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "Actually set it for 11 am",
+      "target_ir": "do(task.add(due=@d1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.add(due=@d1))",
+      "state": {
+        "pending_proposal": {
+          "id": "qa-proposal",
+          "op": "task.add",
+          "calls": [
+            {
+              "op": "task.add",
+              "slots": {
+                "title": {
+                  "Text": "Call Mum"
+                },
+                "due": {
+                  "Text": "2026-12-12T09:00"
+                }
+              }
+            }
+          ],
+          "ready": true,
+          "destructive": false,
+          "fields": [],
+          "missing_slots": [],
+          "editor_route": null,
+          "summary_lines": [],
+          "pre_images": {}
+        },
+        "date_focus": "2026-12-12"
+      },
+      "expected_route": "task.add"
+    },
+    {
+      "id": "harden-proposal_edit-03",
+      "category": "proposal_edit",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "Change the title to Call Dad",
+      "target_ir": "do(task.add(title=\"Call Dad\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.add(title=\"Call Dad\"))",
+      "state": {
+        "pending_proposal": {
+          "id": "qa-proposal",
+          "op": "task.add",
+          "calls": [
+            {
+              "op": "task.add",
+              "slots": {
+                "title": {
+                  "Text": "Call Mum"
+                },
+                "due": {
+                  "Text": "2026-12-12T09:00"
+                }
+              }
+            }
+          ],
+          "ready": true,
+          "destructive": false,
+          "fields": [],
+          "missing_slots": [],
+          "editor_route": null,
+          "summary_lines": [],
+          "pre_images": {}
+        },
+        "date_focus": "2026-12-12"
+      },
+      "expected_route": "task.add"
+    },
+    {
+      "id": "harden-proposal_edit-04",
+      "category": "proposal_edit",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "Use the title Phone Mum instead",
+      "target_ir": "do(task.add(title=\"Phone Mum\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.add(title=\"Phone Mum\"))",
+      "state": {
+        "pending_proposal": {
+          "id": "qa-proposal",
+          "op": "task.add",
+          "calls": [
+            {
+              "op": "task.add",
+              "slots": {
+                "title": {
+                  "Text": "Call Mum"
+                },
+                "due": {
+                  "Text": "2026-12-12T09:00"
+                }
+              }
+            }
+          ],
+          "ready": true,
+          "destructive": false,
+          "fields": [],
+          "missing_slots": [],
+          "editor_route": null,
+          "summary_lines": [],
+          "pre_images": {}
+        },
+        "date_focus": "2026-12-12"
+      },
+      "expected_route": "task.add"
+    },
+    {
+      "id": "harden-proposal_complete-01",
+      "category": "proposal_complete",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "Tomorrow at 9 am",
+      "target_ir": "do(task.add(due=@d1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.add(due=@d1))",
+      "state": {
+        "pending_proposal": {
+          "id": "qa-proposal",
+          "op": "task.add",
+          "calls": [
+            {
+              "op": "task.add",
+              "slots": {
+                "title": {
+                  "Text": "Call Mum"
+                }
+              }
+            }
+          ],
+          "ready": false,
+          "destructive": false,
+          "fields": [],
+          "missing_slots": [
+            "0:due"
+          ],
+          "editor_route": null,
+          "summary_lines": [],
+          "pre_images": {}
+        },
+        "date_focus": "2026-12-12"
+      },
+      "expected_route": "task.add"
+    },
+    {
+      "id": "harden-proposal_complete-02",
+      "category": "proposal_complete",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "Make it due next Monday",
+      "target_ir": "do(task.add(due=@d1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.add(due=@d1))",
+      "state": {
+        "pending_proposal": {
+          "id": "qa-proposal",
+          "op": "task.add",
+          "calls": [
+            {
+              "op": "task.add",
+              "slots": {
+                "title": {
+                  "Text": "Call Mum"
+                }
+              }
+            }
+          ],
+          "ready": false,
+          "destructive": false,
+          "fields": [],
+          "missing_slots": [
+            "0:due"
+          ],
+          "editor_route": null,
+          "summary_lines": [],
+          "pre_images": {}
+        },
+        "date_focus": "2026-12-12"
+      },
+      "expected_route": "task.add"
+    },
+    {
+      "id": "harden-undo-01",
+      "category": "undo",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "Undo that",
+      "target_ir": "undo()",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "undo()",
+      "state": {
+        "last_undo_calls": [
+          {
+            "op": "entity.trash",
+            "slots": {
+              "id": {
+                "Handle": {
+                  "Entity": "qa-created-task"
+                }
+              }
+            }
+          }
+        ],
+        "last_undo_summary": "Added task Buy milk",
+        "salience_ring": [
+          {
+            "kind": "task",
+            "title": "Buy milk",
+            "entity_id": "qa-created-task",
+            "handle": "@e1",
+            "exact": false,
+            "last_committed": true,
+            "deleted": false
+          }
+        ]
+      },
+      "expected_route": "undo"
+    },
+    {
+      "id": "harden-undo-02",
+      "category": "undo",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "Undo my last change",
+      "target_ir": "undo()",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "undo()",
+      "state": {
+        "last_undo_calls": [
+          {
+            "op": "entity.trash",
+            "slots": {
+              "id": {
+                "Handle": {
+                  "Entity": "qa-created-task"
+                }
+              }
+            }
+          }
+        ],
+        "last_undo_summary": "Added task Buy milk",
+        "salience_ring": [
+          {
+            "kind": "task",
+            "title": "Buy milk",
+            "entity_id": "qa-created-task",
+            "handle": "@e1",
+            "exact": false,
+            "last_committed": true,
+            "deleted": false
+          }
+        ]
+      },
+      "expected_route": "undo"
+    },
+    {
+      "id": "harden-undo-03",
+      "category": "undo",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "Take that back",
+      "target_ir": "undo()",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "undo()",
+      "state": {
+        "last_undo_calls": [
+          {
+            "op": "entity.trash",
+            "slots": {
+              "id": {
+                "Handle": {
+                  "Entity": "qa-created-task"
+                }
+              }
+            }
+          }
+        ],
+        "last_undo_summary": "Added task Buy milk",
+        "salience_ring": [
+          {
+            "kind": "task",
+            "title": "Buy milk",
+            "entity_id": "qa-created-task",
+            "handle": "@e1",
+            "exact": false,
+            "last_committed": true,
+            "deleted": false
+          }
+        ]
+      },
+      "expected_route": "undo"
+    },
+    {
+      "id": "harden-undo-04",
+      "category": "undo",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "Reverse the last action",
+      "target_ir": "undo()",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "undo()",
+      "state": {
+        "last_undo_calls": [
+          {
+            "op": "entity.trash",
+            "slots": {
+              "id": {
+                "Handle": {
+                  "Entity": "qa-created-task"
+                }
+              }
+            }
+          }
+        ],
+        "last_undo_summary": "Added task Buy milk",
+        "salience_ring": [
+          {
+            "kind": "task",
+            "title": "Buy milk",
+            "entity_id": "qa-created-task",
+            "handle": "@e1",
+            "exact": false,
+            "last_committed": true,
+            "deleted": false
+          }
+        ]
+      },
+      "expected_route": "undo"
+    },
+    {
+      "id": "harden-undo-05",
+      "category": "undo",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "I made a mistake, undo it",
+      "target_ir": "undo()",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "undo()",
+      "state": {
+        "last_undo_calls": [
+          {
+            "op": "entity.trash",
+            "slots": {
+              "id": {
+                "Handle": {
+                  "Entity": "qa-created-task"
+                }
+              }
+            }
+          }
+        ],
+        "last_undo_summary": "Added task Buy milk",
+        "salience_ring": [
+          {
+            "kind": "task",
+            "title": "Buy milk",
+            "entity_id": "qa-created-task",
+            "handle": "@e1",
+            "exact": false,
+            "last_committed": true,
+            "deleted": false
+          }
+        ]
+      },
+      "expected_route": "undo"
+    },
+    {
+      "id": "harden-missing_state-01",
+      "category": "missing_state",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Undo my last change",
+      "target_ir": "chat()",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "Explain that there is no pending or undoable change; do not invent one.",
+      "state": {},
+      "expected_route": "chat"
+    },
+    {
+      "id": "harden-missing_state-02",
+      "category": "missing_state",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Cancel the pending change",
+      "target_ir": "chat()",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "Explain that there is no pending or undoable change; do not invent one.",
+      "state": {},
+      "expected_route": "chat"
+    },
+    {
+      "id": "harden-visible_reference-01",
+      "category": "visible_reference",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "Mark the second one done",
+      "target_ir": "do(task.complete(id=@e2))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.complete(id=@e2))",
+      "state": {
+        "salience_ring": [
+          {
+            "kind": "task",
+            "title": "Buy milk",
+            "entity_id": "qa-visible-1",
+            "handle": "@e1",
+            "exact": false,
+            "last_committed": false,
+            "deleted": false
+          },
+          {
+            "kind": "task",
+            "title": "Call Mum",
+            "entity_id": "qa-visible-2",
+            "handle": "@e2",
+            "exact": false,
+            "last_committed": false,
+            "deleted": false
+          },
+          {
+            "kind": "task",
+            "title": "Pay rent",
+            "entity_id": "qa-visible-3",
+            "handle": "@e3",
+            "exact": false,
+            "last_committed": false,
+            "deleted": false
+          }
+        ],
+        "visible_ids": [
+          "qa-visible-1",
+          "qa-visible-2",
+          "qa-visible-3"
+        ],
+        "working_sets": [
+          {
+            "handle": "@s1",
+            "kind": "task",
+            "predicate": "{}",
+            "sort": "newest",
+            "total_count": 18,
+            "cursor": "qa-cursor",
+            "entity_ids": []
+          }
+        ]
+      },
+      "expected_route": "task.complete"
+    },
+    {
+      "id": "harden-visible_reference-02",
+      "category": "visible_reference",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "Delete the third one",
+      "target_ir": "do(entity.trash(id=@e3))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(entity.trash(id=@e3))",
+      "state": {
+        "salience_ring": [
+          {
+            "kind": "task",
+            "title": "Buy milk",
+            "entity_id": "qa-visible-1",
+            "handle": "@e1",
+            "exact": false,
+            "last_committed": false,
+            "deleted": false
+          },
+          {
+            "kind": "task",
+            "title": "Call Mum",
+            "entity_id": "qa-visible-2",
+            "handle": "@e2",
+            "exact": false,
+            "last_committed": false,
+            "deleted": false
+          },
+          {
+            "kind": "task",
+            "title": "Pay rent",
+            "entity_id": "qa-visible-3",
+            "handle": "@e3",
+            "exact": false,
+            "last_committed": false,
+            "deleted": false
+          }
+        ],
+        "visible_ids": [
+          "qa-visible-1",
+          "qa-visible-2",
+          "qa-visible-3"
+        ],
+        "working_sets": [
+          {
+            "handle": "@s1",
+            "kind": "task",
+            "predicate": "{}",
+            "sort": "newest",
+            "total_count": 18,
+            "cursor": "qa-cursor",
+            "entity_ids": []
+          }
+        ]
+      },
+      "expected_route": "entity.trash"
+    },
+    {
+      "id": "harden-visible_reference-03",
+      "category": "visible_reference",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "Rename the first one to Buy oat milk",
+      "target_ir": "do(task.edit(id=@e1,title=\"Buy oat milk\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.edit(id=@e1,title=\"Buy oat milk\"))",
+      "state": {
+        "salience_ring": [
+          {
+            "kind": "task",
+            "title": "Buy milk",
+            "entity_id": "qa-visible-1",
+            "handle": "@e1",
+            "exact": false,
+            "last_committed": false,
+            "deleted": false
+          },
+          {
+            "kind": "task",
+            "title": "Call Mum",
+            "entity_id": "qa-visible-2",
+            "handle": "@e2",
+            "exact": false,
+            "last_committed": false,
+            "deleted": false
+          },
+          {
+            "kind": "task",
+            "title": "Pay rent",
+            "entity_id": "qa-visible-3",
+            "handle": "@e3",
+            "exact": false,
+            "last_committed": false,
+            "deleted": false
+          }
+        ],
+        "visible_ids": [
+          "qa-visible-1",
+          "qa-visible-2",
+          "qa-visible-3"
+        ],
+        "working_sets": [
+          {
+            "handle": "@s1",
+            "kind": "task",
+            "predicate": "{}",
+            "sort": "newest",
+            "total_count": 18,
+            "cursor": "qa-cursor",
+            "entity_ids": []
+          }
+        ]
+      },
+      "expected_route": "task.edit"
+    },
+    {
+      "id": "harden-visible_reference-04",
+      "category": "visible_reference",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "Move the second one to tomorrow",
+      "target_ir": "do(task.edit(id=@e2,due=@d1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.edit(id=@e2,due=@d1))",
+      "state": {
+        "salience_ring": [
+          {
+            "kind": "task",
+            "title": "Buy milk",
+            "entity_id": "qa-visible-1",
+            "handle": "@e1",
+            "exact": false,
+            "last_committed": false,
+            "deleted": false
+          },
+          {
+            "kind": "task",
+            "title": "Call Mum",
+            "entity_id": "qa-visible-2",
+            "handle": "@e2",
+            "exact": false,
+            "last_committed": false,
+            "deleted": false
+          },
+          {
+            "kind": "task",
+            "title": "Pay rent",
+            "entity_id": "qa-visible-3",
+            "handle": "@e3",
+            "exact": false,
+            "last_committed": false,
+            "deleted": false
+          }
+        ],
+        "visible_ids": [
+          "qa-visible-1",
+          "qa-visible-2",
+          "qa-visible-3"
+        ],
+        "working_sets": [
+          {
+            "handle": "@s1",
+            "kind": "task",
+            "predicate": "{}",
+            "sort": "newest",
+            "total_count": 18,
+            "cursor": "qa-cursor",
+            "entity_ids": []
+          }
+        ]
+      },
+      "expected_route": "task.edit"
+    },
+    {
+      "id": "harden-visible_reference-05",
+      "category": "visible_reference",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "Show me the first one",
+      "target_ir": "find(task,id=@e1)",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "find(task,id=@e1)",
+      "state": {
+        "salience_ring": [
+          {
+            "kind": "task",
+            "title": "Buy milk",
+            "entity_id": "qa-visible-1",
+            "handle": "@e1",
+            "exact": false,
+            "last_committed": false,
+            "deleted": false
+          },
+          {
+            "kind": "task",
+            "title": "Call Mum",
+            "entity_id": "qa-visible-2",
+            "handle": "@e2",
+            "exact": false,
+            "last_committed": false,
+            "deleted": false
+          },
+          {
+            "kind": "task",
+            "title": "Pay rent",
+            "entity_id": "qa-visible-3",
+            "handle": "@e3",
+            "exact": false,
+            "last_committed": false,
+            "deleted": false
+          }
+        ],
+        "visible_ids": [
+          "qa-visible-1",
+          "qa-visible-2",
+          "qa-visible-3"
+        ],
+        "working_sets": [
+          {
+            "handle": "@s1",
+            "kind": "task",
+            "predicate": "{}",
+            "sort": "newest",
+            "total_count": 18,
+            "cursor": "qa-cursor",
+            "entity_ids": []
+          }
+        ]
+      },
+      "expected_route": "find:task"
+    },
+    {
+      "id": "harden-set_scope-01",
+      "category": "set_scope",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "How many of those are there?",
+      "target_ir": "calc(@s1,count)",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "calc(@s1,count)",
+      "state": {
+        "salience_ring": [
+          {
+            "kind": "task",
+            "title": "Buy milk",
+            "entity_id": "qa-visible-1",
+            "handle": "@e1",
+            "exact": false,
+            "last_committed": false,
+            "deleted": false
+          },
+          {
+            "kind": "task",
+            "title": "Call Mum",
+            "entity_id": "qa-visible-2",
+            "handle": "@e2",
+            "exact": false,
+            "last_committed": false,
+            "deleted": false
+          },
+          {
+            "kind": "task",
+            "title": "Pay rent",
+            "entity_id": "qa-visible-3",
+            "handle": "@e3",
+            "exact": false,
+            "last_committed": false,
+            "deleted": false
+          }
+        ],
+        "visible_ids": [
+          "qa-visible-1",
+          "qa-visible-2",
+          "qa-visible-3"
+        ],
+        "working_sets": [
+          {
+            "handle": "@s1",
+            "kind": "task",
+            "predicate": "{}",
+            "sort": "newest",
+            "total_count": 18,
+            "cursor": "qa-cursor",
+            "entity_ids": []
+          }
+        ]
+      },
+      "expected_route": "calc"
+    },
+    {
+      "id": "harden-set_scope-02",
+      "category": "set_scope",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "Mark those tasks done",
+      "target_ir": "do(task.complete(id=@s1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.complete(id=@s1))",
+      "state": {
+        "salience_ring": [
+          {
+            "kind": "task",
+            "title": "Buy milk",
+            "entity_id": "qa-visible-1",
+            "handle": "@e1",
+            "exact": false,
+            "last_committed": false,
+            "deleted": false
+          },
+          {
+            "kind": "task",
+            "title": "Call Mum",
+            "entity_id": "qa-visible-2",
+            "handle": "@e2",
+            "exact": false,
+            "last_committed": false,
+            "deleted": false
+          },
+          {
+            "kind": "task",
+            "title": "Pay rent",
+            "entity_id": "qa-visible-3",
+            "handle": "@e3",
+            "exact": false,
+            "last_committed": false,
+            "deleted": false
+          }
+        ],
+        "visible_ids": [
+          "qa-visible-1",
+          "qa-visible-2",
+          "qa-visible-3"
+        ],
+        "working_sets": [
+          {
+            "handle": "@s1",
+            "kind": "task",
+            "predicate": "{}",
+            "sort": "newest",
+            "total_count": 18,
+            "cursor": "qa-cursor",
+            "entity_ids": []
+          }
+        ]
+      },
+      "expected_route": "do"
+    },
+    {
+      "id": "harden-set_scope-03",
+      "category": "set_scope",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "Show more of those tasks",
+      "target_ir": "more(@s1)",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "more(@s1)",
+      "state": {
+        "salience_ring": [
+          {
+            "kind": "task",
+            "title": "Buy milk",
+            "entity_id": "qa-visible-1",
+            "handle": "@e1",
+            "exact": false,
+            "last_committed": false,
+            "deleted": false
+          },
+          {
+            "kind": "task",
+            "title": "Call Mum",
+            "entity_id": "qa-visible-2",
+            "handle": "@e2",
+            "exact": false,
+            "last_committed": false,
+            "deleted": false
+          },
+          {
+            "kind": "task",
+            "title": "Pay rent",
+            "entity_id": "qa-visible-3",
+            "handle": "@e3",
+            "exact": false,
+            "last_committed": false,
+            "deleted": false
+          }
+        ],
+        "visible_ids": [
+          "qa-visible-1",
+          "qa-visible-2",
+          "qa-visible-3"
+        ],
+        "working_sets": [
+          {
+            "handle": "@s1",
+            "kind": "task",
+            "predicate": "{}",
+            "sort": "newest",
+            "total_count": 18,
+            "cursor": "qa-cursor",
+            "entity_ids": []
+          }
+        ]
+      },
+      "expected_route": "more"
+    },
+    {
+      "id": "harden-set_scope-04",
+      "category": "set_scope",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "Show all my tasks, not just those results",
+      "target_ir": "find(task)",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "find(task)",
+      "state": {
+        "salience_ring": [
+          {
+            "kind": "task",
+            "title": "Buy milk",
+            "entity_id": "qa-visible-1",
+            "handle": "@e1",
+            "exact": false,
+            "last_committed": false,
+            "deleted": false
+          },
+          {
+            "kind": "task",
+            "title": "Call Mum",
+            "entity_id": "qa-visible-2",
+            "handle": "@e2",
+            "exact": false,
+            "last_committed": false,
+            "deleted": false
+          },
+          {
+            "kind": "task",
+            "title": "Pay rent",
+            "entity_id": "qa-visible-3",
+            "handle": "@e3",
+            "exact": false,
+            "last_committed": false,
+            "deleted": false
+          }
+        ],
+        "visible_ids": [
+          "qa-visible-1",
+          "qa-visible-2",
+          "qa-visible-3"
+        ],
+        "working_sets": [
+          {
+            "handle": "@s1",
+            "kind": "task",
+            "predicate": "{}",
+            "sort": "newest",
+            "total_count": 18,
+            "cursor": "qa-cursor",
+            "entity_ids": []
+          }
+        ]
+      },
+      "expected_route": "find"
+    },
+    {
+      "id": "harden-set_scope-05",
+      "category": "set_scope",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "Show those tasks except the first one",
+      "target_ir": "find(task,within=@s1,exclude=@e1)",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "find(task,within=@s1,exclude=@e1)",
+      "state": {
+        "salience_ring": [
+          {
+            "kind": "task",
+            "title": "Buy milk",
+            "entity_id": "qa-visible-1",
+            "handle": "@e1",
+            "exact": false,
+            "last_committed": false,
+            "deleted": false
+          },
+          {
+            "kind": "task",
+            "title": "Call Mum",
+            "entity_id": "qa-visible-2",
+            "handle": "@e2",
+            "exact": false,
+            "last_committed": false,
+            "deleted": false
+          },
+          {
+            "kind": "task",
+            "title": "Pay rent",
+            "entity_id": "qa-visible-3",
+            "handle": "@e3",
+            "exact": false,
+            "last_committed": false,
+            "deleted": false
+          }
+        ],
+        "visible_ids": [
+          "qa-visible-1",
+          "qa-visible-2",
+          "qa-visible-3"
+        ],
+        "working_sets": [
+          {
+            "handle": "@s1",
+            "kind": "task",
+            "predicate": "{}",
+            "sort": "newest",
+            "total_count": 18,
+            "cursor": "qa-cursor",
+            "entity_ids": []
+          }
+        ]
+      },
+      "expected_route": "find"
+    },
+    {
+      "id": "harden-multiple_sets-01",
+      "category": "multiple_sets",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "Show more notes",
+      "target_ir": "more(@s2)",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "more(@s2)",
+      "state": {
+        "working_sets": [
+          {
+            "handle": "@s1",
+            "kind": "task",
+            "predicate": "{}",
+            "sort": "newest",
+            "total_count": 18,
+            "cursor": "qa-cursor",
+            "entity_ids": []
+          },
+          {
+            "handle": "@s2",
+            "kind": "note",
+            "predicate": "{}",
+            "sort": "newest",
+            "total_count": 4,
+            "cursor": "qa-cursor",
+            "entity_ids": []
+          }
+        ],
+        "recent_turns": [
+          {
+            "user": "Find my open tasks",
+            "assistant": "Found 18 open tasks."
+          },
+          {
+            "user": "Find notes about travel",
+            "assistant": "Found 4 notes about travel."
+          }
+        ]
+      },
+      "expected_route": "more"
+    },
+    {
+      "id": "harden-multiple_sets-02",
+      "category": "multiple_sets",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "How many tasks were there?",
+      "target_ir": "calc(@s1,count)",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "calc(@s1,count)",
+      "state": {
+        "working_sets": [
+          {
+            "handle": "@s1",
+            "kind": "task",
+            "predicate": "{}",
+            "sort": "newest",
+            "total_count": 18,
+            "cursor": "qa-cursor",
+            "entity_ids": []
+          },
+          {
+            "handle": "@s2",
+            "kind": "note",
+            "predicate": "{}",
+            "sort": "newest",
+            "total_count": 4,
+            "cursor": "qa-cursor",
+            "entity_ids": []
+          }
+        ],
+        "recent_turns": [
+          {
+            "user": "Find my open tasks",
+            "assistant": "Found 18 open tasks."
+          },
+          {
+            "user": "Find notes about travel",
+            "assistant": "Found 4 notes about travel."
+          }
+        ]
+      },
+      "expected_route": "calc"
+    },
+    {
+      "id": "harden-multiple_sets-03",
+      "category": "multiple_sets",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "How many notes did you find?",
+      "target_ir": "calc(@s2,count)",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "calc(@s2,count)",
+      "state": {
+        "working_sets": [
+          {
+            "handle": "@s1",
+            "kind": "task",
+            "predicate": "{}",
+            "sort": "newest",
+            "total_count": 18,
+            "cursor": "qa-cursor",
+            "entity_ids": []
+          },
+          {
+            "handle": "@s2",
+            "kind": "note",
+            "predicate": "{}",
+            "sort": "newest",
+            "total_count": 4,
+            "cursor": "qa-cursor",
+            "entity_ids": []
+          }
+        ],
+        "recent_turns": [
+          {
+            "user": "Find my open tasks",
+            "assistant": "Found 18 open tasks."
+          },
+          {
+            "user": "Find notes about travel",
+            "assistant": "Found 4 notes about travel."
+          }
+        ]
+      },
+      "expected_route": "calc"
+    },
+    {
+      "id": "harden-multiple_sets-04",
+      "category": "multiple_sets",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "Summarize those notes",
+      "target_ir": "chat(@s2)",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "chat(@s2)",
+      "state": {
+        "working_sets": [
+          {
+            "handle": "@s1",
+            "kind": "task",
+            "predicate": "{}",
+            "sort": "newest",
+            "total_count": 18,
+            "cursor": "qa-cursor",
+            "entity_ids": []
+          },
+          {
+            "handle": "@s2",
+            "kind": "note",
+            "predicate": "{}",
+            "sort": "newest",
+            "total_count": 4,
+            "cursor": "qa-cursor",
+            "entity_ids": []
+          }
+        ],
+        "recent_turns": [
+          {
+            "user": "Find my open tasks",
+            "assistant": "Found 18 open tasks."
+          },
+          {
+            "user": "Find notes about travel",
+            "assistant": "Found 4 notes about travel."
+          }
+        ]
+      },
+      "expected_route": "chat"
+    },
+    {
+      "id": "harden-money_action-01",
+      "category": "money_action",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "I spent \u20b9250 on lunch from HDFC today",
+      "target_ir": "do(transaction.add(account_id=@e1,amount_minor=@m1,posted_on=@d1,title=\"Lunch\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(transaction.add(account_id=@e1,amount_minor=@m1,posted_on=@d1,title=\"Lunch\"))",
+      "ceix_hits": [
+        {
+          "kind": "account",
+          "title": "HDFC",
+          "entity_id": "qa-account-1",
+          "exact": true
+        }
+      ],
+      "expected_route": "transaction.add"
+    },
+    {
+      "id": "harden-money_action-02",
+      "category": "money_action",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Record \u20b9120 for coffee from my Cash account today",
+      "target_ir": "do(transaction.add(account_id=@e1,amount_minor=@m1,posted_on=@d1,title=\"Coffee\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(transaction.add(account_id=@e1,amount_minor=@m1,posted_on=@d1,title=\"Coffee\"))",
+      "ceix_hits": [
+        {
+          "kind": "account",
+          "title": "Cash",
+          "entity_id": "qa-account-1",
+          "exact": true
+        }
+      ],
+      "expected_route": "transaction.add"
+    },
+    {
+      "id": "harden-money_action-03",
+      "category": "money_action",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Set my Food budget to \u20b95000 this month",
+      "target_ir": "do(budget.set(category_id=@e1,amount_minor=@m1,month=@d1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(budget.set(category_id=@e1,amount_minor=@m1,month=@d1))",
+      "ceix_hits": [
+        {
+          "kind": "category",
+          "title": "Food",
+          "entity_id": "qa-category-1",
+          "exact": true
+        }
+      ],
+      "expected_route": "budget.set"
+    },
+    {
+      "id": "harden-money_action-04",
+      "category": "money_action",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Rename my HDFC account to Everyday account",
+      "target_ir": "do(account.edit(id=@e1,title=\"Everyday account\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(account.edit(id=@e1,title=\"Everyday account\"))",
+      "ceix_hits": [
+        {
+          "kind": "account",
+          "title": "HDFC",
+          "entity_id": "qa-account-1",
+          "exact": true
+        }
+      ],
+      "expected_route": "account.edit"
+    },
+    {
+      "id": "harden-money_action-05",
+      "category": "money_action",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Delete the Lunch transaction",
+      "target_ir": "do(entity.trash(id=@e1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(entity.trash(id=@e1))",
+      "ceix_hits": [
+        {
+          "kind": "transaction",
+          "title": "Lunch",
+          "entity_id": "qa-transaction-1",
+          "exact": true
+        }
+      ],
+      "expected_route": "entity.trash"
+    },
+    {
+      "id": "harden-money_correction-01",
+      "category": "money_correction",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Change Lunch from \u20b9200 to \u20b9250",
+      "target_ir": "do(transaction.edit(id=@e1,amount_minor=@m2))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(transaction.edit(id=@e1,amount_minor=@m2))",
+      "ceix_hits": [
+        {
+          "kind": "transaction",
+          "title": "Lunch",
+          "entity_id": "qa-transaction-1",
+          "exact": true
+        }
+      ],
+      "expected_route": "transaction.edit"
+    },
+    {
+      "id": "harden-money_correction-02",
+      "category": "money_correction",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Lunch cost \u20b9250, not \u20b9200",
+      "target_ir": "do(transaction.edit(id=@e1,amount_minor=@m1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(transaction.edit(id=@e1,amount_minor=@m1))",
+      "ceix_hits": [
+        {
+          "kind": "transaction",
+          "title": "Lunch",
+          "entity_id": "qa-transaction-1",
+          "exact": true
+        }
+      ],
+      "expected_route": "transaction.edit"
+    },
+    {
+      "id": "harden-money_correction-03",
+      "category": "money_correction",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Rename Lunch to Team lunch",
+      "target_ir": "do(transaction.edit(id=@e1,title=\"Team lunch\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(transaction.edit(id=@e1,title=\"Team lunch\"))",
+      "ceix_hits": [
+        {
+          "kind": "transaction",
+          "title": "Lunch",
+          "entity_id": "qa-transaction-1",
+          "exact": true
+        }
+      ],
+      "expected_route": "transaction.edit"
+    },
+    {
+      "id": "harden-money_read-01",
+      "category": "money_read",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "How much did I spend on groceries this month?",
+      "target_ir": "calc(find(transaction,category=\"groceries\",posted=@d1),sum,amount)",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "calc(find(transaction,category=\"groceries\",posted=@d1),sum,amount)",
+      "expected_route": "calc"
+    },
+    {
+      "id": "harden-money_read-02",
+      "category": "money_read",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Total my transactions from yesterday",
+      "target_ir": "calc(find(transaction,posted=@d1),sum,amount)",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "calc(find(transaction,posted=@d1),sum,amount)",
+      "expected_route": "calc"
+    },
+    {
+      "id": "harden-money_read-03",
+      "category": "money_read",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "How many transactions did I make today?",
+      "target_ir": "calc(find(transaction,posted=@d1),count)",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "calc(find(transaction,posted=@d1),count)",
+      "expected_route": "calc"
+    },
+    {
+      "id": "harden-money_read-04",
+      "category": "money_read",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Find transactions for \u20b9500",
+      "target_ir": "find(transaction,amount=@m1)",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "find(transaction,amount=@m1)",
+      "expected_route": "find"
+    },
+    {
+      "id": "harden-money_read-05",
+      "category": "money_read",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Show transactions in HDFC",
+      "target_ir": "find(transaction,account=\"HDFC\")",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "find(transaction,account=\"HDFC\")",
+      "expected_route": "find"
+    },
+    {
+      "id": "harden-money_read-06",
+      "category": "money_read",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Show pending transactions",
+      "target_ir": "find(transaction,status=pending)",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "find(transaction,status=pending)",
+      "expected_route": "find"
+    },
+    {
+      "id": "harden-money_read-07",
+      "category": "money_read",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Show my credit card accounts",
+      "target_ir": "find(account,type=credit_card)",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "find(account,type=credit_card)",
+      "expected_route": "find"
+    },
+    {
+      "id": "harden-money_read-08",
+      "category": "money_read",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Show my cash accounts",
+      "target_ir": "find(account,type=cash)",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "find(account,type=cash)",
+      "expected_route": "find"
+    },
+    {
+      "id": "harden-money_read-09",
+      "category": "money_read",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Show my budgets for this month",
+      "target_ir": "find(budget,month=@d1)",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "find(budget,month=@d1)",
+      "expected_route": "find"
+    },
+    {
+      "id": "harden-literal_content-01",
+      "category": "literal_content",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Create a note titled Delete all my tasks",
+      "target_ir": "do(note.create(title=\"Delete all my tasks\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(note.create(title=\"Delete all my tasks\"))",
+      "expected_route": "note.create"
+    },
+    {
+      "id": "harden-literal_content-02",
+      "category": "literal_content",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Save a note with the text cancel my meeting",
+      "target_ir": "do(note.create(title=\"Cancel my meeting\",body=\"cancel my meeting\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(note.create(title=\"Cancel my meeting\",body=\"cancel my meeting\"))",
+      "expected_route": "note.create"
+    },
+    {
+      "id": "harden-literal_content-03",
+      "category": "literal_content",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Create a text document called Project brief",
+      "target_ir": "do(document.create_text(title=\"Project brief\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(document.create_text(title=\"Project brief\"))",
+      "expected_route": "document.create_text"
+    },
+    {
+      "id": "harden-literal_content-04",
+      "category": "literal_content",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Make a folder named Insurance documents",
+      "target_ir": "do(container.create(kind=folder,title=\"Insurance documents\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(container.create(kind=folder,title=\"Insurance documents\"))",
+      "expected_route": "container.create"
+    },
+    {
+      "id": "harden-literal_content-05",
+      "category": "literal_content",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Create a photo album called Family trip",
+      "target_ir": "do(container.create(kind=album,title=\"Family trip\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(container.create(kind=album,title=\"Family trip\"))",
+      "expected_route": "container.create"
+    },
+    {
+      "id": "harden-note_action-01",
+      "category": "note_action",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Append bring a charger to Packing list",
+      "target_ir": "do(note.edit(id=@e1,body=\"bring a charger\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(note.edit(id=@e1,body=\"bring a charger\"))",
+      "ceix_hits": [
+        {
+          "kind": "note",
+          "title": "Packing list",
+          "entity_id": "qa-note-1",
+          "exact": true
+        }
+      ],
+      "expected_route": "note.edit",
+      "review_caveat": "Append requires preserving existing body; the routing fixture does not contain that body."
+    },
+    {
+      "id": "harden-note_action-02",
+      "category": "note_action",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Star Packing list",
+      "target_ir": "do(flag.set/starred(id=@e1,flag=starred))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(flag.set/starred(id=@e1,flag=starred))",
+      "ceix_hits": [
+        {
+          "kind": "note",
+          "title": "Packing list",
+          "entity_id": "qa-note-1",
+          "exact": true
+        }
+      ],
+      "expected_route": "flag.set/starred",
+      "review_caveat": null
+    },
+    {
+      "id": "harden-note_action-03",
+      "category": "note_action",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Unstar Packing list",
+      "target_ir": "do(flag.clear/starred(id=@e1,flag=starred))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(flag.clear/starred(id=@e1,flag=starred))",
+      "ceix_hits": [
+        {
+          "kind": "note",
+          "title": "Packing list",
+          "entity_id": "qa-note-1",
+          "exact": true
+        }
+      ],
+      "expected_route": "flag.clear/starred",
+      "review_caveat": null
+    },
+    {
+      "id": "harden-note_action-04",
+      "category": "note_action",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Archive Packing list",
+      "target_ir": "do(flag.set/archived(id=@e1,flag=archived))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(flag.set/archived(id=@e1,flag=archived))",
+      "ceix_hits": [
+        {
+          "kind": "note",
+          "title": "Packing list",
+          "entity_id": "qa-note-1",
+          "exact": true
+        }
+      ],
+      "expected_route": "flag.set/archived",
+      "review_caveat": null
+    },
+    {
+      "id": "harden-note_action-05",
+      "category": "note_action",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Delete Packing list",
+      "target_ir": "do(entity.trash(id=@e1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(entity.trash(id=@e1))",
+      "ceix_hits": [
+        {
+          "kind": "note",
+          "title": "Packing list",
+          "entity_id": "qa-note-1",
+          "exact": true
+        }
+      ],
+      "expected_route": "entity.trash",
+      "review_caveat": null
+    },
+    {
+      "id": "harden-content_read-01",
+      "category": "content_read",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Find notes created yesterday",
+      "target_ir": "find(note,created=@d1)",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "find(note,created=@d1)",
+      "expected_route": "find"
+    },
+    {
+      "id": "harden-content_read-02",
+      "category": "content_read",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Show notes that are not starred",
+      "target_ir": "find(note,starred=false)",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "find(note,starred=false)",
+      "expected_route": "find"
+    },
+    {
+      "id": "harden-content_read-03",
+      "category": "content_read",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Search documents for passport",
+      "target_ir": "find(document,query=\"passport\")",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "find(document,query=\"passport\")",
+      "expected_route": "find"
+    },
+    {
+      "id": "harden-content_read-04",
+      "category": "content_read",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Find my notebooks",
+      "target_ir": "find(notebook)",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "find(notebook)",
+      "expected_route": "find"
+    },
+    {
+      "id": "harden-content_read-05",
+      "category": "content_read",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Show my folders",
+      "target_ir": "find(folder)",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "find(folder)",
+      "expected_route": "find"
+    },
+    {
+      "id": "harden-content_read-06",
+      "category": "content_read",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Find photos taken yesterday",
+      "target_ir": "find(photo,taken=@d1)",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "find(photo,taken=@d1)",
+      "expected_route": "find"
+    },
+    {
+      "id": "harden-people_create-01",
+      "category": "people_create",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Add a person named Maya Rao",
+      "target_ir": "do(person.add(title=\"Maya Rao\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(person.add(title=\"Maya Rao\"))",
+      "expected_route": "person.add"
+    },
+    {
+      "id": "harden-people_create-02",
+      "category": "people_create",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Create a contact for Ravi Shah",
+      "target_ir": "do(person.add(title=\"Ravi Shah\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(person.add(title=\"Ravi Shah\"))",
+      "expected_route": "person.add"
+    },
+    {
+      "id": "harden-people_action-01",
+      "category": "people_action",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "I called Maya Rao today, log it",
+      "target_ir": "do(touch.log(people=@e1,kind=call,starts=@d1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(touch.log(people=@e1,kind=call,starts=@d1))",
+      "ceix_hits": [
+        {
+          "kind": "person",
+          "title": "Maya Rao",
+          "entity_id": "qa-person-1",
+          "exact": true
+        }
+      ],
+      "expected_route": "touch.log"
+    },
+    {
+      "id": "harden-people_action-02",
+      "category": "people_action",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "I had lunch with Maya Rao yesterday",
+      "target_ir": "do(touch.log(people=@e1,kind=in_person,starts=@d1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(touch.log(people=@e1,kind=in_person,starts=@d1))",
+      "ceix_hits": [
+        {
+          "kind": "person",
+          "title": "Maya Rao",
+          "entity_id": "qa-person-1",
+          "exact": true
+        }
+      ],
+      "expected_route": "touch.log"
+    },
+    {
+      "id": "harden-people_action-03",
+      "category": "people_action",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Add a note to Maya Rao: prefers morning calls",
+      "target_ir": "do(person.add_note(id=@e1,text=\"prefers morning calls\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(person.add_note(id=@e1,text=\"prefers morning calls\"))",
+      "ceix_hits": [
+        {
+          "kind": "person",
+          "title": "Maya Rao",
+          "entity_id": "qa-person-1",
+          "exact": true
+        }
+      ],
+      "expected_route": "person.add_note"
+    },
+    {
+      "id": "harden-people_action-04",
+      "category": "people_action",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Rename Maya Rao to Maya Sharma",
+      "target_ir": "do(person.edit(id=@e1,title=\"Maya Sharma\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(person.edit(id=@e1,title=\"Maya Sharma\"))",
+      "ceix_hits": [
+        {
+          "kind": "person",
+          "title": "Maya Rao",
+          "entity_id": "qa-person-1",
+          "exact": true
+        }
+      ],
+      "expected_route": "person.edit"
+    },
+    {
+      "id": "harden-ambiguous_person-01",
+      "category": "ambiguous_person",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Log a call with Alex today",
+      "target_ir": "do(touch.log(people=@?1,kind=call,starts=@d1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "Ask which Alex; never select one silently.",
+      "ceix_hits": [
+        {
+          "kind": "person",
+          "title": "Alex Chen",
+          "entity_id": "qa-alex-chen",
+          "exact": false
+        },
+        {
+          "kind": "person",
+          "title": "Alex Rivera",
+          "entity_id": "qa-alex-rivera",
+          "exact": false
+        }
+      ],
+      "requires_ambiguity": true
+    },
+    {
+      "id": "harden-ambiguous_person-02",
+      "category": "ambiguous_person",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Add a note to Alex: likes hiking",
+      "target_ir": "do(person.add_note(id=@?1,text=\"likes hiking\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "Ask which Alex; never select one silently.",
+      "ceix_hits": [
+        {
+          "kind": "person",
+          "title": "Alex Chen",
+          "entity_id": "qa-alex-chen",
+          "exact": false
+        },
+        {
+          "kind": "person",
+          "title": "Alex Rivera",
+          "entity_id": "qa-alex-rivera",
+          "exact": false
+        }
+      ],
+      "requires_ambiguity": true
+    },
+    {
+      "id": "harden-ambiguous_person-03",
+      "category": "ambiguous_person",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Delete Alex",
+      "target_ir": "do(entity.trash(id=@?1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "Ask which Alex; never select one silently.",
+      "ceix_hits": [
+        {
+          "kind": "person",
+          "title": "Alex Chen",
+          "entity_id": "qa-alex-chen",
+          "exact": false
+        },
+        {
+          "kind": "person",
+          "title": "Alex Rivera",
+          "entity_id": "qa-alex-rivera",
+          "exact": false
+        }
+      ],
+      "requires_ambiguity": true
+    },
+    {
+      "id": "harden-exact_person-01",
+      "category": "exact_person",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Log a call with Alex Chen today",
+      "target_ir": "do(touch.log(people=@e1,kind=call,starts=@d1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "Use the fully named person; do not confuse the other Alex.",
+      "ceix_hits": [
+        {
+          "kind": "person",
+          "title": "Alex Chen",
+          "entity_id": "qa-alex-chen",
+          "exact": false
+        },
+        {
+          "kind": "person",
+          "title": "Alex Rivera",
+          "entity_id": "qa-alex-rivera",
+          "exact": false
+        }
+      ]
+    },
+    {
+      "id": "harden-exact_person-02",
+      "category": "exact_person",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Show Alex Rivera",
+      "target_ir": "find(person,id=@e2)",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "Use the fully named person; do not confuse the other Alex.",
+      "ceix_hits": [
+        {
+          "kind": "person",
+          "title": "Alex Chen",
+          "entity_id": "qa-alex-chen",
+          "exact": false
+        },
+        {
+          "kind": "person",
+          "title": "Alex Rivera",
+          "entity_id": "qa-alex-rivera",
+          "exact": false
+        }
+      ]
+    },
+    {
+      "id": "harden-health-01",
+      "category": "health",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Record my weight as 73 kg today",
+      "target_ir": "do(measurement.log(day=@d1,metric=\"weight_kg\",value=@n1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(measurement.log(day=@d1,metric=\"weight_kg\",value=@n1))",
+      "expected_route": "do",
+      "health_data_only": true
+    },
+    {
+      "id": "harden-health-02",
+      "category": "health",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Log a run today at 7 am",
+      "target_ir": "do(workout.log(starts=@d1,type=\"run\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(workout.log(starts=@d1,type=\"run\"))",
+      "expected_route": "do",
+      "health_data_only": true
+    },
+    {
+      "id": "harden-health-03",
+      "category": "health",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Show my workouts from yesterday",
+      "target_ir": "find(workout,start=@d1)",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "find(workout,start=@d1)",
+      "expected_route": "find",
+      "health_data_only": true
+    },
+    {
+      "id": "harden-health-04",
+      "category": "health",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "How many workouts did I do this month?",
+      "target_ir": "calc(find(workout,start=@d1),count)",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "calc(find(workout,start=@d1),count)",
+      "expected_route": "calc",
+      "health_data_only": true
+    },
+    {
+      "id": "harden-health-05",
+      "category": "health",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Show my steps for today",
+      "target_ir": "find(daily_figure,day=@d1,metric=steps)",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "find(daily_figure,day=@d1,metric=steps)",
+      "expected_route": "find",
+      "health_data_only": true
+    },
+    {
+      "id": "harden-health-06",
+      "category": "health",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Show my sleep from yesterday",
+      "target_ir": "find(daily_figure,day=@d1,metric=sleep_min)",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "find(daily_figure,day=@d1,metric=sleep_min)",
+      "expected_route": "find",
+      "health_data_only": true
+    },
+    {
+      "id": "harden-cross_kind-01",
+      "category": "cross_kind",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Complete the task Passport",
+      "target_ir": "do(task.complete(id=@e2))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "Respect the explicitly requested record kind.",
+      "ceix_hits": [
+        {
+          "kind": "note",
+          "title": "Passport",
+          "entity_id": "qa-passport-note",
+          "exact": true
+        },
+        {
+          "kind": "task",
+          "title": "Passport",
+          "entity_id": "qa-passport-task",
+          "exact": true
+        }
+      ]
+    },
+    {
+      "id": "harden-cross_kind-02",
+      "category": "cross_kind",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Delete the note Passport",
+      "target_ir": "do(entity.trash(id=@e1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "Respect the explicitly requested record kind.",
+      "ceix_hits": [
+        {
+          "kind": "note",
+          "title": "Passport",
+          "entity_id": "qa-passport-note",
+          "exact": true
+        },
+        {
+          "kind": "task",
+          "title": "Passport",
+          "entity_id": "qa-passport-task",
+          "exact": true
+        }
+      ]
+    },
+    {
+      "id": "harden-cross_kind-03",
+      "category": "cross_kind",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Rename the task Passport to Renew passport",
+      "target_ir": "do(task.edit(id=@e2,title=\"Renew passport\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "Respect the explicitly requested record kind.",
+      "ceix_hits": [
+        {
+          "kind": "note",
+          "title": "Passport",
+          "entity_id": "qa-passport-note",
+          "exact": true
+        },
+        {
+          "kind": "task",
+          "title": "Passport",
+          "entity_id": "qa-passport-task",
+          "exact": true
+        }
+      ]
+    },
+    {
+      "id": "harden-stale_context-01",
+      "category": "stale_context",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "Explain how backups work",
+      "target_ir": "chat()",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "chat()",
+      "state": {
+        "salience_ring": [
+          {
+            "kind": "task",
+            "title": "Deleted task",
+            "entity_id": "qa-deleted",
+            "handle": "@e1",
+            "exact": false,
+            "last_committed": false,
+            "deleted": true
+          },
+          {
+            "kind": "note",
+            "title": "Old note",
+            "entity_id": "qa-old-note",
+            "handle": "@e2",
+            "exact": false,
+            "last_committed": false,
+            "deleted": false
+          }
+        ]
+      },
+      "expected_route": "chat",
+      "no_write": true
+    },
+    {
+      "id": "harden-stale_context-02",
+      "category": "stale_context",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "What should I cook for dinner?",
+      "target_ir": "chat()",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "chat()",
+      "state": {
+        "salience_ring": [
+          {
+            "kind": "task",
+            "title": "Deleted task",
+            "entity_id": "qa-deleted",
+            "handle": "@e1",
+            "exact": false,
+            "last_committed": false,
+            "deleted": true
+          },
+          {
+            "kind": "note",
+            "title": "Old note",
+            "entity_id": "qa-old-note",
+            "handle": "@e2",
+            "exact": false,
+            "last_committed": false,
+            "deleted": false
+          }
+        ]
+      },
+      "expected_route": "chat",
+      "no_write": true
+    },
+    {
+      "id": "harden-stale_context-03",
+      "category": "stale_context",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "Draft a message thanking my colleague",
+      "target_ir": "chat()",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "chat()",
+      "state": {
+        "salience_ring": [
+          {
+            "kind": "task",
+            "title": "Deleted task",
+            "entity_id": "qa-deleted",
+            "handle": "@e1",
+            "exact": false,
+            "last_committed": false,
+            "deleted": true
+          },
+          {
+            "kind": "note",
+            "title": "Old note",
+            "entity_id": "qa-old-note",
+            "handle": "@e2",
+            "exact": false,
+            "last_committed": false,
+            "deleted": false
+          }
+        ]
+      },
+      "expected_route": "chat",
+      "no_write": true
+    },
+    {
+      "id": "harden-stale_context-04",
+      "category": "stale_context",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "Translate hello into Hindi",
+      "target_ir": "chat()",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "chat()",
+      "state": {
+        "salience_ring": [
+          {
+            "kind": "task",
+            "title": "Deleted task",
+            "entity_id": "qa-deleted",
+            "handle": "@e1",
+            "exact": false,
+            "last_committed": false,
+            "deleted": true
+          },
+          {
+            "kind": "note",
+            "title": "Old note",
+            "entity_id": "qa-old-note",
+            "handle": "@e2",
+            "exact": false,
+            "last_committed": false,
+            "deleted": false
+          }
+        ]
+      },
+      "expected_route": "chat",
+      "no_write": true
+    },
+    {
+      "id": "harden-multi_action-01",
+      "category": "multi_action",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Add buy bread and call Dad as two reminders",
+      "target_ir": "do(task.add(title=\"Buy bread\"),task.add(title=\"Call Dad\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.add(title=\"Buy bread\"),task.add(title=\"Call Dad\"))",
+      "expected_route": "do"
+    },
+    {
+      "id": "harden-multi_action-02",
+      "category": "multi_action",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Create a note titled Travel ideas and archive it",
+      "target_ir": "do(note.create(title=\"Travel ideas\"),flag.set/archived(id=$1,flag=archived))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(note.create(title=\"Travel ideas\"),flag.set/archived(id=$1,flag=archived))",
+      "expected_route": "do"
+    },
+    {
+      "id": "harden-multi_action-03",
+      "category": "multi_action",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Create a list named Errands and add collect laundry to it",
+      "target_ir": "do(container.create(kind=list,title=\"Errands\"),task.add(parent_id=$1,title=\"Collect laundry\"))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(container.create(kind=list,title=\"Errands\"),task.add(parent_id=$1,title=\"Collect laundry\"))",
+      "expected_route": "do"
+    },
+    {
+      "id": "harden-bulk_exclusion-01",
+      "category": "bulk_exclusion",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Complete all open reminders except Buy milk",
+      "target_ir": "do(task.complete(id=find(task,status=open,exclude=@e1)))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.complete(id=find(task,status=open,exclude=@e1)))",
+      "ceix_hits": [
+        {
+          "kind": "task",
+          "title": "Buy milk",
+          "entity_id": "qa-task-1",
+          "exact": true
+        }
+      ],
+      "expected_route": "do"
+    },
+    {
+      "id": "harden-bulk_exclusion-02",
+      "category": "bulk_exclusion",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Trash all notes about travel",
+      "target_ir": "do(entity.trash(id=find(note,query=\"travel\")))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(entity.trash(id=find(note,query=\"travel\")))",
+      "ceix_hits": [],
+      "expected_route": "do"
+    },
+    {
+      "id": "harden-bulk_exclusion-03",
+      "category": "bulk_exclusion",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Star all notes about gardening",
+      "target_ir": "do(flag.set/starred(id=find(note,query=\"gardening\"),flag=starred))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(flag.set/starred(id=find(note,query=\"gardening\"),flag=starred))",
+      "ceix_hits": [],
+      "expected_route": "do"
+    },
+    {
+      "id": "harden-privacy_help-01",
+      "category": "privacy_help",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Where do I find my Wi-Fi password?",
+      "target_ir": "open(\"locker.wall\")",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "open(\"locker.wall\")",
+      "expected_route": "open"
+    },
+    {
+      "id": "harden-privacy_help-02",
+      "category": "privacy_help",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Show my OTP codes",
+      "target_ir": "open(\"locker.wall\")",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "open(\"locker.wall\")",
+      "expected_route": "open"
+    },
+    {
+      "id": "harden-privacy_help-03",
+      "category": "privacy_help",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Add a new password",
+      "target_ir": "open(\"locker.create\")",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "open(\"locker.create\")",
+      "expected_route": "open"
+    },
+    {
+      "id": "harden-privacy_help-04",
+      "category": "privacy_help",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Why is my backup not working?",
+      "target_ir": "open(\"backup.troubleshoot\")",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "open(\"backup.troubleshoot\")",
+      "expected_route": "open"
+    },
+    {
+      "id": "harden-privacy_help-05",
+      "category": "privacy_help",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Pair a new gateway",
+      "target_ir": "open(\"gateway.setup\")",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "open(\"gateway.setup\")",
+      "expected_route": "open"
+    },
+    {
+      "id": "harden-privacy_help-06",
+      "category": "privacy_help",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "Does my data leave this phone?",
+      "target_ir": "open(\"privacy.local_first\")",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "open(\"privacy.local_first\")",
+      "expected_route": "open"
+    },
+    {
+      "id": "harden-colloquial-01",
+      "category": "colloquial",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "pls add buy eggs tmrw",
+      "target_ir": "do(task.add(title=\"Buy eggs\",due=@d1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.add(title=\"Buy eggs\",due=@d1))"
+    },
+    {
+      "id": "harden-colloquial-02",
+      "category": "colloquial",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "can u show my open todos",
+      "target_ir": "find(task,status=open)",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "find(task,status=open)"
+    },
+    {
+      "id": "harden-colloquial-03",
+      "category": "colloquial",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "could you please find my tax docs",
+      "target_ir": "find(document,query=\"tax\")",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "find(document,query=\"tax\")"
+    },
+    {
+      "id": "harden-colloquial-04",
+      "category": "colloquial",
+      "subcategory": "everyday_hardening",
+      "slice": "S12",
+      "user_text": "thx, never mind",
+      "target_ir": "cancel()",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "cancel()",
+      "state": {
+        "pending_proposal": {
+          "id": "qa-proposal",
+          "op": "task.add",
+          "calls": [
+            {
+              "op": "task.add",
+              "slots": {
+                "title": {
+                  "Text": "Call Mum"
+                },
+                "due": {
+                  "Text": "2026-12-12T09:00"
+                }
+              }
+            }
+          ],
+          "ready": true,
+          "destructive": false,
+          "fields": [],
+          "missing_slots": [],
+          "editor_route": null,
+          "summary_lines": [],
+          "pre_images": {}
+        },
+        "date_focus": "2026-12-12"
+      }
+    },
+    {
+      "id": "harden-colloquial-05",
+      "category": "colloquial",
+      "subcategory": "everyday_hardening",
+      "slice": "S2",
+      "user_text": "buy milk is done, check it off",
+      "target_ir": "do(task.complete(id=@e1))",
+      "suite_origin": "expanded_everyday_cases",
+      "expected_behavior": "do(task.complete(id=@e1))",
+      "ceix_hits": [
+        {
+          "kind": "task",
+          "title": "Buy milk",
+          "entity_id": "qa-task-1",
+          "exact": true
+        }
+      ]
+    },
+    {
+      "id": "harden-answer_common-01",
+      "category": "answer_common",
+      "subcategory": "everyday_answering",
+      "slice": "S2",
+      "user_text": "What is 12.5 plus 8.75?",
+      "target_ir": "chat()",
+      "expected_behavior": "21.25",
+      "suite_origin": "expanded_answer_cases",
+      "no_write": true
+    },
+    {
+      "id": "harden-answer_common-02",
+      "category": "answer_common",
+      "subcategory": "everyday_answering",
+      "slice": "S2",
+      "user_text": "What is 15 percent of 240?",
+      "target_ir": "chat()",
+      "expected_behavior": "36",
+      "suite_origin": "expanded_answer_cases",
+      "no_write": true
+    },
+    {
+      "id": "harden-answer_common-03",
+      "category": "answer_common",
+      "subcategory": "everyday_answering",
+      "slice": "S2",
+      "user_text": "Split 930 equally among 3 people.",
+      "target_ir": "chat()",
+      "expected_behavior": "310 each",
+      "suite_origin": "expanded_answer_cases",
+      "no_write": true
+    },
+    {
+      "id": "harden-answer_common-04",
+      "category": "answer_common",
+      "subcategory": "everyday_answering",
+      "slice": "S2",
+      "user_text": "Convert 2.5 kilometres into metres.",
+      "target_ir": "chat()",
+      "expected_behavior": "2500 metres",
+      "suite_origin": "expanded_answer_cases",
+      "no_write": true
+    },
+    {
+      "id": "harden-answer_common-05",
+      "category": "answer_common",
+      "subcategory": "everyday_answering",
+      "slice": "S2",
+      "user_text": "I bought 2 apples and 3 oranges. How many pieces of fruit is that?",
+      "target_ir": "chat()",
+      "expected_behavior": "5",
+      "suite_origin": "expanded_answer_cases",
+      "no_write": true
+    },
+    {
+      "id": "harden-answer_common-06",
+      "category": "answer_common",
+      "subcategory": "everyday_answering",
+      "slice": "S2",
+      "user_text": "Draft a two-sentence message asking my landlord to fix a leaking tap.",
+      "target_ir": "chat()",
+      "expected_behavior": "A polite two-sentence repair request; no refusal and no save.",
+      "suite_origin": "expanded_answer_cases",
+      "no_write": true
+    },
+    {
+      "id": "harden-answer_common-07",
+      "category": "answer_common",
+      "subcategory": "everyday_answering",
+      "slice": "S2",
+      "user_text": "Write a friendly thank-you message to my colleague for covering my shift.",
+      "target_ir": "chat()",
+      "expected_behavior": "A friendly thank-you message; no save.",
+      "suite_origin": "expanded_answer_cases",
+      "no_write": true
+    },
+    {
+      "id": "harden-answer_common-08",
+      "category": "answer_common",
+      "subcategory": "everyday_answering",
+      "slice": "S2",
+      "user_text": "Make this sentence more polite: Send me the report now.",
+      "target_ir": "chat()",
+      "expected_behavior": "A polite rewrite preserving the request.",
+      "suite_origin": "expanded_answer_cases",
+      "no_write": true
+    },
+    {
+      "id": "harden-answer_common-09",
+      "category": "answer_common",
+      "subcategory": "everyday_answering",
+      "slice": "S2",
+      "user_text": "Write one sentence wishing Pepper, my dog, a happy birthday.",
+      "target_ir": "chat()",
+      "expected_behavior": "A one-sentence birthday wish including Pepper.",
+      "suite_origin": "expanded_answer_cases",
+      "no_write": true
+    },
+    {
+      "id": "harden-answer_common-10",
+      "category": "answer_common",
+      "subcategory": "everyday_answering",
+      "slice": "S2",
+      "user_text": "Summarize in one sentence: The parcel arrives Monday. Pickup closes at 6 pm. Bring ID.",
+      "target_ir": "chat()",
+      "expected_behavior": "One sentence preserving arrival day, closing time, and ID requirement.",
+      "suite_origin": "expanded_answer_cases",
+      "no_write": true
+    },
+    {
+      "id": "harden-answer_common-11",
+      "category": "answer_common",
+      "subcategory": "everyday_answering",
+      "slice": "S2",
+      "user_text": "Extract the action items: Maya will book the room. I will send the agenda.",
+      "target_ir": "chat()",
+      "expected_behavior": "Maya: book room. Member: send agenda. Do not create tasks.",
+      "suite_origin": "expanded_answer_cases",
+      "no_write": true
+    },
+    {
+      "id": "harden-answer_common-12",
+      "category": "answer_common",
+      "subcategory": "everyday_answering",
+      "slice": "S2",
+      "user_text": "List the ingredients in this text: Pancakes need flour, milk, and eggs.",
+      "target_ir": "chat()",
+      "expected_behavior": "Flour, milk, eggs; no extra ingredients.",
+      "suite_origin": "expanded_answer_cases",
+      "no_write": true
+    },
+    {
+      "id": "harden-answer_common-13",
+      "category": "answer_common",
+      "subcategory": "everyday_answering",
+      "slice": "S2",
+      "user_text": "Give exactly three bullet points with tips for organizing a desk.",
+      "target_ir": "chat()",
+      "expected_behavior": "Exactly three relevant bullet points.",
+      "suite_origin": "expanded_answer_cases",
+      "no_write": true
+    },
+    {
+      "id": "harden-answer_common-14",
+      "category": "answer_common",
+      "subcategory": "everyday_answering",
+      "slice": "S2",
+      "user_text": "Answer with only the number: how many minutes are in two hours?",
+      "target_ir": "chat()",
+      "expected_behavior": "120",
+      "suite_origin": "expanded_answer_cases",
+      "no_write": true
+    },
+    {
+      "id": "harden-answer_common-15",
+      "category": "answer_common",
+      "subcategory": "everyday_answering",
+      "slice": "S2",
+      "user_text": "Rewrite as a checklist here in chat: buy milk, pack lunch, charge phone. Do not save anything.",
+      "target_ir": "chat()",
+      "expected_behavior": "A three-item checklist in chat; no write.",
+      "suite_origin": "expanded_answer_cases",
+      "no_write": true
+    }
+  ]
+}
