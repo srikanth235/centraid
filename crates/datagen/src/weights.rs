@@ -23,12 +23,66 @@ pub fn tokenizer() -> anyhow::Result<&'static crate::tokenizer::Bpe> {
         .map_err(|e| anyhow::anyhow!("{e}"))
 }
 
+pub fn static_prefix_ids() -> anyhow::Result<&'static [u32]> {
+    static PREFIX_IDS: std::sync::OnceLock<Result<Vec<u32>, String>> = std::sync::OnceLock::new();
+    PREFIX_IDS
+        .get_or_init(|| {
+            tokenizer()
+                .and_then(|bpe| {
+                    Ok(bpe
+                        .encode(centraid_assist::state::static_system_prefix())?
+                        .0)
+                })
+                .map_err(|e| e.to_string())
+        })
+        .as_ref()
+        .map(Vec::as_slice)
+        .map_err(|e| anyhow::anyhow!("{e}"))
+}
+
 /// Encodes the complete wire text once so BPE merges across IR punctuation keep their real IDs.
 ///
 /// # Errors
 /// Returns an error if the pinned tokenizer or loss spans are invalid.
 pub fn render_weighted_tokens(prompt: &str, target_ir: &str) -> anyhow::Result<RenderedTokens> {
+    let static_prefix = centraid_assist::state::static_system_prefix();
     let text = format!("{prompt}{target_ir}<|im_end|>");
+    if prompt.starts_with(static_prefix) {
+        let prefix_ids = static_prefix_ids()?;
+        let suffix_text = &text[static_prefix.len()..];
+        let suffix_prompt_len = prompt.len() - static_prefix.len();
+        let (suffix_ids, suffix_offsets) = tokenizer()?.encode(suffix_text)?;
+        let mut suffix_byte_weights = vec![STRING_SPAN_WEIGHT; suffix_text.len()];
+        suffix_byte_weights[..suffix_prompt_len].fill(PROMPT_WEIGHT);
+        let mut pos = 0;
+        for (word, weight) in tokenize_target_with_weights(target_ir) {
+            let offset = target_ir[pos..]
+                .find(&word)
+                .ok_or_else(|| anyhow::anyhow!("unaligned loss span {word}"))?;
+            pos += offset;
+            suffix_byte_weights[suffix_prompt_len + pos..suffix_prompt_len + pos + word.len()]
+                .fill(weight);
+            pos += word.len();
+        }
+        let mut input_ids = Vec::with_capacity(prefix_ids.len() + suffix_ids.len());
+        input_ids.extend_from_slice(prefix_ids);
+        input_ids.extend_from_slice(&suffix_ids);
+
+        let mut weights = Vec::with_capacity(input_ids.len());
+        weights.resize(prefix_ids.len(), PROMPT_WEIGHT);
+        weights.extend(suffix_offsets.into_iter().map(|(a, b)| {
+            suffix_byte_weights[a..b]
+                .iter()
+                .copied()
+                .fold(0.0, f32::max)
+        }));
+        return Ok(RenderedTokens {
+            text,
+            input_ids,
+            weights,
+        });
+    }
+
     let (input_ids, offsets) = tokenizer()?.encode(&text)?;
     let mut byte_weights = vec![STRING_SPAN_WEIGHT; text.len()];
     byte_weights[..prompt.len()].fill(PROMPT_WEIGHT);
@@ -229,5 +283,38 @@ mod tests {
                 .iter()
                 .any(|(t, w)| t == "\"locker.wall\"" && *w == 3.0)
         );
+    }
+
+    #[test]
+    fn cached_static_prefix_encoding_matches_full_encoding_bit_for_bit() {
+        let prefix = centraid_assist::state::static_system_prefix();
+        let tail = "<|im_start|>user\nVALUES: @d1=2026-12-08\nRemind me to buy milk<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n";
+        let full_prompt = format!("{prefix}{tail}");
+        let target = r#"do(task.add(title="buy milk", due=@d1))"#;
+
+        let cached = render_weighted_tokens(&full_prompt, target).expect("cached");
+        let full_text = format!("{full_prompt}{target}<|im_end|>");
+        let (uncached_ids, uncached_offsets) = tokenizer().unwrap().encode(&full_text).unwrap();
+
+        assert_eq!(cached.input_ids, uncached_ids);
+        assert_eq!(cached.weights.len(), cached.input_ids.len());
+        let prefix_len = static_prefix_ids().unwrap().len();
+        println!("static_system_prefix_tokens={prefix_len}");
+        assert!(
+            prefix_len > 500 && prefix_len <= 3100,
+            "unexpected prefix token len: {prefix_len}"
+        );
+
+        let prompt_byte_len = full_prompt.len();
+        let uncached_prompt_tokens = uncached_offsets
+            .iter()
+            .filter(|&&(a, _)| a < prompt_byte_len)
+            .count();
+        assert!(
+            cached.weights[..uncached_prompt_tokens]
+                .iter()
+                .all(|&w| w == 0.0)
+        );
+        assert!(cached.weights[uncached_prompt_tokens..].contains(&3.0));
     }
 }

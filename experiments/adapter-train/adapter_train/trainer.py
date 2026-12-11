@@ -6,7 +6,7 @@ token ids and per-token weights, taken as they are):
 
     sum_t weight[t] * CE(logits[t-1], ids[t]) / sum_t weight[t]      over a step's `bs` records
 
-One record at a time (no padding: Qwen3.5's linear-attention layers make a padded batch a risk for nothing), accumulated into one step.
+Right-padded batches for text records (all real tokens precede right-pad tokens, preserving causal attention & exact gradients); image records run one at a time, accumulated into one step.
 
 RESUME. A checkpoint is `adapter/` (peft), `optimizer.pt` and `state.json`; `run` resumes from the newest complete one under
 `job.checkpoints` whatever machine wrote it, and refuses one written for a different job file. Which records step N reads is a pure function
@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import random
 import shutil
 import sys
@@ -80,11 +81,19 @@ def load_base(job, device):
 
 def wrap(model, job):
     """Freeze everything, put adapters on the targets, and refuse a model on which they landed nowhere."""
+    import torch
     from peft import LoraConfig, get_peft_model
 
     for p in model.parameters():
         p.requires_grad_(False)
     model.config.use_cache = False
+    gc_env = os.environ.get("ADAPTER_TRAIN_GRAD_CKPT", "1").strip().lower()
+    if gc_env not in ("0", "false", "off", "no"):
+        model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+    model.enable_input_require_grads()
+    if next(model.parameters()).is_cuda:
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
     cfg = LoraConfig(r=job.lora.rank, lora_alpha=job.lora.alpha, lora_dropout=job.lora.dropout, bias="none",
                      target_modules=config.target_regex(job.lora.targets), task_type="CAUSAL_LM")
     try:
@@ -121,15 +130,60 @@ def record_loss(model, rec, device, processor=None):
     return (ce * w).sum(), int(pos.numel()), int((logits.argmax(-1) == tgt).sum())
 
 
-def evaluate(model, records, device, processor=None) -> dict:
+def batch_text_loss(model, recs, device):
+    """Return the combined weighted causal loss, label count and correct-token count for a batch of text-only records."""
+    import torch
+
+    ignore = _datagen().IGNORE
+    active = [r for r in recs if any(lab != ignore for lab in r["labels"][1:])]
+    if not active:
+        return None, 0, 0
+    max_len = max(len(r["input_ids"]) for r in active)
+    min_pos = min(min(j for j, lab in enumerate(r["labels"][1:]) if lab != ignore) for r in active)
+    tail_k = max_len - min_pos
+    bs = len(active)
+    input_ids = torch.zeros((bs, max_len), dtype=torch.long, device=device)
+    attention_mask = torch.zeros((bs, max_len), dtype=torch.long, device=device)
+    y_mat = torch.full((bs, max_len - 1), ignore, dtype=torch.long, device=device)
+    w_mat = torch.zeros((bs, max_len - 1), dtype=torch.float32, device=device)
+    for b, rec in enumerate(active):
+        ids = rec["input_ids"]
+        n = len(ids)
+        input_ids[b, :n] = torch.tensor(ids, dtype=torch.long, device=device)
+        attention_mask[b, :n] = 1
+        y_mat[b, :n - 1] = torch.tensor(rec["labels"][1:], dtype=torch.long, device=device)
+        w_mat[b, :n - 1] = torch.tensor(rec["weights"][1:], dtype=torch.float32, device=device)
+    logits = model(input_ids=input_ids, attention_mask=attention_mask, logits_to_keep=tail_k, use_cache=False).logits.float()
+    logits_pred = logits[:, :-1, :]
+    y_tail = y_mat[:, min_pos:]
+    w_tail = w_mat[:, min_pos:]
+    valid = y_tail != ignore
+    tgt = y_tail[valid]
+    pred_logits = logits_pred[valid]
+    ce = torch.nn.functional.cross_entropy(pred_logits, tgt, reduction="none")
+    loss = (ce * w_tail[valid]).sum()
+    return loss, int(valid.sum()), int((pred_logits.argmax(-1) == tgt).sum())
+
+
+def evaluate(model, records, device, processor=None, batch_size=8) -> dict:
     import torch
 
     model.eval()
     tot = mass = n = hit = 0.0
+    text_recs = [r for r in records if not (r.get("image_png") or r.get("image_path"))]
+    img_recs = [r for r in records if r.get("image_png") or r.get("image_path")]
     with torch.no_grad():
-        for rec in records:
+        for start in range(0, len(text_recs), batch_size):
+            chunk = text_recs[start:start + batch_size]
+            s, k, c = batch_text_loss(model, chunk, device)
+            if s is not None:
+                tot += float(s.detach())
+            mass += float(sum(sum(r["weights"][1:]) for r in chunk))
+            n += k
+            hit += c
+        for rec in img_recs:
             s, k, c = record_loss(model, rec, device, processor)
-            tot += float(s)
+            tot += float(s.detach())
             mass += float(sum(rec["weights"][1:]))
             n += k
             hit += c
@@ -218,15 +272,23 @@ def run(job, work, *, stop=lambda: False, base_loader=None, device=None, log=pri
     step = start
     while step < s.steps:
         idx = batch_for_step(len(train), s.bs, s.seed, step)
-        mass = sum(sum(train[i]["weights"][1:]) for i in idx)
+        step_recs = [train[i] for i in idx]
+        mass = sum(sum(r["weights"][1:]) for r in step_recs)
         for g in opt.param_groups:
             g["lr"] = lr_at(job, step)
         opt.zero_grad(set_to_none=True)
         total = 0.0
-        for i in idx:
-            loss, _, _ = record_loss(peft_model, train[i], device, processor)
+        text_recs = [r for r in step_recs if not (r.get("image_png") or r.get("image_path"))]
+        img_recs = [r for r in step_recs if r.get("image_png") or r.get("image_path")]
+        if text_recs:
+            loss, _, _ = batch_text_loss(peft_model, text_recs, device)
+            if loss is not None:
+                (loss / mass).backward()
+                total += float(loss.detach()) / mass
+        for rec in img_recs:
+            loss, _, _ = record_loss(peft_model, rec, device, processor)
             (loss / mass).backward()
-            total += float(loss) / mass
+            total += float(loss.detach()) / mass
         torch.nn.utils.clip_grad_norm_(params, s.grad_clip)
         opt.step()
         step += 1

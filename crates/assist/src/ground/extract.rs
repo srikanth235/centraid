@@ -283,6 +283,44 @@ fn find_money(text: &str, consumed: &[(usize, usize)]) -> Vec<(usize, usize, Str
             let len = after.bytes().take_while(u8::is_ascii_alphabetic).count();
             currency_word(&after[..len]).map(|code| (after_start + len, code))
         });
+        let implicit_usd = if prefix.is_none() && suffix.is_none() {
+            let prev_word_begin = before_currency
+                .trim_end_matches(|c: char| c.is_ascii_alphabetic())
+                .len();
+            let prev_word = before_currency[prev_word_begin..].to_ascii_lowercase();
+            let after_word_len = after.bytes().take_while(u8::is_ascii_alphabetic).count();
+            let after_word = after[..after_word_len].to_ascii_lowercase();
+            let looks_like_unit_or_time = matches!(
+                after_word.as_str(),
+                "am" | "pm"
+                    | "km"
+                    | "mi"
+                    | "miles"
+                    | "mile"
+                    | "min"
+                    | "mins"
+                    | "minutes"
+                    | "hr"
+                    | "hrs"
+                    | "hour"
+                    | "hours"
+                    | "kg"
+                    | "lb"
+                    | "lbs"
+                    | "days"
+                    | "day"
+                    | "ml"
+                    | "oz"
+                    | "pages"
+            ) || after.starts_with([':', '%']);
+            !looks_like_unit_or_time
+                && matches!(
+                    prev_word.as_str(),
+                    "spent" | "blew" | "paid" | "dropped" | "cost" | "costs" | "charged" | "tipped"
+                )
+        } else {
+            false
+        };
         let (mut span_start, span_end, currency) = match (prefix, suffix) {
             (Some((s, code)), Some((e, end_code))) if code == end_code => (s, e, code),
             (Some((s, code)), _) => (s, number_end, code),
@@ -295,6 +333,7 @@ fn find_money(text: &str, consumed: &[(usize, usize)]) -> Vec<(usize, usize, Str
                 e,
                 code,
             ),
+            (None, None) if implicit_usd => (start, number_end, "USD".to_owned()),
             _ => continue,
         };
         if let Some(sign) = text[..span_start]
@@ -412,7 +451,12 @@ fn find_dates_and_times(
         ("the next day", 1i64),
         ("next day", 1i64),
         ("that day", 0i64),
+        ("this afternoon", 0i64),
+        ("this morning", 0i64),
+        ("this evening", 0i64),
         ("tomorrow", 1i64),
+        ("tmrw", 1i64),
+        ("tonight", 0i64),
         ("yesterday", -1i64),
         ("today", 0i64),
         ("overdue", 0i64),
@@ -434,12 +478,14 @@ fn find_dates_and_times(
                     anchor.date()
                 };
                 if let Ok(resolved) = base.checked_add(days_offset.days()) {
-                    found.push((
-                        start,
-                        end,
-                        text[start..end].to_owned(),
-                        resolved.to_string(),
-                    ));
+                    let norm = match phrase {
+                        "this morning" => format!("{resolved}T09:00"),
+                        "this afternoon" => format!("{resolved}T14:00"),
+                        "this evening" => format!("{resolved}T18:00"),
+                        "tonight" => format!("{resolved}T20:00"),
+                        _ => resolved.to_string(),
+                    };
+                    found.push((start, end, text[start..end].to_owned(), norm));
                 }
             }
             search_from = end;
@@ -534,6 +580,33 @@ fn find_dates_and_times(
         ("next friday", Weekday::Friday),
         ("next saturday", Weekday::Saturday),
         ("next sunday", Weekday::Sunday),
+        ("next thurs", Weekday::Thursday),
+        ("next thur", Weekday::Thursday),
+        ("next tues", Weekday::Tuesday),
+        ("next mon", Weekday::Monday),
+        ("next tue", Weekday::Tuesday),
+        ("next wed", Weekday::Wednesday),
+        ("next thu", Weekday::Thursday),
+        ("next fri", Weekday::Friday),
+        ("next sat", Weekday::Saturday),
+        ("next sun", Weekday::Sunday),
+        ("this monday", Weekday::Monday),
+        ("this tuesday", Weekday::Tuesday),
+        ("this wednesday", Weekday::Wednesday),
+        ("this thursday", Weekday::Thursday),
+        ("this friday", Weekday::Friday),
+        ("this saturday", Weekday::Saturday),
+        ("this sunday", Weekday::Sunday),
+        ("this thurs", Weekday::Thursday),
+        ("this thur", Weekday::Thursday),
+        ("this tues", Weekday::Tuesday),
+        ("this mon", Weekday::Monday),
+        ("this tue", Weekday::Tuesday),
+        ("this wed", Weekday::Wednesday),
+        ("this thu", Weekday::Thursday),
+        ("this fri", Weekday::Friday),
+        ("this sat", Weekday::Saturday),
+        ("this sun", Weekday::Sunday),
         ("monday", Weekday::Monday),
         ("tuesday", Weekday::Tuesday),
         ("wednesday", Weekday::Wednesday),
@@ -541,6 +614,16 @@ fn find_dates_and_times(
         ("friday", Weekday::Friday),
         ("saturday", Weekday::Saturday),
         ("sunday", Weekday::Sunday),
+        ("thurs", Weekday::Thursday),
+        ("thur", Weekday::Thursday),
+        ("tues", Weekday::Tuesday),
+        ("mon", Weekday::Monday),
+        ("tue", Weekday::Tuesday),
+        ("wed", Weekday::Wednesday),
+        ("thu", Weekday::Thursday),
+        ("fri", Weekday::Friday),
+        ("sat", Weekday::Saturday),
+        ("sun", Weekday::Sunday),
     ] {
         let mut search_from = 0;
         while let Some(pos) = lower[search_from..].find(name) {
@@ -637,7 +720,26 @@ fn find_dates_and_times(
     }
 
     found.sort_by_key(|(s, _, _, _)| *s);
-    found
+
+    let mut merged: Vec<(usize, usize, String, String)> = Vec::with_capacity(found.len());
+    for item in found {
+        if let Some(prev) = merged.last_mut()
+            && prev.3.len() == 10
+            && item.3.len() == 16
+            && item.3.as_bytes().get(10) == Some(&b'T')
+            && prev.1 <= item.0
+        {
+            let between = lower[prev.1..item.0].trim();
+            if between.is_empty() || between == "at" || between == "@" {
+                prev.1 = item.1;
+                prev.2 = text[prev.0..item.1].to_owned();
+                prev.3 = format!("{}{}", prev.3, &item.3[10..]);
+                continue;
+            }
+        }
+        merged.push(item);
+    }
+    merged
 }
 
 fn shift_month_iso(date: Date, delta: i32) -> String {

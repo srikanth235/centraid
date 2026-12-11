@@ -57,12 +57,12 @@ Write `job.json` (every key is documented in `adapter_train/config.py`; unknown 
 }
 ```
 
-- `weights: "q4_0_dequantised"` fits the adapter to the phone's own Q4_0 weights; the GGUF is the file pinned in `crates/assist/model.json` (563,036,064 bytes, sha256 `57d1997790d1744fba5b40a7317df71ea5e2acee28c47e78f0cce39c0703f8cf`): check it, then upload it. Use `"weights": "hf"` (and no `gguf`) to fit the bf16 weights instead.
+- `weights: "q4_0_dequantised"` fits the adapter to the phone's own Q4_0 weights; the GGUF is the file pinned in `crates/assist/model.json` (`Qwen3.5-0.8B-Q4_0-embq4k.gguf`, 435,896,224 bytes, sha256 `d91bde48ce8ba781ed757cfd35373081f4e8c497219b1da10fda06fbbd24f1c6`): check it, then upload it. Use `"weights": "hf"` (and no `gguf`) to fit the bf16 weights instead.
 - Leave `train.steps` and `checkpoint_every` so that a checkpoint lands well inside a Spot reclaim's two-minute notice: a step is a few seconds on an A10G.
 
 ```bash
-shasum -a 256 Qwen3.5-0.8B-Q4_0.gguf         # must print the sha256 above
-aws s3 cp Qwen3.5-0.8B-Q4_0.gguf s3://BUCKET/RUN/Qwen3.5-0.8B-Q4_0.gguf
+shasum -a 256 Qwen3.5-0.8B-Q4_0-embq4k.gguf  # must print the sha256 above
+aws s3 cp Qwen3.5-0.8B-Q4_0-embq4k.gguf s3://BUCKET/RUN/Qwen3.5-0.8B-Q4_0-embq4k.gguf
 aws s3 cp job.json s3://BUCKET/RUN/job.json
 docker run --rm -v $PWD/job.json:/job.json $IMAGE check --config /job.json    # validates the job file; reads no data, loads no model
 ```

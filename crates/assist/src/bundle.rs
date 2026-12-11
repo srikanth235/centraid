@@ -330,9 +330,21 @@ mod tests {
         let plan = plan_bundle_transition(spec, &on_disk, &retained);
         assert!(!plan.ready);
         assert_eq!(plan.reuse_digests, vec![spec.base.sha256.clone()]);
-        assert_eq!(plan.fetch.len(), 1);
-        assert_eq!(plan.fetch[0].sha256, spec.mmproj.sha256);
-        assert_eq!(plan.fetch_bytes, spec.mmproj.bytes);
+        let expected_missing: Vec<&AssetPin> = std::iter::once(&spec.mmproj)
+            .chain(spec.adapter.as_ref().map(|a| &a.asset))
+            .collect();
+        assert_eq!(
+            plan.fetch
+                .iter()
+                .map(|a| a.sha256.as_str())
+                .collect::<Vec<_>>(),
+            expected_missing
+                .iter()
+                .map(|a| a.sha256.as_str())
+                .collect::<Vec<_>>()
+        );
+        let expected_bytes: u64 = expected_missing.iter().map(|a| a.bytes).sum();
+        assert_eq!(plan.fetch_bytes, expected_bytes);
         assert!(plan.prune_digests.is_empty());
 
         let pruned = plan_bundle_transition(spec, &on_disk, &BTreeSet::new());

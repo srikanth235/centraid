@@ -125,11 +125,6 @@ pub trait Model: Send + Sync {
         None
     }
 
-    /// Averages the input embedding rows for the model's tokens in a word.
-    fn token_embedding(&self, _word: &str) -> Option<Vec<f32>> {
-        None
-    }
-
     /// Context length negotiated with the loaded backend.
     fn context_capacity(&self) -> Option<usize> {
         None

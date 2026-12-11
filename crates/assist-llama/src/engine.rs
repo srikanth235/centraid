@@ -18,7 +18,7 @@ use centraid_assist::model::{
     ModelError, ModelLoader, VisionInput,
 };
 use llama_cpp_2::context::LlamaContext;
-use llama_cpp_2::context::params::LlamaContextParams;
+use llama_cpp_2::context::params::{KvCacheType, LlamaContextParams};
 use llama_cpp_2::llama_backend::LlamaBackend;
 use llama_cpp_2::llama_batch::LlamaBatch;
 use llama_cpp_2::model::LlamaLoraAdapter;
@@ -42,7 +42,6 @@ use crate::cache::{
 use crate::cartridge::CartridgeStore;
 use crate::generate::{Backend, MEDIA_MARKER, SampleResult, run_from_checkpoint, run_observed};
 use crate::sampling;
-use crate::token_embeddings::TokenEmbeddings;
 
 fn backend(config: &Config) -> Result<&'static LlamaBackend, ModelError> {
     static BACKEND: OnceLock<Result<LlamaBackend, String>> = OnceLock::new();
@@ -182,7 +181,6 @@ impl ModelLoader for LlamaLoader {
                 .as_deref()
                 .and_then(address)
                 .map(str::to_owned),
-            embeddings: TokenEmbeddings::open(&paths.base_path).ok(),
             config: self.config.clone(),
         });
         {
@@ -245,11 +243,19 @@ struct CachedImage {
     tokens: u32,
 }
 
+#[derive(Clone, Copy)]
+struct PinnedSlot {
+    mode: LoraMode,
+    hash: [u8; 32],
+    tokens: u32,
+}
+
 struct WarmContext {
     context: LlamaContext<'static>,
     batch: LlamaBatch<'static>,
     active_lora: Option<LoraMode>,
     prefix_cache: PrefixCache<SeqState>,
+    pinned_slot: Option<PinnedSlot>,
     decision_checkpoint: Option<DecisionCheckpoint<SeqState, LlamaToken>>,
 }
 
@@ -281,8 +287,12 @@ impl LoadedModel {
                     .with_n_ctx(NonZeroU32::new(config.context))
                     .with_n_batch(config.chunk)
                     .with_n_ubatch(config.chunk)
+                    .with_n_seq_max(2)
+                    .with_kv_unified(true)
+                    .with_type_k(KvCacheType::Q8_0)
+                    .with_type_v(KvCacheType::Q8_0)
                     .with_n_threads(config.threads())
-                    .with_n_threads_batch(config.threads())
+                    .with_n_threads_batch(config.batch_threads())
                     .with_offload_kqv(config.gpu_layers > 0)
                     .with_op_offload(config.gpu_layers > 0),
             )
@@ -293,6 +303,7 @@ impl LoadedModel {
             batch: LlamaBatch::new(chunk, 1),
             active_lora: None,
             prefix_cache: PrefixCache::new(),
+            pinned_slot: None,
             decision_checkpoint: None,
         });
         Ok(())
@@ -337,7 +348,6 @@ pub struct LlamaModel {
     cartridge: Option<CartridgeStore>,
     base_digest: Option<String>,
     adapter_digest: Option<String>,
-    embeddings: Option<TokenEmbeddings>,
     config: Config,
 }
 
@@ -438,7 +448,7 @@ impl Model for LlamaModel {
                     .expect("checked is_some above");
                 let effective_lora =
                     apply_lora_mode(warm, loaded.adapter.as_mut(), request.lora_mode)?;
-                warm.context.clear_kv_cache();
+                let _ = warm.context.clear_kv_cache_seq(Some(0), None, None);
                 warm.context
                     .state_seq_set(&cp.state, 0)
                     .map_err(|error| failed("checkpoint restore", error))?;
@@ -539,18 +549,6 @@ impl Model for LlamaModel {
                 .len(),
         )
     }
-
-    fn token_embedding(&self, word: &str) -> Option<Vec<f32>> {
-        let held = self.loaded.lock().unwrap_or_else(PoisonError::into_inner);
-        let ids = held
-            .as_ref()?
-            .weights
-            .vocab()
-            .tokenize(word.as_bytes(), false, false);
-        self.embeddings
-            .as_ref()?
-            .mean(ids.into_iter().map(|token| token.0))
-    }
 }
 
 impl LlamaModel {
@@ -574,7 +572,7 @@ impl LlamaModel {
         loaded.ensure_warm(self.backend, &self.config)?;
         let warm = loaded.warm.as_mut().expect("warm context initialized");
         let effective_lora = apply_lora_mode(warm, loaded.adapter.as_mut(), request.lora_mode)?;
-        warm.context.clear_kv_cache();
+        let _ = warm.context.clear_kv_cache_seq(Some(0), None, None);
         if !force_branch {
             warm.decision_checkpoint = None;
         }
@@ -623,6 +621,14 @@ fn failed(what: &str, error: impl std::fmt::Display) -> ModelError {
     ModelError::Engine(format!("{what}: {error}"))
 }
 
+fn pin_prefix_slot(warm: &mut WarmContext, mode: LoraMode, hash: [u8; 32], tokens: u32) {
+    if warm.context.clear_kv_cache_seq(Some(1), None, None).is_ok()
+        && warm.context.copy_kv_cache_seq(0, 1, None, None).is_ok()
+    {
+        warm.pinned_slot = Some(PinnedSlot { mode, hash, tokens });
+    }
+}
+
 struct Session<'m> {
     weights: &'m Weights,
     vision: Option<&'m mut MtmdContext>,
@@ -664,12 +670,34 @@ impl Backend for Session<'_> {
         prefix_tokens: &[LlamaToken],
     ) -> Result<bool, ModelError> {
         let count = u32::try_from(prefix_tokens.len()).unwrap_or(u32::MAX);
-        if let Some(state) = self.warm.prefix_cache.get(self.effective_lora, hash, count) {
-            self.warm.context.clear_kv_cache();
+        if self
+            .warm
+            .pinned_slot
+            .is_some_and(|s| s.mode == self.effective_lora && s.hash == hash && s.tokens == count)
+        {
+            let _ = self.warm.context.clear_kv_cache_seq(Some(0), None, None);
             self.warm
                 .context
-                .state_seq_set(state, 0)
-                .map_err(|error| failed("prefix snapshot restore", error))?;
+                .copy_kv_cache_seq(1, 0, None, None)
+                .map_err(|error| failed("prefix slot copy", error))?;
+            self.position = i32::try_from(prefix_tokens.len()).unwrap_or(i32::MAX);
+            self.stats.record_prefix_cache_hit();
+            return Ok(true);
+        }
+
+        let ram_hit =
+            if let Some(state) = self.warm.prefix_cache.get(self.effective_lora, hash, count) {
+                let _ = self.warm.context.clear_kv_cache_seq(Some(0), None, None);
+                self.warm
+                    .context
+                    .state_seq_set(state, 0)
+                    .map_err(|error| failed("prefix snapshot restore", error))?;
+                true
+            } else {
+                false
+            };
+        if ram_hit {
+            pin_prefix_slot(self.warm, self.effective_lora, hash, count);
             self.position = i32::try_from(prefix_tokens.len()).unwrap_or(i32::MAX);
             self.stats.record_prefix_cache_hit();
             return Ok(true);
@@ -678,13 +706,13 @@ impl Backend for Session<'_> {
         if let (Some(store), Some(key)) = (&self.cartridge, key)
             && let Some(path) = store.lookup(key)
         {
-            self.warm.context.clear_kv_cache();
+            let _ = self.warm.context.clear_kv_cache_seq(Some(0), None, None);
             match self
                 .warm
                 .context
-                .state_load_file(&path, prefix_tokens.len())
+                .state_seq_load_file(&path, 0, prefix_tokens.len())
             {
-                Ok(loaded) if loaded == prefix_tokens => {
+                Ok((loaded, _)) if loaded == prefix_tokens => {
                     if let Ok(state) = self
                         .warm
                         .context
@@ -694,6 +722,7 @@ impl Backend for Session<'_> {
                             .prefix_cache
                             .insert(self.effective_lora, hash, count, state);
                     }
+                    pin_prefix_slot(self.warm, self.effective_lora, hash, count);
                     self.position = i32::try_from(prefix_tokens.len()).unwrap_or(i32::MAX);
                     self.stats.record_prefix_cache_hit();
                     return Ok(true);
@@ -704,7 +733,7 @@ impl Backend for Session<'_> {
             }
         }
 
-        self.warm.context.clear_kv_cache();
+        let _ = self.warm.context.clear_kv_cache_seq(Some(0), None, None);
         self.position = 0;
         Ok(false)
     }
@@ -717,6 +746,7 @@ impl Backend for Session<'_> {
         prefix_tokens: &[LlamaToken],
     ) -> Result<(), ModelError> {
         let count = u32::try_from(prefix_tokens.len()).unwrap_or(u32::MAX);
+        pin_prefix_slot(self.warm, self.effective_lora, hash, count);
         if let Ok(state) = self
             .warm
             .context
@@ -731,7 +761,7 @@ impl Backend for Session<'_> {
             && self
                 .warm
                 .context
-                .state_save_file(&path, prefix_tokens)
+                .state_seq_save_file(&path, 0, prefix_tokens)
                 .is_ok()
         {
             let _ = store.record_saved(key, count);

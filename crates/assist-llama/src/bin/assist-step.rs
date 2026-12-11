@@ -14,16 +14,26 @@ fn serve(model: &dyn Model, request: &Request) -> String {
         Ok(r) => r,
         Err(e) => return wire::error_line(&e),
     };
+    let prompt_tokens = model.token_count(&req.dynamic_prompt);
+    let mut ttft_ms = None;
     let start = Instant::now();
     let outcome = if request.return_ids {
         model.generate_with_ids(&req).map(|(o, ids)| (o, Some(ids)))
     } else {
-        model.generate(&req, &mut |_| {}).map(|o| (o, None))
+        model
+            .generate(&req, &mut |_| {
+                if ttft_ms.is_none() {
+                    ttft_ms = Some(u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX));
+                }
+            })
+            .map(|o| (o, None))
     };
     let ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
     match outcome {
         Ok((output, ids)) => {
             let mut reply = wire::Reply::of(output, ms);
+            reply.ttft_ms = ttft_ms;
+            reply.prompt_tokens = prompt_tokens;
             reply.generated_ids = ids;
             reply.line()
         }

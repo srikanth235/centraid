@@ -1,0 +1,627 @@
+{
+  "actions": {
+    "account.add": [
+      "set up a new account",
+      "open an account",
+      "create a money account"
+    ],
+    "account.edit": [
+      "update my account",
+      "change account details",
+      "tweak account settings"
+    ],
+    "account.set_opening": [
+      "set starting balance on my account",
+      "record initial balance for",
+      "update opening balance for"
+    ],
+    "budget.set": [
+      "set monthly budget",
+      "put a spending cap",
+      "budget target for"
+    ],
+    "budget.set_carry": [
+      "turn on budget rollover",
+      "carry unused budget",
+      "toggle budget carryover"
+    ],
+    "category.add": [
+      "add a spending category",
+      "create budget category",
+      "new expense category"
+    ],
+    "checkpoint.record": [
+      "record balance checkpoint",
+      "reconcile account balance",
+      "log statement balance"
+    ],
+    "rule.add": [
+      "add an auto rule",
+      "create transaction rule",
+      "set categorization rule"
+    ],
+    "rule.edit": [
+      "update categorization rule",
+      "tweak auto rule",
+      "modify transaction rule"
+    ],
+    "rule.delete": [
+      "delete auto rule",
+      "remove transaction rule",
+      "drop categorization rule"
+    ],
+    "rule.apply": [
+      "run categorization rules",
+      "apply auto rules now",
+      "retag transactions using rule"
+    ],
+    "transaction.add": [
+      "log a purchase",
+      "record what i spent",
+      "add an expense"
+    ],
+    "transaction.edit": [
+      "update expense details",
+      "fix that transaction",
+      "adjust purchase amount"
+    ],
+    "transaction.categorize": [
+      "assign category to charges",
+      "categorize those transactions",
+      "put expenses under category"
+    ],
+    "transaction.split": [
+      "split this transaction",
+      "break up purchase into parts",
+      "divide charge"
+    ],
+    "transaction.link_transfer": [
+      "link transfer pair",
+      "connect matching transfer",
+      "pair these transfers"
+    ],
+    "transaction.unlink_transfer": [
+      "unlink transfer pair",
+      "separate paired transfers",
+      "disconnect transfer match"
+    ],
+    "container.create": [
+      "create a collection",
+      "start a new container",
+      "make a new space"
+    ],
+    "container.move": [
+      "move collection",
+      "relocate folder or album",
+      "shift container under"
+    ],
+    "container.style": [
+      "restyle collection",
+      "change folder icon and color",
+      "customize container look"
+    ],
+    "album.set_cover": [
+      "set album cover photo",
+      "pick cover image for album",
+      "update album cover"
+    ],
+    "entity.trash": [
+      "move item to trash",
+      "send to bin",
+      "discard old item"
+    ],
+    "entity.restore": [
+      "restore from trash",
+      "bring deleted item back",
+      "recover trashed item"
+    ],
+    "entity.move": [
+      "move to another group",
+      "relocate entry",
+      "file entry under"
+    ],
+    "entity.retitle": [
+      "rename entry",
+      "change title of",
+      "give new name to"
+    ],
+    "entity.purge": [
+      "permanently remove",
+      "erase trashed item forever",
+      "wipe item permanently"
+    ],
+    "entity.empty_trash": [
+      "empty vault trash",
+      "clear out deleted items",
+      "purge trash bin"
+    ],
+    "flag.set/starred": [
+      "star this",
+      "mark as favorite",
+      "put a star on"
+    ],
+    "flag.set/archived": [
+      "archive this",
+      "tuck away into archive",
+      "hide from active view"
+    ],
+    "flag.clear/starred": [
+      "unstar this",
+      "take off favorites",
+      "remove star from"
+    ],
+    "flag.clear/archived": [
+      "unarchive this",
+      "bring back from archive",
+      "restore archived item"
+    ],
+    "tag.add": [
+      "add tag",
+      "label this with",
+      "tag item"
+    ],
+    "tag.remove": [
+      "remove tag",
+      "strip label from",
+      "untag item"
+    ],
+    "tag.color": [
+      "recolor tag",
+      "pick tag badge color",
+      "set color on tag"
+    ],
+    "vault.rename": [
+      "rename my vault",
+      "update vault display name",
+      "set vault name"
+    ],
+    "event.propose": [
+      "put on calendar",
+      "book calendar slot",
+      "plan an event"
+    ],
+    "event.add_guest": [
+      "invite guest",
+      "add attendee",
+      "include person on event"
+    ],
+    "event.edit": [
+      "update event time or details",
+      "shift calendar booking",
+      "modify appointment"
+    ],
+    "event.cancel": [
+      "call off event",
+      "cancel booking",
+      "scrap calendar appointment"
+    ],
+    "event.respond": [
+      "rsvp to invite",
+      "reply to event invitation",
+      "set attendance response"
+    ],
+    "alert.snooze": [
+      "snooze alert",
+      "silence notification until",
+      "delay alarm"
+    ],
+    "reminder.add": [
+      "add alert before",
+      "notify me ahead of",
+      "attach alarm offset"
+    ],
+    "reminder.remove": [
+      "delete alert offset",
+      "clear alarm reminder",
+      "remove notification"
+    ],
+    "task.add": [
+      "jot down a todo",
+      "put on task list",
+      "add action item"
+    ],
+    "task.edit": [
+      "update task",
+      "shift task deadline",
+      "modify action item"
+    ],
+    "task.complete": [
+      "tick off task",
+      "mark finished",
+      "complete todo"
+    ],
+    "task.reopen": [
+      "reopen finished task",
+      "mark incomplete again",
+      "put task back open"
+    ],
+    "task.cancel": [
+      "drop task",
+      "skip this todo",
+      "cancel task item"
+    ],
+    "task_list.section_add": [
+      "add section in list",
+      "create task list heading",
+      "make new list section"
+    ],
+    "task_list.section_edit": [
+      "rename list section",
+      "update task section header",
+      "tweak section title"
+    ],
+    "task_list.section_remove": [
+      "remove list section",
+      "delete task list heading",
+      "clear empty section"
+    ],
+    "note.create": [
+      "save a quick note",
+      "write note down",
+      "start fresh note"
+    ],
+    "note.edit": [
+      "append to note",
+      "revise note text",
+      "update note content"
+    ],
+    "document.create_text": [
+      "draft plain text doc",
+      "make text document",
+      "write markdown doc"
+    ],
+    "document.edit": [
+      "update document",
+      "revise doc text",
+      "rename or adjust doc"
+    ],
+    "photo.edit": [
+      "fix photo capture date",
+      "adjust picture timestamp",
+      "update photo details"
+    ],
+    "photo.set_place": [
+      "tag photo location",
+      "attach place to picture",
+      "set where photo was taken"
+    ],
+    "place.add": [
+      "save a new place",
+      "add spot to places",
+      "bookmark location"
+    ],
+    "place.edit": [
+      "update saved place",
+      "fix address on place",
+      "rename location"
+    ],
+    "place.locate": [
+      "set city on place",
+      "update place locality",
+      "tag town for spot"
+    ],
+    "place.merge": [
+      "merge duplicate places",
+      "combine saved locations",
+      "fold place into"
+    ],
+    "person.add": [
+      "save new contact",
+      "create contact card",
+      "add person to directory"
+    ],
+    "person.edit": [
+      "update contact info",
+      "modify person record",
+      "change contact details"
+    ],
+    "person.add_date": [
+      "save anniversary or birthday",
+      "record important date for person",
+      "add milestone date"
+    ],
+    "person.edit_date": [
+      "fix person milestone date",
+      "update contact birthday",
+      "change saved date"
+    ],
+    "person.remove_date": [
+      "delete saved person date",
+      "remove milestone date",
+      "clear birthday entry"
+    ],
+    "person.add_note": [
+      "log personal detail on contact",
+      "jot note on contact card",
+      "remember detail about"
+    ],
+    "person.add_relationship": [
+      "record family or link",
+      "link relationship on contact",
+      "note connection for"
+    ],
+    "person.save_contact_point": [
+      "store phone or email on contact",
+      "save contact handle",
+      "attach number or email"
+    ],
+    "person.remove_contact_point": [
+      "delete phone or email entry",
+      "remove old contact point",
+      "drop contact channel"
+    ],
+    "person.prefer_contact_point": [
+      "set primary phone or email",
+      "mark preferred contact point",
+      "prefer channel for reaching"
+    ],
+    "person.add_org": [
+      "add workplace to contact",
+      "save employer and title",
+      "attach org info"
+    ],
+    "person.edit_org": [
+      "update workplace role",
+      "change company info",
+      "edit contact org"
+    ],
+    "person.remove_org": [
+      "clear workplace from contact",
+      "remove company entry",
+      "drop org record"
+    ],
+    "person.move": [
+      "move contact to list",
+      "file person under group",
+      "switch contact list"
+    ],
+    "person.merge": [
+      "merge duplicate contacts",
+      "combine two contact cards",
+      "fold duplicate person"
+    ],
+    "touch.log": [
+      "log catch-up",
+      "record interaction",
+      "note meetup or call"
+    ],
+    "touch.edit": [
+      "update logged catch-up",
+      "adjust interaction time",
+      "edit touch note"
+    ],
+    "workout.log": [
+      "record exercise session",
+      "log workout metrics",
+      "save training activity"
+    ],
+    "workout.edit": [
+      "update exercise log",
+      "fix workout duration or distance",
+      "adjust training session"
+    ],
+    "reading.add": [
+      "record health reading",
+      "log vital measurement",
+      "save lab or glucose reading"
+    ],
+    "reading.edit": [
+      "adjust health reading",
+      "update logged vital",
+      "correct reading value"
+    ],
+    "measurement.log": [
+      "record body metric",
+      "log health measurement",
+      "save weight or metric"
+    ],
+    "measurement.clear": [
+      "clear logged measurement",
+      "remove body metric entry",
+      "wipe measurement record"
+    ],
+    "thread.rename": [
+      "rename this chat thread",
+      "give thread a new title",
+      "retitle conversation"
+    ]
+  },
+  "reads": {
+    "person": [
+      "show contacts",
+      "list people",
+      "look through address book"
+    ],
+    "event": [
+      "check calendar events",
+      "browse scheduled meetings",
+      "pull up upcoming slots"
+    ],
+    "task": [
+      "check task queue",
+      "list todo items",
+      "pull up open reminders"
+    ],
+    "note": [
+      "browse my notes",
+      "search saved notes",
+      "list jotted notes"
+    ],
+    "document": [
+      "search saved documents",
+      "browse vault docs",
+      "check archived files"
+    ],
+    "photo": [
+      "browse camera roll photos",
+      "look through saved pictures",
+      "find photos"
+    ],
+    "album": [
+      "list photo albums",
+      "show my albums",
+      "check albums"
+    ],
+    "notebook": [
+      "list my notebooks",
+      "show note notebooks",
+      "check notebooks"
+    ],
+    "folder": [
+      "list document folders",
+      "show folders",
+      "check saved folders"
+    ],
+    "list": [
+      "list my task lists",
+      "show checklists",
+      "check task lists"
+    ],
+    "transaction": [
+      "inspect expenses",
+      "review transactions",
+      "look up charges"
+    ],
+    "daily_figure": [
+      "check daily activity stats",
+      "review step and sleep totals",
+      "browse daily health numbers"
+    ],
+    "workout": [
+      "review logged workouts",
+      "browse exercise history",
+      "check training sessions"
+    ],
+    "account": [
+      "display all bank accounts",
+      "list financial accounts",
+      "show my accounts"
+    ],
+    "category": [
+      "list budget categories",
+      "show spending categories",
+      "check category tree"
+    ],
+    "budget": [
+      "review monthly budgets",
+      "check category allocations",
+      "show budget limits"
+    ],
+    "rule": [
+      "list categorization rules",
+      "show transaction auto rules",
+      "check budget rules"
+    ]
+  },
+  "guides": {
+    "locker.wall": [
+      "{lead} unlock my password locker for {topic}",
+      "{lead} check saved passkeys and logins for {topic}",
+      "{lead} pull up credentials inside locker for {topic}",
+      "{lead} get my 2fa code for {topic}",
+      "{lead} check two-factor code for {topic}",
+      "{lead} show my {topic} login password",
+      "{lead} look up my {topic} authenticator code"
+    ],
+    "locker.create": [
+      "{lead} store a brand new secret in locker for {topic}",
+      "{lead} create a TOTP entry in locker for {topic}",
+      "{lead} add an encrypted passkey in locker for {topic}"
+    ],
+    "locker.export": [
+      "{lead} export sealed credentials from locker for {topic}",
+      "{lead} download encrypted passwords after verifying owner check on {topic}",
+      "{lead} back up sealed secrets out of locker for {topic}"
+    ],
+    "backup.troubleshoot": [
+      "{lead} inspect why sealed vault sync stalled on {topic}",
+      "{lead} troubleshoot snapshot upload warnings for {topic}",
+      "{lead} verify latest backup checkpoint on {topic}"
+    ],
+    "gateway.setup": [
+      "{lead} pair a new blind centraid-gateway node for {topic}",
+      "{lead} wire up my home machine as a gateway for {topic}",
+      "{lead} link gateway storage endpoint for {topic}"
+    ],
+    "vault.restore": [
+      "{lead} rebuild my vault from recovery key using {topic}",
+      "{lead} recover data onto a replacement device with {topic}",
+      "{lead} restore sealed snapshots after reset on {topic}"
+    ],
+    "privacy.local_first": [
+      "{lead} confirm how offline vault encryption protects {topic}",
+      "{lead} see how local-first storage handles {topic} without cloud",
+      "{lead} understand why vault writes stay on device for {topic}"
+    ],
+    "health.permissions": [
+      "{lead} toggle Apple Health read scopes for {topic}",
+      "{lead} grant Health Connect permissions for {topic}",
+      "{lead} review synced fitness access settings for {topic}"
+    ]
+  },
+  "day1": {
+    "task_add": [
+      "{lead} need to {task} {ndate}",
+      "{lead} gotta {task} {ndate}",
+      "don't forget {task} {ndate}",
+      "jot down todo: {task} {ndate}",
+      "remind me {ndate} to {task}",
+      "add {task} to reminders for {ndate}",
+      "queue up {task} by {ndate}"
+    ],
+    "task_add_nodate": [
+      "make an open task for {task}",
+      "put {task} on my reminders",
+      "add item to checklist: {task}"
+    ],
+    "task_finished_read": [
+      "which tasks did i wrap up {ndate}?",
+      "what chores got done {ndate}?",
+      "show tasks completed {ndate}",
+      "list everything checked off {ndate}"
+    ],
+    "event_booked_read": [
+      "did i already schedule {event}?",
+      "have i booked {event} already?",
+      "is {event} booked yet?",
+      "already booked {event}?"
+    ],
+    "note_append": [
+      "append {item} onto my {note} note",
+      "add {item} under my {note} note",
+      "put {item} on {note} note",
+      "jot {item} into {note}"
+    ],
+    "note_code": [
+      "save quick note {note} code {code4}",
+      "write down note {note}: code is {code4}",
+      "keep a note for {note} pin {code4}"
+    ],
+    "note_exists_read": [
+      "did i already open a {note} note?",
+      "have i started a {note} note yet?",
+      "do i already have a {note} note?",
+      "already created a {note} note?"
+    ],
+    "note_edited_read": [
+      "notes modified {ndate}",
+      "show notes updated {ndate}",
+      "which notes did i revise {ndate}?"
+    ],
+    "overdue_tagged_read": [
+      "overdue {tag} reminders",
+      "overdue tasks tagged {tag}",
+      "which {tag} tasks are overdue?"
+    ],
+    "overdue_tagged_edit": [
+      "shift overdue {tag} items to {ndate}",
+      "reschedule overdue {tag} tasks to {ndate}",
+      "move overdue {tag} todos to {ndate}"
+    ],
+    "account_bare_read": [
+      "list bank accounts",
+      "show every financial account",
+      "display my accounts"
+    ]
+  }
+}

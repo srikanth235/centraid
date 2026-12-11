@@ -246,7 +246,7 @@ impl TurnEngine {
                 });
             }
         };
-        let mut grounded = self.grounder.ground_for_model(
+        let mut grounded = self.grounder.ground_with_catalog(
             user_text,
             ocr_lines,
             state,
@@ -254,7 +254,7 @@ impl TurnEngine {
             &hits,
             focus.as_ref(),
             tz,
-            model,
+            None,
         );
         if model.token_count("").is_some() {
             grounded.fit_token_budget_for_input(state, &self.catalog, vision.is_some(), |text| {
@@ -625,7 +625,16 @@ impl TurnEngine {
         on_event: &mut dyn FnMut(TurnEvent),
     ) -> Result<TurnOutcome, ModelError> {
         match parsed.ir {
-            IntentIr::Do(calls) => {
+            IntentIr::Do(mut calls) => {
+                if let Some(pending) = &state.pending_proposal
+                    && calls.len() == 1
+                    && pending.calls.len() == 1
+                    && calls[0].op == pending.calls[0].op
+                {
+                    for (k, v) in &pending.calls[0].slots {
+                        calls[0].slots.entry(k.clone()).or_insert_with(|| v.clone());
+                    }
+                }
                 let expanded = match self.expand_nested_finds(calls, grounded, door, state, tz) {
                     Ok(Some(expanded)) => expanded,
                     Ok(None) => {

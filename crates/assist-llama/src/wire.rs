@@ -85,6 +85,10 @@ pub struct Reply {
     pub tokens_generated: u32,
     pub ms: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub ttft_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt_tokens: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub generated_ids: Option<Vec<i32>>,
 }
 
@@ -96,6 +100,8 @@ impl Reply {
             decision_prob: output.decision_prob,
             tokens_generated: output.tokens_generated,
             ms,
+            ttft_ms: None,
+            prompt_tokens: None,
             generated_ids: None,
         }
     }

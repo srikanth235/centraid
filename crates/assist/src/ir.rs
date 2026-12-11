@@ -670,6 +670,30 @@ fn ambiguous_prompt_and_options(
     }
 }
 
+fn normalize_all_caps_title(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let has_upper = trimmed.chars().any(char::is_uppercase);
+    let has_lower = trimmed.chars().any(char::is_lowercase);
+    if !has_upper || has_lower || trimmed.len() < 4 || !trimmed.contains(' ') {
+        return raw.to_owned();
+    }
+    trimmed
+        .split_whitespace()
+        .map(|word| {
+            let mut chars = word.chars();
+            match chars.next() {
+                Some(first) => {
+                    let mut s: String = first.to_uppercase().collect();
+                    s.extend(chars.flat_map(char::to_lowercase));
+                    s
+                }
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 #[must_use]
 pub fn resolve_partial_ir(
     calls: &[ActCall],
@@ -741,6 +765,9 @@ pub fn resolve_partial_ir(
                         });
                     }
                     new_slots.insert(key.clone(), SlotValue::HandleList(bound));
+                }
+                SlotValue::Text(text) if key == "title" => {
+                    new_slots.insert(key.clone(), SlotValue::Text(normalize_all_caps_title(text)));
                 }
                 other => {
                     new_slots.insert(key.clone(), other.clone());
