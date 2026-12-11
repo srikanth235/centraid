@@ -15,6 +15,8 @@ Evaluation measures exact-match and domain safety across twelve slices (`crates/
 
 ## Promotion Gates
 
+For local text diagnostics, `ASSIST_STEP_ALTERNATES=1` makes `assist-step` include the alternate routing candidate for low-confidence structured requests. The primary answer is unchanged. These predictions are diagnostic evidence, not automatically approved fine-tuning labels or promotion scores.
+
 - **Paired Comparison** (`crates/assist-eval/src/compare.rs`): compares baseline and candidate reports paired by case ID and requires `z >= 2.0` (`DEFAULT_MIN_Z`) to claim improvement over noise.
 - **Sensitive-Action Regression Gate**: blocks any candidate that regresses on destructive or security-sensitive domains (`SensitiveRegression`).
 - **Counts Only**: reports assert on counts and exact-match rates, never wall-clock durations.
