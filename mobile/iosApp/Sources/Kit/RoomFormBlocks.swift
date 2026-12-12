@@ -707,6 +707,8 @@ private struct RoomRepeatView: View {
     let repeatGroup: Centraid_Core_V1_RoomRepeat
     let callbacks: RoomCallbacks
 
+    @Environment(\.appAccent) private var accent
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if !repeatGroup.label.isEmpty {
@@ -745,11 +747,11 @@ private struct RoomRepeatView: View {
             if repeatGroup.hasAdd, !repeatGroup.add.label.isEmpty {
                 Button { callbacks.tap(repeatGroup.add.selectorID) } label: {
                     HStack(spacing: 8) {
-                        CentraidIconView(iconKey: repeatGroup.add.icon, tint: AppAccent.shell.text, size: 18)
+                        CentraidIconView(iconKey: repeatGroup.add.icon, tint: accent.text, size: 18)
                         Text(repeatGroup.add.label)
                             .kitType(.row)
                             .fontWeight(.semibold)
-                            .foregroundStyle(AppAccent.shell.text)
+                            .foregroundStyle(accent.text)
                     }
                     .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
                     .padding(.horizontal, CentraidGeometry.pageMargin)
