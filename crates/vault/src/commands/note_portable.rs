@@ -52,8 +52,6 @@ pub struct Parsed {
 }
 
 const EXTENSIONS: [&str; 3] = ["md", "markdown", "txt"];
-/// The longest a tag label may be (the vault's own ceiling for a label).
-const TAG_MAX: usize = 60;
 
 /// Whether the path names a file this import reads.
 #[must_use]
@@ -106,7 +104,7 @@ pub fn parse(file: &SourceFile) -> Option<Parsed> {
         properties = front_properties(front);
     }
     let body = rest.trim_matches(['\r', '\n']).to_owned();
-    tags.extend(inline_tags(&body));
+    tags.extend(super::inline_tag::labels(&body));
     let mut seen = BTreeSet::new();
     tags.retain(|tag| seen.insert(tag.to_lowercase()));
     if title.is_empty() && body.trim().is_empty() {
@@ -238,14 +236,14 @@ fn front_tags(front: &str) -> Vec<String> {
                 } else if value.starts_with('[')
                     && let Ok(tags) = serde_json::from_str::<Vec<String>>(value)
                 {
-                    out.extend(tags.into_iter().map(|tag| clean_tag(&tag)));
+                    out.extend(tags.into_iter().map(|tag| super::inline_tag::clean(&tag)));
                 } else {
                     let value = value.trim_start_matches('[').trim_end_matches(']');
-                    out.extend(value.split(',').map(|tag| clean_tag(unquote(tag))));
+                    out.extend(value.split(',').map(|tag| super::inline_tag::clean(unquote(tag))));
                 }
             }
         } else if in_list && let Some(item) = line.trim().strip_prefix('-') {
-            out.push(clean_tag(unquote(item)));
+            out.push(super::inline_tag::clean(unquote(item)));
         }
     }
     out.into_iter().filter(|tag| !tag.is_empty()).collect()
@@ -350,64 +348,6 @@ fn front_properties(front: &str) -> Option<serde_json::Value> {
     }
     flush(&mut current_list_key, &mut current_list, &mut map);
     (!map.is_empty()).then_some(serde_json::Value::Object(map))
-}
-
-fn clean_tag(raw: &str) -> String {
-    raw.trim()
-        .trim_start_matches('#')
-        .chars()
-        .take(TAG_MAX)
-        .collect::<String>()
-        .trim()
-        .to_owned()
-}
-
-fn is_tag_char(c: char) -> bool {
-    c.is_alphanumeric() || matches!(c, '_' | '-' | '/')
-}
-
-/// Every `#tag` outside a fenced block and an inline code span.
-fn inline_tags(body: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut fenced = false;
-    for line in body.lines() {
-        if line.trim_start().starts_with("```") || line.trim_start().starts_with("~~~") {
-            fenced = !fenced;
-            continue;
-        }
-        if fenced {
-            continue;
-        }
-        let mut in_code = false;
-        let chars: Vec<char> = line.chars().collect();
-        let mut i = 0;
-        while i < chars.len() {
-            let c = chars[i];
-            if c == '`' {
-                in_code = !in_code;
-            } else if c == '#'
-                && !in_code
-                && (i == 0 || chars[i - 1].is_whitespace() || matches!(chars[i - 1], '(' | ','))
-                && chars
-                    .get(i + 1)
-                    .is_some_and(|n| n.is_alphabetic() || *n == '_')
-            {
-                let mut j = i + 1;
-                while j < chars.len() && is_tag_char(chars[j]) {
-                    j += 1;
-                }
-                let tag: String = chars[i + 1..j].iter().collect();
-                let tag = tag.trim_end_matches(['/', '-']).to_owned();
-                if !tag.is_empty() {
-                    out.push(clean_tag(&tag));
-                }
-                i = j;
-                continue;
-            }
-            i += 1;
-        }
-    }
-    out
 }
 
 /// Paths/names referenced by `![[embed]]` and Markdown `[...](path)` / `![...](path)` links,

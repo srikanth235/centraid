@@ -1371,7 +1371,7 @@ fn a_new_label_wears_the_palette_colour_fewest_labels_wear_and_a_recolour_sticks
 #[test]
 fn a_tag_is_minted_by_its_folded_label_and_a_tagging_changes_nothing_on_the_entity() {
     let w = World::new();
-    let note = w.note("Trip", None);
+    let note = w.event(centraid_vault::model::DEFAULT_CALENDAR_ID);
     let first = w.ok("tag.add", json!({"id": &note, "label": "Road  Trip"}));
     let tag = first["tag"].as_str().expect("a tag").to_owned();
     assert!(
@@ -1396,7 +1396,7 @@ fn a_tag_is_minted_by_its_folded_label_and_a_tagging_changes_nothing_on_the_enti
         w.one::<String>("SELECT title FROM entity WHERE id = ?1", &[&tag]),
         "Road Trip"
     );
-    assert_eq!(w.stamp(&note), AT, "a tag is not a change to the note");
+    assert_eq!(w.stamp(&note), AT, "a tag is not a change to the event");
     assert_eq!(
         w.ok("tag.remove", json!({"id": &note, "label": "ROAD TRIP"}))["removed"],
         true

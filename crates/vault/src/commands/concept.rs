@@ -327,6 +327,15 @@ fn merge(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         }
         _ => {}
     }
+    if kind == Kind::Tag {
+        let loser_title = lookup_live(connection, loser)?
+            .map_err(|sentence| crate::error::VaultError::Invariant { context: sentence })?
+            .title;
+        let winner_title = lookup_live(connection, winner)?
+            .map_err(|sentence| crate::error::VaultError::Invariant { context: sentence })?
+            .title;
+        crate::commands::note::retag_notes(ctx, loser, &loser_title, Some(&winner_title))?;
+    }
     let repointed = links::repoint(connection, loser, winner)?;
     let homed = repoint_homes(ctx, loser, winner)?;
     connection.execute(

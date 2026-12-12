@@ -168,13 +168,17 @@ struct AddTagInput {
     color: Option<String>,
 }
 
-fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
-    let input: AddTagInput = ctx.parse_input()?;
-    let known = find_concept(ctx.connection(), Kind::Tag, &input.label)?.is_some();
-    let tag = ensure_concept(ctx, Kind::Tag, &input.label)?;
+/// The tag a label names, minted when it is new: it wears the colour asked for, else the palette
+/// hue least in use.
+pub(crate) fn ensure_tag(
+    ctx: &CommandCtx<'_, '_>,
+    label: &str,
+    color: Option<&str>,
+) -> Result<String> {
+    let known = find_concept(ctx.connection(), Kind::Tag, label)?.is_some();
+    let tag = ensure_concept(ctx, Kind::Tag, label)?;
     if !known {
-        // A NEW LABEL WEARS THE COLOUR ASKED FOR, else the palette hue least in use.
-        let color = match input.color.as_deref() {
+        let color = match color {
             Some(color) => color,
             None => next_color(ctx)?,
         };
@@ -184,9 +188,16 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
             rusqlite::params![tag_bytes, color],
         )?;
     }
+    Ok(tag)
+}
+
+fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
+    let input: AddTagInput = ctx.parse_input()?;
+    let tag = ensure_tag(ctx, &input.label, input.color.as_deref())?;
     let mut added_ids = Vec::new();
     for id in ctx.target_ids() {
         if set_tagged(ctx, &id, &tag, true)? {
+            crate::commands::note::follow_tag(ctx, &id, &input.label, true)?;
             added_ids.push(id);
         }
     }
@@ -206,6 +217,7 @@ fn remove(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let mut removed_ids = Vec::new();
     for id in ctx.target_ids() {
         if set_tagged(ctx, &id, &tag, false)? {
+            crate::commands::note::follow_tag(ctx, &id, &input.label, false)?;
             removed_ids.push(id);
         }
     }

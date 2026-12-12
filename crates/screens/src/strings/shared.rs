@@ -24,9 +24,8 @@ catalog! {
     plain move_to_top = ("Top level", "Top level");
     plain add_tag = ("Add a tag", "Add a tag");
     plain kit_add_attachment = ("Add attachment", "Add attachment");
-    plain new_tag = ("Create a tag…", "Create a tag…");
-    plain new_tag_title = ("New tag", "New tag");
-    plain tag_name = ("Tag name", "Tag name");
+    plain create_tag = ("Create “{name}”", "Create “{name}”");
+    plain find_or_create_tag = ("Find or create a tag", "Find or create a tag");
 
     // How fetching one original back ended (`SharedCopy.FETCH_*`).
     plain fetch_unreachable = ("Can't reach your backup device. Try again later.", "Can't reach your backup device. Try again later.");
