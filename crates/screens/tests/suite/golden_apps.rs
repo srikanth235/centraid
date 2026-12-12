@@ -272,10 +272,9 @@ fn golden_home_and_all_nine_apps_render_ready_and_roundtrip_items() {
         .blocks
         .iter()
         .find_map(|block| match block.kind.as_ref() {
-            Some(wire::room_block::Kind::Hero(hero)) => hero
-                .primary
-                .as_ref()
-                .map(|action| action.selector_id.clone()),
+            Some(wire::room_block::Kind::Actions(row)) if row.round => {
+                row.actions.last().map(|action| action.selector_id.clone())
+            }
             _ => None,
         })
         .expect("Log a touch opens its kind picker");

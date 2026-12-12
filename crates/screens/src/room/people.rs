@@ -1902,16 +1902,7 @@ impl RoomScreen for PersonDetail {
                 || blocks::initials_mark(&initials(&person.title), "people", true),
                 |blob| blocks::thumb_mark(blob, &person.title, "people"),
             );
-        let mut hero = blocks::hero(&person.title)
-            .mark(mark)
-            .noun(&noun)
-            .primary(blocks::action(
-                &mut b.sel,
-                "hero/catch_up",
-                &words::catch_up(EN),
-                "Activity",
-                Handler::Open(format!("person/{}/touch-kind", self.id)),
-            ));
+        let mut hero = blocks::hero(&person.title).mark(mark).noun(&noun);
         let role_org: Vec<&str> = [
             person.role.as_deref(),
             person.department.as_deref(),
@@ -1968,6 +1959,27 @@ impl RoomScreen for PersonDetail {
 
         let mut blocks_out = vec![hero.block()];
 
+        let mut actions = Vec::new();
+        let points = read_person_pages(b, &reads::CONTACT_POINTS, person_arg.clone()).ok();
+        if !is_self && let Some(points) = points.as_ref().filter(|p| !p.is_empty()) {
+            let mut sorted = points.clone();
+            sorted.sort_by(|a, c| {
+                c.preferred
+                    .cmp(&a.preferred)
+                    .then_with(|| a.position.total_cmp(&c.position))
+                    .then_with(|| a.id.cmp(&c.id))
+            });
+            actions = reach_actions(&mut b.sel, &sorted);
+        }
+        actions.push(blocks::action(
+            &mut b.sel,
+            "reach/log",
+            &words::catch_up(EN),
+            "Activity",
+            Handler::Tag("catch_up".to_owned()),
+        ));
+        blocks_out.push(blocks::round_actions(actions));
+
         if let Ok(mut points) = read_person_pages(b, &reads::CONTACT_POINTS, person_arg.clone())
             && !points.is_empty()
         {
@@ -1977,26 +1989,6 @@ impl RoomScreen for PersonDetail {
                     .then_with(|| a.position.total_cmp(&c.position))
                     .then_with(|| a.id.cmp(&c.id))
             });
-            if !is_self {
-                let mut reach = reach_actions(&mut b.sel, &points);
-                if !reach.is_empty() {
-                    let mut log = blocks::action(
-                        &mut b.sel,
-                        "reach/log",
-                        &words::catch_up(EN),
-                        "Activity",
-                        Handler::Tag("catch_up".to_owned()),
-                    );
-                    log.primary = true;
-                    reach.push(log);
-                    if let Some(wire::room_block::Kind::Hero(hero)) =
-                        blocks_out.first_mut().and_then(|first| first.kind.as_mut())
-                    {
-                        hero.primary = None;
-                    }
-                    blocks_out.push(blocks::round_actions(reach));
-                }
-            }
             let facts: Vec<wire::RoomFact> = points
                 .iter()
                 .map(|point| {
@@ -2265,7 +2257,8 @@ impl RoomScreen for PersonDetail {
         }
 
         let mut notes_section =
-            blocks::section(&mut b.sel, "with/notes", &words::section_notes(EN));
+            blocks::section(&mut b.sel, "with/notes", &words::section_notes(EN))
+                .style(wire::RoomSectionStyle::Eyebrow);
         let mut note_rows = Vec::new();
         if let Some(notes_text) = person
             .notes
@@ -2298,9 +2291,7 @@ impl RoomScreen for PersonDetail {
             }
         }
         if note_rows.is_empty() {
-            note_rows.push(
-                blocks::still_row(&mut b.sel, "with/notes/none", &words::no_notes(EN)).into_block(),
-            );
+            note_rows.push(blocks::prose(&words::no_notes(EN)));
         }
         let notes_block = notes_section.blocks(note_rows).into_block();
 

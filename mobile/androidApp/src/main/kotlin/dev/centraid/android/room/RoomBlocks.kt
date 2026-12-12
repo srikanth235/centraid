@@ -384,7 +384,7 @@ internal fun RoomHeroBlock(
         horizontalAlignment = if (hero.leading || hero.carded) Alignment.Start else Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        hero.mark?.let { RoomMarkView(it, onTap, size = if ((it.initials?.round) == true) 96.dp else 72.dp) }
+        hero.mark?.let { RoomMarkView(it, onTap, size = if ((it.initials?.round) == true) 64.dp else 72.dp) }
         if (hero.carded && hero.noun.isNotEmpty()) KitText(hero.noun, KitType.Badge, appAccent().text)
         if (hero.leading && hero.chips.isNotEmpty()) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

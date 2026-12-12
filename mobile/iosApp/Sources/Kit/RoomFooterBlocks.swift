@@ -18,7 +18,7 @@ struct RoomAttachmentsBlock: View {
                             .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
                             .contentShape(Rectangle())
                     }
-                    .padding(.trailing, -(CentraidGeometry.targetMinCoarse - 20) / 2)
+                    .padding(.trailing, -(CentraidGeometry.targetMinCoarse - 20) / 2 - 5)
                     .accessibilityLabel(KitWords.ADD_ATTACHMENT)
                     .accessibilityIdentifier(attachments.add.selectorID.isEmpty ? "attachments-add" : attachments.add.selectorID)
                 }

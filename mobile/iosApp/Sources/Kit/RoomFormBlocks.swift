@@ -44,8 +44,21 @@ struct RoomFormBlock: View {
                 RoomRepeatView(repeatGroup: rep, callbacks: callbacks)
             }
             if form.lead > 0 {
-                ForEach(Array(form.fields.enumerated()).dropFirst(leadCount), id: \.offset) { index, field in
-                    if !field.inlineWithPrevious { line(index) }
+                let rows = Array(form.fields.indices.dropFirst(leadCount).prefix { Self.isRow(form.fields[$0]) })
+                if !rows.isEmpty {
+                    VStack(spacing: 0) {
+                        ForEach(Array(rows.enumerated()), id: \.offset) { at, index in
+                            line(index)
+                                .environment(\.roomCardField, true)
+                                .padding(.horizontal, 16)
+                            if at < rows.count - 1 { KitHairline().padding(.leading, 16) }
+                        }
+                    }
+                    .kitCard()
+                    .padding(.horizontal, CentraidGeometry.pageMargin)
+                }
+                ForEach(Array(form.fields.indices.dropFirst(leadCount + rows.count)), id: \.self) { index in
+                    if !form.fields[index].inlineWithPrevious { line(index) }
                 }
             }
             switch form.save {
@@ -60,6 +73,14 @@ struct RoomFormBlock: View {
             }
         }
         .padding(.vertical, 8)
+    }
+
+    private static func isRow(_ field: Centraid_Core_V1_RoomField) -> Bool {
+        switch field.kind {
+        case .choice(let choice)?: return choice.style == .menu
+        case .toggle(let toggle)?: return toggle.disclosure
+        default: return false
+        }
     }
 
     private var leadCount: Int { form.lead == 0 ? form.fields.count : min(Int(form.lead), form.fields.count) }
@@ -253,7 +274,7 @@ struct RoomFieldView: View {
                             .kitType(.row)
                             .foregroundStyle(Surface.ink)
                         Spacer(minLength: 8)
-                        CentraidIconView(iconKey: toggle.on ? "ChevronDown" : "ChevronRight", tint: Surface.meta, size: 14)
+                        CentraidIconView(iconKey: toggle.on ? "ChevronUp" : "ChevronDown", tint: Surface.meta, size: 14)
                     }
                     .padding(.horizontal, margin)
                     .frame(minHeight: CentraidGeometry.targetMinCoarse)

@@ -205,7 +205,7 @@ private struct RoomInitialsMark: View {
     var body: some View {
         let hue: Color? = KitHue.color(initials.hueKey, scheme: scheme)
         let ground: Color = hue.map { $0.opacity(0.16) } ?? Surface.fill
-        let letter: Color = hue == nil ? Surface.body : Surface.ink
+        let letter: Color = KitHue.appId(initials.hueKey).map { AppAccent($0).text } ?? (hue == nil ? Surface.body : Surface.ink)
         Group {
             if initials.round {
                 Circle().fill(ground)
@@ -466,7 +466,7 @@ struct RoomHeroBlock: View {
                 Text(hero.noun).kitType(.meta).foregroundStyle(accent.text)
             }
             if hero.hasMark {
-                RoomMarkView(mark: hero.mark, onTap: onTap, size: heroRound ? 96 : 56)
+                RoomMarkView(mark: hero.mark, onTap: onTap, size: heroRound ? 64 : 56)
             }
             if hero.leading, !hero.chips.isEmpty {
                 chipRow
@@ -1147,7 +1147,7 @@ struct RoomRowBlock: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(row.selected ? Theme.color("bgSel", scheme) : Color.clear)
         .overlay(alignment: .bottom) {
-            if inCard != .last {
+            if inCard != .last, row.boxHue.isEmpty {
                 Rectangle()
                     .fill(Surface.line)
                     .frame(height: CentraidGeometry.hairline)

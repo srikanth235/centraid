@@ -100,7 +100,7 @@ catalog! {
     plain section_catch_ups = ("Touches", "Touches");
     plain section_docs = ("Docs", "Docs");
     plain section_in_your_vault = ("In your vault", "In your vault");
-    plain no_notes = ("No notes.", "No notes.");
+    plain no_notes = ("No notes", "No notes");
     plain related = ("Related", "Related");
     plain preferred = ("preferred", "preferred");
     plain show_all = ("Show all", "Show all");
