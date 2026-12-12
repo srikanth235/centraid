@@ -1036,7 +1036,13 @@ mod tests {
         assert_eq!(plan.stand, wire::AssistStand::NeedsModel as i32);
         assert!(plan.update_needed);
         let current = asset::current_bundle();
-        assert_eq!(plan.offer_bytes, current.base.bytes + current.mmproj.bytes);
+        let bundle_bytes = current.base.bytes
+            + current.mmproj.bytes
+            + current
+                .adapter
+                .as_ref()
+                .map_or(0, |adapter| adapter.asset.bytes);
+        assert_eq!(plan.offer_bytes, bundle_bytes);
 
         let empty = tempfile::tempdir().expect("tempdir");
         let first = State::default().plan(
@@ -1045,6 +1051,7 @@ mod tests {
             wire::AssistIntent::Status,
             Data::Keep,
         );
+        assert_eq!(first.offer_bytes, bundle_bytes);
         assert!(
             !first.update_needed,
             "an empty directory is a first download"
