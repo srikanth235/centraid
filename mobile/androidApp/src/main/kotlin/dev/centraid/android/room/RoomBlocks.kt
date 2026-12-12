@@ -292,7 +292,8 @@ internal fun RoomMarkView(
             val initials = mark.initials!!
             val hue = if (initials.hue_key.isEmpty()) null else hueColor(initials.hue_key)
             val ground = hue?.copy(alpha = 0.16f) ?: if (initials.round) Surface.border else Surface.tile
-            val letter = hue ?: if (initials.round) Surface.body else Color.White
+            val appInk = if (initials.hue_key.removePrefix("app.") in APP_IDS) dev.centraid.android.kit.appAccent(initials.hue_key.removePrefix("app.")).text else null
+            val letter = appInk ?: hue ?: if (initials.round) Surface.body else Color.White
             val shape = if (initials.round) CircleShape else RoundedCornerShape((size.value * 0.28f).dp)
             Box(
                 modifier
@@ -2287,3 +2288,5 @@ internal fun RoomDropdownItem(
     )
 }
 
+
+private val APP_IDS = setOf("calendar", "reminders", "photos", "money", "health", "people", "locker", "notes", "docs")

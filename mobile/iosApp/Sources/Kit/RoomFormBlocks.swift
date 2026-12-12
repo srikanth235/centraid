@@ -51,7 +51,7 @@ struct RoomFormBlock: View {
                             line(index)
                                 .environment(\.roomCardField, true)
                                 .padding(.horizontal, 16)
-                            if at < rows.count - 1 { KitHairline().padding(.leading, 16) }
+                            if at < rows.count - 1 { KitHairline(inset: 16) }
                         }
                     }
                     .kitCard()
@@ -76,7 +76,7 @@ struct RoomFormBlock: View {
     }
 
     private static func isRow(_ field: Centraid_Core_V1_RoomField) -> Bool {
-        switch field.kind {
+        switch field.input {
         case .choice(let choice)?: return choice.style == .menu
         case .toggle(let toggle)?: return toggle.disclosure
         default: return false

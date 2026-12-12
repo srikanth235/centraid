@@ -59,6 +59,7 @@ import centraid.core.v1.RoomAutosave
 import centraid.core.v1.RoomAutosavePhase
 import centraid.core.v1.RoomChange
 import centraid.core.v1.RoomExplicitSave
+import centraid.core.v1.RoomChoiceStyle
 import centraid.core.v1.RoomField
 import centraid.core.v1.RoomFilePick
 import centraid.core.v1.RoomForm
@@ -162,7 +163,17 @@ internal fun RoomFormBlock(
             RoomRepeatView(repeat = repeat, onTap = onTap, onChange = onChange)
         }
         if (form.lead > 0 && !cards) {
-            lines.filter { it >= lead }.forEach { shown(it) }
+            val after = lines.filter { it >= lead }
+            val rows = after.takeWhile { isRowField(form.fields[it]) }
+            if (rows.isNotEmpty()) {
+                Column(Modifier.fillMaxWidth().kitCard().padding(horizontal = 16.dp)) {
+                    rows.forEachIndexed { at, index ->
+                        shown(index)
+                        if (at < rows.lastIndex) RoomHairline(startIndent = 0.dp)
+                    }
+                }
+            }
+            after.drop(rows.size).forEach { shown(it) }
         }
         form.autosave?.let { autosave ->
             RoomAutosaveBar(autosave = autosave, onTap = onTap)
@@ -520,7 +531,7 @@ private fun RoomDisclosureField(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         KitText(field.label, KitType.Row, Surface.ink, Modifier.weight(1f))
-        CentraidIcon(if (toggle.on) "ChevronDown" else "ChevronRight", tint = Surface.meta, size = 16.dp)
+        CentraidIcon(if (toggle.on) "ChevronUp" else "ChevronDown", tint = Surface.meta, size = 16.dp)
     }
 }
 
@@ -854,3 +865,6 @@ internal fun iconCards(lines: List<Int>, startsGroup: (Int) -> Boolean): List<Li
         cards.last().add(index)
         cards
     }
+
+private fun isRowField(field: RoomField): Boolean =
+    field.choice?.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_MENU || field.toggle?.disclosure == true
