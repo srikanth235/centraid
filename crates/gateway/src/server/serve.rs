@@ -602,7 +602,7 @@ impl Advertisement {
         port: u16,
     ) -> Result<Self, mdns_sd::Error> {
         let daemon = mdns_sd::ServiceDaemon::new()?;
-        let pub_hex = hex::encode(code.rendezvous_public_key());
+        let pub_hex = hex::encode(code.rendezvous_public_key(crate::client::pkarr::current_hour()));
         let encoded = hex::encode(sealed);
         let mut owned: Vec<(String, String)> = vec![("pk".to_owned(), pub_hex.clone())];
         for (idx, chunk) in encoded.as_bytes().chunks(200).enumerate() {
