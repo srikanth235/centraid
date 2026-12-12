@@ -36,12 +36,17 @@ struct RoomFormBlock: View {
                     .padding(.horizontal, CentraidGeometry.pageMargin)
                 }
             } else {
-                ForEach(Array(form.fields.enumerated()), id: \.offset) { index, field in
+                ForEach(Array(form.fields.prefix(leadCount).enumerated()), id: \.offset) { index, field in
                     if !field.inlineWithPrevious || index == 0 { line(index) }
                 }
             }
             ForEach(Array(form.repeats.enumerated()), id: \.offset) { _, rep in
                 RoomRepeatView(repeatGroup: rep, callbacks: callbacks)
+            }
+            if form.lead > 0 {
+                ForEach(Array(form.fields.enumerated()).dropFirst(leadCount), id: \.offset) { index, field in
+                    if !field.inlineWithPrevious { line(index) }
+                }
             }
             switch form.save {
             case .autosave(let autosave)?:
@@ -56,6 +61,8 @@ struct RoomFormBlock: View {
         }
         .padding(.vertical, 8)
     }
+
+    private var leadCount: Int { form.lead == 0 ? form.fields.count : min(Int(form.lead), form.fields.count) }
 
     private func line(_ index: Int) -> some View {
         RoomFieldView(field: form.fields[index], callbacks: callbacks)
@@ -235,6 +242,26 @@ struct RoomFieldView: View {
             case .choice(let choice)?:
                 RoomChoiceBlock(choice: choice, callbacks: callbacks)
                 fieldHint
+
+            case .toggle(let toggle)? where toggle.disclosure:
+                Button {
+                    seq &+= 1
+                    callbacks.change(field.selectorID, seq, .flag(!toggle.on))
+                } label: {
+                    HStack {
+                        Text(field.label)
+                            .kitType(.row)
+                            .foregroundStyle(Surface.ink)
+                        Spacer(minLength: 8)
+                        CentraidIconView(iconKey: toggle.on ? "ChevronDown" : "ChevronRight", tint: Surface.meta, size: 14)
+                    }
+                    .padding(.horizontal, margin)
+                    .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityIdentifier(field.selectorID)
 
             case .toggle(let toggle)?:
                 Toggle(
@@ -690,7 +717,14 @@ private struct RoomRepeatView: View {
             }
             ForEach(Array(repeatGroup.rows.enumerated()), id: \.offset) { _, group in
                 VStack(alignment: .leading, spacing: 8) {
-                    ForEach(Array(group.fields.enumerated()), id: \.offset) { _, field in
+                    if group.row, group.fields.count >= 2 {
+                        HStack(alignment: .center, spacing: 8) {
+                            RoomFieldView(field: group.fields[0], callbacks: callbacks)
+                                .fixedSize(horizontal: true, vertical: false)
+                            RoomFieldView(field: group.fields[1], callbacks: callbacks)
+                        }
+                    }
+                    ForEach(Array(group.fields.enumerated()).dropFirst(group.row ? 2 : 0), id: \.offset) { _, field in
                         RoomFieldView(field: field, callbacks: callbacks)
                     }
                     if !group.removeSelectorID.isEmpty {
@@ -709,12 +743,22 @@ private struct RoomRepeatView: View {
                 .modifier(OptionalIdentifier(identifier: group.selectorID))
             }
             if repeatGroup.hasAdd, !repeatGroup.add.label.isEmpty {
-                KitOutlineButton(label: repeatGroup.add.label, iconKey: repeatGroup.add.icon) {
-                    callbacks.tap(repeatGroup.add.selectorID)
+                Button { callbacks.tap(repeatGroup.add.selectorID) } label: {
+                    HStack(spacing: 8) {
+                        CentraidIconView(iconKey: repeatGroup.add.icon, tint: AppAccent.shell.text, size: 18)
+                        Text(repeatGroup.add.label)
+                            .kitType(.row)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(AppAccent.shell.text)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
+                    .padding(.horizontal, CentraidGeometry.pageMargin)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(.isButton)
                 .disabled(!repeatGroup.add.enabled)
                 .accessibilityIdentifier(repeatGroup.add.selectorID)
-                .padding(.horizontal, CentraidGeometry.pageMargin)
             }
         }
         .modifier(OptionalIdentifier(identifier: repeatGroup.selectorID))

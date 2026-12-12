@@ -954,12 +954,9 @@ impl Door for CtxDoor<'_> {
             ),
             "restore" => named(
                 crate::strings::shared::trash_restored(Locale::En),
-                only_id
-                    .as_deref()
-                    .filter(|_| act.back)
-                    .and_then(|id| {
-                        super::health::name_of(self, id).or_else(|| live_title(self.ctx, id))
-                    }),
+                only_id.as_deref().filter(|_| act.back).and_then(|id| {
+                    super::health::name_of(self, id).or_else(|| live_title(self.ctx, id))
+                }),
                 words::act_restored(Locale::En),
             ),
             _ => words::act_done(Locale::En),

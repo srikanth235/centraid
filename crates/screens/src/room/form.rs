@@ -131,7 +131,28 @@ pub fn moment(sel: &mut Sel, name: &str, label: &str, mut moment: wire::RoomMome
 }
 
 pub fn toggle(sel: &mut Sel, name: &str, label: &str, on: bool) -> Field {
-    field(sel, name, label, I::Toggle(wire::RoomToggle { on }))
+    field(
+        sel,
+        name,
+        label,
+        I::Toggle(wire::RoomToggle {
+            on,
+            disclosure: false,
+        }),
+    )
+}
+
+/// A row with a chevron that opens (`on`) the fields after it in place.
+pub fn disclosure(sel: &mut Sel, name: &str, label: &str, on: bool) -> Field {
+    field(
+        sel,
+        name,
+        label,
+        I::Toggle(wire::RoomToggle {
+            on,
+            disclosure: true,
+        }),
+    )
 }
 
 pub fn choice(
@@ -359,6 +380,20 @@ pub fn group(
         selector_id: sel.anchor(id),
         fields,
         remove_selector_id: sel.on(format!("{id}/remove"), remove),
+        row: false,
+    }
+}
+
+/// A group whose fields stand side by side in one row (a label menu, then its value).
+pub fn row_group(
+    id: &str,
+    fields: Vec<wire::RoomField>,
+    remove: Handler,
+    sel: &mut Sel,
+) -> wire::RoomFieldGroup {
+    wire::RoomFieldGroup {
+        row: true,
+        ..group(id, fields, remove, sel)
     }
 }
 
@@ -378,7 +413,7 @@ pub fn repeat(
             sel,
             &format!("{id}/add"),
             add_label,
-            "plus",
+            "Plus",
             add,
         )),
     }
@@ -483,5 +518,15 @@ pub fn form(
             Save::Autosave(save) => Some(wire::room_form::Save::Autosave(save)),
             Save::Explicit(save) => Some(wire::room_form::Save::Explicit(save)),
         },
+        lead: 0,
     }))
+}
+
+/// `form` with its first `lead` fields before the repeats.
+#[must_use]
+pub fn lead(mut form: wire::RoomBlock, lead: usize) -> wire::RoomBlock {
+    if let Some(wire::room_block::Kind::Form(held)) = form.kind.as_mut() {
+        held.lead = u32::try_from(lead).unwrap_or(u32::MAX);
+    }
+    form
 }

@@ -1000,6 +1000,8 @@ message RoomMoment {
 
 message RoomToggle {
   bool on = 1;
+  // Drawn as a row with a chevron that expands the fields after it, not as a switch.
+  bool disclosure = 2;
 }
 
 message RoomItemPick {
@@ -1062,6 +1064,8 @@ message RoomFieldGroup {
   string selector_id = 1;
   repeated RoomField fields = 2;
   string remove_selector_id = 3;
+  // The fields stand side by side in one row: the first at its own width, the last filling.
+  bool row = 4;
 }
 
 message RoomRepeat {
@@ -1109,6 +1113,8 @@ message RoomForm {
     RoomAutosave autosave = 3;
     RoomExplicitSave explicit = 4;
   }
+  // The first `lead` fields stand before the repeats, the rest after them; 0 puts every field first.
+  uint32 lead = 5;
 }
 
 message RoomFigure {

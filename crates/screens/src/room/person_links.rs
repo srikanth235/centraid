@@ -112,7 +112,9 @@ pub fn picker_route(tie: Tie, id: &str) -> String {
 }
 
 pub fn section(b: &mut Build<'_>, id: &str, tie: Tie) -> wire::RoomBlock {
-    section_of(b, id, tie, true).unwrap_or_else(|| blocks::section(&mut b.sel, "section/people-on", &tie.heading()).into_block())
+    section_of(b, id, tie, true).unwrap_or_else(|| {
+        blocks::section(&mut b.sel, "section/people-on", &tie.heading()).into_block()
+    })
 }
 
 /// The section only while someone is linked; the header menu sets or changes it.

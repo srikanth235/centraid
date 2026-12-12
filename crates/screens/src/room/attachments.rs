@@ -187,8 +187,7 @@ pub fn on(e: &mut Event<'_>, tag: &str, input: &Input, home: &str) -> Option<Out
     if let Some(outcome) = handle(e, tag, input) {
         return Some(outcome);
     }
-    tag.strip_prefix("attach:")
-        .map(|kind| ask(kind, home))
+    tag.strip_prefix("attach:").map(|kind| ask(kind, home))
 }
 
 fn valid_hash(hash: &str) -> bool {
@@ -263,7 +262,11 @@ mod tests {
             .collect();
         assert_eq!(
             picks,
-            [("Photos", "Image"), ("Camera", "Camera"), ("Files", "Paperclip")]
+            [
+                ("Photos", "Image"),
+                ("Camera", "Camera"),
+                ("Files", "Paperclip")
+            ]
         );
     }
 

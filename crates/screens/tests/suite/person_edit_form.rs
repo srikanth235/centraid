@@ -42,7 +42,7 @@ fn editing_a_person_saves_only_on_save_and_asks_before_discarding() {
     let changed = last(send(
         &handle,
         &form,
-        text_change("field/nickname", 1, "Pri"),
+        text_change("field/name", 1, "Priya Nair-Rao"),
     ));
     let text = rendered(&changed);
     assert!(
@@ -64,7 +64,7 @@ fn editing_a_person_saves_only_on_save_and_asks_before_discarding() {
     let changed = last(send(
         &handle,
         &form,
-        text_change("field/nickname", 1, "Pri"),
+        text_change("field/name", 1, "Priya Nair-Rao"),
     ));
     send(&handle, &changed, tap("form/save"));
     assert!(head() > before, "Save writes the edit");

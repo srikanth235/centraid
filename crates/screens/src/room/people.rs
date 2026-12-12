@@ -102,7 +102,53 @@ const UPCOMING_DAYS: i64 = 30;
 const SORT_NAME: &str = "sort/name";
 const SORT_RECENT: &str = "sort/recent";
 const CADENCE_NEVER: &str = "never";
-const CADENCE_CHOICES: [u32; 4] = [7, 14, 30, 90];
+const TOP_FIELDS: [&str; 4] = ["role", "org", "nickname", "met"];
+const CADENCE_CHOICES: [u32; 5] = [14, 30, 90, 180, 365];
+
+fn cadence_words(days: u64) -> String {
+    match days {
+        14 => words::cadence_fortnight(EN),
+        30 => words::cadence_month(EN),
+        90 => words::cadence_quarter(EN),
+        180 => words::cadence_half_year(EN),
+        365 => words::cadence_year(EN),
+        n => words::cadence_days(EN, n),
+    }
+}
+
+const CONTACT_LABELS: [&str; 4] = ["mobile", "work", "home", "other"];
+
+fn contact_label_words(label: &str) -> String {
+    match label {
+        "mobile" => words::label_mobile(EN),
+        "work" => words::label_work(EN),
+        "home" => words::label_home(EN),
+        "other" => words::label_other(EN),
+        custom => custom.to_owned(),
+    }
+}
+
+/// What a value is, read from the value: an address with `@` is email, a link starts like one,
+/// digits and phone punctuation are a phone, words with a number are an address.
+fn contact_kind_of(value: &str) -> &'static str {
+    let value = value.trim();
+    let lower = value.to_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("www.") {
+        "url"
+    } else if value.contains('@') && !value.starts_with('@') && !value.contains(' ') {
+        "email"
+    } else if value.chars().filter(char::is_ascii_digit).count() >= 3
+        && value
+            .chars()
+            .all(|c| c.is_ascii_digit() || " +-().".contains(c))
+    {
+        "phone"
+    } else if value.contains(' ') && value.chars().any(|c| c.is_ascii_digit()) {
+        "address"
+    } else {
+        "handle"
+    }
+}
 
 fn import_file_name(name: &str) -> String {
     let leaf = name.rsplit(['/', '\\']).next().unwrap_or_default().trim();
@@ -1908,7 +1954,7 @@ impl RoomScreen for PersonDetail {
         let cadence = person
             .cadence_days
             .and_then(|days| u64::try_from(days).ok())
-            .map(|n| words::cadence_days(EN, n));
+            .map(cadence_words);
         let rhythm: Vec<String> = [cadence, touch].into_iter().flatten().collect();
         if !rhythm.is_empty() {
             hero = hero.line(&capitalised(&rhythm.join(" · ")));
@@ -2763,7 +2809,6 @@ impl RoomScreen for WithSection {
 struct ContactDraft {
     slot: usize,
     point_id: Option<String>,
-    kind: String,
     value: String,
     label: String,
 }
@@ -2795,7 +2840,7 @@ struct PersonForm {
     editing: Option<String>,
     expected_rev: Option<i64>,
     initialized: bool,
-    has_org: bool,
+    top: std::collections::BTreeSet<String>,
     more: bool,
     loaded_values: Vec<String>,
     drafted: bool,
@@ -2814,7 +2859,7 @@ impl PersonForm {
             editing: None,
             expected_rev: None,
             initialized: false,
-            has_org: false,
+            top: std::collections::BTreeSet::new(),
             more: false,
             loaded_values: Vec::new(),
             drafted: false,
@@ -2833,7 +2878,7 @@ impl PersonForm {
             editing: Some(id),
             expected_rev: None,
             initialized: false,
-            has_org: false,
+            top: std::collections::BTreeSet::new(),
             more: false,
             loaded_values: Vec::new(),
             drafted: false,
@@ -2886,7 +2931,6 @@ impl PersonForm {
                 b.ui.fields
                     .get_or("department", p.department.as_deref().unwrap_or(""));
                 b.ui.fields.get_or("org", p.org.as_deref().unwrap_or(""));
-                self.has_org = p.org.as_deref().is_some_and(|org| !org.is_empty());
                 b.ui.fields
                     .get_or("nickname", p.nickname.as_deref().unwrap_or(""));
                 b.ui.fields.get_or("met", p.met.as_deref().unwrap_or(""));
@@ -2923,7 +2967,6 @@ impl PersonForm {
                     self.contacts.push(ContactDraft {
                         slot,
                         point_id: Some(pt.id),
-                        kind: pt.kind,
                         value: pt.value,
                         label: pt.label.unwrap_or_default(),
                     });
@@ -2988,7 +3031,6 @@ impl PersonForm {
                     b.ui.fields.get_or(name, val);
                     if !val.is_empty() {
                         self.drafted = true;
-                        self.has_org |= name == "org";
                         self.more |= matches!(
                             name,
                             "prefix" | "middle" | "suffix" | "department" | "notes"
@@ -3021,7 +3063,6 @@ impl PersonForm {
         ]);
         for cp in &self.contacts {
             values.extend([
-                cp.kind.clone(),
                 field(format!("cp_{}_val", cp.slot), &cp.value),
                 field(format!("cp_{}_label", cp.slot), &cp.label),
             ]);
@@ -3088,7 +3129,10 @@ impl PersonForm {
             if let Some(id) = &cp.point_id {
                 item.insert("point_id".to_owned(), Value::String(id.clone()));
             }
-            item.insert("kind".to_owned(), Value::String(cp.kind.clone()));
+            item.insert(
+                "kind".to_owned(),
+                Value::String(contact_kind_of(&val).to_owned()),
+            );
             item.insert("value".to_owned(), Value::String(val));
             if !label.is_empty() {
                 item.insert("label".to_owned(), Value::String(label));
@@ -3287,153 +3331,85 @@ impl RoomScreen for PersonForm {
             name_field = name_field.error(&self.name_error);
         }
 
-        let role_sheet = super::mention::take(b, "role");
-        let mut fields = vec![
-            name_field.build(),
-            form::text(
-                &mut b.sel,
-                &mut b.ui.fields,
-                "role",
-                &words::field_role(EN),
-                wire::RoomTextKind::Line,
-                "",
-                MAX_META_CHARS,
-            )
-            .mentions(role_sheet)
-            .build(),
-        ];
-        if self.has_org {
-            let org_sheet = super::mention::take(b, "org");
-            fields.push(
-                form::text(
-                    &mut b.sel,
-                    &mut b.ui.fields,
-                    "org",
-                    &words::field_org(EN),
-                    wire::RoomTextKind::Line,
-                    "",
-                    MAX_META_CHARS,
-                )
-                .mentions(org_sheet)
-                .build(),
-            );
-        }
-        let nickname_sheet = super::mention::take(b, "nickname");
-        let met_sheet = super::mention::take(b, "met");
-        fields.extend([
-            form::text(
-                &mut b.sel,
-                &mut b.ui.fields,
-                "nickname",
-                &words::field_nickname(EN),
-                wire::RoomTextKind::Line,
-                "",
-                MAX_META_CHARS,
-            )
-            .mentions(nickname_sheet)
-            .build(),
-            form::text(
-                &mut b.sel,
-                &mut b.ui.fields,
-                "met",
-                &words::field_met(EN),
-                wire::RoomTextKind::Line,
-                "",
-                MAX_META_CHARS,
-            )
-            .mentions(met_sheet)
-            .build(),
+        for name in TOP_FIELDS {
+            if b.ui
+                .fields
+                .get(name)
+                .is_some_and(|f| !f.value().trim().is_empty())
             {
-                let current = b.ui.fields.get_or("cadence", "").value().trim().to_owned();
-                let mut every: Vec<String> =
-                    CADENCE_CHOICES.iter().map(ToString::to_string).collect();
-                if !current.is_empty() && !every.contains(&current) {
-                    every.push(current.clone());
-                }
-                let mut options = vec![blocks::option(
-                    CADENCE_NEVER,
-                    &words::cadence_never(EN),
-                    current.is_empty(),
-                )];
-                options.extend(every.iter().map(|days| {
-                    let n = days.parse::<u64>().unwrap_or_default();
-                    blocks::option(days, &words::cadence_option(EN, n), *days == current)
-                }));
-                form::choice(
-                    &mut b.sel,
-                    "cadence_every",
-                    &words::field_cadence(EN),
-                    wire::RoomChoiceStyle::Chips,
-                    options,
-                )
-                .build()
-            },
-            form::toggle(&mut b.sel, "more", &words::field_more(EN), self.more)
-                .hint(&words::field_more_hint(EN))
-                .build(),
-        ]);
-        if self.more {
-            let dept_sheet = super::mention::take(b, "department");
-            let notes_sheet = super::mention::take(b, "notes");
-            fields.extend([
-                form::text(
-                    &mut b.sel,
-                    &mut b.ui.fields,
-                    "prefix",
-                    &words::field_prefix(EN),
-                    wire::RoomTextKind::Line,
-                    "",
-                    MAX_META_CHARS,
-                )
-                .build(),
-                form::text(
-                    &mut b.sel,
-                    &mut b.ui.fields,
-                    "middle",
-                    &words::field_middle(EN),
-                    wire::RoomTextKind::Line,
-                    "",
-                    MAX_META_CHARS,
-                )
-                .build(),
-                form::text(
-                    &mut b.sel,
-                    &mut b.ui.fields,
-                    "suffix",
-                    &words::field_suffix(EN),
-                    wire::RoomTextKind::Line,
-                    "",
-                    MAX_META_CHARS,
-                )
-                .build(),
-                form::text(
-                    &mut b.sel,
-                    &mut b.ui.fields,
-                    "department",
-                    &words::field_department(EN),
-                    wire::RoomTextKind::Line,
-                    "",
-                    MAX_META_CHARS,
-                )
-                .mentions(dept_sheet)
-                .build(),
-            ]);
-            if !self.has_org {
-                let org_sheet = super::mention::take(b, "org");
-                fields.push(
-                    form::text(
-                        &mut b.sel,
-                        &mut b.ui.fields,
-                        "org",
-                        &words::field_org(EN),
-                        wire::RoomTextKind::Line,
-                        "",
-                        MAX_META_CHARS,
-                    )
-                    .mentions(org_sheet)
-                    .build(),
-                );
+                self.top.insert(name.to_owned());
             }
+        }
+        let text = |b: &mut Build<'_>, name: &str, label: String, max: usize| {
+            let sheet = super::mention::take(b, name);
+            form::text(
+                &mut b.sel,
+                &mut b.ui.fields,
+                name,
+                &label,
+                wire::RoomTextKind::Line,
+                "",
+                max,
+            )
+            .mentions(sheet)
+            .build()
+        };
+        let top_label = |name: &str| match name {
+            "role" => words::field_role(EN),
+            "org" => words::field_org(EN),
+            "nickname" => words::field_nickname(EN),
+            _ => words::field_met(EN),
+        };
+        let mut fields = vec![name_field.build()];
+        for name in TOP_FIELDS {
+            if self.top.contains(name) {
+                fields.push(text(b, name, top_label(name), MAX_META_CHARS));
+            }
+        }
+        let lead = fields.len();
+
+        let current = b.ui.fields.get_or("cadence", "").value().trim().to_owned();
+        let mut every: Vec<String> = CADENCE_CHOICES.iter().map(ToString::to_string).collect();
+        if !current.is_empty() && !every.contains(&current) {
+            every.push(current.clone());
+        }
+        let mut options = vec![blocks::option(
+            CADENCE_NEVER,
+            &words::cadence_never(EN),
+            current.is_empty(),
+        )];
+        options.extend(every.iter().map(|days| {
+            let n = days.parse::<u64>().unwrap_or_default();
+            blocks::option(days, &cadence_words(n), *days == current)
+        }));
+        fields.push(
+            form::choice(
+                &mut b.sel,
+                "cadence_every",
+                &words::field_cadence(EN),
+                wire::RoomChoiceStyle::Menu,
+                options,
+            )
+            .build(),
+        );
+        fields
+            .push(form::disclosure(&mut b.sel, "more", &words::field_more(EN), self.more).build());
+        if self.more {
+            for name in TOP_FIELDS {
+                if !self.top.contains(name) {
+                    fields.push(text(b, name, top_label(name), MAX_META_CHARS));
+                }
+            }
+            fields.push(text(b, "prefix", words::field_prefix(EN), MAX_META_CHARS));
+            fields.push(text(b, "middle", words::field_middle(EN), MAX_META_CHARS));
+            fields.push(text(b, "suffix", words::field_suffix(EN), MAX_META_CHARS));
+            fields.push(text(
+                b,
+                "department",
+                words::field_department(EN),
+                MAX_META_CHARS,
+            ));
+            let notes_sheet = super::mention::take(b, "notes");
             fields.push(
                 form::text(
                     &mut b.sel,
@@ -3452,16 +3428,39 @@ impl RoomScreen for PersonForm {
         let mut contact_groups = Vec::new();
         for cp in &self.contacts {
             let slot = cp.slot;
-            let kind_opts = ["phone", "email", "address", "url", "handle"]
-                .into_iter()
-                .map(|k| blocks::option(k, &contact_kind_label(k), cp.kind == k))
-                .collect();
-            let kind_field = form::choice(
+            let label_now =
+                b.ui.fields
+                    .get_or(&format!("cp_{slot}_label"), &cp.label)
+                    .value()
+                    .to_owned();
+            let mut labels: Vec<String> = CONTACT_LABELS.iter().map(ToString::to_string).collect();
+            if !label_now.is_empty() && !labels.contains(&label_now) {
+                labels.push(label_now.clone());
+            }
+            let label_field = form::choice(
                 &mut b.sel,
-                &format!("cp_{slot}_kind"),
-                &words::field_contact_kind(EN),
-                wire::RoomChoiceStyle::Menu,
-                kind_opts,
+                &format!("cp_{slot}_label"),
+                &words::field_contact_label(EN),
+                wire::RoomChoiceStyle::Link,
+                {
+                    let value_now =
+                        b.ui.fields
+                            .get(&format!("cp_{slot}_val"))
+                            .map_or(cp.value.as_str(), |f| f.value())
+                            .to_owned();
+                    let mut options = Vec::new();
+                    if label_now.is_empty() {
+                        options.push(blocks::option(
+                            "",
+                            &contact_kind_label(contact_kind_of(&value_now)),
+                            true,
+                        ));
+                    }
+                    options.extend(labels.iter().map(|label| {
+                        blocks::option(label, &contact_label_words(label), *label == label_now)
+                    }));
+                    options
+                },
             )
             .build();
             let val_field = form::text(
@@ -3479,19 +3478,9 @@ impl RoomScreen for PersonForm {
                 val_field
             }
             .build();
-            let label_field = form::text(
-                &mut b.sel,
-                &mut b.ui.fields,
-                &format!("cp_{slot}_label"),
-                &words::field_contact_label(EN),
-                wire::RoomTextKind::Line,
-                &cp.label,
-                MAX_META_CHARS,
-            )
-            .build();
-            contact_groups.push(form::group(
+            contact_groups.push(form::row_group(
                 &format!("repeat/cp/{slot}"),
-                vec![kind_field, val_field, label_field],
+                vec![label_field, val_field],
                 Handler::Tag(format!("cp:rm:{slot}")),
                 &mut b.sel,
             ));
@@ -3508,7 +3497,7 @@ impl RoomScreen for PersonForm {
                 &mut b.sel,
                 &format!("dt_{slot}_kind"),
                 &words::field_date_kind(EN),
-                wire::RoomChoiceStyle::Menu,
+                wire::RoomChoiceStyle::Link,
                 kind_opts,
             )
             .build();
@@ -3560,19 +3549,24 @@ impl RoomScreen for PersonForm {
                 val_field
             }
             .build();
-            let label_field = form::text(
-                &mut b.sel,
-                &mut b.ui.fields,
-                &format!("dt_{slot}_label"),
-                &words::field_date_label(EN),
-                wire::RoomTextKind::Line,
-                &dt.label,
-                MAX_META_CHARS,
-            )
-            .build();
-            date_groups.push(form::group(
+            let mut group = vec![kind_field, val_field, yearless_field];
+            if dt.kind == "other" {
+                group.push(
+                    form::text(
+                        &mut b.sel,
+                        &mut b.ui.fields,
+                        &format!("dt_{slot}_label"),
+                        &words::field_date_label(EN),
+                        wire::RoomTextKind::Line,
+                        &dt.label,
+                        MAX_META_CHARS,
+                    )
+                    .build(),
+                );
+            }
+            date_groups.push(form::row_group(
                 &format!("repeat/dt/{slot}"),
-                vec![kind_field, yearless_field, val_field, label_field],
+                group,
                 Handler::Tag(format!("dt:rm:{slot}")),
                 &mut b.sel,
             ));
@@ -3582,7 +3576,7 @@ impl RoomScreen for PersonForm {
             form::repeat(
                 &mut b.sel,
                 "repeat/contacts",
-                &words::repeat_contact(EN),
+                "",
                 contact_groups,
                 &words::add_contact(EN),
                 Handler::Tag("cp:add".to_owned()),
@@ -3590,7 +3584,7 @@ impl RoomScreen for PersonForm {
             form::repeat(
                 &mut b.sel,
                 "repeat/dates",
-                &words::repeat_dates(EN),
+                "",
                 date_groups,
                 &words::add_date(EN),
                 Handler::Tag("dt:add".to_owned()),
@@ -3615,7 +3609,7 @@ impl RoomScreen for PersonForm {
                 drafted: self.drafted,
             },
         );
-        let form_block = form::form(fields, repeats, Save::Explicit(explicit));
+        let form_block = form::lead(form::form(fields, repeats, Save::Explicit(explicit)), lead);
 
         room(wire::RoomKind::Editor, &self.key())
             .title(&title)
@@ -3635,10 +3629,11 @@ impl RoomScreen for PersonForm {
                 self.contacts.push(ContactDraft {
                     slot,
                     point_id: None,
-                    kind: "phone".to_owned(),
                     value: String::new(),
-                    label: String::new(),
+                    label: CONTACT_LABELS[0].to_owned(),
                 });
+                e.ui.fields
+                    .get_or(&format!("cp_{slot}_label"), CONTACT_LABELS[0]);
                 return Outcome::default();
             }
             "dt:add" => {
@@ -3727,11 +3722,17 @@ impl RoomScreen for PersonForm {
                 self.persist_draft(e);
             }
             if let Some(rest) = tag.strip_prefix("cp_")
-                && let Some(slot_str) = rest.strip_suffix("_kind")
+                && let Some(slot_str) = rest.strip_suffix("_label")
                 && let Ok(slot) = slot_str.parse::<usize>()
                 && let Some(cp) = self.contacts.iter_mut().find(|c| c.slot == slot)
             {
-                cp.kind.clone_from(choice);
+                cp.label.clone_from(choice);
+                if let Some(field) = e.ui.fields.get_mut(tag) {
+                    field.set(choice);
+                } else {
+                    e.ui.fields.get_or(tag, choice);
+                }
+                self.persist_draft(e);
             }
             if let Some(rest) = tag.strip_prefix("dt_")
                 && let Some(slot_str) = rest.strip_suffix("_kind")
@@ -4846,5 +4847,20 @@ impl RoomScreen for EmptyTrashConfirm {
             };
         }
         Outcome::default()
+    }
+}
+
+#[cfg(test)]
+mod contact_kind_tests {
+    use super::contact_kind_of;
+
+    #[test]
+    fn a_contact_points_type_is_read_from_its_value() {
+        assert_eq!(contact_kind_of("ada@example.com"), "email");
+        assert_eq!(contact_kind_of("+1 (555) 010-0100"), "phone");
+        assert_eq!(contact_kind_of("https://ada.example"), "url");
+        assert_eq!(contact_kind_of("www.ada.example"), "url");
+        assert_eq!(contact_kind_of("12 Crescent Road London"), "address");
+        assert_eq!(contact_kind_of("@ada"), "handle");
     }
 }

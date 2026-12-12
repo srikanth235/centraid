@@ -514,7 +514,10 @@ impl Row {
     /// A switch at the trailing edge; flipping it is the row's tap.
     #[must_use]
     pub fn toggle(mut self, on: bool) -> Self {
-        self.0.toggle = Some(wire::RoomToggle { on });
+        self.0.toggle = Some(wire::RoomToggle {
+            on,
+            disclosure: false,
+        });
         self
     }
 
@@ -603,7 +606,10 @@ impl Row {
 
     #[must_use]
     pub fn toggle_key(mut self, sel: &mut Sel, id: &str, on: bool, handler: Handler) -> Self {
-        self.0.toggle = Some(wire::RoomToggle { on });
+        self.0.toggle = Some(wire::RoomToggle {
+            on,
+            disclosure: false,
+        });
         self.0.toggle_selector_id = sel.on(id, handler);
         self
     }
