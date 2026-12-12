@@ -627,3 +627,22 @@ struct WrapLayout: Layout {
         }
     }
 }
+
+// MARK: - Keyboard toolbar
+
+/// THE KEYBOARD TOOLBAR both editors share (Notes' formatting keys, Reminders' add-row keys): one
+/// floating capsule of 44 pt keys just above the keyboard, or above the home indicator without one.
+struct KitKeyboardToolbar<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        HStack(spacing: 0, content: content)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 2)
+            .background(Surface.card, in: Capsule())
+            .overlay(Capsule().strokeBorder(Surface.border, lineWidth: 1))
+            .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
+            .padding(.horizontal, CentraidGeometry.pageMargin)
+            .padding(.vertical, 6)
+    }
+}

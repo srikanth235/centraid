@@ -548,15 +548,15 @@ struct RoomActionsBlock: View {
         .padding(.vertical, 8)
     }
 
-    /// ONE ICON TOOLBAR (the inline add row's, docked on the keyboard): the glyphs evenly spaced on a
-    /// single bar, a set one (`primary`) in the accent, the words kept for VoiceOver.
+    /// THE SHARED KEYBOARD TOOLBAR (Notes' capsule) holding the add row's keys, a set one (`primary`)
+    /// in the accent, the words kept for VoiceOver, and the key that hides the keyboard.
     private var toolbar: some View {
-        HStack(spacing: 0) {
-            ForEach(pills.actions, id: \.selectorID) { action in
+        KitKeyboardToolbar {
+            ForEach(Array(pills.actions.enumerated()), id: \.element.selectorID) { index, action in
+                if index > 0 { Spacer() }
                 Button { onTap(action.selectorID) } label: {
-                    CentraidIconView(iconKey: action.icon, tint: action.primary ? tonalAccent.fill : Surface.ink, size: 22)
-                        .frame(maxWidth: .infinity)
-                        .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                    CentraidIconView(iconKey: action.icon, tint: action.primary ? tonalAccent.fill : Surface.ink, size: 17)
+                        .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -565,16 +565,18 @@ struct RoomActionsBlock: View {
                 .accessibilityAddTraits(action.primary ? .isSelected : [])
                 .accessibilityIdentifier(action.selectorID)
             }
+            Spacer()
+            Button {
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            } label: {
+                CentraidIconView(iconKey: "ChevronDown", tint: Surface.ink, size: 17)
+                    .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(KitWords.NOTE_HIDE_KEYBOARD)
+            .accessibilityIdentifier("keyboard-hide")
         }
-        .padding(.horizontal, CentraidGeometry.pageMargin)
-        .padding(.vertical, 4)
-        .background(keyboardSurface.ignoresSafeArea(edges: .horizontal))
-        .overlay(alignment: .top) { KitHairline(inset: 0) }
-    }
-
-    /// THE KEYBOARD'S OWN GREY, so the bar reads as the top of the keyboard it sits on.
-    private var keyboardSurface: Color {
-        Color(UIColor { $0.userInterfaceStyle == .dark ? .systemGray5 : .systemGray4 })
     }
 
     var body: some View {

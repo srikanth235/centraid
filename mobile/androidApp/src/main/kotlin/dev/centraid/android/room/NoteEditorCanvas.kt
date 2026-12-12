@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -568,16 +569,7 @@ private fun NoteFormattingBar(
 ) {
     var styles by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)
-            .testTag("$selectorId-toolbar"),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().bandGround(RoundedCornerShape(28.dp))
-                .heightIn(min = 56.dp).padding(horizontal = 10.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+    KeyboardToolbar(Modifier.testTag("$selectorId-toolbar")) {
             FormatIconKey("ListChecks", MarkdownFormatAction.CHECKLIST, "$selectorId-fmt-checklist", onAction)
             Box {
                 IconKeyText("Aa", KitWords.NOTE_FORMAT_STYLE, "$selectorId-fmt-style") { styles = true }
@@ -604,7 +596,20 @@ private fun NoteFormattingBar(
             FormatTextKey("@", MarkdownFormatAction.MENTION, "$selectorId-fmt-mention", onAction)
             FormatTextKey("#", MarkdownFormatAction.TAG, "$selectorId-fmt-tag", onAction)
             IconKey("KeyboardHide", KitWords.NOTE_HIDE_KEYBOARD, "$selectorId-fmt-hide", bordered = false) { focus.clearFocus() }
-        }
+    }
+}
+
+/** THE KEYBOARD TOOLBAR both editors share (Notes' formatting keys, Reminders' add-row keys): one glass capsule of 44 dp keys just above the keyboard. */
+@Composable
+internal fun KeyboardToolbar(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+    Column(modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().bandGround(RoundedCornerShape(28.dp))
+                .heightIn(min = 56.dp).padding(horizontal = 10.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+            content = content,
+        )
     }
 }
 

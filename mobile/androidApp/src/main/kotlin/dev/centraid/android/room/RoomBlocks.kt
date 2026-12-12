@@ -43,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -529,8 +530,8 @@ internal fun RoomSectionBlock(
         modifier
             .fillMaxWidth()
             .padding(
-                horizontal = if (section.pinned && section.blocks.any { it.actions?.toolbar == true }) 0.dp else KitGeometry.GUTTER,
-                vertical = if (noteList || (section.pinned && section.blocks.any { it.actions?.toolbar == true })) 0.dp else 6.dp,
+                horizontal = KitGeometry.GUTTER,
+                vertical = if (noteList) 0.dp else 6.dp,
             )
             .then(
                 if (!noteList && section.style == RoomSectionStyle.ROOM_SECTION_STYLE_TITLE && section.heading.isNotEmpty())
@@ -956,27 +957,38 @@ internal fun RoomActionsBlock(
         return
     }
     if (pills.toolbar && pills.actions.isNotEmpty()) {
-        // ONE ICON TOOLBAR (the inline add row's, docked on the keyboard): the glyphs evenly spaced on one bar in the keyboard's own grey, a set one in the accent, the words kept for TalkBack.
-        Column(modifier.fillMaxWidth().background(if (centraidDark()) Color(0xFF2B2D31) else Color(0xFFE6E8EC)).testTag("block-actions")) {
-            RoomHairline(startIndent = 0.dp)
-            Row(Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 2.dp)) {
-                pills.actions.forEach { action ->
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .heightIn(min = KitGeometry.ROW_MIN)
-                            .clickable(enabled = action.enabled) { onTap(action.selector_id) }
-                            .semantics {
-                                role = Role.Button
-                                contentDescription = action.label
-                                selected = action.primary
-                            }
-                            .testTag(action.selector_id.ifEmpty { "key" }),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CentraidIcon(iconKey = action.icon, tint = if (action.primary) appAccent().fill else Surface.ink, size = 22.dp)
-                    }
+        val focus = LocalFocusManager.current
+        KeyboardToolbar(modifier.testTag("block-actions")) {
+            pills.actions.forEach { action ->
+                Box(
+                    Modifier
+                        .size(KitGeometry.ROW_MIN)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(enabled = action.enabled) { onTap(action.selector_id) }
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = action.label
+                            selected = action.primary
+                        }
+                        .testTag(action.selector_id.ifEmpty { "key" }),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CentraidIcon(iconKey = action.icon, tint = if (action.primary) appAccent().fill else Surface.ink, size = 18.dp)
                 }
+            }
+            Box(
+                Modifier
+                    .size(KitGeometry.ROW_MIN)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { focus.clearFocus() }
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = KitWords.NOTE_HIDE_KEYBOARD
+                    }
+                    .testTag("keyboard-hide"),
+                contentAlignment = Alignment.Center,
+            ) {
+                CentraidIcon(iconKey = "KeyboardHide", tint = Surface.ink, size = 18.dp)
             }
         }
         return

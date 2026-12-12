@@ -625,7 +625,7 @@ struct NoteEditorCanvasView: View {
     }
 
     private var formattingBar: some View {
-        HStack(spacing: 0) {
+        KitKeyboardToolbar {
             formatButton(action: .checklist, iconKey: "ListChecks", label: KitWords.NOTE_FORMAT_CHECKLIST)
             Spacer()
             Menu {
@@ -654,13 +654,6 @@ struct NoteEditorCanvasView: View {
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 2)
-        .background(Surface.card, in: Capsule())
-        .overlay(Capsule().strokeBorder(Surface.border, lineWidth: 1))
-        .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
-        .padding(.horizontal, CentraidGeometry.pageMargin)
-        .padding(.vertical, 6)
     }
 
     private func textKey(_ glyph: String, _ label: String, _ identifier: String, press: @escaping () -> Void) -> some View {
