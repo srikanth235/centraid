@@ -1272,6 +1272,105 @@ mod tests {
     }
 
     #[test]
+    fn pre_commit_rejects_planning_paths_from_the_index() {
+        let fixture = tempfile::tempdir().expect("fixture");
+        let root = fixture.path();
+        git(root, &["init", "-q"]);
+        git(root, &["config", "core.hooksPath", "/dev/null"]);
+        let hook = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.githooks/pre-commit");
+        let run = |arguments: &[&str]| {
+            Command::new("sh")
+                .arg(&hook)
+                .args(arguments)
+                .current_dir(root)
+                .output()
+                .expect("run hook")
+        };
+        let stage = |name: &str| {
+            let path = root.join(name);
+            fs::create_dir_all(path.parent().expect("parent")).expect("parent directories");
+            fs::write(&path, format!("fixture {name}\n")).expect("fixture file");
+            git(root, &["add", "--", name]);
+        };
+        for name in [
+            "contracts/query-plan-allowlist.json",
+            "native/libcore.a",
+            "docs/archive-notes/plan",
+            "rename source.txt",
+        ] {
+            stage(name);
+        }
+        assert!(run(&[]).status.success());
+        git(
+            root,
+            &[
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-qm",
+                "fixture",
+            ],
+        );
+        for name in [
+            "plan/a.md",
+            "Plans/a.md",
+            "docs with spaces/ARCHIVE/draft with spaces.md",
+            "docs/aRcHiVeS/a.md",
+            "PLANS/quoted \"name\".md",
+        ] {
+            stage(name);
+            fs::remove_file(root.join(name)).expect("remove only worktree copy");
+            let output = run(&[]);
+            assert!(!output.status.success(), "staged {name} was accepted");
+            assert!(String::from_utf8_lossy(&output.stderr).contains("planning directory refused"));
+            git(root, &["rm", "--cached", "-q", "--", name]);
+        }
+        fs::create_dir_all(root.join("nested/ARCHIVES")).expect("rename directory");
+        git(
+            root,
+            &["mv", "rename source.txt", "nested/ARCHIVES/renamed.txt"],
+        );
+        assert!(!run(&[]).status.success());
+        git(
+            root,
+            &["mv", "nested/ARCHIVES/renamed.txt", "rename source.txt"],
+        );
+        assert!(run(&[]).status.success());
+        stage("plans/legacy.md");
+        git(
+            root,
+            &[
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "-c",
+                "commit.gpgsign=false",
+                "commit",
+                "-qm",
+                "legacy fixture",
+            ],
+        );
+        assert!(run(&[]).status.success());
+        assert!(!run(&["--all"]).status.success());
+        fs::remove_file(root.join("plans/legacy.md")).expect("remove legacy file");
+        std::os::unix::fs::symlink("missing-target", root.join("plans/legacy.md"))
+            .expect("change legacy file type");
+        git(root, &["add", "plans/legacy.md"]);
+        assert!(!run(&[]).status.success());
+        git(root, &["rm", "-q", "-f", "plans/legacy.md"]);
+        assert!(run(&[]).status.success());
+        stage("docs/.env");
+        let output = run(&[]);
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("secret file refused"));
+    }
+
+    #[test]
     fn pre_commit_reports_a_scanner_failure_instead_of_treating_it_as_no_match() {
         let fixture = tempfile::tempdir().expect("fixture");
         let root = fixture.path().join("repo");

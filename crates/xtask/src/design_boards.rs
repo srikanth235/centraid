@@ -161,7 +161,7 @@ pub const MOCKUPS: &str = "design/mockups";
 const CANVAS: &str = "canvas.json";
 const TOKENS_CSS: &str = "tokens.css";
 const RULES_BOARD: &str = "DesignRules.dc.html";
-const WORDING: &str = ".claude/skills/design/wording.md";
+const WORDING: &str = "copy/never-words.json";
 
 /// The owner's dated log keeps the words the rulings retired.
 const WORDS_EXEMPT: &[&str] = &["Decisions.dc.html"];
@@ -201,7 +201,7 @@ const COLOUR_NAMES: &[&str] = &[
     "khaki", "lavender",
 ];
 
-/// The words the rulings retired, besides the "Never" column of `wording.md`.
+/// The words the rulings retired, besides `copy/never-words.json`.
 const RETIRED: &[&str] = &[
     "Agenda",
     "Todo",
@@ -816,33 +816,42 @@ fn twin_text(flat: &str, twins: &BTreeSet<String>) -> Result<String, String> {
 // Words
 // ---------------------------------------------------------------------------
 
-/// The "Never" column of the Say/Never table in `wording.md`.
-fn never_words(wording: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut in_table = false;
-    for line in wording.lines() {
-        let cells: Vec<&str> = line.split('|').map(str::trim).collect();
-        if cells.len() >= 4 && cells[1] == "Say" && cells[2] == "Never" {
-            in_table = true;
-            continue;
-        }
-        if !in_table {
-            continue;
-        }
-        if !line.starts_with('|') {
-            break;
-        }
-        if cells.len() < 4 || cells[1].starts_with("---") {
-            continue;
-        }
-        for item in cells[2].split(',') {
-            let item = item.trim();
-            if !item.is_empty() {
-                out.push(item.to_owned());
-            }
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WordPolicy {
+    say: String,
+    never: Vec<String>,
+}
+
+fn never_words(source: &str) -> Result<Vec<String>> {
+    let rows: Vec<WordPolicy> =
+        serde_json::from_str(source).context("parse copy/never-words.json")?;
+    anyhow::ensure!(!rows.is_empty(), "copy policy has no rows");
+    let mut words = Vec::new();
+    let mut seen = BTreeSet::new();
+    for row in rows {
+        anyhow::ensure!(
+            !row.say.trim().is_empty(),
+            "copy policy has an empty preferred word"
+        );
+        anyhow::ensure!(
+            !row.never.is_empty(),
+            "copy policy has no forbidden words for {}",
+            row.say
+        );
+        for word in row.never {
+            anyhow::ensure!(
+                !word.trim().is_empty(),
+                "copy policy has an empty forbidden word"
+            );
+            anyhow::ensure!(
+                seen.insert(word.to_ascii_lowercase()),
+                "copy policy repeats {word}"
+            );
+            words.push(word);
         }
     }
-    out
+    Ok(words)
 }
 
 fn find_word(text: &str, phrase: &str) -> bool {
@@ -911,7 +920,9 @@ fn word_problems(shown: &str, never: &[String]) -> Vec<String> {
     }
     for word in never {
         if find_word(shown, word) {
-            out.push(format!("the word \"{word}\", which wording.md says never"));
+            out.push(format!(
+                "the word \"{word}\", which copy/never-words.json forbids"
+            ));
         }
     }
     out
@@ -1058,13 +1069,9 @@ pub fn generate(root: &Path, tokens: &Tokens) -> Result<Generated> {
         .filter(|n| matches!(page(n).as_str(), "light" | "parts"))
         .cloned()
         .collect();
-    let never = std::fs::read_to_string(root.join(WORDING))
-        .map(|text| never_words(&text))
-        .unwrap_or_default();
-    if never.is_empty() {
-        out.problems
-            .push(format!("{WORDING}: no Say/Never table found"));
-    }
+    let never = never_words(
+        &std::fs::read_to_string(root.join(WORDING)).with_context(|| format!("read {WORDING}"))?,
+    )?;
     let (all_hexes, core_hexes) = token_hexes(tokens);
     for name in &sources {
         let path = format!("{MOCKUPS}/{name}");

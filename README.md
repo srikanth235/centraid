@@ -1,143 +1,23 @@
 # Centraid
 
-**Personal software. Your data. Your devices.**
+Personal software. Your data. Your devices.
 
-Centraid is a personal, local-first **superapp**: one shell wrapping many first-party apps over one **vault** — a shared personal ontology where your people, money, documents and plans live once. In v0 that vault lives on your **phone**, which is its sole authority and sole writer, and a machine you control — your laptop, a VPS, a NAS — runs a **gateway** that holds an encrypted backup it cannot read. Recovery is 24 words. There is no account, no subscription and no Centraid-operated service ([#1029](https://github.com/srikanth235/centraid/issues/1029), [scope amendment 2026-09-21](https://github.com/srikanth235/centraid/issues/1029#issuecomment-5755559795), [#1080](https://github.com/srikanth235/centraid/issues/1080)).
+Centraid is solo-maintained; support is best-effort, with no SLA. Discuss [contributions](CONTRIBUTING.md) before sending large changes. Report security vulnerabilities privately. [MIT](LICENSE).
 
-[Docs](https://centraid.dev/docs/) · [Agents map](AGENTS.md) · [Contributing](CONTRIBUTING.md)
+The [agent router](AGENTS.md) names the executable checks. Read these only when the named boundary is relevant:
 
-## Maintainer and support (F4)
-
-Centraid is **solo-maintained**. Coding agents do much of the implementation; review and release confidence are the scarce resources.
-
-| Expectation | Reality |
+| Trigger | Boundary or decision |
 | --- | --- |
-| Issue response | Best-effort; no SLA. Bugs with clear repro and security reports jump the queue. |
-| Feature requests | Prefer a focused [proposal](.github/ISSUE_TEMPLATE/proposal.yml); large unsolicited PRs may close. |
-| Fastest support | Read the repository guides, then file a **bug**. Report security issues privately, not as public issues. |
-| Contributing | [CONTRIBUTING.md](CONTRIBUTING.md) — one focused change, linked issue, test evidence. |
-
-## What it does
-
-- **First-party apps** — declarations for the first-party apps live in [`crates/domain`](crates/domain). An app holds no database of its own and reads and writes the vault through typed commands.
-- **The phone is the vault** — the Rust core on your phone holds `vault.db` and is its only writer. It works fully offline because there is nothing to be offline _from_.
-- **Backed up to hardware you own** — every gateway you pair holds a sealed copy of the vault and of every photograph, video and file in it, and can open none of it: no key, no plaintext, no schema. The phone reaches it over HTTPS straight to the machine, pinning the certificate the gateway's QR names; on an iPhone the system keeps uploading while Centraid is closed. Pair by scanning a QR the gateway prints.
-- **Recoverable from 24 words** — every key derives from one BIP39 phrase. A fresh install plus the phrase brings the vault back. There is no kit file, no password and no escrow.
-- **Nothing hosted** — no account, no subscription, no Centraid-operated service, no sharing plane. See the [scope amendment of 2026-09-21](https://github.com/srikanth235/centraid/issues/1029#issuecomment-5755559795).
-
-## How it works (30 seconds)
-
-```
-   phone (SwiftUI/Compose)
-   core via core-ffi
- ┌───────────────────────── the vault, and its only writer ─────────────────────┐
- │  vault: vault.db, the one writable connection, typed commands,            │
- │         custody, and the backup plane — snapshot, tree, state, staging        │
- │  apps: photos · notes · docs · people · locker · calendar · reminders · money │
- │        · health                                                              │
- │  blobs: the content store       identity: 24 words → every key               │
- └──────────────────────────────────────────────────────────────────────────────┘
-        │  uploads sealed parts: it DIALS, and accepts nothing
-        │  HTTPS straight to the gateway, its certificate pinned at pairing
-        ▼
- ┌──────── centraid-gateway, on a machine you control (laptop, VPS, NAS) ───────┐
- │  a blind store: sealed parts under names it cannot invert, the head under a  │
- │  compare-and-set, the writer epoch, purge and scrub                          │
- └──────────────────────────────────────────────────────────────────────────────┘
-```
-
-- **Apps are crates**: a read plane of queries as pure folds over paged reads, and an action table whose writes are the vault's typed commands. An app crate holds no SQL and no connection; SQL is confined to the vault, ontology and search crates and the app kit by a gate rule.
-- **The gateway is a protocol, not a program**: [`crates/gateway`](crates/gateway)'s `rules` hold every decision with no I/O, with a conformance suite that runs in memory and over the wire, and the server is one adapter over them.
-- **The phone opens nothing**: `no-listening-socket` is a structural gate rule, and it refuses a listener or an accept anywhere but the gateway's one serve file.
-
-## Get started
-
-Prereqs: a Rust toolchain (the version is pinned in [`rust-toolchain.toml`](rust-toolchain.toml)); [Bun](https://bun.sh) for the docs and home static sites; a JDK and the Android SDK or Xcode for the mobile shells ([mobile/README.md](mobile/README.md)).
-
-```sh
-# the gateway: mints its identity, listens on 8443, and prints a pairing QR
-cargo run -p centraid-gateway --bin centraid-gateway -- serve --data-dir ./gw-data
-
-# another QR, beside a running serve
-cargo run -p centraid-gateway --bin centraid-gateway -- pair --data-dir ./gw-data
-```
-
-Scan the QR from a phone build, then compare the safety number the phone shows with the `safety` line `serve` prints once it pairs. A QR admits one phone's vault, once, within a day, so a second phone needs a second `pair`.
-
-## Layout
-
-| Path | What it is |
-| --- | --- |
-| `crates/` | The Rust core: the identity model, the vault and its backup plane, the ontology, the gateway protocol and its one deployment, the byte plane, the domain app plane, the five-symbol C ABI, the protobuf schema workspace and the `xtask` gate. |
-| `contracts/` | The layer every language reads: the DDL of a new vault and the list of its commands, the migration ladder, the screen fixtures, the crypto vectors and the query-plan allowlist. |
-| `mobile/` | The C ABI binding, the Jetpack Compose shell, the SwiftUI shell, and the Maestro flows. **The only shell.** |
-| `scripts/` | The static landing site, blank docs route, gateway installer, and small maintenance scripts. |
-| `design/` | The design source: `tokens.toml` (every value), `icons.toml`, the fonts and the mockups. `cargo xtask design` generates the shells' tables, the sites' sheet and the dark mockups from it, and the gate fails on drift. |
-| `copy/` | `chat.json`, the assistant's turn sentences; no code reads it yet. |
-| `deploy/` | The container images, the OS service units and the installer. |
-
-## Gateway install
-
-The gateway is the `centraid-gateway` binary, on any machine you control; [deploy/README.md](deploy/README.md) is the whole story.
-
-- **VPS / Linux:** [`deploy/vps/install.sh`](deploy/vps/install.sh) verifies the release's `SHA256SUMS` and the binary's identity stamp before installing, and never installs an OS service silently (`--with-service` prints the commands; `--yes` writes the unit; enabling is left to you). From a checkout, run `scripts/install-gateway.sh`. A remote bootstrap must set `CENTRAID_REF` to a full 40-character commit SHA; it refuses branch and tag names.
-- **Service units:** `centraid-gateway install` writes a systemd user unit or a macOS LaunchAgent and never enables it (`--dry-run` writes nothing). No credential goes in any unit: the gateway is blind, and its data directory holds nothing that opens a vault.
-- **Docker:** run on the host's network and mount durable storage at the data directory — a bare run loses the gateway's identity with the container, and every paired phone then refuses its replacement. The phone dials the addresses the pairing QR lists, which a container's own network would not make reachable.
-
-**Nothing goes in front of it.** The phone opens HTTPS straight to the gateway and pins the certificate the gateway minted, so there is no reverse proxy, no TLS termination, no domain and no certificate authority; a port forward or a VPN is how a gateway away from home is reached.
-
-## Build / check
-
-The tree is gated by **one command**, and it is the entrypoint CI runs:
-
-```sh
-cargo xtask gate --profile local      # the edit-run loop
-cargo xtask gate --profile pr         # what every pull request satisfies
-cargo xtask gate --profile nightly    # pr + backup volume tests
-cargo xtask gate --profile mobile-jvm # the Kotlin JVM suites and the generated-artifact drift check
-cargo xtask rules                     # the structural rules alone
-cargo xtask repo-root                 # which tree the path-based rules will scan
-```
-
-**Give every worktree its own `CARGO_TARGET_DIR`** — sharing one silently hands generated Rust between them (`.claude/skills/stack/rust/centraid.md`, Pitfalls).
-
-The product's binaries:
-
-```sh
-# a gateway
-cargo run -p centraid-gateway --bin centraid-gateway -- serve    --data-dir ./gw-data
-cargo run -p centraid-gateway --bin centraid-gateway -- pair     --data-dir ./gw-data
-cargo run -p centraid-gateway --bin centraid-gateway -- pairings --data-dir ./gw-data
-cargo run -p centraid-gateway --bin centraid-gateway -- scrub    --data-dir ./gw-data
-cargo run -p centraid-gateway --bin centraid-gateway -- health   --data-dir ./gw-data
-cargo run -p centraid-gateway --bin centraid-gateway -- install  --data-dir ./gw-data --dry-run
-
-# the operator's binary
-cargo run -p centraid -- doctor --data-dir ./gw-data --json   # read-only, lock-free
-```
-
-The vault itself has no CLI: it lives on the phone, and every verb that used to reach it — `seat`, `pair`, `backup`, `export`, `recover`, `native-host` — went with the seat plane.
-
-The full verb table, with what each one's state is in this build, is [`crates/centraid/README.md`](crates/centraid/README.md#subcommands).
-
-The shells:
-
-```sh
-cd mobile && ./gradlew mobileJvm                    # the shared module's JVM suites + the drift check
-cd mobile && ANDROID_HOME=… ./gradlew -Pcentraid.android=true :androidApp:assembleDebug
-bun install
-```
-
-iOS needs an Apple toolchain and is an owner hand-off — the exact commands are in [`mobile/README.md`](mobile/README.md).
-
-The retired TypeScript test and lint toolchain is not part of this checkout. For Rust changes, use `cargo fmt --all -- --check`, the relevant crate tests and `cargo xtask gate --profile local`; the pre-push CI entrypoint is `cargo xtask gate --profile pr`. Documentation-site changes use `bun install --frozen-lockfile && bun run docs:build && bun run docs:smoke`. Mobile changes also run `cargo xtask gate --profile mobile-jvm`.
-
-## Documentation
-
-The public [docs route](https://centraid.dev/docs/) is blank. Its build and hosting entrypoint remains in [`scripts/docs-site`](scripts/docs-site/).
-
-[AGENTS.md](AGENTS.md) maps the durable docs agents and humans use to orient in this repo.
-
-## License
-
-[MIT](LICENSE).
+| C allocator ownership, timeout outputs, dangling handles | [C caller traps](crates/core-ffi/CONTRACT.md) |
+| Comparing independent goldens or captured DST answers | [Fixture provenance](contracts/README.md) |
+| Records/blob separation, young-object GC, catalog continuity | [Backup decisions](contracts/backup/spec.md) |
+| GitHub required-check rename, cross-worktree gate roots, Cargo feature rebuilds | [Gate boundaries](crates/xtask/README.md) |
+| A gateway behind Docker/NAT or surviving logout | [Gateway operation](deploy/gateway/README.md) |
+| Native core appears stale, JNA loads on desktop but fails on Android, Xcode source missing | [Mobile toolchains](mobile/README.md) |
+| Paid training, AWS quotas, secrets or independent gold | [Training boundary](experiments/adapter-train/README.md) and [AWS operations](experiments/adapter-train/RUNBOOK.md) |
+| Redistributing Qwen tokenizer assets | [Tokenizer provenance](crates/datagen/README.md) |
+| Replacing Instrument Sans Book or matching a native font name | [Font provenance](design/fonts/README.md) |
+| Changing the static-site build entrypoint used by Cloudflare | [Public deployment](scripts/docs-site/README.md) |
+| Scope reversals, sole phone writer, blind gateway privacy | [Product decisions](.claude/skills/product/SKILL.md) |
+| Board taste, empty-state copy and native gesture defaults | [Design decisions](.claude/skills/design/SKILL.md) |
+| SQLite REPLACE accounting, JSON map ordering, macOS executable assessment | [Implementation traps](.claude/skills/stack/SKILL.md) |

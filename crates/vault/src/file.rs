@@ -1169,10 +1169,8 @@ impl Vault {
     ///
     /// A last [`Self::close`] checkpoints too (#1080 returned the vault to
     /// SQLite's checkpoint default), but it cannot say so when it fails, and a
-    /// process whose ARTIFACT IS THE FILE needs to know: trap #2 of
-    /// `.claude/skills/stack/sqlite/centraid.md` — "copying only `vault.db` without its
-    /// `-wal` and `-shm`" — is `seed-demo-vault` leaving rows in a `-wal` that
-    /// `mobile/scripts/demo-vault.sh` then dropped. So the log is checkpointed
+    /// process whose ARTIFACT IS THE FILE needs to know: copying only `vault.db`
+    /// without its sidecars can drop committed rows. So the log is checkpointed
     /// `TRUNCATE` here, which folds every frame into the database, and the
     /// connection is closed after it.
     pub fn finish(self) -> Result<()> {
@@ -1422,9 +1420,7 @@ mod tests {
 
     /// THE DURABILITY HALF, AND TRAP #2 (#1080). A last close folds the WAL
     /// into the file, so the `.db` alone carries every committed row — a copy
-    /// of it without its sidecars is the whole vault, which is the copy
-    /// `.claude/skills/stack/sqlite/centraid.md` records going wrong while closes left
-    /// the `-wal` behind on purpose.
+    /// of it without its sidecars is the whole vault.
     #[test]
     fn a_last_close_folds_the_wal_into_the_file() {
         let dir = scratch();

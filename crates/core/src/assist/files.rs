@@ -1025,9 +1025,18 @@ mod tests {
 
     #[test]
     fn a_model_the_release_cannot_use_is_an_update_needed_with_the_whole_bundle_to_fetch() {
+        let published = tempfile::tempdir().expect("published assets");
+        let manifest = ModelManifest {
+            current: make_bundle(
+                write_asset(published.path(), b"base"),
+                write_asset(published.path(), b"mmproj"),
+                Some(write_asset(published.path(), b"adapter")),
+            ),
+            compatible: Vec::new(),
+        };
         let dir = tempfile::tempdir().expect("tempdir");
         write_asset(dir.path(), b"a-retired-model");
-        let plan = State::default().plan(
+        let plan = State::with_manifest(Some(manifest.clone())).plan(
             dir.path().to_str().unwrap(),
             &wifi(),
             wire::AssistIntent::Status,
@@ -1035,11 +1044,10 @@ mod tests {
         );
         assert_eq!(plan.stand, wire::AssistStand::NeedsModel as i32);
         assert!(plan.update_needed);
-        let current = asset::current_bundle();
-        assert_eq!(plan.offer_bytes, current.base.bytes + current.mmproj.bytes);
+        assert_eq!(plan.offer_bytes, 17);
 
         let empty = tempfile::tempdir().expect("tempdir");
-        let first = State::default().plan(
+        let first = State::with_manifest(Some(manifest)).plan(
             empty.path().to_str().unwrap(),
             &wifi(),
             wire::AssistIntent::Status,

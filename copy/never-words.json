@@ -1,0 +1,99 @@
+[
+  {
+    "say": "backup device",
+    "never": [
+      "gateway",
+      "laptop",
+      "machine",
+      "NAS",
+      "server"
+    ]
+  },
+  {
+    "say": "recovery key",
+    "never": [
+      "24 words",
+      "seed",
+      "phrase",
+      "passphrase"
+    ]
+  },
+  {
+    "say": "QR code (button \"Scan QR code\"), pairing code",
+    "never": [
+      "square",
+      "payload"
+    ]
+  },
+  {
+    "say": "this phone",
+    "never": [
+      "this device"
+    ]
+  },
+  {
+    "say": "photo",
+    "never": [
+      "photograph"
+    ]
+  },
+  {
+    "say": "Tags, tag (one word in every app: Photos, Docs, Notes, Money, Trash)",
+    "never": [
+      "labels"
+    ]
+  },
+  {
+    "say": "backed up",
+    "never": [
+      "synced",
+      "sealed",
+      "drained",
+      "copied to the gateway"
+    ]
+  },
+  {
+    "say": "Try again",
+    "never": [
+      "Retry"
+    ]
+  },
+  {
+    "say": "connect, connected, disconnect (a phone store: Contacts, Calendar, Reminders, Photos, Health on iOS, \"health data\" on Android; named by the phone app's own name)",
+    "never": [
+      "follow",
+      "following",
+      "followed",
+      "sync; camera roll",
+      "health store"
+    ]
+  },
+  {
+    "say": "Import (once, from a file: a statement, a vCard, Markdown, a CSV)",
+    "never": [
+      "Import for a phone store; Connect for a file"
+    ]
+  },
+  {
+    "say": "vault (one per phone; \"Restore my vault\")",
+    "never": [
+      "vaults"
+    ]
+  },
+  {
+    "say": "Records, Photo previews, Photos and files (the three backup classes)",
+    "never": [
+      "thumbnails",
+      "originals",
+      "chunks",
+      "tree"
+    ]
+  },
+  {
+    "say": "backed up, not backed up yet (a photo no backup device holds whole)",
+    "never": [
+      "held whole",
+      "unreplicated"
+    ]
+  }
+]

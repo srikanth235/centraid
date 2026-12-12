@@ -246,6 +246,7 @@ pub fn all(root: &Path) -> Vec<RuleReport> {
         single_test_harness(root),
     ]
     .into_iter()
+    .chain(crate::policy_rules::all(root))
     .chain(crate::native_rules::all(root))
     .chain(crate::ddl_rules::all(root))
     .chain(crate::lists::all(root))

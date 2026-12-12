@@ -183,7 +183,7 @@ fn an_old_phone_learns_it_moved_at_its_first_contact() {
 }
 
 /// **A CLAIM THAT LANDED AND AN INSTALL THAT FAILED IS SAID AS BOTH, AND THE NEXT RESTORE FINISHES
-/// IT** (`RestoreUnfinished`, `.claude/skills/backup/harness.md`). The debug-only marker file in the
+/// IT** (`RestoreUnfinished`). The debug-only marker file in the
 /// shelf fails the install on the phone's own disk; the claim on the gateway is real.
 #[test]
 fn a_claim_that_landed_with_the_install_refused_is_unfinished_and_a_second_restore_finishes_it() {

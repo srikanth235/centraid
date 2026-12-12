@@ -1,5 +1,5 @@
 //! `cargo xtask model-fake <update|needed>`: stage what a debug build needs to draw Chat's model
-//! boards on a real phone (`.claude/skills/assistant/debug-states.md`). Nothing is served: the
+//! boards on a real phone. Nothing is served: the
 //! phone's model states come from the files in its models directory read against the manifest
 //! the build carries, not from a fetch, so a staged directory (and, for a newer bundle than the
 //! one on the phone, a manifest the debug core reads) is the honest way to produce them.
@@ -139,12 +139,14 @@ pub fn run(root: &Path, condition: &str, out: Option<PathBuf>, bytes: u64) -> Re
     println!("staged {} under {}", condition, staged.out.display());
     println!("models directory: {}", staged.models.display());
     if let Some(manifest) = &staged.manifest {
-        println!("debug model manifest: {}", manifest.display());
+        println!("CENTRAID_DEV_MODEL_MANIFEST={}", manifest.display());
     }
     if let Some(script) = &staged.script {
-        println!("debug chat script: {}", script.display());
+        println!("CENTRAID_DEV_CHAT_SCRIPT={}", script.display());
     }
-    println!("next: .claude/skills/assistant/debug-states.md");
+    println!(
+        "next: mobile/scripts/ios-model-state.sh --help; set CENTRAID_DEBUG_MODEL_MANIFEST only in a debug build"
+    );
     Ok(())
 }
 

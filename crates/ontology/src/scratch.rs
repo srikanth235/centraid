@@ -1,8 +1,7 @@
 //! Where a test or a generator keeps a file it will throw away.
 //!
 //! A vault is never opened in place from a committed path: opening one writes a
-//! `-wal` sidecar and a checkpoint folds that back into the file
-//! (`.claude/skills/stack/sqlite/centraid.md`). So
+//! `-wal` sidecar and a checkpoint folds that back into the file. So
 //! whoever needs a vault makes a directory of their own, here.
 
 use std::path::{Path, PathBuf};
