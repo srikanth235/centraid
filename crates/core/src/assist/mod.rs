@@ -10,6 +10,7 @@ pub mod files;
 #[cfg(debug_assertions)]
 pub mod mock;
 mod query;
+pub mod starters;
 pub mod store;
 
 use std::collections::BTreeMap;
@@ -509,12 +510,14 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
             let facts = files::Facts::of(asked.facts.as_ref());
             let intent =
                 wire::AssistIntent::try_from(asked.intent).unwrap_or(wire::AssistIntent::Status);
-            Ok(response(wire::assist_response::Kind::Plan(hub.files.plan(
+            let mut plan = hub.files.plan(
                 &asked.models_dir,
                 &facts,
                 intent,
                 files::Data::of(asked.mobile_data),
-            ))))
+            );
+            plan.busy = hub.turn_running();
+            Ok(response(wire::assist_response::Kind::Plan(plan)))
         }
         K::Finished(asked) => {
             let facts = files::Facts::of(asked.facts.as_ref());
@@ -545,8 +548,32 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
                 .into_iter()
                 .map(|s| s.text)
                 .collect();
+            let starters = if scope.is_none() {
+                let zone = if asked.zone.is_empty() {
+                    "UTC"
+                } else {
+                    asked.zone.as_str()
+                };
+                handle
+                    .with_vault(|vault| {
+                        let now = vault.clock().now_ms();
+                        Ok(vault
+                            .read(|connection| Ok(starters::starters(connection, now, zone)))?)
+                    })
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|s| wire::AssistStarter {
+                        title: s.title,
+                        question: s.question,
+                        meta: s.meta,
+                        app: s.app,
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
             Ok(response(wire::assist_response::Kind::Suggestions(
-                wire::AssistSuggestions { prompts },
+                wire::AssistSuggestions { prompts, starters },
             )))
         }
     }
@@ -743,6 +770,7 @@ fn send(
     let ocr_lines = &resolved_attachments.ocr_lines;
 
     let mut read_ran = false;
+    let mut read_apps: Vec<String> = Vec::new();
     let outcome = engine.run_turn(
         model.as_ref(),
         &door,
@@ -755,6 +783,14 @@ fn send(
         &mut |event| match event {
             TurnEvent::Activity { app, op } => {
                 read_ran = true;
+                if !centraid_domain::catalogue::ACTIONS
+                    .iter()
+                    .any(|action| action.name() == op)
+                    && centraid_vault::roster::is_app(&app)
+                    && !read_apps.contains(&app)
+                {
+                    read_apps.push(app.clone());
+                }
                 emit(
                     handle,
                     session_id,
@@ -818,14 +854,14 @@ fn send(
                 refusal: None,
                 notice: None,
                 cards: cards.clone(),
+                apps: read_apps.clone(),
             };
             let saved = store::save(
                 handle,
                 &store::Turned {
                     key: &format!("thread.save_turn:{session_id}:{turn_id}"),
                     thread: thread.as_deref(),
-                    replace_last: false,
-                    branch_last: branch.is_some(),
+                    revise_last: branch.is_some(),
                     append_to: None,
                     scope: scope.as_deref(),
                     question: text.trim(),
@@ -1053,14 +1089,14 @@ fn chip_tap(handle: &Handle, asked: &wire::AssistChipTapRequest) -> Result<wire:
             refusal: None,
             notice: None,
             cards: cards.clone(),
+            apps: Vec::new(),
         };
         let saved = store::save(
             handle,
             &store::Turned {
                 key: &format!("thread.save_turn:{session_id}:{turn_id}:{tap_key}"),
                 thread: Some(&thread),
-                replace_last: !is_show_more,
-                branch_last: false,
+                revise_last: !is_show_more,
                 append_to: is_show_more.then(|| slot.last_ordinal.load(Ordering::SeqCst)),
                 scope: state.scope_app.as_deref(),
                 question: &turn.user,
@@ -1069,10 +1105,12 @@ fn chip_tap(handle: &Handle, asked: &wire::AssistChipTapRequest) -> Result<wire:
                 checkpoint: Some(&checkpoint),
             },
         );
-        if pending.is_some()
-            && let Some(saved) = &saved
-        {
-            bind_saved_proposal(&mut state, saved, &text);
+        if let Some(saved) = &saved {
+            slot.last_ordinal
+                .store(saved.assistant_ordinal, Ordering::SeqCst);
+            if pending.is_some() {
+                bind_saved_proposal(&mut state, saved, &text);
+            }
         }
         slot.last_saved.store(saved.is_some(), Ordering::SeqCst);
     }
@@ -1192,12 +1230,16 @@ fn confirm(handle: &Handle, asked: &wire::AssistConfirmRequest) -> Result<wire::
         && slot.last_saved.load(Ordering::SeqCst)
         && let Some(thread) = locked(&slot.thread).clone()
     {
+        let steps = settled_steps(&proposal, &committed.undo);
         store::settle(
             handle,
             &thread,
             &format!("thread.settle_proposal:{}:{word}", asked.pending_id),
-            word,
-            &line,
+            &store::Settling {
+                outcome: word,
+                text: &line,
+                steps: if word == "applied" { &steps } else { &[] },
+            },
             &locked(&slot.state).to_checkpoint(),
             slot.last_ordinal.load(Ordering::SeqCst),
         );
@@ -1209,6 +1251,40 @@ fn confirm(handle: &Handle, asked: &wire::AssistConfirmRequest) -> Result<wire::
         line,
         committed.undo,
     ))
+}
+
+/// The item an inverse acts on: its `id`, or the first item of the revision receipt it restores.
+fn inverse_target(inverse: &wire::AssistUndo) -> Option<String> {
+    let text = |name: &str| match inverse.input.get(name)?.kind.as_ref()? {
+        wire::value::Kind::Text(text) => Some(text.clone()),
+        _ => None,
+    };
+    if let Some(id) = text("id") {
+        return Some(id);
+    }
+    ["items", "trash_items"].into_iter().find_map(|name| {
+        let rows: Vec<serde_json::Value> = serde_json::from_str(&text(name)?).ok()?;
+        rows.first()?.get("id")?.as_str().map(str::to_owned)
+    })
+}
+
+/// The verb of each write a confirmed proposal made and the item it touched, from the inverse of
+/// each (which names it), in the order of the steps.
+fn settled_steps(
+    proposal: &centraid_assist::state::Proposal,
+    undo: &[wire::AssistUndo],
+) -> Vec<(String, Option<String>)> {
+    proposal
+        .calls
+        .iter()
+        .enumerate()
+        .map(|(at, call)| {
+            let (_, _, command) = door::resolve_op(&call.op);
+            let verb = command.split('.').nth(1).unwrap_or(&command).to_owned();
+            let entity = undo.get(at).and_then(inverse_target);
+            (verb, entity)
+        })
+        .collect()
 }
 
 fn dismiss(handle: &Handle, asked: &wire::AssistDismissRequest) -> Result<wire::AssistResponse> {
@@ -1242,8 +1318,11 @@ fn dismiss(handle: &Handle, asked: &wire::AssistDismissRequest) -> Result<wire::
                 handle,
                 &thread,
                 &format!("thread.settle_proposal:{}:dismissed", asked.pending_id),
-                "dismissed",
-                "Not done.",
+                &store::Settling {
+                    outcome: "dismissed",
+                    text: "Not done.",
+                    steps: &[],
+                },
                 &locked(&slot.state).to_checkpoint(),
                 slot.last_ordinal.load(Ordering::SeqCst),
             );

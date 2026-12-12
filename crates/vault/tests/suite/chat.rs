@@ -544,51 +544,143 @@ fn a_refusal_never_quotes_what_was_said() {
     assert_eq!(count(&w, "SELECT count(*) FROM action_key", &[]), 0);
 }
 
+fn revise(w: &World, thread: &str, question: &str, answer: Value) -> Value {
+    let mut input = turn_input(Some(thread), question, answer);
+    input["revise_last"] = json!(true);
+    w.ok("thread.save_turn", input)
+}
+
 #[test]
-fn an_in_place_correction_replaces_the_last_turn_and_only_that_one() {
-    let w = world("chat_retry");
+fn asking_the_last_question_again_keeps_the_old_exchange_as_an_earlier_version() {
+    let w = world("chat_revise");
     let thread = chat(&w, "first");
     turn(&w, Some(&thread), "second", answered("two"));
-    let mut again = json!({ "thread_id": thread, "replace_last": true,
-        "turn": { "question": { "text": "replacement" }, "answer": answered("two, again") } });
-    again["turn"]["question"]["attachments"] =
-        json!([{ "form": "image", "label": "x", "thumbnail_data_uri": PIXEL_A }]);
-    w.ok("thread.save_turn", again);
-    w.vault()
-        .read(|connection| {
-            for (term, expected) in [("second", 0), ("replacement", 1)] {
-                let count = connection.query_row(
-                    "SELECT count(*) FROM ix.search WHERE search MATCH ?1",
-                    [format!("{{scope}}:k_thread AND {{body}}:{term}")],
-                    |row| row.get::<_, i64>(0),
-                )?;
-                assert_eq!(count, expected, "{term}");
-            }
-            Ok(())
-        })
-        .expect("regenerated index");
+    let saved = revise(&w, &thread, "replacement", answered("two, again"));
+    assert_eq!(saved["revises"], 2);
+    assert_eq!(saved["assistant_ordinal"], 5);
+    let more = revise(&w, &thread, "third try", answered("two, thrice"));
+    assert_eq!(more["revises"], 2, "a group is named by its first question");
     assert_eq!(
         count(
             &w,
             "SELECT count(*) FROM message WHERE thread_id = ?1",
             &[&thread]
         ),
-        4
+        8
     );
     assert_eq!(
-        w.one::<String>(
-            "SELECT text FROM message WHERE thread_id = ?1 AND ordinal = 3",
+        count(
+            &w,
+            "SELECT count(*) FROM message WHERE thread_id = ?1 AND role = 'user' AND version_group = 2",
             &[&thread]
         ),
-        "two, again"
+        3
+    );
+    for word in ["second", "replacement", "third"] {
+        assert!(
+            finds(&w, word, &thread),
+            "search finds the version that said {word}"
+        );
+    }
+    assert_eq!(
+        w.vault().recent_chat_exchanges(&thread, false).unwrap(),
+        vec![
+            ("first".to_owned(), "ok".to_owned()),
+            ("third try".to_owned(), "two, thrice".to_owned())
+        ],
+        "the model sees the newest version only"
+    );
+    assert_eq!(
+        w.vault().recent_chat_exchanges(&thread, true).unwrap(),
+        vec![("first".to_owned(), "ok".to_owned())],
+        "a retry sees what came before the whole group"
     );
     assert!(
         w.refused(
             "thread.save_turn",
-            json!({ "replace_last": true,
+            json!({ "revise_last": true,
             "turn": { "question": { "text": "q" }, "answer": answered("a") } })
         )
         .contains("no earlier question")
+    );
+    w.ok("entity.trash", json!({"id": thread}));
+    w.ok("entity.purge", json!({"id": thread}));
+    assert_eq!(count(&w, "SELECT count(*) FROM message", &[]), 0);
+}
+
+#[test]
+fn an_applied_answer_cannot_be_asked_again_and_a_waiting_proposal_is_dismissed_with_it() {
+    let w = world("chat_revise_outcomes");
+    let thread = turn(
+        &w,
+        None,
+        "Set reminder",
+        json!({"outcome":"proposed","text":"Set?"}),
+    )["thread_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    revise(&w, &thread, "Set another", answered("Said no"));
+    assert_eq!(
+        count(
+            &w,
+            "SELECT count(*) FROM message WHERE thread_id = ?1 AND outcome = 'dismissed'",
+            &[&thread]
+        ),
+        1,
+        "the superseded proposal was dismissed in the same commit"
+    );
+    assert_eq!(
+        count(
+            &w,
+            "SELECT count(*) FROM message WHERE thread_id = ?1 AND outcome = 'proposed'",
+            &[&thread]
+        ),
+        0
+    );
+    let again = revise(
+        &w,
+        &thread,
+        "Set again",
+        json!({"outcome":"proposed","text":"Set?"}),
+    );
+    assert_eq!(again["revises"], 0);
+    w.ok(
+        "thread.settle_proposal",
+        json!({"thread_id":thread,"outcome":"applied","text":"Set"}),
+    );
+    let mut input = turn_input(Some(&thread), "Set once more", answered("x"));
+    input["revise_last"] = json!(true);
+    assert!(
+        w.refused("thread.save_turn", input)
+            .contains("already made a change")
+    );
+}
+
+#[test]
+fn the_apps_an_answer_read_are_saved_with_it_in_order() {
+    let w = world("chat_apps");
+    let saved = turn(
+        &w,
+        None,
+        "Who is at lunch?",
+        json!({"outcome":"answered","text":"Ana","apps":["calendar","people"]}),
+    );
+    let thread = saved["thread_id"].as_str().unwrap();
+    assert_eq!(
+        w.one::<String>(
+            "SELECT group_concat(qualifier, ',') FROM message_part WHERE thread_id = ?1 AND part = 'app' AND ordinal = 1",
+            &[thread]
+        ),
+        "calendar,people"
+    );
+    assert!(
+        w.run(
+            "thread.save_turn",
+            json!({"turn":{"question":{"text":"q"},"answer":{"outcome":"answered","text":"a","apps":["nowhere"]}}}),
+        )
+        .status
+            != CommandStatus::Executed
     );
 }
 
@@ -708,76 +800,6 @@ fn a_proposal_settles_once_as_each_of_its_four_outcomes() {
             .contains("Nothing is waiting")
         );
     }
-}
-
-#[test]
-fn branches_keep_only_the_chosen_prefix_and_never_replay_an_action() {
-    let w = world("chat_branch");
-    let saved = w.ok("thread.save_turn", json!({"turn":{
-        "question":{"text":"Photo","attachments":[{"form":"image","label":"pic","thumbnail_data_uri":PIXEL_A}]},
-        "answer":answered("First")}}));
-    let source = saved["thread_id"].as_str().unwrap();
-    turn(
-        &w,
-        Some(source),
-        "Set reminder",
-        json!({"outcome":"proposed","text":"Set?"}),
-    );
-    w.ok(
-        "thread.settle_proposal",
-        json!({"thread_id":source,"outcome":"applied","text":"Set"}),
-    );
-    turn(&w, Some(source), "Later question", answered("Later"));
-    assert!(
-        w.refused("thread.branch", json!({"id":source,"ordinal":2}))
-            .contains("no longer available")
-    );
-    assert!(
-        w.refused("thread.branch", json!({"id":source,"ordinal":99}))
-            .contains("no longer available")
-    );
-    let fork = w.ok("thread.branch", json!({"id":source,"ordinal":3}));
-    let id = fork["id"].as_str().unwrap();
-    assert_ne!(source, id);
-    assert_eq!(
-        count(&w, "SELECT count(*) FROM message WHERE thread_id=?1", &[id]),
-        4
-    );
-    assert_eq!(
-        count(
-            &w,
-            "SELECT count(*) FROM message WHERE thread_id=?1 AND outcome='applied'",
-            &[id]
-        ),
-        1
-    );
-    assert!(!w.vault().chat_proposal_waiting(id).unwrap());
-    assert!(
-        w.vault()
-            .resume_thread(id)
-            .unwrap()
-            .unwrap()
-            .turn_context
-            .is_none()
-    );
-    w.ok("entity.trash", json!({"id":source}));
-    w.ok("entity.purge", json!({"id":source}));
-    assert_eq!(
-        count(
-            &w,
-            "SELECT count(*) FROM message_part WHERE thread_id=?1 AND thumb IS NOT NULL",
-            &[id]
-        ),
-        1
-    );
-    assert_eq!(
-        w.vault().chat_thread(id).unwrap().unwrap().messages.len(),
-        4
-    );
-    assert_eq!(
-        w.vault().recent_chat_exchanges(id, false).unwrap(),
-        vec![("Photo".to_owned(), "First".to_owned())]
-    );
 }
 
 #[test]
@@ -1227,7 +1249,7 @@ fn a_thumbnail_is_kept_while_its_chat_lives_and_released_when_it_is_purged() {
 }
 
 #[test]
-fn a_regenerated_turn_releases_the_thumbnail_it_replaced_as_hashes() {
+fn a_revised_turn_keeps_the_thumbnail_of_the_version_it_came_after() {
     let w = world("chat_regenerate");
     let with = |thumb: &str| {
         json!({ "turn": { "question": { "text": "q", "attachments": [
@@ -1242,18 +1264,28 @@ fn a_regenerated_turn_releases_the_thumbnail_it_replaced_as_hashes() {
     );
     let mut again = with(PIXEL_B);
     again["thread_id"] = json!(thread);
-    again["replace_last"] = json!(true);
+    again["revise_last"] = json!(true);
     let saved = w.ok("thread.save_turn", again);
-    assert_eq!(hashes(&saved["released"]), vec![old.clone()]);
+    assert!(hashes(&saved["released"]).is_empty());
+    assert!(
+        on_disk(&w, &old),
+        "the earlier version still rents its thumbnail"
+    );
+    assert_eq!(
+        count(
+            &w,
+            "SELECT count(*) FROM message_part WHERE part = 'attachment'",
+            &[]
+        ),
+        2
+    );
+    w.ok("entity.trash", json!({"id": thread}));
+    let purged = w.ok("entity.purge", json!({"id": thread}));
+    assert_eq!(hashes(&purged["released"]).len(), 2);
     assert!(
         !on_disk(&w, &old),
-        "the replaced turn's thumbnail file went"
+        "a purge releases every version's thumbnail"
     );
-    let kept: String = w.one(
-        "SELECT thumb FROM message_part WHERE part = 'attachment'",
-        &[],
-    );
-    assert!(on_disk(&w, &kept), "the new one is kept");
 }
 
 // ---------------------------------------------------------------------------------------------

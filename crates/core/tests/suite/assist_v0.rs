@@ -79,7 +79,165 @@ fn v0_locker_scope_is_rejected_on_start_and_suggest() {
         sample
             .assist(Ask::Suggest(wire::AssistSuggestRequest {
                 app: "locker".to_owned(),
+                ..Default::default()
             }))
             .is_err()
     );
+}
+
+const NOW: i64 = 1_795_687_200_000;
+
+fn clocked_phone() -> (tempfile::TempDir, centraid_core::Handle, String) {
+    use centraid_vault::clock::{FixedClock, SeededIds};
+    let dir = tempfile::tempdir().expect("a directory");
+    let handle = common::phone_with(dir.path(), |config| {
+        config.with_clock(
+            Arc::new(FixedClock::at(NOW)),
+            Arc::new(SeededIds::new("starters")),
+        )
+    });
+    let day = centraid_vault::clock::format_iso_ms(NOW)[..10].to_owned();
+    (dir, handle, day)
+}
+
+fn starters(handle: &centraid_core::Handle) -> Vec<wire::AssistStarter> {
+    let answer = handle
+        .call(&wire::Request {
+            kind: Some(wire::request::Kind::Assist(wire::AssistRequest {
+                kind: Some(Ask::Suggest(wire::AssistSuggestRequest {
+                    zone: "UTC".to_owned(),
+                    ..Default::default()
+                })),
+            })),
+        })
+        .expect("suggestions answer");
+    let Some(wire::response::Kind::Assist(assist)) = answer.kind else {
+        panic!("expected an assist answer");
+    };
+    let Some(wire::assist_response::Kind::Suggestions(suggestions)) = assist.kind else {
+        panic!("expected suggestions");
+    };
+    suggestions.starters
+}
+
+/// How many statements the starters ran, counted by the connection.
+fn statements_run(handle: &centraid_core::Handle) -> usize {
+    use centraid_vault::rusqlite::trace::{TraceEvent, TraceEventCodes};
+    use centraid_vault::rusqlite::{Connection, OpenFlags};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let path = handle
+        .with_vault(|vault| Ok(vault.path().to_owned()))
+        .expect("the vault's path");
+    let mut connection =
+        Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).expect("a reader");
+    let seen = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&seen);
+    let _ = connection.trace_v2(
+        TraceEventCodes::SQLITE_TRACE_STMT,
+        Some(move |event: TraceEvent<'_>| {
+            if matches!(event, TraceEvent::Stmt(..)) {
+                counted.fetch_add(1, Ordering::Relaxed);
+            }
+        }),
+    );
+    let _ = centraid_core::assist::starters::starters(&connection, NOW, "UTC");
+    let _ = connection.trace_v2(TraceEventCodes::empty(), None::<fn(TraceEvent<'_>)>);
+    seen.load(Ordering::Relaxed)
+}
+
+#[test]
+fn an_empty_vault_opens_chat_with_four_general_questions_and_never_locker() {
+    let (_dir, handle, _) = clocked_phone();
+    let opened = starters(&handle);
+    assert_eq!(opened.len(), 4);
+    for starter in &opened {
+        assert_eq!(starter.title, starter.question);
+        assert!(!starter.meta.is_empty() && !starter.app.is_empty());
+        assert_ne!(starter.app, "locker");
+    }
+    assert!(
+        statements_run(&handle) <= 6,
+        "bounded statements, however full the vault"
+    );
+}
+
+#[test]
+fn starters_are_what_the_vault_holds_today_then_the_general_questions() {
+    let (_dir, handle, day) = clocked_phone();
+    let run = |name: &str, input: serde_json::Value| {
+        common::command(&handle, name, &input, &format!("{name}-{input}"))
+    };
+    run(
+        "task.add",
+        serde_json::json!({"title":"Pay rent","due":day}),
+    );
+    run(
+        "task.add",
+        serde_json::json!({"title":"Call plumber","due":"2026-01-02"}),
+    );
+    run(
+        "event.propose",
+        serde_json::json!({"title":"Lunch with Ana","starts":format!("{day}T15:30:00.000Z"),"timing":"zoned","zone":"UTC"}),
+    );
+    run(
+        "measurement.log",
+        serde_json::json!({"day":day,"metric":"sleep_min","value":430}),
+    );
+    let account = run(
+        "account.add",
+        serde_json::json!({"title":"Cash","type":"checking","currency":"USD"}),
+    );
+    let category = run("category.add", serde_json::json!({"title":"Eating out"}));
+    for (n, amount) in [-1200, -800].into_iter().enumerate() {
+        run(
+            "txn.add",
+            serde_json::json!({"account_id":account["id"],"category_id":category["id"],"posted_on":day,"amount_minor":amount,"title":"Lunch"}),
+        );
+        let _ = n;
+    }
+    run(
+        "locker.add_item",
+        serde_json::json!({"item_id":"01900000-0000-7000-8000-0000000000a1","type":"passport","title":"Passport","fields":[{"label":"Number","kind":"text","value":"X123"}]}),
+    );
+    let opened = starters(&handle);
+    let said: Vec<_> = opened
+        .iter()
+        .map(|s| (s.title.as_str(), s.meta.as_str(), s.app.as_str()))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("What’s due today?", "2 reminders", "reminders"),
+            ("Lunch with Ana", "Today, 15:30", "calendar"),
+            ("How did I sleep?", "Last 7 nights", "health"),
+            ("Eating out", "This month", "money"),
+        ]
+    );
+    assert_eq!(opened[1].question, "Tell me about Lunch with Ana");
+    assert_eq!(
+        opened[3].question,
+        "What did I spend on Eating out this month?"
+    );
+    assert!(
+        statements_run(&handle) <= 6,
+        "one bounded statement for each part: {}",
+        statements_run(&handle)
+    );
+}
+
+#[test]
+fn an_app_with_nothing_is_skipped_and_the_general_questions_fill_its_place() {
+    let (_dir, handle, day) = clocked_phone();
+    common::command(
+        &handle,
+        "task.add",
+        &serde_json::json!({"title":"Pay rent","due":day}),
+        "task",
+    );
+    let opened = starters(&handle);
+    assert_eq!(opened.len(), 4);
+    assert_eq!(opened[0].app, "reminders");
+    assert_eq!(opened[0].meta, "1 reminder");
+    assert!(opened[1..].iter().all(|s| s.title == s.question));
+    assert!(opened[1..].iter().all(|s| s.app != "locker"), "{opened:?}");
 }

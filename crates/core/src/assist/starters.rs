@@ -1,0 +1,202 @@
+//! THE STARTERS CHAT OPENS WITH (#1294): up to four questions an empty chat offers, read from what
+//! the vault holds today. Fixed reads, one bounded statement each, never the model, never a write
+//! and never Locker: reminders due today or overdue, the next event today, sleep when the phone has
+//! sleep data, and this month's spending when there is any. An app with nothing is skipped, and the
+//! gaps are filled from the general questions, with the app's name for the line under them.
+
+use centraid_domain::apps::{calendar, entity, health, money, reminders};
+use centraid_domain::read::{Args, door::run_on};
+use centraid_vault::rusqlite::Connection;
+use centraid_vault::time::zone::FireZone;
+use std::collections::BTreeMap;
+
+use crate::words;
+
+/// How many starters an empty chat shows.
+pub const STARTERS: usize = 4;
+
+/// What one starter says and sends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Starter {
+    /// What the card says.
+    pub title: String,
+    /// What a tap sends.
+    pub question: String,
+    /// The line under the title.
+    pub meta: String,
+    /// The app it asks about; never Locker.
+    pub app: String,
+}
+
+fn app_name(app: &str) -> &'static str {
+    match app {
+        "reminders" => words::starter_app_reminders(),
+        "calendar" => words::starter_app_calendar(),
+        "people" => words::starter_app_people(),
+        "photos" => words::starter_app_photos(),
+        "notes" => words::starter_app_notes(),
+        "docs" => words::starter_app_docs(),
+        "health" => words::starter_app_health(),
+        "money" => words::starter_app_money(),
+        _ => "",
+    }
+}
+
+fn due(connection: &Connection, day: &str) -> Option<Starter> {
+    let counts = run_on(
+        connection,
+        &reminders::SMART_COUNTS,
+        &Args::new().day("today", day),
+    )
+    .ok()?
+    .rows
+    .into_iter()
+    .next()?;
+    let count = counts.today;
+    (count > 0).then(|| Starter {
+        title: words::starter_due_title().to_owned(),
+        question: words::starter_due_question().to_owned(),
+        meta: if count == 1 {
+            words::starter_due_one().to_owned()
+        } else {
+            words::starter_due_many().replace("{count}", &count.to_string())
+        },
+        app: "reminders".to_owned(),
+    })
+}
+
+fn next_event(
+    connection: &Connection,
+    zone: &FireZone,
+    day: &str,
+    (from, to): (i64, i64),
+    now_ms: i64,
+) -> Option<Starter> {
+    let from_text = centraid_vault::clock::format_iso_ms(from);
+    let to_text = centraid_vault::clock::format_iso_ms(to);
+    let low = centraid_domain::civil::shift_day(day, -7)?;
+    let rows = run_on(
+        connection,
+        &calendar::TODAY_SHORT,
+        &Args::new()
+            .day("day", day)
+            .text("from", from_text.clone())
+            .text("to", to_text.clone())
+            .text("floating_from", format!("{day}T00:00"))
+            .text("floating_to", format!("{day}T23:59"))
+            .text("low", low.as_str().min(from_text.as_str()))
+            .text("high", to_text.as_str().max(&format!("{day}T23:59"))),
+    )
+    .ok()?
+    .rows;
+    let (at_ms, item) = rows
+        .into_iter()
+        .filter(|item| item.at.len() > 10)
+        .filter_map(|item| {
+            let at = centraid_domain::glance::instant_ms(&item.at, zone).ok()?;
+            (at >= now_ms && at < to).then_some((at, item))
+        })
+        .min_by_key(|(at, _)| *at)?;
+    let wall = zone.zoned_parts(at_ms);
+    Some(Starter {
+        question: words::starter_event_question().replace("{title}", &item.title),
+        title: item.title,
+        meta: words::starter_event_meta()
+            .replace("{time}", &format!("{:02}:{:02}", wall.hour, wall.minute)),
+        app: "calendar".to_owned(),
+    })
+}
+
+fn slept(connection: &Connection, day: &str) -> Option<Starter> {
+    let person = run_on(connection, &entity::VAULT_INFO, &Args::new())
+        .ok()?
+        .rows
+        .into_iter()
+        .next()?
+        .self_id;
+    if person.is_empty() {
+        return None;
+    }
+    let from = centraid_domain::civil::shift_day(day, -6)?;
+    let span = run_on(
+        connection,
+        &health::METRIC_SPAN,
+        &Args::new()
+            .text("metric", "sleep_min")
+            .text("person", person)
+            .day("from_day", from)
+            .day("to_day", day),
+    )
+    .ok()?
+    .rows
+    .into_iter()
+    .next()?;
+    (span.days > 0).then(|| Starter {
+        title: words::starter_sleep_title().to_owned(),
+        question: words::starter_sleep_question().to_owned(),
+        meta: words::starter_sleep_meta().to_owned(),
+        app: "health".to_owned(),
+    })
+}
+
+fn spent(connection: &Connection, day: &str) -> Option<Starter> {
+    let rows = run_on(
+        connection,
+        &money::CATEGORY_AMOUNTS,
+        &Args::new()
+            .text("account", "")
+            .text("from_day", format!("{}-01", day.get(..7)?))
+            .text("to_day", day),
+    )
+    .ok()?
+    .rows;
+    let mut spending: BTreeMap<String, i64> = BTreeMap::new();
+    for row in rows.into_iter().filter(|row| row.total_minor < 0) {
+        *spending.entry(row.category).or_default() += -row.total_minor;
+    }
+    let (top, _) = spending.into_iter().max_by_key(|(_, total)| *total)?;
+    let category = run_on(
+        connection,
+        &money::CATEGORY_BY_ID,
+        &Args::new().text("id", &top),
+    )
+    .ok()?
+    .rows
+    .into_iter()
+    .next()?;
+    Some(Starter {
+        question: words::starter_spent_question().replace("{category}", &category.title),
+        title: category.title,
+        meta: words::starter_spent_meta().to_owned(),
+        app: "money".to_owned(),
+    })
+}
+
+/// The starters for today, `zone_name` being the member's zone: the ones the vault earns, then the
+/// general questions up to [`STARTERS`].
+#[must_use]
+pub fn starters(connection: &Connection, now_ms: i64, zone_name: &str) -> Vec<Starter> {
+    let mut out = Vec::new();
+    if let Ok(zone) = FireZone::named(zone_name).or_else(|_| FireZone::named("UTC")) {
+        let (day, from, to) = super::super::device::widget::day_parts(&zone, now_ms);
+        out.extend(due(connection, &day));
+        out.extend(next_event(connection, &zone, &day, (from, to), now_ms));
+        out.extend(slept(connection, &day));
+        out.extend(spent(connection, &day));
+    }
+    for general in centraid_assist::suggest::general(STARTERS * 2) {
+        if out.len() >= STARTERS {
+            break;
+        }
+        if out.iter().all(|held| held.question != general.text) {
+            out.push(Starter {
+                title: general.text.clone(),
+                question: general.text,
+                meta: app_name(&general.app).to_owned(),
+                app: general.app,
+            });
+        }
+    }
+    out.truncate(STARTERS);
+    out
+}

@@ -102,9 +102,8 @@ pub const ACTION_VERBS: [&str; 89] = [
 ];
 
 /// Internal service operations, including transcript management.
-pub const SYSTEM_VERBS: [&str; 24] = [
+pub const SYSTEM_VERBS: [&str; 23] = [
     "advance_cursor",
-    "branch",
     "calendar",
     "camera_roll",
     "collect",

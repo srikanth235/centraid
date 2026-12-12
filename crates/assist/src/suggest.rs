@@ -1,4 +1,6 @@
-//! Suggested opening prompts for an empty assistant thread.
+//! Suggested opening questions for an empty chat: the fixed general ones, a few per app.
+//! The starters Chat opens with, built from what the vault holds today, are the core's
+//! (`centraid_core::assist::starters`); these fill whatever those leave open.
 //!
 //! Deterministic and read-only: never names a vault row and never triggers a write.
 
@@ -80,25 +82,33 @@ fn push_new(out: &mut Vec<Suggestion>, suggestion: Suggestion) {
 /// Three suggestions: from `scope` when specified (never Locker), else across [`OPENING_ORDER`].
 #[must_use]
 pub fn suggest_in(scope: Option<&str>) -> Vec<Suggestion> {
-    let mut out = Vec::new();
     match scope {
         Some(app) => {
+            let mut out = Vec::new();
             for suggestion in candidates(app) {
                 push_new(&mut out, suggestion);
             }
+            out
         }
-        None => {
-            let per_app: Vec<Vec<Suggestion>> =
-                OPENING_ORDER.iter().map(|app| candidates(app)).collect();
-            for list in &per_app {
-                if let Some(first) = list.first() {
-                    push_new(&mut out, first.clone());
-                }
-            }
-            for list in &per_app {
-                for suggestion in list.iter().skip(1) {
-                    push_new(&mut out, suggestion.clone());
-                }
+        None => general(SUGGESTIONS),
+    }
+}
+
+/// Up to `limit` general questions across [`OPENING_ORDER`], one from each app before a second
+/// from any (never Locker).
+#[must_use]
+pub fn general(limit: usize) -> Vec<Suggestion> {
+    let per_app: Vec<Vec<Suggestion>> = OPENING_ORDER.iter().map(|app| candidates(app)).collect();
+    let mut out = Vec::new();
+    for rank in 0..3 {
+        for list in &per_app {
+            if let Some(suggestion) = list.get(rank)
+                && out.len() < limit
+                && out
+                    .iter()
+                    .all(|held: &Suggestion| held.text != suggestion.text)
+            {
+                out.push(suggestion.clone());
             }
         }
     }

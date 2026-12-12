@@ -689,6 +689,10 @@ public object CentraidCatalog {
             NativeIconPath(d = "M3 6h14v12H3z", filled = false, evenOdd = false),
             NativeIconPath(d = "m17 10 4-3v10l-4-3", filled = false, evenOdd = false),
         ),
+        "Volume" to listOf(
+            NativeIconPath(d = "M4 9v6h4l5 4V5L8 9z", filled = false, evenOdd = false),
+            NativeIconPath(d = "M16.5 8.5a5 5 0 0 1 0 7", filled = false, evenOdd = false),
+        ),
         "Water" to listOf(
             NativeIconPath(d = "M12 3l-5 7a6 6 0 0 0 10 0z", filled = false, evenOdd = false),
             NativeIconPath(d = "M9.5 13a2.5 2.5 0 0 0 2.5 2.5", filled = false, evenOdd = false),

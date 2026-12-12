@@ -130,7 +130,7 @@ fn paired_undo(app: &str, command: &str, entity_id: &str) -> wire::AssistUndo {
     }
 }
 
-fn resolve_op(op: &str) -> (&'static str, String, String) {
+pub(super) fn resolve_op(op: &str) -> (&'static str, String, String) {
     if let Some(decl) = centraid_domain::ACTIONS
         .iter()
         .find(|a| a.command == op || a.name() == op)

@@ -259,8 +259,8 @@ message AssistStarted {
   string scope_app = 3;
 }
 
-// Ask. For a saved exchange, regenerate makes a new chat from the preceding
-// transcript and the new answer. The original chat remains available.
+// Ask. For a saved exchange, regenerate saves the new answer as a new version of
+// the last question in the same chat, which keeps the earlier version.
 // Non-empty text edits the question. Empty text repeats the previous question
 // or returns ERROR_CODE_INVALID_REQUEST when none exists.
 // One turn runs at a time per session. A second
@@ -343,16 +343,29 @@ message AssistCancelRequest {
 
 message AssistAck {}
 
-// Three questions this vault can answer, with names and titles read from it.
-// Empty `app` is one from each of the first apps that hold something.
+// Questions this vault can answer. Empty `app` is one from each of the first apps that hold
+// something, and the starters Chat opens with. `zone` is the member's zone, which says what today is.
 message AssistSuggestRequest {
   reserved 2;
   reserved "tz";
   string app = 1;
+  string zone = 3;
+}
+
+// A question Chat offers on an empty chat: what it says (`title`), what a tap sends (`question`) and
+// the line under it (`meta`), from the app named by `app`. Built from fixed reads of the vault, never
+// by the model.
+message AssistStarter {
+  string title = 1;
+  string question = 2;
+  string meta = 3;
+  string app = 4;
 }
 
 message AssistSuggestions {
   repeated string prompts = 1;
+  // At most four, for an empty `app` only.
+  repeated AssistStarter starters = 2;
 }
 
 // ---------------------------------------------------------------------------
@@ -754,6 +767,10 @@ message AssistPlan {
   // Files belonging to the selected bundle. An empty adapter path selects stock inference.
   string projector_path = 13;
   string adapter_path = 14;
+  // The size of the selected bundle's files on the phone; 0 when none is installed.
+  uint64 installed_bytes = 15;
+  // A turn is running: the model cannot be taken away now.
+  bool busy = 16;
 }
 
 enum AssistFinishedWhich {

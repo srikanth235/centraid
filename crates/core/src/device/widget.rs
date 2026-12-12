@@ -46,7 +46,7 @@ pub trait Words {
     fn time(&self, hhmm: Option<&str>) -> String;
 }
 
-fn day_parts(zone: &FireZone, now_ms: i64) -> (String, i64, i64) {
+pub(crate) fn day_parts(zone: &FireZone, now_ms: i64) -> (String, i64, i64) {
     let wall = zone.zoned_parts(now_ms);
     let day = format!("{:04}-{:02}-{:02}", wall.year, wall.month, wall.day);
     let start = centraid_vault::time::zone::WallTime {

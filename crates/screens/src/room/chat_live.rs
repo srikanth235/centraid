@@ -2,6 +2,10 @@
 //! runs, and the turns that stream in through `Event.assist` until the vault holds them.
 
 use centraid_api_proto::core_v1 as wire;
+use std::collections::BTreeMap;
+
+use centraid_domain::apps::chat as reads;
+use centraid_domain::read::Args;
 use serde_json::Value as Json;
 
 use super::blocks;
@@ -11,7 +15,7 @@ use super::chat::{
 };
 use super::door::Door;
 use super::field::Fields;
-use super::screen::{Event, Input, Outcome};
+use super::screen::{Build, Event, Input, Outcome};
 use super::selector::{Act, Handler, Sel};
 use crate::kit::read::Page;
 use crate::strings::{Locale, chat as words, fill};
@@ -19,9 +23,6 @@ use crate::strings::{Locale, chat as words, fill};
 const EN: Locale = Locale::En;
 pub(super) const DRAFT: &str = "chat_draft";
 const EDIT: &str = "chat_edit";
-const STARTERS: usize = 4;
-const APPS_WITH_QUESTIONS: [&str; 6] =
-    ["reminders", "calendar", "people", "photos", "notes", "docs"];
 const DRAFT_MAX_CHARS: usize = 4000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,6 +74,9 @@ struct LiveTurn {
     activity: String,
     activity_steps: Vec<String>,
     apps: Vec<String>,
+    /// The turn asks a saved question again; once saved, its group of versions: `(head, count)`.
+    revises: bool,
+    group: Option<(i64, usize)>,
     end: End,
     answer: Option<wire::AssistAnswer>,
     cards: Vec<wire::AssistCard>,
@@ -81,8 +85,9 @@ struct LiveTurn {
 
 #[derive(Clone, Debug)]
 struct Starter {
+    title: String,
     question: String,
-    app_key: String,
+    meta: String,
     app: String,
 }
 
@@ -118,13 +123,20 @@ pub(super) struct AssistChatState {
     pub(super) saved_attachments: Vec<wire::AssistAttachment>,
     starters: Option<Vec<Starter>>,
     snippets: Vec<String>,
-    /// Stored messages an Edit or a Try again replaced: the live turn now stands for them.
+    /// Which version of a group of versions shows, by the group's first question; the newest
+    /// when absent. Sending anything returns every group to its newest.
+    stepped: BTreeMap<i64, usize>,
+    /// The saved versions a live turn is stepped back to.
+    back: BTreeMap<i64, super::chat_stored::Exchange>,
+    /// The words of each saved message drawn, for Copy.
+    pub(super) stored_texts: BTreeMap<i64, String>,
+    /// Stored exchanges an Edit or a Try again replaced: the live turn now stands for them.
     pub(super) hidden_vault: usize,
     pub(super) thread_id: Option<String>,
     pub(super) thread_title: Option<String>,
 }
 
-fn assist_call(
+pub(super) fn assist_call(
     door: &dyn Door,
     kind: wire::assist_request::Kind,
 ) -> Option<wire::assist_response::Kind> {
@@ -137,6 +149,74 @@ fn assist_call(
         Some(wire::response::Kind::Assist(resp)) => resp.kind,
         _ => None,
     }
+}
+
+/// The model's files on this phone, as the plan names them.
+pub(super) struct InstalledModel {
+    pub models_dir: String,
+    pub names: Vec<String>,
+    pub bytes: u64,
+    /// A turn is running, or a transfer is.
+    pub busy: bool,
+}
+
+pub(super) fn installed_model(door: &dyn Door) -> Option<InstalledModel> {
+    let facts = door.device_facts()?;
+    let Some(wire::assist_response::Kind::Plan(plan)) = assist_call(
+        door,
+        wire::assist_request::Kind::Plan(wire::AssistPlanRequest {
+            models_dir: facts.models_dir.clone(),
+            facts: facts.facts,
+            intent: wire::AssistIntent::Status as i32,
+            mobile_data: wire::AssistMobileData::Keep as i32,
+        }),
+    ) else {
+        return None;
+    };
+    if plan.installed_bytes == 0 {
+        return None;
+    }
+    // A download of what is on offer, or already named, may be running.
+    let transfers = if plan.offer_bytes > 0 {
+        match assist_call(
+            door,
+            wire::assist_request::Kind::Plan(wire::AssistPlanRequest {
+                models_dir: facts.models_dir.clone(),
+                facts: None,
+                intent: wire::AssistIntent::Update as i32,
+                mobile_data: wire::AssistMobileData::Keep as i32,
+            }),
+        ) {
+            Some(wire::assist_response::Kind::Plan(update)) => update.fetch,
+            _ => Vec::new(),
+        }
+    } else {
+        Vec::new()
+    };
+    let names = [&plan.load_path, &plan.projector_path, &plan.adapter_path]
+        .into_iter()
+        .filter_map(|path| std::path::Path::new(path).file_name())
+        .map(|name| name.to_string_lossy().into_owned())
+        .collect();
+    Some(InstalledModel {
+        models_dir: facts.models_dir,
+        names,
+        bytes: plan.installed_bytes,
+        busy: plan.busy
+            || plan
+                .fetch
+                .iter()
+                .chain(&transfers)
+                .any(|file| door.download_progress(&file.file_name).is_some()),
+    })
+}
+
+/// Free the model's memory, so its files can go.
+pub(super) fn unload_model(door: &dyn Door) {
+    let _ = assist_call(
+        door,
+        wire::assist_request::Kind::Unload(wire::AssistUnloadRequest {}),
+    );
 }
 
 /// Whether a model this release runs is on the phone already, from the phone's last facts.
@@ -195,7 +275,7 @@ fn is_document(attachment: &wire::AssistAttachment) -> bool {
     )
 }
 
-fn kind_word(kind: &str) -> String {
+pub(super) fn kind_word(kind: &str) -> String {
     match kind {
         "task" => "reminder".to_owned(),
         "txn" => "transaction".to_owned(),
@@ -215,6 +295,15 @@ fn value_json(value: &wire::Value) -> Json {
 }
 
 impl AssistChatState {
+    /// The version of a group that shows: the one stepped to, else the newest.
+    pub(super) fn step_of(&self, head: i64, count: usize) -> usize {
+        self.stepped
+            .get(&head)
+            .copied()
+            .filter(|index| (1..=count).contains(index))
+            .unwrap_or(count)
+    }
+
     /// What Edit and Try again would replace: the live turn when there is one, else the stored one.
     fn replace_tags(&self, vault_replaceable: bool) -> (Option<String>, Option<String>) {
         if self.streaming() {
@@ -246,8 +335,18 @@ impl AssistChatState {
         self.snippets.clear();
         let ready = self.is_ready();
         let count = messages.len();
-        let (edit_tag, retry_tag) = self.replace_tags(vault_replaceable);
         let last_question = messages.iter().rposition(|m| m.mine);
+        let stepped_back = last_question.is_some_and(|i| {
+            messages[i]
+                .versions
+                .as_ref()
+                .is_some_and(|versions| versions.later.is_some())
+        });
+        let (edit_tag, retry_tag) = if stepped_back {
+            (None, None)
+        } else {
+            self.replace_tags(vault_replaceable)
+        };
         let last_answer = messages.iter().rposition(|m| !m.mine);
         let editing = if self.in_place { last_question } else { None };
         for (index, message) in messages.iter_mut().enumerate() {
@@ -520,40 +619,36 @@ impl AssistChatState {
         }
     }
 
+    /// The questions an empty chat opens with, as the core reads them from the vault today.
     fn starters(&mut self, door: &dyn Door) -> &[Starter] {
         if self.starters.is_none() {
-            let asked = |app: &str| match assist_call(
+            let starters = match assist_call(
                 door,
                 wire::assist_request::Kind::Suggest(wire::AssistSuggestRequest {
-                    app: app.to_owned(),
+                    app: String::new(),
+                    zone: tz(door),
                 }),
             ) {
-                Some(wire::assist_response::Kind::Suggestions(s)) => s.prompts,
+                Some(wire::assist_response::Kind::Suggestions(s)) => s
+                    .starters
+                    .into_iter()
+                    .map(|s| Starter {
+                        title: s.title,
+                        question: s.question,
+                        meta: s.meta,
+                        app: s.app,
+                    })
+                    .collect(),
                 _ => Vec::new(),
             };
-            let mut starters: Vec<Starter> = asked("")
-                .into_iter()
-                .take(STARTERS)
-                .map(|question| Starter {
-                    question,
-                    app_key: String::new(),
-                    app: String::new(),
-                })
-                .collect();
-            for app in APPS_WITH_QUESTIONS {
-                for question in asked(app) {
-                    for starter in starters
-                        .iter_mut()
-                        .filter(|s| s.question == question && s.app_key.is_empty())
-                    {
-                        starter.app_key = app.to_owned();
-                        starter.app = app_words(app);
-                    }
-                }
-            }
             self.starters = Some(starters);
         }
         self.starters.as_deref().unwrap_or_default()
+    }
+
+    /// The vault changed: today's starters are read again the next time they are drawn.
+    pub(super) fn forget_starters(&mut self) {
+        self.starters = None;
     }
 
     /// An empty chat's greeting and the questions it starts with. While Chat is getting ready the
@@ -587,9 +682,9 @@ impl AssistChatState {
             .into_iter()
             .enumerate()
             .map(|(i, starter)| wire::RoomChatStarter {
-                title: starter.question,
-                meta: starter.app,
-                app_key: starter.app_key,
+                title: starter.title,
+                meta: starter.meta,
+                app_key: starter.app,
                 selector_id: if setting_up {
                     String::new()
                 } else {
@@ -874,6 +969,14 @@ impl AssistChatState {
                     _ => words::composer_after_download(EN),
                 },
                 send_label: words::composer_send(EN),
+                attach_label: words::composer_attach(EN),
+                dictate_label: words::dictate(EN),
+                dictate_cancel_label: words::dictate_cancel(EN),
+                dictate_accept_label: words::dictate_accept(EN),
+                listening_label: words::listening(EN),
+                stop_label: words::stop(EN),
+                voice_label: words::voice(EN),
+                end_voice_label: words::end_voice(EN),
                 enabled: false,
                 ..wire::RoomChatComposer::default()
             });
@@ -930,12 +1033,83 @@ impl AssistChatState {
         })
     }
 
+    /// The turn's group of versions, once the vault has saved it as a version of an earlier question.
+    fn fill_groups(&mut self, b: &mut Build<'_>) {
+        let Some(thread) = self.thread_id.clone() else {
+            return;
+        };
+        for turn in &mut self.live_turns {
+            let (true, None, Some(saved)) = (turn.revises, turn.group, turn.saved_ordinal) else {
+                continue;
+            };
+            b.read(&reads::VERSION_GROUP.decl);
+            b.read(&reads::VERSIONS.decl);
+            let Ok(found) = b.run(
+                &reads::VERSION_GROUP,
+                &Args::new()
+                    .text("thread_id", &thread)
+                    .int("ordinal", saved - 1),
+            ) else {
+                continue;
+            };
+            let Some(&head) = found.rows.first() else {
+                continue;
+            };
+            if let Ok(versions) = b.run(
+                &reads::VERSIONS,
+                &Args::new().text("thread_id", &thread).int("head", head),
+            ) && versions.rows.len() > 1
+            {
+                turn.group = Some((head, versions.rows.len()));
+            }
+        }
+    }
+
+    /// The saved version a live turn is stepped back to, as the messages that stand for it.
+    fn stepped_messages(
+        &mut self,
+        b: &mut Build<'_>,
+        thread: &str,
+        group: (i64, usize, usize),
+    ) -> Option<Vec<wire::RoomChatMessage>> {
+        let (head, index, count) = group;
+        let question = super::chat_stored::version_ordinal(b, thread, head, index).ok()??;
+        if let std::collections::btree_map::Entry::Vacant(slot) = self.back.entry(question) {
+            slot.insert(super::chat_stored::load_exchange(b, thread, question).ok()?);
+        }
+        let exchange = &self.back[&question];
+        let mut out = Vec::new();
+        for (n, row) in exchange.rows.iter().enumerate() {
+            let mut message =
+                super::chat_stored::message(b, None, &mut self.stored_texts, row, &exchange.parts);
+            if n == 0 {
+                message.versions =
+                    Some(super::chat_stored::control(&mut b.sel, head, index, count));
+            }
+            out.push(message);
+        }
+        Some(out)
+    }
+
     /// The live turns as messages; where each one sits decides what is offered on it.
-    pub(super) fn messages(&self, sel: &mut Sel) -> Vec<wire::RoomChatMessage> {
+    pub(super) fn messages(&mut self, b: &mut Build<'_>) -> Vec<wire::RoomChatMessage> {
+        self.fill_groups(b);
+        let thread = self.thread_id.clone().unwrap_or_default();
         let mut out = Vec::new();
         let newest = self.live_turns.last().map(|t| t.turn_id);
-        for turn in &self.live_turns {
+        for at in 0..self.live_turns.len() {
+            let turn = self.live_turns[at].clone();
             let id = turn.turn_id;
+            let group = turn
+                .group
+                .map(|(head, count)| (head, self.step_of(head, count), count));
+            if let Some((head, index, count)) = group
+                && index < count
+                && let Some(mut back) = self.stepped_messages(b, &thread, (head, index, count))
+            {
+                out.append(&mut back);
+                continue;
+            }
             let is_newest = Some(id) == newest && turn.end != End::Streaming;
             out.push(wire::RoomChatMessage {
                 key: format!("live/{id}/q"),
@@ -954,9 +1128,12 @@ impl AssistChatState {
                         ..Default::default()
                     })
                     .collect(),
+                versions: group.map(|(head, index, count)| {
+                    super::chat_stored::control(&mut b.sel, head, index, count)
+                }),
                 ..wire::RoomChatMessage::default()
             });
-            out.push(self.answer_message(sel, turn, is_newest));
+            out.push(self.answer_message(&mut b.sel, &turn, is_newest));
         }
         out
     }
@@ -1063,23 +1240,7 @@ impl AssistChatState {
                 steps: turn.activity_steps.clone(),
             });
         }
-        let label = match turn.apps.as_slice() {
-            [] => return None,
-            [one] => fill(&words::looked_in_one(EN), &[("app", one)]),
-            [first, second] => fill(
-                &words::looked_in_two(EN),
-                &[("first", first), ("second", second)],
-            ),
-            many => fill(
-                &words::looked_in_many(EN),
-                &[("count", &many.len().to_string())],
-            ),
-        };
-        Some(wire::RoomChatWork {
-            label,
-            running: false,
-            steps: turn.activity_steps.clone(),
-        })
+        super::chat_stored::finished_work(&turn.apps, &turn.activity_steps)
     }
 
     fn turn_mut(&mut self, turn_id: u64) -> Option<&mut LiveTurn> {
@@ -1462,6 +1623,7 @@ impl AssistChatState {
             }
         }
         self.too_long = false;
+        self.stepped.clear();
         self.live_turns.push(LiveTurn {
             turn_id,
             saved_ordinal: None,
@@ -1478,6 +1640,8 @@ impl AssistChatState {
             },
             activity_steps: Vec::new(),
             apps: Vec::new(),
+            revises: regenerate,
+            group: None,
             end: End::Streaming,
             answer: None,
             cards: Vec::new(),
@@ -1516,7 +1680,7 @@ impl AssistChatState {
     fn drop_last(&mut self, last: &Last) {
         match last {
             Last::Live(id) => self.live_turns.retain(|t| t.turn_id != *id),
-            Last::Vault => self.hidden_vault = self.hidden_vault.saturating_add(2),
+            Last::Vault => self.hidden_vault = self.hidden_vault.saturating_add(1),
         }
     }
 
@@ -1532,6 +1696,26 @@ impl AssistChatState {
         input: &Input,
     ) -> Option<Outcome> {
         let door = e.door;
+        if let Some(rest) = tag.strip_prefix("chat:step:") {
+            let mut parts = rest.split(':');
+            let head: i64 = parts.next()?.parse().ok()?;
+            let target: usize = parts.next()?.parse().ok()?;
+            let count: usize = parts.next()?.parse().ok()?;
+            if target >= count {
+                self.stepped.remove(&head);
+            } else if target >= 1 {
+                self.stepped.insert(head, target);
+            }
+            return Some(Outcome::default());
+        }
+        if let Some(ordinal) = tag.strip_prefix("chat:copy:vault:") {
+            let text = ordinal
+                .parse::<i64>()
+                .ok()
+                .and_then(|o| self.stored_texts.get(&o).cloned())
+                .unwrap_or_default();
+            return Some(copy(&text));
+        }
         if let Some(index) = tag.strip_prefix("chat:snippet:") {
             return Some(copy(self.snippets.get(index.parse::<usize>().ok()?)?));
         }
@@ -2112,6 +2296,16 @@ fn shown_changes(raw: &str) -> String {
         .join("\n")
 }
 
+/// A raw entity id (a UUID): never a thing a member reads.
+pub(super) fn is_raw_id(text: &str) -> bool {
+    let text = text.trim();
+    text.len() == 36
+        && text.char_indices().all(|(i, c)| match i {
+            8 | 13 | 18 | 23 => c == '-',
+            _ => c.is_ascii_hexdigit(),
+        })
+}
+
 fn needs_input(pending: &wire::AssistPending) -> bool {
     !pending.ready
 }
@@ -2122,8 +2316,9 @@ fn change_fields(sel: &mut Sel, turn_id: u64, change: &Change) -> Vec<wire::Room
         .fields
         .iter()
         .enumerate()
+        .filter(|(_, field)| field.missing || field.ambiguous || !field.options.is_empty())
         .map(|(field_idx, field)| {
-            let value = if !field.display_value.is_empty() {
+            let value = if !field.display_value.is_empty() && !is_raw_id(&field.display_value) {
                 field.display_value.clone()
             } else if field.missing || field.ambiguous {
                 "Choose…".to_owned()
@@ -2168,17 +2363,22 @@ fn change_fields(sel: &mut Sel, turn_id: u64, change: &Change) -> Vec<wire::Room
 }
 
 /// What one previewed step is called while it waits, on its primary button and once it is made.
-struct StepWords {
-    heading: String,
-    primary: String,
-    result: String,
+pub(super) struct StepWords {
+    pub heading: String,
+    pub primary: String,
+    pub result: String,
 }
 
 // Describe the operation that Core previewed. Never infer a write from the question.
 fn step_words(step: &wire::AssistPendingStep) -> Option<StepWords> {
-    let kind = kind_word(&step.kind);
+    step_words_of(&step.verb, &step.kind, &step.when)
+}
+
+/// The words of a step from its verb, the kind it touches and when it moves it.
+pub(super) fn step_words_of(verb: &str, step_kind: &str, when: &str) -> Option<StepWords> {
+    let kind = kind_word(step_kind);
     let result_kind = crate::strings::enum_words(&kind);
-    let (heading, primary, result) = match step.verb.as_str() {
+    let (heading, primary, result) = match verb {
         "add" | "create" => (
             words::change_new(EN),
             words::primary_add(EN),
@@ -2197,10 +2397,10 @@ fn step_words(step: &wire::AssistPendingStep) -> Option<StepWords> {
         "reschedule" => (
             words::change_move(EN),
             words::primary_move(EN),
-            if step.when.is_empty() {
+            if when.is_empty() {
                 words::change_moved(EN)
             } else {
-                fill(&words::change_moved_to(EN), &[("when", &step.when)])
+                fill(&words::change_moved_to(EN), &[("when", when)])
             },
         ),
         "trash" => (
@@ -2270,7 +2470,7 @@ fn change_card(sel: &mut Sel, turn_id: u64, change: &Change) -> wire::RoomChatCh
         let meta = if step.when.is_empty() {
             app_label.clone()
         } else {
-            format!("{app_label} · {}", step.when)
+            format!("{} · {app_label}", step.when)
         };
         let one = step_words(step);
         let mut row = wire::RoomChatChangeStep {
@@ -2289,6 +2489,9 @@ fn change_card(sel: &mut Sel, turn_id: u64, change: &Change) -> wire::RoomChatCh
             app_label,
             ..wire::RoomChatChangeStep::default()
         };
+        if is_raw_id(&row.title) {
+            row.title.clone_from(&row.app_label);
+        }
         match &change.state {
             ChangeState::Done => {
                 if change.undone.get(idx).copied().unwrap_or(false) {
@@ -2600,6 +2803,8 @@ mod tests {
                 activity: words::thinking(EN),
                 activity_steps: Vec::new(),
                 apps: Vec::new(),
+                revises: false,
+                group: None,
                 end: End::Streaming,
                 answer: None,
                 cards: Vec::new(),
@@ -2639,7 +2844,9 @@ mod tests {
         }));
         state.on_assist(&mut event, &stop);
         assert!(state.on_assist(&mut event, &token).is_none());
-        let answer = &state.messages(&mut Sel::new())[1];
+        let mut shown = Ui::default();
+        let mut build = Build::new(&mut shown, &door, 1);
+        let answer = &state.messages(&mut build)[1];
         assert!(!answer.streaming);
         let work = answer.work.as_ref().expect("the work line stays");
         assert_eq!(work.label, "Looked in Calendar");
@@ -2771,17 +2978,18 @@ mod tests {
         assert_eq!(card.state, wire::RoomChatChangeState::NeedsInput as i32);
         assert_eq!(card.heading, "Choose the missing details");
         assert_eq!(card.actions[0].label, "Add");
-        assert_eq!(card.fields.len(), 2);
-        assert_eq!(card.fields[0].label, "Amount");
-        assert_eq!(card.fields[0].value, "$5.00");
-        assert!(!card.fields[0].missing);
-        assert_eq!(card.fields[1].label, "Account");
-        assert_eq!(card.fields[1].value, "Choose…");
-        assert!(card.fields[1].missing);
-        assert_eq!(card.fields[1].question, "Which account?");
-        assert_eq!(card.fields[1].choices.len(), 2);
-        assert_eq!(card.fields[1].choices[0].label, "Checking");
-        assert!(card.fields[1].choices[0].enabled);
+        assert_eq!(
+            card.fields.len(),
+            1,
+            "only what the member must fill: Amount is resolved and is in the step"
+        );
+        assert_eq!(card.fields[0].label, "Account");
+        assert_eq!(card.fields[0].value, "Choose…");
+        assert!(card.fields[0].missing);
+        assert_eq!(card.fields[0].question, "Which account?");
+        assert_eq!(card.fields[0].choices.len(), 2);
+        assert_eq!(card.fields[0].choices[0].label, "Checking");
+        assert!(card.fields[0].choices[0].enabled);
 
         assert_eq!(card.actions.len(), 3);
         assert!(!card.actions[0].enabled);
@@ -2811,6 +3019,8 @@ mod tests {
                 activity: String::new(),
                 activity_steps: Vec::new(),
                 apps: Vec::new(),
+                revises: false,
+                group: None,
                 end: End::Answered,
                 answer: None,
                 cards: Vec::new(),
@@ -2819,11 +3029,19 @@ mod tests {
             ..Default::default()
         };
 
-        let mut sel = Sel::new();
-        let initial_msgs = state.messages(&mut sel);
-        let handlers = sel.finish().expect("valid selectors");
+        let mut first_ui = Ui::default();
+        let probe = ProposalDoor {
+            sends: RefCell::default(),
+            chip_taps: RefCell::default(),
+            next_pending: Default::default(),
+        };
+        let mut build = Build::new(&mut first_ui, &probe, 1);
+        let initial_msgs = state.messages(&mut build);
+        let handlers = std::mem::take(&mut build.sel)
+            .finish()
+            .expect("valid selectors");
         let initial_card = initial_msgs[1].change.as_ref().expect("proposal card");
-        let choice_selector = &initial_card.fields[1].choices[0].selector_id;
+        let choice_selector = &initial_card.fields[0].choices[0].selector_id;
         let Handler::Tag(choice_tag) = handlers
             .get(choice_selector)
             .cloned()
@@ -2880,15 +3098,55 @@ mod tests {
         assert_eq!(taps[0].field_name, "account");
         assert_eq!(taps[0].value, "acc_checking");
 
-        let mut sel2 = Sel::new();
-        let updated_msgs = state.messages(&mut sel2);
+        let mut second_ui = Ui::default();
+        let mut build = Build::new(&mut second_ui, &door, 1);
+        let updated_msgs = state.messages(&mut build);
         let updated_card = updated_msgs[1].change.as_ref().expect("updated card");
         assert_eq!(
             updated_card.state,
             wire::RoomChatChangeState::Proposed as i32
         );
         assert!(updated_card.actions[0].enabled);
-        assert_eq!(updated_card.fields[1].value, "Checking");
-        assert!(!updated_card.fields[1].missing);
+        assert!(updated_card.fields.is_empty(), "nothing is left to fill");
+    }
+
+    #[test]
+    fn a_ready_card_lists_no_resolved_field_and_no_raw_id_reaches_a_word() {
+        const RAW: &str = "01a26b53-6a1c-7b2e-8c11-9d5e4f3a2b10";
+        let mut pending = incomplete_pending();
+        pending.ready = true;
+        pending.fields = vec![
+            wire::AssistProposalField {
+                name: "title".into(),
+                label: "Title".into(),
+                display_value: "Bring Ana a card".into(),
+                ..Default::default()
+            },
+            wire::AssistProposalField {
+                name: "entity".into(),
+                label: "Item".into(),
+                display_value: RAW.into(),
+                ..Default::default()
+            },
+        ];
+        pending.steps[0] = wire::AssistPendingStep {
+            verb: "add".into(),
+            kind: "task".into(),
+            title: RAW.into(),
+            when: "Today, 10:45".into(),
+            ..Default::default()
+        };
+        let card = change_card(&mut Sel::new(), 1, &proposed(pending));
+        assert!(card.fields.is_empty(), "{:?}", card.fields);
+        assert_eq!(card.steps[0].meta, "Today, 10:45 · Reminders");
+        for word in [&card.steps[0].title, &card.steps[0].meta, &card.heading] {
+            assert!(!word.contains(RAW), "{word}");
+        }
+        let mut again = proposed(incomplete_pending());
+        again.pending.steps[0].when = String::new();
+        assert_eq!(
+            change_card(&mut Sel::new(), 1, &again).steps[0].meta,
+            "Money"
+        );
     }
 }

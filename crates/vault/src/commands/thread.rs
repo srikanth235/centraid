@@ -28,6 +28,18 @@
 //! and it is its last (a unique index holds the one). The `message` table's two triggers hold the
 //! rest: a message is never born settled, and only a proposal settles, once.
 //!
+//! ## A question asked again is a version of it
+//!
+//! An edit and a Try again save with `revise_last`: the new exchange goes at the next ordinals, the
+//! old one stays, and the new question's `message.revises` names the first version's question, so a
+//! group of versions is the first question's ordinal (`version_group`). It is refused when the last
+//! answer already made its change (`applied`); a waiting proposal is dismissed in the same commit by
+//! the dismissal every turn makes. Which version shows is the room's view state and is never
+//! stored; the model's context reads the newest version only, and search and backup keep them all.
+//! The apps an answer read are `message_part` rows of part `app`, saved with it; the writes a
+//! confirmed proposal made are rows of part `step` (the verb, and the item it touched), saved when it
+//! settles as applied, so a reopened chat can say what was done.
+//!
 //! ## What the vault defines, and what a lookup says
 //!
 //! A refusal's reason and a notice are rows of `message_refusal` and `message_notice` (A1): this
@@ -113,6 +125,7 @@ fn question_schema() -> Value {
 }
 
 fn answer_schema() -> Value {
+    let apps: Vec<Value> = roster::ids().map(Value::from).collect();
     json!({
       "type": "object",
       "required": ["outcome"],
@@ -122,7 +135,8 @@ fn answer_schema() -> Value {
         "text": { "type": "string", "maxLength": 20_000 },
         "refusal": { "type": "string", "minLength": 1 },
         "notice": { "type": "string", "minLength": 1 },
-        "cards": { "type": "array", "maxItems": 50, "items": card_schema() }
+        "cards": { "type": "array", "maxItems": 50, "items": card_schema() },
+        "apps": { "type": "array", "maxItems": 12, "uniqueItems": true, "items": { "enum": apps } }
       }
     })
 }
@@ -138,8 +152,7 @@ fn save_turn_schema() -> &'static str {
           "additionalProperties": false,
           "properties": {
             "thread_id": { "type": "string", "minLength": 1 },
-            "replace_last": { "type": "boolean" },
-            "branch_last": { "type": "boolean" },
+            "revise_last": { "type": "boolean" },
             "append_to": {"type":"integer","minimum":0},
             "scope_app": { "enum": scopes },
             "turn_context": { "type": ["string", "null"], "maxLength": 262_144 },
@@ -164,7 +177,13 @@ const SETTLE_SCHEMA: &str = r#"{
     "outcome": { "enum": ["applied", "dismissed", "stale", "failed"] },
     "turn_context": { "type": ["string", "null"], "maxLength": 262144 },
     "assistant_ordinal": {"type":"integer","minimum":0},
-    "text": { "type": "string", "minLength": 1, "maxLength": 20000 }
+    "text": { "type": "string", "minLength": 1, "maxLength": 20000 },
+    "steps": { "type": "array", "maxItems": 50, "items": {
+      "type": "object", "required": ["verb"], "additionalProperties": false,
+      "properties": {
+        "verb": { "type": "string", "pattern": "^[a-z_]{1,24}$" },
+        "entity_id": { "type": "string", "minLength": 1 }
+      } } }
   }
 }"#;
 
@@ -203,12 +222,15 @@ fn attachments(ctx: &CommandCtx<'_, '_>) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-fn replaces(ctx: &CommandCtx<'_, '_>) -> bool {
+fn revises(ctx: &CommandCtx<'_, '_>) -> bool {
     ctx.input
-        .get("replace_last")
+        .get("revise_last")
         .and_then(Value::as_bool)
         .unwrap_or(false)
 }
+
+/// How many versions one question may have: the room's switcher reads them in one bounded page.
+const MAX_VERSIONS: i64 = 200;
 
 /// The ordinal and outcome of a thread's last assistant message.
 fn last_answer(
@@ -237,21 +259,34 @@ fn pre_thread_named(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     }
 }
 
-fn pre_replace(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
-    let branch = ctx.input["branch_last"].as_bool().unwrap_or(false);
-    if branch && (replaces(ctx) || ctx.input.get("append_to").is_some()) {
-        return Ok(Some(
-            "A new chat cannot replace or extend an answer.".to_owned(),
-        ));
-    }
-    if !replaces(ctx) && !branch {
+fn pre_revise(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    if !revises(ctx) {
         return Ok(None);
+    }
+    if ctx.input.get("append_to").is_some() {
+        return Ok(Some("A new version cannot extend an answer.".to_owned()));
     }
     let nothing = || Some("There is no earlier question to ask again.".to_owned());
     let Some(thread_id) = ctx.optional_str("thread_id") else {
         return Ok(nothing());
     };
-    Ok(last_answer(ctx.connection(), thread_id)?.map_or_else(nothing, |_| None))
+    let Some((ordinal, outcome)) = last_answer(ctx.connection(), thread_id)? else {
+        return Ok(nothing());
+    };
+    if outcome == "applied" {
+        return Ok(Some(
+            "That answer already made a change, so it cannot be asked again.".to_owned(),
+        ));
+    }
+    let versions: i64 = ctx.connection().query_row(
+        "SELECT count(*) FROM message
+          WHERE thread_id = ?1 AND role = 'user'
+            AND version_group = (SELECT version_group FROM message WHERE thread_id = ?1 AND ordinal = ?2)",
+        rusqlite::params![crate::id::parse_id_bytes(thread_id)?, ordinal - 1],
+        |row| row.get(0),
+    )?;
+    Ok((versions >= MAX_VERSIONS)
+        .then(|| "This question has been asked as many times as Chat keeps.".to_owned()))
 }
 
 fn pre_refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -410,6 +445,8 @@ struct AnswerInput {
     notice: Option<String>,
     #[serde(default)]
     cards: Vec<CardInput>,
+    #[serde(default)]
+    apps: Vec<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -421,28 +458,40 @@ struct TurnInput {
 #[derive(serde::Deserialize)]
 struct SaveTurnInput {
     thread_id: Option<String>,
-    replace_last: Option<bool>,
-    branch_last: Option<bool>,
+    revise_last: Option<bool>,
     append_to: Option<i64>,
     scope_app: Option<String>,
     turn_context: Option<String>,
     turn: TurnInput,
 }
 
+/// One message to write: where it goes, who said it and how it ended.
+struct NewMessage<'a> {
+    ordinal: i64,
+    role: &'a str,
+    outcome: &'a str,
+    text: &'a str,
+    revises: Option<i64>,
+}
+
 fn insert_message(
     ctx: &CommandCtx<'_, '_>,
     thread_id: &str,
-    ordinal: i64,
-    role: &str,
-    outcome: &str,
-    text: &str,
+    message: &NewMessage<'_>,
     answer: &AnswerInput,
 ) -> Result<()> {
+    let NewMessage {
+        ordinal,
+        role,
+        outcome,
+        text,
+        revises,
+    } = *message;
     let thread_bytes = crate::id::parse_id_bytes(thread_id)?;
     ctx.connection().execute(
         "INSERT INTO message
-           (thread_id, ordinal, role, text, outcome, refusal, notice, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)",
+           (thread_id, ordinal, role, text, outcome, refusal, notice, revises, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
         rusqlite::params![
             thread_bytes,
             ordinal,
@@ -451,10 +500,24 @@ fn insert_message(
             outcome,
             answer.refusal,
             answer.notice,
+            revises,
             ctx.now_ms,
         ],
     )?;
-    append_cards(ctx.connection(), &thread_bytes, ordinal, &answer.cards)
+    append_cards(ctx.connection(), &thread_bytes, ordinal, &answer.cards)?;
+    for (position, app) in answer.apps.iter().enumerate() {
+        ctx.connection().execute(
+            "INSERT INTO message_part (part, thread_id, ordinal, position, qualifier)
+             VALUES ('app', ?1, ?2, ?3, ?4)",
+            rusqlite::params![
+                thread_bytes,
+                ordinal,
+                i64::try_from(position).unwrap_or(0),
+                app
+            ],
+        )?;
+    }
+    Ok(())
 }
 
 fn append_cards(
@@ -495,99 +558,6 @@ fn decode_turn_context(encoded: Option<&str>) -> Result<Option<Vec<u8>>> {
         .transpose()
 }
 
-const BRANCH_SCHEMA: &str = r#"{
-    "type":"object", "additionalProperties":false, "required":["id","ordinal"],
-    "properties":{"id":{"type":"string","minLength":1},"ordinal":{"type":"integer","minimum":0}}
-}"#;
-
-fn branch_unavailable() -> VaultError {
-    VaultError::InvalidInput {
-        name: "thread.branch".into(),
-        detail: "This answer is no longer available.".into(),
-    }
-}
-
-fn pre_branch(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
-    let id = ctx.required_str("id")?;
-    if let Some(reason) = unusable(ctx, id)? {
-        return Ok(Some(reason));
-    }
-    let end = ctx.input["ordinal"]
-        .as_i64()
-        .ok_or_else(branch_unavailable)?;
-    let valid: bool = ctx.connection().query_row(
-        "SELECT EXISTS(SELECT 1 FROM message WHERE thread_id=?1 AND ordinal=?2 AND role='assistant' AND outcome!='proposed')",
-        rusqlite::params![crate::id::parse_id_bytes(id)?, end], |row| row.get(0))?;
-    Ok((!valid).then(|| "This answer is no longer available.".to_owned()))
-}
-
-fn branch(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
-    let source = ctx.required_str("id")?;
-    let end = ctx.input["ordinal"]
-        .as_i64()
-        .ok_or_else(branch_unavailable)?;
-    let id = copy_through(ctx, source, end, None)?;
-    Ok(json!({"id":id}))
-}
-
-// Only copy the transcript. A checkpoint could remember future messages or confer Undo.
-fn copy_through(
-    ctx: &CommandCtx<'_, '_>,
-    source: &str,
-    end: i64,
-    first_question: Option<&str>,
-) -> Result<String> {
-    let conn = ctx.connection();
-    let src = crate::id::parse_id_bytes(source)?;
-    let title: String = conn.query_row(
-        "SELECT title FROM entity WHERE id=?1 AND deleted_at IS NULL",
-        [src],
-        |r| r.get(0),
-    )?;
-    let name = if end < 0 {
-        first_question.unwrap_or(&title)
-    } else {
-        &title
-    };
-    let name = name.trim_start_matches("Branch · ");
-    let id = ctx.insert_entity(Kind::Thread, &title_of(&format!("Branch · {name}")))?;
-    let dst = crate::id::parse_id_bytes(&id)?;
-    conn.execute(
-        "INSERT INTO thread (id,scope) SELECT ?2,scope FROM thread WHERE id=?1",
-        rusqlite::params![src, dst],
-    )?;
-    conn.execute("INSERT INTO message(thread_id,ordinal,role,text,outcome,refusal,notice,created_at,updated_at)
-        SELECT ?2,ordinal,role,text,outcome,refusal,notice,created_at,updated_at FROM message
-        WHERE thread_id=?1 AND ordinal<=?3 AND outcome IN ('sent','answered','stopped','refused')",
-        rusqlite::params![src,dst,end])?;
-    // Respect the proposal state-machine triggers without executing any action.
-    let mut stmt = conn.prepare(
-        "SELECT ordinal,outcome FROM message WHERE thread_id=?1 AND ordinal<=?2
-        AND outcome NOT IN ('sent','answered','stopped','refused') ORDER BY ordinal",
-    )?;
-    let mut rows = stmt.query(rusqlite::params![src, end])?;
-    while let Some(row) = rows.next()? {
-        let ordinal: i64 = row.get(0)?;
-        let outcome: String = row.get(1)?;
-        conn.execute("INSERT INTO message(thread_id,ordinal,role,text,outcome,refusal,notice,created_at,updated_at)
-            SELECT ?2,ordinal,role,text,'proposed',refusal,notice,created_at,updated_at FROM message
-            WHERE thread_id=?1 AND ordinal=?3", rusqlite::params![src,dst,ordinal])?;
-        let state = if outcome == "proposed" {
-            "dismissed"
-        } else {
-            &outcome
-        };
-        conn.execute(
-            "UPDATE message SET outcome=?3 WHERE thread_id=?1 AND ordinal=?2",
-            rusqlite::params![dst, ordinal, state],
-        )?;
-    }
-    conn.execute("INSERT INTO message_part(thread_id,ordinal,part,position,entity_id,form,label,thumb,qualifier)
-        SELECT ?2,ordinal,part,position,entity_id,form,label,thumb,qualifier FROM message_part WHERE thread_id=?1 AND ordinal<=?3",
-        rusqlite::params![src,dst,end])?;
-    Ok(id)
-}
-
 fn save_turn(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
     let input: SaveTurnInput = ctx.parse_input()?;
     let question = &input.turn.question;
@@ -596,20 +566,6 @@ fn save_turn(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
     let turn_context = decode_turn_context(input.turn_context.as_deref())?;
 
     let (thread_id, created) = match input.thread_id {
-        Some(existing) if input.branch_last.unwrap_or(false) => {
-            let (last, outcome) =
-                last_answer(connection, &existing)?.ok_or_else(branch_unavailable)?;
-            if input.append_to.is_some()
-                || input.replace_last.unwrap_or(false)
-                || !matches!(outcome.as_str(), "answered" | "stopped" | "refused")
-            {
-                return Err(branch_unavailable());
-            }
-            (
-                copy_through(ctx, &existing, last - 2, Some(&question.text))?,
-                true,
-            )
-        }
         Some(existing) => (existing, false),
         None => {
             let id = ctx.insert_entity(Kind::Thread, &title_of(&question.text))?;
@@ -622,7 +578,7 @@ fn save_turn(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
         }
     };
     let thread_bytes = crate::id::parse_id_bytes(&thread_id)?;
-    if (!created || input.branch_last.unwrap_or(false)) && turn_context.is_some() {
+    if !created && turn_context.is_some() {
         connection.execute(
             "UPDATE thread SET turn_context = ?2 WHERE id = ?1",
             rusqlite::params![thread_bytes, turn_context],
@@ -651,14 +607,18 @@ fn save_turn(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
         );
     }
 
-    // A REGENERATE REPLACES THE LAST TURN: its two messages (and their attachments, by cascade) go.
-    if input.replace_last.unwrap_or(false) && !created {
-        let last = last_answer(ctx.connection(), &thread_id)?.map_or(0, |(ordinal, _)| ordinal);
-        connection.execute(
-            "DELETE FROM message WHERE thread_id = ?1 AND ordinal >= ?2",
-            rusqlite::params![thread_bytes, (last - 1).max(0)],
-        )?;
-    }
+    // A REVISION IS A NEW VERSION OF THE LAST QUESTION: the old exchange stays, and the new
+    // question names the first version's question.
+    let revises = if input.revise_last.unwrap_or(false) && !created {
+        let last = last_answer(connection, &thread_id)?.map_or(0, |(ordinal, _)| ordinal);
+        Some(connection.query_row(
+            "SELECT version_group FROM message WHERE thread_id = ?1 AND ordinal = ?2",
+            rusqlite::params![thread_bytes, last - 1],
+            |row| row.get::<_, i64>(0),
+        )?)
+    } else {
+        None
+    };
 
     // A NEW MESSAGE DISMISSES THE CARD THAT WAS WAITING (R-1088-10): the thread never holds a second
     // proposal, and the one it holds is its last. Its words stay as the member last saw them.
@@ -677,19 +637,25 @@ fn save_turn(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
     insert_message(
         ctx,
         &thread_id,
-        user_ordinal,
-        "user",
-        "sent",
-        &question.text,
+        &NewMessage {
+            ordinal: user_ordinal,
+            role: "user",
+            outcome: "sent",
+            text: &question.text,
+            revises,
+        },
         &empty_answer,
     )?;
     insert_message(
         ctx,
         &thread_id,
-        assistant_ordinal,
-        "assistant",
-        &answer.outcome,
-        answer.text.as_deref().unwrap_or_default(),
+        &NewMessage {
+            ordinal: assistant_ordinal,
+            role: "assistant",
+            outcome: &answer.outcome,
+            text: answer.text.as_deref().unwrap_or_default(),
+            revises: None,
+        },
         answer,
     )?;
 
@@ -745,6 +711,7 @@ fn save_turn(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
         "user_ordinal": user_ordinal,
         "assistant_ordinal": assistant_ordinal,
         "created_at":ctx.now_ms,
+        "revises": revises,
         "released": released,
     }))
 }
@@ -776,6 +743,15 @@ struct SettleProposalInput {
     turn_context: Option<String>,
     outcome: String,
     text: Option<String>,
+    #[serde(default)]
+    steps: Vec<SettledStep>,
+}
+
+/// One write a confirmed proposal made: what it did and to which item.
+#[derive(serde::Deserialize)]
+struct SettledStep {
+    verb: String,
+    entity_id: Option<String>,
 }
 
 fn settle_proposal(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
@@ -797,6 +773,27 @@ fn settle_proposal(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
           WHERE thread_id = ?4 AND ordinal = ?5",
         rusqlite::params![input.outcome, input.text, ctx.now_ms, thread_bytes, ordinal],
     )?;
+    if input.outcome == "applied" {
+        for (position, step) in input.steps.iter().enumerate() {
+            let entity = match step.entity_id.as_deref() {
+                Some(id) if find(ctx.connection(), id)?.is_some() => {
+                    Some(crate::id::parse_id_bytes(id)?)
+                }
+                _ => None,
+            };
+            ctx.connection().execute(
+                "INSERT INTO message_part (part, thread_id, ordinal, position, entity_id, qualifier)
+                 VALUES ('step', ?1, ?2, ?3, ?4, ?5)",
+                rusqlite::params![
+                    thread_bytes,
+                    ordinal,
+                    i64::try_from(position).unwrap_or(0),
+                    entity,
+                    step.verb
+                ],
+            )?;
+        }
+    }
     if let Some(checkpoint) = decode_turn_context(input.turn_context.as_deref())? {
         ctx.connection().execute(
             "UPDATE thread SET turn_context=?1 WHERE id=?2",
@@ -830,7 +827,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
             owner_schema: "thread",
             input_schema: save_turn_schema(),
             // A retry of the same turn is a second turn: the shell sends each turn once, and a
-            // regenerate says so with `replace_last`.
+            // revision says so with `revise_last`.
             idempotency: Idempotency::Once,
             risk: Risk::Low,
             confirm: false,
@@ -840,8 +837,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
                     check: pre_thread_named,
                 },
                 CommandCondition {
-                    predicate: "replace_last_names_a_thread_with_a_turn",
-                    check: pre_replace,
+                    predicate: "revise_last_names_a_turn_that_made_no_change",
+                    check: pre_revise,
                 },
                 CommandCondition {
                     predicate: "a_refusal_names_its_reason",
@@ -882,17 +879,6 @@ pub fn definitions() -> Vec<CommandDefinition> {
             // The settled line is what was said, like the turn it replaces.
             sealed_input: &["text", "turn_context"],
         },
-        CommandDefinition::plain(
-            "thread.branch",
-            "thread",
-            BRANCH_SCHEMA,
-            Idempotency::Once,
-            &[CommandCondition {
-                predicate: "the_answer_is_saved",
-                check: pre_branch,
-            }],
-            branch,
-        ),
         CommandDefinition::plain(
             "thread.rename",
             "thread",

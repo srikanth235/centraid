@@ -396,6 +396,12 @@ fn set_paths(plan: &mut wire::AssistPlan, selection: Option<&ActiveBundlePointer
         .and_then(|p| p.adapter_path.as_ref())
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_default();
+    plan.installed_bytes = [&plan.load_path, &plan.projector_path, &plan.adapter_path]
+        .into_iter()
+        .filter(|path| !path.is_empty())
+        .filter_map(|path| fs::metadata(path).ok())
+        .map(|file| file.len())
+        .sum();
 }
 
 fn file_of(asset: &AssetPin, allow: bool, waits: bool) -> wire::AssistFile {

@@ -44,6 +44,26 @@ catalog! {
     plain widget_kcal = ("kcal", "kcal");
     plain widget_min = ("min", "min");
     plain widget_bpm = ("bpm", "bpm");
+
+    plain starter_app_reminders = ("Reminders", "Reminders");
+    plain starter_app_calendar = ("Calendar", "Calendar");
+    plain starter_app_people = ("People", "People");
+    plain starter_app_photos = ("Photos", "Photos");
+    plain starter_app_notes = ("Notes", "Notes");
+    plain starter_app_docs = ("Docs", "Docs");
+    plain starter_app_health = ("Health", "Health");
+    plain starter_app_money = ("Money", "Money");
+    plain starter_due_title = ("What’s due today?", "What’s due today?");
+    plain starter_due_question = ("What is due today?", "What is due today?");
+    plain starter_due_one = ("1 reminder", "1 reminder");
+    plain starter_due_many = ("{count} reminders", "{count} reminders");
+    plain starter_event_question = ("Tell me about {title}", "Tell me about {title}");
+    plain starter_event_meta = ("Today, {time}", "Today, {time}");
+    plain starter_sleep_title = ("How did I sleep?", "How did I sleep?");
+    plain starter_sleep_question = ("How did I sleep this week?", "How did I sleep this week?");
+    plain starter_sleep_meta = ("Last 7 nights", "Last 7 nights");
+    plain starter_spent_question = ("What did I spend on {category} this month?", "What did I spend on {category} this month?");
+    plain starter_spent_meta = ("This month", "This month");
 }
 
 fn fill(template: &str, values: &[(&str, &str)]) -> String {

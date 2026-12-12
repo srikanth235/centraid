@@ -28,6 +28,17 @@ catalog! {
     plain partial_delete = ("Some chats moved to Trash. Try again to move the rest.", "Some chats moved to Trash. Try again to move the rest.");
     plain new_chat = ("New chat", "New chat");
     plain settings_title = ("Chat settings", "Chat settings");
+    plain model_section = ("Model", "Model");
+    plain model_on_phone = ("On this phone", "On this phone");
+    plain model_remove = ("Remove model", "Remove model");
+    plain model_note = ("Your chats stay. Chat needs the model again before it can answer.", "Your chats stay. Chat needs the model again before it can answer.");
+    plain chats_section = ("Chats", "Chats");
+    plain chats_note = ("They move to Trash.", "They move to Trash.");
+    plain settings_empty = ("Nothing to manage yet.", "Nothing to manage yet.");
+    plain model_remove_title = ("Remove the model?", "Remove the model?");
+    plain model_remove_body = ("It frees {size}. Chat needs it again before it can answer.", "It frees {size}. Chat needs it again before it can answer.");
+    plain model_remove_confirm = ("Remove", "Remove");
+    plain model_busy = ("Chat is busy. Try again in a moment.", "Chat is busy. Try again in a moment.");
     plain delete_all_chats = ("Delete all chats", "Delete all chats");
     plain empty_title = ("Chat isn’t available", "Chat isn’t available");
     plain empty_body = ("Saved chats stay on this phone. You can ask again when Chat is ready.", "Saved chats stay on this phone. You can ask again when Chat is ready.");
@@ -100,6 +111,9 @@ catalog! {
     plain activity = ("Looking in {app}…", "Looking in {app}…");
     plain reading_photo = ("Reading the photo…", "Reading the photo…");
     plain reading_document = ("Reading the document…", "Reading the document…");
+    plain versions_position = ("{n} / {count}", "{n} / {count}");
+    plain version_earlier = ("Earlier version", "Earlier version");
+    plain version_later = ("Later version", "Later version");
     plain looked_in_one = ("Looked in {app}", "Looked in {app}");
     plain looked_in_two = ("Looked in {first} and {second}", "Looked in {first} and {second}");
     plain looked_in_many = ("Looked in {count} apps", "Looked in {count} apps");

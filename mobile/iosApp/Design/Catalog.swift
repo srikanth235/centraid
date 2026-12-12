@@ -675,6 +675,10 @@ public enum CentraidCatalog {
             CentraidIconPath(d: "M3 6h14v12H3z", filled: false, evenOdd: false),
             CentraidIconPath(d: "m17 10 4-3v10l-4-3", filled: false, evenOdd: false),
         ],
+        "Volume": [
+            CentraidIconPath(d: "M4 9v6h4l5 4V5L8 9z", filled: false, evenOdd: false),
+            CentraidIconPath(d: "M16.5 8.5a5 5 0 0 1 0 7", filled: false, evenOdd: false),
+        ],
         "Water": [
             CentraidIconPath(d: "M12 3l-5 7a6 6 0 0 0 10 0z", filled: false, evenOdd: false),
             CentraidIconPath(d: "M9.5 13a2.5 2.5 0 0 0 2.5 2.5", filled: false, evenOdd: false),

@@ -56,6 +56,10 @@ pub struct MessageRow {
     pub refusal: Option<String>,
     pub notice: Option<String>,
     pub created_at: String,
+    /// On a question that heads a group of versions: how many later versions it has.
+    pub revisions: i64,
+    /// On such a question: the newest version's ordinal; on any other row, its own.
+    pub newest: i64,
 }
 
 impl MessageRow {
@@ -69,6 +73,8 @@ impl MessageRow {
             refusal: row.get("refusal")?,
             notice: row.get("notice")?,
             created_at: instant(row, "created_at")?,
+            revisions: row.get("revisions")?,
+            newest: row.get("newest")?,
         })
     }
 }
@@ -220,14 +226,29 @@ pub const THREAD_BY_ID: Read<ThreadDetail> = read(
     ThreadDetail::of,
 );
 
+/// The thread's exchanges, newest first: one per question as asked first, so a group of versions
+/// is never split across pages and no earlier version is a turn of its own. A group's later
+/// versions are `revisions` and `newest` here, and the exchange itself is [`EXCHANGE`].
 pub const MESSAGES: Read<MessageRow> = read(
     ReadDecl {
         name: "chat.messages",
         shape: Shape::PagedList,
-        sql: "SELECT thread_id, ordinal, role, text, outcome, refusal, notice, created_at \
+        sql: "SELECT thread_id, ordinal, role, text, outcome, refusal, notice, created_at, \
+                     CASE WHEN role = 'user' THEN (SELECT count(*) FROM message v \
+                       WHERE v.thread_id = message.thread_id AND v.role = 'user' \
+                         AND v.version_group = message.ordinal AND v.revises IS NOT NULL) \
+                       ELSE 0 END AS revisions, \
+                     CASE WHEN role = 'user' THEN (SELECT max(v.ordinal) FROM message v \
+                       WHERE v.thread_id = message.thread_id AND v.role = 'user' \
+                         AND v.version_group = message.ordinal) \
+                       ELSE ordinal END AS newest \
               FROM message \
               WHERE thread_id = :thread_id \
-              AND ordinal < :before AND ordinal < :last_ordinal ORDER BY ordinal DESC LIMIT :n",
+              AND ordinal < :before AND ordinal < :last_ordinal AND revises IS NULL \
+              AND NOT (role = 'assistant' AND EXISTS (SELECT 1 FROM message u \
+                WHERE u.thread_id = message.thread_id AND u.ordinal = message.ordinal - 1 \
+                  AND u.revises IS NOT NULL)) \
+              ORDER BY ordinal DESC LIMIT :n",
         params: &[
             param("thread_id", ParamTy::Id),
             param("before", ParamTy::Int),
@@ -238,6 +259,139 @@ pub const MESSAGES: Read<MessageRow> = read(
         cursor: &[desc_int("ordinal", "last_ordinal")],
     },
     MessageRow::of,
+);
+
+/// One exchange, the question and its answer, from the question's ordinal `first` up to `before`.
+pub const EXCHANGE: Read<MessageRow> = read(
+    ReadDecl {
+        name: "chat.exchange",
+        shape: Shape::BoundedChild,
+        sql: "SELECT thread_id, ordinal, role, text, outcome, refusal, notice, created_at, \
+                     0 AS revisions, ordinal AS newest \
+              FROM message \
+              WHERE thread_id = :thread_id AND ordinal >= :first AND ordinal < :before \
+              ORDER BY ordinal LIMIT 3",
+        params: &[
+            param("thread_id", ParamTy::Id),
+            param("first", ParamTy::Int),
+            param("before", ParamTy::Int),
+        ],
+        reads: &["message"],
+        across: &[],
+        bound: 2,
+        cursor: &[],
+    },
+    MessageRow::of,
+);
+
+/// The ordinals of one question's versions, oldest first.
+pub const VERSIONS: Read<i64> = read(
+    ReadDecl {
+        name: "chat.versions",
+        shape: Shape::BoundedChild,
+        sql: "SELECT ordinal FROM message \
+              WHERE thread_id = :thread_id AND role = 'user' AND version_group = :head \
+              ORDER BY ordinal LIMIT 201",
+        params: &[param("thread_id", ParamTy::Id), param("head", ParamTy::Int)],
+        reads: &["message"],
+        across: &[],
+        bound: 200,
+        cursor: &[],
+    },
+    |row| row.get("ordinal"),
+);
+
+/// The group of versions a question belongs to: the ordinal of the first version's question.
+pub const VERSION_GROUP: Read<i64> = read(
+    ReadDecl {
+        name: "chat.version_group",
+        shape: Shape::ByKey,
+        sql: "SELECT version_group AS head FROM message \
+              WHERE thread_id = :thread_id AND ordinal = :ordinal AND role = 'user'",
+        params: &[
+            param("thread_id", ParamTy::Id),
+            param("ordinal", ParamTy::Int),
+        ],
+        reads: &["message"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get("head"),
+);
+
+/// The apps an answer read, in the order it read them, over a range of messages.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageApp {
+    pub ordinal: i64,
+    pub app: String,
+}
+
+/// One write a confirmed change made, with the item's name as it is now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageStep {
+    pub ordinal: i64,
+    pub verb: String,
+    pub entity_kind: Option<String>,
+    pub entity_title: Option<String>,
+    pub entity_deleted_at: Option<String>,
+}
+
+pub const MESSAGE_STEPS: Read<MessageStep> = read(
+    ReadDecl {
+        name: "chat.message_steps",
+        shape: Shape::BoundedChild,
+        sql: "SELECT s.ordinal, s.qualifier AS verb, e.kind AS entity_kind, \
+                     e.title AS entity_title, e.deleted_at AS entity_deleted_at \
+              FROM message_part s LEFT JOIN entity e ON e.id = s.entity_id \
+              WHERE s.thread_id = :thread_id AND s.part = 'step' \
+                AND s.ordinal >= :first AND s.ordinal < :before \
+              ORDER BY s.ordinal, s.position LIMIT 201",
+        params: &[
+            param("thread_id", ParamTy::Id),
+            param("first", ParamTy::Int),
+            param("before", ParamTy::Int),
+        ],
+        reads: &["message_part"],
+        across: &["entity"],
+        bound: 200,
+        cursor: &[],
+    },
+    |row| {
+        Ok(MessageStep {
+            ordinal: row.get("ordinal")?,
+            verb: row.get("verb")?,
+            entity_kind: row.get("entity_kind")?,
+            entity_title: row.get("entity_title")?,
+            entity_deleted_at: opt_instant(row, "entity_deleted_at")?,
+        })
+    },
+);
+
+pub const MESSAGE_APPS: Read<MessageApp> = read(
+    ReadDecl {
+        name: "chat.message_apps",
+        shape: Shape::BoundedChild,
+        sql: "SELECT ordinal, qualifier AS app FROM message_part \
+              WHERE thread_id = :thread_id AND part = 'app' \
+                AND ordinal >= :first AND ordinal < :before \
+              ORDER BY ordinal, position LIMIT 201",
+        params: &[
+            param("thread_id", ParamTy::Id),
+            param("first", ParamTy::Int),
+            param("before", ParamTy::Int),
+        ],
+        reads: &["message_part"],
+        across: &[],
+        bound: 200,
+        cursor: &[],
+    },
+    |row| {
+        Ok(MessageApp {
+            ordinal: row.get("ordinal")?,
+            app: row.get("app")?,
+        })
+    },
 );
 
 /// A turn of a live thread as a proposal's snapshot keeps it: its outcome, its instant and its words.
@@ -352,6 +506,11 @@ pub const READS: &[ReadDecl] = &[
     RECENT.decl,
     THREAD_BY_ID.decl,
     MESSAGES.decl,
+    EXCHANGE.decl,
+    VERSIONS.decl,
+    VERSION_GROUP.decl,
+    MESSAGE_APPS.decl,
+    MESSAGE_STEPS.decl,
     PROPOSAL_TURN.decl,
     MESSAGE_CARDS.decl,
     MESSAGE_ATTACHMENTS.decl,

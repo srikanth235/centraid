@@ -321,8 +321,9 @@ impl Vault {
         ))?.query_row([id],|r|Ok(ResumeThread{thread:thread_row(r)?,turn_context:r.get(5)?,last_reply:r.get(6)?})).optional()?))
     }
 
-    /// Reconstruct only the two most recent answered exchanges for a new branch.
-    /// Exclude the answer being retried. A branch inherits no live action state.
+    /// The two most recent answered exchanges, newest versions only, for a session that reopens or
+    /// asks again. `skip_latest` leaves out the whole last question, every version of it, so a
+    /// retry sees what came before it. A session inherits no live action state.
     ///
     /// # Errors
     /// Returns a vault error if the messages cannot be read.
@@ -340,8 +341,13 @@ impl Vault {
                  JOIN message u ON u.thread_id=a.thread_id AND u.ordinal=a.ordinal-1
                  JOIN entity e ON e.id=a.thread_id AND e.deleted_at IS NULL
                  WHERE a.thread_id=?1 AND u.role='user' AND a.role='assistant'
-                 AND a.outcome='answered' AND a.ordinal <=
-                    (SELECT MAX(ordinal) FROM message WHERE thread_id=?1 AND role='assistant') - ?2
+                 AND a.outcome='answered'
+                 AND NOT EXISTS (SELECT 1 FROM message n WHERE n.thread_id=u.thread_id
+                                   AND n.role='user' AND n.version_group=u.version_group
+                                   AND n.ordinal>u.ordinal)
+                 AND (?2=0 OR u.version_group <>
+                      (SELECT version_group FROM message WHERE thread_id=?1 AND role='user'
+                        ORDER BY ordinal DESC LIMIT 1))
                  ORDER BY a.ordinal DESC LIMIT 2",
             )?;
             let mut rows = stmt

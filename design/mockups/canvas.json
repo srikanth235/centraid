@@ -1505,6 +1505,22 @@
       "x": 2820,
       "y": 33100
     },
+    "ChatSettings.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Chat · settings: the model, delete all",
+      "w": 390,
+      "x": 2350,
+      "y": 35300
+    },
+    "ChatSettingsDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Chat · settings: the model, delete all · dark",
+      "w": 390,
+      "x": 2350,
+      "y": 35300
+    },
     "ChatStoppedFailed.dc.html": {
       "h": 844,
       "page": "light",
@@ -7466,6 +7482,7 @@
     "ChatFoundNothing.dc.html",
     "ChatFoundNothingDark.dc.html",
     "ChatTooLong.dc.html",
+    "ChatSettings.dc.html",
     "ChatTitleMenu.dc.html",
     "ChatVersions.dc.html",
     "ChatAnswer.dc.html",
