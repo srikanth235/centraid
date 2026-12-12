@@ -1687,3 +1687,77 @@ fn the_model_cannot_be_removed_while_a_download_runs() {
     assert!(line.refused);
     assert_eq!(line.sentence, "Chat is busy. Try again in a moment.");
 }
+
+#[test]
+fn a_reopened_chat_says_undone_for_the_step_that_was_taken_back_and_added_for_the_other() {
+    use crate::room_support::{command, open};
+    use serde_json::json;
+    let phone = phone(false);
+    let a = command(&phone.handle, "task.add", json!({"title": "Call Ana"}), "a");
+    let b = command(&phone.handle, "task.add", json!({"title": "Pay rent"}), "b");
+    let saved = command(
+        &phone.handle,
+        "thread.save_turn",
+        json!({"turn":{"question":{"text":"Add two reminders"},"answer":{"outcome":"proposed","text":"Add them?"}}}),
+        "turn",
+    );
+    let id = saved["thread_id"].as_str().unwrap();
+    command(
+        &phone.handle,
+        "thread.settle_proposal",
+        json!({"thread_id": id, "outcome": "applied", "text": "Done.", "steps": [
+            {"verb": "add", "entity_id": a["id"]}, {"verb": "add", "entity_id": b["id"]}]}),
+        "settle",
+    );
+    command(
+        &phone.handle,
+        "thread.settle_proposal",
+        json!({"thread_id": id, "outcome": "applied", "undone": [1]}),
+        "undone",
+    );
+    let again = command(
+        &phone.handle,
+        "thread.settle_proposal",
+        json!({"thread_id": id, "outcome": "applied", "undone": [1]}),
+        "undone-twice",
+    );
+    assert_eq!(again["settled"], false);
+    let reopened = open(&phone.handle, &format!("chat/{id}"), true);
+    let card = thread(reopened.room.as_ref().unwrap())
+        .messages
+        .pop()
+        .unwrap()
+        .change
+        .expect("receipts");
+    let receipts: Vec<_> = card.steps.iter().map(|s| s.receipt.as_str()).collect();
+    assert_eq!(receipts, ["Reminder added", "Undone"]);
+    assert_eq!(card.state(), wire::RoomChatChangeState::Done);
+}
+
+#[test]
+fn a_change_undone_in_the_live_chat_reopens_as_undone() {
+    use crate::room_support::open;
+    let mut phone = phone(true);
+    let _ = phone.open();
+    let shown = phone.facts(wire::AssistNetwork::Wifi).expect("ready");
+    let done = phone.ask(&shown, "Remind me to bring Ana a card");
+    let add = answer(&done).change.unwrap().actions[0].selector_id.clone();
+    let applied = phone.tap(done.instance, &add).shown.pop().unwrap();
+    let undo = answer(&applied).change.unwrap().steps[0]
+        .undo
+        .clone()
+        .unwrap();
+    let _ = phone.tap(applied.instance, &undo.selector_id);
+    let id = phone.handle.with_vault(|v| Ok(v.chat_threads(2)?)).unwrap()[0]
+        .thread_id
+        .clone();
+    let reopened = open(&phone.handle, &format!("chat/{id}"), true);
+    let card = thread(reopened.room.as_ref().unwrap())
+        .messages
+        .pop()
+        .unwrap()
+        .change
+        .expect("receipts");
+    assert_eq!(card.steps[0].receipt, "Undone");
+    assert_eq!(card.state(), wire::RoomChatChangeState::Undone);
+}

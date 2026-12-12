@@ -204,10 +204,14 @@ fn settled_card(steps: &[reads::MessageStep]) -> wire::RoomChatChange {
         ..wire::RoomChatChange::default()
     };
     for step in steps {
+        let (verb, undone) = match step.verb.strip_suffix("_undone") {
+            Some(verb) => (verb, true),
+            None => (step.verb.as_str(), false),
+        };
         let kind = step.entity_kind.as_deref().unwrap_or_default();
         let (app_key, app_label) = app_of_kind(kind);
         let gone = step.entity_kind.is_none() || step.entity_deleted_at.is_some();
-        let words_of = step_words_of(&step.verb, kind, "");
+        let words_of = step_words_of(verb, kind, "");
         card.steps.push(wire::RoomChatChangeStep {
             title: if gone {
                 words::deleted_card(EN)
@@ -220,13 +224,23 @@ fn settled_card(steps: &[reads::MessageStep]) -> wire::RoomChatChange {
             meta: app_label.clone(),
             app_key: app_key.to_owned(),
             app_label,
-            receipt: words_of
-                .as_ref()
-                .map_or_else(|| words::change_done(EN), |one| one.result.clone()),
+            receipt: if undone {
+                words::change_undone(EN)
+            } else {
+                words_of
+                    .as_ref()
+                    .map_or_else(|| words::change_done(EN), |one| one.result.clone())
+            },
             ..wire::RoomChatChangeStep::default()
         });
     }
-    card.heading = if let [only] = card.steps.as_slice() {
+    let all_undone = !steps.is_empty() && steps.iter().all(|s| s.verb.ends_with("_undone"));
+    if all_undone {
+        card.state = wire::RoomChatChangeState::Undone as i32;
+    }
+    card.heading = if all_undone {
+        words::change_undone(EN)
+    } else if let [only] = card.steps.as_slice() {
         only.receipt.clone()
     } else {
         fill(

@@ -178,10 +178,11 @@ const SETTLE_SCHEMA: &str = r#"{
     "turn_context": { "type": ["string", "null"], "maxLength": 262144 },
     "assistant_ordinal": {"type":"integer","minimum":0},
     "text": { "type": "string", "minLength": 1, "maxLength": 20000 },
+    "undone": { "type": "array", "maxItems": 50, "items": { "type": "integer", "minimum": 0 } },
     "steps": { "type": "array", "maxItems": 50, "items": {
       "type": "object", "required": ["verb"], "additionalProperties": false,
       "properties": {
-        "verb": { "type": "string", "pattern": "^[a-z_]{1,24}$" },
+        "verb": { "type": "string", "pattern": "^[a-z_]{1,16}$" },
         "entity_id": { "type": "string", "minLength": 1 }
       } } }
   }
@@ -745,6 +746,8 @@ struct SettleProposalInput {
     text: Option<String>,
     #[serde(default)]
     steps: Vec<SettledStep>,
+    #[serde(default)]
+    undone: Vec<i64>,
 }
 
 /// One write a confirmed proposal made: what it did and to which item.
@@ -759,6 +762,21 @@ fn settle_proposal(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
     let Some((ordinal, current)) = last_answer(ctx.connection(), &input.thread_id)? else {
         return Ok(json!({ "thread_id": input.thread_id, "settled": false }));
     };
+    // A change the member took back is marked on the step's own row, once it is applied.
+    if input.outcome == "applied" && current == "applied" && !input.undone.is_empty() {
+        let thread_bytes = crate::id::parse_id_bytes(&input.thread_id)?;
+        for step in &input.undone {
+            ctx.connection().execute(
+                "UPDATE message_part SET qualifier = qualifier || '_undone'
+                  WHERE thread_id = ?1 AND ordinal = ?2 AND part = 'step' AND position = ?3
+                    AND substr(qualifier, -7) <> '_undone'",
+                rusqlite::params![thread_bytes, ordinal, step],
+            )?;
+        }
+        return Ok(
+            json!({ "thread_id": input.thread_id, "assistant_ordinal": ordinal, "settled": false, "undone": input.undone }),
+        );
+    }
     // A tap delivered twice settles once: the second finds it settled the way it asks.
     if current == input.outcome {
         return Ok(

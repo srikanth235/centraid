@@ -1281,6 +1281,7 @@ fn settled_steps(
         .map(|(at, call)| {
             let (_, _, command) = door::resolve_op(&call.op);
             let verb = command.split('.').nth(1).unwrap_or(&command).to_owned();
+            let verb = verb.chars().take(16).collect::<String>();
             let entity = undo.get(at).and_then(inverse_target);
             (verb, entity)
         })

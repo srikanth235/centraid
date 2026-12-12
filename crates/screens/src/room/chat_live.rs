@@ -2171,6 +2171,8 @@ impl AssistChatState {
     }
 
     fn undo(&mut self, door: &dyn Door, turn_id: u64, step: usize) -> Outcome {
+        let thread = self.thread_id.clone();
+        let saved = self.turn_mut(turn_id).and_then(|t| t.saved_ordinal);
         let Some(change) = self.turn_mut(turn_id).and_then(|t| t.change.as_mut()) else {
             return Outcome::default();
         };
@@ -2203,6 +2205,18 @@ impl AssistChatState {
             Some(()) => {
                 if let Some(slot) = change.undone.get_mut(step) {
                     *slot = true;
+                }
+                // The undo is its own commit; the mark follows it, so a reopened chat says "Undone".
+                if let (Some(thread), Some(ordinal)) = (thread, saved) {
+                    let _ = door.command_result(
+                        "thread.settle_proposal",
+                        &serde_json::json!({
+                            "thread_id": thread,
+                            "outcome": "applied",
+                            "assistant_ordinal": ordinal,
+                            "undone": [step],
+                        }),
+                    );
                 }
                 Outcome::default()
             }

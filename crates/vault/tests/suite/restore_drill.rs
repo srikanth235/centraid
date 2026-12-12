@@ -63,6 +63,51 @@ fn rig_with_a_library(seed: &str) -> (Rig, Vec<PlaintextHash>) {
     (rig, originals)
 }
 
+/// A chat with two versions of its last question, an answer that read an app, and a settled change
+/// with one undone step: everything the versions, work line and receipts keep in the vault.
+fn add_a_chat_with_versions(rig: &Rig) {
+    let registry = centraid_vault::commands::Registry::with_system_commands().expect("a registry");
+    let owner = centraid_vault::Principal::owner("phone");
+    let run = |name: &str, input: serde_json::Value| {
+        let outcome = rig
+            .vault()
+            .execute(
+                &registry,
+                &owner,
+                &centraid_vault::Command::new(name, input),
+            )
+            .expect("runs");
+        assert_eq!(
+            outcome.status,
+            centraid_vault::CommandStatus::Executed,
+            "{name}: {:?}",
+            outcome.reason
+        );
+        outcome.output
+    };
+    let task = run("task.add", serde_json::json!({"title": "Call Ana"}));
+    let saved = run(
+        "thread.save_turn",
+        serde_json::json!({"turn":{"question":{"text":"What is due?"},
+            "answer":{"outcome":"answered","text":"Nothing.","apps":["reminders"]}}}),
+    );
+    let thread = saved["thread_id"].as_str().expect("a thread").to_owned();
+    run(
+        "thread.save_turn",
+        serde_json::json!({"thread_id": thread, "revise_last": true,
+            "turn":{"question":{"text":"Add a reminder"},"answer":{"outcome":"proposed","text":"Add it?"}}}),
+    );
+    run(
+        "thread.settle_proposal",
+        serde_json::json!({"thread_id": thread, "outcome": "applied", "text": "Done.",
+            "steps":[{"verb":"add","entity_id": task["id"]}]}),
+    );
+    run(
+        "thread.settle_proposal",
+        serde_json::json!({"thread_id": thread, "outcome": "applied", "undone":[0]}),
+    );
+}
+
 #[test]
 fn back_up_lose_everything_restore_in_the_order_of_r3_and_prove_it() {
     let (rig, originals) = rig_with_a_library("drill");
@@ -172,6 +217,38 @@ fn back_up_lose_everything_restore_in_the_order_of_r3_and_prove_it() {
     for original in &originals {
         assert!(media.contains_key(original));
     }
+}
+
+#[test]
+fn a_chat_with_versions_a_work_line_and_receipts_survives_backup_and_restore() {
+    let rig = Rig::new("chat-drill");
+    rig.grow(5, "chat-drill");
+    add_a_chat_with_versions(&rig);
+    let store = MemoryStore::new("desk");
+    let taken = back_up(&rig, &[&store], T0);
+    let before = dump(rig.vault()).expect("dumps");
+    let parts = before
+        .get("message_part")
+        .expect("message parts are backed up");
+    assert!(
+        parts.len() >= 2,
+        "the work line and the step row: {parts:?}"
+    );
+    let messages = before.get("message").expect("messages are backed up");
+    assert_eq!(messages.len(), 4, "both versions of the question stay");
+
+    let restored_dir = tempfile::tempdir().expect("a directory");
+    let path = restored_dir.path().join("vault.db");
+    let head = store.head().expect("head").expect("a head");
+    assert_eq!(head.name, taken.root.name);
+    let restore = Restore::open(&rig.keys, &[&store], &head.name).expect("opens the tree");
+    let mut opened = |_: &std::path::Path| -> centraid_vault::backup::Result<()> { Ok(()) };
+    let mut sink = |_: &Entry, _: &[u8]| -> centraid_vault::backup::Result<()> { Ok(()) };
+    restore
+        .restore_all(&path, &mut opened, &mut sink)
+        .expect("restores");
+    let vault = Vault::open(&path).expect("opens through the ladder");
+    assert_eq!(dump(&vault).expect("dumps"), before);
 }
 
 #[test]
