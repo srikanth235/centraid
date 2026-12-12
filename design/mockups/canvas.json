@@ -1201,6 +1201,22 @@
       "x": 1410,
       "y": 0
     },
+    "ChatAnswer.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Chat · an answer with its sources",
+      "w": 390,
+      "x": 940,
+      "y": 35300
+    },
+    "ChatAnswerDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Chat · an answer with its sources · dark",
+      "w": 390,
+      "x": 940,
+      "y": 35300
+    },
     "ChatCards.dc.html": {
       "h": 844,
       "page": "light",
@@ -1276,7 +1292,7 @@
     "ChatDelete.dc.html": {
       "h": 844,
       "page": "light",
-      "title": "Chat · delete sheet",
+      "title": "Chat · deleted, with Undo",
       "w": 390,
       "x": 2350,
       "y": 34200
@@ -1284,7 +1300,7 @@
     "ChatDeleteDark.dc.html": {
       "h": 844,
       "page": "dark",
-      "title": "Chat · delete sheet · dark",
+      "title": "Chat · deleted, with Undo · dark",
       "w": 390,
       "x": 2350,
       "y": 34200
@@ -1340,7 +1356,7 @@
     "ChatEditResend.dc.html": {
       "h": 844,
       "page": "light",
-      "title": "Chat · edit and send again",
+      "title": "Chat · edit the last question in place",
       "w": 390,
       "x": 2350,
       "y": 33100
@@ -1348,7 +1364,7 @@
     "ChatEditResendDark.dc.html": {
       "h": 844,
       "page": "dark",
-      "title": "Chat · edit and send again · dark",
+      "title": "Chat · edit the last question in place · dark",
       "w": 390,
       "x": 2350,
       "y": 33100
@@ -1404,7 +1420,7 @@
     "ChatMessageActions.dc.html": {
       "h": 844,
       "page": "light",
-      "title": "Chat · message actions (Copy on every message, Edit on the last member message, Try again on the last answer)",
+      "title": "Chat · long press (Edit on the last member message, Try again on the last answer)",
       "w": 390,
       "x": 1880,
       "y": 33100
@@ -1412,7 +1428,7 @@
     "ChatMessageActionsDark.dc.html": {
       "h": 844,
       "page": "dark",
-      "title": "Chat · message actions (Copy on every message, Edit on the last member message, Try again on the last answer) · dark",
+      "title": "Chat · long press (Edit on the last member message, Try again on the last answer) · dark",
       "w": 390,
       "x": 1880,
       "y": 33100
@@ -1420,7 +1436,7 @@
     "ChatModelUpdate.dc.html": {
       "h": 844,
       "page": "light",
-      "title": "Chat · model update row (empty chat only)",
+      "title": "Chat · model update card (empty chat only)",
       "w": 390,
       "x": 3290,
       "y": 32000
@@ -1428,7 +1444,7 @@
     "ChatModelUpdateDark.dc.html": {
       "h": 844,
       "page": "dark",
-      "title": "Chat · model update row (empty chat only) · dark",
+      "title": "Chat · model update card (empty chat only) · dark",
       "w": 390,
       "x": 3290,
       "y": 32000
@@ -1500,7 +1516,7 @@
     "ChatStreaming.dc.html": {
       "h": 844,
       "page": "light",
-      "title": "Chat · streaming, jump to latest",
+      "title": "Chat · streaming, work line, jump to latest",
       "w": 390,
       "x": 470,
       "y": 33100
@@ -1508,10 +1524,26 @@
     "ChatStreamingDark.dc.html": {
       "h": 844,
       "page": "dark",
-      "title": "Chat · streaming, jump to latest · dark",
+      "title": "Chat · streaming, work line, jump to latest · dark",
       "w": 390,
       "x": 470,
       "y": 33100
+    },
+    "ChatTitleMenu.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Chat · title menu: rename, pin, delete",
+      "w": 390,
+      "x": 1880,
+      "y": 35300
+    },
+    "ChatTitleMenuDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Chat · title menu: rename, pin, delete · dark",
+      "w": 390,
+      "x": 1880,
+      "y": 35300
     },
     "ChatTooLong.dc.html": {
       "h": 844,
@@ -1561,6 +1593,22 @@
       "x": 0,
       "y": 33100
     },
+    "ChatVersions.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Chat · an edited question, versions one tap apart",
+      "w": 390,
+      "x": 1410,
+      "y": 35300
+    },
+    "ChatVersionsDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Chat · an edited question, versions one tap apart · dark",
+      "w": 390,
+      "x": 1410,
+      "y": 35300
+    },
     "ChatWaitingWifi.dc.html": {
       "h": 844,
       "page": "light",
@@ -1580,7 +1628,7 @@
     "ChatsEmpty.dc.html": {
       "h": 844,
       "page": "light",
-      "title": "Chats · empty",
+      "title": "Chats drawer · empty",
       "w": 390,
       "x": 940,
       "y": 34200
@@ -1588,7 +1636,7 @@
     "ChatsEmptyDark.dc.html": {
       "h": 844,
       "page": "dark",
-      "title": "Chats · empty · dark",
+      "title": "Chats drawer · empty · dark",
       "w": 390,
       "x": 940,
       "y": 34200
@@ -1596,7 +1644,7 @@
     "ChatsError.dc.html": {
       "h": 844,
       "page": "light",
-      "title": "Chats · change not saved",
+      "title": "Chats drawer · change not saved",
       "w": 390,
       "x": 1410,
       "y": 34200
@@ -1604,7 +1652,7 @@
     "ChatsErrorDark.dc.html": {
       "h": 844,
       "page": "dark",
-      "title": "Chats · change not saved · dark",
+      "title": "Chats drawer · change not saved · dark",
       "w": 390,
       "x": 1410,
       "y": 34200
@@ -1612,7 +1660,7 @@
     "ChatsSearch.dc.html": {
       "h": 844,
       "page": "light",
-      "title": "Chats · search results",
+      "title": "Chats drawer · search results",
       "w": 390,
       "x": 0,
       "y": 34200
@@ -1620,7 +1668,7 @@
     "ChatsSearchDark.dc.html": {
       "h": 844,
       "page": "dark",
-      "title": "Chats · search results · dark",
+      "title": "Chats drawer · search results · dark",
       "w": 390,
       "x": 0,
       "y": 34200
@@ -1628,7 +1676,7 @@
     "ChatsSearchNone.dc.html": {
       "h": 844,
       "page": "light",
-      "title": "Chats · search found nothing",
+      "title": "Chats drawer · search found nothing",
       "w": 390,
       "x": 470,
       "y": 34200
@@ -1636,7 +1684,7 @@
     "ChatsSearchNoneDark.dc.html": {
       "h": 844,
       "page": "dark",
-      "title": "Chats · search found nothing · dark",
+      "title": "Chats drawer · search found nothing · dark",
       "w": 390,
       "x": 470,
       "y": 34200
@@ -4058,7 +4106,7 @@
       "y": 6100
     },
     "PartChatThread.dc.html": {
-      "h": 800,
+      "h": 2400,
       "page": "parts",
       "title": "Part · Chat thread",
       "w": 390,
@@ -4066,7 +4114,7 @@
       "y": 6107
     },
     "PartChatThreadDark.dc.html": {
-      "h": 800,
+      "h": 2400,
       "page": "dark",
       "title": "Part · Chat thread · dark",
       "w": 390,
@@ -7290,6 +7338,9 @@
     "ChatFoundNothing.dc.html",
     "ChatFoundNothingDark.dc.html",
     "ChatTooLong.dc.html",
+    "ChatTitleMenu.dc.html",
+    "ChatVersions.dc.html",
+    "ChatAnswer.dc.html",
     "ChatTooLongDark.dc.html",
     "ChatCardsMore.dc.html",
     "ChatCardsMoreDark.dc.html",

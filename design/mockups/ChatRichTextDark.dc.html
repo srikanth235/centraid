@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Chat rich text (dark)</title>
+<title>ChatRichText (dark)</title>
 <script src="./support.js"></script>
 </head>
 <body>
@@ -16,36 +16,64 @@ button{font:inherit;color:inherit}
 </style>
 </helmet>
 <div data-theme="dark" style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: var(--surface-plain-page); font-family: Geist, system-ui, sans-serif; color: var(--text-ink);">
-  <div style="display: flex; align-items: center; gap: 10px; padding: 56px 20px 8px;">
-    <button aria-label="Back" style="width: 44px; height: 44px; flex-shrink: 0; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--glass-card); display: flex; align-items: center; justify-content: center;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg></button>
-    <div style="flex-grow: 1; text-align: center;">
-      <div style="font-size: 16px; font-weight: 600;">Spending</div>
-    </div>
-    <button aria-label="Chats" style="width: 44px; height: 44px; flex-shrink: 0; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--glass-card); display: flex; align-items: center; justify-content: center;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path><path d="M3 3v5h5M12 7v5l3 2"></path></svg></button>
-    <button aria-label="New chat" style="width: 44px; height: 44px; flex-shrink: 0; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--glass-card); display: flex; align-items: center; justify-content: center;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"></path></svg></button>
-  </div>  <div style="padding: 10px 16px 0; display: flex; flex-direction: column; gap: 12px;">
-    <button style="align-self: center; min-height: 44px; color: var(--text-ink); background: var(--surface-fill); border-radius: 22px; border: none; padding: 0 16px;">Load earlier messages</button>
-    <div style="align-self: flex-end; max-width: 75%; background: var(--chip-ink); color: var(--on-fill); padding: 10px 14px; border-radius: 20px 20px 6px 20px; font-size: 16px;">Break down eating out by week</div>
-    <div style="font-size: 16px; line-height: 1.45;">Here is eating out by week:</div>
-    <div style="background: var(--surface-card); border: 1px solid var(--surface-line); border-radius: 12px; overflow: hidden; font-size: 14px;">
-      <div style="display: flex; padding: 8px 12px; background: var(--surface-fill); font-weight: 600;"><span style="flex: 1;">Week</span><span style="width: 100px; text-align: right;">Spent</span><span style="width: 50px; text-align: right;">Visits</span></div>
-      <div style="display: flex; padding: 8px 12px; border-top: 1px solid var(--surface-line);"><span style="flex: 1;">3 – 9 Nov</span><span style="width: 100px; text-align: right;">98.20 USD</span><span style="width: 50px; text-align: right;">4</span></div>
-      <div style="display: flex; padding: 8px 12px; border-top: 1px solid var(--surface-line);"><span style="flex: 1;">10 – 16 Nov</span><span style="width: 100px; text-align: right;">211.40 USD</span><span style="width: 50px; text-align: right;">7</span></div>
-    </div>
-    <div style="font-size: 16px; line-height: 1.45;">The biggest items were:</div>
-    <div style="font-size: 16px; line-height: 1.5; padding-left: 4px;"><div>•&nbsp; Café Lume, 86.40 USD</div><div>•&nbsp; Noma Bar, 74.00 USD</div></div>
-    <div style="align-self: flex-end; max-width: 75%; background: var(--chip-ink); color: var(--on-fill); padding: 10px 14px; border-radius: 20px 20px 6px 20px; font-size: 16px;">What did my note “Build steps” say?</div>
-    <div style="font-size: 16px; line-height: 1.45;">It lists two commands:</div>
-    <div style="background: var(--surface-fill); border-radius: 12px; padding: 10px 12px; font-family: ui-monospace, Menlo, monospace; font-size: 13px; line-height: 1.5; overflow-x: auto; white-space: pre;">git pull
-cargo build --release</div>
-    <button style="align-self: flex-start; min-height: 44px; color: var(--text-ink); background: none; border: none;">Copy code</button>
-    <div style="display: flex; gap: 4px; margin: -4px 0 0 -8px;"><button aria-label="Read aloud" style="width: 44px; height: 44px; border: none; background: none; color: var(--text-meta);">▷</button><button aria-label="Copy" style="height: 44px; padding: 0 10px; border: none; background: none; display: flex; align-items: center; gap: 0; font-size: 13px; font-weight: 600; color: var(--text-meta);"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-meta)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"></rect><path d="M5 15V6a2 2 0 012-2h9"></path></svg></button><button aria-label="Try again" style="height: 44px; padding: 0 10px; border: none; background: none; display: flex; align-items: center; gap: 0; font-size: 13px; font-weight: 600; color: var(--text-meta);"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-meta)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0115.5-6.2L21 8M21 3v5h-5M21 12a9 9 0 01-15.5 6.2L3 16M3 21v-5h5"></path></svg></button></div>
-  </div>  <div style="position: absolute; left: 16px; right: 16px; bottom: 24px; min-height: 56px; border-radius: 28px; border: 1px solid var(--glass-bar); background: var(--glass-key); box-shadow: 0 6px 20px var(--shadow-card); display: flex; align-items: center; gap: 6px; padding: 6px;">
-    <button aria-label="Attach" style="width: 44px; height: 44px; flex-shrink: 0; border-radius: 22px; border: none; background: var(--surface-fill); display: flex; align-items: center; justify-content: center;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></button>
-    <span style="flex-grow: 1; font-size: 16px; color: var(--text-faint); padding-left: 4px;">Ask your vault</span>
-  <button aria-label="Dictate" style="width: 44px; height: 44px; flex-shrink: 0; border-radius: 22px; border: none; background: transparent; display: flex; align-items: center; justify-content: center;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"></rect><path d="M5 11a7 7 0 0014 0M12 18v3"></path></svg></button>
-    <button aria-label="Send" style="width: 44px; height: 44px; flex-shrink: 0; border-radius: 22px; border: none; background: var(--surface-border); display: flex; align-items: center; justify-content: center;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-meta)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"></path></svg></button>
+  <!-- part:ChatThread variant="header" t0="Spending" -->
+  <div style="display: flex; align-items: center; gap: 8px; padding: 56px 16px 8px;">
+  <button aria-label="Chats" style="width: 44px; height: 44px; flex-shrink: 0; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--glass-card); display: flex; align-items: center; justify-content: center;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h16"></path><path d="M4 16h10"></path></svg></button>
+  <div style="flex-grow: 1; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 4px;"><span data-slot="t0" style="font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Spending</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text-meta)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></div>
+  <button aria-label="New chat" style="width: 44px; height: 44px; flex-shrink: 0; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--glass-card); display: flex; align-items: center; justify-content: center;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6"></path><path d="M18.5 3.5a2.1 2.1 0 0 1 3 3L12 16l-4 1 1-4z"></path></svg></button>
   </div>
+  <!-- /part -->
+  <div style="padding: 8px 16px 0; display: flex; flex-direction: column; gap: 16px;">
+    <!-- part:ChatThread variant="mine" t0="Break down eating out by week" -->
+    <div data-slot="t0" style="align-self: flex-end; max-width: 78%; background: var(--surface-fill); color: var(--text-ink); padding: 10px 14px; border-radius: 20px 20px 6px 20px; font-size: 16px; line-height: 1.5;">Break down eating out by week</div>
+    <!-- /part -->
+    <div style="display: flex; flex-direction: column; gap: 8px;">
+      <!-- part:ChatThread variant="answer" t0="Here is eating out by week:" -->
+      <div data-slot="t0" style="font-size: 16px; line-height: 1.5;">Here is eating out by week:</div>
+      <!-- /part -->
+      <div style="background: var(--surface-card); border: 1px solid var(--surface-line); border-radius: 12px; overflow: hidden; font-size: 14px; line-height: 1.4;">
+        <div style="display: flex; padding: 8px 12px; font-weight: 600;"><span style="flex: 1;">Week</span><span style="width: 100px; text-align: right;">Spent</span><span style="width: 50px; text-align: right;">Visits</span></div>
+        <div style="display: flex; padding: 8px 12px; border-top: 1px solid var(--surface-line);"><span style="flex: 1;">3 – 9 Nov</span><span style="width: 100px; text-align: right;">98.20 USD</span><span style="width: 50px; text-align: right;">4</span></div>
+        <div style="display: flex; padding: 8px 12px; border-top: 1px solid var(--surface-line);"><span style="flex: 1;">10 – 16 Nov</span><span style="width: 100px; text-align: right;">211.40 USD</span><span style="width: 50px; text-align: right;">7</span></div>
+      </div>
+      <!-- part:ChatThread variant="answer" t0="The biggest items were:" -->
+      <div data-slot="t0" style="font-size: 16px; line-height: 1.5;">The biggest items were:</div>
+      <!-- /part -->
+      <div style="font-size: 16px; line-height: 1.5; padding-left: 4px;"><div>•&nbsp; Café Lume, 86.40 USD</div><div>•&nbsp; Noma Bar, 74.00 USD</div></div>
+    </div>
+    <!-- part:ChatThread variant="mine" t0="What did my note “Build steps” say?" -->
+    <div data-slot="t0" style="align-self: flex-end; max-width: 78%; background: var(--surface-fill); color: var(--text-ink); padding: 10px 14px; border-radius: 20px 20px 6px 20px; font-size: 16px; line-height: 1.5;">What did my note “Build steps” say?</div>
+    <!-- /part -->
+    <div style="display: flex; flex-direction: column; gap: 8px;">
+      <!-- part:ChatThread variant="answer" t0="It lists two commands:" -->
+      <div data-slot="t0" style="font-size: 16px; line-height: 1.5;">It lists two commands:</div>
+      <!-- /part -->
+      <div style="background: var(--surface-fill); border-radius: 12px; padding: 8px 12px 10px;">
+        <div style="display: flex; justify-content: flex-end; font-size: 13px; line-height: 1.4; color: var(--text-meta);"><span style="display: flex; align-items: center; gap: 4px;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text-meta)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"></rect><path d="M5 15V6a2 2 0 0 1 2-2h9"></path></svg>Copy</span></div>
+        <div style="font-family: ui-monospace, Menlo, monospace; font-size: 13px; line-height: 1.5; white-space: pre; overflow-x: auto;"><div>git pull</div><div>cargo build --release</div></div>
+      </div>
+      <!-- part:ChatThread variant="actions" -->
+      <div style="display: flex; gap: 4px; margin-left: -8px;"><button aria-label="Copy" style="width: 36px; height: 36px; border-radius: 18px; border: none; background: transparent; display: flex; align-items: center; justify-content: center;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-meta)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"></rect><path d="M5 15V6a2 2 0 0 1 2-2h9"></path></svg></button><button aria-label="Read aloud" style="width: 36px; height: 36px; border-radius: 18px; border: none; background: transparent; display: flex; align-items: center; justify-content: center;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-meta)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"></path><path d="M16.5 8.5a5 5 0 0 1 0 7"></path></svg></button><button aria-label="Try again" style="width: 36px; height: 36px; border-radius: 18px; border: none; background: transparent; display: flex; align-items: center; justify-content: center;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-meta)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9"></path><path d="M20 4v5h-5"></path></svg></button><button aria-label="More" style="width: 36px; height: 36px; border-radius: 18px; border: none; background: transparent; display: flex; align-items: center; justify-content: center;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-meta)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg></button></div>
+      <!-- /part -->
+    </div>
+  </div>
+  <div style="position: absolute; left: 16px; right: 16px; bottom: 76px;">
+    <!-- part:ChatThread variant="composer" t0="Ask anything" -->
+    <div style="min-height: 52px; box-sizing: border-box; border-radius: 26px; border: 1px solid var(--glass-bar); background: var(--glass-key); box-shadow: 0 6px 20px var(--shadow-card); display: flex; align-items: center; gap: 6px; padding: 6px;">
+    <button aria-label="Attach" style="width: 40px; height: 40px; flex-shrink: 0; border-radius: 20px; border: none; background: var(--surface-fill); display: flex; align-items: center; justify-content: center;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></button>
+    <span data-slot="t0" style="flex-grow: 1; min-width: 0; font-size: 16px; line-height: 1.35; color: var(--text-faint); padding: 0 4px;">Ask anything</span>
+    <button aria-label="Dictate" style="width: 40px; height: 40px; flex-shrink: 0; border-radius: 20px; border: none; background: transparent; display: flex; align-items: center; justify-content: center;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0"></path><path d="M12 18v3"></path></svg></button>
+    <button aria-label="Send" style="width: 40px; height: 40px; flex-shrink: 0; border-radius: 20px; border: none; background: var(--surface-fill); display: flex; align-items: center; justify-content: center;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-meta)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"></path><path d="M5 12l7-7 7 7"></path></svg></button>
+    </div>
+    <!-- /part -->
+  </div>
+  <!-- part:Band variant="shell" -->
+  <div style="position: absolute; left: 16px; right: 16px; bottom: 8px; height: 56px; border-radius: 28px; border: 1px solid var(--glass-bar); background: var(--glass-bar); box-shadow: 0 6px 20px var(--shadow-card); display: flex; align-items: center; justify-content: space-around; font-size: 11px;">
+    <span style="display: flex; flex-direction: column; align-items: center; gap: 2px; color: var(--text-meta);"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-7 9 7v9h-6v-6H9v6H3z"></path></svg>Home</span>
+    <span aria-current="page" style="display: flex; flex-direction: column; align-items: center; gap: 2px; color: var(--text-ink); font-weight: 600;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"></path></svg>Chat</span>
+    <span style="display: flex; flex-direction: column; align-items: center; gap: 2px; color: var(--text-meta);"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M20 12a8 8 0 10-3 6.2M20 6v6h-6"></path></svg>Backup</span>
+  </div>
+  <!-- /part -->
 </div>
 </x-dc>
 <script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>

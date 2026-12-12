@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Chats search (dark)</title>
+<title>ChatsSearch (dark)</title>
 <script src="./support.js"></script>
 </head>
 <body>
@@ -16,12 +16,36 @@ button{font:inherit;color:inherit}
 </style>
 </helmet>
 <div data-theme="dark" style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: var(--surface-plain-page); font-family: Geist, system-ui, sans-serif; color: var(--text-ink);">
-  <div style="display: flex; align-items: flex-start; padding: 56px 20px 0;">
-    <h1 style="margin: 4px 0 0; flex: 1; min-width: 0; font-size: 34px; font-weight: 600; letter-spacing: -0.5px;">Chats</h1>
-    <button aria-label="Back" style="width: 44px; height: 44px; flex-shrink: 0; border-radius: 22px; border: 1px solid var(--surface-border); background: var(--glass-card); display: flex; align-items: center; justify-content: center;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"></path></svg></button>
-  </div><div style="display: flex; border-bottom: 1px solid var(--surface-line); "><span style="width: 2px; align-self: stretch; background: transparent;"></span><div style="padding: 11px 18px; min-height: 44px; box-sizing: border-box; flex: 1;"><div style="font-size: 16px; font-weight: 500;">gym membership question</div><div style="font-size: 13px; color: var(--text-meta);">3 days ago</div></div></div><div style="display: flex; border-bottom: 1px solid var(--surface-line); "><span style="width: 2px; align-self: stretch; background: transparent;"></span><div style="padding: 11px 18px; min-height: 44px; box-sizing: border-box; flex: 1;"><div style="font-size: 16px; font-weight: 500;">Gym schedule for March</div><div style="font-size: 13px; color: var(--text-meta);">12 September</div></div></div>
-  <div style="position: absolute; left: 20px; right: 20px; bottom: 92px; display: flex; align-items: center; gap: 12px;"><span style="width: 34px; height: 34px; border-radius: 9px; background: var(--surface-fill); display: flex; align-items: center; justify-content: center;"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"></path><path d="M12 8v5M9.5 10.5h5"></path></svg></span><span style="font-size: 16px;">Ask about “gym”</span></div>
-  <div style="position: absolute; left: 16px; right: 16px; bottom: 28px; height: 50px; border-radius: 25px; background: var(--surface-card); border: 1px solid var(--surface-border); display: flex; align-items: center; gap: 8px; padding: 0 16px; box-sizing: border-box;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-meta)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg><span style="flex: 1; font-size: 16px;">gym</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-meta)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></div>
+<div style="height: 108px;"></div>
+<div style="padding: 8px 16px 0; display: flex; flex-direction: column; gap: 16px;">
+<!-- part:ChatThread variant="mine" t0="When am I seeing Ana this week?" -->
+<div data-slot="t0" style="align-self: flex-end; max-width: 78%; background: var(--surface-fill); color: var(--text-ink); padding: 10px 14px; border-radius: 20px 20px 6px 20px; font-size: 16px; line-height: 1.5;">When am I seeing Ana this week?</div>
+<!-- /part -->
+<div style="display: flex; flex-direction: column; gap: 8px;">
+<!-- part:ChatThread variant="answer" t0="Lunch today, 11:15 to 12:30 at Café Lume. It&#39;s also her birthday today." -->
+<div data-slot="t0" style="font-size: 16px; line-height: 1.5;">Lunch today, 11:15 to 12:30 at Café Lume. It&#39;s also her birthday today.</div>
+<!-- /part -->
+</div>
+</div>
+<div style="position: absolute; left: 16px; right: 16px; bottom: 24px;">
+<!-- part:ChatThread variant="composer" t0="Ask anything" -->
+<div style="min-height: 52px; box-sizing: border-box; border-radius: 26px; border: 1px solid var(--glass-bar); background: var(--glass-key); box-shadow: 0 6px 20px var(--shadow-card); display: flex; align-items: center; gap: 6px; padding: 6px;">
+<button aria-label="Attach" style="width: 40px; height: 40px; flex-shrink: 0; border-radius: 20px; border: none; background: var(--surface-fill); display: flex; align-items: center; justify-content: center;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></button>
+<span data-slot="t0" style="flex-grow: 1; min-width: 0; font-size: 16px; line-height: 1.35; color: var(--text-faint); padding: 0 4px;">Ask anything</span>
+<button aria-label="Dictate" style="width: 40px; height: 40px; flex-shrink: 0; border-radius: 20px; border: none; background: transparent; display: flex; align-items: center; justify-content: center;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0"></path><path d="M12 18v3"></path></svg></button>
+<button aria-label="Send" style="width: 40px; height: 40px; flex-shrink: 0; border-radius: 20px; border: none; background: var(--surface-fill); display: flex; align-items: center; justify-content: center;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-meta)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"></path><path d="M5 12l7-7 7 7"></path></svg></button>
+</div>
+<!-- /part -->
+</div>
+<div style="position: absolute; left: 0; right: 0; top: 0; bottom: 0; background: var(--scrim-dim);"></div>
+<div style="position: absolute; left: 0; top: 0; bottom: 0; width: 320px; box-sizing: border-box; background: var(--surface-page); box-shadow: 0 0 40px var(--shadow-deep); padding: 60px 16px 0;">
+<div style="height: 44px; box-sizing: border-box; border-radius: 12px; background: var(--surface-fill); display: flex; align-items: center; gap: 8px; padding: 0 12px; text-decoration: none; color: inherit;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-meta)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg><span style="flex: 1; font-size: 16px; color: var(--text-ink);">gym</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-meta)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></div>
+<div style="height: 8px;"></div>
+<div style="padding: 8px 12px; border-radius: 10px;"><div style="font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">gym membership question</div><div style="font-size: 13px; color: var(--text-meta); line-height: 1.4;">3 days ago</div></div>
+<div style="padding: 8px 12px; border-radius: 10px;"><div style="font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">Gym schedule for March</div><div style="font-size: 13px; color: var(--text-meta); line-height: 1.4;">12 September</div></div>
+<div style="height: 44px; box-sizing: border-box; padding: 0 12px; display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 600;"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"></path><path d="M12 8v5M9.5 10.5h5"></path></svg><span>Ask about “gym”</span></div>
+<div data-next="ChatSettings" style="position: absolute; left: 16px; right: 16px; bottom: 32px; height: 44px; padding: 0 12px; display: flex; align-items: center; gap: 10px; font-size: 15px; color: var(--text-meta);"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--text-meta)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h8M18 7h2M4 17h2M12 17h8"></path><circle cx="15" cy="7" r="2.5"></circle><circle cx="9" cy="17" r="2.5"></circle></svg><span>Chat settings</span></div>
+</div>
 </div>
 </x-dc>
 <script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
