@@ -2991,7 +2991,7 @@ impl RoomScreen for TagsList {
                         &words::notes_count(EN, u64::try_from(tag.uses).unwrap_or(0)),
                         wire::RoomTone::Neutral,
                     )
-                    .mark(blocks::glyph_mark("Tag", ""))
+                    .mark(blocks::glyph_mark("Tag", "graphite"))
                     .menu(menu)
                     .into_block()
                 })

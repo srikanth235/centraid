@@ -96,7 +96,7 @@ pub fn tag_sheet(
             ),
             noun: String::new(),
             icon: "Tag".to_owned(),
-            app_key: String::new(),
+            app_key: "graphite".to_owned(),
             title: format!("#{title}"),
         })
         .collect();
