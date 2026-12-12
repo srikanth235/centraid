@@ -856,7 +856,8 @@ impl Backup {
                 let footing = self
                     .reading()
                     .and_then(|reading| {
-                        line::worst(reading).filter(|_| line::names_a_device(reading, false))
+                        line::problem_device(reading)
+                            .filter(|_| line::names_a_device(reading, false))
                     })
                     .map(|device| device.footing());
                 if footing == Some(F::Paused) {
@@ -1035,7 +1036,7 @@ impl Backup {
                 (String::new(), String::new())
             }
             (_, Some(reading)) if !frozen => (
-                line::behind_last_good(locale, reading, now),
+                String::new(),
                 line::behind_reason(locale, ctx.zone(), reading, now).unwrap_or_default(),
             ),
             // ANOTHER PHONE TOOK OVER: what the member can do about a takeover that was not theirs

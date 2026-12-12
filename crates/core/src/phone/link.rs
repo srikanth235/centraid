@@ -348,7 +348,7 @@ impl GatewayStore {
         self.runtime.block_on(self.probe())
     }
 
-    /// [`Self::info`] as a future, for a fleet asked all at once.
+    /// [`Self::info`] as a future with a caller-controlled deadline.
     pub(crate) async fn probe(&self) -> std::result::Result<Info, StoreError> {
         let info = self.client.info().await.map_err(plain_error)?;
         if info.gateway_id.hex() != self.gateway_id {
@@ -831,39 +831,15 @@ pub struct Reached {
     pub gateway_ms: i64,
 }
 
-/// Why no gateway was reached.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unreached {
-    /// None answered, or none is paired.
     Silent,
-    /// None that answered is the gateway this phone pinned: a machine with
-    /// another certificate, or a gateway answering as another.
     Untrusted,
+    TooOld,
+    PairAgain,
 }
 
-pub fn reach(
-    gateways: &[Gateway],
-    state: &DeviceState,
-    tokens: &Tokens,
-    identity: &ed25519_dalek::SigningKey,
-    runtime: &tokio::runtime::Handle,
-) -> Result<std::result::Result<Reached, Unreached>> {
-    let fleet = reach_all(gateways, state, tokens, identity, runtime)?;
-    let unreached = if fleet.untrusted.is_empty() {
-        Unreached::Silent
-    } else {
-        Unreached::Untrusted
-    };
-    Ok(fleet.reached.into_iter().next().ok_or(unreached))
-}
-
-pub struct Fleet {
-    pub reached: Vec<Reached>,
-    pub silent: Vec<String>,
-    pub untrusted: Vec<String>,
-    pub too_old: Vec<String>,
-    pub pair_again: Vec<String>,
-}
+pub type ConnectionOutcome = std::result::Result<Reached, Unreached>;
 
 pub const REACH_CAP: std::time::Duration = std::time::Duration::from_secs(12);
 
@@ -874,44 +850,21 @@ enum Probe {
     Silent,
 }
 
-pub fn reach_all(
-    gateways: &[Gateway],
+pub fn reach(
     state: &DeviceState,
     tokens: &Tokens,
     identity: &ed25519_dalek::SigningKey,
     runtime: &tokio::runtime::Handle,
-) -> Result<Fleet> {
-    reach_all_capped(gateways, state, tokens, identity, runtime, REACH_CAP)
-}
-
-pub fn reach_all_capped(
-    gateways: &[Gateway],
-    state: &DeviceState,
-    tokens: &Tokens,
-    identity: &ed25519_dalek::SigningKey,
-    runtime: &tokio::runtime::Handle,
-    cap: std::time::Duration,
-) -> Result<Fleet> {
-    let mut fleet = Fleet {
-        reached: Vec::new(),
-        silent: Vec::new(),
-        untrusted: Vec::new(),
-        too_old: Vec::new(),
-        pair_again: Vec::new(),
-    };
-    if gateways.len() > 1 {
-        return Err(CoreError::InvalidRequest {
-            detail: "one vault pairs with one backup device".to_owned(),
-        });
-    }
-    let Some(gateway) = gateways
-        .first()
+) -> Result<ConnectionOutcome> {
+    let Some(gateway) = state
+        .paired_gateway()
+        .map_err(super::plane_error)?
         .filter(|gateway| gateway.reach != Reach::Moved)
     else {
-        return Ok(fleet);
+        return Ok(Err(Unreached::Silent));
     };
     let store = if let Some(token) = tokens.get(&gateway.gateway_id) {
-        GatewayStore::for_gateway(gateway, *token, identity, runtime)?
+        GatewayStore::for_gateway(&gateway, *token, identity, runtime)?
     } else if gateway.claim_owed {
         let gw_id = gateway_of(&gateway.gateway_id)?;
         GatewayStore::over(
@@ -931,10 +884,9 @@ pub fn reach_all_capped(
         state
             .set_reach(&gateway.gateway_id, Reach::PairAgain, None, super::now_ms())
             .map_err(super::plane_error)?;
-        fleet.pair_again.push(gateway.gateway_id.clone());
-        return Ok(fleet);
+        return Ok(Err(Unreached::PairAgain));
     };
-    let answer = runtime.block_on(probe(store.probe(), cap));
+    let answer = runtime.block_on(probe(store.probe(), REACH_CAP));
     match answer {
         Probe::Answered {
             time_ms,
@@ -952,8 +904,7 @@ pub fn reach_all_capped(
                     state
                         .set_reach(&gateway.gateway_id, Reach::PairAgain, None, super::now_ms())
                         .map_err(super::plane_error)?;
-                    fleet.pair_again.push(gateway.gateway_id.clone());
-                    return Ok(fleet);
+                    return Ok(Err(Unreached::PairAgain));
                 }
                 if let centraid_vault::backup::PlaneError::Store(StoreError::Moved { epoch }) =
                     &error
@@ -972,11 +923,11 @@ pub fn reach_all_capped(
             state
                 .set_reach(&gateway.gateway_id, Reach::Ok, None, super::now_ms())
                 .map_err(super::plane_error)?;
-            fleet.reached.push(Reached {
-                gateway: gateway.clone(),
+            Ok(Ok(Reached {
+                gateway,
                 store,
                 gateway_ms: time_ms,
-            });
+            }))
         }
         Probe::Untrusted => {
             tracing::warn!(
@@ -986,14 +937,14 @@ pub fn reach_all_capped(
             state
                 .set_reach(&gateway.gateway_id, Reach::Untrusted, None, super::now_ms())
                 .map_err(super::plane_error)?;
-            fleet.untrusted.push(gateway.gateway_id.clone());
+            Ok(Err(Unreached::Untrusted))
         }
         Probe::Old => {
             // "UPDATE YOUR GATEWAY": its own word, never folded into unreachable.
             state
                 .set_reach(&gateway.gateway_id, Reach::TooOld, None, super::now_ms())
                 .map_err(super::plane_error)?;
-            fleet.too_old.push(gateway.gateway_id.clone());
+            Ok(Err(Unreached::TooOld))
         }
         Probe::Silent => {
             tracing::debug!(gateway = %gateway.gateway_id, "a paired gateway did not answer");
@@ -1005,10 +956,9 @@ pub fn reach_all_capped(
                     super::now_ms(),
                 )
                 .map_err(super::plane_error)?;
-            fleet.silent.push(gateway.gateway_id.clone());
+            Ok(Err(Unreached::Silent))
         }
     }
-    Ok(fleet)
 }
 
 async fn probe<F>(operation: F, cap: std::time::Duration) -> Probe

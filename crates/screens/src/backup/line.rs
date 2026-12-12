@@ -98,7 +98,6 @@ pub fn warns(reading: &Reading, now_ms: i64, running: bool) -> bool {
         || from_the_future
         || unreached(reading, now_ms)
         || reading.waiting_for(wire::WaitReason::Untrusted) > 0
-        || reading.destinations.iter().any(|d| d.pair_again)
         || reading
             .destinations
             .iter()
@@ -182,7 +181,7 @@ pub fn line(
     // up. One gateway among several refusing is not that: the others carry the
     // backup, and only the tone earns a look.
     if reading.destinations.iter().all(|d| d.pair_again) {
-        let name = worst(reading).map_or_else(String::new, |d| device_name(locale, d));
+        let name = problem_device(reading).map_or_else(String::new, |d| device_name(locale, d));
         return finish(wire::BackupLine {
             waiting,
             sentence: fill(&words_home::device_unknown(locale), &[("name", &name)]),
@@ -215,8 +214,8 @@ pub fn line(
         };
         // A rollback takes the acknowledgements with it, yet a backup exists there: say whose.
         return finish(
-            if worst(reading).is_some_and(|d| d.footing() == Footing::RolledBack) {
-                name_the_one_behind(locale, reading, never)
+            if problem_device(reading).is_some_and(|d| d.footing() == Footing::RolledBack) {
+                name_device(locale, reading, never)
             } else {
                 never
             },
@@ -316,7 +315,7 @@ pub fn line(
     if names_a_device(reading, running) {
         let mut built = built;
         built.detail = last_backup(locale, reading.last_ack_ms, now_ms);
-        finish(name_the_one_behind(locale, reading, built))
+        finish(name_device(locale, reading, built))
     } else {
         finish(built)
     }
@@ -366,42 +365,29 @@ pub fn device_name(locale: Locale, destination: &super::reading::Destination) ->
     }
 }
 
-/// Whether the card names its worst device. A device that is only behind is not named while a pass
+/// Whether the card names its paired device. A device that is only behind is not named while a pass
 /// runs: the pass is what catches it up, and the card says the pass.
 #[must_use]
 pub fn names_a_device(reading: &Reading, running: bool) -> bool {
-    worst(reading).is_some_and(|d| !(running && d.footing() == Footing::Behind))
+    problem_device(reading).is_some_and(|d| !(running && d.footing() == Footing::Behind))
 }
 
-/// The device furthest from current (rolled back, then full, then silent), if any needs naming.
-/// One that is only behind and has reported nothing wrong is waiting for the member's own transfer
-/// rule or the next pass: the waiting rows say that, and it is not named.
+/// Ordinary transfer delays already have waiting rows.
 #[must_use]
-pub fn worst(reading: &Reading) -> Option<&super::reading::Destination> {
-    reading
-        .destinations
-        .iter()
-        .filter(|d| match d.footing() {
-            Footing::Current => false,
-            Footing::Behind => d.reach != 0,
-            _ => true,
-        })
-        .max_by_key(|d| d.footing())
+pub fn problem_device(reading: &Reading) -> Option<&super::reading::Destination> {
+    reading.destinations.first().filter(|d| match d.footing() {
+        Footing::Current => false,
+        Footing::Behind => d.reach != 0,
+        _ => true,
+    })
 }
 
-/// NB1: when one backup device is behind, full or holding an older backup, the card says so by
-/// the name the member gave it, and says what the others hold. "Backed up" is never said while
-/// any device owes anything.
-fn name_the_one_behind(
-    locale: Locale,
-    reading: &Reading,
-    mut line: wire::BackupLine,
-) -> wire::BackupLine {
-    let Some(worst) = worst(reading) else {
+fn name_device(locale: Locale, reading: &Reading, mut line: wire::BackupLine) -> wire::BackupLine {
+    let Some(device) = problem_device(reading) else {
         return line;
     };
-    let name = device_name(locale, worst);
-    let title = match worst.footing() {
+    let name = device_name(locale, device);
+    let title = match device.footing() {
         Footing::RolledBack => words_home::device_older(locale),
         Footing::Full => words_home::device_full(locale),
         Footing::TooLarge => words_home::device_too_large(locale),
@@ -412,47 +398,19 @@ fn name_the_one_behind(
         Footing::Moved => words_home::device_moved(locale),
         _ => words_home::device_behind(locale),
     };
-    // The headline and the status both name it; what the others hold is `last_good`. Under a named
-    // device the second line is when, never a count of what is backed up.
     line.status = fill(&title, &[("name", &name)]);
     line.sentence = line.status.clone();
     line.tone = Tone::Attention as i32;
     line
 }
 
-/// "Backed up to Studio Mac mini 10 minutes ago": what the devices that are current hold, under
-/// the headline that names the one behind. Empty when none is behind or none is current.
-#[must_use]
-pub fn behind_last_good(locale: Locale, reading: &Reading, now_ms: i64) -> String {
-    if worst(reading).is_none() {
-        return String::new();
-    }
-    let current: Vec<&super::reading::Destination> = reading
-        .destinations
-        .iter()
-        .filter(|d| d.footing() == Footing::Current)
-        .collect();
-    let Some(at) = current.iter().filter_map(|d| d.last_ack_ms).max() else {
-        return String::new();
-    };
-    let others = current
-        .iter()
-        .map(|d| device_name(locale, d))
-        .collect::<Vec<_>>()
-        .join(", ");
-    fill(
-        &words_home::device_backed_up_to(locale),
-        &[("others", &others), ("when", &ago(locale, at, now_ms))],
-    )
-}
-
 /// The one sentence under the card for the device that is behind: why, in words a member can act
 /// on. No sentence names a command.
 #[must_use]
 pub fn behind_reason(locale: Locale, zone: &str, reading: &Reading, now_ms: i64) -> Option<String> {
-    let worst = worst(reading)?;
-    let name = device_name(locale, worst);
-    Some(match worst.footing() {
+    let device = problem_device(reading)?;
+    let name = device_name(locale, device);
+    Some(match device.footing() {
         Footing::RolledBack => words_home::device_older_reason(locale),
         Footing::Paused => fill(
             &words_home::device_paused_reason(locale),
@@ -468,7 +426,7 @@ pub fn behind_reason(locale: Locale, zone: &str, reading: &Reading, now_ms: i64)
             &words_home::device_too_large_reason(locale),
             &[
                 ("name", &name),
-                ("limit", &super::claim::bytes(worst.refused_limit_bytes)),
+                ("limit", &super::claim::bytes(device.refused_limit_bytes)),
             ],
         ),
         Footing::Refusing => fill(
@@ -476,7 +434,7 @@ pub fn behind_reason(locale: Locale, zone: &str, reading: &Reading, now_ms: i64)
             &[("name", &name)],
         ),
         Footing::PairAgain => words::backup_line_pair_again(locale),
-        _ if worst.reach == wire::WaitReason::Gateway as i32 => match worst.last_seen_ms {
+        _ if device.reach == wire::WaitReason::Gateway as i32 => match device.last_seen_ms {
             Some(at) => fill(
                 &words_home::device_silent_since(locale),
                 &[("name", &name), ("day", &since(locale, zone, at, now_ms))],

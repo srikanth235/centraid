@@ -529,3 +529,78 @@ fn note_videos_stay_included_but_a_metered_check_never_opens_them() {
             .unwrap()
     );
 }
+
+#[test]
+fn only_a_check_for_this_gateway_can_replace_release_evidence() {
+    let home = gateway();
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    pair(&handle, &home);
+    let photo = photos(&handle, 1);
+    drain(&handle, at_home());
+    let hash = PlaintextHash::of(&photo[0]);
+    let ledger = state(handle.path());
+    assert_eq!(
+        only(&check(&handle, at_home_check())).verdict,
+        Verdict::Opens as i32
+    );
+    let other = check(
+        &handle,
+        wire::CheckBackupRequest {
+            gateway_id: "different".to_owned(),
+            ..at_home_check()
+        },
+    );
+    assert!(other.devices.is_empty());
+    assert!(ledger.blob_was_checked(&hash).unwrap());
+    assert!(
+        ledger
+            .paired_gateway()
+            .unwrap()
+            .unwrap()
+            .checked_head
+            .is_some()
+    );
+    let postponed = check(
+        &handle,
+        wire::CheckBackupRequest {
+            metered: true,
+            ..at_home_check()
+        },
+    );
+    assert_eq!(only(&postponed).not_run, NotRun::WaitingForWifi as i32);
+    assert!(!ledger.blob_was_checked(&hash).unwrap());
+    assert!(
+        ledger
+            .paired_gateway()
+            .unwrap()
+            .unwrap()
+            .checked_head
+            .is_none()
+    );
+    assert!(ledger.blob_confirmed(&hash).unwrap());
+}
+
+#[test]
+fn an_interrupted_verdict_neither_authorizes_release_nor_advances_sampling() {
+    let home = gateway();
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    pair(&handle, &home);
+    photos(&handle, 1);
+    drain(&handle, at_home());
+    let ledger = state(handle.path());
+    let gateway = || ledger.paired_gateway().unwrap().unwrap();
+    let before = gateway().sample_counter;
+    centraid_vault::testdoor::interrupt_backup_verdict(&ledger, true).unwrap();
+    assert!(try_ask(&handle, wire::request::Kind::CheckBackup(at_home_check())).is_err());
+    assert_eq!(gateway().sample_counter, before);
+    assert!(gateway().checked_head.is_none());
+    centraid_vault::testdoor::interrupt_backup_verdict(&ledger, false).unwrap();
+    assert_eq!(
+        only(&check(&handle, at_home_check())).verdict,
+        Verdict::Opens as i32
+    );
+    assert_eq!(gateway().sample_counter, before + 1);
+    assert!(gateway().checked_head.is_some());
+}

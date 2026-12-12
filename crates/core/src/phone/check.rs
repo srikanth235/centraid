@@ -128,7 +128,7 @@ fn not_run(destination: &Destination, why: NotRun) -> wire::DeviceCheck {
     }
 }
 
-/// Run the check for the devices `request` names.
+/// Check the paired gateway if it matches the request.
 ///
 /// # Errors
 /// A core without keys or without a paired device; the ledger's refusal. A device that cannot be
@@ -144,38 +144,33 @@ pub(crate) fn run(
     let checked_at_ms = handle.with_vault(|vault| Ok(vault.clock().now_ms()))?;
     let plane = handle.plane();
     let ledger = plane.state()?;
-    let mut destinations = ledger.gateways().map_err(plane_error)?;
-    if !request.gateway_id.is_empty() {
-        destinations.retain(|d| d.gateway_id == request.gateway_id);
-    }
+    let Some(destination) = ledger
+        .paired_gateway()
+        .map_err(plane_error)?
+        .filter(|d| request.gateway_id.is_empty() || d.gateway_id == request.gateway_id)
+    else {
+        return Ok(wire::CheckBackupResponse::default());
+    };
+    ledger
+        .clear_check(&destination.gateway_id)
+        .map_err(plane_error)?;
     let rule = match wire::TransferRule::try_from(request.rule) {
         Ok(wire::TransferRule::Unspecified) | Err(_) => wire::TransferRule::WifiOnly,
         Ok(rule) => rule,
     };
-    let mut devices = Vec::new();
-    let mut stopped = false;
-    for destination in &destinations {
-        ledger
-            .clear_check(&destination.gateway_id)
-            .map_err(plane_error)?;
-        if stopped || progress.halt(cancellation).is_err() {
-            stopped = true;
-            devices.push(not_run(destination, NotRun::Stopped));
-            continue;
-        }
-        // THE LINK FIRST: nothing is read over a link the rule keeps files off.
-        let conditions = Conditions {
-            rule,
-            metered: request.metered,
-            charging: false,
-            asked: false,
-            exclude_videos: request.exclude_videos,
-        };
-        if request.metered && !conditions.policy().allows(Class::Originals, false) {
-            devices.push(not_run(destination, NotRun::WaitingForWifi));
-            continue;
-        }
-        progress.begin(destination);
+    let conditions = Conditions {
+        rule,
+        metered: request.metered,
+        charging: false,
+        asked: false,
+        exclude_videos: request.exclude_videos,
+    };
+    let device = if progress.halt(cancellation).is_err() {
+        not_run(&destination, NotRun::Stopped)
+    } else if request.metered && !conditions.policy().allows(Class::Originals, false) {
+        not_run(&destination, NotRun::WaitingForWifi)
+    } else {
+        progress.begin(&destination);
         let checked = Checking {
             plane,
             keyring,
@@ -186,19 +181,16 @@ pub(crate) fn run(
             ledger: &ledger,
             checked_at_ms,
         }
-        .one(destination);
+        .one(&destination);
         progress.end();
         match checked {
-            Ok(device) => devices.push(device),
-            Err(CoreError::Cancelled { .. }) => {
-                stopped = true;
-                devices.push(not_run(destination, NotRun::Stopped));
-            }
+            Ok(device) => device,
+            Err(CoreError::Cancelled { .. }) => not_run(&destination, NotRun::Stopped),
             Err(error) => return Err(error),
         }
-    }
+    };
     Ok(wire::CheckBackupResponse {
-        devices,
+        devices: vec![device],
         progress: None,
     })
 }
@@ -359,7 +351,10 @@ enum CheckFailed {
     Wont,
 }
 
-/// Fetch the tree `name` names, rebuild its records at `file`, check them and open the copy.
+fn in_scope(row: &centraid_vault::backup::state::BlobRow, metered: bool) -> bool {
+    row.must_backup && !(metered && row.forbid_metered)
+}
+
 fn open_copy(
     store: &GatewayStore,
     keys: &BackupKeys,
@@ -400,7 +395,7 @@ fn open_copy(
                 context: "the signed BlobSet differs from restored records".to_owned(),
             });
         }
-        if row.must_backup && !(metered && row.forbid_metered) {
+        if in_scope(row, metered) {
             stats.small += u64::from(entry.size > 0 && entry.size <= SAMPLE_FILE_MAX_BYTES);
             stats.whole_large += u64::from(
                 entry.size > SAMPLE_FILE_MAX_BYTES && entry.size <= LARGE_WHOLE_MAX_BYTES,
@@ -508,7 +503,7 @@ impl Samples {
             after = page.last().map(|row| row.hash);
             for row in page
                 .into_iter()
-                .filter(|row| row.must_backup && !(metadata.metered && row.forbid_metered))
+                .filter(|row| in_scope(row, metadata.metered))
             {
                 let entry = BlobSetItem {
                     h: row.hash,
@@ -627,7 +622,7 @@ impl Checking<'_> {
             after = page.last().map(|row| row.hash);
             let files: Vec<_> = page
                 .into_iter()
-                .filter(|row| row.must_backup && !(metadata.metered && row.forbid_metered))
+                .filter(|row| in_scope(row, metadata.metered))
                 .map(|row| Listed {
                     entry: BlobSetItem {
                         h: row.hash,
@@ -653,7 +648,7 @@ impl Checking<'_> {
                 }
                 Err(error) => return Err(super::store_error(error)),
             };
-            let mut verified = Vec::with_capacity(files.len());
+            let mut present = Vec::with_capacity(files.len());
             for mut file in files {
                 file.missing = absent.contains(&blob_name(keys, &file.entry));
                 let indices = samples.chunks(&file, at);
@@ -775,12 +770,10 @@ impl Checking<'_> {
                     damaged += 1;
                 } else {
                     files_held += 1;
-                    verified.push(file.entry.h);
+                    present.push(file.entry.h);
                 }
             }
-            ledger
-                .record_checked_blobs(&verified)
-                .map_err(plane_error)?;
+            ledger.record_checked_blobs(&present).map_err(plane_error)?;
         }
         progress.halt(cancellation)?;
         let verdict = if damaged > 0 {
@@ -788,21 +781,24 @@ impl Checking<'_> {
         } else if missing_files > 0 {
             Verdict::MissingFiles
         } else {
-            ledger
-                .set_checked(
-                    &destination.gateway_id,
-                    head_name,
-                    checked_bytes,
-                    self.checked_at_ms,
-                )
-                .map_err(plane_error)?;
             Verdict::Opens
         };
         ledger
-            .set_sample_counter(
-                &destination.gateway_id,
-                destination.sample_counter.wrapping_add(1),
-            )
+            .transaction(|state| {
+                state.set_sample_counter(
+                    &destination.gateway_id,
+                    destination.sample_counter.wrapping_add(1),
+                )?;
+                if verdict == Verdict::Opens {
+                    state.set_checked(
+                        &destination.gateway_id,
+                        head_name,
+                        checked_bytes,
+                        self.checked_at_ms,
+                    )?;
+                }
+                Ok(())
+            })
             .map_err(plane_error)?;
         Ok(wire::DeviceCheck {
             gateway_id: destination.gateway_id.clone(),
@@ -903,7 +899,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn gateway_old_and_moved_do_not_abort_other_gateways() {
+    fn gateway_old_and_moved_are_unreachable_for_a_check() {
         assert!(unreachable(&StoreError::GatewayOld {
             found: 1,
             required: 2,

@@ -2841,7 +2841,7 @@ impl HandleState {
         let devices = self
             .plane
             .state()
-            .and_then(|ledger| ledger.gateways().map_err(crate::phone::plane_error))
+            .and_then(|ledger| ledger.paired_gateway().map_err(crate::phone::plane_error))
             .unwrap_or_default()
             .into_iter()
             .filter(|d| request.gateway_id.is_empty() || d.gateway_id == request.gateway_id)
@@ -3278,11 +3278,7 @@ impl HandleState {
             } else {
                 conditions.admits(centraid_media::sealed::Class::Originals, video)
             };
-            let gateway = state
-                .gateways()
-                .map_err(crate::phone::plane_error)?
-                .into_iter()
-                .next();
+            let gateway = state.paired_gateway().map_err(crate::phone::plane_error)?;
             let partial_key = if begin.source_key.is_empty() {
                 format!("os:{}", begin.os_ref)
             } else {

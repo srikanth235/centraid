@@ -920,6 +920,10 @@ fn queue_restore_retry_discovery_and_owner_reads_use_indexes_without_sorting() {
     let (_dir, state) = open();
     for (sql, expected) in [
         (
+            centraid_vault::backup::state::CHECKED_OS_ITEMS_SQL,
+            "local_os_item",
+        ),
+        (
             centraid_vault::backup::state::READY_SMALL_SQL,
             "idx_blob_ready_small",
         ),

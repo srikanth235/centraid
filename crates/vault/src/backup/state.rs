@@ -477,14 +477,20 @@ impl DeviceState {
         row.map(Self::finish_gateway).transpose()
     }
 
+    pub fn paired_gateway(&self) -> Result<Option<Gateway>> {
+        self.connection
+            .query_row(
+                &format!("SELECT {GATEWAY_COLUMNS} FROM gateway"),
+                [],
+                Self::gateway_from,
+            )
+            .optional()?
+            .map(Self::finish_gateway)
+            .transpose()
+    }
+
     pub fn gateways(&self) -> Result<Vec<Gateway>> {
-        let mut statement = self.connection.prepare(&format!(
-            "SELECT {GATEWAY_COLUMNS} FROM gateway ORDER BY gateway_id"
-        ))?;
-        let rows = statement
-            .query_map([], Self::gateway_from)?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        rows.into_iter().map(Self::finish_gateway).collect()
+        Ok(self.paired_gateway()?.into_iter().collect())
     }
 
     pub fn remove_gateway(&self, gateway_id: &str) -> Result<()> {

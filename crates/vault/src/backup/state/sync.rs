@@ -10,6 +10,14 @@ use crate::backup::tree::BlobSetItem;
 use crate::backup::{Result, invariant};
 use crate::file::Vault;
 
+pub const CHECKED_OS_ITEMS_SQL: &str = "SELECT substr(ref,1,instr(ref||'#','#')-1) AS item
+    FROM local_bytes AS l
+    WHERE source='os' AND substr(ref,1,instr(ref||'#','#')-1)>?1
+    GROUP BY item
+    HAVING max(edited)=0 AND min(EXISTS(
+        SELECT 1 FROM checked_blob WHERE hash=l.hash
+    ))=1
+    ORDER BY item LIMIT ?2";
 pub const READY_SMALL_SQL: &str = "SELECT hash,size,tier,must_backup,forbid_metered,priority_ts_ms,gateway_confirmed,source_kind,os_locator,wait_reason,retry_after_ms,attempts FROM blob_state WHERE gateway_confirmed=0 AND must_backup=1 AND wait_reason=0 AND tier=?1 AND size<=4194304 ORDER BY priority_ts_ms DESC,hash ASC LIMIT ?2";
 pub const READY_LARGE_SQL: &str = "SELECT hash,size,tier,must_backup,forbid_metered,priority_ts_ms,gateway_confirmed,source_kind,os_locator,wait_reason,retry_after_ms,attempts FROM blob_state WHERE gateway_confirmed=0 AND must_backup=1 AND wait_reason=0 AND tier=?1 AND size>4194304 ORDER BY priority_ts_ms DESC,hash ASC LIMIT ?2";
 pub const READY_LIBRARY_NEWEST_SQL: &str = "SELECT hash,size,tier,must_backup,forbid_metered,priority_ts_ms,gateway_confirmed,source_kind,os_locator,wait_reason,retry_after_ms,attempts FROM blob_state WHERE gateway_confirmed=0 AND must_backup=1 AND wait_reason=0 AND tier=?1 ORDER BY priority_ts_ms DESC,hash ASC LIMIT ?2";
@@ -1629,17 +1637,15 @@ impl DeviceState {
             .collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn local_os_page(&self, after: u64, limit: u32) -> Result<Vec<(u64, super::LocalBytes)>> {
-        let mut statement=self.connection.prepare("SELECT hash,source,ref,edited,seq FROM local_bytes WHERE source='os' AND seq>?1 ORDER BY seq LIMIT ?2")?;
+    /// Page native items by the prefix before the first '#' so a Live Photo
+    /// and all its versions stay together even across page boundaries.
+    pub fn checked_os_items_after(&self, after: &str, limit: u32) -> Result<Vec<String>> {
+        let mut statement = self.connection.prepare_cached(CHECKED_OS_ITEMS_SQL)?;
         Ok(statement
-            .query_map(params![signed(after), limit.min(500)], |r| {
-                Ok((unsigned(r.get(4)?), Self::local_from(r)?))
-            })?
+            .query_map(params![after, limit.min(500)], |row| row.get(0))?
             .collect::<rusqlite::Result<_>>()?)
     }
-}
 
-impl DeviceState {
     pub fn local_os_item(&self, item: &str) -> Result<Vec<super::LocalBytes>> {
         let start = format!("{item}#");
         let end = format!("{item}$");

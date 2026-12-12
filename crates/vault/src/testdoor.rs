@@ -836,6 +836,19 @@ pub fn seed_backup_files(vault: &crate::Vault, count: u32) -> crate::Result<()> 
     Ok(())
 }
 
+pub fn interrupt_backup_verdict(
+    state: &crate::backup::state::DeviceState,
+    interrupt: bool,
+) -> crate::backup::Result<()> {
+    state.connection().execute_batch(if interrupt {
+        "CREATE TRIGGER interrupt_verdict BEFORE UPDATE OF checked_head ON gateway
+         WHEN NEW.checked_head IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END;"
+    } else {
+        "DROP TRIGGER interrupt_verdict"
+    })?;
+    Ok(())
+}
+
 pub fn interrupt_backup_edit_tracking(
     state: &crate::backup::state::DeviceState,
     interrupt: bool,

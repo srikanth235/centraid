@@ -3,11 +3,11 @@ use std::collections::BTreeSet;
 use centraid_api_proto::core_v1 as wire;
 use centraid_media::sealed::{self, Name, PlaintextHash, RecordsRef};
 use centraid_vault::Vault;
-use centraid_vault::backup::state::{DeviceState, Gateway, Reach};
+use centraid_vault::backup::state::{BlobStatus, DeviceState, Gateway, Reach};
 use centraid_vault::backup::tree;
 
 use super::drive::Conditions;
-use super::{Keyring, Plane, first_item_ms, moved, plane_error, wire_destination};
+use super::{Keyring, Plane, first_item_ms, plane_error, wire_destination};
 use crate::error::Result;
 
 const fn reach_state_of(reach: Reach, repairing: bool) -> wire::DestinationReach {
@@ -58,7 +58,7 @@ pub(crate) fn holders(
         return Ok(Vec::new());
     }
     Ok(state
-        .gateways()
+        .paired_gateway()
         .map_err(plane_error)?
         .into_iter()
         .filter(|gateway| gateway.moved_epoch.is_none() && gateway.conf.is_some())
@@ -72,10 +72,9 @@ pub(crate) fn unheld(
     hashes: &[PlaintextHash],
 ) -> Result<Vec<PlaintextHash>> {
     let paired = state
-        .gateways()
+        .paired_gateway()
         .map_err(plane_error)?
-        .iter()
-        .any(|gateway| gateway.moved_epoch.is_none() && gateway.conf.is_some());
+        .is_some_and(|gateway| gateway.moved_epoch.is_none() && gateway.conf.is_some());
     let mut seen = BTreeSet::new();
     let mut missing = Vec::new();
     for hash in hashes {
@@ -139,214 +138,286 @@ pub(crate) fn restore_state(
     })
 }
 
+struct BackupHealth {
+    paired: Option<Gateway>,
+    counts: BlobStatus,
+    writes: Option<u64>,
+    snapshot_ms: Option<i64>,
+}
+
 pub fn backup_status(
     plane: &Plane,
     vault: Option<&Vault>,
     keys: Option<&Keyring>,
 ) -> Result<wire::BackupStatusResponse> {
     let state = plane.state()?;
-    let gateways = state.gateways().map_err(plane_error)?;
+    let _snapshot = state.check_read_snapshot().map_err(plane_error)?;
+    let paired = state.paired_gateway().map_err(plane_error)?;
     let counts = state.blob_status().map_err(plane_error)?;
     let conditions = Conditions::remembered(plane, plane.asking());
     let writes = vault
         .map(|vault| vault.read(centraid_vault::clock::writes_and_written_at))
         .transpose()?
         .map(|(writes, _)| u64::try_from(writes).unwrap_or(0));
-    let gateway = gateways
-        .iter()
-        .find(|gateway| gateway.moved_epoch.is_none());
-    let paired = gateway.is_some();
-    let checkpoint = gateway.is_some_and(|gateway| gateway.conf.is_some());
-    let records_current = gateway.is_some_and(|gateway| {
-        gateway.conf.is_some() && writes.is_some_and(|writes| gateway.acked_writes >= writes)
-    });
-    let previews = &counts.tiers[0];
-    let originals_total = counts.tiers[1].total.saturating_add(counts.tiers[2].total);
-    let originals_held = counts.tiers[1].held.saturating_add(counts.tiers[2].held);
-    let total = previews.total.saturating_add(originals_total);
-    let held = previews.held.saturating_add(originals_held);
-    let total_bytes = counts
-        .tiers
-        .iter()
-        .map(|tier| tier.total_bytes)
-        .sum::<u64>();
-    let held_bytes = counts.tiers.iter().map(|tier| tier.held_bytes).sum::<u64>();
-    let pending = total.saturating_sub(held);
-    let reason = gateway
-        .and_then(|gateway| {
-            plane
-                .notes(&gateway.gateway_id)
-                .refusal
-                .or_else(|| wait_reason_of(gateway.reach))
-        })
-        .unwrap_or_else(|| {
-            if !paired {
-                wire::WaitReason::Gateway
-            } else if conditions.rule == wire::TransferRule::Manual && !conditions.asked {
-                wire::WaitReason::Ask
-            } else if conditions.metered {
-                wire::WaitReason::Wifi
-            } else {
-                wire::WaitReason::Window
-            }
-        });
-    let waiting = |tiers: &[centraid_vault::backup::state::TierStatus], discovery: bool| {
-        use wire::WaitReason as Reason;
-        let mut by_reason = std::collections::BTreeMap::<i32, u64>::new();
-        let mut note = |reason: Reason, count| {
-            if count > 0 {
-                *by_reason.entry(reason as i32).or_default() += count;
-            }
-        };
-        for tier in tiers {
-            let unresolved = tier.total.saturating_sub(tier.held);
-            let mut remaining = unresolved;
-            for (reason, count) in [
-                (Reason::Wifi, tier.waiting_wifi),
-                (Reason::Relayed, tier.waiting_direct),
-                (Reason::Icloud, tier.waiting_cloud),
-                (Reason::LibraryUnreadable, tier.waiting_unreadable),
-                (
-                    Reason::Bytes,
-                    if paired
-                        && gateway.is_some_and(|gateway| gateway.reach == Reach::Ok)
-                        && !conditions.metered
-                    {
-                        tier.os_pending
-                    } else {
-                        0
-                    },
-                ),
-            ] {
-                let count = count.min(remaining);
-                note(reason, count);
-                remaining -= count;
-            }
-            note(reason, remaining);
-        }
-        if discovery {
-            note(Reason::Icloud, counts.discovery_cloud);
-            note(Reason::LibraryUnreadable, counts.discovery_unreadable);
-            note(
-                Reason::Bytes,
-                counts
-                    .discovery_pending
-                    .saturating_sub(counts.discovery_cloud)
-                    .saturating_sub(counts.discovery_unreadable),
-            );
-        }
-        by_reason
-            .into_iter()
-            .map(|(reason, count)| wire::Waiting { reason, count })
-            .collect()
-    };
-    let classes = vec![
-        wire::ClassStatus {
-            class: wire::BackupClass::Records as i32,
-            backed_up: records_current,
-            owed: u64::from(!records_current),
-            total: 0,
-            held: 0,
-            waiting: Vec::new(),
-        },
-        wire::ClassStatus {
-            class: wire::BackupClass::Thumbnails as i32,
-            backed_up: checkpoint
-                && counts.discovery_pending == 0
-                && previews.held == previews.total,
-            owed: previews.total.saturating_sub(previews.held),
-            total: previews.total,
-            held: if paired { previews.held } else { 0 },
-            waiting: waiting(&counts.tiers[..1], false),
-        },
-        wire::ClassStatus {
-            class: wire::BackupClass::Originals as i32,
-            backed_up: checkpoint
-                && counts.discovery_pending == 0
-                && originals_held == originals_total,
-            owed: originals_total.saturating_sub(originals_held),
-            total: originals_total,
-            held: if paired { originals_held } else { 0 },
-            waiting: waiting(&counts.tiers[1..], true),
-        },
-    ];
-    let snapshot_ms = |gateway: &Gateway| -> Option<u64> {
+    let snapshot_ms = paired.as_ref().and_then(|gateway| {
         let (name, _) = gateway.conf?;
         let reference = node_ref(&state, &keys?.backup, &name)?;
-        tree::root_of(&state, &reference)
-            .ok()
-            .map(|root| root.taken_at_ms)
+        let root = tree::root_of(&state, &reference).ok()?;
+        i64::try_from(root.taken_at_ms).ok()
+    });
+    let health = BackupHealth {
+        paired,
+        counts,
+        writes,
+        snapshot_ms,
     };
-    let mut destinations = Vec::new();
-    for gateway in &gateways {
-        let mut row = wire_destination(gateway);
-        let notes = plane.notes(&gateway.gateway_id);
-        row.held_bytes = held_bytes;
-        row.behind_files = pending.saturating_add(counts.discovery_pending);
-        row.behind_bytes = total_bytes.saturating_sub(held_bytes);
-        row.head_snapshot_ms = snapshot_ms(gateway).and_then(|at| i64::try_from(at).ok());
-        row.records_behind = writes.is_some_and(|writes| gateway.acked_writes < writes);
-        row.rolled_back = gateway.regressed;
-        row.held_count = notes.held_count;
-        row.held_purge_at_ms = notes.held_purge_at_ms;
-        row.held_undoable = notes.held_count;
-        row.sample_checked = notes.sample_checked;
-        row.sample_of = notes.sample_of;
-        row.manifest_unreadable = notes.manifest_unreadable;
-        // A pause is newer news than a refusal noted by an earlier pass.
-        let refusal = notes.refusal.filter(|_| gateway.reach != Reach::Frozen);
-        row.reach_state = if refusal.is_some() {
-            wire::DestinationReach::Refused
-        } else {
-            reach_state_of(gateway.reach, notes.damaged)
-        } as i32;
-        row.reach = refusal
-            .or_else(|| wait_reason_of(gateway.reach))
-            .unwrap_or(wire::WaitReason::Unspecified) as i32;
-        row.refused_limit_bytes = if row.reach == wire::WaitReason::TooLarge as i32 {
-            centraid_gateway::rules::limits::MAX_OBJECT_BYTES
-        } else {
-            0
-        };
-        row.classes = classes.clone();
-        destinations.push(row);
-    }
-    Ok(wire::BackupStatusResponse {
-        destinations,
-        acked_at_ms: gateway
-            .and_then(|gateway| gateway.conf)
-            .and_then(|(_, at)| i64::try_from(at).ok()),
-        last_snapshot_ms: gateway
-            .and_then(snapshot_ms)
-            .and_then(|at| i64::try_from(at).ok()),
-        pending_bytes: total_bytes.saturating_sub(held_bytes),
-        content_total: total.saturating_add(counts.excluded_count),
-        content_confirmed: if paired { held } else { 0 },
-        spool_bytes: 0,
-        waiting: waiting(&counts.tiers, true),
-        frozen: moved(&state)?.is_some(),
-        total_bytes,
-        confirmed_bytes: if paired { held_bytes } else { 0 },
-        left_out_items: counts.excluded_count,
-        left_out_bytes: counts.excluded_bytes,
-        oldest_waiting_ms: counts
+    Ok(health.status(conditions, vault.and_then(first_item_ms)))
+}
+
+impl BackupHealth {
+    fn status(
+        self,
+        conditions: Conditions,
+        first_item_ms: Option<i64>,
+    ) -> wire::BackupStatusResponse {
+        let Self {
+            paired: destination,
+            counts,
+            writes,
+            snapshot_ms,
+        } = self;
+        let notes = destination
+            .as_ref()
+            .map(|gateway| super::GatewayNotes::from(&gateway.notes))
+            .unwrap_or_default();
+        let frozen = destination
+            .as_ref()
+            .is_some_and(|gateway| gateway.moved_epoch.is_some());
+        let gateway = destination.as_ref().filter(|_| !frozen);
+        let paired = gateway.is_some();
+        let checkpoint = gateway.is_some_and(|gateway| gateway.conf.is_some());
+        let records_current = gateway.is_some_and(|gateway| {
+            gateway.conf.is_some() && writes.is_some_and(|writes| gateway.acked_writes >= writes)
+        });
+        let previews = &counts.tiers[0];
+        let originals_total = counts.tiers[1].total.saturating_add(counts.tiers[2].total);
+        let originals_held = counts.tiers[1].held.saturating_add(counts.tiers[2].held);
+        let total = previews.total.saturating_add(originals_total);
+        let held = previews.held.saturating_add(originals_held);
+        let total_bytes = counts
             .tiers
             .iter()
-            .filter_map(|tier| tier.oldest_pending_ms)
-            .min()
-            .map(|oldest| {
-                oldest.max(
-                    gateway
-                        .and_then(|gateway| i64::try_from(gateway.paired_ms).ok())
-                        .unwrap_or(0),
-                )
-            }),
-        first_item_ms: vault.and_then(first_item_ms),
-        classes,
-        restoring: None,
-        pending_writes: writes
-            .unwrap_or(0)
-            .saturating_sub(gateway.map_or(0, |gateway| gateway.acked_writes)),
-        discovery_pending: counts.discovery_pending,
-    })
+            .map(|tier| tier.total_bytes)
+            .sum::<u64>();
+        let held_bytes = counts.tiers.iter().map(|tier| tier.held_bytes).sum::<u64>();
+        let pending = total.saturating_sub(held);
+        let refusal = notes.refusal.filter(|_| {
+            destination
+                .as_ref()
+                .is_some_and(|d| d.reach != Reach::Frozen)
+        });
+        let reason = gateway
+            .and_then(|gateway| refusal.or_else(|| wait_reason_of(gateway.reach)))
+            .unwrap_or_else(|| {
+                if !paired {
+                    wire::WaitReason::Gateway
+                } else if conditions.rule == wire::TransferRule::Manual && !conditions.asked {
+                    wire::WaitReason::Ask
+                } else if conditions.metered {
+                    wire::WaitReason::Wifi
+                } else {
+                    wire::WaitReason::Window
+                }
+            });
+        let waiting = |tiers: &[centraid_vault::backup::state::TierStatus], discovery: bool| {
+            use wire::WaitReason as Reason;
+            let mut by_reason = std::collections::BTreeMap::<i32, u64>::new();
+            let mut note = |reason: Reason, count| {
+                if count > 0 {
+                    *by_reason.entry(reason as i32).or_default() += count;
+                }
+            };
+            for tier in tiers {
+                let unresolved = tier.total.saturating_sub(tier.held);
+                let mut remaining = unresolved;
+                for (reason, count) in [
+                    (Reason::Wifi, tier.waiting_wifi),
+                    (Reason::Relayed, tier.waiting_direct),
+                    (Reason::Icloud, tier.waiting_cloud),
+                    (Reason::LibraryUnreadable, tier.waiting_unreadable),
+                    (
+                        Reason::Bytes,
+                        if paired
+                            && gateway.is_some_and(|gateway| gateway.reach == Reach::Ok)
+                            && !conditions.metered
+                        {
+                            tier.os_pending
+                        } else {
+                            0
+                        },
+                    ),
+                ] {
+                    let count = count.min(remaining);
+                    note(reason, count);
+                    remaining -= count;
+                }
+                note(reason, remaining);
+            }
+            if discovery {
+                note(Reason::Icloud, counts.discovery_cloud);
+                note(Reason::LibraryUnreadable, counts.discovery_unreadable);
+                note(
+                    Reason::Bytes,
+                    counts
+                        .discovery_pending
+                        .saturating_sub(counts.discovery_cloud)
+                        .saturating_sub(counts.discovery_unreadable),
+                );
+            }
+            by_reason
+                .into_iter()
+                .map(|(reason, count)| wire::Waiting { reason, count })
+                .collect()
+        };
+        let classes = vec![
+            wire::ClassStatus {
+                class: wire::BackupClass::Records as i32,
+                backed_up: records_current,
+                owed: u64::from(!records_current),
+                total: 0,
+                held: 0,
+                waiting: Vec::new(),
+            },
+            wire::ClassStatus {
+                class: wire::BackupClass::Thumbnails as i32,
+                backed_up: checkpoint
+                    && counts.discovery_pending == 0
+                    && previews.held == previews.total,
+                owed: previews.total.saturating_sub(previews.held),
+                total: previews.total,
+                held: if paired { previews.held } else { 0 },
+                waiting: waiting(&counts.tiers[..1], false),
+            },
+            wire::ClassStatus {
+                class: wire::BackupClass::Originals as i32,
+                backed_up: checkpoint
+                    && counts.discovery_pending == 0
+                    && originals_held == originals_total,
+                owed: originals_total.saturating_sub(originals_held),
+                total: originals_total,
+                held: if paired { originals_held } else { 0 },
+                waiting: waiting(&counts.tiers[1..], true),
+            },
+        ];
+        let mut destinations = Vec::new();
+        if let Some(gateway) = &destination {
+            let mut row = wire_destination(gateway);
+            row.held_bytes = held_bytes;
+            row.behind_files = pending.saturating_add(counts.discovery_pending);
+            row.behind_bytes = total_bytes.saturating_sub(held_bytes);
+            row.head_snapshot_ms = snapshot_ms;
+            row.records_behind = writes.is_some_and(|writes| gateway.acked_writes < writes);
+            row.rolled_back = gateway.regressed;
+            row.held_count = notes.held_count;
+            row.held_purge_at_ms = notes.held_purge_at_ms;
+            row.held_undoable = notes.held_count;
+            row.sample_checked = notes.sample_checked;
+            row.sample_of = notes.sample_of;
+            row.manifest_unreadable = notes.manifest_unreadable;
+            row.reach_state = if refusal.is_some() {
+                wire::DestinationReach::Refused
+            } else {
+                reach_state_of(gateway.reach, notes.damaged)
+            } as i32;
+            row.reach = refusal
+                .or_else(|| wait_reason_of(gateway.reach))
+                .unwrap_or(wire::WaitReason::Unspecified) as i32;
+            row.refused_limit_bytes = if row.reach == wire::WaitReason::TooLarge as i32 {
+                centraid_gateway::rules::limits::MAX_OBJECT_BYTES
+            } else {
+                0
+            };
+            row.classes = classes.clone();
+            destinations.push(row);
+        }
+        wire::BackupStatusResponse {
+            destinations,
+            acked_at_ms: gateway
+                .and_then(|gateway| gateway.conf)
+                .and_then(|(_, at)| i64::try_from(at).ok()),
+            last_snapshot_ms: gateway.and(snapshot_ms),
+            pending_bytes: total_bytes.saturating_sub(held_bytes),
+            content_total: total.saturating_add(counts.excluded_count),
+            content_confirmed: if paired { held } else { 0 },
+            spool_bytes: 0,
+            waiting: waiting(&counts.tiers, true),
+            frozen,
+            total_bytes,
+            confirmed_bytes: if paired { held_bytes } else { 0 },
+            left_out_items: counts.excluded_count,
+            left_out_bytes: counts.excluded_bytes,
+            oldest_waiting_ms: counts
+                .tiers
+                .iter()
+                .filter_map(|tier| tier.oldest_pending_ms)
+                .min()
+                .map(|oldest| {
+                    oldest.max(
+                        gateway
+                            .and_then(|gateway| i64::try_from(gateway.paired_ms).ok())
+                            .unwrap_or(0),
+                    )
+                }),
+            first_item_ms,
+            classes,
+            restoring: None,
+            pending_writes: writes
+                .unwrap_or(0)
+                .saturating_sub(gateway.map_or(0, |gateway| gateway.acked_writes)),
+            discovery_pending: counts.discovery_pending,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backup_health_uses_the_same_pause_and_receipts_for_the_card_and_rows() {
+        let mut gateway =
+            Gateway::paired("home".into(), Vec::new(), None, false, "Home".into(), 1, 5);
+        gateway.conf = Some((Name::from_bytes([1; 32]), 12));
+        gateway.acked_writes = 4;
+        gateway.reach = Reach::Frozen;
+        gateway.notes.refusal_code = Some(wire::WaitReason::TooLarge as i32);
+        let mut counts = BlobStatus::default();
+        counts.tiers[1].total = 3;
+        counts.tiers[1].held = 1;
+        counts.discovery_pending = 1;
+        let status = BackupHealth {
+            paired: Some(gateway),
+            counts,
+            writes: Some(5),
+            snapshot_ms: Some(10),
+        }
+        .status(Conditions::of(&wire::DrainRequest::default()), None);
+        let row = &status.destinations[0];
+        assert_eq!(row.reach_state, wire::DestinationReach::Frozen as i32);
+        assert_eq!(row.head_snapshot_ms, status.last_snapshot_ms);
+        assert_eq!(row.classes, status.classes);
+        assert_eq!(status.pending_writes, 1);
+        assert!(row.records_behind);
+        assert_eq!(row.behind_files, 3);
+        assert_eq!(
+            status.waiting.iter().map(|item| item.count).sum::<u64>(),
+            row.behind_files
+        );
+        assert!(
+            !status
+                .waiting
+                .iter()
+                .any(|item| item.reason == wire::WaitReason::TooLarge as i32)
+        );
+    }
 }

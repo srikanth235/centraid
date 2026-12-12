@@ -122,6 +122,24 @@ pub(crate) struct GatewayNotes {
     pub damaged: bool,
 }
 
+impl From<&centraid_vault::backup::state::GatewayNotesRecord> for GatewayNotes {
+    fn from(rec: &centraid_vault::backup::state::GatewayNotesRecord) -> Self {
+        Self {
+            collected_ms: rec.collected_ms,
+            held_count: u32::try_from(rec.held_count).unwrap_or(u32::MAX),
+            held_purge_at_ms: rec.held_purge_at_ms.unwrap_or(0),
+            refusal: rec
+                .refusal_code
+                .and_then(|c| wire::WaitReason::try_from(c).ok())
+                .filter(|r| *r != wire::WaitReason::Unspecified),
+            damaged: rec.damaged,
+            sample_checked: u32::try_from(rec.sample_checked).unwrap_or(u32::MAX),
+            sample_of: u32::try_from(rec.sample_of).unwrap_or(u32::MAX),
+            manifest_unreadable: rec.manifest_unreadable,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Plane {
     vault_file: PathBuf,
@@ -204,29 +222,17 @@ impl Plane {
 
     /// What the last pass learned of `gateway_id`.
     pub(crate) fn notes(&self, gateway_id: &str) -> GatewayNotes {
-        let mut current = self
-            .notes
+        if let Ok(state) = self.state()
+            && let Ok(rec) = state.gateway_notes(gateway_id)
+        {
+            return GatewayNotes::from(&rec);
+        }
+        self.notes
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(gateway_id)
             .copied()
-            .unwrap_or_default();
-        if let Ok(state) = self.state()
-            && let Ok(rec) = state.gateway_notes(gateway_id)
-        {
-            current.collected_ms = rec.collected_ms;
-            current.held_count = u32::try_from(rec.held_count).unwrap_or(u32::MAX);
-            current.held_purge_at_ms = rec.held_purge_at_ms.unwrap_or(0);
-            current.refusal = rec
-                .refusal_code
-                .and_then(|c| wire::WaitReason::try_from(c).ok())
-                .filter(|r| *r != wire::WaitReason::Unspecified);
-            current.damaged = rec.damaged;
-            current.sample_checked = u32::try_from(rec.sample_checked).unwrap_or(u32::MAX);
-            current.sample_of = u32::try_from(rec.sample_of).unwrap_or(u32::MAX);
-            current.manifest_unreadable = rec.manifest_unreadable;
-        }
-        current
+            .unwrap_or_default()
     }
 
     /// Change what is known of `gateway_id`.
@@ -578,10 +584,9 @@ pub(crate) fn allocate_discovery_slot(
     existing_gateway_id: Option<&str>,
 ) -> Result<u8> {
     if state
-        .gateways()
+        .paired_gateway()
         .map_err(plane_error)?
-        .iter()
-        .any(|gateway| Some(gateway.gateway_id.as_str()) != existing_gateway_id)
+        .is_some_and(|gateway| Some(gateway.gateway_id.as_str()) != existing_gateway_id)
     {
         return Err(CoreError::InvalidRequest {
             detail: "one vault pairs with one backup device; forget it before pairing another"
@@ -735,10 +740,10 @@ pub(crate) fn sync_dirty_discovery_slots(
     state: &DeviceState,
     runtime: &tokio::runtime::Handle,
 ) {
-    let Ok(rows) = state.gateways() else {
+    let Ok(paired) = state.paired_gateway() else {
         return;
     };
-    for row in rows {
+    if let Some(row) = paired {
         let expired = row.discovery_published_ms.is_none_or(|stamp| {
             i64::try_from(now_ms())
                 .unwrap_or(i64::MAX)
@@ -766,38 +771,11 @@ pub(crate) fn sync_dirty_discovery_slots(
     }
 }
 
-/// The gateway this phone was superseded at, and the epoch that superseded
-/// it, when one did: what the status line reads ("another phone has taken
-/// over", as soon as any row is moved). **It stops nothing by itself** (#1191,
-/// E4): a gateway that proved a takeover stops the pass to that gateway only,
-/// and [`superseded_everywhere`] is what refuses a whole door.
-///
-/// # Errors
-/// The ledger's refusal.
-pub fn moved(state: &DeviceState) -> Result<Option<(String, u64)>> {
-    for gateway in state.gateways().map_err(plane_error)? {
-        if let Some(epoch) = gateway.moved_epoch {
-            return Ok(Some((gateway.gateway_id, epoch)));
-        }
-    }
-    Ok(None)
-}
-
-/// The epoch that superseded this phone **at every paired gateway**, when it
-/// was superseded at all of them: only then is there nowhere left to write,
-/// and a door that writes refuses [`CoreError::VaultMoved`] (#1191, E4).
-///
-/// # Errors
-/// The device state's refusal.
-pub fn superseded_everywhere(state: &DeviceState) -> Result<Option<u64>> {
-    let mut highest = None;
-    for gateway in state.gateways().map_err(plane_error)? {
-        match gateway.moved_epoch {
-            Some(epoch) => highest = Some(highest.map_or(epoch, |seen: u64| seen.max(epoch))),
-            None => return Ok(None),
-        }
-    }
-    Ok(highest)
+pub(crate) fn moved_epoch(state: &DeviceState) -> Result<Option<u64>> {
+    Ok(state
+        .paired_gateway()
+        .map_err(plane_error)?
+        .and_then(|gateway| gateway.moved_epoch))
 }
 
 /// A raw 32-byte content hash off the wire.
@@ -841,15 +819,12 @@ pub fn gateway_tokens(
         link::gateway_of(&given.gateway_id)?;
         held.insert(given.gateway_id.clone(), token);
     }
-    let paired: Vec<String> = plane
+    let pair_again = plane
         .state()?
-        .gateways()
+        .paired_gateway()
         .map_err(plane_error)?
         .into_iter()
         .map(|gateway| gateway.gateway_id)
-        .collect();
-    let pair_again = paired
-        .into_iter()
         .filter(|gateway_id| !held.contains_key(gateway_id))
         .collect();
     plane.set_tokens(held);
@@ -943,7 +918,7 @@ pub fn pins(plane: &Plane) -> Result<wire::PinsResponse> {
     let state = plane.state()?;
     Ok(wire::PinsResponse {
         destinations: state
-            .gateways()
+            .paired_gateway()
             .map_err(plane_error)?
             .iter()
             .map(wire_destination)
@@ -1259,15 +1234,6 @@ pub fn held_whole(
 
 // ─── free up space ──────────────────────────────────────────────────────────
 
-/// The library item a ref names. A shell may suffix a ref with `#<part>` for
-/// one part of a single item — iOS names a Live Photo's movie
-/// `<identifier>#pairedVideo` beside the still's `<identifier>` — and A20's
-/// "every hash under one item" groups by the part before the `#`, so a Live
-/// Photo is offered whole or not at all whichever of its halves is confirmed.
-fn item_of(os_ref: &str) -> &str {
-    os_ref.split('#').next().unwrap_or(os_ref)
-}
-
 /// How long a photograph stays on the phone whatever the backup holds: the full photo opens from a
 /// backup device only while one is reachable, so the newest month is not offered.
 pub const RECENT_PHOTO_MS: u64 = 30 * 24 * 60 * 60 * 1000;
@@ -1302,10 +1268,9 @@ pub fn releasable(
     let _proof = state.check_read_snapshot().map_err(plane_error)?;
     let now = u64::try_from(vault.clock().now_ms()).unwrap_or(0);
     let gateway = state
-        .gateways()
+        .paired_gateway()
         .map_err(plane_error)?
-        .into_iter()
-        .find(|gateway| gateway.moved_epoch.is_none());
+        .filter(|gateway| gateway.moved_epoch.is_none());
     let checked = if let Some(gateway) = gateway {
         let fresh = gateway.checked_ms.is_some_and(|time| {
             i64::try_from(now)
@@ -1329,25 +1294,19 @@ pub fn releasable(
     }
     let kept_albums = crate::originals::KeptAlbums::read(vault_file)?.album_ids;
     let kept = centraid_vault::originals::never_freed(vault, &kept_albums)?;
-    let mut seen = BTreeSet::new();
-    let mut cursor = 0;
+    let mut cursor = String::new();
+    let mut selected_count = 0;
     let mut selected: BTreeMap<(i64, String), Vec<wire::Releasable>> = BTreeMap::new();
     let limit = usize::try_from(request.limit.min(1000)).unwrap_or(1000);
     let mut total_bytes = 0_u64;
     loop {
-        let page = state.local_os_page(cursor, 200).map_err(plane_error)?;
-        if page.is_empty() {
-            break;
-        }
-        for (seq, local) in page {
-            cursor = seq;
-            let Some(item) = local.os_ref.as_deref().map(item_of) else {
-                continue;
-            };
-            if !seen.insert(item.to_owned()) {
-                continue;
-            }
-            let versions = state.local_os_item(item).map_err(plane_error)?;
+        let page = state
+            .checked_os_items_after(&cursor, 200)
+            .map_err(plane_error)?;
+        let Some(last) = page.last() else { break };
+        cursor.clone_from(last);
+        for item in page {
+            let versions = state.local_os_item(&item).map_err(plane_error)?;
             let mut owners = BTreeSet::new();
             let mut safe = true;
             for version in &versions {
@@ -1420,10 +1379,12 @@ pub fn releasable(
             total_bytes = group
                 .iter()
                 .fold(total_bytes, |n, item| n.saturating_add(item.size));
-            selected.insert((priority, item.to_owned()), group);
-            let count: usize = selected.values().map(Vec::len).sum();
-            if count > limit && selected.len() > 1 {
-                selected.pop_last();
+            selected_count += group.len();
+            selected.insert((priority, item), group);
+            while selected_count > limit && selected.len() > 1 {
+                if let Some((_, removed)) = selected.pop_last() {
+                    selected_count -= removed.len();
+                }
             }
         }
     }
@@ -1782,19 +1743,6 @@ mod first_item_tests {
             .expect("starter state is restored");
         assert_eq!(restored.rows[0].body, crate::starters::NOTES[0].1);
         assert_eq!(super::first_item_ms(&vault), None);
-    }
-}
-
-#[cfg(test)]
-mod item_tests {
-    #[test]
-    fn a_live_photo_is_one_item_under_both_its_refs() {
-        assert_eq!(super::item_of("ABC-123"), "ABC-123");
-        assert_eq!(super::item_of("ABC-123#pairedVideo"), "ABC-123");
-        assert_eq!(
-            super::item_of("content://media/external/images/media/42"),
-            "content://media/external/images/media/42"
-        );
     }
 }
 

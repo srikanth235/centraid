@@ -302,20 +302,13 @@ impl Reading {
             // vault does not open, so no reading is made of it.
             damaged: false,
             // THE LAST READ-BACK: 0 of 0 is "none has run".
-            sample: weakest_sample(&status.destinations),
+            sample: status
+                .destinations
+                .first()
+                .filter(|d| d.sample_checked > 0 && d.sample_of > 0)
+                .map(|d| (u64::from(d.sample_checked), u64::from(d.sample_of))),
         }
     }
-}
-
-/// What the last read-back read, as `(pieces read, pieces stored)`: the device whose pieces get
-/// read least often, because that is the rate the sentence must not overstate. `None` when no
-/// device has had a read-back in this core's life (the wire says 0 of 0).
-fn weakest_sample(destinations: &[wire::Destination]) -> Option<(u64, u64)> {
-    destinations
-        .iter()
-        .filter(|d| d.sample_checked > 0 && d.sample_of > 0)
-        .map(|d| (u64::from(d.sample_checked), u64::from(d.sample_of)))
-        .max_by_key(|(read, stored)| stored.div_ceil(*read))
 }
 
 /// The reading and this phone's clock when it was taken.
