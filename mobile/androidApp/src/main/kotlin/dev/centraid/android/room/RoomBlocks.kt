@@ -970,9 +970,9 @@ internal fun RoomActionsBlock(
                         .heightIn(min = KitGeometry.ROW_MIN)
                         .clickable(enabled = action.enabled, role = Role.Button) { onTap(action.selector_id) }
                         .testTag(action.selector_id.ifEmpty { "link" }),
-                    contentAlignment = Alignment.Center,
+                    contentAlignment = Alignment.CenterStart,
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.padding(horizontal = KitGeometry.GUTTER), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (action.icon.isNotEmpty()) CentraidIcon(action.icon, tint = appAccent("").text, size = 18.dp)
                         Text(
                             action.label,

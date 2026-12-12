@@ -101,3 +101,52 @@ private fun Segment(segment: KitSegment, modifier: Modifier, testTag: String, on
         )
     }
 }
+
+/** More than three choices, or words that would wrap, are a row with its value and a menu. */
+internal fun choiceNeedsMenu(labels: List<String>, largestText: Boolean): Boolean =
+    labels.size > 3 || largestText || labels.any { it.length > CHOICE_WORD_MAX }
+
+private const val CHOICE_WORD_MAX = 12
+
+/** ONE CHOICE CONTROL: a segmented track while it fits, else a row showing the value over a kit menu. */
+@Composable
+public fun KitChoice(
+    segments: List<KitSegment>,
+    modifier: Modifier = Modifier,
+    testTag: String = "kit-choice",
+    onPick: (String) -> Unit,
+) {
+    if (!choiceNeedsMenu(segments.map { it.label }, rememberLargestText())) {
+        KitSegmented(segments, modifier, testTag, onPick = onPick)
+        return
+    }
+    var open by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    Box(modifier.fillMaxWidth()) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .kitCard()
+                .clickable(role = androidx.compose.ui.semantics.Role.Button) { open = true }
+                .heightIn(min = KitGeometry.ROW_MIN)
+                .padding(horizontal = 16.dp)
+                .testTag(testTag),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            KitText(segments.firstOrNull { it.selected }?.label.orEmpty(), KitType.Row, Surface.ink, Modifier.weight(1f))
+            CentraidIcon("ChevronDown", tint = Surface.meta, size = 18.dp)
+        }
+        KitMenu(expanded = open, onDismissRequest = { open = false }) {
+            segments.forEach { segment ->
+                KitMenuItem(
+                    text = { KitText(segment.label, KitType.Row, Surface.ink) },
+                    onClick = {
+                        open = false
+                        onPick(segment.id)
+                    },
+                    leadingIcon = { KitMenuCheck(segment.selected) },
+                    modifier = Modifier.testTag("$testTag-${segment.id}"),
+                )
+            }
+        }
+    }
+}

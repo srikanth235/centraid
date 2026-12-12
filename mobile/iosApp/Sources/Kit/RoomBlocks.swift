@@ -592,14 +592,22 @@ struct RoomActionsBlock: View {
             ForEach(pills.actions, id: \.selectorID) { action in
                 if action.link {
                     Button { onTap(action.selectorID) } label: {
-                        Text(action.label)
-                            .kitType(.row)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(action.destructive ? StateColor.red.text : AppAccent.shell.text)
-                            .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse)
-                            .contentShape(Rectangle())
+                        let tint = action.destructive ? StateColor.red.text : AppAccent.shell.text
+                        HStack(spacing: 8) {
+                            if !action.icon.isEmpty {
+                                CentraidIconView(iconKey: action.icon, tint: tint, size: 18)
+                            }
+                            Text(action.label)
+                                .kitType(.row)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(tint)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
+                        .padding(.horizontal, CentraidGeometry.pageMargin)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityAddTraits(.isButton)
                     .disabled(!action.enabled)
                     .accessibilityIdentifier(action.selectorID)
                 } else if action.tonal {
