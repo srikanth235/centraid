@@ -211,23 +211,6 @@ impl PeopleList {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EntityRef {
-    pub id: String,
-    pub kind: String,
-    pub title: String,
-}
-
-impl EntityRef {
-    fn of(row: &Row<'_>) -> rusqlite::Result<Self> {
-        Ok(Self {
-            id: id(row, "id")?,
-            kind: row.get("kind")?,
-            title: row.get("title")?,
-        })
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Count(pub i64);
 
@@ -396,7 +379,7 @@ pub const DERIVED_CONTACTS: Read<DerivedContact> = read(
                        WHERE x.to_id = e.id AND x.rel = 'depicts' \
                          AND h.effective_at <= :now) AS photo_at, \
                      (SELECT MAX(ne.created_at) \
-                        FROM edge x JOIN entity ne ON ne.id = x.from_id \
+                        FROM edge x INDEXED BY edge_reverse CROSS JOIN entity ne ON ne.id = x.from_id \
                        WHERE x.to_id = e.id AND x.rel = 'about' AND ne.kind = 'note' \
                          AND ne.deleted_at IS NULL AND ne.created_at <= :now) AS note_at \
               FROM entity e INDEXED BY entity_by_title_nocase \
@@ -441,7 +424,7 @@ pub const RECONNECT_PEOPLE: Read<(RosterPerson, DerivedContact)> = read(
                        WHERE x.to_id = e.id AND x.rel = 'depicts' \
                          AND h.effective_at <= :now) AS photo_at, \
                      (SELECT MAX(ne.created_at) \
-                        FROM edge x JOIN entity ne ON ne.id = x.from_id \
+                        FROM edge x INDEXED BY edge_reverse CROSS JOIN entity ne ON ne.id = x.from_id \
                        WHERE x.to_id = e.id AND x.rel = 'about' AND ne.kind = 'note' \
                          AND ne.deleted_at IS NULL AND ne.created_at <= :now) AS note_at \
               FROM entity e INDEXED BY entity_by_title_nocase JOIN person p ON p.id=e.id \
@@ -500,19 +483,23 @@ pub const RECENT_TOUCHES: Read<RecentTouch> = read(
         shape: Shape::PagedList,
         sql: "SELECT t.id AS id, t.starts AS starts, t.notes AS notes, k.title AS kind_title, \
                      x.to_id AS person_id, pe.title AS person_name \
-              FROM touch t INDEXED BY touch_by_start \
-              JOIN entity te ON te.id = t.id \
-              JOIN edge x ON x.from_id = t.id AND x.rel = 'with' \
-              JOIN entity pe ON pe.id = x.to_id \
+              FROM activity t INDEXED BY activity_by_start \
+              CROSS JOIN edge x ON x.from_id = t.id AND x.rel = 'with' \
+              CROSS JOIN entity te ON te.id = t.id \
+              CROSS JOIN entity pe ON pe.id = x.to_id \
               LEFT JOIN entity k ON k.id = t.type_id \
-              WHERE (t.starts, t.id) < (:a, :b) \
+              WHERE t.kind = 'touch' AND (t.starts, t.id) <= (:a, :b) AND (t.starts, t.id, x.to_id) < (:a, :b, :c) \
                 AND te.deleted_at IS NULL AND pe.kind = 'person' AND pe.deleted_at IS NULL \
-              ORDER BY t.starts DESC, t.id DESC LIMIT :n",
+              ORDER BY t.starts DESC, t.id DESC, x.to_id DESC LIMIT :n",
         params: &[],
-        reads: &["touch", "edge"],
+        reads: &["activity", "edge"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
-        cursor: &[desc_int("starts", "a"), desc_id("id", "b")],
+        cursor: &[
+            desc_int("starts", "a"),
+            desc_id("id", "b"),
+            desc_id("person_id", "c"),
+        ],
     },
     RecentTouch::of,
 );
@@ -661,12 +648,12 @@ pub const LISTS: Read<PeopleList> = read(
         shape: Shape::PagedList,
         sql: "SELECT e.id AS id, e.title AS title, c.color AS color, c.icon AS icon \
               FROM entity e INDEXED BY entity_by_title \
-              CROSS JOIN container c INDEXED BY container_by_kind ON c.kind = 'list' AND c.id = e.id \
+              CROSS JOIN grouping c INDEXED BY grouping_by_kind ON c.kind = 'list' AND c.id = e.id \
               WHERE e.kind = 'list' AND e.deleted_at IS NULL \
                 AND (e.title, e.id) > (:after_title, :after_id) \
               ORDER BY e.title ASC, e.id ASC LIMIT :n",
         params: &[],
-        reads: &["container"],
+        reads: &["grouping"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[asc("title", "after_title"), asc_id("id", "after_id")],
@@ -678,13 +665,13 @@ pub const LIST_BY_ID: Read<PeopleList> = read(
     ReadDecl {
         name: "people.list_by_id",
         shape: Shape::ByKey,
-        sql: "SELECT entity.id AS id, entity.title AS title, container.color AS color, \
-                     container.icon AS icon \
-              FROM entity CROSS JOIN container INDEXED BY sqlite_autoindex_container_1 \
-                ON container.id = entity.id \
+        sql: "SELECT entity.id AS id, entity.title AS title, grouping.color AS color, \
+                     grouping.icon AS icon \
+              FROM entity CROSS JOIN grouping INDEXED BY sqlite_autoindex_grouping_1 \
+                ON grouping.id = entity.id \
               WHERE entity.id = :id AND entity.kind = 'list' AND entity.deleted_at IS NULL",
         params: BY_ID_PARAM,
-        reads: &["container"],
+        reads: &["grouping"],
         across: &["entity"],
         bound: 1,
         cursor: &[],
@@ -759,20 +746,6 @@ pub const REVISIONS_COUNT: Read<Count> = read(
     Count::of,
 );
 
-pub const ENTITY_TITLE: Read<EntityRef> = read(
-    ReadDecl {
-        name: "people.entity_title",
-        shape: Shape::ByKey,
-        sql: "SELECT id, kind, title FROM entity WHERE id = :id AND deleted_at IS NULL",
-        params: BY_ID_PARAM,
-        reads: &["entity"],
-        across: &[],
-        bound: 1,
-        cursor: &[],
-    },
-    EntityRef::of,
-);
-
 pub const SELF_ID: Read<Id> = read(
     ReadDecl {
         name: "people.self_id",
@@ -843,26 +816,27 @@ pub const DOCS: Read<Titled> = by_edge!(
     " AND e.kind = 'document' AND e.parent_id IS NULL"
 );
 
-pub const NOTES: Read<Id> = read(
+pub const NOTES: Read<Titled> = read(
     ReadDecl {
         name: "people.with_notes",
         shape: Shape::PagedList,
-        sql: "SELECT m.source_id AS id FROM mention m \
-              WHERE m.to_id = :person AND m.source_id < :after \
-                AND EXISTS (SELECT 1 FROM entity e WHERE e.id = m.source_id AND e.deleted_at IS NULL) \
-              UNION \
-              SELECT x.from_id FROM edge x \
-              WHERE x.to_id = :person AND x.rel = 'about' AND x.from_id < :after \
-                AND EXISTS (SELECT 1 FROM entity e WHERE e.id = x.from_id AND e.kind = 'note' \
-                              AND e.deleted_at IS NULL) \
+        sql: "SELECT x.source_id AS id,e.title AS title FROM mention_match x INDEXED BY match_by_target CROSS JOIN mention m ON x.token_id=m.token_id \
+              CROSS JOIN entity e ON e.id=x.source_id \
+              WHERE x.target_id=:person AND m.token_index IS NOT NULL AND x.source_id < :after AND e.deleted_at IS NULL \
+              AND x.token_id=(SELECT v.token_id FROM mention_match v INDEXED BY match_by_target CROSS JOIN mention mm ON mm.token_id=v.token_id WHERE v.target_id=:person AND v.source_id=x.source_id AND mm.token_index IS NOT NULL ORDER BY v.token_id LIMIT 1) \
+              UNION ALL \
+              SELECT a.from_id AS id,e.title AS title FROM edge a INDEXED BY edge_reverse \
+              CROSS JOIN entity e ON e.id=a.from_id \
+              WHERE a.to_id=:person AND a.rel='about' AND a.from_id<:after AND e.kind='note' AND e.deleted_at IS NULL \
+              AND NOT EXISTS (SELECT 1 FROM mention_match x INDEXED BY match_by_target CROSS JOIN mention m ON x.token_id=m.token_id WHERE x.target_id=:person AND m.token_index IS NOT NULL AND x.source_id=a.from_id) \
               ORDER BY id DESC LIMIT :n",
         params: PERSON,
-        reads: &["mention", "edge"],
+        reads: &["mention", "mention_match", "edge"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[desc_id("id", "after")],
     },
-    Id::of,
+    Titled::of,
 );
 
 fn touches(row: &Row<'_>) -> rusqlite::Result<Held> {
@@ -911,7 +885,6 @@ pub const READS: &[ReadDecl] = &[
     LIST_MEMBER_COUNT.decl,
     LINKED.decl,
     REVISIONS_COUNT.decl,
-    ENTITY_TITLE.decl,
     SELF_ID.decl,
     EVENTS.decl,
     PAYMENTS.decl,

@@ -207,7 +207,7 @@ pub(crate) fn put(
         .connection()
         .query_row(
             "SELECT position, anchor FROM edge
-              WHERE from_id = ?1 AND rel = ?2 AND to_id = ?3 AND label_id = ?4",
+              WHERE from_id = ?1 AND rel = ?2 AND to_id = ?3 AND label_key = ?4",
             rusqlite::params![from_bytes, rel.as_str(), to_bytes, label_bytes.as_slice()],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
@@ -224,9 +224,9 @@ pub(crate) fn put(
         return Ok(false);
     }
     ctx.connection().execute(
-        "INSERT INTO edge (from_id, rel, to_id, label_id, position, anchor, created_at)
+        "INSERT INTO edge (from_id, rel, to_id, label_key, position, anchor, created_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-         ON CONFLICT (from_id, rel, to_id, label_id)
+         ON CONFLICT (from_id, rel, to_id, label_key)
          DO UPDATE SET position = excluded.position,
                        anchor = excluded.anchor",
         rusqlite::params![
@@ -318,7 +318,7 @@ fn remove(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         require(ctx.connection(), &input.to)?,
     );
     let shape = shape_of(ctx.connection(), rel, from.kind, to.kind)?;
-    // A label is found by its words (`concept(kind, key)`), never built from them: a member's own
+    // A label is found by its words (`grouping(kind, key)`), never built from them: a member's own
     // label has a minted id. A word no label carries names no edge.
     let label_id = match (
         shape
@@ -337,7 +337,7 @@ fn remove(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let to_bytes = crate::id::parse_id_bytes(&input.to)?;
     let label_bytes = crate::id::parse_label_id_bytes(&label_id)?;
     let removed = ctx.connection().execute(
-        "DELETE FROM edge WHERE from_id = ?1 AND rel = ?2 AND to_id = ?3 AND label_id = ?4",
+        "DELETE FROM edge WHERE from_id = ?1 AND rel = ?2 AND to_id = ?3 AND label_key = ?4",
         rusqlite::params![from_bytes, rel.as_str(), to_bytes, label_bytes.as_slice()],
     )?;
     if removed > 0 && shape.is_some_and(|shape| shape.anchored) {
@@ -450,7 +450,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
               "properties": {
                 "from": { "type": "string", "minLength": 1 },
                 "rel": { "type": "string",
-                         "enum": ["contains", "tagged", "about", "attached", "captured_in", "with", "related", "depicts"] },
+                         "enum": ["contains", "tagged", "about", "attached", "with", "related", "depicts"] },
                 "to": { "type": "string", "minLength": 1 },
                 "label": { "type": ["string", "null"], "maxLength": 200 },
                 "position": { "type": ["number", "null"] },
@@ -474,7 +474,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
               "properties": {
                 "from": { "type": "string", "minLength": 1 },
                 "rel": { "type": "string",
-                         "enum": ["contains", "tagged", "about", "attached", "captured_in", "with", "related", "depicts"] },
+                         "enum": ["contains", "tagged", "about", "attached", "with", "related", "depicts"] },
                 "to": { "type": "string", "minLength": 1 },
                 "label": { "type": ["string", "null"], "maxLength": 200 }
               }

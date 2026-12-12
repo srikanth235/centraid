@@ -508,7 +508,7 @@ impl Follow {
             .commit(|tx| {
                 tx.insert_entity(&id, kind, title, &now)?;
                 tx.connection().execute(
-                    "INSERT INTO container (id, kind) VALUES (?1, ?2)",
+                    "INSERT INTO grouping (id, kind) VALUES (?1, ?2)",
                     [
                         super::bind_param(&id),
                         rusqlite::types::Value::Text(kind.as_str().to_owned()),

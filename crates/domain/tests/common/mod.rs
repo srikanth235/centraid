@@ -415,7 +415,7 @@ impl World {
                 false,
             );
             tx.execute(
-                "INSERT INTO workout(id, type_id, starts) VALUES (?1, ?2, ?3)",
+                "INSERT INTO activity (is_exercise, kind, id, type_id, starts) VALUES (1, 'workout', ?1, ?2, ?3)",
                 params![id_bytes(&id).as_slice(), workout_kind.as_slice(), at_ms],
             )
             .expect("workout row");

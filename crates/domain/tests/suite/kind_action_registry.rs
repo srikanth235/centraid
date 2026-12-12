@@ -57,7 +57,7 @@ fn facts(world: &World) -> Facts {
     for (kind, home) in words("SELECT kind, home_kind FROM home_shape") {
         homes.entry(kind).or_default().insert(home);
     }
-    let captured = words("SELECT from_kind, to_kind FROM edge_shape WHERE rel = 'captured_in' AND from_kind = 'photo'")
+    let captured = words("SELECT kind, home_kind FROM home_shape WHERE kind = 'photo'")
         .into_iter()
         .map(|(_, home)| home)
         .collect();

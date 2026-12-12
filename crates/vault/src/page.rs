@@ -24,7 +24,7 @@ fn is_instant_column(table: &str, column: &str) -> bool {
             | ("person", "last_touch_at")
             | ("reminder", "snoozed_until")
             | ("task", "done_at")
-            | ("workout" | "touch", "starts" | "ends")
+            | ("activity", "starts" | "ends")
             | ("photo", "taken_at" | "effective_at")
             | ("document", "file_created_at")
             | (
@@ -43,12 +43,12 @@ fn is_blob_hash_column(table: &str, column: &str) -> bool {
     matches!(
         (table, column),
         ("blob", "hash")
-            | ("container", "cover")
+            | ("grouping", "cover")
             | ("derivative", "blob" | "out")
             | ("revision_blob" | "note_asset" | "document", "blob")
             | ("person", "avatar")
             | ("photo", "blob" | "motion_blob" | "companion_blob")
-            | ("message_attachment", "thumb")
+            | ("message_part", "thumb")
             | ("locker_item_field", "value_blob")
     )
 }
@@ -609,6 +609,14 @@ impl Vault {
                             AuthAction::Select
                             | AuthAction::Function { .. }
                             | AuthAction::Recursive => None,
+                            AuthAction::Read {
+                                table_name: "grouping",
+                                ..
+                            } if context.accessor == Some("container")
+                                && allowed.iter().any(|table| table == "container") =>
+                            {
+                                None
+                            }
                             AuthAction::Read { table_name, .. } => {
                                 (!allowed.iter().any(|table| table == table_name))
                                     .then(|| format!("reads `{table_name}`"))
@@ -1120,6 +1128,34 @@ mod keyset_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn the_collection_page_keeps_labels_out_of_the_public_projection() {
+        let dir = centraid_ontology::scratch::scratch_dir();
+        let vault = founded(&dir);
+        let query = |predicate: &str| KeysetPage {
+            predicate: Some(predicate.to_owned()),
+            ..page("container", &["id"], "id", "id")
+        };
+        let readable = ["container"];
+        let answer = vault
+            .keyset_page_reading_only(&query("kind = 'calendar'"), &readable)
+            .expect("collection page");
+        assert!(!answer.rows.is_empty());
+        assert!(
+            vault
+                .keyset_page_reading_only(&query("kind = 'category'"), &readable)
+                .unwrap()
+                .rows
+                .is_empty()
+        );
+        assert!(
+            vault
+                .keyset_page_reading_only(&query("EXISTS (SELECT key FROM grouping)"), &readable)
+                .is_err()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// THE AUTHORIZER NEVER OUTLIVES THE CALL: after a refused predicate and after a
     /// malformed one (a `prepare` that fails), a read of a table outside the list and a
     /// commit both still work.
@@ -1436,7 +1472,7 @@ mod keyset_tests {
                         &now,
                     )?;
                     tx.connection().execute(
-                        "INSERT INTO concept (id, kind, key) VALUES (?1, 'tag', ?2)",
+                        "INSERT INTO grouping (is_label, id, kind, key) VALUES (1, ?1, 'tag', ?2)",
                         rusqlite::params![tag_bytes.as_slice(), format!("k{index}")],
                     )?;
                 }
@@ -1479,7 +1515,7 @@ mod keyset_tests {
                     let tag_bytes = crate::id::parse_id_bytes(&tag_id)?;
                     tx.insert_entity(&tag_id, crate::model::Kind::Tag, "t", &now)?;
                     tx.connection().execute(
-                        "INSERT INTO concept (id, kind, key) VALUES (?1, 'tag', ?2)",
+                        "INSERT INTO grouping (is_label, id, kind, key) VALUES (1, ?1, 'tag', ?2)",
                         rusqlite::params![tag_bytes.as_slice(), &tag_id],
                     )?;
                 }

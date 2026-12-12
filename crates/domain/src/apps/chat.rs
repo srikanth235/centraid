@@ -299,8 +299,8 @@ pub const MESSAGE_CARDS: Read<MessageCardRow> = read(
         shape: Shape::PagedList,
         sql: "SELECT c.thread_id, c.ordinal, c.position, CAST(c.position AS INTEGER) AS slot, c.entity_id, c.qualifier, \
                      e.kind AS entity_kind, e.title AS entity_title, e.deleted_at AS entity_deleted_at \
-              FROM message_card c LEFT JOIN entity e ON e.id = c.entity_id \
-              WHERE c.thread_id = :thread_id \
+              FROM message_part c LEFT JOIN entity e ON e.id = c.entity_id \
+              WHERE c.part = 'card' AND c.thread_id = :thread_id \
               AND c.ordinal >= :first AND c.ordinal < :before \
               AND (c.ordinal, c.position) < (:last_ordinal, :last_slot) \
               ORDER BY c.ordinal DESC, c.position DESC LIMIT :n",
@@ -309,7 +309,7 @@ pub const MESSAGE_CARDS: Read<MessageCardRow> = read(
             param("first", ParamTy::Int),
             param("before", ParamTy::Int),
         ],
-        reads: &["message_card"],
+        reads: &["message_part"],
         across: &["entity"],
         bound: 200,
         cursor: &[
@@ -326,8 +326,8 @@ pub const MESSAGE_ATTACHMENTS: Read<MessageAttachmentRow> = read(
         shape: Shape::PagedList,
         sql: "SELECT a.thread_id, a.ordinal, a.position, CAST(a.position AS INTEGER) AS slot, a.form, a.label, a.entity_id, a.thumb, \
                      e.kind AS entity_kind, e.title AS entity_title, e.deleted_at AS entity_deleted_at \
-              FROM message_attachment a LEFT JOIN entity e ON e.id = a.entity_id \
-              WHERE a.thread_id = :thread_id \
+              FROM message_part a LEFT JOIN entity e ON e.id = a.entity_id \
+              WHERE a.part = 'attachment' AND a.thread_id = :thread_id \
               AND a.ordinal >= :first AND a.ordinal < :before \
               AND (a.ordinal, a.position) < (:last_ordinal, :last_slot) \
               ORDER BY a.ordinal DESC, a.position DESC LIMIT :n",
@@ -336,7 +336,7 @@ pub const MESSAGE_ATTACHMENTS: Read<MessageAttachmentRow> = read(
             param("first", ParamTy::Int),
             param("before", ParamTy::Int),
         ],
-        reads: &["message_attachment"],
+        reads: &["message_part"],
         across: &["entity"],
         bound: 200,
         cursor: &[
@@ -352,11 +352,11 @@ pub const CONCEPTS_BY_KIND: Read<ConceptRow> = read(
         name: "chat.concepts_by_kind",
         shape: Shape::BoundedChild,
         sql: "SELECT c.id, c.kind, c.key, e.title \
-              FROM concept c JOIN entity e ON e.id = c.id \
+              FROM grouping c JOIN entity e ON e.id = c.id \
               WHERE c.kind = :kind AND e.deleted_at IS NULL \
               ORDER BY c.key ASC LIMIT 101",
         params: &[param("kind", ParamTy::Text)],
-        reads: &["concept"],
+        reads: &["grouping"],
         across: &["entity"],
         bound: 100,
         cursor: &[],

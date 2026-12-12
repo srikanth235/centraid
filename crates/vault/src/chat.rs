@@ -224,9 +224,9 @@ fn messages_of(connection: &Connection, thread_id: &str) -> Result<Vec<StoredMes
         .collect::<std::result::Result<Vec<_>, _>>()?;
     let mut cards = connection.prepare(
         "SELECT c.ordinal, c.qualifier, e.kind, e.id, e.title
-           FROM message_card c
+           FROM message_part c
            LEFT JOIN entity e ON e.id = c.entity_id AND e.deleted_at IS NULL
-          WHERE c.thread_id = ?1 ORDER BY c.ordinal, c.position",
+          WHERE c.part = 'card' AND c.thread_id = ?1 ORDER BY c.ordinal, c.position",
     )?;
     let rows = cards
         .query_map([thread_id_bytes], |row| {
@@ -371,9 +371,9 @@ impl Vault {
             self.read(|connection| {
                 let mut statement = connection.prepare(
                     "SELECT a.ordinal, a.form, a.label, e.id, e.title, a.thumb
-                   FROM message_attachment a
+                   FROM message_part a
                    LEFT JOIN entity e ON e.id = a.entity_id AND e.deleted_at IS NULL
-                  WHERE a.thread_id = ?1 ORDER BY a.ordinal, a.position",
+                  WHERE a.part = 'attachment' AND a.thread_id = ?1 ORDER BY a.ordinal, a.position",
                 )?;
                 let rows = statement
                     .query_map([thread_id_bytes], |row| {
@@ -461,15 +461,15 @@ impl Vault {
                    JOIN message u ON u.thread_id = a.thread_id AND u.ordinal = a.ordinal - 1
                   WHERE a.thread_id = ?1 AND a.role = 'assistant' AND a.outcome = 'answered'
                     AND a.text <> ''
-                    AND EXISTS (SELECT 1 FROM message_attachment m
-                                 WHERE m.thread_id = u.thread_id AND m.ordinal = u.ordinal)
+                    AND EXISTS (SELECT 1 FROM message_part m
+                                 WHERE m.part = 'attachment' AND m.thread_id = u.thread_id AND m.ordinal = u.ordinal)
                   ORDER BY a.ordinal DESC LIMIT ?2",
             )?;
             let mut held = connection.prepare_cached(
                 "SELECT a.form, a.label, e.title
-                   FROM message_attachment a
+                   FROM message_part a
                    LEFT JOIN entity e ON e.id = a.entity_id AND e.deleted_at IS NULL
-                  WHERE a.thread_id = ?1 AND a.ordinal = ?2 ORDER BY a.position",
+                  WHERE a.part = 'attachment' AND a.thread_id = ?1 AND a.ordinal = ?2 ORDER BY a.position",
             )?;
             let found = statement
                 .query_map(

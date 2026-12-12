@@ -295,6 +295,9 @@ pub fn current_state(connection: &Connection, id: &str) -> Result<Option<Json>> 
         .optional()?;
     root.insert(host.name.to_owned(), host_row.unwrap_or(Json::Null));
     for child in shape.children_of(host.name) {
+        if child.name == "task_section" && kind != crate::model::Kind::TaskList {
+            continue;
+        }
         let mut statement = connection.prepare_cached(&child.select_sql)?;
         let value = if child.is_one() {
             statement

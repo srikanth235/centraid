@@ -37,20 +37,13 @@ fn receipt(w: &World, seed: &str, home: &str) -> String {
         .to_owned()
 }
 
-fn capture_host_of(w: &World, id: &str) -> Option<String> {
-    w.one(
-        "SELECT (SELECT x.to_id FROM edge x WHERE x.from_id = ?1 AND x.rel = 'captured_in' LIMIT 1)",
-        &[id],
-    )
-}
-
 fn parent_of(w: &World, id: &str) -> Option<String> {
     w.one("SELECT parent_id FROM entity WHERE id = ?1", &[id])
 }
 
 fn is_library_hidden(w: &World, table: &str, id: &str) -> i64 {
     w.one(
-        &format!("SELECT library_hidden FROM {table} WHERE id = ?1"),
+        &format!("SELECT e.parent_id IS NOT NULL AND e.parent_kind <> 'folder' FROM {table} t JOIN entity e ON e.id=t.id WHERE e.id = ?1"),
         &[id],
     )
 }
@@ -79,18 +72,10 @@ fn a_capture_is_homed_in_its_item_and_goes_to_the_trash_and_comes_back_with_it()
         .as_str()
         .expect("an id")
         .to_owned();
-    assert_eq!(parent_of(&w, &photo), None);
-    assert_eq!(parent_of(&w, &scan), None);
     assert_eq!(is_library_hidden(&w, "photo", &photo), 1);
     assert_eq!(is_library_hidden(&w, "document", &scan), 1);
-    assert_eq!(
-        capture_host_of(&w, &photo).as_deref(),
-        Some(payment.as_str())
-    );
-    assert_eq!(
-        capture_host_of(&w, &scan).as_deref(),
-        Some(payment.as_str())
-    );
+    assert_eq!(parent_of(&w, &photo).as_deref(), Some(payment.as_str()));
+    assert_eq!(parent_of(&w, &scan).as_deref(), Some(payment.as_str()));
     assert_eq!(
         w.vault()
             .read(|c| centraid_vault::commands::entity::held_count(c, &payment))
@@ -124,8 +109,7 @@ fn a_capture_is_homed_in_its_item_and_goes_to_the_trash_and_comes_back_with_it()
             w.one::<Option<String>>("SELECT deleted_at FROM entity WHERE id = ?1", &[id]),
             None
         );
-        assert_eq!(parent_of(&w, id), None);
-        assert_eq!(capture_host_of(&w, id).as_deref(), Some(payment.as_str()));
+        assert_eq!(parent_of(&w, id).as_deref(), Some(payment.as_str()));
     }
 }
 
@@ -189,17 +173,12 @@ fn a_capture_on_a_person_survives_merging_them_and_an_attached_library_photo_is_
         json!({ "from": &duplicate, "rel": "attached", "to": &library }),
     );
     w.ok("person.merge", json!({ "from": &duplicate, "into": &maya }));
-    assert_eq!(parent_of(&w, &capture), None);
-    assert_eq!(
-        capture_host_of(&w, &capture).as_deref(),
-        Some(maya.as_str())
-    );
+    assert_eq!(parent_of(&w, &capture).as_deref(), Some(maya.as_str()));
     assert_eq!(
         w.one::<Option<String>>("SELECT deleted_at FROM entity WHERE id = ?1", &[&capture]),
         None
     );
     assert_eq!(parent_of(&w, &library), None);
-    assert_eq!(capture_host_of(&w, &library), None);
     assert_eq!(
         is_library_hidden(&w, "photo", &library),
         0,
@@ -211,4 +190,36 @@ fn a_capture_on_a_person_survives_merging_them_and_an_attached_library_photo_is_
         None,
         "a person's delete does not take a photo that is only attached to them"
     );
+}
+
+#[test]
+fn filing_a_receipt_keeps_it_out_of_the_former_hosts_trash_and_preserves_explicit_links() {
+    let w = world("receipt_filing");
+    let payment = w.bare(Kind::Txn, "Lunch", None);
+    for explicit in [false, true] {
+        let photo = receipt(&w, if explicit { "second" } else { "first" }, &payment);
+        if explicit {
+            w.ok(
+                "edge.add",
+                json!({"from":payment,"rel":"attached","to":photo}),
+            );
+        }
+        let attached = || {
+            w.one::<bool>(
+            "SELECT EXISTS(SELECT 1 FROM edge WHERE from_id=?1 AND rel='attached' AND to_id=?2)",
+            &[&payment,&photo],
+        )
+        };
+        w.ok("entity.move", json!({"id":photo, "parent":null}));
+        assert!(attached());
+        assert_eq!(is_library_hidden(&w, "photo", &photo), 0);
+        w.ok("entity.trash", json!({"id":payment}));
+        assert!(w.one::<bool>(
+            "SELECT deleted_at IS NULL FROM entity WHERE id=?1",
+            &[&photo]
+        ));
+        w.ok("entity.restore", json!({"id":payment}));
+        w.ok("entity.move", json!({"id":photo, "parent":payment}));
+        assert_eq!(attached(), explicit);
+    }
 }

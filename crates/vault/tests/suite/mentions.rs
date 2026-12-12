@@ -20,8 +20,8 @@ fn rows(w: &World, source: &str) -> Vec<(String, String, Option<String>, Option<
     w.vault()
         .read(|c| {
             Ok(c.prepare(
-                "SELECT slot, wikilink, to_id, pin_id FROM mention WHERE source_id = ?1
-                  ORDER BY slot, ordinal",
+                "SELECT slot, wikilink, x.target_id, CASE WHEN x.binding IN (1, 2) THEN x.target_id END FROM mention m LEFT JOIN mention_match x USING (token_id) WHERE m.token_index IS NOT NULL AND m.source_id = ?1
+                  ORDER BY slot, m.token_index",
             )?
             .query_map([common::bind_id(source)], |row| {
                 Ok((
@@ -593,4 +593,30 @@ fn wikilink_aliases_anchors_and_embeds_resolve_and_unlink_cleanly() {
         body,
         "Stay at the hotel, check [[Plan#Day 1]], and hotel map."
     );
+}
+
+#[test]
+fn separate_picks_with_the_same_spelling_survive_edits_and_unlink_independently() {
+    let w = World::new("same_title_picks");
+    let a = person(&w, "Alex");
+    let b = person(&w, "Alex");
+    let note = id_of(
+        &w.ok(
+            "note.create",
+            json!({
+                "title":"Call","body":"[[Alex]] then [[Alex]]",
+                "mentions":[{"title":"Alex","id":a},{"title":"Alex","id":b}]
+            }),
+        ),
+        "id",
+    );
+    let picks = || rows(&w, &note).into_iter().map(|r| r.3).collect::<Vec<_>>();
+    assert_eq!(picks(), vec![Some(a.clone()), Some(b.clone())]);
+    w.ok(
+        "note.edit",
+        json!({"id":note,"body":"Today [[Alex]] then [[Alex]]"}),
+    );
+    assert_eq!(picks(), vec![Some(a.clone()), Some(b.clone())]);
+    w.ok("link.remove_mention", json!({"source":note,"target":a}));
+    assert_eq!(picks(), vec![Some(b)]);
 }

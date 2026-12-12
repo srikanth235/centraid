@@ -664,12 +664,12 @@ pub const CALENDARS: Read<CalendarRow> = read(
         name: "calendar.calendars",
         shape: Shape::BoundedChild,
         sql: "SELECT c.id, e.title, c.color, c.icon \
-              FROM container c INDEXED BY container_by_kind JOIN entity e ON e.id = c.id \
+              FROM grouping c INDEXED BY grouping_by_kind JOIN entity e ON e.id = c.id \
               WHERE c.kind = 'calendar' AND e.deleted_at IS NULL \
               ORDER BY c.id ASC LIMIT 101",
         params: &[],
         reads: &[],
-        across: &["container", "entity"],
+        across: &["grouping", "entity"],
         bound: 100,
         cursor: &[],
     },
@@ -680,14 +680,14 @@ pub const CALENDAR_BY_ID: Read<CalendarRow> = read(
     ReadDecl {
         name: "calendar.calendar_by_id",
         shape: Shape::ByKey,
-        sql: "SELECT entity.id AS id, entity.title AS title, container.color AS color, \
-                container.icon AS icon \
-              FROM entity CROSS JOIN container INDEXED BY sqlite_autoindex_container_1 \
-                ON container.id = entity.id \
+        sql: "SELECT entity.id AS id, entity.title AS title, grouping.color AS color, \
+                grouping.icon AS icon \
+              FROM entity CROSS JOIN grouping INDEXED BY sqlite_autoindex_grouping_1 \
+                ON grouping.id = entity.id \
               WHERE entity.id = :id AND entity.kind = 'calendar' AND entity.deleted_at IS NULL",
         params: &[param("id", ParamTy::Id)],
         reads: &[],
-        across: &["container", "entity"],
+        across: &["grouping", "entity"],
         bound: 1,
         cursor: &[],
     },

@@ -269,9 +269,9 @@ fn photo(f: &Follow, external: &str, letter: char) -> String {
                 rusqlite::params![centraid_vault::id::parse_id_bytes(&id)?, hex::decode(&hash).unwrap()],
             )?;
             tx.connection().execute(
-                "INSERT INTO source (id, origin_id, system, external_id, device_id, entity_id,
+                "INSERT INTO source (stated_shape, id, origin_id, system, external_id, device_id, entity_id,
                                      entity_kind, stated, seen_at)
-                 VALUES (?1, ?2, 'camera_roll', ?3, 'phone-1', ?4, 'photo', ?5, ?6)",
+                 VALUES (1, ?1, ?2, 'camera_roll', ?3, 'phone-1', ?4, 'photo', ?5, ?6)",
                 rusqlite::params![
                     centraid_vault::id::parse_id_bytes(&source)?,
                     centraid_vault::id::parse_id_bytes(&origin_id)?,

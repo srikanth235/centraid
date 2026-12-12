@@ -273,24 +273,6 @@ fn held(connection: &Connection, holder: &Found) -> Result<Vec<String>> {
             }
         }
     }
-    // Hidden captures attached via `captured_in` belong to this holder until filed in a folder.
-    for id in ids(
-        connection,
-        "SELECT e.id
-           FROM edge x INDEXED BY edge_reverse
-           JOIN entity e ON e.id = x.from_id
-           LEFT JOIN photo p ON p.id = e.id
-           LEFT JOIN document d ON d.id = e.id
-          WHERE x.to_id = ?1 AND x.rel = 'captured_in'
-            AND e.deleted_at IS NULL AND e.parent_id IS NULL
-            AND COALESCE(p.library_hidden, d.library_hidden, 0) = 1
-          ORDER BY e.n",
-        &holder.id,
-    )? {
-        if included.insert(id.clone()) {
-            held.push(id);
-        }
-    }
     Ok(held)
 }
 
@@ -510,6 +492,22 @@ pub(crate) fn home_refusal(
 pub(crate) fn move_home(ctx: &CommandCtx<'_, '_>, id: &str, parent: Option<&str>) -> Result<bool> {
     let id_bytes = crate::id::parse_id_bytes(id)?;
     let parent_bytes = crate::id::parse_opt_id_bytes(parent)?;
+    // Filing keeps the old host's attachment. Returning to it consumes only a link
+    // made by filing, preserving any independently added attachment through undo.
+    ctx.connection().execute(
+        "INSERT INTO edge (from_id, rel, to_id, created_at, from_filing)
+         SELECT parent_id, 'attached', id, ?3, 1 FROM entity
+          WHERE id = ?1 AND kind IN ('document', 'photo')
+            AND parent_kind <> 'folder' AND parent_id IS NOT ?2
+         ON CONFLICT DO NOTHING",
+        rusqlite::params![id_bytes, parent_bytes, ctx.now_ms],
+    )?;
+    if let Some(owner) = parent_bytes {
+        ctx.connection().execute(
+            "DELETE FROM edge WHERE from_id=?1 AND rel='attached' AND to_id=?2 AND from_filing=1",
+            rusqlite::params![owner, id_bytes],
+        )?;
+    }
     let changed = ctx.connection().execute(
         "UPDATE entity
             SET parent_id = ?2, parent_kind = (SELECT kind FROM entity WHERE id = ?2)
@@ -614,13 +612,11 @@ pub const PURGE_RULES: &[(&str, &str, PurgeRule)] = &[
     ("photo", "place_id", PurgeRule::Detach),
     ("reading", "person_id", PurgeRule::Purge),
     ("source", "entity_id,entity_kind", PurgeRule::Detach),
-    ("touch", "place_id", PurgeRule::Detach),
-    ("touch", "type_id,type_kind", PurgeRule::Refuse),
+    ("activity", "place_id", PurgeRule::Detach),
+    ("activity", "type_id,type_kind", PurgeRule::Refuse),
     ("txn", "account_id", PurgeRule::Purge),
     ("txn_split", "category_id,category_kind", PurgeRule::Drop),
     ("vault", "self_id,self_kind", PurgeRule::Refuse),
-    ("workout", "place_id", PurgeRule::Detach),
-    ("workout", "type_id,type_kind", PurgeRule::Refuse),
 ];
 
 /// A sentence when this is one of the two rows a vault cannot do without: its owner, and the
@@ -818,11 +814,11 @@ fn purge_children(
             PurgeRule::Home => {
                 let sql = if stop_after.is_some() {
                     "SELECT e.id FROM entity e JOIN entity_kind k ON k.code = e.kind
-                      WHERE e.parent_id = ?1 AND (?2 OR k.may_be_top = 0)
+                      WHERE e.parent_id = ?1 AND (?2 OR k.may_be_top = 0 OR (e.kind IN ('document','photo') AND e.parent_kind <> 'folder'))
                       ORDER BY e.n DESC LIMIT ?3"
                 } else {
                     "SELECT e.id FROM entity e JOIN entity_kind k ON k.code = e.kind
-                      WHERE e.parent_id = ?1 AND (?2 OR k.may_be_top = 0)
+                      WHERE e.parent_id = ?1 AND (?2 OR k.may_be_top = 0 OR (e.kind IN ('document','photo') AND e.parent_kind <> 'folder'))
                       ORDER BY e.n DESC"
                 };
                 let held: Vec<String> = if let Some(limit) = stop_after {
@@ -1065,10 +1061,6 @@ pub(crate) fn purge_one(
             }
             connection.execute("DELETE FROM locker_item WHERE id = ?1", [id_bytes])?;
         }
-        connection.execute(
-            "DELETE FROM edge WHERE label_id = ?1 AND label_id <> x''",
-            [id_bytes],
-        )?;
         crate::commands::mention::unlink_purged(ctx, &id_bytes)?;
         connection.execute("DELETE FROM entity WHERE id = ?1", [id_bytes])?;
         purged.push(id.to_owned());
@@ -1159,7 +1151,6 @@ pub(crate) fn rename(ctx: &CommandCtx<'_, '_>, id: &str, title: &str) -> Result<
         if kind.as_deref() == Some(Kind::Note.as_str()) {
             crate::commands::note::sync_sort_title(ctx.connection(), id)?;
         }
-        crate::commands::mention::pin_on_rename(ctx, id)?;
         crate::commands::mention::resolve_waiting(ctx, id)?;
         let note: bool = ctx.connection().query_row(
             "SELECT EXISTS (SELECT 1 FROM note WHERE id = ?1 AND teaching_starter = 1)",
@@ -1258,16 +1249,8 @@ fn trashed_capture_host(connection: &Connection, found: &Found) -> Result<Option
     let id_bytes = crate::id::parse_id_bytes(&found.id)?;
     Ok(connection
         .query_row(
-            "SELECT h.title
-               FROM entity e
-               LEFT JOIN photo p ON p.id = e.id
-               LEFT JOIN document d ON d.id = e.id
-               JOIN edge x ON x.from_id = e.id AND x.rel = 'captured_in'
-               JOIN entity h ON h.id = x.to_id
-              WHERE e.id = ?1 AND e.parent_id IS NULL
-                AND COALESCE(p.library_hidden, d.library_hidden, 0) = 1
-                AND h.deleted_at IS NOT NULL
-              ORDER BY h.n LIMIT 1",
+            "SELECT h.title FROM entity e JOIN entity h ON h.id = e.parent_id
+              WHERE e.id = ?1 AND e.parent_kind <> 'folder' AND h.deleted_at IS NOT NULL",
             [id_bytes],
             |row| row.get(0),
         )
@@ -2027,7 +2010,7 @@ mod purge_bound_tests {
                     let id_bytes = crate::id::parse_id_bytes(id)?;
                     tx.insert_entity_in(id, Kind::Folder, "Folder", parent, &now)?;
                     tx.connection().execute(
-                        "INSERT INTO container (id, kind) VALUES (?1, 'folder')",
+                        "INSERT INTO grouping (id, kind) VALUES (?1, 'folder')",
                         [id_bytes],
                     )?;
                 }

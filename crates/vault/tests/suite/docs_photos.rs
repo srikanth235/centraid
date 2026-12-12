@@ -1015,7 +1015,7 @@ fn an_album_keeps_its_cover_while_the_photograph_is_there() {
     w.ok("album.set_cover", json!({ "id": album, "photo_id": id }));
     assert_eq!(
         w.one::<String>(
-            "SELECT cover_photo_id FROM container WHERE id = ?1",
+            "SELECT cover_photo_id FROM grouping WHERE id = ?1",
             &[&album]
         ),
         id,
@@ -1033,7 +1033,7 @@ fn an_album_keeps_its_cover_while_the_photograph_is_there() {
     let purged = w.ok("entity.purge", json!({ "id": id }));
     assert_eq!(
         w.one::<Option<String>>(
-            "SELECT cover_photo_id FROM container WHERE id = ?1",
+            "SELECT cover_photo_id FROM grouping WHERE id = ?1",
             &[&album]
         ),
         None
@@ -1161,7 +1161,7 @@ fn restoring_an_album_version_leaves_its_current_cover_as_it_is() {
     );
     assert_eq!(
         w.one::<String>(
-            "SELECT cover_photo_id FROM container WHERE id = ?1",
+            "SELECT cover_photo_id FROM grouping WHERE id = ?1",
             &[&album]
         ),
         b,
@@ -1303,7 +1303,7 @@ fn derive_image_tiers_respects_existing_blob_derivatives_without_re_deriving() {
 }
 
 #[test]
-fn captures_use_captured_in_edges_and_preserve_provenance_when_filed_or_albumed() {
+fn captures_use_one_home_and_preserve_provenance_when_filed_or_albumed() {
     let w = world("dp_unified_containment");
     let txn = w.bare(centraid_vault::model::Kind::Txn, "Coffee", None);
     let docs_folder = folder(&w, "Receipts", None);
@@ -1327,51 +1327,15 @@ fn captures_use_captured_in_edges_and_preserve_provenance_when_filed_or_albumed(
         }),
     ));
 
-    assert_eq!(
-        w.one::<Option<String>>(
-            "SELECT parent_id FROM entity WHERE id = ?1",
-            &[&captured_doc]
-        ),
-        None
-    );
-    assert_eq!(
-        w.one::<i64>(
-            "SELECT library_hidden FROM document WHERE id = ?1",
-            &[&captured_doc]
-        ),
-        1
-    );
-    assert_eq!(
-        w.one::<String>(
-            "SELECT to_id FROM edge WHERE from_id = ?1 AND rel = 'captured_in'",
-            &[&captured_doc],
-        ),
-        txn
-    );
-    assert_eq!(
-        w.one::<Option<String>>(
-            "SELECT parent_id FROM entity WHERE id = ?1",
-            &[&captured_photo]
-        ),
-        None
-    );
+    for id in [&captured_doc, &captured_photo] {
+        assert_eq!(
+            w.one::<String>("SELECT parent_id FROM entity WHERE id = ?1", &[id]),
+            txn
+        );
+    }
     assert_eq!(
         w.one::<i64>(
-            "SELECT library_hidden FROM photo WHERE id = ?1",
-            &[&captured_photo]
-        ),
-        1
-    );
-    assert_eq!(
-        w.one::<String>(
-            "SELECT to_id FROM edge WHERE from_id = ?1 AND rel = 'captured_in'",
-            &[&captured_photo],
-        ),
-        txn
-    );
-    assert_eq!(
-        w.one::<i64>(
-            "SELECT COUNT(*) FROM document WHERE id = ?1 AND library_hidden = 0",
+            "SELECT COUNT(*) FROM entity WHERE id = ?1 AND (parent_id IS NULL OR parent_kind = 'folder')",
             &[&captured_doc],
         ),
         0,
@@ -1379,7 +1343,7 @@ fn captures_use_captured_in_edges_and_preserve_provenance_when_filed_or_albumed(
     );
     assert_eq!(
         w.one::<i64>(
-            "SELECT COUNT(*) FROM photo WHERE id = ?1 AND library_hidden = 0",
+            "SELECT COUNT(*) FROM entity WHERE id = ?1 AND parent_id IS NULL",
             &[&captured_photo],
         ),
         0,
@@ -1400,11 +1364,11 @@ fn captures_use_captured_in_edges_and_preserve_provenance_when_filed_or_albumed(
     );
     assert_eq!(
         w.one::<String>(
-            "SELECT to_id FROM edge WHERE from_id = ?1 AND rel = 'captured_in'",
+            "SELECT from_id FROM edge WHERE to_id = ?1 AND rel = 'attached'",
             &[&captured_doc],
         ),
         txn,
-        "filing a captured document into a folder preserves its captured_in edge"
+        "filing a captured document into a folder keeps a link to its original owner"
     );
 
     w.ok(
@@ -1420,11 +1384,11 @@ fn captures_use_captured_in_edges_and_preserve_provenance_when_filed_or_albumed(
     );
     assert_eq!(
         w.one::<String>(
-            "SELECT to_id FROM edge WHERE from_id = ?1 AND rel = 'captured_in'",
+            "SELECT parent_id FROM entity WHERE id = ?1",
             &[&captured_photo],
         ),
         txn,
-        "adding a captured photo to an album preserves its captured_in edge"
+        "adding a captured photo to an album keeps a link to its original owner"
     );
 }
 

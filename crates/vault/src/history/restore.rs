@@ -122,7 +122,7 @@ fn put_back(shape: &super::shape::Shape, state: &mut Json, change: &super::read:
         row.insert(column.to_owned(), change.before.clone());
         return;
     }
-    // A whole one-to-one child (`workout`): present or not.
+    // A whole one-to-one child: present or not.
     if let Some(object) = state.as_object_mut() {
         object.insert(field.to_owned(), change.before.clone());
     }

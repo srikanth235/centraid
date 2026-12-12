@@ -93,6 +93,7 @@ pub struct Rule {
     pub min: Option<i64>,
     pub max: Option<i64>,
     pub account: Option<String>,
+    pub amount_currency: Option<String>,
     pub category: Option<String>,
     /// The name a matched line shows, when the rule has one.
     pub display_name: Option<String>,
@@ -118,7 +119,13 @@ impl Rule {
     /// Does this rule match a line? `normalised` is the line's description after
     /// [`normalise`]; `magnitude` is its amount without the sign.
     #[must_use]
-    pub fn matches(&self, normalised: &str, magnitude: i64, account_id: &str) -> bool {
+    pub fn matches(
+        &self,
+        normalised: &str,
+        magnitude: i64,
+        account_id: &str,
+        currency: &str,
+    ) -> bool {
         let text_ok = match self.kind.as_str() {
             "is" => normalised == self.text,
             "contains" => normalised.contains(&self.text),
@@ -127,6 +134,10 @@ impl Rule {
         text_ok
             && self.min.is_none_or(|min| magnitude >= min)
             && self.max.is_none_or(|max| magnitude <= max)
+            && self
+                .amount_currency
+                .as_deref()
+                .is_none_or(|c| c == currency)
             && self.account.as_deref().is_none_or(|id| id == account_id)
     }
 }
@@ -145,6 +156,32 @@ struct Draft {
     action_json: Option<Json>,
 }
 
+// Pin global bounds to the vault currency at creation, even if the default later changes.
+fn amount_currency(
+    ctx: &CommandCtx<'_, '_>,
+    draft: &Draft,
+    previous: Option<&Rule>,
+) -> Result<Option<String>> {
+    if draft.min.is_none() && draft.max.is_none() {
+        return Ok(None);
+    }
+    if let Some(account) = &draft.account {
+        return Ok(Some(ctx.connection().query_row(
+            "SELECT currency FROM account WHERE id = ?1",
+            [crate::id::parse_id_bytes(account)?],
+            |row| row.get(0),
+        )?));
+    }
+    if let Some(currency) = previous.and_then(|rule| rule.amount_currency.clone()) {
+        return Ok(Some(currency));
+    }
+    Ok(Some(ctx.connection().query_row(
+        "SELECT currency FROM vault",
+        [],
+        |row| row.get(0),
+    )?))
+}
+
 fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Rule> {
     let match_text: String = row.get(4)?;
     let raw_action: Option<String> = row.get(9)?;
@@ -158,6 +195,7 @@ fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Rule> {
         min: row.get(5)?,
         max: row.get(6)?,
         account: crate::id::get_opt_id(row, 11)?,
+        amount_currency: row.get(12)?,
         category: crate::id::get_opt_id(row, 7)?,
         display_name: row.get(8)?,
         action_json,
@@ -170,7 +208,7 @@ pub fn load_for_scope(connection: &rusqlite::Connection, scope: &str) -> Result<
     let mut rules: Vec<Rule> = connection
         .prepare(
             "SELECT id, scope, enabled, match_mode, match_text, min_minor, max_minor,
-                    category_id, display_name, action_json, position, account_id
+                    category_id, display_name, action_json, position, account_id, amount_currency
                FROM rule
               WHERE scope = ?1 AND enabled = 1",
         )?
@@ -254,10 +292,13 @@ fn judge(ctx: &CommandCtx<'_, '_>, draft: &Draft, moved: bool) -> Result<Option<
         return Ok(Some("An amount range is never negative.".to_owned()));
     }
     if draft.scope != "txn"
-        && (draft.account.is_some() || draft.min.is_some() || draft.max.is_some())
+        && (draft.category.is_some()
+            || draft.account.is_some()
+            || draft.min.is_some()
+            || draft.max.is_some())
     {
         return Ok(Some(
-            "Account and amount bounds only apply to transaction rules.".to_owned(),
+            "Categories, accounts and amount bounds only apply to transaction rules.".to_owned(),
         ));
     }
     if let Some(action) = &draft.action_json {
@@ -304,7 +345,7 @@ fn stored(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<Option<(Rule, String)>> 
         .connection()
         .query_row(
             "SELECT id, scope, enabled, match_mode, match_text, min_minor, max_minor,
-                    category_id, display_name, action_json, position, account_id
+                    category_id, display_name, action_json, position, account_id, amount_currency
                FROM rule WHERE id = ?1",
             [id_bytes],
             |row| Ok((from_row(row)?, row.get::<_, String>(4)?)),
@@ -372,8 +413,8 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let action_text = draft.action_json.as_ref().map(Json::to_string);
     ctx.connection().execute(
         "INSERT INTO rule (id, scope, enabled, match_mode, match_text, min_minor, max_minor,
-                           category_id, display_name, action_json, position, created_at, account_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                           category_id, display_name, action_json, position, created_at, account_id, amount_currency)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         rusqlite::params![
             crate::id::parse_id_bytes(&id)?,
             draft.scope,
@@ -388,6 +429,7 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             position,
             ctx.now_ms,
             crate::id::parse_opt_id_bytes(draft.account.as_deref())?,
+            amount_currency(ctx, &draft, None)?,
         ],
     )?;
     Ok(json!({ "id": id, "position": position, "scope": scope, "enabled": enabled }))
@@ -548,11 +590,11 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         "UPDATE rule
             SET scope = ?2, enabled = ?3, match_mode = ?4, match_text = ?5,
                 min_minor = ?6, max_minor = ?7, category_id = ?8, display_name = ?9,
-                action_json = ?10, position = ?11, account_id = ?12
+                action_json = ?10, position = ?11, account_id = ?12, amount_currency = ?13
           WHERE id = ?1
             AND (scope, enabled, match_mode, match_text, min_minor, max_minor,
-                 category_id, display_name, action_json, position, account_id)
-                IS NOT (?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                 category_id, display_name, action_json, position, account_id, amount_currency)
+                IS NOT (?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         rusqlite::params![
             crate::id::parse_id_bytes(&input.id)?,
             &draft.scope,
@@ -566,6 +608,7 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             action_text,
             position,
             crate::id::parse_opt_id_bytes(draft.account.as_deref())?,
+            amount_currency(ctx, &draft, Some(&rule))?,
         ],
     )? > 0;
     // A rule is no record, so the history keeps none: the answer names what each field the
@@ -789,7 +832,7 @@ fn apply(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             let mut actions: Vec<&Json> = Vec::new();
             let mut asked = only.is_none();
             let mut any_match = false;
-            for rule in rules.iter().filter(|rule| rule.matches(&text, 0, "")) {
+            for rule in rules.iter().filter(|rule| rule.matches(&text, 0, "", "")) {
                 any_match = true;
                 asked |= only == Some(rule.id.as_str());
                 named = rule
@@ -848,6 +891,7 @@ fn apply(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         String,
         String,
         bool,
+        String,
     );
     let lines: Vec<History> = ctx
         .connection()
@@ -855,8 +899,8 @@ fn apply(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             "SELECT t.id, t.account_id, abs(t.amount_minor),
                     (SELECT p.category_id FROM txn_split p WHERE p.txn_id = t.id ORDER BY p.position LIMIT 1),
                     (SELECT COUNT(*) FROM txn_split p WHERE p.txn_id = t.id),
-                    COALESCE(s.stated_title, e.title), e.title, e.starred_at IS NOT NULL
-               FROM txn t JOIN entity e ON e.id = t.id
+                    COALESCE(s.stated_title, e.title), e.title, e.starred_at IS NOT NULL, a.currency
+               FROM txn t JOIN account a ON a.id=t.account_id JOIN entity e ON e.id = t.id
                LEFT JOIN source s ON s.entity_id = t.id
               WHERE e.deleted_at IS NULL
               ORDER BY t.id",
@@ -870,13 +914,13 @@ fn apply(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
                 row.get(4)?,
                 row.get(5)?,
                 row.get(6)?,
-                row.get(7)?,
+                row.get(7)?, row.get(8)?,
             ))
         })?
         .collect::<rusqlite::Result<_>>()?;
     let (mut matched, mut recategorised, mut renamed, mut updated) =
         (0usize, 0usize, 0usize, 0usize);
-    for (id, account, magnitude, held, parts, words, title, starred) in lines {
+    for (id, account, magnitude, held, parts, words, title, starred, currency) in lines {
         let text = normalise(&words);
         let mut decided: Option<&str> = None;
         let mut named: Option<&str> = None;
@@ -885,7 +929,7 @@ fn apply(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         let mut any_match = false;
         for rule in rules
             .iter()
-            .filter(|rule| rule.matches(&text, magnitude, &account))
+            .filter(|rule| rule.matches(&text, magnitude, &account, &currency))
         {
             any_match = true;
             asked |= only == Some(rule.id.as_str());
@@ -958,16 +1002,16 @@ fn apply(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
 /// line runs this, so a re-import never takes a name the member has since changed.
 pub(crate) fn name_new_line(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<()> {
     let id_bytes = crate::id::parse_id_bytes(id)?;
-    let (account, magnitude, words): (String, i64, String) = ctx.connection().query_row(
-        "SELECT t.account_id, abs(t.amount_minor), e.title
-           FROM txn t JOIN entity e ON e.id = t.id WHERE t.id = ?1",
+    let (account, magnitude, words, currency): (String, i64, String, String) = ctx.connection().query_row(
+        "SELECT t.account_id, abs(t.amount_minor), e.title, a.currency
+           FROM txn t JOIN account a ON a.id=t.account_id JOIN entity e ON e.id = t.id WHERE t.id = ?1",
         [id_bytes],
-        |row| Ok((crate::id::get_id(row, 0)?, row.get(1)?, row.get(2)?)),
+        |row| Ok((crate::id::get_id(row, 0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
     )?;
     let text = normalise(&words);
     let named = load(ctx.connection())?
         .into_iter()
-        .filter(|rule| rule.matches(&text, magnitude, &account))
+        .filter(|rule| rule.matches(&text, magnitude, &account, &currency))
         .filter_map(|rule| rule.display_name)
         .next_back();
     if let Some(name) = named.filter(|name| *name != words) {
@@ -1100,6 +1144,7 @@ mod tests {
             min: None,
             max: None,
             account: None,
+            amount_currency: None,
             category: Some("category:food".to_owned()),
             display_name: None,
             action_json: None,
@@ -1141,9 +1186,11 @@ mod tests {
         found.min = Some(100);
         found.max = Some(900);
         found.account = Some("card".to_owned());
-        assert!(found.matches("BLUE COFFEE CO", 450, "card"));
-        assert!(!found.matches("BLUE COFFEE CO", 50, "card"));
-        assert!(!found.matches("BLUE COFFEE CO", 450, "cash"));
-        assert!(!found.matches("BLUE TEA CO", 450, "card"));
+        found.amount_currency = Some("USD".to_owned());
+        assert!(!found.matches("BLUE COFFEE CO", 450, "card", "EUR"));
+        assert!(found.matches("BLUE COFFEE CO", 450, "card", "USD"));
+        assert!(!found.matches("BLUE COFFEE CO", 50, "card", "USD"));
+        assert!(!found.matches("BLUE COFFEE CO", 450, "cash", "USD"));
+        assert!(!found.matches("BLUE TEA CO", 450, "card", "USD"));
     }
 }

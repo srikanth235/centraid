@@ -28,7 +28,7 @@ pub const SHAPE_VERSION: i64 = 1;
 pub enum Role {
     /// The entity row: its `title` and its home (`parent_id`) are a member's state.
     Entity,
-    /// A kind's own row, keyed by the entity's id (`concept` and `container` host several kinds).
+    /// A kind's own row, keyed by the entity's id (`grouping` and `activity` host several kinds).
     Host,
     /// Rows that belong to one entity, a part of its state: `via` is the column that holds the
     /// entity's id, `hosts` the kind rows they hang from. A row goes by the primary key's other
@@ -53,8 +53,7 @@ pub const TABLES: &[(&str, Role)] = &[
     ("place", Role::Host),
     ("event", Role::Host),
     ("task", Role::Host),
-    ("workout", Role::Host),
-    ("touch", Role::Host),
+    ("activity", Role::Host),
     ("reading", Role::Host),
     ("note", Role::Host),
     ("document", Role::Host),
@@ -63,8 +62,7 @@ pub const TABLES: &[(&str, Role)] = &[
     ("txn", Role::Host),
     ("thread", Role::Host),
     ("locker_item", Role::Host),
-    ("concept", Role::Host),
-    ("container", Role::Host),
+    ("grouping", Role::Host),
     // The rows a kind row owns. Order matters to a restore: a row is written after the rows it
     // points at (a reminder after the date or field it names).
     (
@@ -119,7 +117,7 @@ pub const TABLES: &[(&str, Role)] = &[
     (
         "task_section",
         Role::Child {
-            hosts: &["container"],
+            hosts: &["grouping"],
             via: "list_id",
         },
     ),
@@ -160,7 +158,7 @@ pub const TABLES: &[(&str, Role)] = &[
         Role::Outside("rebuilt from the note's words on every save"),
     ),
     (
-        "mention_pin",
+        "mention_match",
         Role::Outside(
             "the member's picks for a `[[title]]`, kept so an Undo or a restore compiles back to them",
         ),
@@ -230,11 +228,7 @@ pub const TABLES: &[(&str, Role)] = &[
         Role::Outside("a chat's transcript is appended, never edited"),
     ),
     (
-        "message_attachment",
-        Role::Outside("a chat's transcript is appended, never edited"),
-    ),
-    (
-        "message_card",
+        "message_part",
         Role::Outside("a chat's transcript is appended, never edited"),
     ),
     ("locker_key", Role::Outside("custody's own bookkeeping")),
@@ -289,13 +283,13 @@ pub const OMITTED: &[(&str, &str, &str)] = &[
     ),
     ("entity", "arrived_via", "provenance, never edited"),
     ("entity", "arrived_label", "provenance, never edited"),
-    ("concept", "kind", "identity: the entity's kind"),
-    ("container", "kind", "identity: the entity's kind"),
+    ("activity", "kind", "identity: the entity's kind"),
+    ("grouping", "kind", "identity: the entity's kind"),
     // The file a photograph is does not change; an edit makes another photograph. Its motion clip
     // is named like any blob ([`BLOB_SLOTS`]).
     // An album's cover references an album member; it is not the album's own content.
     (
-        "container",
+        "grouping",
         "cover_photo_id",
         "a view of an album member, not the album's content",
     ),

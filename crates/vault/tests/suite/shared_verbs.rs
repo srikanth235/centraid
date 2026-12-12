@@ -156,10 +156,10 @@ impl World {
             }
             Kind::Task => "INSERT INTO task (id) VALUES (?1)",
             Kind::Workout => {
-                "INSERT INTO workout (id, type_id, starts) VALUES (?1, (SELECT id FROM entity WHERE kind = 'workout_kind' LIMIT 1), 0)"
+                "INSERT INTO activity (is_exercise, kind, id, type_id, starts) VALUES (1, 'workout', ?1, (SELECT id FROM entity WHERE kind = 'workout_kind' LIMIT 1), 0)"
             }
             Kind::Touch => {
-                "INSERT INTO touch (id, type_id, starts) VALUES (?1, (SELECT id FROM entity WHERE kind = 'touch_kind' LIMIT 1), 0)"
+                "INSERT INTO activity (kind, id, type_id, starts) VALUES ('touch', ?1, (SELECT id FROM entity WHERE kind = 'touch_kind' LIMIT 1), 0)"
             }
             Kind::Reading => {
                 "INSERT INTO reading (id, person_id, metric, at, value) VALUES (?1, (SELECT self_id FROM vault WHERE id = 1), 'weight_kg', 0, 60)"
@@ -201,7 +201,7 @@ impl World {
             Kind::LockerItem => "INSERT INTO locker_item (id, type) VALUES (?1, 'login')",
             Kind::Tag | Kind::Category | Kind::WorkoutKind | Kind::TouchKind | Kind::Relation => {
                 connection.execute(
-                    "INSERT INTO concept (id, kind, key) VALUES (?1, ?2, ?3)",
+                    "INSERT INTO grouping (is_label, id, kind, key) VALUES (1, ?1, ?2, ?3)",
                     rusqlite::params![
                         id,
                         kind.as_str(),
@@ -217,7 +217,7 @@ impl World {
             | Kind::TaskList
             | Kind::Calendar => {
                 connection.execute(
-                    "INSERT INTO container (id, kind) VALUES (?1, ?2)",
+                    "INSERT INTO grouping (id, kind) VALUES (?1, ?2)",
                     rusqlite::params![id, kind.as_str()],
                 )?;
                 return Ok(());
@@ -403,7 +403,7 @@ fn moving_a_note_a_container_a_task_and_a_concept_is_one_command_and_one_path() 
     );
     assert_eq!(w.home(&inner), Some(b.clone()));
     assert_eq!(
-        w.one::<f64>("SELECT position FROM container WHERE id = ?1", &[&inner]),
+        w.one::<f64>("SELECT position FROM grouping WHERE id = ?1", &[&inner]),
         7.5
     );
     // A task goes to a task list, then to another, then holds a subtask.
@@ -769,7 +769,7 @@ fn a_purge_refuses_only_the_owner_the_founded_calendar_and_a_kind_in_use() {
     w.commit(|tx| {
         tx.insert_entity(&workout, Kind::Workout, "Morning run", AT)?;
         tx.connection().execute(
-            "INSERT INTO workout (id, type_id, starts) VALUES (?1, ?2, ?3)",
+            "INSERT INTO activity (is_exercise, kind, id, type_id, starts) VALUES (1, 'workout', ?1, ?2, ?3)",
             rusqlite::params![
                 b(&workout),
                 b(run),
@@ -1304,7 +1304,7 @@ fn a_new_label_wears_the_palette_colour_fewest_labels_wear_and_a_recolour_sticks
     let w = World::new();
     let note = w.note("Trip", None);
     let colour = |key: &str| {
-        w.one::<Option<String>>("SELECT color FROM concept WHERE key = ?1", &[key])
+        w.one::<Option<String>>("SELECT color FROM grouping WHERE key = ?1", &[key])
             .expect("a label always has a colour")
     };
     // The first eight labels take the eight hues, in palette order: no colour repeats early.
@@ -1360,7 +1360,7 @@ fn a_new_label_wears_the_palette_colour_fewest_labels_wear_and_a_recolour_sticks
     // Only a concept kind that takes a colour wears one: a category, by the lookup row.
     assert_eq!(
         w.one::<i64>(
-            "SELECT COUNT(*) FROM concept c JOIN concept_kind k ON k.code = c.kind
+            "SELECT COUNT(*) FROM grouping c JOIN concept_kind k ON k.code = c.kind
               WHERE c.color IS NOT NULL AND k.takes_color = 0",
             &[]
         ),
@@ -1381,7 +1381,7 @@ fn a_tag_is_minted_by_its_folded_label_and_a_tagging_changes_nothing_on_the_enti
     assert_eq!(first["added"], true);
     assert_eq!(first["changed_ids"], json!([&note]));
     assert_eq!(
-        w.one::<String>("SELECT key FROM concept WHERE id = ?1", &[&tag]),
+        w.one::<String>("SELECT key FROM grouping WHERE id = ?1", &[&tag]),
         "road trip"
     );
     let again = w.ok("tag.add", json!({"id": &note, "label": "road trip"}));
@@ -1389,7 +1389,7 @@ fn a_tag_is_minted_by_its_folded_label_and_a_tagging_changes_nothing_on_the_enti
     assert_eq!(again["changed_ids"], json!([]));
     assert_eq!(again["tag"], tag.as_str());
     assert_eq!(
-        w.one::<i64>("SELECT COUNT(*) FROM concept WHERE kind = 'tag'", &[]),
+        w.one::<i64>("SELECT COUNT(*) FROM grouping WHERE kind = 'tag'", &[]),
         1
     );
     assert_eq!(

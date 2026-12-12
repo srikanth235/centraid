@@ -258,8 +258,8 @@ fn populate_every_blob_column(w: &World) {
     c(format!(
         "INSERT INTO message (thread_id, ordinal, role, text, outcome, created_at, updated_at)
          VALUES (X'{thread_hx}', 0, 'user', 'look', 'sent', {at_ms}, {at_ms});
-         INSERT INTO message_attachment (thread_id, ordinal, position, form, label, thumb)
-         VALUES (X'{thread_hx}', 0, 0, 'image', 'pasted.png', X'{}')",
+         INSERT INTO message_part (part, thread_id, ordinal, position, form, label, thumb)
+         VALUES ('attachment', X'{thread_hx}', 0, 0, 'image', 'pasted.png', X'{}')",
         hash("thumb")
     ));
     c(format!(
@@ -486,7 +486,7 @@ fn no_growable_string_in_check_remains() {
             "locker_builtin_field",
             "locker_item_field",
             "message",
-            "message_attachment",
+            "message_part",
             "occurrence",
             "revision",
             "task",
@@ -565,17 +565,23 @@ fn no_check_or_trigger_names_a_value_a_lookup_table_holds() {
                 let at = sql
                     .find(&format!("\n  {domain_column} "))
                     .expect("a domain constant");
-                let constant = &sql[at..];
-                let constant = &constant[constant.find("AS ('").expect("a constant")..];
-                let domain = literals(&constant[..constant.find(')').expect("a close")])
-                    .into_iter()
-                    .next()
-                    .expect("a domain");
-                let set = connection
-                    .prepare("SELECT code FROM vocab WHERE domain = ?1")?
-                    .query_map([&domain], |row| row.get::<_, String>(0))?
-                    .collect::<rusqlite::Result<BTreeSet<_>>>()?;
-                assert!(!set.is_empty(), "the `{domain}` domain is seeded");
+                // A generated CASE may select a narrower vocabulary for a populated field.
+                // Inspect every branch, including domains not exercised by the fixture.
+                let definition = sql[at..]
+                    .split_once(" VIRTUAL")
+                    .expect("a generated domain")
+                    .0;
+                let domains = literals(definition);
+                assert!(!domains.is_empty(), "no vocabulary in {definition}");
+                let mut set = BTreeSet::new();
+                for domain in domains {
+                    let keys = connection
+                        .prepare("SELECT code FROM vocab WHERE domain = ?1")?
+                        .query_map([&domain], |row| row.get::<_, String>(0))?
+                        .collect::<rusqlite::Result<BTreeSet<_>>>()?;
+                    assert!(!keys.is_empty(), "the `{domain}` domain is seeded");
+                    set.extend(keys);
+                }
                 domain_codes = Some(set);
                 columns = vec![code_column];
             }
@@ -753,7 +759,7 @@ fn every_kind_has_exactly_one_host_and_the_hosts_are_exactly_the_composite_casca
                 .split_whitespace()
                 .collect::<Vec<_>>()
                 .join(" ");
-            if host == "concept" || host == "container" {
+            if host == "grouping" || host == "activity" {
                 assert!(
                     sql.contains("kind TEXT NOT NULL"),
                     "{host} carries its own kind, a lookup row"
@@ -991,11 +997,11 @@ const TEXT: &[(&str, &str, Text)] = &[
     ("vault", "zone", Text::Not("a time zone name")),
     ("vault", "currency", Text::Not("an ISO code")),
     (
-        "concept",
+        "grouping",
         "key",
         Text::Not("the folded form of the title, which is found in what it labels"),
     ),
-    ("container", "icon", Text::Not("an icon key")),
+    ("grouping", "icon", Text::Not("an icon key")),
     ("origin", "ref", Text::Not("the source's own key")),
     (
         "origin",
@@ -1100,6 +1106,11 @@ const TEXT: &[(&str, &str, Text)] = &[
     ("note_asset", "media_type", Text::Not("a MIME type")),
     (
         "mention",
+        "slot",
+        Text::Not("a field identifier for the source text"),
+    ),
+    (
+        "mention",
         "wikilink",
         Text::Not("the title in a note's `[[words]]`: a copy of `note.body`, which is found"),
     ),
@@ -1126,10 +1137,9 @@ const TEXT: &[(&str, &str, Text)] = &[
             "a rule is not an entity; the name it gives lands on the line's title, which is found",
         ),
     ),
-    ("touch", "notes", Text::Found),
-    ("workout", "notes", Text::Found),
+    ("activity", "notes", Text::Found),
     (
-        "workout",
+        "activity",
         "recorded_by",
         Text::Not("the name of the device that recorded it"),
     ),
@@ -1140,12 +1150,12 @@ const TEXT: &[(&str, &str, Text)] = &[
     ),
     ("message", "text", Text::Found),
     (
-        "message_attachment",
+        "message_part",
         "label",
         Text::Not("a pasted image's own name; a photo's or document's title is read live"),
     ),
     (
-        "message_card",
+        "message_part",
         "qualifier",
         Text::Not("a closed code of at most 24 letters that names no word of the item"),
     ),

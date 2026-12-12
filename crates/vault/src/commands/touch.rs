@@ -50,7 +50,7 @@ fn kind_for(ctx: &CommandCtx<'_, '_>, label: &str) -> Result<String> {
     let by_title: Option<String> = ctx
         .connection()
         .query_row(
-            "SELECT c.id FROM concept c JOIN entity e ON e.id = c.id
+            "SELECT c.id FROM grouping c JOIN entity e ON e.id = c.id
               WHERE c.kind = 'touch_kind' AND e.title = ?1 COLLATE NOCASE
               ORDER BY e.created_at, e.id LIMIT 1",
             [label.trim()],
@@ -164,7 +164,7 @@ fn log(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         .and_then(|s| crate::clock::parse_iso_ms(&s));
     let offset_min = ctx.input.get("offset_min").and_then(Json::as_i64);
     connection.execute(
-        "INSERT INTO touch (id, type_id, starts, ends, offset_min, place_id, notes) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        "INSERT INTO activity (kind, id, type_id, starts, ends, offset_min, place_id, notes) VALUES ('touch', ?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         rusqlite::params![
             id_bytes,
             kind_bytes,
@@ -192,7 +192,7 @@ pub(crate) fn refresh_last_touch(connection: &Connection, person_id: &str) -> Re
             SET last_touch_at = (
               SELECT MAX(t.starts)
                 FROM edge x
-                JOIN touch t ON t.id = x.from_id
+                JOIN activity t ON t.kind = 'touch' AND t.id = x.from_id
                 JOIN entity te ON te.id = t.id
                WHERE x.rel = 'with' AND x.to_id = ?1 AND te.deleted_at IS NULL
             )
@@ -244,7 +244,7 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let found_bytes = crate::id::parse_id_bytes(&found.id)?;
     // The end is judged against the start it will have.
     let held_start: String = ctx.connection().query_row(
-        "SELECT starts FROM touch WHERE id = ?1",
+        "SELECT starts FROM activity WHERE id = ?1",
         [found_bytes],
         |row| Ok(crate::clock::format_iso_ms(row.get::<_, i64>(0)?)),
     )?;
@@ -257,7 +257,7 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         && let Some(start) = ctx.optional_str("starts").and_then(instant)
     {
         let held_end: Option<String> = ctx.connection().query_row(
-            "SELECT ends FROM touch WHERE id = ?1",
+            "SELECT ends FROM activity WHERE id = ?1",
             [found_bytes],
             |row| {
                 Ok(row
@@ -302,7 +302,7 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             |row| row.get(0),
         )?;
         connection.execute(
-            "UPDATE touch SET type_id = ?2 WHERE id = ?1",
+            "UPDATE activity SET type_id = ?2 WHERE id = ?1",
             rusqlite::params![id_bytes, kind_bytes],
         )?;
         connection.execute(
@@ -317,7 +317,7 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         .and_then(|s| crate::clock::parse_iso_ms(&s))
     {
         connection.execute(
-            "UPDATE touch SET starts = ?2 WHERE id = ?1",
+            "UPDATE activity SET starts = ?2 WHERE id = ?1",
             rusqlite::params![id_bytes, starts_ms],
         )?;
     }
@@ -327,26 +327,26 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             .and_then(instant)
             .and_then(|s| crate::clock::parse_iso_ms(&s));
         connection.execute(
-            "UPDATE touch SET ends = ?2 WHERE id = ?1",
+            "UPDATE activity SET ends = ?2 WHERE id = ?1",
             rusqlite::params![id_bytes, ends_ms],
         )?;
     }
     if let Some(offset_min) = input.offset_min {
         connection.execute(
-            "UPDATE touch SET offset_min = ?2 WHERE id = ?1",
+            "UPDATE activity SET offset_min = ?2 WHERE id = ?1",
             rusqlite::params![id_bytes, offset_min],
         )?;
     }
     if let Some(place) = input.place_id {
         let place_bytes = crate::id::parse_opt_id_bytes(place.as_deref())?;
         connection.execute(
-            "UPDATE touch SET place_id = ?2 WHERE id = ?1",
+            "UPDATE activity SET place_id = ?2 WHERE id = ?1",
             rusqlite::params![id_bytes, place_bytes],
         )?;
     }
     if let Some(notes) = input.notes {
         connection.execute(
-            "UPDATE touch SET notes = ?2 WHERE id = ?1",
+            "UPDATE activity SET notes = ?2 WHERE id = ?1",
             rusqlite::params![
                 id_bytes,
                 notes
@@ -416,7 +416,7 @@ pub fn touches_of(connection: &Connection, person: &str, limit: usize) -> Result
     let person_bytes = crate::id::parse_id_bytes(person)?;
     let mut statement = connection.prepare_cached(
         "SELECT t.id, t.type_id, k.title, t.starts, t.ends, t.offset_min, t.place_id, t.notes
-           FROM edge w JOIN touch t ON t.id = w.from_id
+           FROM edge w JOIN activity t ON t.kind = 'touch' AND t.id = w.from_id
            JOIN entity te ON te.id = t.id AND te.deleted_at IS NULL
            JOIN entity k ON k.id = t.type_id
           WHERE w.to_id = ?1 AND w.rel = 'with'
@@ -465,7 +465,7 @@ pub fn last_contacted(connection: &Connection, person: &str, now: &str) -> Resul
     let now_ms = crate::clock::parse_iso_ms(now).unwrap_or(i64::MAX);
     Ok(connection.query_row(
         "SELECT max(t.starts)
-           FROM edge w JOIN touch t ON t.id = w.from_id
+           FROM edge w JOIN activity t ON t.kind = 'touch' AND t.id = w.from_id
            JOIN entity te ON te.id = t.id AND te.deleted_at IS NULL
           WHERE w.to_id = ?1 AND w.rel = 'with' AND t.starts <= ?2",
         rusqlite::params![person_bytes, now_ms],
@@ -498,7 +498,7 @@ pub fn due(connection: &Connection, now: &str) -> Result<Vec<Due>> {
     let now_ms = crate::clock::parse_iso_ms(now).unwrap_or(i64::MAX);
     let mut statement = connection.prepare_cached(
         "SELECT e.id, e.title, p.cadence_days, e.created_at,
-                (SELECT max(t.starts) FROM edge w JOIN touch t ON t.id = w.from_id
+                (SELECT max(t.starts) FROM edge w JOIN activity t ON t.kind = 'touch' AND t.id = w.from_id
                    JOIN entity te ON te.id = t.id AND te.deleted_at IS NULL
                   WHERE w.to_id = e.id AND w.rel = 'with' AND t.starts <= ?1)
            FROM person p JOIN entity e ON e.id = p.id
@@ -540,7 +540,7 @@ pub fn due(connection: &Connection, now: &str) -> Result<Vec<Due>> {
 /// SQLite's refusal.
 pub fn kinds(connection: &Connection) -> Result<Vec<(String, String)>> {
     let mut statement = connection.prepare_cached(
-        "SELECT e.id, e.title FROM concept c JOIN entity e ON e.id = c.id
+        "SELECT e.id, e.title FROM grouping c JOIN entity e ON e.id = c.id
           WHERE c.kind = 'touch_kind' AND e.deleted_at IS NULL ORDER BY e.title COLLATE NOCASE, e.id",
     )?;
     Ok(statement

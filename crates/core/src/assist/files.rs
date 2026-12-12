@@ -1036,12 +1036,11 @@ mod tests {
         assert_eq!(plan.stand, wire::AssistStand::NeedsModel as i32);
         assert!(plan.update_needed);
         let current = asset::current_bundle();
-        let bundle_bytes = current.base.bytes
-            + current.mmproj.bytes
-            + current
-                .adapter
-                .as_ref()
-                .map_or(0, |adapter| adapter.asset.bytes);
+        let adapter_bytes = current
+            .adapter
+            .as_ref()
+            .map_or(0, |adapter| adapter.asset.bytes);
+        let bundle_bytes = current.base.bytes + current.mmproj.bytes + adapter_bytes;
         assert_eq!(plan.offer_bytes, bundle_bytes);
 
         let empty = tempfile::tempdir().expect("tempdir");
