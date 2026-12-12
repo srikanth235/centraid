@@ -2544,7 +2544,7 @@ impl RoomScreen for PersonDetail {
             if held > 0 {
                 return Outcome::push(&format!("person/{}/trash-confirm", self.id));
             }
-            let act = Act::new("entity.trash", json!({ "ids": [&self.id] }));
+            let act = Act::new("entity.trash", json!({ "ids": [&self.id] })).then_back();
             return match e.door.act(&act) {
                 Ok(done) if done.supersedes_undo => {
                     let mut outcome = Outcome::done(&done.sentence, done.undo);
@@ -3990,7 +3990,7 @@ impl RoomScreen for TrashPersonConfirm {
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
         if tag == "trash:confirm" {
-            let act = Act::new("entity.trash", json!({ "ids": [&self.id] }));
+            let act = Act::new("entity.trash", json!({ "ids": [&self.id] })).then_back();
             return match e.door.act(&act) {
                 Ok(done) => Outcome {
                     nav: super::screen::Nav::Replace(PEOPLE.to_owned()),
@@ -4246,7 +4246,7 @@ impl RoomScreen for NewListForm {
         if tag == "trash_list"
             && let Some(id) = &self.renaming
         {
-            let act = Act::new("entity.trash", json!({ "ids": [id] }));
+            let act = Act::new("entity.trash", json!({ "ids": [id] })).then_back();
             return match e.door.act(&act) {
                 Ok(done) => Outcome {
                     nav: super::screen::Nav::Replace(LISTS.to_owned()),
@@ -4510,7 +4510,7 @@ impl RoomScreen for ListDetail {
             return Outcome::default();
         }
         if tag == "trash_list" {
-            let act = Act::new("entity.trash", json!({ "ids": [&self.id] }));
+            let act = Act::new("entity.trash", json!({ "ids": [&self.id] })).then_back();
             return match e.door.act(&act) {
                 Ok(done) => Outcome {
                     nav: super::screen::Nav::Pop,

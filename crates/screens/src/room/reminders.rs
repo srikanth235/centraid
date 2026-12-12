@@ -2463,7 +2463,7 @@ impl RoomScreen for TrashListConfirm {
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
         if tag == "confirm:trash" {
-            let act = Act::new("entity.trash", json!({ "ids": [self.id] }));
+            let act = Act::new("entity.trash", json!({ "ids": [self.id] })).then_back();
             return match e.door.act(&act) {
                 Ok(done) => Outcome {
                     nav: super::screen::Nav::Pop,
@@ -3088,7 +3088,7 @@ impl RoomScreen for TaskDetailRoom {
             return outcome;
         }
         if tag == "task:trash" {
-            let act = Act::new("entity.trash", json!({ "ids": [self.id] }));
+            let act = Act::new("entity.trash", json!({ "ids": [self.id] })).then_back();
             return match e.door.act(&act) {
                 Ok(done) => Outcome {
                     nav: super::screen::Nav::Pop,

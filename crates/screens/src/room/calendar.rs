@@ -2650,7 +2650,7 @@ impl RoomScreen for TrashCalendarConfirm {
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
         if tag == "confirm:trash" {
-            let act = Act::new("entity.trash", json!({ "ids": [self.id] }));
+            let act = Act::new("entity.trash", json!({ "ids": [self.id] })).then_back();
             return match e.door.act(&act) {
                 Ok(done) => Outcome {
                     nav: super::screen::Nav::Pop,
@@ -3593,7 +3593,7 @@ impl RoomScreen for EventDetailRoom {
             return outcome;
         }
         if tag == "event:trash" {
-            let act = Act::new("entity.trash", json!({ "ids": [self.id] }));
+            let act = Act::new("entity.trash", json!({ "ids": [self.id] })).then_back();
             return match e.door.act(&act) {
                 Ok(done) => Outcome {
                     nav: super::screen::Nav::Pop,

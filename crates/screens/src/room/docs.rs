@@ -1731,7 +1731,7 @@ impl RoomScreen for TrashFolderConfirm {
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
         if tag == "confirm" {
-            let act = Act::new("entity.trash", json!({ "ids": [&self.id] }));
+            let act = Act::new("entity.trash", json!({ "ids": [&self.id] })).then_back();
             return match e.door.act(&act) {
                 Ok(done) => {
                     let mut out = Outcome::done(&done.sentence, done.undo);
@@ -2591,7 +2591,7 @@ impl RoomScreen for DocDetail {
                 _ => Outcome::default(),
             },
             "trash" => {
-                let act = Act::new("entity.trash", json!({ "ids": [&self.id] }));
+                let act = Act::new("entity.trash", json!({ "ids": [&self.id] })).then_back();
                 match e.door.act(&act) {
                     Ok(done) => {
                         let mut out = Outcome::done(&done.sentence, done.undo);

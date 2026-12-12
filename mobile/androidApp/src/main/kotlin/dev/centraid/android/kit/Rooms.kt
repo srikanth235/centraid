@@ -717,8 +717,8 @@ public fun StatusLine(status: String, modifier: Modifier = Modifier) {
 }
 
 /**
- * THE ONE STATUS LINE'S SHAPE (#1173): a single pill on the card colour with a hairline edge,
- * docked above the band. It casts no shadow; state is a sentence in the pill, never a toast.
+ * THE ONE STATUS LINE'S SHAPE (#1284): a capsule on the band's own glass plate, sized to its
+ * words by the caller and centred above the band; state is a sentence in it, never a toast.
  */
 @Composable
 public fun Modifier.kitStatusPill(): Modifier {
@@ -729,9 +729,7 @@ public fun Modifier.kitStatusPill(): Modifier {
     val shape = if (largest) RoundedCornerShape(CentraidScale.cardRadius.dp) else RoundedCornerShape(50)
     return padding(vertical = 4.dp)
         .heightIn(min = KitGeometry.ROW_MIN)
-        .clip(shape)
-        .background(Surface.card)
-        .border(KitGeometry.HAIRLINE, Surface.border, shape)
+        .bandGround(shape)
         .padding(start = 16.dp, end = if (largest) 16.dp else 6.dp, top = 10.dp, bottom = 10.dp)
 }
 
@@ -771,34 +769,45 @@ public fun StatusLine(
     if (line == null || line.sentence.isEmpty()) return
     val shown = rememberStatusLineShown(line.sentence, line.action_label, line.kind, line.seq)
     AnimatedVisibility(visible = shown, exit = fadeOut()) {
+    Box(modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER), contentAlignment = Alignment.Center) {
     Row(
-        modifier
-            .fillMaxWidth()
-            .padding(horizontal = KitGeometry.GUTTER)
-            .kitStatusPill()
-            .testTag("room-status-line"),
+        Modifier.kitStatusPill().testTag("room-status-line"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         KitText(
             line.sentence,
             KitType.Row,
             if (line.refused) StateColor.Red.text else Surface.ink,
-            modifier = Modifier.weight(1f),
         )
         if (line.action_label.isNotEmpty() && onAct != null) {
-            Text(
-                line.action_label,
-                style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
-                color = Surface.ink,
-                modifier = Modifier
-                    .heightIn(min = KitGeometry.ROW_MIN)
-                    .clickable(onClick = onAct)
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
-                    .testTag(actTag)
-                    .semantics { role = Role.Button },
-            )
+            UndoPill(line.action_label, onAct, actTag)
         }
     }
+    }
+    }
+}
+
+/** UNDO, a small filled ink pill at the capsule's trailing end. */
+@Composable
+internal fun UndoPill(label: String, onClick: () -> Unit, tag: String) {
+    Box(
+        Modifier
+            .heightIn(min = KitGeometry.ROW_MIN)
+            .clickable(onClick = onClick)
+            .padding(start = 8.dp, top = 6.dp, bottom = 6.dp)
+            .testTag(tag)
+            .semantics { role = Role.Button },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label,
+            style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+            color = centraidColor("onAccent"),
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(Surface.ink)
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+        )
     }
 }
 

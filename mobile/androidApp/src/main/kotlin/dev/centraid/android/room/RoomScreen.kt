@@ -131,6 +131,7 @@ import dev.centraid.android.kit.SecureWindow
 import dev.centraid.android.kit.SheetRoom
 import dev.centraid.android.kit.StageKey
 import dev.centraid.android.kit.StateColor
+import dev.centraid.android.kit.UndoPill
 import dev.centraid.android.kit.Surface
 import dev.centraid.android.kit.appAccent
 import dev.centraid.android.kit.bandFloor
@@ -1137,12 +1138,9 @@ internal fun RoomStatusLineSlot(
     if (line.sentence.isEmpty()) return
     val shown = rememberStatusLineShown(line.sentence, line.action_label, line.kind, line.seq)
     AnimatedVisibility(visible = shown, exit = fadeOut()) {
+    Box(modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER), contentAlignment = Alignment.Center) {
     Row(
-        modifier
-            .fillMaxWidth()
-            .padding(horizontal = KitGeometry.GUTTER)
-            .kitStatusPill()
-            .testTag("room-status-line"),
+        Modifier.kitStatusPill().testTag("room-status-line"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (line.icon.isNotEmpty()) {
@@ -1152,21 +1150,11 @@ internal fun RoomStatusLineSlot(
             line.sentence,
             KitType.Row,
             if (line.refused) StateColor.Red.text else Surface.ink,
-            modifier = Modifier.weight(1f),
         )
         if (line.action_label.isNotEmpty() && line.action_selector_id.isNotEmpty()) {
-            Text(
-                line.action_label,
-                style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
-                color = Surface.ink,
-                modifier = Modifier
-                    .heightIn(min = KitGeometry.ROW_MIN)
-                    .clickable { onTap(line.action_selector_id) }
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
-                    .testTag(line.action_selector_id)
-                    .semantics { role = Role.Button },
-            )
+            UndoPill(line.action_label, { onTap(line.action_selector_id) }, line.action_selector_id)
         }
+    }
     }
     }
 }

@@ -1779,7 +1779,7 @@ impl RoomScreen for TrashNotebookConfirm {
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
         if tag == "confirm" {
-            let act = Act::new("entity.trash", json!({ "ids": [&self.id] }));
+            let act = Act::new("entity.trash", json!({ "ids": [&self.id] })).then_back();
             return match e.door.act(&act) {
                 Ok(done) => {
                     let mut out = Outcome::done(&done.sentence, done.undo);
@@ -2576,7 +2576,7 @@ impl RoomScreen for NoteEditor {
         if tag == "trash"
             && let Some(id) = &self.id
         {
-            let act = Act::new("entity.trash", json!({ "ids": [id] }));
+            let act = Act::new("entity.trash", json!({ "ids": [id] })).then_back();
             return match e.door.act(&act) {
                 Ok(done) => {
                     let mut out = Outcome::done(&done.sentence, done.undo);

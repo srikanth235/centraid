@@ -444,3 +444,67 @@ fn golden_home_and_all_nine_apps_render_ready_and_roundtrip_items() {
         "expected Calendar and Locker widgets on populated home: {home_txt}"
     );
 }
+
+fn selector_ending(room: &wire::Room, suffix: &str) -> String {
+    let text = format!("{room:?}");
+    let at = text.find(suffix).unwrap_or_else(|| panic!("no selector ending {suffix}"));
+    let start = text[..at].rfind('"').expect("a quote") + 1;
+    text[start..at + suffix.len()].to_owned()
+}
+
+#[test]
+fn an_undo_line_names_the_item_only_when_the_act_left_its_page() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "wording");
+    let note_id = cmd(
+        &handle,
+        "note.create",
+        json!({ "title": "Questions for the bank", "body": "", "format": "plain" }),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let other_id = cmd(
+        &handle,
+        "note.create",
+        json!({ "title": "Second", "body": "", "format": "plain" }),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let tap = |instance: u64, selector_id: String| {
+        room_call(
+            &handle,
+            wire::room_request::Kind::Send(wire::RoomSend {
+                instance,
+                event: Some(wire::RoomEvent {
+                    kind: Some(wire::room_event::Kind::Tap(wire::RoomTap { selector_id })),
+                }),
+            }),
+        )
+    };
+    let list = open_root(&handle, "notes");
+    let from_list = selector_ending(
+        list.room.as_ref().expect("room"),
+        &format!("{other_id}/menu/trash"),
+    );
+    let said = tap(list.instance, from_list);
+    let line = said
+        .shown
+        .iter()
+        .filter_map(|shown| shown.room.as_ref()?.status_line.as_ref())
+        .last()
+        .expect("a status line");
+    assert_eq!(line.sentence, "Moved to trash");
+
+    let detail = open_detail(&handle, &format!("notes/note/{note_id}"), "notes");
+    let from_detail = selector_ending(detail.room.as_ref().expect("room"), "header/menu/trash");
+    let said = tap(detail.instance, from_detail);
+    let line = said
+        .shown
+        .iter()
+        .filter_map(|shown| shown.room.as_ref()?.status_line.as_ref())
+        .last()
+        .expect("a status line");
+    assert_eq!(line.sentence, "Questions for the bank moved to trash");
+}
