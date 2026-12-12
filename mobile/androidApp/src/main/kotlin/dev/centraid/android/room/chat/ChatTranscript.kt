@@ -61,8 +61,9 @@ import kotlinx.coroutines.launch
 
 /**
  * The canvas. An empty chat is the greeting at the top and the starters just above the composer.
- * Otherwise the messages: a new question goes to the top of the viewport, and streamed text follows
- * the bottom only while the reader is already there; otherwise the Latest key offers the way down.
+ * Otherwise the messages: a new question goes to the top of the viewport and holds there while its
+ * answer grows. Streamed text follows the bottom only for a reader who went there; otherwise the
+ * Latest key offers the way down.
  */
 @Composable
 internal fun ChatTranscript(thread: RoomChatThread, env: ChatEnv, modifier: Modifier = Modifier) {
@@ -103,10 +104,10 @@ internal fun ChatTranscript(thread: RoomChatThread, env: ChatEnv, modifier: Modi
         if (questionKey == null || questionKey == seenQuestion) return@LaunchedEffect
         seenQuestion = questionKey
         pinned = true
-        following = true
+        following = false
         snapshotFlow { scroll.maxValue >= tailTop && tailPx > 0 }.first { it }
         if (reduced) scroll.scrollTo(tailTop) else scroll.animateScrollTo(tailTop)
-        following = true
+        following = false
     }
     LaunchedEffect(last.text.length, last.streaming) {
         if (last.streaming && following && !scroll.isScrollInProgress) scroll.scrollTo(scroll.maxValue)
