@@ -128,7 +128,7 @@ internal fun RoomFormBlock(
                     field = field,
                     onTap = onTap,
                     onChange = onChange,
-                    modifier = if (isNotes) Modifier.padding(start = 50.dp).onSizeChanged { notesHeight = it.height } else Modifier,
+                    modifier = if (isNotes) Modifier.padding(start = 50.dp, bottom = 8.dp).onSizeChanged { notesHeight = it.height } else Modifier,
                     bringIntoViewBottomInset = bringIntoViewBottomInset + if (capture && index == 0) notesInset + 8.dp else 0.dp,
                 )
             }

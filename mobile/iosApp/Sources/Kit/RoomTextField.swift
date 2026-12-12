@@ -80,7 +80,7 @@ struct RoomTextField: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: inCard ? 2 : 6) {
+        VStack(alignment: .leading, spacing: inCard || !infoSelectorID.isEmpty ? 2 : 6) {
             if !label.isEmpty {
                 Text(label)
                     .kitType(.meta)
@@ -103,8 +103,9 @@ struct RoomTextField: View {
                         .background(KitHue.color(preview.hueKey, scheme: colorScheme) ?? accent.fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .accessibilityHidden(true)
                 } else {
-                    KitCheckBox(state: .off, label: "", round: true, action: {})
+                    KitCheckBox(state: .off, label: "", round: true, tint: accent.fill, action: {})
                         .allowsHitTesting(false)
+                        .padding(.vertical, -10)
                         .accessibilityHidden(true)
                 }
             }
@@ -127,6 +128,7 @@ struct RoomTextField: View {
                         CentraidIconView(iconKey: "Info", tint: accent.fill, size: 20)
                             .frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
                             .contentShape(Rectangle())
+                            .padding(.vertical, -10)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(infoLabel)
@@ -138,7 +140,7 @@ struct RoomTextField: View {
                 .foregroundStyle(quiet ? Surface.meta : Surface.ink)
                 .padding(.horizontal, inCard || bare ? 0 : 12)
                 .padding(.vertical, inCard || bare ? 2 : 10)
-                .frame(minHeight: inCard || quiet ? 0 : CentraidGeometry.targetMinCoarse, alignment: .leading)
+                .frame(minHeight: inCard || quiet || !infoSelectorID.isEmpty ? 0 : CentraidGeometry.targetMinCoarse, alignment: .leading)
                 .background {
                     if !inCard && !bare {
                         RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Surface.card)
@@ -158,6 +160,7 @@ struct RoomTextField: View {
                 Text(suffix).kitType(.row).foregroundStyle(Surface.ink)
             }
             }
+            .padding(.top, infoSelectorID.isEmpty ? 0 : 10)
             if !bare, text.hasSuggest, KitSuggestionList.isOpen(text.suggest) {
                 KitSuggestionList(suggest: text.suggest, onTap: onTap)
             }
