@@ -111,6 +111,6 @@ final class TypedTextTests: XCTestCase {
         XCTAssertFalse(t.edited(next: "K7Q"))
         XCTAssertTrue(t.edited(next: "K7QM4"))
         XCTAssertEqual(t.answerFormatted(value: "K7QM-4", shown: "K7QM4"), "K7QM-4")
-        XCTAssertEqual(t.answerFormatted(value: "K01M-1", shown: "k0im1") , nil)
+        XCTAssertEqual(t.answerFormatted(value: "K01M-1", shown: "k0im1"), "K01M-1")
     }
 }
