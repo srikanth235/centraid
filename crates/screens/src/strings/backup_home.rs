@@ -95,7 +95,7 @@ catalog! {
     plain unpaired_action = ("Pair a backup device", "Pair a backup device");
     plain unpaired_steps_heading = ("To pair", "To pair");
     plain unpaired_step_one = ("On a computer you own, run “centraid-gateway pair”.", "On a computer you own, run “centraid-gateway pair”.");
-    plain unpaired_step_two = ("Scan the QR code, or type the 8-character code.", "Scan the QR code, or type the 8-character code.");
+    plain unpaired_step_two = ("Type the 8-character code, or scan the QR code.", "Type the 8-character code, or scan the QR code.");
     plain unpaired_foot = ("The recovery key comes after the first backup.", "The recovery key comes after the first backup.");
     plain device_too_old_reason = ("{name} runs an older version than this phone. Update it, then back up again.", "{name} runs an older version than this phone. Update it, then back up again.");
     plain device_moved_reason = ("Not you? Ask whoever runs your backup device to pause it.", "Not you? Ask whoever runs your backup device to pause it.");

@@ -344,7 +344,7 @@ impl Spawned {
             .shared
             .mint_short_code()
             .unwrap_or_else(|fault| panic!("the harness could not mint a short code: {fault}"));
-        let sealed = code.seal_pair_payload(&payload);
+        let sealed = code.seal_pair_payload(&payload, crate::client::pkarr::current_hour());
         (code, sealed)
     }
 

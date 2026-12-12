@@ -98,6 +98,12 @@ enum ErrorCode {
   // app and founding or restoring its vault.
   ERROR_CODE_NO_VAULT = 28;
 
+  // A PAIRING CODE'S HOUR RAN OUT: the phone's clock is past the payload's expiry.
+  ERROR_CODE_PAIRING_CODE_EXPIRED = 29;
+
+  // NO GATEWAY ANSWERED TO THIS PAIRING CODE over Pkarr or the local network.
+  ERROR_CODE_PAIRING_CODE_NOT_FOUND = 30;
+
   // --- intents and commands ---
   // 40, 43, 44, 45, 46 were retired with the seat/intent/consent planes.
   reserved 40, 43, 44, 45, 46;

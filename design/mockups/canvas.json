@@ -4017,6 +4017,22 @@
       "x": 470,
       "y": 2320
     },
+    "PairDeviceFailed.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "2d · Pair, and the code did not work",
+      "w": 390,
+      "x": 3760,
+      "y": 2320
+    },
+    "PairDeviceFailedDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "2d · Pair, and the code did not work · dark",
+      "w": 390,
+      "x": 3760,
+      "y": 2320
+    },
     "PairDevicePaired.dc.html": {
       "h": 844,
       "page": "light",
@@ -4033,20 +4049,20 @@
       "x": 940,
       "y": 2320
     },
-    "PairDeviceText.dc.html": {
+    "PairDeviceScan.dc.html": {
       "h": 844,
       "page": "light",
-      "title": "2b · Pair with the full pairing text",
+      "title": "2c · Pair by scanning a QR code instead",
       "w": 390,
-      "x": 1880,
+      "x": 2820,
       "y": 2320
     },
-    "PairDeviceTextDark.dc.html": {
+    "PairDeviceScanDark.dc.html": {
       "h": 844,
       "page": "dark",
-      "title": "2b · Pair with the full pairing text · dark",
+      "title": "2c · Pair by scanning a QR code instead · dark",
       "w": 390,
-      "x": 1880,
+      "x": 2820,
       "y": 2320
     },
     "PartAttachments.dc.html": {
@@ -7057,7 +7073,8 @@
     "BackupKeyMove.dc.html",
     "BackupDevice.dc.html",
     "PairDevice.dc.html",
-    "PairDeviceText.dc.html",
+    "PairDeviceScan.dc.html",
+    "PairDeviceFailed.dc.html",
     "PairDevicePaired.dc.html",
     "BackupRunning.dc.html",
     "Calendar.dc.html",

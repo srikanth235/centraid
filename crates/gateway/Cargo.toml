@@ -78,6 +78,8 @@ server = [
 [dependencies]
 # ONE HASH: a digest, a token's stored form, a pairing secret's, and key derivation.
 blake3.workspace = true
+# Stretches the 40-bit pairing code before any key is derived from it (rules::short_code).
+argon2.workspace = true
 # XChaCha20-Poly1305 for pure short-code rendezvous and Pkarr discovery envelopes.
 chacha20poly1305.workspace = true
 # The claim and the read grant are signed by the vault's identity key, whose

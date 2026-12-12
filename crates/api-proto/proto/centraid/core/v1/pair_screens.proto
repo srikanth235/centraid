@@ -74,19 +74,17 @@ message PairLaptopState {
   string safety_hint = 19;
   // WAITING and FAILED: the code field's example ("K7QM-4XPD").
   string payload_placeholder = 20;
-  // WAITING and FAILED, while `text_open`: the full pairing text (the QR's own
-  // text) and its label ("Pairing text"). For a phone with no camera and a
-  // gateway that publishes no short code.
-  string text = 21;
-  string text_label = 22;
-  bool text_open = 23;
-  // WAITING and FAILED, while the text field is closed: the quiet link that
-  // opens it, the intent `TextOpened`.
-  string text_link_label = 24;
+  reserved 21 to 24;
+  reserved "text", "text_label", "text_open", "text_link_label";
   // PAIRED: this phone's mark with room B lit, joined by a line to the backup device's tile.
   CourtyardMark joined = 25;
   // PAIRED: the device named on the tile.
   string joined_device = 26;
+  // WAITING and FAILED: the sentence under the command block ("Then type the code it shows."); `body`
+  // is the one above it.
+  string after_command = 27;
+  // WAITING and FAILED: how many characters the code has (8), so the shell draws that many cells.
+  uint32 code_slots = 28;
 
   enum Phase {
     PHASE_UNSPECIFIED = 0;
@@ -112,11 +110,9 @@ message PairLaptopEvent {
     // INTENT: the words screen opens for a re-key in pairing's terms. Rust
     // finishes this screen and asks the shell to push the route (`OpenRoute`).
     WordsTapped words = 5;
-    // The full pairing text field's keystrokes.
-    PayloadTyped text_typed = 6;
-    // INTENT: open the full pairing text field.
-    TextOpened text_opened = 7;
   }
+
+  reserved 6, 7;
 
   message PayloadTyped {
     string text = 1;
@@ -130,7 +126,6 @@ message PairLaptopEvent {
 
   message WordsTapped {}
 
-  message TextOpened {}
 }
 
 // ---------------------------------------------------------------------------

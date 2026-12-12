@@ -60,4 +60,31 @@ final class TypedText {
         last = value
         return value
     }
+
+    /// A field whose machine formats what is typed (a pairing code's capitals and hyphen): the text the
+    /// field adopts, or `nil`. An answer that is the typed text formatted is adopted; one that is an
+    /// earlier, shorter state of it is a late echo and is kept out, so fast typing never loses a character.
+    func answerFormatted(value: String, shown: String) -> String? {
+        let said = Self.squashed(value)
+        let typed = Self.squashed(shown)
+        if said == typed {
+            guard value != shown else { return nil }
+            heard = value
+            last = value
+            return value
+        }
+        if typed.hasPrefix(said) { return nil }
+        return answer(value: value, shown: shown)
+    }
+
+    private static func squashed(_ text: String) -> String {
+        String(text.lowercased().compactMap { c -> Character? in
+            switch c {
+            case "-", " ": nil
+            case "o": "0"
+            case "i", "l": "1"
+            default: c
+            }
+        })
+    }
 }

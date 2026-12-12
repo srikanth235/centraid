@@ -1,7 +1,9 @@
 //! Universal 8-character Crockford Base32 short pairing codes (`XXXX-XXXX`).
 //!
 //! A 40-bit random secret encodes as 8 Crockford Base32 symbols (`ABCD-EFGH`).
-//! From those 5 bytes both ends deterministically derive:
+//! The 5 bytes are first stretched with Argon2id (`STRETCH_*`): a 40-bit secret is otherwise
+//! guessable offline by anyone who sees the published packet. From the stretched key both ends
+//! deterministically derive:
 //! - an Ed25519 signing seed whose public key is the Pkarr rendezvous address,
 //! - an XChaCha20-Poly1305 encryption key, and
 //! - a deterministic 24-byte nonce bound to the rendezvous public key (each
@@ -9,6 +11,9 @@
 
 use core::fmt;
 use core::str::FromStr;
+use std::sync::{Mutex, PoisonError};
+
+use argon2::{Algorithm, Argon2, Params, Version};
 
 use chacha20poly1305::aead::{Aead as _, KeyInit as _, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
@@ -18,6 +23,51 @@ use crate::rules::payload::{PairPayload, PayloadError};
 
 /// Wire prefix for a sealed short-code pairing payload.
 pub const SHORT_CODE_MAGIC: &[u8; 3] = b"CP1";
+
+const STRETCH_SALT: &[u8; 30] = b"centraid pair v3 argon2id hour";
+
+/// Length of one salt epoch. A code lives one hour, so the phone tries this hour and the last.
+pub const SALT_HOUR_MS: i64 = 3_600_000;
+
+/// The UTC hour number a code issued at `now_ms` is salted with.
+#[must_use]
+pub const fn hour_of(now_ms: i64) -> u64 {
+    if now_ms < 0 {
+        0
+    } else {
+        (now_ms / SALT_HOUR_MS) as u64
+    }
+}
+
+/// Argon2id memory in KiB (64 MiB), passes and lanes. About 0.3 s on a mid-range phone.
+pub const STRETCH_MEMORY_KIB: u32 = 65_536;
+pub const STRETCH_PASSES: u32 = 3;
+pub const STRETCH_LANES: u32 = 1;
+
+type Stretched = ([u8; 5], u64, [u8; 32]);
+
+static LAST_STRETCH: Mutex<Option<Stretched>> = Mutex::new(None);
+
+fn stretch(code: &[u8; 5], hour: u64) -> [u8; 32] {
+    let mut last = LAST_STRETCH.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((cached, at, key)) = *last
+        && cached == *code
+        && at == hour
+    {
+        return key;
+    }
+    let params = Params::new(STRETCH_MEMORY_KIB, STRETCH_PASSES, STRETCH_LANES, Some(32))
+        .expect("fixed Argon2id parameters are valid");
+    let mut salt = [0_u8; 38];
+    salt[..30].copy_from_slice(STRETCH_SALT);
+    salt[30..].copy_from_slice(&hour.to_be_bytes());
+    let mut key = [0_u8; 32];
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
+        .hash_password_into(code, &salt, &mut key)
+        .expect("fixed Argon2id parameters and a 5-byte input never fail");
+    *last = Some((*code, hour, key));
+    key
+}
 
 const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const SIGN_CTX: &str = "centraid pair v1 rendezvous sign";
@@ -113,22 +163,22 @@ impl ShortCode {
     /// The 32-byte Ed25519 signing seed whose public key is the Pkarr lookup
     /// address for this short code.
     #[must_use]
-    pub fn rendezvous_sign_seed(&self) -> [u8; 32] {
-        blake3::derive_key(SIGN_CTX, &self.0)
+    pub fn rendezvous_sign_seed(&self, hour: u64) -> [u8; 32] {
+        blake3::derive_key(SIGN_CTX, &stretch(&self.0, hour))
     }
 
     /// The 32-byte Ed25519 verifying key (Pkarr public key) for this code.
     #[must_use]
-    pub fn rendezvous_public_key(&self) -> [u8; 32] {
-        SigningKey::from_bytes(&self.rendezvous_sign_seed())
+    pub fn rendezvous_public_key(&self, hour: u64) -> [u8; 32] {
+        SigningKey::from_bytes(&self.rendezvous_sign_seed(hour))
             .verifying_key()
             .to_bytes()
     }
 
     /// The 32-byte XChaCha20-Poly1305 key protecting the rendezvous payload.
     #[must_use]
-    pub fn rendezvous_enc_key(&self) -> [u8; 32] {
-        blake3::derive_key(ENC_CTX, &self.0)
+    pub fn rendezvous_enc_key(&self, hour: u64) -> [u8; 32] {
+        blake3::derive_key(ENC_CTX, &stretch(&self.0, hour))
     }
 
     /// Deterministic 24-byte XChaCha20-Poly1305 nonce derived from the
@@ -143,9 +193,9 @@ impl ShortCode {
 
     /// Encrypt `payload` into `"CP1" || XChaCha20-Poly1305(enc_key, nonce, aad="CP1"||pub_key, json)`.
     #[must_use]
-    pub fn seal_pair_payload(&self, payload: &PairPayload) -> Vec<u8> {
-        let pub_key = self.rendezvous_public_key();
-        let enc_key = self.rendezvous_enc_key();
+    pub fn seal_pair_payload(&self, payload: &PairPayload, hour: u64) -> Vec<u8> {
+        let pub_key = self.rendezvous_public_key(hour);
+        let enc_key = self.rendezvous_enc_key(hour);
         let nonce_bytes = Self::rendezvous_nonce(&pub_key);
         let aad = aad_bytes(&pub_key);
         let plaintext = payload.to_json();
@@ -172,15 +222,19 @@ impl ShortCode {
     ///
     /// [`ShortCodeError`] if the prefix, authentication tag, UTF-8 or
     /// [`PairPayload`] validation fails.
-    pub fn open_pair_payload(&self, sealed: &[u8]) -> Result<PairPayload, ShortCodeError> {
+    pub fn open_pair_payload(
+        &self,
+        sealed: &[u8],
+        hour: u64,
+    ) -> Result<PairPayload, ShortCodeError> {
         let Some(ciphertext) = sealed.strip_prefix(SHORT_CODE_MAGIC) else {
             return Err(ShortCodeError::MalformedEnvelope);
         };
         if ciphertext.len() < 16 {
             return Err(ShortCodeError::MalformedEnvelope);
         }
-        let pub_key = self.rendezvous_public_key();
-        let enc_key = self.rendezvous_enc_key();
+        let pub_key = self.rendezvous_public_key(hour);
+        let enc_key = self.rendezvous_enc_key(hour);
         let nonce_bytes = Self::rendezvous_nonce(&pub_key);
         let aad = aad_bytes(&pub_key);
         let cipher = XChaCha20Poly1305::new((&enc_key).into());
@@ -308,24 +362,79 @@ mod tests {
         let code = ShortCode::generate([0xde, 0xad, 0xbe, 0xef, 0x01]);
         let other = ShortCode::generate([0xde, 0xad, 0xbe, 0xef, 0x02]);
         let payload = sample_payload();
-        let sealed = code.seal_pair_payload(&payload);
+        let sealed = code.seal_pair_payload(&payload, 7);
         assert!(sealed.starts_with(b"CP1"));
-        assert_eq!(code.open_pair_payload(&sealed), Ok(payload));
+        assert_eq!(code.open_pair_payload(&sealed, 7), Ok(payload));
         assert_eq!(
-            other.open_pair_payload(&sealed),
+            other.open_pair_payload(&sealed, 7),
             Err(ShortCodeError::DecryptionFailed)
         );
         let mut tampered = sealed.clone();
         let last = tampered.len() - 1;
         tampered[last] ^= 0x01;
         assert_eq!(
-            code.open_pair_payload(&tampered),
+            code.open_pair_payload(&tampered, 7),
             Err(ShortCodeError::DecryptionFailed)
         );
         assert_eq!(
-            code.open_pair_payload(b"XX1short"),
+            code.open_pair_payload(b"XX1short", 7),
             Err(ShortCodeError::MalformedEnvelope)
         );
+    }
+
+    #[test]
+    fn the_stretch_is_deterministic_and_matches_its_known_answer() {
+        let code = ShortCode::generate([0x01, 0x23, 0x45, 0x67, 0x89]);
+        let again = ShortCode::generate([0x01, 0x23, 0x45, 0x67, 0x89]);
+        assert_eq!(
+            code.rendezvous_public_key(492_000),
+            again.rendezvous_public_key(492_000)
+        );
+        assert_eq!(
+            code.rendezvous_enc_key(492_000),
+            again.rendezvous_enc_key(492_000)
+        );
+        assert_ne!(
+            code.rendezvous_public_key(492_000),
+            ShortCode::generate([0x01, 0x23, 0x45, 0x67, 0x8a]).rendezvous_public_key(492_000)
+        );
+        assert_eq!(
+            hex::encode(code.rendezvous_public_key(492_000)),
+            "8df3a739a9b253223bec5e37da9cee6344937d3ceb5b93527bf236dfc90f817c"
+        );
+        assert_eq!(
+            hex::encode(code.rendezvous_enc_key(492_000)),
+            "eb0b55b726a691edea0385a5a8e958c3882428e71315c42a09d10ef882c91999"
+        );
+    }
+
+    #[test]
+    fn a_different_hour_is_a_different_rendezvous_and_the_phone_reads_this_hour_and_the_last() {
+        let code = ShortCode::generate([0x01, 0x23, 0x45, 0x67, 0x89]);
+        assert_ne!(
+            code.rendezvous_public_key(492_000),
+            code.rendezvous_public_key(492_001)
+        );
+        assert_ne!(
+            code.rendezvous_enc_key(492_000),
+            code.rendezvous_enc_key(492_001)
+        );
+        assert_eq!(hour_of(1_800_000_000_000), 500_000);
+        assert_eq!(hour_of(1_799_999_999_999), 499_999);
+        let sealed = code.seal_pair_payload(&sample_payload(), 499_999);
+        assert_eq!(
+            code.open_pair_payload(&sealed, 499_999),
+            Ok(sample_payload())
+        );
+        assert_eq!(
+            code.open_pair_payload(&sealed, 500_000),
+            Err(ShortCodeError::DecryptionFailed)
+        );
+    }
+
+    #[test]
+    fn a_code_is_good_for_no_longer_than_an_hour_because_its_forty_bits_can_be_guessed_offline() {
+        const { assert!(crate::rules::limits::SECRET_TTL_MS <= 3_600_000) };
     }
 
     #[test]
