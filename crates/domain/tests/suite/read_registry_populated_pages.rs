@@ -235,7 +235,10 @@ fn parameter_value(
             .to_owned(),
         ),
         ParamTy::Hash => Bound::Blob(vec![0; 32]),
+        ParamTy::Real => Bound::RealBits(1_f64.to_bits()),
         ParamTy::Int => Bound::Int(match name {
+            "first" if decl.name.starts_with("chat.") => 0,
+            "before" if decl.name.starts_with("chat.") => i64::MAX,
             "year" => 2026,
             "now" => centraid_vault::clock::parse_iso_ms("2026-06-15T12:00:00.000Z").expect("now"),
             "days" => 90,
@@ -250,6 +253,7 @@ fn parameter_value(
         }),
         ParamTy::Id => {
             let entity_kind = match name {
+                "thread_id" => Some("thread"),
                 "person" => Some("person"),
                 "folder" | "home" => Some("folder"),
                 "notebook" => Some("notebook"),
@@ -363,6 +367,7 @@ fn args_for(world: &World, ids: &common::Year3Ids, decl: &ReadDecl) -> (Args, Ve
         args = match &value {
             Bound::Text(text) => args.text(parameter.name, text.clone()),
             Bound::Int(number) => args.int(parameter.name, *number),
+            Bound::RealBits(bits) => args.real(parameter.name, f64::from_bits(*bits)),
             Bound::Blob(bytes) => args.text(
                 parameter.name,
                 centraid_vault::id::format_label_id_bytes(bytes).expect("blob id"),
@@ -382,6 +387,7 @@ fn bind_raw(
         match value {
             Bound::Text(text) => statement.raw_bind_parameter(index, text)?,
             Bound::Int(number) => statement.raw_bind_parameter(index, number)?,
+            Bound::RealBits(bits) => statement.raw_bind_parameter(index, f64::from_bits(*bits))?,
             Bound::Blob(bytes) => statement.raw_bind_parameter(index, bytes.as_slice())?,
         }
     }
@@ -417,6 +423,7 @@ fn independent_rows(
         let value = match term {
             centraid_domain::read::cursor::Term::Text(text) => Bound::Text(text),
             centraid_domain::read::cursor::Term::Int(number) => Bound::Int(number),
+            centraid_domain::read::cursor::Term::RealBits(bits) => Bound::RealBits(bits),
             centraid_domain::read::cursor::Term::Blob(bytes) => Bound::Blob(bytes),
         };
         bind_raw(&mut statement, key.param, &value)?;
@@ -759,6 +766,44 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         .expect("keep founding foreign keys enabled");
     let origin_at_ms =
         centraid_vault::clock::parse_iso_ms("2026-03-10T12:00:00.000Z").expect("iso");
+    let thread = centraid_vault::id::parse_id_bytes(&id_for(&world, "thread")).expect("thread id");
+    let document = centraid_vault::id::parse_id_bytes(&id_for(&world, "document")).expect("doc id");
+    fixture_db.execute_batch(
+        "BEGIN;
+         UPDATE entity SET starred_at = updated_at WHERE id IN (SELECT id FROM entity WHERE kind = 'thread' AND deleted_at IS NULL ORDER BY id LIMIT 51);
+         UPDATE entity SET archived_at = updated_at WHERE id IN (SELECT id FROM entity WHERE kind = 'thread' AND deleted_at IS NULL ORDER BY id LIMIT 51 OFFSET 51);"
+    ).expect("seed pinned and archived chats");
+    for i in 0..202 {
+        for (offset, role, outcome) in [(0, "user", "sent"), (1, "assistant", "answered")] {
+            fixture_db.execute(
+                "INSERT INTO message(thread_id, ordinal, role, text, outcome, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, 'Page boundary', ?4, ?5, ?5)",
+                (thread.as_slice(), 100 + 2*i + offset, role, outcome, origin_at_ms),
+            ).expect("chat message");
+        }
+        fixture_db
+            .execute(
+                "INSERT INTO message_part(thread_id, ordinal, part, position, form, entity_id)
+                 VALUES (?1, ?2, 'attachment', 0, 'document', ?3)",
+                (thread.as_slice(), 100 + 2 * i, document.as_slice()),
+            )
+            .expect("chat attachment");
+        for slot in 0..3 {
+            fixture_db
+                .execute(
+                    "INSERT INTO message_part(thread_id, ordinal, part, position, entity_id)
+                     VALUES (?1, ?2, 'card', ?3, ?4)",
+                    (
+                        thread.as_slice(),
+                        101 + 2 * i,
+                        f64::from(slot) / 4.0,
+                        document.as_slice(),
+                    ),
+                )
+                .expect("chat card");
+        }
+    }
+    fixture_db.execute_batch("COMMIT").expect("chat fixture");
     let origin_b = centraid_vault::id::parse_id_bytes("origin:audit-files").expect("origin id");
     let source_b = centraid_vault::id::parse_id_bytes("source:audit-file").expect("source id");
     fixture_db
@@ -860,6 +905,12 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
             == [
                 "calendar.range_short",
                 "chat.threads",
+                "chat.archived",
+                "chat.pinned",
+                "chat.recent",
+                "chat.messages",
+                "chat.message_cards",
+                "chat.message_attachments",
                 "docs.top_level",
                 "docs.library",
                 "docs.library_oldest",

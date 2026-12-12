@@ -339,6 +339,9 @@ message RoomChatThread {
   string intro = 5;
   // The pill that scrolls back to the newest message while the member reads above it ("Latest").
   string latest_label = 6;
+  RoomAction earlier = 7;
+  // Keep the transcript scroll position independent from filtered results, even for zero hits.
+  bool searching = 8;
 }
 
 message RoomChatMessage {
@@ -361,6 +364,24 @@ message RoomChatMessage {
   string notice = 10;
   // Deterministic follow-up choices, rendered after the result cards in this message.
   repeated RoomAction reply_chips = 11;
+  repeated RoomChatPart parts = 12;
+  string read_aloud_label = 13;
+  string stop_reading_label = 14;
+  // Human-readable operations reported during this live turn, without arguments or output.
+  repeated string activity_steps = 15;
+  string activity_label = 16;
+  string highlight = 17;
+}
+
+message RoomChatPart {
+  repeated RoomRichLine prose = 1;
+  string code = 2;
+  RoomAction copy_code = 3;
+  repeated RoomChatRow rows = 4;
+}
+
+message RoomChatRow {
+  repeated string cells = 1;
 }
 
 enum RoomChatChangeState {
@@ -531,6 +552,9 @@ message RoomChatComposer {
   // Dictation is the shell's own speech-to-text into the draft; nothing reaches Rust until it is.
   string dictate_label = 19;
   string listening_label = 20;
+  string voice_label = 21;
+  string end_voice_label = 22;
+  string voice_error = 23;
 }
 
 message RoomChatEditing {

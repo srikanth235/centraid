@@ -1,6 +1,8 @@
 use rusqlite::Row;
 
-use crate::read::{DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, desc_id, desc_int, param, read};
+use crate::read::{
+    DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, desc_id, desc_int, desc_real, param, read,
+};
 
 use super::{id, instant, opt_blob_hash, opt_id, opt_instant};
 
@@ -29,6 +31,8 @@ pub struct ThreadDetail {
     pub title: String,
     pub scope: Option<String>,
     pub updated_at: String,
+    pub pinned: bool,
+    pub archived: bool,
 }
 
 impl ThreadDetail {
@@ -38,6 +42,8 @@ impl ThreadDetail {
             title: row.get("title")?,
             scope: row.get("scope")?,
             updated_at: instant(row, "updated_at")?,
+            pinned: row.get("pinned")?,
+            archived: row.get("archived")?,
         })
     }
 }
@@ -164,11 +170,65 @@ pub const THREADS: Read<ThreadSummary> = read(
     ThreadSummary::of,
 );
 
+pub const RECENT: Read<ThreadSummary> = read(
+    ReadDecl {
+        name: "chat.recent",
+        shape: Shape::PagedList,
+        sql: "SELECT e.id, e.title, t.scope, e.updated_at AS at, e.updated_at AS stamp \
+              FROM entity e JOIN thread t ON t.id = e.id \
+              WHERE e.kind = 'thread' AND e.deleted_at IS NULL AND e.starred_at IS NULL AND e.archived_at IS NULL \
+                AND (e.updated_at, e.id) < (:a, :b) \
+              ORDER BY e.updated_at DESC, e.id DESC LIMIT :n",
+        params: &[],
+        reads: &["thread"],
+        across: &["entity"],
+        bound: DEFAULT_PAGE,
+        cursor: &[desc_int("stamp", "a"), desc_id("id", "b")],
+    },
+    ThreadSummary::of,
+);
+
+pub const PINNED: Read<ThreadSummary> = read(
+    ReadDecl {
+        name: "chat.pinned",
+        shape: Shape::PagedList,
+        sql: "SELECT e.id, e.title, t.scope, e.updated_at AS at, e.starred_at AS stamp \
+              FROM entity e JOIN thread t ON t.id = e.id \
+              WHERE e.kind = 'thread' AND e.deleted_at IS NULL AND e.starred_at IS NOT NULL AND e.archived_at IS NULL \
+                AND (e.starred_at, e.id) < (:a, :b) \
+              ORDER BY e.starred_at DESC, e.id DESC LIMIT :n",
+        params: &[],
+        reads: &["thread"],
+        across: &["entity"],
+        bound: DEFAULT_PAGE,
+        cursor: &[desc_int("stamp", "a"), desc_id("id", "b")],
+    },
+    ThreadSummary::of,
+);
+
+pub const ARCHIVED: Read<ThreadSummary> = read(
+    ReadDecl {
+        name: "chat.archived",
+        shape: Shape::PagedList,
+        sql: "SELECT e.id, e.title, t.scope, e.updated_at AS at, e.archived_at AS stamp \
+              FROM entity e JOIN thread t ON t.id = e.id \
+              WHERE e.kind = 'thread' AND e.deleted_at IS NULL AND e.archived_at IS NOT NULL \
+                AND (e.archived_at, e.id) < (:a, :b) \
+              ORDER BY e.archived_at DESC, e.id DESC LIMIT :n",
+        params: &[],
+        reads: &["thread"],
+        across: &["entity"],
+        bound: DEFAULT_PAGE,
+        cursor: &[desc_int("stamp", "a"), desc_id("id", "b")],
+    },
+    ThreadSummary::of,
+);
+
 pub const THREAD_BY_ID: Read<ThreadDetail> = read(
     ReadDecl {
         name: "chat.thread_by_id",
         shape: Shape::ByKey,
-        sql: "SELECT thread.id, entity.title, thread.scope, entity.updated_at \
+        sql: "SELECT thread.id, entity.title, thread.scope, entity.updated_at, entity.starred_at IS NOT NULL AS pinned, entity.archived_at IS NOT NULL AS archived \
               FROM thread JOIN entity ON entity.id = thread.id \
               WHERE thread.id = :id AND entity.deleted_at IS NULL",
         params: &[param("id", ParamTy::Id)],
@@ -183,16 +243,19 @@ pub const THREAD_BY_ID: Read<ThreadDetail> = read(
 pub const MESSAGES: Read<MessageRow> = read(
     ReadDecl {
         name: "chat.messages",
-        shape: Shape::BoundedChild,
+        shape: Shape::PagedList,
         sql: "SELECT thread_id, ordinal, role, text, outcome, refusal, notice, created_at \
               FROM message \
               WHERE thread_id = :thread_id \
-              ORDER BY ordinal ASC LIMIT 201",
-        params: &[param("thread_id", ParamTy::Id)],
+              AND ordinal < :before AND ordinal < :last_ordinal ORDER BY ordinal DESC LIMIT :n",
+        params: &[
+            param("thread_id", ParamTy::Id),
+            param("before", ParamTy::Int),
+        ],
         reads: &["message"],
         across: &[],
-        bound: 200,
-        cursor: &[],
+        bound: 50,
+        cursor: &[desc_int("ordinal", "last_ordinal")],
     },
     MessageRow::of,
 );
@@ -235,17 +298,26 @@ pub const PROPOSAL_TURN: Read<ProposalTurn> = read(
 pub const MESSAGE_CARDS: Read<MessageCardRow> = read(
     ReadDecl {
         name: "chat.message_cards",
-        shape: Shape::BoundedChild,
+        shape: Shape::PagedList,
         sql: "SELECT c.thread_id, c.ordinal, c.position, c.entity_id, c.qualifier, \
                      e.kind AS entity_kind, e.title AS entity_title, e.deleted_at AS entity_deleted_at \
               FROM message_part c LEFT JOIN entity e ON e.id = c.entity_id \
               WHERE c.part = 'card' AND c.thread_id = :thread_id \
-              ORDER BY c.ordinal ASC, c.position ASC LIMIT 201",
-        params: &[param("thread_id", ParamTy::Id)],
+              AND c.ordinal >= :first AND c.ordinal < :before \
+              AND (c.ordinal, c.position) < (:last_ordinal, :last_slot) \
+              ORDER BY c.ordinal DESC, c.position DESC LIMIT :n",
+        params: &[
+            param("thread_id", ParamTy::Id),
+            param("first", ParamTy::Int),
+            param("before", ParamTy::Int),
+        ],
         reads: &["message_part"],
         across: &["entity"],
         bound: 200,
-        cursor: &[],
+        cursor: &[
+            desc_int("ordinal", "last_ordinal"),
+            desc_real("position", "last_slot"),
+        ],
     },
     MessageCardRow::of,
 );
@@ -253,17 +325,26 @@ pub const MESSAGE_CARDS: Read<MessageCardRow> = read(
 pub const MESSAGE_ATTACHMENTS: Read<MessageAttachmentRow> = read(
     ReadDecl {
         name: "chat.message_attachments",
-        shape: Shape::BoundedChild,
+        shape: Shape::PagedList,
         sql: "SELECT a.thread_id, a.ordinal, a.position, a.form, a.label, a.entity_id, a.thumb, \
                      e.kind AS entity_kind, e.title AS entity_title, e.deleted_at AS entity_deleted_at \
               FROM message_part a LEFT JOIN entity e ON e.id = a.entity_id \
               WHERE a.part = 'attachment' AND a.thread_id = :thread_id \
-              ORDER BY a.ordinal ASC, a.position ASC LIMIT 201",
-        params: &[param("thread_id", ParamTy::Id)],
+              AND a.ordinal >= :first AND a.ordinal < :before \
+              AND (a.ordinal, a.position) < (:last_ordinal, :last_slot) \
+              ORDER BY a.ordinal DESC, a.position DESC LIMIT :n",
+        params: &[
+            param("thread_id", ParamTy::Id),
+            param("first", ParamTy::Int),
+            param("before", ParamTy::Int),
+        ],
         reads: &["message_part"],
         across: &["entity"],
         bound: 200,
-        cursor: &[],
+        cursor: &[
+            desc_int("ordinal", "last_ordinal"),
+            desc_real("position", "last_slot"),
+        ],
     },
     MessageAttachmentRow::of,
 );
@@ -287,6 +368,9 @@ pub const CONCEPTS_BY_KIND: Read<ConceptRow> = read(
 
 pub const READS: &[ReadDecl] = &[
     THREADS.decl,
+    ARCHIVED.decl,
+    PINNED.decl,
+    RECENT.decl,
     THREAD_BY_ID.decl,
     MESSAGES.decl,
     PROPOSAL_TURN.decl,

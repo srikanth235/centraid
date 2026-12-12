@@ -46,6 +46,8 @@ pub enum ParamTy {
     Hash,
     /// A whole number.
     Int,
+    /// A finite floating-point value, such as a fractional position.
+    Real,
 }
 
 /// One named parameter of a read's statement, written `:name`.
@@ -90,6 +92,17 @@ pub const fn desc_int(column: &'static str, param: &'static str) -> Key {
         param,
         ascending: false,
         term: ParamTy::Int,
+    }
+}
+
+/// A descending cursor key stored as a SQLite REAL.
+#[must_use]
+pub const fn desc_real(column: &'static str, param: &'static str) -> Key {
+    Key {
+        column,
+        param,
+        ascending: false,
+        term: ParamTy::Real,
     }
 }
 

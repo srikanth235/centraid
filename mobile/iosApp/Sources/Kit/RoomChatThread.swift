@@ -1,4 +1,66 @@
+import AVFoundation
+import Observation
 import SwiftUI
+
+@MainActor
+@Observable
+private final class ChatReader: NSObject, AVSpeechSynthesizerDelegate {
+    private let speaker = AVSpeechSynthesizer()
+    private var active: AVSpeechUtterance?
+    private var completion: (@MainActor (Bool) -> Void)?
+    private(set) var key: String?
+
+    override init() {
+        super.init()
+        speaker.delegate = self
+    }
+
+    func toggle(_ message: Centraid_Core_V1_RoomChatMessage, completion: (@MainActor (Bool) -> Void)? = nil) {
+        let wasReading = key == message.key
+        stop()
+        guard !wasReading else { completion?(false); return }
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+        } catch {
+            completion?(false)
+            return
+        }
+        self.completion = completion
+        let utterance = AVSpeechUtterance(string: message.text)
+        key = message.key
+        active = utterance
+        speaker.speak(utterance)
+    }
+
+    func stop() {
+        key = nil
+        active = nil
+        speaker.stopSpeaking(at: .immediate)
+        let callback = completion
+        completion = nil
+        callback?(false)
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        finished(ObjectIdentifier(utterance), success: true)
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        finished(ObjectIdentifier(utterance), success: false)
+    }
+
+    private nonisolated func finished(_ id: ObjectIdentifier, success: Bool) {
+        Task { @MainActor [weak self] in
+            guard let self, let current = self.active, ObjectIdentifier(current) == id else { return }
+            self.active = nil
+            self.key = nil
+            let callback = self.completion
+            self.completion = nil
+            callback?(success)
+        }
+    }
+}
+
 
 /// Chat's conversation (`PartChatThread`, `Chat*` boards): the member's words in ink bubbles, the
 /// answers as prose that grows while it streams, item and change cards, the model's setup while it
@@ -11,8 +73,22 @@ struct RoomChatThreadBlock: View {
     @State private var draft = ""
     @State private var sync = RoomTextSync()
     @State private var atBottom = true
+    @State private var visibleMessage: String?
+    @State private var readingPosition: String?
+    @State private var restoring = false
+    private var pending: Bool {
+        guard let last = thread.messages.last, last.hasChange else { return false }
+        return last.change.state == .proposed || last.change.state == .needsInput
+    }
     @State private var viewportHeight: CGFloat = 0
     @State private var dictation = ChatDictation()
+    @State private var reader = ChatReader()
+    @State private var voice = false
+    @State private var waiting = false
+    @State private var voiceFailed = false
+    @State private var previousAnswer: String?
+    @State private var session = 0
+    @Environment(\.scenePhase) private var phase
 
     private static let bottomID = "chat-bottom"
     private static let scrollSpace = "chat-scroll"
@@ -35,6 +111,9 @@ struct RoomChatThreadBlock: View {
                             .kitScaledFont(15)
                             .foregroundStyle(Surface.meta)
                     }
+                    if thread.hasEarlier {
+                        replyChips([thread.earlier])
+                    }
                     ForEach(thread.messages, id: \.key) { message in
                         messageView(message)
                     }
@@ -49,6 +128,7 @@ struct RoomChatThreadBlock: View {
                         })
                         .onDisappear { atBottom = false }
                 }
+                .scrollTargetLayout()
                 .padding(.horizontal, 16)
                 .padding(.top, 10)
                 .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -61,21 +141,102 @@ struct RoomChatThreadBlock: View {
             .onPreferenceChange(ChatBottomEdgeKey.self) { edge in
                 atBottom = edge <= viewportHeight + 40
             }
+            .scrollPosition(id: $visibleMessage, anchor: .top)
+            .onChange(of: visibleMessage) { _, key in
+                if !thread.searching, !restoring, let key { readingPosition = key }
+            }
+            .onChange(of: thread.searching) { _, searching in
+                if searching {
+                    endVoice()
+                    if let first = thread.messages.first { proxy.scrollTo(first.key, anchor: .top) }
+                } else {
+                    restoring = true
+                    if let key = readingPosition { proxy.scrollTo(key, anchor: .top) }
+                    else { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
+                    Task { @MainActor in
+                        await Task.yield()
+                        restoring = false
+                    }
+                }
+            }
             .scrollDismissesKeyboard(.interactively)
             .onAppear { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
             .onChange(of: thread.messages.last?.text) { _, _ in
-                if atBottom { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
+                if atBottom && !thread.searching && !restoring && thread.messages.last?.streaming == true { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
             }
-            .onChange(of: thread.messages.count) { _, _ in
+            .onChange(of: thread.messages.last?.key) { _, _ in
+                if thread.searching {
+                    if let key = thread.messages.first?.key { proxy.scrollTo(key, anchor: .top) }
+                    return
+                }
+                guard !restoring else { return }
                 withAnimation { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
+            }
+            .onChange(of: thread.messages.first?.key) { previous, _ in
+                if !thread.searching, !restoring, let previous, thread.messages.contains(where: { $0.key == previous }) {
+                    proxy.scrollTo(previous, anchor: .top)
+                }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 foot(proxy)
             }
         }
+        .onDisappear { endVoice() }
+        .onChange(of: phase) { _, phase in
+            if phase == .background { endVoice() }
+            if phase == .inactive { reader.stop() }
+        }
+        .onChange(of: pending) { _, pending in if pending && voice { endVoice() } }
+        .onChange(of: thread.hasComposer) { _, present in if !present { endVoice() } }
+        .onChange(of: thread.composer.note) { _, note in if voice && !note.isEmpty { endVoice() } }
+        .onChange(of: thread.messages.last?.key) { _, _ in speakAnswer() }
+        .onChange(of: thread.messages.last?.streaming) { _, _ in speakAnswer() }
+        .onChange(of: dictation.listening) { _, listening in if listening { reader.stop() } }
         .onAppear { draft = thread.composer.draft.value }
         .onChange(of: thread.composer.draft.value) { _, remote in adoptDraft(remote) }
         .onChange(of: thread.composer.draft.acceptedSeq) { _, _ in adoptDraft(thread.composer.draft.value) }
+    }
+
+    private func endVoice(failed: Bool = false) {
+        session += 1
+        voice = false
+        waiting = false
+        voiceFailed = failed
+        dictation.stop()
+        reader.stop()
+    }
+
+    private func listen() {
+        let ticket = session
+        previousAnswer = thread.messages.last?.key
+        dictation.start(onText: { _ in }, onFinal: { text in
+            guard voice, session == ticket else { return }
+            guard phase == .active else { endVoice(); return }
+            guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  text.unicodeScalars.count <= 4000, draft.isEmpty else {
+                endVoice(failed: true)
+                return
+            }
+            waiting = true
+            draft = text
+            callbacks.change(thread.composer.textSelectorID, sync.nextSeq(), .text(text))
+            onTap(thread.composer.sendSelectorID)
+        })
+    }
+
+    private func speakAnswer() {
+        guard voice, waiting, let last = thread.messages.last,
+              last.key != previousAnswer, !last.mine, !last.streaming else { return }
+        waiting = false
+        guard !last.hasChange, last.chips.isEmpty, last.notice.isEmpty, !last.text.isEmpty else {
+            endVoice()
+            return
+        }
+        let ticket = session
+        reader.toggle(last) { spoken in
+            guard voice, session == ticket else { return }
+            if spoken && phase == .active && draft.isEmpty { listen() } else { endVoice(failed: !spoken) }
+        }
     }
 
     private func adoptDraft(_ remote: String) {
@@ -87,13 +248,6 @@ struct RoomChatThreadBlock: View {
     @ViewBuilder
     private func foot(_ proxy: ScrollViewProxy) -> some View {
         VStack(spacing: 8) {
-            if let activity = thread.messages.last(where: \.streaming)?.activity, !activity.isEmpty {
-                Text(activity)
-                    .kitScaledFont(13)
-                    .foregroundStyle(Surface.meta)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 4)
-            }
             if thread.hasBanner {
                 banner(thread.banner)
             }
@@ -183,7 +337,31 @@ struct RoomChatThreadBlock: View {
 
     @ViewBuilder
     private func composerArea(_ composer: Centraid_Core_V1_RoomChatComposer) -> some View {
-        replyChips(composer.suggestions)
+        if voiceFailed { Text(composer.voiceError).kitType(.meta).foregroundStyle(Surface.meta) }
+        if voice {
+            Button(composer.endVoiceLabel) {
+                if composer.streaming { onTap(composer.stopSelectorID) }
+                endVoice()
+            }
+            .frame(minHeight: 44)
+            .accessibilityIdentifier("chat-voice")
+        } else {
+            HStack {
+                replyChips(composer.suggestions)
+                if draft.isEmpty, !composer.streaming, !dictation.listening, !composer.hasEditing,
+                   composer.attachments.isEmpty, !pending, !thread.searching, composer.note.isEmpty {
+                    Button(composer.voiceLabel) {
+                        reader.stop()
+                        voice = true
+                        voiceFailed = false
+                        listen()
+                    }
+                    .kitScaledFont(14, weight: .semibold)
+                    .frame(minHeight: 44)
+                    .accessibilityIdentifier("chat-voice")
+                }
+            }
+        }
         if composer.hasEditing {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -213,36 +391,75 @@ struct RoomChatThreadBlock: View {
             draft = next
             callbacks.change(composer.textSelectorID, sync.nextSeq(), .text(next))
         }
-        ChatComposerView(
-            text: Binding(get: { draft }, set: { edit($0) }),
-            words: .init(
-                placeholder: composer.placeholder,
-                attach: composer.attachLabel,
-                send: composer.sendLabel,
-                stop: composer.stopLabel,
-                dictate: composer.dictateLabel
-            ),
-            enabled: composer.enabled,
-            streaming: composer.streaming || dictation.listening,
-            note: composer.note,
-            onSend: { onTap(composer.sendSelectorID) },
-            onStop: {
-                if dictation.listening {
-                    dictation.stop()
-                } else if !composer.stopSelectorID.isEmpty {
-                    onTap(composer.stopSelectorID)
+        if !voice {
+            ChatComposerView(
+                text: Binding(get: { draft }, set: { edit($0) }),
+                words: .init(
+                    placeholder: composer.placeholder,
+                    attach: composer.attachLabel,
+                    send: composer.sendLabel,
+                    stop: composer.stopLabel,
+                    dictate: composer.dictateLabel
+                ),
+                enabled: composer.enabled,
+                hasAttachment: !composer.attachments.isEmpty,
+                streaming: composer.streaming || dictation.listening,
+                note: composer.note,
+                onSend: { onTap(composer.sendSelectorID) },
+                onStop: {
+                    if dictation.listening {
+                        dictation.stop()
+                    } else if !composer.stopSelectorID.isEmpty {
+                        onTap(composer.stopSelectorID)
+                    }
+                },
+                onAttach: composer.attachSelectorID.isEmpty ? nil : { onTap(composer.attachSelectorID) },
+                onDictate: composer.dictateLabel.isEmpty ? nil : {
+                    if dictation.listening { dictation.stop() } else { dictation.start(onText: edit) }
                 }
-            },
-            onAttach: composer.attachSelectorID.isEmpty ? nil : { onTap(composer.attachSelectorID) },
-            onDictate: composer.dictateLabel.isEmpty ? nil : {
-                if dictation.listening { dictation.stop() } else { dictation.start(onText: edit) }
-            }
-        )
+            )
+        }
+    }
+
+    private func highlighted(_ message: Centraid_Core_V1_RoomChatMessage) -> AttributedString {
+        var text = AttributedString()
+        var rest = message.text[...]
+        while let range = rest.range(of: message.highlight, options: .caseInsensitive), !range.isEmpty {
+            text.append(AttributedString(String(rest[..<range.lowerBound])))
+            var match = AttributedString(String(rest[range]))
+            match.backgroundColor = StateColor.amber.tint
+            match.inlinePresentationIntent = .stronglyEmphasized
+            text.append(match)
+            rest = rest[range.upperBound...]
+        }
+        text.append(AttributedString(String(rest)))
+        return text
     }
 
     @ViewBuilder
     private func messageView(_ message: Centraid_Core_V1_RoomChatMessage) -> some View {
-        if message.mine {
+        if message.streaming {
+            HStack(spacing: 8) {
+                ThinkingMark(size: 22, thinking: true).accessibilityHidden(true)
+                Text(message.activity).kitScaledFont(13).foregroundStyle(Surface.meta)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("chat-thinking")
+        } else if !message.activitySteps.isEmpty {
+            DisclosureGroup {
+                ForEach(Array(message.activitySteps.enumerated()), id: \.offset) { _, step in
+                    Text(step).kitScaledFont(14).frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } label: {
+                Text(message.activityLabel).kitScaledFont(13).frame(minHeight: 44)
+            }
+            .foregroundStyle(Surface.meta)
+            .tint(Surface.meta)
+            .accessibilityIdentifier("chat-activity")
+        }
+        if !message.highlight.isEmpty {
+            Text(highlighted(message)).kitScaledFont(16).foregroundStyle(Surface.ink).textSelection(.enabled)
+        } else if message.mine {
             Text(message.text)
                 .kitScaledFont(16)
                 .foregroundStyle(Color.white)
@@ -260,13 +477,44 @@ struct RoomChatThreadBlock: View {
                 .padding(.leading, 64)
                 .contextMenu { holdMenu(message) }
         } else if !message.text.isEmpty || message.streaming {
-            if message.streaming {
-                ThinkingMark(size: 22, thinking: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .transition(.opacity)
-                    .accessibilityHidden(true)
-            }
-            if !message.text.isEmpty {
+            if !message.parts.isEmpty {
+                ForEach(Array(message.parts.enumerated()), id: \.offset) { _, part in
+                    if part.hasCopyCode {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ScrollView(.horizontal) {
+                                Text(verbatim: part.code)
+                                    .font(.system(.body, design: .monospaced))
+                                    .textSelection(.enabled)
+                            }
+                            Button(part.copyCode.label) { onTap(part.copyCode.selectorID) }
+                                .frame(minHeight: 44)
+                                .accessibilityIdentifier(part.copyCode.selectorID)
+                        }
+                        .padding(12)
+                        .background(Surface.fill, in: RoundedRectangle(cornerRadius: 12))
+                    } else if !part.rows.isEmpty {
+                        ScrollView(.horizontal) {
+                            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
+                                ForEach(Array(part.rows.enumerated()), id: \.offset) { index, row in
+                                    GridRow {
+                                        ForEach(Array(row.cells.enumerated()), id: \.offset) { _, cell in
+                                            Text(verbatim: cell)
+                                                .kitScaledFont(15, weight: index == 0 ? .semibold : .regular)
+                                                .frame(maxWidth: 200, alignment: .leading)
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(12)
+                            .textSelection(.enabled)
+                        }
+                        .background(Surface.fill, in: RoundedRectangle(cornerRadius: 12))
+                    } else {
+                        KitRichText(lines: part.prose, onTap: onTap)
+                            .textSelection(.enabled)
+                    }
+                }
+            } else if !message.text.isEmpty {
                 Text(message.text)
                     .kitScaledFont(16)
                     .lineSpacing(6)
@@ -308,23 +556,38 @@ struct RoomChatThreadBlock: View {
                 .frame(maxWidth: .infinity, alignment: message.mine ? .trailing : .leading)
         }
         if !message.actions.isEmpty {
-            HStack(spacing: 4) {
-                ForEach(message.actions, id: \.selectorID) { action in
-                    Button { onTap(action.selectorID) } label: {
-                        CentraidIconView(iconKey: action.icon, tint: Surface.meta, size: 18)
-                            .frame(width: 44, height: 44)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!action.enabled)
-                    .accessibilityLabel(action.label)
-                    .accessibilityIdentifier(action.selectorID)
-                }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 4) { messageActions(message) }
+                KitWrapLayout(spacing: 4, lineSpacing: 0) { messageActions(message) }
             }
             .padding(message.mine ? .trailing : .leading, -12)
             .frame(maxWidth: .infinity, alignment: message.mine ? .trailing : .leading)
         }
     }
 
+
+    @ViewBuilder
+    private func messageActions(_ message: Centraid_Core_V1_RoomChatMessage) -> some View {
+        ForEach(message.actions, id: \.selectorID) { action in
+            Button { onTap(action.selectorID) } label: {
+                CentraidIconView(iconKey: action.icon, tint: Surface.meta, size: 18)
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+            .disabled(!action.enabled)
+            .accessibilityLabel(action.label)
+            .accessibilityIdentifier(action.selectorID)
+        }
+        if !message.readAloudLabel.isEmpty && !dictation.listening {
+            let reading = reader.key == message.key
+            Button { reader.toggle(message) } label: {
+                CentraidIconView(iconKey: reading ? "Stop" : "Play", tint: Surface.meta, size: 18)
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(reading ? message.stopReadingLabel : message.readAloudLabel)
+        }
+    }
 
     private func holdMenu(_ message: Centraid_Core_V1_RoomChatMessage) -> some View {
         ForEach(message.actions, id: \.selectorID) { action in

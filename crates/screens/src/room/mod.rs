@@ -12,6 +12,7 @@ pub mod calendar;
 pub(crate) mod calendar_chrome;
 pub mod chat;
 mod chat_live;
+mod chat_text;
 pub mod doc_kind;
 pub mod docs;
 pub mod door;

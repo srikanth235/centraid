@@ -93,3 +93,30 @@ fn confirm_selector(room: &wire::Room) -> String {
         })
         .expect("a confirm")
 }
+
+#[test]
+fn delete_all_chats_offers_undo_for_only_the_last_group() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path(), "delete-many");
+    let archived = saved_chat(&handle, "archived");
+    let detail = open(&handle, &format!("chat/{archived}"), true);
+    tap(&handle, detail.instance, "menu/archive");
+    for i in 0..centraid_domain::action::MAX_TARGETS {
+        saved_chat(&handle, &format!("chat-{i}"));
+    }
+    let list = open(&handle, "chat/threads", true);
+    let sheet = open(&handle, "chat/threads/delete-all", false);
+    let prompt = crate::room_support::text(&sheet);
+    assert!(prompt.contains("including archived") || prompt.contains("includes archived"));
+    assert!(prompt.contains("only the last group"));
+    let confirm = confirm_selector(sheet.room.as_ref().unwrap());
+    let after = first(tap(&handle, sheet.instance, &confirm));
+    let line = status_of(&after).expect("the last group can be undone");
+    assert!(line.sentence.contains("only the last group"));
+    assert!(!line.action_selector_id.is_empty());
+    let remaining = handle.with_vault(|v| Ok(v.chat_threads(1)?)).unwrap();
+    assert!(remaining.is_empty());
+    first(tap(&handle, list.instance, &line.action_selector_id));
+    let restored = handle.with_vault(|v| Ok(v.chat_threads(2)?)).unwrap();
+    assert_eq!(restored.len(), 1);
+}

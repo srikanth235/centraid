@@ -1075,7 +1075,9 @@ fn named_year3_shape_walks_bounded_hot_reads_for_every_domain_app() {
     let messages = reader
         .run(
             &chat::MESSAGES,
-            &Args::new().text("thread_id", &ids.first_thread),
+            &Args::new()
+                .text("thread_id", &ids.first_thread)
+                .int("before", i64::MAX),
         )
         .expect("bounded chat turns");
     assert_eq!(messages.rows.len(), shape.messages / shape.threads);
