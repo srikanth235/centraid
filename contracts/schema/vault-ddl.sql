@@ -1922,6 +1922,11 @@ CREATE TRIGGER txn_match_dismissal_is_a_hand_line_against_a_statement_line BEFOR
                       AND s.id = new.statement_id AND s.entered = 'statement')
   BEGIN SELECT RAISE(ABORT, 'a dismissal is a hand line against a statement line of one account'); END;
 
+-- view container on container
+CREATE VIEW container AS
+  SELECT id, kind, kind_domain, color, color_domain, icon, cover_photo_id, position
+    FROM grouping WHERE key IS NULL;
+
 -- view resolved_mention on resolved_mention
 CREATE VIEW resolved_mention AS
  SELECT m.source_id,m.slot,m.token_id,m.token_index AS ordinal,m.wikilink,x.target_id AS to_id,

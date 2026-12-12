@@ -609,6 +609,14 @@ impl Vault {
                             AuthAction::Select
                             | AuthAction::Function { .. }
                             | AuthAction::Recursive => None,
+                            AuthAction::Read {
+                                table_name: "grouping",
+                                ..
+                            } if context.accessor == Some("container")
+                                && allowed.iter().any(|table| table == "container") =>
+                            {
+                                None
+                            }
                             AuthAction::Read { table_name, .. } => {
                                 (!allowed.iter().any(|table| table == table_name))
                                     .then(|| format!("reads `{table_name}`"))
@@ -1117,6 +1125,34 @@ mod keyset_tests {
         vault
             .keyset_page_reading_only(&with("id NOT IN (SELECT to_id FROM edge)"), &readable)
             .expect("a subquery on a listed table answers");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_collection_page_keeps_labels_out_of_the_public_projection() {
+        let dir = centraid_ontology::scratch::scratch_dir();
+        let vault = founded(&dir);
+        let query = |predicate: &str| KeysetPage {
+            predicate: Some(predicate.to_owned()),
+            ..page("container", &["id"], "id", "id")
+        };
+        let readable = ["container"];
+        let answer = vault
+            .keyset_page_reading_only(&query("kind = 'calendar'"), &readable)
+            .expect("collection page");
+        assert!(!answer.rows.is_empty());
+        assert!(
+            vault
+                .keyset_page_reading_only(&query("kind = 'category'"), &readable)
+                .unwrap()
+                .rows
+                .is_empty()
+        );
+        assert!(
+            vault
+                .keyset_page_reading_only(&query("EXISTS (SELECT key FROM grouping)"), &readable)
+                .is_err()
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

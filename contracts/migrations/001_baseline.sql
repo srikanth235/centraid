@@ -369,6 +369,10 @@ CREATE TABLE grouping (
   CHECK (key IS NULL OR (icon IS NULL AND position = 0 AND cover_photo_id IS NULL)),
   CHECK (cover_photo_id IS NULL OR kind = 'album')
 ) STRICT;
+-- The public keyset page still exposes only collection rows and columns.
+CREATE VIEW container AS
+  SELECT id, kind, kind_domain, color, color_domain, icon, cover_photo_id, position
+    FROM grouping WHERE key IS NULL;
 CREATE INDEX grouping_by_kind ON grouping(kind, id);
 CREATE INDEX grouping_labels ON grouping(label_type, colored) WHERE label_type IS NOT NULL;
 CREATE INDEX grouping_collections ON grouping(collection_type) WHERE collection_type IS NOT NULL;

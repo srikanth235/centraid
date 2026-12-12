@@ -291,7 +291,7 @@ pub fn is_id_column(table: &str, column: &str) -> bool {
                 "person" | "place" | "note" | "document" | "account" | "thread" | "locker_item",
                 "id"
             )
-            | ("grouping", "id" | "cover_photo_id")
+            | ("grouping" | "container", "id" | "cover_photo_id")
             | ("origin", "id" | "fills")
             | ("source", "id" | "origin_id" | "entity_id")
             | ("source_fingerprint", "source_id" | "origin_id")
