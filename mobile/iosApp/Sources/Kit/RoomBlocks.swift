@@ -2683,10 +2683,8 @@ private struct RoomDocCardView: View {
                                 path: thumbLocation.path,
                                 assetIdentifier: thumbLocation.assetIdentifier,
                                 targetEdge: 240,
-                                fit: true
+                                fit: false
                             )
-                            .padding(10)
-                            .background(Surface.card)
                         } else {
                             CentraidIconView(
                                 iconKey: card.glyph.icon,
@@ -2726,7 +2724,8 @@ private struct RoomDocCardView: View {
                     }
                     .frame(maxWidth: typeSize >= Theme.reflowSize ? 120 : .infinity)
                 Text(card.title)
-                    .kitType(.row)
+                    .kitType(.meta)
+                    .kitStrong()
                     .foregroundStyle(Surface.ink)
                     .lineLimit(2)
                     .truncationMode(.tail)

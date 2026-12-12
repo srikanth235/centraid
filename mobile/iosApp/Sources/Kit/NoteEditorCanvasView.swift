@@ -443,6 +443,7 @@ struct NoteBodyTextEditor: UIViewRepresentable {
                     label: KitWords.DONE,
                     identifier: "note-check/\(check.line.location)",
                     round: true,
+                    tint: KitHue.color("app.notes", scheme: view.traitCollection.userInterfaceStyle == .dark ? .dark : .light),
                     action: { [weak self, weak view] in
                         guard let self, let view, let next = NoteMarkup.toggled(view.text ?? "", prefixAt: at) else { return }
                         view.text = next
@@ -701,8 +702,6 @@ struct NoteEditorCanvasView: View {
                     .onSubmit { bodyEditing = true }
                     .accessibilityLabel(KitWords.NOTE_EDITOR_TITLE)
                     .accessibilityIdentifier("\(editor.selectorID)-title")
-
-                KitHairline()
             }
 
             tagChipsView
