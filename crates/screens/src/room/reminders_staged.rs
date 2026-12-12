@@ -1,39 +1,39 @@
-//! What the inline add row holds beside its title: the accessory bar, a notes line, and the date,
-//! tag, star, links and photo staged until Return adds the reminder. The staged choices live in the
-//! page's own fields, so they end with the page.
+//! What the inline add row holds beside its title: the icon toolbar on the keyboard (Date, Remind,
+//! List, Star, `#`), the note line, and the day, time, list and star staged until Return adds the
+//! reminder. Links and tags are written in the title (`@`, `[[`, `#`). The staged choices live in
+//! the page's own fields, so they end with the page.
 
 use centraid_api_proto::core_v1 as wire;
-use centraid_search::{Answer as SearchAnswer, SearchRequest};
+use centraid_domain::apps::reminders as reads;
+use centraid_domain::read::Args;
 use serde_json::{Value, json};
 
 use super::blocks;
 use super::form;
-use super::screen::{Build, Event, Input, Outcome};
+use super::reminders::QUICK;
+use super::screen::{Build, Event, Outcome};
 use super::selector::{Act, Handler};
-use crate::strings::{Locale, fill, photos, reminders as words, shared};
+use crate::kit::civil::{self, HourCycle};
+use crate::strings::{Locale, fill, reminders as words, shared};
 
 const EN: Locale = Locale::En;
 const PREFIX: &str = "capture:staged:";
+pub(super) const HASH_PICK: &str = "capture:hash:";
 const STATE: &str = "capture.staged";
 const NOTES: &str = "capture_notes";
-const TAG: &str = "capture_tag";
-const LINK: &str = "capture_link";
-const LINK_MATCHES: usize = 5;
+const TIMES: [&str; 3] = ["09:00", "13:00", "18:00"];
+const LIST_ROWS: usize = 4;
+const INBOX: &str = "inbox";
 
 #[derive(Default)]
 struct Staged {
     panel: String,
     due: String,
+    remind: String,
+    list: String,
+    list_name: String,
     star: bool,
-    links: Vec<(String, String, String)>,
-    photo: Option<Photo>,
-}
-
-struct Photo {
-    blob: String,
-    media_type: String,
-    size: i64,
-    name: String,
+    notes: bool,
 }
 
 fn load(fields: &mut super::field::Fields) -> Staged {
@@ -42,130 +42,138 @@ fn load(fields: &mut super::field::Fields) -> Staged {
     Staged {
         panel: text(&held["panel"]),
         due: text(&held["due"]),
+        remind: text(&held["remind"]),
+        list: text(&held["list"]),
+        list_name: text(&held["list_name"]),
         star: held["star"].as_bool().unwrap_or(false),
-        links: held["links"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|link| (text(&link[0]), text(&link[1]), text(&link[2])))
-            .collect(),
-        photo: held["photo"].is_object().then(|| Photo {
-            blob: text(&held["photo"]["blob"]),
-            media_type: text(&held["photo"]["media_type"]),
-            size: held["photo"]["size"].as_i64().unwrap_or(0),
-            name: text(&held["photo"]["name"]),
-        }),
+        notes: held["notes"].as_bool().unwrap_or(false),
     }
 }
 
 fn save(fields: &mut super::field::Fields, staged: &Staged) {
-    let photo = staged.photo.as_ref().map(|photo| {
-        json!({ "blob": photo.blob, "media_type": photo.media_type, "size": photo.size,
-                "name": photo.name })
-    });
-    let held = json!({ "panel": staged.panel, "due": staged.due, "star": staged.star,
-                       "links": staged.links, "photo": photo });
+    let held = json!({ "panel": staged.panel, "due": staged.due, "remind": staged.remind,
+                       "list": staged.list, "list_name": staged.list_name, "star": staged.star,
+                       "notes": staged.notes });
     fields.reset(STATE, held.to_string());
 }
 
-/// The fields under the title: notes always, the tag or link box while its key is on.
+/// The title with its `#tags` taken out, and the tags: a `#` opening a word, then letters, digits,
+/// `-` or `_`.
+pub(super) fn split_tags(typed: &str) -> (String, Vec<String>) {
+    let mut words_kept = Vec::new();
+    let mut tags = Vec::new();
+    for word in typed.split_whitespace() {
+        match word.strip_prefix('#') {
+            Some(label)
+                if !label.is_empty()
+                    && label
+                        .chars()
+                        .all(|c| c.is_alphanumeric() || c == '-' || c == '_') =>
+            {
+                tags.push(label.to_owned());
+            }
+            _ => words_kept.push(word),
+        }
+    }
+    (words_kept.join(" "), tags)
+}
+
+/// The `#word` being typed at the end of the title, without its `#`.
+pub(super) fn hash_query(typed: &str) -> Option<String> {
+    let last = typed.rsplit(char::is_whitespace).next()?;
+    let label = last.strip_prefix('#')?;
+    label
+        .chars()
+        .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+        .then(|| label.to_owned())
+}
+
+/// The note line, once the member has opened it.
 pub(super) fn fields(b: &mut Build<'_>) -> Vec<wire::RoomField> {
-    let staged = load(&mut b.ui.fields);
-    let line = |b: &mut Build<'_>, name: &str, hint: &str| {
+    if !load(&mut b.ui.fields).notes {
+        return Vec::new();
+    }
+    vec![
         form::text(
             &mut b.sel,
             &mut b.ui.fields,
-            name,
+            NOTES,
             "",
             wire::RoomTextKind::Line,
             "",
             500,
         )
-        .hint(hint)
-        .build()
-    };
-    let mut fields = vec![line(b, NOTES, &words::capture_notes(EN))];
-    match staged.panel.as_str() {
-        "tag" => fields.push(line(b, TAG, &words::capture_tag(EN))),
-        "link" => fields.push(line(b, LINK, &words::capture_link(EN))),
-        _ => {}
-    }
-    fields
+        .hint(&words::capture_notes(EN))
+        .focused()
+        .build(),
+    ]
 }
 
-/// The link matches under the title, which scroll with the page.
-pub(super) fn matches(b: &mut Build<'_>) -> Vec<wire::RoomBlock> {
-    let staged = load(&mut b.ui.fields);
-    let mut out = Vec::new();
-    if staged.panel == "link" {
-        let query = b.ui.fields.value(LINK).unwrap_or("").trim().to_owned();
-        if !query.is_empty() {
-            let kinds = ["note", "person", "document", "photo"]
-                .map(str::to_owned)
-                .to_vec();
-            if let Ok(SearchAnswer::Data { page, .. }) =
-                b.door
-                    .search_page(&SearchRequest::across(kinds, query, LINK_MATCHES))
-            {
-                for hit in page.rows {
-                    let kind = super::link_picker::kind_word(&hit.entity);
-                    out.push(
-                        blocks::row(
-                            &mut b.sel,
-                            &format!("capture/match/{}", hit.id),
-                            &hit.title,
-                            Handler::Tag(format!(
-                                "{PREFIX}link:{}:{}:{}",
-                                hit.entity, hit.id, hit.title
-                            )),
-                        )
-                        .meta(&kind)
-                        .into_block(),
-                    );
-                }
-            }
-        }
+/// Under the title: the faint "Add note" line while the note is closed.
+pub(super) fn under(b: &mut Build<'_>) -> Vec<wire::RoomBlock> {
+    if load(&mut b.ui.fields).notes {
+        return Vec::new();
     }
-    out
+    vec![
+        blocks::row(
+            &mut b.sel,
+            "capture/add-note",
+            &words::capture_notes(EN),
+            Handler::Tag(format!("{PREFIX}notes")),
+        )
+        .dimmed()
+        .indent()
+        .into_block(),
+    ]
 }
 
-/// What is staged and the bar of keys, as the page's own pinned section so both shells float it
-/// above the keyboard; `understood` lights the Date key for a date read from the typed title.
-pub(super) fn keys(b: &mut Build<'_>, understood: bool) -> wire::RoomBlock {
+/// What the toolbar has set, as one line under the title: `typed` is the line for a date read
+/// from the title, which the day then leaves to.
+pub(super) fn preview(b: &mut Build<'_>, typed: Option<String>) -> Option<String> {
     let staged = load(&mut b.ui.fields);
+    let today = b.door.today();
+    let mut parts = Vec::new();
+    let typed_date = typed.is_some();
+    if let Some(line) = typed {
+        parts.push(line);
+    } else if let Some(day) = day_of(b, &staged.due) {
+        parts.push(civil::relative_day(EN, &day, &today));
+    }
+    if !staged.remind.is_empty() && !typed_date {
+        parts.push(fill(
+            &words::capture_remind_at(EN),
+            &[("time", &civil::time_for(EN, &staged.remind, HourCycle::H24))],
+        ));
+    }
+    if !staged.list.is_empty() {
+        parts.push(fill(
+            &words::capture_in_list(EN),
+            &[("list", &staged.list_name)],
+        ));
+    }
+    if staged.star {
+        parts.push(words::capture_starred(EN));
+    }
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+fn day_of(b: &Build<'_>, due: &str) -> Option<String> {
+    let today = b.door.today();
+    match due {
+        "today" => Some(today),
+        "tomorrow" => Some(b.door.shift_day(&today, 1)),
+        "week" => Some(b.door.shift_day(&today, 7)),
+        _ => None,
+    }
+}
+
+/// The toolbar docked on the keyboard, and the panel of the key that is open above it, as the
+/// page's own pinned section so both shells float it above the keyboard. `home` is the list the
+/// row files into; `understood` lights Date for a date read from the typed title.
+pub(super) fn keys(b: &mut Build<'_>, understood: bool, home: &str) -> wire::RoomBlock {
+    let staged = load(&mut b.ui.fields);
+    let typed = b.ui.fields.value(QUICK).unwrap_or("").to_owned();
     let mut out = Vec::new();
-    for (id, title, kind) in &staged.links {
-        out.push(
-            blocks::still_row(&mut b.sel, &format!("capture/link/{id}"), title)
-                .meta(&fill(
-                    &words::capture_link_kind(EN),
-                    &[("kind", &super::link_picker::kind_word(kind))],
-                ))
-                .remove_key(
-                    &mut b.sel,
-                    &format!("capture/link/{id}/remove"),
-                    &fill(&shared::link_remove_named(EN), &[("title", title)]),
-                    Handler::Tag(format!("{PREFIX}unlink:{id}")),
-                )
-                .into_block(),
-        );
-    }
-    if staged.photo.is_some() {
-        out.push(
-            blocks::still_row(&mut b.sel, "capture/photo", &photos::photos_count(EN, 1))
-                .meta(&shared::footer_photo(EN))
-                .remove_key(
-                    &mut b.sel,
-                    "capture/photo/remove",
-                    &fill(
-                        &shared::link_remove_named(EN),
-                        &[("title", &photos::photos_count(EN, 1))],
-                    ),
-                    Handler::Tag(format!("{PREFIX}nophoto")),
-                )
-                .into_block(),
-        );
-    }
     let key = |b: &mut Build<'_>, name: &str, label: String, icon: &str, on: bool| {
         let mut action = blocks::action(
             &mut b.sel,
@@ -177,17 +185,63 @@ pub(super) fn keys(b: &mut Build<'_>, understood: bool) -> wire::RoomBlock {
         action.primary = on;
         action
     };
-    if staged.panel == "date" {
-        let days = [
-            ("today", shared::today(EN)),
-            ("tomorrow", shared::tomorrow(EN)),
-            ("week", words::capture_next_week(EN)),
-        ]
-        .map(|(name, label)| {
-            let on = staged.due == name;
-            key(b, &format!("due:{name}"), label, "", on)
-        });
-        out.push(blocks::action_pills(days.to_vec()));
+    match staged.panel.as_str() {
+        "date" => {
+            let days = [
+                ("today", shared::today(EN)),
+                ("tomorrow", shared::tomorrow(EN)),
+                ("week", words::capture_next_week(EN)),
+            ]
+            .map(|(name, label)| {
+                let on = staged.due == name;
+                key(b, &format!("due:{name}"), label, "", on)
+            });
+            out.push(blocks::action_pills(days.to_vec()));
+        }
+        "remind" => {
+            let times = TIMES.map(|time| {
+                let on = staged.remind == time;
+                key(
+                    b,
+                    &format!("remind:{time}"),
+                    civil::time_for(EN, time, HourCycle::H24),
+                    "",
+                    on,
+                )
+            });
+            out.push(blocks::action_pills(times.to_vec()));
+        }
+        "list" => {
+            let chosen = if staged.list.is_empty() {
+                home.to_owned()
+            } else {
+                staged.list.clone()
+            };
+            let mut choices = vec![(INBOX.to_owned(), crate::strings::reminders::inbox_title(EN))];
+            if let Ok(answer) = b.run(&reads::LISTS, &Args::new()) {
+                choices.extend(
+                    answer
+                        .rows
+                        .into_iter()
+                        .take(LIST_ROWS)
+                        .map(|list| (list.id, list.title)),
+                );
+            }
+            for (id, title) in choices {
+                let selected = chosen == id || (chosen.is_empty() && id == INBOX);
+                out.push(
+                    blocks::row(
+                        &mut b.sel,
+                        &format!("capture/list/{id}"),
+                        &title,
+                        Handler::Tag(format!("{PREFIX}list:{id}:{title}")),
+                    )
+                    .picking(selected)
+                    .into_block(),
+                );
+            }
+        }
+        _ => {}
     }
     let keys = vec![
         key(
@@ -199,28 +253,28 @@ pub(super) fn keys(b: &mut Build<'_>, understood: bool) -> wire::RoomBlock {
         ),
         key(
             b,
-            "tag",
-            words::capture_tag(EN),
-            "Tag",
-            staged.panel == "tag",
+            "remind",
+            words::capture_remind(EN),
+            "Bell",
+            !staged.remind.is_empty(),
+        ),
+        key(
+            b,
+            "list",
+            words::capture_list(EN),
+            "List",
+            !staged.list.is_empty(),
         ),
         key(b, "star", words::capture_star(EN), "Star", staged.star),
         key(
             b,
-            "link",
-            words::capture_link(EN),
-            "Link",
-            staged.panel == "link",
-        ),
-        key(
-            b,
-            "photo",
-            words::capture_photo(EN),
-            "Image",
-            staged.photo.is_some(),
+            "hash",
+            words::capture_tag(EN),
+            "Hash",
+            !split_tags(&typed).1.is_empty() || hash_query(&typed).is_some(),
         ),
     ];
-    out.push(blocks::action_pills(keys));
+    out.push(blocks::toolbar(keys));
     blocks::section(&mut b.sel, "section/capture-keys", "")
         .pinned()
         .blocks(out)
@@ -228,44 +282,33 @@ pub(super) fn keys(b: &mut Build<'_>, understood: bool) -> wire::RoomBlock {
 }
 
 /// Answers the bar's own tags; `None` for any other tag.
-pub(super) fn on(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome> {
+pub(super) fn on(e: &mut Event<'_>, tag: &str) -> Option<Outcome> {
     let name = tag.strip_prefix(PREFIX)?;
     let mut staged = load(&mut e.ui.fields);
-    if let Input::Effect(result) = input {
-        if let Some(wire::shell_effect_result::Outcome::Picked(picked)) = &result.outcome
-            && let Some(item) = picked.items.first()
-            && let Some(handle) = item.stage_handle.as_ref()
-            && let Ok(size) = i64::try_from(handle.byte_size)
-        {
-            staged.photo = Some(Photo {
-                blob: handle.content_hash.clone(),
-                media_type: item.media_type.clone(),
-                size,
-                name: item.name.clone(),
-            });
-            save(&mut e.ui.fields, &staged);
-        }
-        return Some(Outcome::default());
-    }
+    let toggle = |panel: &mut String, name: &str| {
+        *panel = if panel == name {
+            String::new()
+        } else {
+            name.to_owned()
+        };
+    };
     match name {
-        "date" | "tag" | "link" => {
-            staged.panel = if staged.panel == name {
-                String::new()
-            } else {
-                name.to_owned()
-            };
-        }
+        "date" | "remind" | "list" => toggle(&mut staged.panel, name),
         "star" => staged.star = !staged.star,
-        "nophoto" => staged.photo = None,
-        "photo" => {
-            return Some(Outcome::effect(
-                &format!("{PREFIX}photo"),
-                wire::shell_effect::Kind::PickPhoto(wire::ShellPickPhoto {
-                    multiple: false,
-                    video: false,
-                    for_chat: false,
-                }),
-            ));
+        "notes" => staged.notes = true,
+        "hash" => {
+            staged.panel.clear();
+            let typed = e.ui.fields.value(QUICK).unwrap_or("").to_owned();
+            if hash_query(&typed).is_none() {
+                let gap = if typed.is_empty() || typed.ends_with(char::is_whitespace) {
+                    ""
+                } else {
+                    " "
+                };
+                if let Some(field) = e.ui.fields.get_mut(QUICK) {
+                    field.set(format!("{typed}{gap}#"));
+                }
+            }
         }
         _ => {
             if let Some(due) = name.strip_prefix("due:") {
@@ -274,20 +317,24 @@ pub(super) fn on(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome>
                 } else {
                     due.to_owned()
                 };
-            } else if let Some(id) = name.strip_prefix("unlink:") {
-                staged.links.retain(|(linked, _, _)| linked != id);
-            } else if let Some(rest) = name.strip_prefix("link:") {
-                let mut parts = rest.splitn(3, ':');
-                if let (Some(kind), Some(id), Some(title)) =
-                    (parts.next(), parts.next(), parts.next())
-                    && !staged.links.iter().any(|(linked, _, _)| linked == id)
-                {
-                    staged
-                        .links
-                        .push((id.to_owned(), title.to_owned(), kind.to_owned()));
+                staged.panel.clear();
+            } else if let Some(time) = name.strip_prefix("remind:") {
+                staged.remind = if staged.remind == time {
+                    String::new()
+                } else {
+                    time.to_owned()
+                };
+                staged.panel.clear();
+            } else if let Some(rest) = name.strip_prefix("list:") {
+                let (id, title) = rest.split_once(':').unwrap_or((rest, ""));
+                if staged.list == id {
+                    staged.list.clear();
+                    staged.list_name.clear();
+                } else {
+                    staged.list = id.to_owned();
+                    staged.list_name = title.to_owned();
                 }
                 staged.panel.clear();
-                e.ui.fields.reset(LINK, "");
             }
         }
     }
@@ -295,20 +342,50 @@ pub(super) fn on(e: &mut Event<'_>, tag: &str, input: &Input) -> Option<Outcome>
     Some(Outcome::default())
 }
 
-/// The staged due and notes as `task.add` takes them; a date typed into the title wins.
+/// A picked `#tag` suggestion: the `#word` being typed becomes the whole tag and a space.
+pub(super) fn pick_hash(e: &mut Event<'_>, tag: &str) -> Option<Outcome> {
+    let label = tag.strip_prefix(HASH_PICK)?;
+    let typed = e.ui.fields.value(QUICK).unwrap_or("").to_owned();
+    if let Some(query) = hash_query(&typed)
+        && let Some(field) = e.ui.fields.get_mut(QUICK)
+    {
+        let kept = &typed[..typed.len() - query.len() - 1];
+        field.set(format!("{kept}#{label} "));
+    }
+    Some(Outcome::default())
+}
+
+/// The staged day and time as `task.add` takes them; a date typed into the title wins.
 pub(super) fn into_add(e: &mut Event<'_>, add: &mut Value) {
     let staged = load(&mut e.ui.fields);
     let today = e.door.today();
-    if add.get("due").is_none() {
-        let days = match staged.due.as_str() {
-            "today" => Some(0),
-            "tomorrow" => Some(1),
-            "week" => Some(7),
-            _ => None,
-        };
-        if let Some(days) = days {
-            add["due"] = json!(e.door.shift_day(&today, days));
+    let day = match staged.due.as_str() {
+        "today" => Some(today.clone()),
+        "tomorrow" => Some(e.door.shift_day(&today, 1)),
+        "week" => Some(e.door.shift_day(&today, 7)),
+        _ => None,
+    };
+    let held = add["due"].as_str().map(str::to_owned);
+    match held {
+        None => {
+            if !staged.remind.is_empty() {
+                let day = day.unwrap_or(today);
+                add["due"] = json!(format!("{day}T{}", staged.remind));
+            } else if let Some(day) = day {
+                add["due"] = json!(day);
+            }
         }
+        Some(typed) if typed.len() == 10 && !staged.remind.is_empty() => {
+            add["due"] = json!(format!("{typed}T{}", staged.remind));
+        }
+        Some(_) => {}
+    }
+    if !staged.list.is_empty() {
+        add["parent_id"] = if staged.list == INBOX {
+            Value::Null
+        } else {
+            json!(staged.list)
+        };
     }
     let notes = e.ui.fields.value(NOTES).unwrap_or("").trim().to_owned();
     if !notes.is_empty() {
@@ -316,8 +393,9 @@ pub(super) fn into_add(e: &mut Event<'_>, add: &mut Value) {
     }
 }
 
-/// The star, tag, links and photo, put on the reminder just added; then the bar is empty again.
-pub(super) fn after_add(e: &mut Event<'_>, id: &str) -> Result<(), String> {
+/// The star, the title's `#tags` and the `@` links, put on the reminder just added; then the bar
+/// is empty again.
+pub(super) fn after_add(e: &mut Event<'_>, id: &str, tags: &[String]) -> Result<(), String> {
     let staged = load(&mut e.ui.fields);
     let mut acts = Vec::new();
     if staged.star {
@@ -326,28 +404,17 @@ pub(super) fn after_add(e: &mut Event<'_>, id: &str) -> Result<(), String> {
             json!({ "flag": "starred", "ids": [id] }),
         ));
     }
-    let tag = e.ui.fields.value(TAG).unwrap_or("").trim().to_owned();
-    if !tag.is_empty() {
-        acts.push(Act::new("tag.add", json!({ "ids": [id], "label": tag })));
+    for label in tags {
+        acts.push(Act::new("tag.add", json!({ "ids": [id], "label": label })));
     }
-    for (linked, _, _) in &staged.links {
-        acts.push(Act::new("link.add", json!({ "a": id, "b": linked })));
+    if let Some(pins) = e.ui.fields.pins(QUICK).as_array() {
+        for pin in pins {
+            if let Some(linked) = pin["id"].as_str() {
+                acts.push(Act::new("link.add", json!({ "a": id, "b": linked })));
+            }
+        }
     }
-    if let Some(photo) = &staged.photo {
-        acts.push(Act::new(
-            "photo.add",
-            json!({
-                "arrived_label": photo.name,
-                "arrived_via": "picker",
-                "blob": photo.blob,
-                "media_type": photo.media_type,
-                "size": photo.size,
-                "title": photo.name,
-                "home": id,
-            }),
-        ));
-    }
-    for name in [STATE, NOTES, TAG, LINK] {
+    for name in [STATE, NOTES] {
         e.ui.fields.reset(name, "");
     }
     for act in acts {

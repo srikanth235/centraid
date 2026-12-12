@@ -571,6 +571,9 @@ message RoomActions {
   bool stacked = 2;
   // Round glyph buttons with the label beneath, in a row; the action marked `primary` is filled.
   bool round = 3;
+  // One icon toolbar: the glyphs evenly spaced on one bar, a set one (`primary`) in the accent, the
+  // words kept for a screen reader.
+  bool toolbar = 4;
 }
 
 message RoomAction {

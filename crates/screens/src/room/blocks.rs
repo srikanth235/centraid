@@ -1067,6 +1067,17 @@ pub fn compact_tiles(tiles: Vec<wire::RoomTile>) -> wire::RoomBlock {
     }))
 }
 
+/// Glyph keys on one bar, evenly spaced (the inline add row's, docked on the keyboard).
+#[must_use]
+pub fn toolbar(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
+    block(B::Actions(wire::RoomActions {
+        actions,
+        stacked: false,
+        round: false,
+        toolbar: true,
+    }))
+}
+
 /// Round glyph buttons with the label beneath; the `primary` one is filled.
 #[must_use]
 pub fn round_actions(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
@@ -1074,6 +1085,7 @@ pub fn round_actions(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
         actions,
         stacked: false,
         round: true,
+        toolbar: false,
     }))
 }
 
@@ -1146,6 +1158,7 @@ pub fn action_pills(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
         actions,
         stacked: false,
         round: false,
+        toolbar: false,
     }))
 }
 
@@ -1156,6 +1169,7 @@ pub fn action_stack(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
         actions,
         stacked: true,
         round: false,
+        toolbar: false,
     }))
 }
 
