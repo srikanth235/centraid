@@ -648,20 +648,9 @@ fn the_edge_trigger_joins_exactly_the_pairs_edge_shape_says_over_every_pair_of_k
 // ---------------------------------------------------------------------------------------------
 
 #[test]
-fn a_colour_is_a_palette_key_and_only_a_tag_wears_one() {
+fn a_container_colour_is_a_palette_key() {
     let w = World::new("rules_colours");
-    let tag = w.entity(14, "tag", "t");
-    let cat = w.entity(15, "category", "c");
     let list = w.entity(16, "list", "l");
-    w.refuses(&format!(
-        "INSERT INTO concept (id, kind, key, color) VALUES ({tag}, 'tag', 't', 'var(--c-rose)')"
-    ));
-    w.refuses(&format!(
-        "INSERT INTO concept (id, kind, key, color) VALUES ({cat}, 'category', 'c', 'blue')"
-    ));
-    w.takes(&format!(
-        "INSERT INTO concept (id, kind, key, color) VALUES ({tag}, 'tag', 't', 'blue')"
-    ));
     w.refuses(&format!(
         "INSERT INTO container (id, kind, color) VALUES ({list}, 'list', 'chartreuse')"
     ));

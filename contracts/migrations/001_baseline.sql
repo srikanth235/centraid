@@ -25,9 +25,7 @@ CREATE TABLE home_shape (
 CREATE INDEX home_shape_by_home ON home_shape(home_kind, kind);
 
 CREATE TABLE concept_kind (
-  code        TEXT PRIMARY KEY REFERENCES entity_kind(code) ON DELETE NO ACTION,
-  takes_color INTEGER NOT NULL CHECK (takes_color IN (0,1)),
-  UNIQUE (code, takes_color)
+  code        TEXT PRIMARY KEY REFERENCES entity_kind(code) ON DELETE NO ACTION
 ) STRICT, WITHOUT ROWID;
 
 -- The vocabularies that grow and are only a list of codes share one table, so a new one is a seed
@@ -358,15 +356,9 @@ CREATE TABLE concept (
   id      BLOB PRIMARY KEY CHECK (length(id) = 16),
   kind    TEXT NOT NULL REFERENCES concept_kind(code) ON DELETE NO ACTION,
   key     TEXT NOT NULL,
-  color   TEXT,
-  color_domain TEXT GENERATED ALWAYS AS ('palette') VIRTUAL,
-  colored INTEGER GENERATED ALWAYS AS (CASE WHEN color IS NOT NULL THEN 1 END) VIRTUAL,
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
-  FOREIGN KEY (kind, colored) REFERENCES concept_kind(code, takes_color) ON DELETE NO ACTION,
-  UNIQUE (kind, key),
-  FOREIGN KEY (color, color_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION
+  UNIQUE (kind, key)
 ) STRICT;
-CREATE INDEX concept_by_color ON concept(color) WHERE color IS NOT NULL;
 
 -- What a holder holds is `entity.parent_id` (a folder's documents) or `contains` edges (an item may be in several).
 CREATE TABLE container (
@@ -1639,8 +1631,8 @@ INSERT INTO home_shape (kind, home_kind, shallow) VALUES
   ('event','calendar',0), ('task','task_list',0), ('task','task',1), ('tag','tag',0),
   ('category','category',0), ('workout_kind','workout_kind',0), ('touch_kind','touch_kind',0);
 
-INSERT INTO concept_kind (code, takes_color) VALUES
-  ('tag',1), ('category',0), ('workout_kind',0), ('touch_kind',0), ('relation',0);
+INSERT INTO concept_kind (code) VALUES
+  ('tag'), ('category'), ('workout_kind'), ('touch_kind'), ('relation');
 INSERT INTO vocab (domain, code) VALUES
   ('container_kind','notebook'), ('container_kind','folder'), ('container_kind','album'),
   ('container_kind','list'), ('container_kind','task_list'), ('container_kind','calendar'),
@@ -1815,42 +1807,42 @@ INSERT INTO entity (id, kind, title, parent_id, parent_kind, created_at, updated
       (X'e0a3272e3f478f7a8d781e5fdf689b29', 'relation', 'Related', NULL),
       (X'6adeb0b854e4854fb2de638db9ea7460', 'calendar', 'Calendar', NULL));
 
-INSERT INTO concept (id, kind, key, color) VALUES
-  (X'0bf9c4db812e88239728c898dd2b7003', 'category', 'income', NULL),
-  (X'05e267de13718f2193a81484be0bd13b', 'category', 'housing', NULL),
-  (X'a30ef5a0c7d286acba1710e6d72a04f4', 'category', 'utilities', NULL),
-  (X'50f94fce9e40843395ed13754572e9fb', 'category', 'food', NULL),
-  (X'caa13f7f37478904ad21a55a2a9ccecb', 'category', 'transport', NULL),
-  (X'61086f3e84bc8d2b834d4b0cb7f6b47c', 'category', 'shopping', NULL),
-  (X'f8f461af66818f69a589dafb3b11d89e', 'category', 'health', NULL),
-  (X'a6309cf02aed818ead7789c584a33bc5', 'category', 'fun', NULL),
-  (X'c80d77305ac58613a8e085033b82c8af', 'category', 'fees', NULL),
-  (X'9b2978e5a93a8d99942fa782499d130b', 'category', 'income.pay', NULL),
-  (X'9e7f0aabfc978f41961d803848efb1bb', 'category', 'income.other', NULL),
-  (X'f1110f8e97c08e7b8d84dfb03458db38', 'category', 'housing.rent', NULL),
-  (X'3f4441c3fb168c40bea9077f40f236bf', 'category', 'housing.home', NULL),
-  (X'0c16615b12798911b2f7d340556aac7d', 'category', 'utilities.bills', NULL),
-  (X'd14b18d0a6d187ce92df5fb661430ed8', 'category', 'utilities.phone', NULL),
-  (X'515a0c8221128ff3b119c4fa1f342ba0', 'category', 'food.groceries', NULL),
-  (X'd6e70b16fa3d8cdb9e7f637278f26eee', 'category', 'food.dining', NULL),
-  (X'cc39b07613018d29806fd0f12ae693d2', 'category', 'transport.fuel', NULL),
-  (X'b2b0643126068ec98f45db106d030c15', 'category', 'transport.transit', NULL),
-  (X'24e1b3589c6686fbace5a1987787b618', 'category', 'shopping.general', NULL),
-  (X'8f6943e33e238fe1a62abcffd62767dd', 'category', 'health.care', NULL),
-  (X'03100282b4dc833895f3c34d7878af22', 'category', 'fun.subscriptions', NULL),
-  (X'b67ce73dba1183bdbd8ec37a57d7ac76', 'category', 'fun.entertainment', NULL),
-  (X'582f32d1948d86c69031257bc3e4d2b0', 'workout_kind', 'run', NULL),
-  (X'2230246d20df882ab550f6bc058bf9fd', 'workout_kind', 'walk', NULL),
-  (X'21814a05693187e883de71157a826508', 'workout_kind', 'cycle', NULL),
-  (X'fa698ec7b94788d396a48deabfc29037', 'workout_kind', 'strength', NULL),
-  (X'7e65459824bd83489364d1aed39543ff', 'workout_kind', 'swim', NULL),
-  (X'12ff789d9e9b80d3a76254926e6d464f', 'workout_kind', 'hike', NULL),
-  (X'bda243e6a2e6857fa40ee5797c43bffa', 'workout_kind', 'yoga', NULL),
-  (X'58e77a02b5068d5dada16531c129639c', 'workout_kind', 'other', NULL),
-  (X'8f250942aeb28207aa405a852cb89455', 'touch_kind', 'message', NULL),
-  (X'3eba7d250ea3845a96bf67cff39a7857', 'touch_kind', 'call', NULL),
-  (X'cc2c7947f6db860eb92cecf2f640a66c', 'touch_kind', 'met-up', NULL),
-  (X'e0a3272e3f478f7a8d781e5fdf689b29', 'relation', 'related', NULL);
+INSERT INTO concept (id, kind, key) VALUES
+  (X'0bf9c4db812e88239728c898dd2b7003', 'category', 'income'),
+  (X'05e267de13718f2193a81484be0bd13b', 'category', 'housing'),
+  (X'a30ef5a0c7d286acba1710e6d72a04f4', 'category', 'utilities'),
+  (X'50f94fce9e40843395ed13754572e9fb', 'category', 'food'),
+  (X'caa13f7f37478904ad21a55a2a9ccecb', 'category', 'transport'),
+  (X'61086f3e84bc8d2b834d4b0cb7f6b47c', 'category', 'shopping'),
+  (X'f8f461af66818f69a589dafb3b11d89e', 'category', 'health'),
+  (X'a6309cf02aed818ead7789c584a33bc5', 'category', 'fun'),
+  (X'c80d77305ac58613a8e085033b82c8af', 'category', 'fees'),
+  (X'9b2978e5a93a8d99942fa782499d130b', 'category', 'income.pay'),
+  (X'9e7f0aabfc978f41961d803848efb1bb', 'category', 'income.other'),
+  (X'f1110f8e97c08e7b8d84dfb03458db38', 'category', 'housing.rent'),
+  (X'3f4441c3fb168c40bea9077f40f236bf', 'category', 'housing.home'),
+  (X'0c16615b12798911b2f7d340556aac7d', 'category', 'utilities.bills'),
+  (X'd14b18d0a6d187ce92df5fb661430ed8', 'category', 'utilities.phone'),
+  (X'515a0c8221128ff3b119c4fa1f342ba0', 'category', 'food.groceries'),
+  (X'd6e70b16fa3d8cdb9e7f637278f26eee', 'category', 'food.dining'),
+  (X'cc39b07613018d29806fd0f12ae693d2', 'category', 'transport.fuel'),
+  (X'b2b0643126068ec98f45db106d030c15', 'category', 'transport.transit'),
+  (X'24e1b3589c6686fbace5a1987787b618', 'category', 'shopping.general'),
+  (X'8f6943e33e238fe1a62abcffd62767dd', 'category', 'health.care'),
+  (X'03100282b4dc833895f3c34d7878af22', 'category', 'fun.subscriptions'),
+  (X'b67ce73dba1183bdbd8ec37a57d7ac76', 'category', 'fun.entertainment'),
+  (X'582f32d1948d86c69031257bc3e4d2b0', 'workout_kind', 'run'),
+  (X'2230246d20df882ab550f6bc058bf9fd', 'workout_kind', 'walk'),
+  (X'21814a05693187e883de71157a826508', 'workout_kind', 'cycle'),
+  (X'fa698ec7b94788d396a48deabfc29037', 'workout_kind', 'strength'),
+  (X'7e65459824bd83489364d1aed39543ff', 'workout_kind', 'swim'),
+  (X'12ff789d9e9b80d3a76254926e6d464f', 'workout_kind', 'hike'),
+  (X'bda243e6a2e6857fa40ee5797c43bffa', 'workout_kind', 'yoga'),
+  (X'58e77a02b5068d5dada16531c129639c', 'workout_kind', 'other'),
+  (X'8f250942aeb28207aa405a852cb89455', 'touch_kind', 'message'),
+  (X'3eba7d250ea3845a96bf67cff39a7857', 'touch_kind', 'call'),
+  (X'cc2c7947f6db860eb92cecf2f640a66c', 'touch_kind', 'met-up'),
+  (X'e0a3272e3f478f7a8d781e5fdf689b29', 'relation', 'related');
 INSERT INTO container (id, kind) VALUES (X'6adeb0b854e4854fb2de638db9ea7460', 'calendar');
 
 INSERT INTO locker_builtin_field (item_type, field_key, kind, single) VALUES

@@ -338,12 +338,6 @@ fn merge(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         crate::commands::note::retag_notes(ctx, winner, &loser_title, Some(&winner_title))?;
     }
     let homed = repoint_homes(ctx, loser, winner)?;
-    connection.execute(
-        "UPDATE concept SET color = (SELECT color FROM concept WHERE id = ?1)
-          WHERE id = ?2 AND color IS NULL AND EXISTS (
-            SELECT 1 FROM concept_kind WHERE code = concept.kind AND takes_color = 1)",
-        rusqlite::params![loser_bytes, winner_bytes],
-    )?;
     let mut purged = Vec::new();
     purge_one(ctx, loser, &mut purged)?;
     for id in named {
