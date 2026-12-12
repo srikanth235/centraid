@@ -60,7 +60,11 @@ import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.text.font.FontWeight
 import dev.centraid.design.CentraidScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
@@ -759,6 +763,10 @@ internal fun rememberStatusLineShown(sentence: String, action: String, kind: Sta
     return shown
 }
 
+/** A done line goes on a swipe down or sideways (dp); an upward drag or a nudge does not. */
+public fun statusLineSwipeDismisses(dxDp: Float, dyDp: Float): Boolean =
+    dyDp >= 28f || kotlin.math.abs(dxDp) >= 56f
+
 @Composable
 public fun StatusLine(
     line: StatusLineMessage?,
@@ -768,10 +776,33 @@ public fun StatusLine(
 ) {
     if (line == null || line.sentence.isEmpty()) return
     val shown = rememberStatusLineShown(line.sentence, line.action_label, line.kind, line.seq)
-    AnimatedVisibility(visible = shown, exit = fadeOut()) {
+    var dismissed by remember(line.sentence, line.action_label, line.kind, line.seq) { mutableStateOf(false) }
+    val done = line.kind == StatusKind.STATUS_KIND_DONE
+    val density = LocalDensity.current
+    AnimatedVisibility(visible = shown && !dismissed, exit = fadeOut()) {
     Box(modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER), contentAlignment = Alignment.Center) {
     Row(
-        Modifier.kitStatusPill().testTag("room-status-line"),
+        Modifier
+            .kitStatusPill()
+            .testTag("room-status-line")
+            .then(
+                if (!done) Modifier else Modifier
+                    .pointerInput(line.seq) {
+                        var dx = 0f
+                        var dy = 0f
+                        detectDragGestures(
+                            onDragStart = { dx = 0f; dy = 0f },
+                            onDragEnd = {
+                                if (statusLineSwipeDismisses(dx / density.density, dy / density.density)) dismissed = true
+                            },
+                        ) { change, amount ->
+                            change.consume()
+                            dx += amount.x
+                            dy += amount.y
+                        }
+                    }
+                    .semantics { customActions = listOf(CustomAccessibilityAction(KitWords.DISMISS) { dismissed = true; true }) },
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         KitText(

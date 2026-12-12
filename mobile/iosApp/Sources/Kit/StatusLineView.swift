@@ -1,5 +1,18 @@
 import SwiftUI
 
+enum StatusLineDismiss {
+    static let pull: CGFloat = 28
+
+    /// A done line goes on a swipe down or sideways; an upward drag or a nudge does not.
+    static func dismisses(_ translation: CGSize) -> Bool {
+        translation.height >= pull || abs(translation.width) >= pull * 2
+    }
+
+    static func distance(_ translation: CGSize) -> CGFloat {
+        max(max(translation.height, 0), abs(translation.width) / 2)
+    }
+}
+
 struct StatusLineView: View {
     let status: Centraid_Core_V1_StatusLine
     var identifier: String = "status-action"
@@ -8,6 +21,7 @@ struct StatusLineView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var faded = false
+    @State private var drag: CGSize = .zero
     var icon: String = ""
     @AccessibilityFocusState private var sentenceFocused: Bool
     @AccessibilityFocusState private var verbFocused: Bool
@@ -42,6 +56,27 @@ struct StatusLineView: View {
                     withAnimation(.easeOut(duration: 0.25)) { faded = true }
                 }
             }
+    }
+
+    private var swipe: some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onChanged { value in drag = value.translation }
+            .onEnded { value in
+                if StatusLineDismiss.dismisses(value.translation) {
+                    dismiss()
+                } else {
+                    withAnimation(.easeOut(duration: 0.2)) { drag = .zero }
+                }
+            }
+    }
+
+    private func dismiss() {
+        if reduceMotion {
+            faded = true
+        } else {
+            withAnimation(.easeOut(duration: 0.2)) { faded = true }
+        }
+        drag = .zero
     }
 
     @ViewBuilder
@@ -92,9 +127,13 @@ struct StatusLineView: View {
                 }
             }
             .modifier(KitStatusPill())
+            .offset(drag)
+            .opacity(1 - min(0.6, StatusLineDismiss.distance(drag) / 120))
             .frame(maxWidth: .infinity)
             .padding(.horizontal, CentraidGeometry.pageMargin)
             .transition(.opacity)
+            .gesture(status.kind == .done ? swipe : nil)
+            .accessibilityAction(named: Text(KitWords.DISMISS)) { if status.kind == .done { dismiss() } }
         }
     }
 }
