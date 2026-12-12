@@ -646,6 +646,64 @@ fn undo_uses_trusted_typed_values_and_composable_bulk_write_expands_find() {
 }
 
 #[test]
+fn a_shared_name_searches_in_a_lookup_and_asks_in_a_change() {
+    let engine = TurnEngine::compiled();
+    let door = StubDoor::new();
+    let model = ScriptedModel::new(vec![
+        "find(task, id=@?1)",
+        "find(task, id=[@?1])",
+        "do(task.complete(id=find(task, id=@?1)))",
+    ]);
+    let mut state = SessionState::default();
+    let mut ask = |text: &str| {
+        state.salience_ring.clear();
+        for (id, kind) in [("n", "note"), ("t", "task"), ("c", "category")] {
+            state.push_salient(EntityHandle {
+                handle: String::new(),
+                kind: kind.into(),
+                entity_id: id.into(),
+                title: "Groceries".into(),
+                exact: false,
+                last_committed: false,
+                deleted: false,
+            });
+        }
+        let outcome = engine
+            .run_turn(
+                &model,
+                &door,
+                &mut state,
+                text,
+                &[],
+                None,
+                "UTC",
+                CancelFlag::new(),
+                &mut |_| {},
+            )
+            .unwrap();
+        (outcome, door.last_query.lock().unwrap().take())
+    };
+
+    let (_, read) = ask("Groceries related tasks only");
+    assert_eq!(
+        read.unwrap().filters,
+        BTreeMap::from([("query".into(), SlotValue::Text("groceries".into()))])
+    );
+    let (_, read) = ask("Groceries tasks");
+    assert_eq!(
+        read.unwrap().filters["id"],
+        SlotValue::HandleList(vec![Handle::Entity("t".into())])
+    );
+    let (change, read) = ask("Complete groceries");
+    assert!(read.is_none(), "a change asks before it looks anything up");
+    assert!(matches!(
+        change,
+        TurnOutcome::Answered { ref text, pending: Some(ref p), .. }
+            if !p.ready && text == "Which groceries did you mean?"
+    ));
+}
+
+#[test]
 fn emitted_choices_address_the_original_entity_in_each_list_and_step() {
     let engine = TurnEngine::compiled();
     let door = StubDoor::new();

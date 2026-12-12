@@ -75,7 +75,14 @@ fn predicates(kind: &ChatKind) -> Vec<(String, Predicate)> {
     out.push((
         "only".into(),
         Predicate {
-            only: Some(vec![1; 16]),
+            only: Some(vec![vec![1; 16]]),
+            ..filter(kind, "title", "x")
+        },
+    ));
+    out.push((
+        "only several".into(),
+        Predicate {
+            only: Some(vec![vec![1; 16], vec![2; 16]]),
             ..filter(kind, "title", "x")
         },
     ));

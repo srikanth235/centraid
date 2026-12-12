@@ -59,8 +59,12 @@ impl Predicate {
                 .collect(),
             only: self
                 .only
-                .as_deref()
-                .map(|id| hex::decode(id).map_err(|_| "Invalid selected record"))
+                .as_ref()
+                .map(|ids| {
+                    ids.iter()
+                        .map(|id| hex::decode(id).map_err(|_| "Invalid selected record"))
+                        .collect::<Result<_, _>>()
+                })
                 .transpose()?,
             omitted: self
                 .omitted
@@ -83,7 +87,7 @@ struct Predicate {
     fields: Vec<Filter>,
     omitted: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    only: Option<String>,
+    only: Option<Vec<String>>,
     except: Vec<Self>,
 }
 
@@ -164,8 +168,18 @@ fn prepare<'s>(
     if !matches!(query.kind.as_str(), "page" | "aggregate") {
         for (name, v) in &query.filters {
             if name == "id" {
-                let entity_id = literal(v)?;
-                p.only = Some(hex::encode(row_key(kind, &entity_id)?));
+                let ids = match v {
+                    SlotValue::HandleList(list) => list
+                        .iter()
+                        .map(|h| literal(&SlotValue::Handle(h.clone())))
+                        .collect::<Result<Vec<_>, _>>()?,
+                    one => vec![literal(one)?],
+                };
+                p.only = Some(
+                    ids.iter()
+                        .map(|id| row_key(kind, id).map(hex::encode))
+                        .collect::<Result<_, _>>()?,
+                );
                 continue;
             }
             p.fields.push(Filter {
@@ -935,5 +949,53 @@ mod tests {
             .unwrap();
         assert_eq!(q1.cards.len(), 1);
         assert_eq!(q1.cards, q2.cards);
+    }
+
+    #[test]
+    fn a_list_of_records_reads_exactly_those() {
+        use centraid_assist::ir::Handle;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle = crate::Core::open(crate::CoreConfig::new(dir.path().join("vault.db")))
+            .expect("core opens");
+        handle
+            .with_vault(|vault| Ok(vault.found("Test", "Owner")?))
+            .expect("vault founded");
+        let door = handle.assist_door();
+        let add = |title: &str| {
+            let call = vec![ActCall {
+                op: "task.add".to_owned(),
+                slots: BTreeMap::from([("title".to_owned(), SlotValue::Text(title.to_owned()))]),
+            }];
+            let preview = door.dry_run_savepoint(&call, "UTC").unwrap();
+            match door.commit_pending(&preview.proposal, "UTC").unwrap() {
+                CommitOutcome::Applied {
+                    committed_entities, ..
+                } => Handle::Entity(committed_entities[0].entity_id.clone()),
+                other => panic!("unexpected commit: {other:?}"),
+            }
+        };
+        let wanted = vec![add("Buy milk"), add("Buy eggs")];
+        add("Pay rent");
+        let read = |ids: Vec<Handle>| {
+            let query = QueryCall {
+                kind: "task".to_owned(),
+                within: None,
+                exclude: Vec::new(),
+                filters: BTreeMap::from([("id".to_owned(), SlotValue::HandleList(ids))]),
+                aggregate: None,
+                page: None,
+            };
+            let mut titles: Vec<String> = door
+                .execute_query(&query, "UTC")
+                .unwrap()
+                .cards
+                .into_iter()
+                .map(|card| card.title)
+                .collect();
+            titles.sort();
+            titles
+        };
+        assert_eq!(read(wanted), ["Buy eggs", "Buy milk"]);
+        assert!(read(Vec::new()).is_empty());
     }
 }

@@ -56,7 +56,7 @@ pub struct Filter {
 pub struct Predicate {
     pub kind: String,
     pub fields: Vec<Filter>,
-    pub only: Option<Vec<u8>>,
+    pub only: Option<Vec<Vec<u8>>>,
     pub omitted: Vec<Vec<u8>>,
     pub except: Vec<Self>,
 }
@@ -505,9 +505,16 @@ fn predicate_sql(
         };
         clauses.push(cond);
     }
-    if let Some(id) = &pred.only {
-        let p = bind(values, Bind::Blob(id.clone()));
-        clauses.push(format!("{}={p}", source.key));
+    if let Some(ids) = &pred.only {
+        let keys: Vec<String> = ids
+            .iter()
+            .map(|id| bind(values, Bind::Blob(id.clone())))
+            .collect();
+        clauses.push(match keys.as_slice() {
+            [key] => format!("{}={key}", source.key),
+            // The + keeps several keys from driving the read, which would sort its rows again.
+            _ => format!("+{} IN ({})", source.key, keys.join(",")),
+        });
     }
     for raw in &pred.omitted {
         let p = bind(values, Bind::Blob(raw.clone()));

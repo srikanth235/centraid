@@ -808,6 +808,13 @@ impl TurnEngine {
             let mut replacements = Vec::new();
             for (key, val) in &call.slots {
                 if let SlotValue::Find(inner) = val {
+                    if inner.filters.len() == 1
+                        && let Some(SlotValue::Handle(which @ Handle::Ambiguous(_))) =
+                            inner.filters.get("id")
+                    {
+                        replacements.push((key.clone(), SlotValue::Handle(which.clone())));
+                        continue;
+                    }
                     let mut query = (**inner).clone();
                     substitute_query_handles(&mut query, grounded, state);
                     let result = door.execute_scoped_query(&query, state, tz)?;
@@ -1157,9 +1164,43 @@ impl TurnEngine {
 }
 
 fn substitute_query_handles(query: &mut QueryCall, grounded: &GroundedTurn, state: &SessionState) {
+    let group_of = |handle: &str| grounded.ambiguous.iter().find(|g| g.handle == handle);
+    if let Some(SlotValue::Handle(Handle::Ambiguous(h))) = query.filters.get("id")
+        && let Some(group) = group_of(h)
+    {
+        query.filters.remove("id");
+        let field = if query.filters.contains_key("query") {
+            "title"
+        } else {
+            "query"
+        };
+        query
+            .filters
+            .insert(field.to_owned(), SlotValue::Text(group.surface.clone()));
+    }
+    let kind = query.kind.as_str();
     for value in query.filters.values_mut() {
-        if let SlotValue::Handle(h) = value {
-            *value = substitute_handle(h, grounded, state);
+        match value {
+            SlotValue::Handle(h) => *value = substitute_handle(h, grounded, state),
+            SlotValue::HandleList(list) => {
+                *list = list
+                    .iter()
+                    .flat_map(|h| match h {
+                        Handle::Ambiguous(h) => {
+                            group_of(h).map_or(&[][..], |g| g.candidates.as_slice())
+                        }
+                        Handle::Entity(h) => grounded
+                            .entities
+                            .iter()
+                            .find(|e| e.handle == *h)
+                            .map_or(&[][..], std::slice::from_ref),
+                        _ => &[],
+                    })
+                    .filter(|e| !e.deleted && e.kind == kind)
+                    .map(|e| Handle::Entity(e.entity_id.clone()))
+                    .collect();
+            }
+            _ => {}
         }
     }
 }
