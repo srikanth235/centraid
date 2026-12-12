@@ -9,8 +9,8 @@ catalog! {
     plain previous_match = ("Previous match", "Previous match");
     plain next_match = ("Next match", "Next match");
     plain match_position = ("Match {n} of {total}", "Match {n} of {total}");
-    plain search_loaded = ("Find in loaded messages", "Find in loaded messages");
-    plain no_loaded = ("No matches in the loaded messages.", "No matches in the loaded messages.");
+    plain search_loaded = ("Find in this chat", "Find in this chat");
+    plain no_loaded = ("No matches in this chat.", "No matches in this chat.");
     plain copy_code = ("Copy code", "Copy code");
     plain quote = ("Quote in reply", "Quote in reply");
     plain draft_full = ("Shorten the draft before adding this quote.", "Shorten the draft before adding this quote.");
@@ -25,6 +25,10 @@ catalog! {
     plain archived = ("Archived chats", "Archived chats");
     plain no_archived = ("No archived chats.", "No archived chats.");
     plain keep_draft = ("Send or clear your draft first.", "Send or clear your draft first.");
+    plain branch_here = ("Branch here", "Branch here");
+    plain voice = ("Voice chat", "Voice chat");
+    plain end_voice = ("End voice chat", "End voice chat");
+    plain voice_error = ("Voice chat stopped. Check microphone access and on-device speech.", "Voice chat stopped. Check microphone access and on-device speech.");
     plain earlier = ("Load earlier messages", "Load earlier messages");
     plain trash_batches = ("Chats move in groups of up to {n}. Undo restores only the last group.", "Chats move in groups of up to {n}. Undo restores only the last group.");
     plain trashed_all = ("All chats moved to Trash.", "All chats moved to Trash.");
@@ -115,7 +119,7 @@ catalog! {
     plain too_long = ("That is too long for Chat to read at once. Shorten it and try again.", "That is too long for Chat to read at once. Shorten it and try again.");
     plain photo_unreadable = ("Chat could not read that photo. Try another.", "Chat could not read that photo. Try another.");
     plain editing_title = ("Editing your question", "Editing your question");
-    plain editing_body = ("Chat’s answer to it is replaced when you send.", "Chat’s answer to it is replaced when you send.");
+    plain editing_body = ("Sending creates a new chat and keeps the original.", "Sending creates a new chat and keeps the original.");
     plain thinking = ("Thinking…", "Thinking…");
     plain writing = ("Writing reply…", "Writing reply…");
     plain activity_label = ("Activity", "Activity");

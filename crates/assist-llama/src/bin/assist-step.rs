@@ -15,6 +15,9 @@ fn serve(model: &dyn Model, request: &Request, alternates: bool) -> String {
         Err(e) => return wire::error_line(&e),
     };
     let prompt_tokens = model.token_count(&req.dynamic_prompt);
+    if request.count_only {
+        return serde_json::json!({"prompt_tokens":prompt_tokens}).to_string();
+    }
     let mut ttft_ms = None;
     let start = Instant::now();
     let outcome = if request.return_ids {
@@ -114,8 +117,15 @@ fn run() -> Result<(), String> {
         mmproj: mmproj_path,
         threads,
     } = args()?;
+    let context = match std::env::var("ASSIST_STEP_CONTEXT") {
+        Ok(value) => match value.parse::<u32>() {
+            Ok(n @ (4096 | 8192 | 16384 | 32768)) => n,
+            _ => return Err("ASSIST_STEP_CONTEXT must be 4096, 8192, 16384 or 32768".into()),
+        },
+        Err(_) => DEFAULT_CONTEXT,
+    };
     let mut config = Config {
-        context: DEFAULT_CONTEXT,
+        context,
         threads: Some(threads),
         logs: true,
         ..Config::default()

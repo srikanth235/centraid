@@ -259,10 +259,11 @@ message AssistStarted {
   string scope_app = 3;
 }
 
-// Ask. `regenerate` drops the last turn and asks its question again; `text` then
-// replaces that question when it carries words (an Edit of the last message, the
-// answer to it replaced), and is ignored when empty; with no earlier question it is
-// `ERROR_CODE_INVALID_REQUEST`. One turn runs at a time per session: a second
+// Ask. For a saved exchange, regenerate makes a new chat from the preceding
+// transcript and the new answer. The original chat remains available.
+// Non-empty text edits the question. Empty text repeats the previous question
+// or returns ERROR_CODE_INVALID_REQUEST when none exists.
+// One turn runs at a time per session. A second
 // send is answered `ASSIST_REFUSAL_REASON_BUSY` rather than queued.
 //
 // A regenerate asks the SAME attachments again. A shell that still holds them
@@ -499,6 +500,8 @@ message AssistSaved {
   string thread_id = 1;
   // The thread's title, as stored.
   string thread_title = 2;
+  // Saved position used to branch from this exact answer.
+  int64 assistant_ordinal = 3;
 }
 
 // The read is starting: "Looking in Notes".

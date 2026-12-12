@@ -15,6 +15,8 @@ pub struct Request {
     pub return_ids: bool,
     pub dynamic_prompt: String,
     #[serde(default)]
+    pub count_only: bool,
+    #[serde(default)]
     pub gbnf_grammar: Option<String>,
     #[serde(default = "default_lora_on")]
     pub lora_on: bool,

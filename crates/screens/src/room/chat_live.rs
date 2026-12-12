@@ -61,6 +61,7 @@ struct Change {
 #[derive(Clone, Debug)]
 struct LiveTurn {
     turn_id: u64,
+    saved_ordinal: Option<i64>,
     question: String,
     attachments: Vec<wire::AssistAttachment>,
     text: String,
@@ -112,6 +113,8 @@ pub(super) struct AssistChatState {
     forks: Vec<String>,
     /// Stored messages an Edit or a Try again replaced: the live turn now stands for them.
     pub(super) hidden_vault: usize,
+    // An interrupted retry must still fork on the next send.
+    branch_pending: bool,
     pub(super) thread_id: Option<String>,
     pub(super) thread_title: Option<String>,
 }
@@ -180,6 +183,18 @@ fn tz(door: &dyn Door) -> String {
         .unwrap_or_default()
 }
 
+pub(super) fn branch_action(sel: &mut Sel, key: &str, ordinal: i64) -> wire::RoomAction {
+    iconic(
+        tag(
+            sel,
+            &format!("{key}/branch"),
+            &words::branch_here(EN),
+            format!("chat:branch:{ordinal}"),
+        ),
+        "GitBranch",
+    )
+}
+
 fn kind_word(kind: &str) -> String {
     match kind {
         "task" => "reminder".to_owned(),
@@ -232,7 +247,7 @@ impl AssistChatState {
                             &label,
                             format!("chat:fork:{}", self.forks.len()),
                         ),
-                        "GitBranch",
+                        "NewChat",
                     ));
                     self.forks.push(seed);
                 }
@@ -714,6 +729,9 @@ impl AssistChatState {
             })
             .collect();
         Some(wire::RoomChatComposer {
+            voice_label: words::voice(EN),
+            end_voice_label: words::end_voice(EN),
+            voice_error: words::voice_error(EN),
             placeholder: words::composer_placeholder(EN),
             attach_label: words::composer_attach(EN),
             send_label: words::composer_send(EN),
@@ -919,6 +937,13 @@ impl AssistChatState {
                     "Copy",
                 ));
             }
+            if let Some(ordinal) = turn.saved_ordinal
+                && turn.change.is_none()
+            {
+                message
+                    .actions
+                    .push(branch_action(sel, &message.key, ordinal));
+            }
             if is_newest && turn.change.is_none() {
                 message.actions.push(iconic(
                     tag(
@@ -968,6 +993,26 @@ impl AssistChatState {
             return None;
         }
         if let Some(K::Saved(saved)) = &event.kind {
+            self.branch_pending = false;
+            if self
+                .thread_id
+                .as_ref()
+                .is_some_and(|id| *id != saved.thread_id)
+            {
+                for turn in &mut self.live_turns {
+                    if turn.turn_id != event.turn_id
+                        && let Some(change) = &mut turn.change
+                    {
+                        change.undo.clear();
+                        if change.state == ChangeState::Proposed {
+                            change.state = ChangeState::Dismissed;
+                        }
+                    }
+                }
+            }
+            if let Some(turn) = self.turn_mut(event.turn_id) {
+                turn.saved_ordinal = Some(saved.assistant_ordinal);
+            }
             self.thread_id = Some(saved.thread_id.clone());
             if !saved.thread_title.is_empty() {
                 self.thread_title = Some(saved.thread_title.clone());
@@ -1037,6 +1082,7 @@ impl AssistChatState {
             return None;
         }
         turn.activity.clear();
+        turn.change = None;
         match reason {
             R::Cancelled => turn.end = End::Stopped,
             R::TooLong | R::ModelAbsent => {
@@ -1260,6 +1306,7 @@ impl AssistChatState {
         let Some(session_id) = self.ensure_session(door, thread) else {
             return Outcome::refuse(&words::failed_notice(EN));
         };
+        self.branch_pending |= regenerate && self.thread_id.is_some();
         self.next_turn_id = self.next_turn_id.saturating_add(1);
         let turn_id = self.next_turn_id;
         for previous in &mut self.live_turns {
@@ -1278,6 +1325,7 @@ impl AssistChatState {
         self.too_long = false;
         self.live_turns.push(LiveTurn {
             turn_id,
+            saved_ordinal: None,
             question: question.clone(),
             attachments: attachments.clone(),
             text: String::new(),
@@ -1298,7 +1346,7 @@ impl AssistChatState {
                 session_id,
                 text: question,
                 tz: tz(door),
-                regenerate,
+                regenerate: self.branch_pending,
                 turn_id,
                 attachments,
                 detach: true,
@@ -1341,6 +1389,19 @@ impl AssistChatState {
         input: &Input,
     ) -> Option<Outcome> {
         let door = e.door;
+        if let Some(ordinal) = tag.strip_prefix("chat:branch:") {
+            let id = self.thread_id.as_deref()?;
+            let ordinal = ordinal.parse::<i64>().ok()?;
+            return Some(
+                match door.command_result(
+                    "thread.branch",
+                    &serde_json::json!({"id":id,"ordinal":ordinal}),
+                ) {
+                    Ok(value) => Outcome::push(&format!("chat/{}", value.get("id")?.as_str()?)),
+                    Err(error) => Outcome::refuse(&error.0),
+                },
+            );
+        }
         if let Some(index) = tag.strip_prefix("chat:fork:") {
             let seed = self.forks.get(index.parse::<usize>().ok()?)?;
             return Some(Outcome {
@@ -1559,8 +1620,15 @@ impl AssistChatState {
                 let attachments = std::mem::take(&mut self.picked);
                 let regenerate = match self.editing.take() {
                     Some(last) => {
+                        let saved = match last {
+                            Last::Vault => true,
+                            Last::Live(id) => self
+                                .live_turns
+                                .iter()
+                                .any(|t| t.turn_id == id && t.saved_ordinal.is_some()),
+                        };
                         self.drop_last(&last);
-                        true
+                        saved
                     }
                     None => false,
                 };
@@ -1645,7 +1713,7 @@ impl AssistChatState {
                     let turn = self.live_turns.iter().find(|t| t.turn_id == *id)?;
                     // A refused or stopped turn never reached the session's history, so it is
                     // asked again as it was; only an answered one is regenerated.
-                    (turn.end == End::Answered, turn.attachments.clone())
+                    (turn.saved_ordinal.is_some(), turn.attachments.clone())
                 }
                 Last::Vault if self.saved_image_missing => {
                     self.editing = Some(Last::Vault);
@@ -2301,6 +2369,7 @@ mod tests {
             session_id: Some(7),
             live_turns: vec![LiveTurn {
                 turn_id: 1,
+                saved_ordinal: None,
                 question: "Today?".into(),
                 attachments: Vec::new(),
                 text: String::new(),
@@ -2426,6 +2495,7 @@ mod tests {
             next_turn_id: 1,
             live_turns: vec![LiveTurn {
                 turn_id: 1,
+                saved_ordinal: None,
                 question: "Log $5 coffee".to_owned(),
                 attachments: Vec::new(),
                 text: String::new(),

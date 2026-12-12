@@ -423,7 +423,7 @@ fn the_action_verbs_and_the_system_verbs_are_the_vaults_verbs() {
     let actions: BTreeSet<&str> = ACTION_VERBS.into_iter().collect();
     let system: BTreeSet<&str> = SYSTEM_VERBS.into_iter().collect();
     assert_eq!(actions.len(), 90);
-    assert_eq!(system.len(), 23);
+    assert_eq!(system.len(), 24);
     assert!(
         actions.is_disjoint(&system),
         "a verb is an action's or a system's, never both"

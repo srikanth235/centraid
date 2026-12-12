@@ -240,13 +240,15 @@ impl RoomScreen for ChatRootRoom {
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         let mut blocks_out = Vec::new();
         let question = b.ui.search_term().trim().to_owned();
-        if !question.is_empty() {
+        let live = self.assist.has_live();
+        b.ui.search_private = live;
+        if !live && !question.is_empty() {
             blocks_out.push(blocks::prose(&fill(
                 &words::question_context(EN),
                 &[("question", &question)],
             )));
         }
-        let thread = thread_block(&mut self.assist, b, Vec::new(), false);
+        let thread = thread_block(&mut self.assist, b, Vec::new(), None);
         let setting_up = matches!(
             &thread.kind,
             Some(wire::room_block::Kind::ChatThread(chat)) if chat.setup.is_some()
@@ -292,6 +294,9 @@ impl RoomScreen for ChatRootRoom {
                         .map_or_else(|| THREADS.to_owned(), |id| format!("{THREADS_FROM}{id}")),
                 ),
             );
+        if live {
+            frame = frame.search(&mut b.sel, b.ui, &words::search_loaded(EN));
+        }
         if !setting_up {
             frame = frame.key(
                 &mut b.sel,
@@ -307,6 +312,15 @@ impl RoomScreen for ChatRootRoom {
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         match tag {
+            "chat:previous-match" => {
+                self.assist.find_offset = self.assist.find_offset.saturating_add(1);
+                return Outcome::default();
+            }
+            "chat:next-match" => {
+                self.assist.find_offset = self.assist.find_offset.saturating_sub(1);
+                return Outcome::default();
+            }
+            "chat:send" => e.ui.close_search(),
             "chat:home" if self.fork => {
                 return Outcome::pop();
             }
@@ -340,8 +354,9 @@ fn thread_block(
     assist: &mut AssistChatState,
     b: &mut Build<'_>,
     mut messages: Vec<wire::RoomChatMessage>,
-    earlier: bool,
+    history: Option<(&str, &mut ChatHistory)>,
 ) -> wire::RoomBlock {
+    let earlier = history.as_ref().is_some_and(|(_, history)| history.earlier);
     assist.prepare(b.door);
     messages.extend(assist.messages(&mut b.sel));
     assist.decorate(&mut b.sel, &mut messages);
@@ -363,20 +378,47 @@ fn thread_block(
                     .any(|m| m.text.to_lowercase().contains(&assist.find_text))
             })
             .collect();
-        let total = hits.len();
+        let loaded = hits.len();
+        let mut older_count = 0;
+        let mut older_pair = Vec::new();
+        if let Some((id, history)) = history
+            && earlier
+        {
+            match history.search_older(
+                b,
+                id,
+                &assist.find_text,
+                assist.find_offset.checked_sub(loaded),
+            ) {
+                Ok((count, pair)) => {
+                    older_count = count;
+                    older_pair = pair;
+                }
+                Err(_) => {
+                    intro = shared::read_failed(EN);
+                }
+            }
+        }
+        let total = loaded + older_count;
         assist.find_offset = assist.find_offset.min(total.saturating_sub(1));
         let n = total - assist.find_offset;
         messages = hits
             .into_iter()
             .rev()
             .nth(assist.find_offset)
-            .unwrap_or_default()
-            .to_vec();
+            .map_or(older_pair, <[_]>::to_vec);
+        for message in &mut messages {
+            if message.text.to_lowercase().contains(&assist.find_text) {
+                message.highlight = assist.find_text.clone();
+            }
+        }
         if let Some(reply) = messages.last_mut() {
-            intro = fill(
-                &words::match_position(EN),
-                &[("n", &n.to_string()), ("total", &total.to_string())],
-            );
+            if intro.is_empty() {
+                intro = fill(
+                    &words::match_position(EN),
+                    &[("n", &n.to_string()), ("total", &total.to_string())],
+                );
+            }
             if n > 1 {
                 reply.reply_chips.push(message_action(
                     &mut b.sel,
@@ -395,7 +437,7 @@ fn thread_block(
                     "chat:next-match".to_owned(),
                 ));
             }
-        } else {
+        } else if intro.is_empty() {
             intro = words::no_loaded(EN);
         }
     }
@@ -413,8 +455,9 @@ fn thread_block(
             composer,
             setup,
             banner,
+            searching: !assist.find_text.is_empty(),
             latest_label: words::latest(EN),
-            earlier: earlier.then(|| {
+            earlier: (earlier && assist.find_text.is_empty()).then(|| {
                 message_action(
                     &mut b.sel,
                     "chat/earlier",
@@ -819,9 +862,119 @@ struct ChatHistory {
     attachments: BTreeMap<i64, Vec<reads::MessageAttachmentRow>>,
     pages: usize,
     earlier: bool,
+    search: Option<OlderMatches>,
+}
+
+struct OlderMatches {
+    query: String,
+    ranges: Vec<(i64, i64)>,
+    selected: Vec<reads::MessageRow>,
 }
 
 impl ChatHistory {
+    // Keep only exchange boundaries for matches beyond the visible pages.
+    fn search_older(
+        &mut self,
+        b: &mut Build<'_>,
+        id: &str,
+        query: &str,
+        selected: Option<usize>,
+    ) -> Result<(usize, Vec<wire::RoomChatMessage>), super::door::Refused> {
+        let Some(oldest) = self.messages.front() else {
+            return Ok((0, Vec::new()));
+        };
+        let args = |before| Args::new().text("thread_id", id).int("before", before);
+        if self.search.as_ref().is_none_or(|s| s.query != query) {
+            let mut before = oldest.ordinal;
+            let mut ranges = Vec::new();
+            let mut end = before;
+            let mut hit = false;
+            loop {
+                let page = b.run(&reads::MESSAGES, &args(before))?;
+                for row in page.rows {
+                    hit |= row.outcome != "proposed" && row.text.to_lowercase().contains(query);
+                    if row.role == "user" {
+                        if hit {
+                            ranges.push((row.ordinal, end));
+                        }
+                        end = row.ordinal;
+                        hit = false;
+                    }
+                    before = row.ordinal;
+                }
+                if page.next.is_none() {
+                    break;
+                }
+            }
+            if hit {
+                ranges.push((before, end));
+            }
+            self.search = Some(OlderMatches {
+                query: query.into(),
+                ranges,
+                selected: Vec::new(),
+            });
+        }
+        let search = self.search.as_mut().expect("search populated");
+        let count = search.ranges.len();
+        let Some(&(start, end)) =
+            selected.and_then(|i| search.ranges.get(i.min(count.saturating_sub(1))))
+        else {
+            return Ok((count, Vec::new()));
+        };
+        if search
+            .selected
+            .first()
+            .is_none_or(|row| row.ordinal != start)
+        {
+            let mut rows = Vec::new();
+            let mut cursor = end;
+            while cursor > start {
+                let page = b.run(&reads::MESSAGES, &args(cursor))?;
+                let Some(last) = page.rows.last() else {
+                    break;
+                };
+                cursor = last.ordinal;
+                rows.extend(page.rows.into_iter().take_while(|row| row.ordinal >= start));
+            }
+            rows.reverse();
+            search.selected = rows;
+        }
+        let messages = search
+            .selected
+            .iter()
+            .map(|row| {
+                let key = format!("msg/{}", row.ordinal);
+                let mut actions = vec![message_action(
+                    &mut b.sel,
+                    &format!("{key}/copy"),
+                    &words::copy(EN),
+                    "Copy",
+                    format!("chat:copy:vault:{}", row.ordinal),
+                )];
+                if row.role == "assistant" && row.outcome != "proposed" {
+                    actions.push(super::chat_live::branch_action(
+                        &mut b.sel,
+                        &key,
+                        row.ordinal,
+                    ));
+                }
+                wire::RoomChatMessage {
+                    key,
+                    text: if row.outcome == "proposed" {
+                        String::new()
+                    } else {
+                        row.text.clone()
+                    },
+                    mine: row.role == "user",
+                    actions,
+                    ..Default::default()
+                }
+            })
+            .collect();
+        Ok((count, messages))
+    }
+
     fn load(
         &mut self,
         b: &mut Build<'_>,
@@ -840,7 +993,25 @@ impl ChatHistory {
         while self.pages < wanted && (self.pages == 0 || self.earlier) {
             let end = self.messages.front().map_or(before, |m| m.ordinal);
             let args = Args::new().text("thread_id", id).int("before", end);
-            let page = b.run(&reads::MESSAGES, &args)?;
+            let mut page = b.run(&reads::MESSAGES, &args)?;
+            // A lone question can shift a page boundary into the middle of an exchange.
+            if page.next.is_some()
+                && let Some(oldest) = page.rows.last()
+                && oldest.role == "assistant"
+            {
+                let prior = b.run(
+                    &reads::MESSAGES,
+                    &Args::new()
+                        .text("thread_id", id)
+                        .int("before", oldest.ordinal),
+                )?;
+                if prior.rows.first().is_some_and(|m| m.role == "user") {
+                    if prior.rows.len() == 1 && prior.next.is_none() {
+                        page.next = None;
+                    }
+                    page.rows.extend(prior.rows.into_iter().take(1));
+                }
+            }
             if let Some(oldest) = page.rows.last() {
                 let range = args.int("first", oldest.ordinal);
                 // Publish a page only after all of its parts have loaded, so Retry is safe.
@@ -856,6 +1027,7 @@ impl ChatHistory {
             for row in page.rows {
                 self.messages.push_front(row);
             }
+            self.search = None;
             self.earlier = page.next.is_some();
             self.pages += 1;
         }
@@ -929,10 +1101,8 @@ impl RoomScreen for ThreadDetailRoom {
             messages,
             cards,
             attachments,
-            earlier,
             ..
         } = &self.history;
-        let earlier = *earlier;
         self.stored = messages.back().map_or(0, |m| m.ordinal.saturating_add(1));
         self.last_question = messages
             .iter()
@@ -1161,6 +1331,13 @@ impl RoomScreen for ThreadDetailRoom {
                     "chat:retry:vault".to_owned(),
                 ));
             }
+            if msg.role == "assistant" && msg.outcome != "proposed" {
+                actions.push(super::chat_live::branch_action(
+                    &mut b.sel,
+                    &format!("msg/{}", msg.ordinal),
+                    msg.ordinal,
+                ));
+            }
             thread_messages.push(wire::RoomChatMessage {
                 key: format!("msg/{}", msg.ordinal),
                 mine: msg.role == "user",
@@ -1180,7 +1357,12 @@ impl RoomScreen for ThreadDetailRoom {
             .retain(|key, _| self.reveal_targets.contains_key(key));
 
         b.ui.search_private = true;
-        let blocks_out = vec![thread_block(&mut self.assist, b, thread_messages, earlier)];
+        let blocks_out = vec![thread_block(
+            &mut self.assist,
+            b,
+            thread_messages,
+            Some((&self.id, &mut self.history)),
+        )];
 
         let rename_item = blocks::menu_item(
             &mut b.sel,
@@ -1366,6 +1548,7 @@ impl RoomScreen for ThreadDetailRoom {
                     self.history
                         .messages
                         .iter()
+                        .chain(self.history.search.iter().flat_map(|s| s.selected.iter()))
                         .find(|m| m.ordinal == o)
                         .map(|m| m.text.clone())
                 })
@@ -1389,7 +1572,15 @@ impl RoomScreen for ThreadDetailRoom {
     }
 
     fn on_assist(&mut self, e: &mut Event<'_>, event: &wire::AssistEvent) -> Option<Outcome> {
-        self.assist.on_assist(e, event)
+        let outcome = self.assist.on_assist(e, event);
+        if outcome.is_some()
+            && let Some(id) = &self.assist.thread_id
+            && *id != self.id
+        {
+            self.id.clone_from(id);
+            self.invalidate_reads();
+        }
+        outcome
     }
 
     fn on_device(&mut self, e: &mut Event<'_>) -> Option<Outcome> {

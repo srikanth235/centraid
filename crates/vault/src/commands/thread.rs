@@ -139,6 +139,7 @@ fn save_turn_schema() -> &'static str {
           "properties": {
             "thread_id": { "type": "string", "minLength": 1 },
             "replace_last": { "type": "boolean" },
+            "branch_last": { "type": "boolean" },
             "append_to": {"type":"integer","minimum":0},
             "scope_app": { "enum": scopes },
             "turn_context": { "type": ["string", "null"], "maxLength": 262_144 },
@@ -237,7 +238,13 @@ fn pre_thread_named(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 }
 
 fn pre_replace(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
-    if !replaces(ctx) {
+    let branch = ctx.input["branch_last"].as_bool().unwrap_or(false);
+    if branch && (replaces(ctx) || ctx.input.get("append_to").is_some()) {
+        return Ok(Some(
+            "A new chat cannot replace or extend an answer.".to_owned(),
+        ));
+    }
+    if !replaces(ctx) && !branch {
         return Ok(None);
     }
     let nothing = || Some("There is no earlier question to ask again.".to_owned());
@@ -415,6 +422,7 @@ struct TurnInput {
 struct SaveTurnInput {
     thread_id: Option<String>,
     replace_last: Option<bool>,
+    branch_last: Option<bool>,
     append_to: Option<i64>,
     scope_app: Option<String>,
     turn_context: Option<String>,
@@ -487,6 +495,99 @@ fn decode_turn_context(encoded: Option<&str>) -> Result<Option<Vec<u8>>> {
         .transpose()
 }
 
+const BRANCH_SCHEMA: &str = r#"{
+    "type":"object", "additionalProperties":false, "required":["id","ordinal"],
+    "properties":{"id":{"type":"string","minLength":1},"ordinal":{"type":"integer","minimum":0}}
+}"#;
+
+fn branch_unavailable() -> VaultError {
+    VaultError::InvalidInput {
+        name: "thread.branch".into(),
+        detail: "This answer is no longer available.".into(),
+    }
+}
+
+fn pre_branch(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
+    let id = ctx.required_str("id")?;
+    if let Some(reason) = unusable(ctx, id)? {
+        return Ok(Some(reason));
+    }
+    let end = ctx.input["ordinal"]
+        .as_i64()
+        .ok_or_else(branch_unavailable)?;
+    let valid: bool = ctx.connection().query_row(
+        "SELECT EXISTS(SELECT 1 FROM message WHERE thread_id=?1 AND ordinal=?2 AND role='assistant' AND outcome!='proposed')",
+        rusqlite::params![crate::id::parse_id_bytes(id)?, end], |row| row.get(0))?;
+    Ok((!valid).then(|| "This answer is no longer available.".to_owned()))
+}
+
+fn branch(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
+    let source = ctx.required_str("id")?;
+    let end = ctx.input["ordinal"]
+        .as_i64()
+        .ok_or_else(branch_unavailable)?;
+    let id = copy_through(ctx, source, end, None)?;
+    Ok(json!({"id":id}))
+}
+
+// Only copy the transcript. A checkpoint could remember future messages or confer Undo.
+fn copy_through(
+    ctx: &CommandCtx<'_, '_>,
+    source: &str,
+    end: i64,
+    first_question: Option<&str>,
+) -> Result<String> {
+    let conn = ctx.connection();
+    let src = crate::id::parse_id_bytes(source)?;
+    let title: String = conn.query_row(
+        "SELECT title FROM entity WHERE id=?1 AND deleted_at IS NULL",
+        [src],
+        |r| r.get(0),
+    )?;
+    let name = if end < 0 {
+        first_question.unwrap_or(&title)
+    } else {
+        &title
+    };
+    let name = name.trim_start_matches("Branch · ");
+    let id = ctx.insert_entity(Kind::Thread, &title_of(&format!("Branch · {name}")))?;
+    let dst = crate::id::parse_id_bytes(&id)?;
+    conn.execute(
+        "INSERT INTO thread (id,scope) SELECT ?2,scope FROM thread WHERE id=?1",
+        rusqlite::params![src, dst],
+    )?;
+    conn.execute("INSERT INTO message(thread_id,ordinal,role,text,outcome,refusal,notice,created_at,updated_at)
+        SELECT ?2,ordinal,role,text,outcome,refusal,notice,created_at,updated_at FROM message
+        WHERE thread_id=?1 AND ordinal<=?3 AND outcome IN ('sent','answered','stopped','refused')",
+        rusqlite::params![src,dst,end])?;
+    // Respect the proposal state-machine triggers without executing any action.
+    let mut stmt = conn.prepare(
+        "SELECT ordinal,outcome FROM message WHERE thread_id=?1 AND ordinal<=?2
+        AND outcome NOT IN ('sent','answered','stopped','refused') ORDER BY ordinal",
+    )?;
+    let mut rows = stmt.query(rusqlite::params![src, end])?;
+    while let Some(row) = rows.next()? {
+        let ordinal: i64 = row.get(0)?;
+        let outcome: String = row.get(1)?;
+        conn.execute("INSERT INTO message(thread_id,ordinal,role,text,outcome,refusal,notice,created_at,updated_at)
+            SELECT ?2,ordinal,role,text,'proposed',refusal,notice,created_at,updated_at FROM message
+            WHERE thread_id=?1 AND ordinal=?3", rusqlite::params![src,dst,ordinal])?;
+        let state = if outcome == "proposed" {
+            "dismissed"
+        } else {
+            &outcome
+        };
+        conn.execute(
+            "UPDATE message SET outcome=?3 WHERE thread_id=?1 AND ordinal=?2",
+            rusqlite::params![dst, ordinal, state],
+        )?;
+    }
+    conn.execute("INSERT INTO message_part(thread_id,ordinal,part,position,entity_id,form,label,thumb,qualifier)
+        SELECT ?2,ordinal,part,position,entity_id,form,label,thumb,qualifier FROM message_part WHERE thread_id=?1 AND ordinal<=?3",
+        rusqlite::params![src,dst,end])?;
+    Ok(id)
+}
+
 fn save_turn(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
     let input: SaveTurnInput = ctx.parse_input()?;
     let question = &input.turn.question;
@@ -495,6 +596,20 @@ fn save_turn(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
     let turn_context = decode_turn_context(input.turn_context.as_deref())?;
 
     let (thread_id, created) = match input.thread_id {
+        Some(existing) if input.branch_last.unwrap_or(false) => {
+            let (last, outcome) =
+                last_answer(connection, &existing)?.ok_or_else(branch_unavailable)?;
+            if input.append_to.is_some()
+                || input.replace_last.unwrap_or(false)
+                || !matches!(outcome.as_str(), "answered" | "stopped" | "refused")
+            {
+                return Err(branch_unavailable());
+            }
+            (
+                copy_through(ctx, &existing, last - 2, Some(&question.text))?,
+                true,
+            )
+        }
         Some(existing) => (existing, false),
         None => {
             let id = ctx.insert_entity(Kind::Thread, &title_of(&question.text))?;
@@ -507,7 +622,7 @@ fn save_turn(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
         }
     };
     let thread_bytes = crate::id::parse_id_bytes(&thread_id)?;
-    if !created && turn_context.is_some() {
+    if (!created || input.branch_last.unwrap_or(false)) && turn_context.is_some() {
         connection.execute(
             "UPDATE thread SET turn_context = ?2 WHERE id = ?1",
             rusqlite::params![thread_bytes, turn_context],
@@ -767,6 +882,17 @@ pub fn definitions() -> Vec<CommandDefinition> {
             // The settled line is what was said, like the turn it replaces.
             sealed_input: &["text", "turn_context"],
         },
+        CommandDefinition::plain(
+            "thread.branch",
+            "thread",
+            BRANCH_SCHEMA,
+            Idempotency::Once,
+            &[CommandCondition {
+                predicate: "the_answer_is_saved",
+                check: pre_branch,
+            }],
+            branch,
+        ),
         CommandDefinition::plain(
             "thread.rename",
             "thread",

@@ -53,6 +53,7 @@ pub struct Turned<'a> {
     pub key: &'a str,
     pub thread: Option<&'a str>,
     pub replace_last: bool,
+    pub branch_last: bool,
     pub append_to: Option<i64>,
     pub scope: Option<&'a str>,
     pub question: &'a str,
@@ -210,7 +211,9 @@ fn command_input(turned: &Turned<'_>, thread: Option<&str>, replace: bool) -> se
         if let Some(ordinal) = turned.append_to {
             input["append_to"] = ordinal.into();
         }
-        if replace {
+        if turned.branch_last {
+            input["branch_last"] = true.into();
+        } else if replace {
             input["replace_last"] = serde_json::json!(true);
         }
     } else if let Some(scope) = turned.scope
@@ -369,13 +372,10 @@ pub fn reopen(handle: &Handle, thread_id: &str) -> crate::error::Result<Option<R
         {
             SessionState::from_checkpoint(checkpoint)
         } else {
-            let history = vault.chat_history(thread_id, 2)?;
+            let history = vault.recent_chat_exchanges(thread_id, false)?;
             let recent_turns = history
                 .into_iter()
-                .map(|turn| RecentTurn {
-                    user: turn.question,
-                    assistant: turn.answer,
-                })
+                .map(|(user, assistant)| RecentTurn { user, assistant })
                 .collect();
             SessionState {
                 scope_app: scope.clone(),
@@ -449,6 +449,7 @@ mod tests {
                 key: "test-checkpoint-save-1",
                 thread: None,
                 replace_last: false,
+                branch_last: false,
                 append_to: None,
                 scope: Some("reminders"),
                 question: "What is due?",

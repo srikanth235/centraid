@@ -340,6 +340,39 @@ impl Vault {
         ))?.query_row([id],|r|Ok(ResumeThread{thread:thread_row(r)?,turn_context:r.get(5)?,last_reply:r.get(6)?})).optional()?))
     }
 
+    /// Reconstruct only the two most recent answered exchanges for a new branch.
+    /// Exclude the answer being retried. A branch inherits no live action state.
+    ///
+    /// # Errors
+    /// Returns a vault error if the messages cannot be read.
+    pub fn recent_chat_exchanges(
+        &self,
+        thread_id: &str,
+        skip_latest: bool,
+    ) -> Result<Vec<(String, String)>> {
+        let Some(id) = crate::id::try_parse_id_bytes(thread_id) else {
+            return Ok(Vec::new());
+        };
+        self.read(|connection| {
+            let mut stmt = connection.prepare(
+                "SELECT u.text, a.text FROM message a
+                 JOIN message u ON u.thread_id=a.thread_id AND u.ordinal=a.ordinal-1
+                 JOIN entity e ON e.id=a.thread_id AND e.deleted_at IS NULL
+                 WHERE a.thread_id=?1 AND u.role='user' AND a.role='assistant'
+                 AND a.outcome='answered' AND a.ordinal <=
+                    (SELECT MAX(ordinal) FROM message WHERE thread_id=?1 AND role='assistant') - ?2
+                 ORDER BY a.ordinal DESC LIMIT 2",
+            )?;
+            let mut rows = stmt
+                .query_map(rusqlite::params![id, i64::from(skip_latest)], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })?
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            rows.reverse();
+            Ok(rows)
+        })
+    }
+
     /// One chat and its messages, or `None` when there is no such chat or it is in the trash.
     ///
     /// # Errors

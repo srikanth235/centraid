@@ -714,7 +714,33 @@ fn history_opens_at_the_newest_pair_and_pages_back_across_the_old_limit() {
         );
         id = saved["thread_id"].as_str().unwrap().to_owned();
     }
-    let mut shown = open(&phone.handle, &format!("chat/{id}"), false);
+    let page = open(&phone.handle, &format!("chat/{id}"), true);
+    let search = first(tap(&phone.handle, page.instance, "search"));
+    let field = &search
+        .room
+        .as_ref()
+        .unwrap()
+        .search
+        .as_ref()
+        .unwrap()
+        .selector_id;
+    let result = first(crate::room_support::change_text(
+        &phone.handle,
+        search.instance,
+        field,
+        "question 17",
+    ));
+    let hit = thread(result.room.as_ref().unwrap());
+    assert_eq!(hit.messages.len(), 2);
+    assert_eq!(hit.messages[0].text, "Question 17");
+    assert_eq!(hit.messages[0].highlight, "question 17");
+    assert_eq!(hit.messages[1].key, "msg/35");
+    let branched = first(tap(&phone.handle, result.instance, "msg/35/branch"));
+    let branch = thread(branched.room.as_ref().unwrap());
+    assert_eq!(branch.messages.len(), 36);
+    assert_eq!(branch.messages[34].text, "Question 17");
+    assert_ne!(branched.room.unwrap().key, format!("chat/{id}"));
+    let mut shown = open(&phone.handle, &format!("chat/{id}"), true);
     for n in [50, 100, 150, 200, 202] {
         let history = thread(shown.room.as_ref().unwrap());
         assert_eq!(history.messages.len(), n);
@@ -773,6 +799,108 @@ fn history_opens_at_the_newest_pair_and_pages_back_across_the_old_limit() {
                 &history.earlier.unwrap().selector_id,
             ));
         }
+    }
+}
+
+#[test]
+fn search_in_a_live_chat_highlights_the_matching_exchange() {
+    use crate::room_support::first;
+    let mut phone = phone(true);
+    let _ = phone.open();
+    let ready = phone.facts(wire::AssistNetwork::Wifi).unwrap();
+    let first_turn = phone.ask(&ready, "Trip to Kochi");
+    let second = phone.ask(&first_turn, "A second question");
+    let search = first(phone.tap(second.instance, "search"));
+    let selector = &search
+        .room
+        .as_ref()
+        .unwrap()
+        .search
+        .as_ref()
+        .unwrap()
+        .selector_id;
+    let found = first(crate::room_support::change_text(
+        &phone.handle,
+        search.instance,
+        selector,
+        "KOCHI",
+    ));
+    let result = thread(found.room.as_ref().unwrap());
+    assert!(result.searching);
+    assert_eq!(result.messages.len(), 2);
+    assert_eq!(result.messages[0].highlight, "kochi");
+    assert_eq!(result.messages[0].text, "Trip to Kochi");
+}
+
+#[test]
+fn edit_starts_a_new_chat_and_continues_only_the_edited_version() {
+    let mut phone = phone(true);
+    let _ = phone.open();
+    let ready = phone.facts(wire::AssistNetwork::Wifi).unwrap();
+    let original = phone.ask(&ready, "Original wording");
+    let question = &thread(original.room.as_ref().unwrap()).messages[0];
+    let edit = crate::room_support::first(phone.tap(
+        original.instance,
+        &action(&question.actions, "Edit").selector_id,
+    ));
+    let edited = phone.ask(&edit, "Revised wording");
+    let _ = phone.ask(&edited, "Follow up");
+    let mut histories = phone
+        .handle
+        .with_vault(|v| {
+            let mut histories = Vec::new();
+            for chat in v.chat_threads(3)? {
+                histories.push(
+                    v.recent_chat_exchanges(&chat.thread_id, false)?
+                        .into_iter()
+                        .map(|(q, _)| q)
+                        .collect::<Vec<_>>(),
+                );
+            }
+            Ok(histories)
+        })
+        .unwrap();
+    histories.sort();
+    assert_eq!(
+        histories,
+        vec![
+            vec!["Original wording"],
+            vec!["Revised wording", "Follow up"]
+        ]
+    );
+}
+
+#[test]
+fn retry_preserves_the_original_as_a_separate_vault_chat() {
+    let mut phone = phone(true);
+    let _ = phone.open();
+    let ready = phone.facts(wire::AssistNetwork::Wifi).unwrap();
+    let first = phone.ask(&ready, "First question");
+    let second = phone.ask(&first, "Second question");
+    let original = phone.handle.with_vault(|v| Ok(v.chat_threads(2)?)).unwrap();
+    assert_eq!(original.len(), 1);
+    let retry = phone.tap(
+        second.instance,
+        &action(&answer(&second).actions, "Try again").selector_id,
+    );
+    let mut result = retry.shown.last().unwrap().clone();
+    phone.settle(&mut result);
+    let chats = phone.handle.with_vault(|v| Ok(v.chat_threads(2)?)).unwrap();
+    assert_eq!(chats.len(), 2);
+    assert!(chats.iter().any(|t| t.thread_id == original[0].thread_id));
+    for chat in chats {
+        let history = phone
+            .handle
+            .with_vault(|v| Ok(v.recent_chat_exchanges(&chat.thread_id, false)?))
+            .unwrap();
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0].0, "First question");
+        assert_eq!(history[1].0, "Second question");
+        let prefix = phone
+            .handle
+            .with_vault(|v| Ok(v.recent_chat_exchanges(&chat.thread_id, true)?))
+            .unwrap();
+        assert_eq!(prefix, history[..1]);
     }
 }
 
