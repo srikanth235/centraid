@@ -1,13 +1,12 @@
-//! The one tag picker (`organize/{ids}`): a search field, the existing tags with a check mark where
-//! the item wears them, and `Create “…”` last when nothing matches the typed words (case, accents
-//! and spaces ignored).
+//! The inline tag field: the add chip opens it in the item's own row, existing tags are suggested,
+//! Return or a pick adds and keeps it open, and `#` in a note's text suggests the same tags.
 
 use serde_json::json;
 
 use super::promise_support::{command, last, open, phone, rendered, send, tap, text_change};
 
 #[test]
-fn typing_filters_the_tags_and_offers_create_only_when_no_tag_is_the_word() {
+fn the_add_chip_opens_an_inline_field_whose_return_and_picks_tag_the_note_and_keep_it_open() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "tag-picker");
     let note = command(
@@ -26,43 +25,49 @@ fn typing_filters_the_tags_and_offers_create_only_when_no_tag_is_the_word() {
         "other",
     );
 
-    let shown = open(&handle, &format!("organize/{note}"));
+    let shown = open(&handle, &format!("notes/note/{note}"));
     let text = rendered(&shown);
-    assert!(text.contains("Café") && text.contains("work"), "{text}");
-    assert!(!text.contains("Create “"), "{text}");
-    assert!(!text.contains("organize/tag/new"), "{text}");
-
-    let field = "#field/tag-search";
-    assert!(text.contains(field), "{text}");
-    let shown = last(send(
-        &handle,
-        &shown,
-        text_change("field/tag-search", 1, "  CAFE "),
-    ));
+    assert!(text.contains("Café"), "{text}");
+    assert!(!text.contains("#field/tag-field"), "closed until asked: {text}");
+    let shown = last(send(&handle, &shown, tap("tag-field/open")));
     let text = rendered(&shown);
-    assert!(text.contains("Café") && !text.contains("work"), "{text}");
+    assert!(text.contains("#field/tag-field"), "{text}");
     assert!(
-        !text.contains("Create “"),
-        "one tag, however it is spelt: {text}"
+        text.contains("candidate \"work\"") && !text.contains("candidate \"Café\""),
+        "existing tags are suggested, worn ones are not: {text}"
     );
+    assert!(!text.contains("Create “"), "{text}");
 
     let shown = last(send(
         &handle,
         &shown,
-        text_change("field/tag-search", 2, "Road trip"),
+        text_change("field/tag-field", 1, "  Road trip "),
     ));
     let text = rendered(&shown);
     assert!(text.contains("Create “Road trip”"), "{text}");
-    let create = "organize/tag/create";
-    let shown = last(send(&handle, &shown, tap(create)));
+    let shown = last(send(&handle, &shown, tap("tag-field/return")));
+    let text = rendered(&shown);
+    assert!(text.contains("#field/tag-field"), "stays open: {text}");
+    assert!(text.contains("Road-trip") || text.contains("Road trip"), "{text}");
+
+    let shown = last(send(&handle, &shown, tap("tag-field:add:work")));
     let _ = rendered(&shown);
-    let tags = super::promise_support::read(
+    let body = super::promise_support::read(
         &handle,
-        &centraid_domain::apps::notes::NOTE_TAGS,
+        &centraid_domain::apps::notes::BY_ID,
         &centraid_domain::read::Args::new().text("id", &note),
+    )
+    .remove(0)
+    .body;
+    assert!(
+        body.contains("#Road-trip") && body.contains("#work") && body.contains("#Café"),
+        "{body}"
     );
-    let titles: Vec<String> = tags.into_iter().map(|tag| tag.title).collect();
-    assert!(titles.contains(&"Road trip".to_owned()), "{titles:?}");
+
+    let shown = open(&handle, &format!("organize/{note}"));
+    let text = rendered(&shown);
+    assert!(text.contains("#field/tag-field"), "{text}");
+    assert!(!text.contains("organize/tag/"), "no separate picker rows: {text}");
 }
 
 fn trigger(trigger: &str, query: &str) -> centraid_api_proto::core_v1::room_event::Kind {
@@ -111,7 +116,7 @@ fn typing_a_hash_in_a_note_suggests_tags_and_a_pick_writes_the_hash_tag() {
     assert!(text.contains("Create “ca f”"), "{text}");
 
     let shown = last(send(&handle, &shown, trigger("#", "ca")));
-    let shown = last(send(&handle, &shown, tap("suggest-tag/Café")));
+    let shown = last(send(&handle, &shown, tap("suggest-tag:Café")));
     let _ = rendered(&shown);
     let body = super::promise_support::read(
         &handle,

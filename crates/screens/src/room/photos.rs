@@ -1888,36 +1888,8 @@ impl RoomScreen for PhotoViewer {
             if !kept_in.is_empty() {
                 details_blocks.push(blocks::inline_facts(kept_in));
             }
-            if let Ok(labels) = b.run(
-                &centraid_domain::apps::notes::NOTE_TAGS,
-                &Args::new().text("id", &self.id),
-            ) {
-                let organize =
-                    Handler::Open(super::organize::route(std::slice::from_ref(&self.id)));
-                let titles: Vec<&str> = labels.rows.iter().map(|tag| tag.title.as_str()).collect();
-                let chips = titles
-                    .iter()
-                    .map(|title| blocks::chip(title, wire::RoomTone::Neutral))
-                    .collect();
-                let add = blocks::action(
-                    &mut b.sel,
-                    "fact/labels/add",
-                    &words::tag_add(EN),
-                    "Plus",
-                    organize,
-                );
-                let spoken = if titles.is_empty() {
-                    words::fact_tags(EN)
-                } else {
-                    format!("{}: {}", words::fact_tags(EN), titles.join(" · "))
-                };
-                details_blocks.push(blocks::tags(
-                    &mut b.sel,
-                    "fact/labels",
-                    chips,
-                    Some(add),
-                    &spoken,
-                ));
+            if let Ok(block) = super::organize::tag_block(b, std::slice::from_ref(&self.id), false) {
+                details_blocks.push(block);
             }
             if let Ok(att) = b.run(
                 &entity_reads::ATTACHMENTS,
@@ -2207,6 +2179,9 @@ impl RoomScreen for PhotoViewer {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(outcome) = super::organize::tag_on(e, std::slice::from_ref(&self.id), tag) {
+            return outcome;
+        }
         if tag == "photo:page"
             && let Input::Canvas(wire::room_canvas_event::Kind::PhotoPage(page)) = input
         {

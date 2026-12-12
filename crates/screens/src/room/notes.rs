@@ -2025,34 +2025,15 @@ fn about_chips(b: &mut Build<'_>, note: &reads::NoteDetail) -> Vec<wire::RoomChi
         .collect()
 }
 
-/// The note's tags, each with its remove, then the chip that adds one.
-fn tag_chips(b: &mut Build<'_>, id: &str) -> Vec<wire::RoomChip> {
-    let tags = b
-        .run(&reads::NOTE_TAGS, &Args::new().text("id", id))
-        .map(|answer| answer.rows)
-        .unwrap_or_default();
-    let mut chips: Vec<wire::RoomChip> = tags
-        .into_iter()
-        .map(|tag| {
-            let mut chip = blocks::chip(&tag.title, wire::RoomTone::Neutral);
-            chip.remove_selector_id = b.sel.on(
-                format!("editor/tag/{}/remove", tag.id),
-                Handler::Act(Act::new(
-                    "tag.remove",
-                    json!({ "ids": [id], "label": tag.title }),
-                )),
-            );
-            chip
-        })
-        .collect();
-    let mut add = blocks::chip(&shared::add_tag(EN), wire::RoomTone::Neutral);
-    add.icon = "Plus".to_owned();
-    add.selector_id = b.sel.on(
-        "editor/tag/add",
-        Handler::Open(super::organize::route(&[id])),
-    );
-    chips.push(add);
-    chips
+/// The note's tags, each with its remove, then the add chip or the inline field.
+fn note_tags(b: &mut Build<'_>, id: &str) -> Option<wire::RoomTags> {
+    match super::organize::tag_block(b, &[id.to_owned()], false) {
+        Ok(wire::RoomBlock {
+            kind: Some(wire::room_block::Kind::Tags(tags)),
+            ..
+        }) => Some(tags),
+        _ => None,
+    }
 }
 
 /// The journal day and mood, else the notebook the note is in.
@@ -2157,6 +2138,7 @@ impl RoomScreen for NoteEditor {
         let mut counts = MenuCounts::default();
         let mut subtitle: Option<String> = None;
         let mut chips = Vec::new();
+        let mut tags: Option<wire::RoomTags> = None;
         let mut edited: Option<String> = None;
         let mut assets_blocks = Vec::new();
         let mut footer_blocks = Vec::new();
@@ -2196,7 +2178,7 @@ impl RoomScreen for NoteEditor {
             starred = note.starred;
             subtitle = editor_when(b, &note);
             chips = about_chips(b, &note);
-            chips.extend(tag_chips(b, &id));
+            tags = note_tags(b, &id);
             edited = Some(super::timeline::edited_when(b.door, &note.updated_at));
             let arrived_label = note.arrived_label;
 
@@ -2288,7 +2270,7 @@ impl RoomScreen for NoteEditor {
 
         let mut suggest = self.trigger.clone().map(|(trig, query)| {
             if trig == "#" {
-                super::mention::tag_sheet(b, query)
+                super::mention::tag_sheet(b, query, "suggest-tag:", &[])
             } else {
                 super::mention::sheet(b, "suggest", trig, query)
             }
@@ -2351,6 +2333,7 @@ impl RoomScreen for NoteEditor {
             rich,
             body_only: false,
             chips,
+            tags,
             starred,
             missing_label,
             missing_action,
@@ -2448,7 +2431,7 @@ impl RoomScreen for NoteEditor {
                                     &mut b.sel,
                                     "header/menu/tags",
                                     &words::menu_tags(EN),
-                                    Handler::Open(super::organize::route(&[id])),
+                                    Handler::Tag("tag-field:open".to_owned()),
                                 ),
                                 "Tag",
                                 counts.tags,
@@ -2503,6 +2486,11 @@ impl RoomScreen for NoteEditor {
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         if let Some(outcome) = super::export::handle(e, tag, input) {
+            return outcome;
+        }
+        if let Some(id) = self.id.clone()
+            && let Some(outcome) = super::organize::tag_on(e, &[id], tag)
+        {
             return outcome;
         }
         if tag == "editor" {

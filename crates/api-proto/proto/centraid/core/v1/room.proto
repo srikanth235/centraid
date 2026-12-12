@@ -320,6 +320,11 @@ message RoomTags {
   repeated RoomChip chips = 2;
   RoomAction add = 3;
   string a11y_label = 4;
+  // The field that stands where the dashed add chip was while the member is adding a tag: the chips
+  // stay, the field follows them with its suggestion list, Return or a pick adds and keeps it open.
+  RoomField input = 5;
+  // Tapped when the open field loses focus.
+  string close_selector_id = 6;
 }
 
 // CHAT'S CONVERSATION (`PartChatThread.dc.html`), a dedicated view: the member's words in ink
@@ -1870,7 +1875,7 @@ message RoomNoteEditor {
   repeated RoomRichLine rich = 11;
   // The words alone, with no title line (a text document, whose name is its file's).
   bool body_only = 12;
-  // Context chips precede the title; actionable tag chips follow it.
+  // Context chips precede the title.
   repeated RoomChip chips = 13;
   // A star leads the line under the title.
   bool starred = 14;
@@ -1882,6 +1887,8 @@ message RoomNoteEditor {
   // while the caret is inside it and no suggestion list is up.
   uint32 missing_start = 17;
   uint32 missing_end = 18;
+  // The note's tags after its title, with the inline field that adds one.
+  RoomTags tags = 19;
 }
 
 enum RoomChartMark {

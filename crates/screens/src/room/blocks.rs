@@ -1114,6 +1114,28 @@ pub fn tags(
         chips,
         add,
         a11y_label: a11y_label.to_owned(),
+        input: None,
+        close_selector_id: String::new(),
+    }))
+}
+
+/// An item's tags with the inline field open where the add chip was.
+#[must_use]
+pub fn tags_open(
+    sel: &mut Sel,
+    id: &str,
+    chips: Vec<wire::RoomChip>,
+    input: wire::RoomField,
+    close_selector_id: &str,
+    a11y_label: &str,
+) -> wire::RoomBlock {
+    block(B::Tags(wire::RoomTags {
+        selector_id: sel.anchor(id),
+        chips,
+        add: None,
+        a11y_label: a11y_label.to_owned(),
+        input: Some(input),
+        close_selector_id: close_selector_id.to_owned(),
     }))
 }
 

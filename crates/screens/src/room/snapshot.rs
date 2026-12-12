@@ -995,20 +995,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 ],
             );
         }
-        B::Tags(tags) => {
-            out.line(
-                depth,
-                "tags",
-                &[
-                    ("", sel(&tags.selector_id)),
-                    ("", chips_of(&tags.chips)),
-                    ("a11y", q(&tags.a11y_label)),
-                ],
-            );
-            if let Some(add) = &tags.add {
-                action_of(out, depth + 1, "add", add);
-            }
-        }
+        B::Tags(tags) => tags_of(out, depth, tags),
         B::Actions(pills) => {
             out.line(depth, "actions", &[("stacked", set(pills.stacked))]);
             for action in &pills.actions {
@@ -1564,6 +1551,9 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             if let Some(suggest) = &editor.suggest {
                 suggest_of(out, depth + 1, suggest);
             }
+            if let Some(tags) = &editor.tags {
+                tags_of(out, depth + 1, tags);
+            }
             for asset in &editor.assets {
                 media_of(out, depth + 1, asset);
             }
@@ -1755,6 +1745,25 @@ fn rich_of(out: &mut Out, depth: usize, lines: &[wire::RoomRichLine]) {
                 ],
             );
         }
+    }
+}
+
+fn tags_of(out: &mut Out, depth: usize, tags: &wire::RoomTags) {
+    out.line(
+        depth,
+        "tags",
+        &[
+            ("", sel(&tags.selector_id)),
+            ("", chips_of(&tags.chips)),
+            ("a11y", q(&tags.a11y_label)),
+            ("close", sel(&tags.close_selector_id)),
+        ],
+    );
+    if let Some(add) = &tags.add {
+        action_of(out, depth + 1, "add", add);
+    }
+    if let Some(input) = &tags.input {
+        field_of(out, depth + 1, input);
     }
 }
 

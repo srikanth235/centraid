@@ -3601,6 +3601,22 @@
       "x": 3760,
       "y": 29520
     },
+    "NoteTagField.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "2 · A note, the inline tag field",
+      "w": 390,
+      "x": 6020,
+      "y": 15080
+    },
+    "NoteTagFieldDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "2 · A note, the inline tag field · dark",
+      "w": 390,
+      "x": 6020,
+      "y": 15080
+    },
     "NoteTagSuggest.dc.html": {
       "h": 844,
       "page": "light",
@@ -3924,7 +3940,7 @@
     "OrganizePicker.dc.html": {
       "h": 844,
       "page": "light",
-      "title": "2 · Move or tag selected items",
+      "title": "2 · Move or tag selected items, tags inline",
       "w": 390,
       "x": 1410,
       "y": 3480
@@ -3932,7 +3948,7 @@
     "OrganizePickerDark.dc.html": {
       "h": 844,
       "page": "dark",
-      "title": "2 · Move or tag selected items · dark",
+      "title": "2 · Move or tag selected items, tags inline · dark",
       "w": 390,
       "x": 1410,
       "y": 3480
@@ -7058,6 +7074,7 @@
     "NoteMention.dc.html",
     "NoteMentionDocked.dc.html",
     "NoteTagSuggest.dc.html",
+    "NoteTagField.dc.html",
     "NotesSearch.dc.html",
     "NotesSelection.dc.html",
     "NotesNotebooks.dc.html",

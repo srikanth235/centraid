@@ -61,7 +61,12 @@ pub fn field_sheet_in(
 
 /// The suggestion list of a `#` being typed: the tags that start with, then contain, the query,
 /// then `Create “query”` when no tag is the query itself. Each row taps `suggest-tag:{label}`.
-pub fn tag_sheet(b: &mut Build<'_>, query: String) -> wire::RoomNoteMentionSuggest {
+pub fn tag_sheet(
+    b: &mut Build<'_>,
+    query: String,
+    pick: &str,
+    skip: &[String],
+) -> wire::RoomNoteMentionSuggest {
     let wanted = fold_label(&query);
     let (tags, unavailable) = match b.run(&centraid_domain::apps::notes::TAGS, &Args::new()) {
         Ok(answer) => (answer.rows, String::new()),
@@ -71,6 +76,9 @@ pub fn tag_sheet(b: &mut Build<'_>, query: String) -> wire::RoomNoteMentionSugge
     let (mut starts, mut contains) = (Vec::new(), Vec::new());
     for tag in tags {
         let folded = fold_label(&tag.title);
+        if skip.contains(&folded) {
+            continue;
+        }
         if folded.starts_with(&wanted) {
             starts.push(tag.title);
         } else if folded.contains(&wanted) {
@@ -83,8 +91,8 @@ pub fn tag_sheet(b: &mut Build<'_>, query: String) -> wire::RoomNoteMentionSugge
         .into_iter()
         .map(|title| wire::RoomNoteMentionCandidate {
             selector_id: b.sel.on(
-                format!("suggest-tag/{title}"),
-                Handler::Tag(format!("suggest-tag:{title}")),
+                format!("{pick}{title}"),
+                Handler::Tag(format!("{pick}{title}")),
             ),
             noun: String::new(),
             icon: "Tag".to_owned(),
@@ -95,8 +103,8 @@ pub fn tag_sheet(b: &mut Build<'_>, query: String) -> wire::RoomNoteMentionSugge
     if !wanted.is_empty() && !exact {
         candidates.push(wire::RoomNoteMentionCandidate {
             selector_id: b.sel.on(
-                "suggest-tag/create",
-                Handler::Tag(format!("suggest-tag:{query}")),
+                format!("{pick}{query}"),
+                Handler::Tag(format!("{pick}{query}")),
             ),
             noun: String::new(),
             icon: "Plus".to_owned(),
