@@ -152,6 +152,7 @@ final class PhotoGridTests: XCTestCase {
                 Task { @MainActor in capture.record(selector: selector, page: index) }
             },
             photoPaths: nil,
+            photoTilePaths: nil,
             videoPath: nil,
             documentFile: nil,
             photoScope: "slideshow-test"

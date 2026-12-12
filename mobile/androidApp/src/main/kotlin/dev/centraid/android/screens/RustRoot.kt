@@ -286,6 +286,7 @@ internal class RustRoot {
                 resolve = { refs -> roomClient.resolvePhotoPaths(photoScopeKey, refs) },
                 documentFile = roomClient::documentFile,
                 coversResolver = { refs -> roomClient.resolvePhotoPaths(photoScopeKey, refs, supersedes = false) },
+                tileResolver = { refs -> roomClient.resolvePhotoPaths(photoScopeKey, refs, tile = true) },
                 resolveVideo = { ref ->
                     roomClient.resolvePhotoPaths(
                         photoScopeKey,

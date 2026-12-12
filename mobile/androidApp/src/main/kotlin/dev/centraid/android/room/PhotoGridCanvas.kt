@@ -119,9 +119,13 @@ internal data class RoomPhotoContentResolver(
     /** A strip's covers: resolved beside the grid's thumbs and another strip's, none cancelling the others; null uses [resolve]. */
     val coversResolver: (suspend (List<String>) -> Map<String, String>)? = null,
     val documentFile: suspend (String) -> String? = { null },
+    /** The grid's tiles: a restore's stand-in is the thumbnail, not the preview; null uses [resolve]. */
+    val tileResolver: (suspend (List<String>) -> Map<String, String>)? = null,
     val resolve: suspend (List<String>) -> Map<String, String>,
 ) {
     suspend fun resolveCovers(refs: List<String>): Map<String, String> = (coversResolver ?: resolve)(refs)
+
+    suspend fun resolveTiles(refs: List<String>): Map<String, String> = (tileResolver ?: resolve)(refs)
 }
 
 internal val LocalRoomPhotoContentResolver = staticCompositionLocalOf {
@@ -220,9 +224,13 @@ internal fun PhotoGridCanvas(
     val coming = remember(grid.sections, viewer) { comingRefs(grid) }
     var resolvedPaths by remember(resolver.scopeKey) { mutableStateOf<Map<String, String>>(emptyMap()) }
     var resolvedComing by remember(resolver.scopeKey) { mutableStateOf<Set<String>>(emptySet()) }
-    LaunchedEffect(resolver.scopeKey, refs, coming) {
+    var resolvedInViewer by remember(resolver.scopeKey) { mutableStateOf(viewer != null) }
+    LaunchedEffect(resolver.scopeKey, refs, coming, viewer != null) {
         val wanted = refs.toHashSet()
-        val landed = resolvedComing - coming
+        // A tile's stand-in is the thumbnail and the viewer's the preview, so a stand-in resolved in one
+        // is asked for again in the other.
+        val landed = if (resolvedInViewer != (viewer != null)) resolvedComing else resolvedComing - coming
+        resolvedInViewer = viewer != null
         resolvedPaths.filterKeys { it !in wanted || it in landed }.values.distinct().forEach { path ->
             clearContentImageCachePath(resolver.scopeKey, path)
         }
@@ -354,7 +362,7 @@ internal fun PhotoGridCanvas(
                     if (resolver.scopeKey.isEmpty()) return@collect
                     val missing = visibleRefs.filterNot(resolvedPaths::containsKey)
                     if (missing.isNotEmpty()) {
-                        val resolved = resolver.resolve(missing)
+                        val resolved = resolver.resolveTiles(missing)
                         resolvedPaths = resolvedPaths + resolved.filterKeys { it in missing }
                     }
                 }

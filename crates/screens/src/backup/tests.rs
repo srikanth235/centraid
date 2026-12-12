@@ -2213,6 +2213,22 @@ fn the_page_names_where_the_backup_stands_in_one_condition() {
 }
 
 #[test]
+fn a_device_row_says_when_it_was_reached_in_amber_only_once_it_is_stale() {
+    let row_seen = |at: i64| {
+        let mut device = home_laptop();
+        device.last_seen_ms = at;
+        Page::open(status(vec![device])).data().destinations[0].attention
+    };
+    assert!(
+        !row_seen(NOW - 2 * DAY),
+        "two days is the boards' grey \"Reached 2 days ago\""
+    );
+    assert!(!row_seen(NOW - STALE_MS));
+    assert!(row_seen(NOW - STALE_MS - 1));
+    assert!(row_seen(0));
+}
+
+#[test]
 fn a_backup_device_that_has_not_answered_says_when_it_last_did_and_what_to_check() {
     use wire::BackupClass as C;
     use wire::WaitReason as W;

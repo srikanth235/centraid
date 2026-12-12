@@ -6,6 +6,7 @@ struct RoomCallbacks {
     let scrolled: (String, UInt32) -> Void
     let canvas: (Centraid_Core_V1_RoomCanvasEvent) -> Void
     let photoPaths: (@MainActor ([String]) async -> [String: PhotoContentLocation])?
+    let photoTilePaths: (@MainActor ([String]) async -> [String: PhotoContentLocation])?
     let videoPath: (@MainActor (String) async -> String?)?
     let documentFile: (@MainActor (String) async -> String?)?
     let photoScope: String

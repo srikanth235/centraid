@@ -234,6 +234,7 @@ struct RoomView: View {
                 store.sendCanvas(instance: shown.instance, event: event)
             },
             photoPaths: { refs in await store.photoContentPaths(refs, instance: shown.instance) },
+            photoTilePaths: { refs in await store.photoContentPaths(refs, instance: shown.instance, tile: true) },
             videoPath: { ref in await store.photoVideoPath(ref, instance: shown.instance) },
             documentFile: { hash in await store.documentFile(hash) },
             photoScope: "\(store.photoContentScope.uuidString):\(shown.instance)"

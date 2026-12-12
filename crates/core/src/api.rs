@@ -31,7 +31,12 @@ pub fn content_urls(vault: &Vault, request: &wire::ContentUrlRequest) -> Result<
                 &reference.owner_id
             };
             let found = if reference.picture {
-                vault.picture_location(asked)?
+                let size = if reference.tile {
+                    centraid_vault::blob::PictureSize::Tile
+                } else {
+                    centraid_vault::blob::PictureSize::Full
+                };
+                vault.picture_location(asked, size)?
             } else {
                 vault.content_location(asked)?
             };

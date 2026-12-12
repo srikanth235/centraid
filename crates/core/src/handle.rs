@@ -5187,6 +5187,7 @@ mod tests {
             owner_type: "photo".to_owned(),
             owner_id: output["id"].as_str().expect("a photograph id").to_owned(),
             picture: false,
+            tile: false,
         };
         let locate = || {
             let Some(wire::response::Kind::ContentUrls(urls)) = scratch
