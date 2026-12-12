@@ -52,6 +52,10 @@ fn the_add_chip_opens_an_inline_field_whose_return_and_picks_tag_the_note_and_ke
     let text = rendered(&shown);
     assert!(text.contains("#field/tag-field"), "stays open: {text}");
     assert!(
+        text.contains("#field/tag-field  rev=2") && !text.contains("Road trip\"\n"),
+        "the field is emptied for the next tag: {text}"
+    );
+    assert!(
         text.contains("Road-trip") || text.contains("Road trip"),
         "{text}"
     );

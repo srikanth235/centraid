@@ -198,7 +198,9 @@ pub fn tag_on(e: &mut Event<'_>, ids: &[String], tag: &str) -> Option<Outcome> {
     let act = Act::new("tag.add", json!({ "ids": ids, "label": label }));
     Some(match e.door.act(&act) {
         Ok(done) => {
-            e.ui.fields.reset(TAG_FIELD, "");
+            if let Some(field) = e.ui.fields.get_mut(TAG_FIELD) {
+                field.set("");
+            }
             Outcome::done(&done.sentence, done.undo)
         }
         Err(refused) => Outcome::refuse(&refused.0),
