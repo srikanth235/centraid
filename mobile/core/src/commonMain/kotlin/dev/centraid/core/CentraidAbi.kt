@@ -45,7 +45,7 @@ internal sealed interface AbiOpen {
  * JSON and
  * not protobuf because a configuration is read once at startup by a
  * human-written call site and being able to log it verbatim is worth more than
- * the encoding (`crates/core-ffi/README.md`).
+ * the encoding.
  *
  * **`role` and `gateway` are gone** (#1029 §1). This comment documented a
  * `gateway` key that `crates/core-ffi` never read — it was removed from the ABI

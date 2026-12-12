@@ -1153,7 +1153,11 @@ fn match_tombstone(
             .collect::<rusqlite::Result<Vec<_>>>()?;
         matched.extend(rows);
     }
-    Ok((matched.len() == 1).then(|| matched.into_iter().next().unwrap()))
+    Ok(if matched.len() == 1 {
+        matched.into_iter().next()
+    } else {
+        None
+    })
 }
 
 /// Whether the member changed any field the source last stated of a row.

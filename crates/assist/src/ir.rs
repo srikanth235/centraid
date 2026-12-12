@@ -539,7 +539,7 @@ pub fn build_proposal_fields(
                         );
                         (String::new(), true, true, q, opts)
                     }
-                    Some(SlotValue::HandleList(list))
+                    Some(value @ SlotValue::HandleList(list))
                         if list.iter().any(|h| matches!(h, Handle::Ambiguous(_))) =>
                     {
                         let first_amb = list.iter().enumerate().find_map(|(i, h)| {
@@ -561,13 +561,7 @@ pub fn build_proposal_fields(
                         } else {
                             (slot_prompt(kind, &fc.name).to_owned(), Vec::new())
                         };
-                        (
-                            display_slot_value(bound.unwrap(), state),
-                            true,
-                            true,
-                            q,
-                            opts,
-                        )
+                        (display_slot_value(value, state), true, true, q, opts)
                     }
                     Some(val) => (
                         display_slot_value(val, state),

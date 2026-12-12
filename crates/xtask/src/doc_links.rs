@@ -1,48 +1,3 @@
-//! `doc-links` — every relative link, in-repo anchor, and backticked repository path in the
-//! repository's markdown resolves (Q-1005-1, the owner's ruling of 2026-10-15).
-//!
-//! "Docs are load-bearing: stale docs are bugs, broken internal links are
-//! bugs" — and the second half is decidable, so it is a gate.
-//!
-//! **What it checks.** For each tracked markdown file, outside the two trees
-//! below: every inline link, image and reference definition, and every `href`
-//! or `src` in embedded HTML, that is not an external URL. The file part must
-//! be a file or directory git knows about; the `#fragment` part, when the target
-//! is markdown, must be a heading's GitHub slug or an explicit `id`/`name`.
-//! Backticked repo-rooted and crate-relative paths (for example
-//! `crates/core/src/lib.rs` or `src/lib.rs` in a crate README) must also name a file or directory
-//! git knows about; trailing line-number citations are allowed. Bare `reports/...` paths denote
-//! generated local or CI evidence and are not repository-file citations. Explicit Markdown links
-//! to report paths are still checked. A `(target)` mark permits a not-yet-built path. Documents
-//! whose first lines identify them as historical are retained as records and their backticked
-//! path citations are not required to match today's tree. Backticked path examples inside
-//! security skills copied verbatim from upstream are interpreted using the generated security
-//! `INDEX.md` provenance; their Markdown links remain checked.
-//! Files are taken from `git ls-files` (tracked, plus untracked and not
-//! ignored), not from the disk: a link to a file git ignores resolves on this
-//! machine and 404s everywhere else, and a case difference resolves on macOS
-//! and breaks on Linux.
-//!
-//! **What it does not check.** The network: `http:`, `https:`, `mailto:` and
-//! every other scheme are skipped, so the step is fast and cannot flake. Line
-//! anchors (`#L10`) and fragments into non-markdown files are skipped, since
-//! GitHub resolves those in the browser. Reference-style *uses* (`[text][ref]`)
-//! are not matched against their definitions; the definition's destination is
-//! checked. There is deliberately **no narration tripwire** — the second half of
-//! the docs doctrine, "history is cited, never narrated", is a judgement that
-//! cannot be decided by a scanner, and a scanner that tries trains authors to
-//! phrase around it. It stays a reviewer's principle.
-//!
-//! **What it skips, and why.** Only the append-only record, where a finding
-//! could never be fixed: `QUALITY.md`'s "Resolved" section. Backticked paths in
-//! verbatim security skill copies are also not local citations: the generated
-//! security index records their upstream repository and commit. Links in those
-//! skills are still checked, including links rewritten to upstream URLs.
-//!
-//! None of this is an allowlist of findings. Links *into* a frozen section are
-//! still checked, and every skip is named in the step's own line so it is not
-//! mistaken for a sweep that silently covers less than it says.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
@@ -53,105 +8,6 @@ use anyhow::{Context as _, Result, anyhow};
 
 /// A path component that marks a build or dependency tree, never documentation.
 const SKIPPED_COMPONENTS: [&str; 4] = ["node_modules", "target", ".git", "dist"];
-
-/// What the check does not read, because the repository forbids editing it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Exclusions {
-    /// `frozen-files` globs: every matching file is skipped.
-    pub frozen_files: Vec<String>,
-    /// `frozen-section` rows: `(file, heading)`. The links under that heading
-    /// are skipped; the rest of the file is checked.
-    pub frozen_sections: Vec<(String, String)>,
-}
-
-impl Exclusions {
-    /// Nothing is frozen today.
-    pub fn builtin() -> Self {
-        Self {
-            frozen_files: Vec::new(),
-            frozen_sections: Vec::new(),
-        }
-    }
-
-    fn skips_file(&self, path: &str) -> bool {
-        self.frozen_files
-            .iter()
-            .any(|glob| glob_matches(glob, path))
-    }
-
-    /// The 1-based line ranges of `file`'s frozen sections: from the heading to
-    /// the line before the next heading of the same or a higher level.
-    fn frozen_lines(&self, file: &str, text: &str) -> Vec<(usize, usize)> {
-        let wanted: Vec<&str> = self
-            .frozen_sections
-            .iter()
-            .filter(|(name, _)| name == file)
-            .map(|(_, heading)| heading.as_str())
-            .collect();
-        if wanted.is_empty() {
-            return Vec::new();
-        }
-        let lines = prose_lines(text);
-        let mut ranges = Vec::new();
-        for (position, (number, line)) in lines.iter().enumerate() {
-            let Some(title) = atx_heading(line) else {
-                continue;
-            };
-            if !wanted.contains(&inline_text(title).trim()) {
-                continue;
-            }
-            let level = line.trim_start().chars().take_while(|c| *c == '#').count();
-            let end = lines[position + 1..]
-                .iter()
-                .find(|(_, next)| {
-                    atx_heading(next).is_some()
-                        && next.trim_start().chars().take_while(|c| *c == '#').count() <= level
-                })
-                .map_or(usize::MAX, |(next_number, _)| next_number - 1);
-            ranges.push((*number, end));
-        }
-        ranges
-    }
-
-    /// What the step's line says it did not read.
-    pub fn describe(&self) -> String {
-        let mut parts: Vec<String> = self.frozen_files.clone();
-        parts.extend(
-            self.frozen_sections
-                .iter()
-                .map(|(file, heading)| format!("{file} § {heading}")),
-        );
-        parts.join(", ")
-    }
-}
-
-/// `*` within a path segment, and a `**` segment for any depth.
-fn glob_matches(pattern: &str, path: &str) -> bool {
-    fn segments(pattern: &[&str], path: &[&str]) -> bool {
-        match (pattern.first(), path.first()) {
-            (None, None) => true,
-            (Some(&"**"), _) => {
-                segments(&pattern[1..], path) || (!path.is_empty() && segments(pattern, &path[1..]))
-            }
-            (Some(pat), Some(part)) => {
-                wildcard(pat.as_bytes(), part.as_bytes()) && segments(&pattern[1..], &path[1..])
-            }
-            _ => false,
-        }
-    }
-    fn wildcard(pattern: &[u8], text: &[u8]) -> bool {
-        match pattern.split_first() {
-            None => text.is_empty(),
-            Some((b'*', rest)) => (0..=text.len()).any(|skip| wildcard(rest, &text[skip..])),
-            Some((byte, rest)) => text
-                .split_first()
-                .is_some_and(|(first, tail)| first == byte && wildcard(rest, tail)),
-        }
-    }
-    let pattern: Vec<&str> = pattern.split('/').collect();
-    let path: Vec<&str> = path.split('/').collect();
-    segments(&pattern, &path)
-}
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Finding {
@@ -174,8 +30,6 @@ pub struct Report {
     pub links: usize,
     pub anchors: usize,
     pub findings: Vec<Finding>,
-    /// What was not read, spelled out for the step's line.
-    pub skipped: String,
 }
 
 impl Report {
@@ -190,8 +44,8 @@ impl Report {
 
     pub fn summary(&self) -> String {
         format!(
-            "{} markdown file(s), {} relative link(s), {} anchor(s); not read: {}",
-            self.files, self.links, self.anchors, self.skipped
+            "{} markdown/rule file(s), {} relative link(s), {} anchor(s)",
+            self.files, self.links, self.anchors
         )
     }
 }
@@ -199,10 +53,9 @@ impl Report {
 /// Check the repository at `root`.
 pub fn check(root: &Path) -> Result<Report> {
     let files = repository_files(root)?;
-    let exclusions = Exclusions::builtin();
     let scan: Vec<String> = files
         .iter()
-        .filter(|path| is_scanned(path, &exclusions))
+        .filter(|path| is_scanned(path))
         .filter(|path| {
             // A symlink (`CLAUDE.md` is one) is its target, which is scanned
             // under its own name.
@@ -211,7 +64,86 @@ pub fn check(root: &Path) -> Result<Report> {
         .cloned()
         .collect();
     let read = |path: &str| fs::read(root.join(path)).ok().map(lossy);
-    Ok(check_files(&files, &scan, &read, &exclusions))
+    let mut report = check_files(&files, &scan, &read);
+    report.findings.extend(context_policy(&scan, &read));
+    Ok(report)
+}
+
+fn context_policy(documents: &[String], read: &dyn Fn(&str) -> Option<String>) -> Vec<Finding> {
+    const ROOT_BYTES: usize = 2_048;
+    const TOTAL_BYTES: usize = 131_072;
+    let mut findings = Vec::new();
+    let mut contents = BTreeMap::new();
+    for document in documents {
+        match read(document) {
+            Some(source) => {
+                contents.insert(document.clone(), source);
+            }
+            None => findings.push(Finding {
+                file: document.clone(),
+                line: 1,
+                dest: document.clone(),
+                why: "cannot read instruction/document text".to_owned(),
+            }),
+        }
+    }
+    let total = contents.values().map(String::len).sum::<usize>();
+    if total > TOTAL_BYTES {
+        findings.push(Finding {
+            file: "AGENTS.md".to_owned(),
+            line: 1,
+            dest: "Markdown context".to_owned(),
+            why: format!("{total} bytes exceeds the {TOTAL_BYTES}-byte repository text budget"),
+        });
+    }
+    if let Some(root) = contents.get("AGENTS.md")
+        && root.len() > ROOT_BYTES
+    {
+        findings.push(Finding {
+            file: "AGENTS.md".to_owned(),
+            line: 1,
+            dest: "AGENTS.md".to_owned(),
+            why: format!(
+                "{} bytes exceeds the {ROOT_BYTES}-byte instruction router budget",
+                root.len()
+            ),
+        });
+    }
+    let mut reachable = BTreeSet::new();
+    let mut pending = ["AGENTS.md".to_owned(), "README.md".to_owned()].to_vec();
+    while let Some(file) = pending.pop() {
+        if !reachable.insert(file.clone()) {
+            continue;
+        }
+        let Some(source) = contents.get(&file) else {
+            continue;
+        };
+        for link in extract(source) {
+            let destination = link.dest.trim();
+            if is_external(destination) {
+                continue;
+            }
+            let path = destination.split('#').next().unwrap_or("");
+            let path = path.split('?').next().unwrap_or("");
+            if let Some(target) = resolve(&file, &percent_decode(path))
+                && contents.contains_key(&target)
+                && !reachable.contains(&target)
+            {
+                pending.push(target);
+            }
+        }
+    }
+    for document in documents {
+        if !reachable.contains(document) {
+            findings.push(Finding {
+                file: document.clone(),
+                line: 1,
+                dest: document.clone(),
+                why: "document is unreachable from AGENTS.md or README.md; add an exact task pointer or remove it".to_owned(),
+            });
+        }
+    }
+    findings
 }
 
 fn lossy(bytes: Vec<u8>) -> String {
@@ -219,8 +151,16 @@ fn lossy(bytes: Vec<u8>) -> String {
 }
 
 /// Does this path's markdown get checked?
-pub fn is_scanned(path: &str, exclusions: &Exclusions) -> bool {
-    if !path.to_ascii_lowercase().ends_with(".md") || exclusions.skips_file(path) {
+pub fn is_scanned(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    let document = [".md", ".mdc", ".mdx"]
+        .iter()
+        .any(|suffix| lower.ends_with(suffix))
+        || matches!(
+            lower.rsplit('/').next(),
+            Some(".cursorrules" | ".windsurfrules")
+        );
+    if !document {
         return false;
     }
     !path
@@ -263,7 +203,6 @@ pub fn check_files(
     files: &BTreeSet<String>,
     scan: &[String],
     read: &dyn Fn(&str) -> Option<String>,
-    exclusions: &Exclusions,
 ) -> Report {
     let mut directories: BTreeSet<&str> = BTreeSet::new();
     for file in files {
@@ -274,40 +213,15 @@ pub fn check_files(
         }
     }
     let mut anchors: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    let mut vendored_sources = BTreeSet::new();
-    let mut report = Report {
-        skipped: exclusions.describe(),
-        ..Report::default()
-    };
+    let mut report = Report::default();
     for file in scan {
         let Some(text) = read(file) else { continue };
         report.files += 1;
-        let frozen = exclusions.frozen_lines(file, &text);
-        let historical = text
-            .lines()
-            .take(8)
-            .any(|line| line.to_ascii_lowercase().contains("historical:"));
-        let vendored_source = synced_security_source(file, read);
-        if let Some(source) = &vendored_source {
-            vendored_sources.insert(source.clone());
-        }
         let mut in_comment = false;
         for (line, source) in prose_lines(&text) {
-            if historical {
-                break;
-            }
-            if frozen
-                .iter()
-                .any(|(from, to)| (*from..=*to).contains(&line))
-            {
-                continue;
-            }
             let visible = strip_comments(source, &mut in_comment);
             let marked_target = visible.contains("(target)");
             for path in backticked_paths(&visible) {
-                if vendored_source.is_some() {
-                    continue;
-                }
                 let Some(target) = repository_path(file, &path, files, &directories) else {
                     continue;
                 };
@@ -325,12 +239,6 @@ pub fn check_files(
             }
         }
         for link in extract(&text) {
-            if frozen
-                .iter()
-                .any(|(from, to)| (*from..=*to).contains(&link.line))
-            {
-                continue;
-            }
             let dest = link.dest.trim();
             if dest.is_empty() || is_external(dest) {
                 continue;
@@ -386,45 +294,7 @@ pub fn check_files(
             }
         }
     }
-    if !vendored_sources.is_empty() {
-        let citations = vendored_sources.into_iter().collect::<Vec<_>>().join(", ");
-        let note = format!(
-            "backticked path examples in synced security sources ({citations}); Markdown links remain checked"
-        );
-        report.skipped = [report.skipped, note]
-            .into_iter()
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join(", ");
-    }
     report
-}
-
-/// Return source provenance only for a skill path listed by the generated
-/// security index. This preserves verbatim upstream examples while keeping
-/// live repository docs under the normal path checks.
-fn synced_security_source(file: &str, read: &dyn Fn(&str) -> Option<String>) -> Option<String> {
-    let remainder = file.strip_prefix(".claude/skills/stack/security/general/")?;
-    let mut parts = remainder.split('/');
-    let upstream = parts.next()?;
-    let skill = parts.next()?;
-    if !matches!(upstream, "getsentry" | "trailofbits") {
-        return None;
-    }
-    let index = read(".claude/skills/stack/security/general/INDEX.md")?;
-    let source_prefix = match upstream {
-        "getsentry" => "Source: https://github.com/getsentry/skills at `",
-        "trailofbits" => "Source: https://github.com/trailofbits/skills at `",
-        _ => return None,
-    };
-    let section = index.split(&format!("## {upstream}\n")).nth(1)?;
-    let source_line = section.lines().find(|line| line.starts_with("Source: "))?;
-    let commit = source_line.strip_prefix(source_prefix)?.split('`').next()?;
-    let indexed_skill = format!("({upstream}/{skill}/SKILL.md)");
-    section
-        .lines()
-        .any(|line| line.contains(&indexed_skill))
-        .then(|| format!("{upstream}@{commit}"))
 }
 
 /// Backticked inline-code spans, used for repository path citations in prose.
@@ -1165,17 +1035,13 @@ mod tests {
 
     /// Findings as `file:line why-fragment` pairs for readable assertions.
     fn run(files: &[(&str, &str)]) -> Report {
-        run_with(files, &Exclusions::builtin())
-    }
-
-    fn run_with(files: &[(&str, &str)], exclusions: &Exclusions) -> Report {
         let (names, texts) = repo(files);
         let scan: Vec<String> = names
             .iter()
-            .filter(|p| is_scanned(p, exclusions))
+            .filter(|path| is_scanned(path))
             .cloned()
             .collect();
-        check_files(&names, &scan, &|path| texts.get(path).cloned(), exclusions)
+        check_files(&names, &scan, &|path| texts.get(path).cloned())
     }
 
     fn broken(report: &Report) -> Vec<(String, usize, String)> {
@@ -1308,49 +1174,24 @@ mod tests {
     }
 
     #[test]
-    fn vendored_security_examples_use_index_provenance_but_links_are_checked() {
+    fn historical_or_upstream_claims_do_not_exempt_stale_citations() {
         let report = run(&[
             (
-                ".claude/skills/stack/security/general/INDEX.md",
-                "## getsentry\nSource: https://github.com/getsentry/skills at `a582c51ee29d`, Apache-2.0.\n| [gha-security-review](getsentry/gha-security-review/SKILL.md) | audit workflows |\n",
+                "docs/history.md",
+                "# Historical: old tree\nThe former file was `crates/removed/src/lib.rs`.",
             ),
             (
-                ".claude/skills/stack/security/general/getsentry/gha-security-review/SKILL.md",
-                "",
+                ".claude/skills/stack/security/general/getsentry/review/SKILL.md",
+                "The upstream file was `.github/actions/setup-go/action.yaml`.",
             ),
-            (
-                ".claude/skills/stack/security/general/getsentry/gha-security-review/references/pwn-request.md",
-                "The upstream example modifies `.github/actions/setup-go/action.yaml`. See [a local note](missing.md).\n",
-            ),
-            (
-                "docs/live.md",
-                "Centraid does not have `.github/actions/setup-go/action.yaml`.\n",
-            ),
-            (".github/workflows/gate.yml", ""),
         ]);
-        assert_eq!(
-            broken(&report),
-            [(
-                ".claude/skills/stack/security/general/getsentry/gha-security-review/references/pwn-request.md".to_owned(),
-                1,
-                "missing.md".to_owned(),
-            ), (
-                "docs/live.md".to_owned(),
-                1,
-                ".github/actions/setup-go/action.yaml".to_owned(),
-            )]
+        assert_eq!(report.findings.len(), 2);
+        assert!(
+            report
+                .findings
+                .iter()
+                .all(|finding| finding.why.contains("does not exist"))
         );
-        assert!(report.skipped.contains("getsentry@a582c51ee29d"));
-        assert!(report.skipped.contains("Markdown links remain checked"));
-    }
-
-    #[test]
-    fn historical_documents_keep_old_path_citations_as_record() {
-        let report = run(&[(
-            "docs/archive.md",
-            "# Historical: old tree\n\nThe former file was `crates/removed/src/lib.rs`.\n",
-        )]);
-        assert!(report.findings.is_empty(), "{:?}", report.findings);
     }
 
     #[test]
@@ -1558,53 +1399,12 @@ mod tests {
 
     #[test]
     fn the_unscanned_trees_are_exactly_the_declared_ones() {
-        let skip = Exclusions::builtin();
-        assert!(is_scanned("docs/decisions.md", &skip));
-        assert!(is_scanned("README.md", &skip));
-        assert!(is_scanned("crates/xtask/README.md", &skip));
-        assert!(!is_scanned("docs/notes.txt", &skip));
-        assert!(!is_scanned("web/node_modules/x/README.md", &skip));
-        assert!(!is_scanned("target/doc/x.md", &skip));
-    }
-
-    #[test]
-    fn links_in_a_frozen_section_are_skipped_and_links_into_it_are_not() {
-        let exclusions = Exclusions {
-            frozen_files: Vec::new(),
-            frozen_sections: vec![("QUALITY.md".to_owned(), "Resolved".to_owned())],
-        };
-        let report = run_with(
-            &[
-                (
-                    "QUALITY.md",
-                    "# Quality\n\n[open broken](gone-open.md)\n\n## Resolved\n\n[old](gone-resolved.md)\n\n### Detail\n\n[older](gone-detail.md)\n\n## Notes\n\n[after](gone-after.md)\n",
-                ),
-                (
-                    "docs/a.md",
-                    "[into](../QUALITY.md#resolved) [bad](../QUALITY.md#nope)\n",
-                ),
-            ],
-            &exclusions,
-        );
-        assert_eq!(
-            broken(&report),
-            [
-                ("QUALITY.md".to_owned(), 3, "gone-open.md".to_owned()),
-                ("QUALITY.md".to_owned(), 15, "gone-after.md".to_owned()),
-                ("docs/a.md".to_owned(), 1, "../QUALITY.md#nope".to_owned()),
-            ]
-        );
-        assert!(report.skipped.contains("QUALITY.md § Resolved"));
-    }
-
-    #[test]
-    fn a_glob_star_stays_inside_one_segment_and_a_double_star_does_not() {
-        assert!(glob_matches("logs/*.md", "logs/run-1.md"));
-        assert!(!glob_matches("logs/*.md", "logs/sub/run-1.md"));
-        assert!(!glob_matches("logs/*.md", "docs/logs/run-1.md"));
-        assert!(glob_matches("a/**/c.md", "a/b/x/c.md"));
-        assert!(glob_matches("a/**/c.md", "a/c.md"));
-        assert!(!glob_matches("a/*.md", "a/b.txt"));
+        assert!(is_scanned("docs/decisions.md"));
+        assert!(is_scanned("README.md"));
+        assert!(is_scanned("crates/xtask/README.md"));
+        assert!(!is_scanned("docs/notes.txt"));
+        assert!(!is_scanned("web/node_modules/x/README.md"));
+        assert!(!is_scanned("target/doc/x.md"));
     }
 
     #[test]
@@ -1613,6 +1413,70 @@ mod tests {
         assert_eq!(
             found.iter().map(|l| l.dest.as_str()).collect::<Vec<_>>(),
             ["x(1).md", "y.md", "z.md"]
+        );
+    }
+}
+
+#[cfg(test)]
+mod context_policy_tests {
+    use super::*;
+
+    fn policy(documents: &[(&str, String)]) -> Vec<Finding> {
+        let documents = documents
+            .iter()
+            .map(|(path, source)| ((*path).to_owned(), source.clone()))
+            .collect::<BTreeMap<_, _>>();
+        context_policy(&documents.keys().cloned().collect::<Vec<_>>(), &|path| {
+            documents.get(path).cloned()
+        })
+    }
+
+    #[test]
+    fn instruction_graph_requires_a_reachable_exact_pointer() {
+        let findings = policy(&[
+            ("AGENTS.md", "[domain](rules/domain.md)".to_owned()),
+            ("rules/domain.md", "[copy](copy.md)".to_owned()),
+            ("rules/copy.md", "taste".to_owned()),
+            ("unused/a.md", "[cycle](b.md)".to_owned()),
+            ("unused/b.md", "[cycle](a.md)".to_owned()),
+        ]);
+        assert_eq!(findings.len(), 2);
+        assert!(
+            findings
+                .iter()
+                .all(|finding| finding.file.starts_with("unused/"))
+        );
+    }
+
+    #[test]
+    fn directory_links_and_code_examples_do_not_route_to_documents() {
+        let findings = policy(&[
+            ("README.md", "[directory](rules/)\n`[example](rules/domain.md)`\n```md\n[example](rules/domain.md)\n```".to_owned()),
+            ("rules/domain.md", "rule".to_owned()),
+        ]);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].file, "rules/domain.md");
+    }
+
+    #[test]
+    fn context_budgets_count_bytes_with_inclusive_limits() {
+        assert!(policy(&[("AGENTS.md", "x".repeat(2_048))]).is_empty());
+        let too_large = policy(&[("AGENTS.md", "é".repeat(1_025))]);
+        assert_eq!(too_large.len(), 1);
+        assert!(too_large[0].why.contains("router budget"));
+        assert!(policy(&[("README.md", "x".repeat(131_072))]).is_empty());
+        let too_large = policy(&[("README.md", "x".repeat(131_073))]);
+        assert_eq!(too_large.len(), 1);
+        assert!(too_large[0].why.contains("repository text budget"));
+    }
+
+    #[test]
+    fn unreadable_context_cannot_pass() {
+        let findings = context_policy(&["AGENTS.md".to_owned()], &|_| None);
+        assert!(
+            findings
+                .iter()
+                .any(|finding| finding.why.contains("cannot read"))
         );
     }
 }

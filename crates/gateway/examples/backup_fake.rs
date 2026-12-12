@@ -1,7 +1,6 @@
 //! `cargo xtask backup-fake <condition>`: the real gateway, serving one named condition so a phone,
 //! an emulator or a simulator can be shown a Backup screen state it cannot reach on a healthy
-//! gateway. Never part of the gateway a member runs. `.claude/skills/backup/harness.md` lists the
-//! conditions and what each shows.
+//! gateway. Never part of the gateway a member runs.
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;

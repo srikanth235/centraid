@@ -19,6 +19,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 mod artifact;
 mod assist_drift;
 mod ci;
+mod copy_policy;
 mod ddl_rules;
 mod design_boards;
 #[cfg(test)]
@@ -35,6 +36,7 @@ mod lists;
 mod model_fake;
 mod model_pin;
 mod native_rules;
+mod policy_rules;
 mod release;
 mod rules;
 mod screens_catalog;
@@ -70,7 +72,7 @@ enum Command {
     /// `too-large`, `full`, `moved-on`, `failed`, `damaged`, `restore-newer`, `restore-none`,
     /// `restore-older`, `restore-records`, `restore-photos`, `rolled-back`). Arguments after the
     /// condition go to the gateway; `--help` lists them. Test tooling, never built into the shipped gateway:
-    /// `.claude/skills/backup/harness.md`.
+    /// `crates/gateway/examples/backup_fake.rs`.
     #[command(trailing_var_arg = true, allow_hyphen_values = true)]
     BackupFake {
         /// The condition, then its options.

@@ -12,7 +12,6 @@ fn board(body: &str) -> String {
     format!("{SHELL}<div style=\"width: 390px;\">\n{body}\n</div>\n</x-dc></body></html>\n")
 }
 
-/// A scratch tree: `design/mockups/<files>`, the wording table, and a canvas placing every board on `light`.
 fn tree(files: &[(&str, String)]) -> PathBuf {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let root = std::env::temp_dir().join(format!(
@@ -22,10 +21,10 @@ fn tree(files: &[(&str, String)]) -> PathBuf {
     ));
     let dir = root.join(MOCKUPS);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::create_dir_all(root.join(".claude/skills/design")).unwrap();
+    std::fs::create_dir_all(root.join("copy")).unwrap();
     std::fs::write(
         root.join(WORDING),
-        "| Say | Never |\n| --- | --- |\n| backup device | gateway, laptop |\n| try again | Retry |\n",
+        r#"[{"say":"backup device","never":["gateway","laptop"]},{"say":"try again","never":["Retry"]}]"#,
     )
     .unwrap();
     let mut boards = serde_json::Map::new();
@@ -275,12 +274,32 @@ fn a_dark_twin_is_the_same_board_with_the_theme_set_and_its_links_kept_in_dark()
 }
 
 #[test]
-fn the_never_column_is_read_from_the_wording_table() {
-    let table = "| Say | Never |\n| --- | --- |\n| backup device | gateway, laptop, NAS |\n| photo | photograph |\n\nprose";
+fn copy_policy_is_data_and_rejects_missing_or_malformed_rules() {
+    let source = r#"[{"say":"backup device","never":["gateway","laptop","NAS"]},{"say":"photo","never":["photograph"]}]"#;
     assert_eq!(
-        never_words(table),
+        never_words(source).unwrap(),
         ["gateway", "laptop", "NAS", "photograph"]
     );
+    for invalid in [
+        "[]",
+        r#"[{"say":"photo","never":[]}]"#,
+        r#"[{"say":"","never":["thing"]}]"#,
+        r#"[{"say":"photo","never":[""]}]"#,
+        r#"[{"say":"photo","never":["thing","Thing"]}]"#,
+        r#"[{"say":"photo","never":["thing"],"typo":true}]"#,
+        "| Say | Never |",
+    ] {
+        assert!(never_words(invalid).is_err(), "{invalid}");
+    }
+}
+
+#[test]
+fn missing_copy_policy_fails_design_generation() {
+    let root = tree(&[("A.dc.html", board("<p>hello</p>"))]);
+    std::fs::remove_file(root.join(WORDING)).unwrap();
+    let tokens = Tokens::load(&repo()).unwrap();
+    assert!(generate(&root, &tokens).is_err());
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

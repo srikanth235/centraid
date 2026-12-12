@@ -12,8 +12,6 @@
 //! message — never a silent stub, and never a zero exit on work that did not
 //! happen. Wave 2's lane D2 and lane R fill them in.
 //!
-//! See `README.md` for the subcommands, the exit codes, and the no-listener
-//! claim.
 
 use std::path::PathBuf;
 use std::process::ExitCode;

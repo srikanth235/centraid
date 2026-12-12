@@ -1,4 +1,4 @@
-//! THE DEBUG-ONLY ADOPT FAILURE (`.claude/skills/backup/harness.md`). A restore that claimed the
+//! THE DEBUG-ONLY ADOPT FAILURE. A restore that claimed the
 //! vault on the gateway and then could not install it on this phone's own disk draws
 //! `RestoreUnfinished`; nothing a gateway does makes the phone's disk fail. A debug build fails
 //! the install when the member's shelf holds a file of this name, so the claim lands for real and

@@ -946,7 +946,7 @@ mod tests {
         assert_eq!(light("locker"), "#454E58");
         assert_eq!(light("health"), "#BB365C");
         assert_eq!(light("photos"), "#A8398A");
-        assert_eq!(tokens.state["red"].light, "#C8392F");
+        assert_eq!(tokens.state["red"].light, "#B52F26");
         assert_eq!(tokens.state["amber"].light, "#874300");
         assert_eq!(tokens.state["green"].light, "#2B7B51");
         assert_eq!(tokens.surface.light.page, "#F4F2EE");

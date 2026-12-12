@@ -1,0 +1,21 @@
+{
+  "banned_fillers": ["please", "successfully", "simply", "in order to", "you can", "we're sorry"],
+  "suffix_word_caps": {
+    "_label": 4,
+    "_action": 4,
+    "_primary": 4,
+    "_secondary": 4,
+    "_button": 4,
+    "_note": 12,
+    "_detail": 12,
+    "_lede": 12,
+    "_status": 12,
+    "_hint": 12,
+    "_body": 25,
+    "_lead": 25,
+    "_notice": 25,
+    "_title": 6
+  },
+  "error_key_words": ["error", "failed", "failure"],
+  "error_word_cap": 25
+}

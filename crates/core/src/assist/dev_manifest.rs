@@ -1,4 +1,4 @@
-//! THE DEBUG-ONLY MODEL MANIFEST (`.claude/skills/assistant/debug-states.md`). A debug build can plan
+//! THE DEBUG-ONLY MODEL MANIFEST. A debug build can plan
 //! Chat's model against a manifest other than the committed `model.json`: a newer bundle than
 //! the one on the phone, so the update banner and the update-needed page can be drawn on a real
 //! build. The file is named by `CENTRAID_DEV_MODEL_MANIFEST` (a simulator's launch environment), or

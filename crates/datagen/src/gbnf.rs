@@ -73,7 +73,7 @@ impl<'a> GbnfParser<'a> {
             }
         }
         if alts.len() == 1 {
-            alts.pop().unwrap()
+            alts.pop().expect("one parsed alternative")
         } else {
             Expr::Alt(alts)
         }
@@ -89,7 +89,7 @@ impl<'a> GbnfParser<'a> {
             }
         }
         if items.len() == 1 {
-            items.pop().unwrap()
+            items.pop().expect("one parsed item")
         } else {
             Expr::Seq(items)
         }

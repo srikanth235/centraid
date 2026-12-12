@@ -87,9 +87,9 @@ catalog! {
     plain connect_resting_hr = ("One reading a day", "One reading a day");
     plain connect_weight = ("Your latest each day", "Your latest each day");
     plain connect_workouts = ("Each one: kind, time, distance", "Each one: kind, time, distance");
-    plain connect_note = ("{store} asks about each one next. Change this any time in More. Health starts with a year of days and 90 days of workouts.", "{store} asks about each one next. Change this any time in More. Health starts with a year of days and 90 days of workouts.");
+    plain connect_note = ("Choose access next. Change it in More. Includes one-year totals, 90-day workouts.", "Choose access next. Change it in More. Includes one-year totals, 90-day workouts.");
     plain connect_action = ("Connect to {store}", "Connect to {store}");
-    plain connect_unavailable = ("Health Connect isn’t available on this phone. You can still add weight, blood pressure, glucose, and temperature readings yourself.", "Health Connect isn’t available on this phone. You can still add weight, blood pressure, glucose, and temperature readings yourself.");
+    plain connect_unavailable = ("Health Connect isn’t available on this phone. Add weight, blood pressure, glucose, and temperature readings yourself.", "Health Connect isn’t available on this phone. Add weight, blood pressure, glucose, and temperature readings yourself.");
     plain connect_manual = ("Open Vitals", "Open Vitals");
     plain connect_manual_meta = ("Add readings yourself", "Add readings yourself");
     plain follow_health_note = ("Connect your phone's health data to read it here.", "Connect your phone's health data to read it here.");
