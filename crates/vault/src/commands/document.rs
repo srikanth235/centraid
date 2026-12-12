@@ -47,7 +47,6 @@ use std::collections::BTreeMap;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value as Json;
 
-use crate::commands::edge::{self, Extras};
 use crate::commands::entity::{self, STALE_GUARD, home_refusal, lookup_live, with_rev};
 use crate::commands::follow::{Child, Gone, Match, OriginRow, SystemMap};
 use crate::commands::note::BODY_BUDGET_BYTES;
@@ -56,7 +55,7 @@ use crate::commands::{
     CommandCondition, CommandCtx, CommandDefinition, Idempotency, arrival, deserialize_patch,
 };
 use crate::error::{Result, VaultError};
-use crate::model::{Kind, Rel, fold_label};
+use crate::model::{Kind, fold_label};
 
 /// A sentence when the home the command names (`folder_id`, or `home` for a capture inside an item)
 /// cannot hold a document: it is not there, it is in the trash, or it is not a folder or an item a
@@ -68,30 +67,24 @@ pub(crate) fn folder_refusal(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>>
         ));
     }
     if let Some(folder_id) = ctx.optional_str("folder_id") {
-        return home_refusal(ctx.connection(), Kind::Document, None, Some(folder_id));
+        match lookup_live(ctx.connection(), folder_id)? {
+            Ok(folder) if folder.kind != Kind::Folder => {
+                return Ok(Some(format!(
+                    "a document does not go inside a {} as a folder",
+                    folder.kind.noun()
+                )));
+            }
+            Err(sentence) => return Ok(Some(sentence)),
+            _ => {}
+        }
     }
-    let Some(home) = ctx.optional_str("home") else {
-        return Ok(None);
-    };
-    let target = match lookup_live(ctx.connection(), home)? {
-        Ok(found) => found,
-        Err(sentence) => return Ok(Some(sentence)),
-    };
-    if target.kind == Kind::Folder
-        || edge::shape_of(
-            ctx.connection(),
-            Rel::CapturedIn,
-            Kind::Document,
-            target.kind,
-        )?
-        .is_some()
-    {
-        return Ok(None);
-    }
-    Ok(Some(format!(
-        "a document does not go inside a {}",
-        target.kind.noun()
-    )))
+    home_refusal(
+        ctx.connection(),
+        Kind::Document,
+        None,
+        ctx.optional_str("folder_id")
+            .or_else(|| ctx.optional_str("home")),
+    )
 }
 
 /// A sentence when the bytes `key` names cannot be claimed: they are not claimed yet and the
@@ -349,18 +342,7 @@ fn found_with_meta(
     expires_on: Option<&str>,
 ) -> Result<String> {
     let title = title.trim();
-    let capture_target = match folder {
-        Some(target_id) => {
-            let target = entity::require(ctx.connection(), target_id)?;
-            (target.kind != Kind::Folder).then_some(target_id)
-        }
-        None => None,
-    };
-    let parent = if capture_target.is_some() {
-        None
-    } else {
-        folder
-    };
+    let parent = folder;
     let id = match id {
         Some(id) => {
             ctx.insert_entity_in(id, Kind::Document, title, parent)?;
@@ -370,11 +352,10 @@ fn found_with_meta(
     };
     let id_bytes = crate::id::parse_id_bytes(&id)?;
     let blob_bytes = crate::blob::require_hash("blob", blob)?;
-    let library_hidden = i64::from(capture_target.is_some());
     let original_name = original_name.map(str::trim).filter(|s| !s.is_empty());
     ctx.connection().execute(
-        "INSERT INTO document (id, blob, media_type, original_name, file_created_at, expires_on, library_hidden)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        "INSERT INTO document (id, blob, media_type, original_name, file_created_at, expires_on)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         rusqlite::params![
             id_bytes,
             blob_bytes.as_slice(),
@@ -382,19 +363,8 @@ fn found_with_meta(
             original_name,
             file_created_at,
             expires_on,
-            library_hidden,
         ],
     )?;
-    if let Some(target_id) = capture_target {
-        edge::put(
-            ctx,
-            &id,
-            Rel::CapturedIn,
-            target_id,
-            None,
-            &Extras::default(),
-        )?;
-    }
     Ok(id)
 }
 
@@ -822,7 +792,7 @@ fn ensure_folder_path(ctx: &CommandCtx<'_, '_>, root: &str, path: &str) -> Resul
             .connection()
             .query_row(
                 "SELECT c.id
-                   FROM container c JOIN entity e ON e.id = c.id
+                   FROM grouping c JOIN entity e ON e.id = c.id
                   WHERE c.kind = 'folder' AND e.parent_id IS ?1
                     AND e.title = ?2 COLLATE NOCASE AND e.deleted_at IS NULL
                   ORDER BY e.created_at, e.id LIMIT 1",
@@ -837,9 +807,9 @@ fn ensure_folder_path(ctx: &CommandCtx<'_, '_>, root: &str, path: &str) -> Resul
         let folder_id = ctx.insert_entity_under(Kind::Folder, segment, Some(&current))?;
         let folder_bytes = crate::id::parse_id_bytes(&folder_id)?;
         ctx.connection().execute(
-            "INSERT INTO container (id, kind, position)
+            "INSERT INTO grouping (id, kind, position)
              VALUES (?1, 'folder',
-               (SELECT COALESCE(MAX(c.position), 0) + 1 FROM container c JOIN entity e ON e.id = c.id
+               (SELECT COALESCE(MAX(c.position), 0) + 1 FROM grouping c JOIN entity e ON e.id = c.id
                  WHERE c.kind = 'folder' AND e.parent_id IS ?2))",
             rusqlite::params![folder_bytes, current_bytes],
         )?;
@@ -908,7 +878,7 @@ fn tags_read(connection: &Connection, id: &str) -> Result<Json> {
     let mut statement = connection.prepare_cached(
         "SELECT e.title
            FROM edge x
-           JOIN concept c ON c.id = x.to_id
+           JOIN grouping c ON c.id = x.to_id
            JOIN entity e ON e.id = c.id
           WHERE x.from_id = ?1 AND x.rel = 'tagged'
             AND c.kind = 'tag' AND e.deleted_at IS NULL

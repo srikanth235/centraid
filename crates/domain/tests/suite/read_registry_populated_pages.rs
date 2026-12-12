@@ -235,7 +235,10 @@ fn parameter_value(
             .to_owned(),
         ),
         ParamTy::Hash => Bound::Blob(vec![0; 32]),
+        ParamTy::Real => Bound::RealBits(1_f64.to_bits()),
         ParamTy::Int => Bound::Int(match name {
+            "first" if decl.name.starts_with("chat.") => 0,
+            "before" if decl.name.starts_with("chat.") => i64::MAX,
             "year" => 2026,
             "now" => centraid_vault::clock::parse_iso_ms("2026-06-15T12:00:00.000Z").expect("now"),
             "days" => 90,
@@ -250,6 +253,7 @@ fn parameter_value(
         }),
         ParamTy::Id => {
             let entity_kind = match name {
+                "thread_id" => Some("thread"),
                 "person" => Some("person"),
                 "folder" | "home" => Some("folder"),
                 "notebook" => Some("notebook"),
@@ -265,7 +269,12 @@ fn parameter_value(
                 "source" | "destination" | "category" => Some("category"),
                 _ => None,
             };
-            if name == "person" && decl.name == "health.readings_by_metric" {
+            if name == "person"
+                && matches!(
+                    decl.name,
+                    "health.readings_by_metric" | "health.latest_reading"
+                )
+            {
                 Bound::Text(ids.reading_person.clone())
             } else if name == "tag" && decl.name == "notes.by_tag" {
                 Bound::Text(
@@ -302,6 +311,11 @@ fn parameter_value(
             } else {
                 Bound::Text(id_for(world, "person"))
             }
+        }
+        ParamTy::OptId
+            if name == "account_id" && decl.name == "money.account_activity_filtered" =>
+        {
+            Bound::Text(id_for(world, "account"))
         }
         ParamTy::OptId => Bound::Text(String::new()),
         ParamTy::Text => {
@@ -353,6 +367,7 @@ fn args_for(world: &World, ids: &common::Year3Ids, decl: &ReadDecl) -> (Args, Ve
         args = match &value {
             Bound::Text(text) => args.text(parameter.name, text.clone()),
             Bound::Int(number) => args.int(parameter.name, *number),
+            Bound::RealBits(bits) => args.real(parameter.name, f64::from_bits(*bits)),
             Bound::Blob(bytes) => args.text(
                 parameter.name,
                 centraid_vault::id::format_label_id_bytes(bytes).expect("blob id"),
@@ -372,6 +387,7 @@ fn bind_raw(
         match value {
             Bound::Text(text) => statement.raw_bind_parameter(index, text)?,
             Bound::Int(number) => statement.raw_bind_parameter(index, number)?,
+            Bound::RealBits(bits) => statement.raw_bind_parameter(index, f64::from_bits(*bits))?,
             Bound::Blob(bytes) => statement.raw_bind_parameter(index, bytes.as_slice())?,
         }
     }
@@ -407,6 +423,7 @@ fn independent_rows(
         let value = match term {
             centraid_domain::read::cursor::Term::Text(text) => Bound::Text(text),
             centraid_domain::read::cursor::Term::Int(number) => Bound::Int(number),
+            centraid_domain::read::cursor::Term::RealBits(bits) => Bound::RealBits(bits),
             centraid_domain::read::cursor::Term::Blob(bytes) => Bound::Blob(bytes),
         };
         bind_raw(&mut statement, key.param, &value)?;
@@ -576,7 +593,14 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "due": "2026-06-15", "scheduled_on": "2026-06-15" }),
     );
     world.ok("flag.set", json!({ "id": due_task, "flag": "starred" }));
-    let done_task = world.made("task.add", json!({ "title": "Audit completed task" }));
+    world.ok(
+        "task.add",
+        json!({"title":"Weekly audit", "due":"2026-05-12","rule":"FREQ=WEEKLY"}),
+    );
+    let done_task = world.made(
+        "task.add",
+        json!({ "title": "Audit completed task", "due":"2026-05-12" }),
+    );
     world.ok("task.complete", json!({ "id": done_task }));
     let done_in_list = world.made(
         "task.add",
@@ -717,9 +741,13 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         "txn.dismiss_match",
         json!({ "hand_id": match_hand, "statement_id": match_statement }),
     );
+    // Put the page boundary inside one touch with more participants than a page.
+    let participants: Vec<_> = (0..55)
+        .map(|offset| id_at(&world, "person", offset))
+        .collect();
     let catch_up = world.made(
         "touch.log",
-        json!({ "people": [person], "kind": "Met up", "starts": "2026-06-14T10:00:00Z" }),
+        json!({ "people": participants, "kind": "Met up", "starts": "2026-06-14T10:00:00Z" }),
     );
     assert!(!catch_up.is_empty());
     let trashed_person = world.made("person.add", json!({ "title": "Audit archived person" }));
@@ -738,6 +766,44 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         .expect("keep founding foreign keys enabled");
     let origin_at_ms =
         centraid_vault::clock::parse_iso_ms("2026-03-10T12:00:00.000Z").expect("iso");
+    let thread = centraid_vault::id::parse_id_bytes(&id_for(&world, "thread")).expect("thread id");
+    let document = centraid_vault::id::parse_id_bytes(&id_for(&world, "document")).expect("doc id");
+    fixture_db.execute_batch(
+        "BEGIN;
+         UPDATE entity SET starred_at = updated_at WHERE id IN (SELECT id FROM entity WHERE kind = 'thread' AND deleted_at IS NULL ORDER BY id LIMIT 51);
+         UPDATE entity SET archived_at = updated_at WHERE id IN (SELECT id FROM entity WHERE kind = 'thread' AND deleted_at IS NULL ORDER BY id LIMIT 51 OFFSET 51);"
+    ).expect("seed pinned and archived chats");
+    for i in 0..202 {
+        for (offset, role, outcome) in [(0, "user", "sent"), (1, "assistant", "answered")] {
+            fixture_db.execute(
+                "INSERT INTO message(thread_id, ordinal, role, text, outcome, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, 'Page boundary', ?4, ?5, ?5)",
+                (thread.as_slice(), 100 + 2*i + offset, role, outcome, origin_at_ms),
+            ).expect("chat message");
+        }
+        fixture_db
+            .execute(
+                "INSERT INTO message_part(thread_id, ordinal, part, position, form, entity_id)
+                 VALUES (?1, ?2, 'attachment', 0, 'document', ?3)",
+                (thread.as_slice(), 100 + 2 * i, document.as_slice()),
+            )
+            .expect("chat attachment");
+        for slot in 0..3 {
+            fixture_db
+                .execute(
+                    "INSERT INTO message_part(thread_id, ordinal, part, position, entity_id)
+                     VALUES (?1, ?2, 'card', ?3, ?4)",
+                    (
+                        thread.as_slice(),
+                        101 + 2 * i,
+                        f64::from(slot) / 4.0,
+                        document.as_slice(),
+                    ),
+                )
+                .expect("chat card");
+        }
+    }
+    fixture_db.execute_batch("COMMIT").expect("chat fixture");
     let origin_b = centraid_vault::id::parse_id_bytes("origin:audit-files").expect("origin id");
     let source_b = centraid_vault::id::parse_id_bytes("source:audit-file").expect("source id");
     fixture_db
@@ -749,13 +815,21 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         .expect("found an enrolled Files origin");
     fixture_db
         .execute(
-            "INSERT INTO source (id, origin_id, system, external_id, device_id, entity_id, entity_kind, stated, seen_at) \
-             VALUES (?1, ?2, 'files', '/audit/report.pdf', 'review-phone', NULL, NULL, NULL, ?3)",
+            "INSERT INTO source (stated_shape, id, origin_id, system, external_id, device_id, entity_id, entity_kind, stated, seen_at) \
+             VALUES (NULL, ?1, ?2, 'files', '/audit/report.pdf', 'review-phone', NULL, NULL, NULL, ?3)",
             rusqlite::params![source_b.as_slice(), origin_b.as_slice(), origin_at_ms],
         )
         .expect("seed a valid Files source record with the origin device binding");
     let roll_origin = centraid_vault::id::parse_id_bytes("origin:audit-roll").expect("origin id");
     let roll_source = centraid_vault::id::parse_id_bytes("source:audit-roll").expect("source id");
+    fixture_db
+        .execute(
+            "INSERT INTO txn_split(txn_id, position, category_id, amount_minor)
+         SELECT id, 0, ?1, amount_minor FROM txn WHERE posted_on = '2026-03-01'
+           AND NOT EXISTS(SELECT 1 FROM txn_split WHERE txn_id=txn.id)",
+            [centraid_vault::id::parse_id_bytes(&category).expect("category")],
+        )
+        .expect("monthly spending across a page boundary");
     let (roll_photo, roll_kind): (Vec<u8>, String) = fixture_db
         .query_row(
             "SELECT p.id, 'photo' FROM photo p JOIN entity e ON e.id = p.id \
@@ -773,8 +847,8 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         .expect("found an enrolled camera roll origin");
     fixture_db
         .execute(
-            "INSERT INTO source (id, origin_id, system, external_id, device_id, entity_id, entity_kind, stated, seen_at, gone_at) \
-             VALUES (?1, ?2, 'camera_roll', 'roll-gone-1', 'review-phone', ?3, ?4, '{}', ?5, ?5)",
+            "INSERT INTO source (stated_shape, id, origin_id, system, external_id, device_id, entity_id, entity_kind, stated, seen_at, gone_at) \
+             VALUES (1, ?1, ?2, 'camera_roll', 'roll-gone-1', 'review-phone', ?3, ?4, '{}', ?5, ?5)",
             rusqlite::params![
                 roll_source.as_slice(),
                 roll_origin.as_slice(),
@@ -831,6 +905,12 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
             == [
                 "calendar.range_short",
                 "chat.threads",
+                "chat.archived",
+                "chat.pinned",
+                "chat.recent",
+                "chat.messages",
+                "chat.message_cards",
+                "chat.message_attachments",
                 "docs.top_level",
                 "docs.library",
                 "docs.library_oldest",
@@ -846,8 +926,11 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "health.workouts",
                 "health.workouts_in_range",
                 "health.readings_by_metric",
+                "health.latest_reading",
                 "money.txn_activity",
                 "money.txn_activity_filtered",
+                "money.txn_by_category",
+                "money.category_amounts",
                 "notes.list",
                 "notes.list_by_title",
                 "notes.in_notebook",
@@ -855,6 +938,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "notes.about_kind",
                 "people.roster",
                 "people.derived_contacts",
+                "people.recent_touches",
                 "people.list",
                 "people.contact_points",
                 "people.list_members",
@@ -869,7 +953,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "reminders.inbox",
                 "reminders.in_list",
             ],
-        "expected the known 37 high-volume or scoped walks to cross at least one page bound; remaining reads are smaller for these selected fixtures: {crossed_reads:?}"
+        "expected the known high-volume or scoped walks to cross at least one page bound; remaining reads are smaller for these selected fixtures: {crossed_reads:?}"
     );
 }
 

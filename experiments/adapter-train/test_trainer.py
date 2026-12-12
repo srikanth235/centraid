@@ -253,6 +253,36 @@ class RunTest(Base):
         job = config.parse({**self.job().raw, "data": {"train": str(self.tmp / "train.jsonl.zst")}, "train": {**self.job().raw["train"], "steps": 2}})
         self.assertTrue(self.go(job, "wz")["done"])
 
+    def test_batched_text_loss_matches_sequential_record_loss(self):
+        recs = [
+            {"input_ids": [5, 6, 7, 8, 9, 10, 11, 12], "labels": [-100] * 5 + [10, 11, 12], "weights": [0.0] * 5 + [1.0, 3.0, 1.0]},
+            {"input_ids": [5, 6, 7, 8, 9, 13, 14, 15, 16, 17, 18], "labels": [-100] * 7 + [15, 16, 17, 18], "weights": [0.0] * 7 + [1.0, 1.0, 3.0, 1.0]},
+            {"input_ids": [5, 6, 7, 8, 9, 19, 20, 21, 22], "labels": [-100] * 6 + [20, 21, 22], "weights": [0.0] * 6 + [2.0, 1.0, 1.0]},
+        ]
+        mass = sum(sum(r["weights"][1:]) for r in recs)
+        m1, _ = trainer.wrap(tiny_model(), self.job())
+        m1.train()
+        m1.zero_grad()
+        tot1 = cnt1 = hit1 = 0
+        for rec in recs:
+            loss, k, c = trainer.record_loss(m1, rec, "cpu")
+            (loss / mass).backward()
+            tot1 += float(loss.detach()) / mass
+            cnt1 += k
+            hit1 += c
+        grads1 = {n: p.grad.clone() for n, p in m1.named_parameters() if p.grad is not None}
+
+        m2, _ = trainer.wrap(tiny_model(), self.job())
+        m2.train()
+        m2.zero_grad()
+        loss2, cnt2, hit2 = trainer.batch_text_loss(m2, recs, "cpu")
+        (loss2 / mass).backward()
+        tot2 = float(loss2.detach()) / mass
+        max_gdiff = max((p.grad - grads1[n]).abs().max().item() for n, p in m2.named_parameters() if p.grad is not None)
+        self.assertEqual((cnt1, hit1), (cnt2, hit2))
+        self.assertLess(abs(tot1 - tot2), 1e-5)
+        self.assertLess(max_gdiff, 1e-5)
+
 
 if __name__ == "__main__":
     unittest.main()

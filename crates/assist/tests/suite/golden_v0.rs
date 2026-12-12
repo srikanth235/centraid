@@ -76,10 +76,9 @@ fn all_ten_golden_v0_fixtures_parse_pass_ast_guard_and_match_compiled_gbnf() {
         let gbnf = compile_provenance_gbnf_with_state(&grounded, catalog, &state);
         assert!(
             gbnf_accepts(&gbnf, &fixture.expected_ir),
-            "{}: compiled GBNF rejected {:?}\ncandidates={:?}\nvalues={:?}\nGBNF:\n{gbnf}",
+            "{}: compiled GBNF rejected {:?}\nvalues={:?}\nGBNF:\n{gbnf}",
             fixture.id,
             fixture.expected_ir,
-            grounded.candidate_ops,
             grounded.values
         );
     }

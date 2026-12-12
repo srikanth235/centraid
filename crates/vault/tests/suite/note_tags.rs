@@ -48,7 +48,7 @@ fn accents_case_and_spaces_name_one_tag() {
     let b = note(&w, "#cafe");
     w.ok("tag.add", json!({ "id": &b, "label": "  CAFÉ " }));
     assert_eq!(
-        w.one::<i64>("SELECT COUNT(*) FROM concept WHERE kind = 'tag'", &[]),
+        w.one::<i64>("SELECT COUNT(*) FROM grouping WHERE kind = 'tag'", &[]),
         1
     );
     assert_eq!(tags_of(&w, &a), tags_of(&w, &b));
@@ -71,11 +71,11 @@ fn renaming_merging_and_deleting_a_tag_change_the_words_that_say_it() {
     let w = World::new("note_tags_rename");
     let (one, two) = (note(&w, "a #trip b"), note(&w, "#travel"));
     let trip = w.one::<String>(
-        "SELECT id FROM concept WHERE kind = 'tag' AND key = 'trip'",
+        "SELECT id FROM grouping WHERE kind = 'tag' AND key = 'trip'",
         &[],
     );
     let travel = w.one::<String>(
-        "SELECT id FROM concept WHERE kind = 'tag' AND key = 'travel'",
+        "SELECT id FROM grouping WHERE kind = 'tag' AND key = 'travel'",
         &[],
     );
     w.ok("entity.retitle", json!({ "id": &trip, "title": "Journey" }));
@@ -91,7 +91,7 @@ fn renaming_merging_and_deleting_a_tag_change_the_words_that_say_it() {
     w.ok("entity.purge", json!({ "id": &travel }));
     assert_eq!(body_of(&w, &one), "a b");
     assert_eq!(
-        w.one::<i64>("SELECT COUNT(*) FROM concept WHERE kind = 'tag'", &[]),
+        w.one::<i64>("SELECT COUNT(*) FROM grouping WHERE kind = 'tag'", &[]),
         0
     );
     assert_eq!(body_of(&w, &two), "");

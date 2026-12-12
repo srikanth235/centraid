@@ -1065,7 +1065,7 @@ fn a_trashed_label_stops_finding_its_members_and_a_restored_one_finds_them_again
             let album_b = centraid_vault::id::parse_id_bytes(&album)?;
             tx.insert_entity(&album, Kind::Album, "Zebrafish", &now)?;
             tx.connection().execute(
-                "INSERT INTO container (id, kind) VALUES (?1, 'album')",
+                "INSERT INTO grouping (id, kind) VALUES (?1, 'album')",
                 [album_b.as_slice()],
             )?;
             Ok(())
@@ -1164,7 +1164,7 @@ fn money_facets_and_card_facts_include_amounts_dates_names_and_stated_text() {
         let origin=centraid_vault::id::parse_id_bytes(&origin)?;
         let account=centraid_vault::id::parse_id_bytes(&account)?;
         tx.connection().execute("INSERT INTO origin(id,system,ref,label,fills,fills_kind,created_at) VALUES(?1,'statement','bank','Bank',?2,'account',1)",rusqlite::params![origin,account])?;
-        tx.connection().execute("INSERT INTO source(id,origin_id,system,external_id,entity_id,entity_kind,stated,stated_title,seen_at) VALUES(?1,?2,'statement','line',?3,'txn','{}','SWIGGY*BLR 8841',1)",rusqlite::params![centraid_vault::id::parse_id_bytes(&source)?,origin,centraid_vault::id::parse_id_bytes(&txn)?])?;
+        tx.connection().execute("INSERT INTO source(id,origin_id,system,external_id,entity_id,entity_kind,stated,stated_title,seen_at,stated_shape) VALUES(?1,?2,'statement','line',?3,'txn','{}','SWIGGY*BLR 8841',1,1)",rusqlite::params![centraid_vault::id::parse_id_bytes(&source)?,origin,centraid_vault::id::parse_id_bytes(&txn)?])?;
         Ok(())
     }).expect("bank text");
     for query in [

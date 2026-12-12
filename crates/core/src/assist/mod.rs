@@ -716,10 +716,28 @@ fn send(
         }
     };
 
+    // A retry sees the prefix, never the old answer, pending proposal or working sets.
+    let mut branch = if asked.regenerate
+        && slot.last_saved.load(Ordering::SeqCst)
+        && let Some(original) = locked(&slot.thread).clone()
+    {
+        let history = handle.with_vault(|v| Ok(v.recent_chat_exchanges(&original, true)?))?;
+        Some(SessionState {
+            scope_app: state.scope_app.clone(),
+            recent_turns: history
+                .into_iter()
+                .map(|(user, assistant)| centraid_assist::state::RecentTurn { user, assistant })
+                .collect(),
+            ..SessionState::default()
+        })
+    } else {
+        None
+    };
+    let prompt_state = branch.as_mut().unwrap_or(&mut state);
     let door = handle
         .assist_door()
         .with_focus(&asked.focused_entity_id, &asked.visible_entity_ids)
-        .with_working_sets(&state.working_sets);
+        .with_working_sets(&prompt_state.working_sets);
     let engine = TurnEngine::compiled();
     let vision = resolved_attachments.vision_input();
     let ocr_lines = &resolved_attachments.ocr_lines;
@@ -728,7 +746,7 @@ fn send(
     let outcome = engine.run_turn(
         model.as_ref(),
         &door,
-        &mut state,
+        prompt_state,
         &text,
         ocr_lines,
         vision,
@@ -780,23 +798,20 @@ fn send(
             guide,
             pending,
         }) => {
+            let answered_state = branch.as_ref().unwrap_or(&state);
             let pending = pending
                 .map(|p| *p)
-                .or_else(|| state.pending_proposal.clone());
+                .or_else(|| answered_state.pending_proposal.clone());
             let wire_pending = pending.as_ref().map(|prop| {
                 let door_cached = locked(&door.pending);
                 let slot_cached = locked(&slot.last_pending_wire);
                 door::proposal_to_wire(prop, door_cached.as_ref().or(slot_cached.as_ref()))
             });
             let parked = wire_pending.is_some();
-            *locked(&slot.last_pending_wire) = wire_pending.clone();
-            *locked(&slot.last_chips) = chips.clone();
-            let checkpoint = state.to_checkpoint();
-            let scope = state.scope_app.clone();
+            let checkpoint = answered_state.to_checkpoint();
+            let scope = answered_state.scope_app.clone();
             let refs = store::refs_of(&asked.attachments, Some(&resolved_attachments));
             let thread = locked(&slot.thread).clone();
-            let replace =
-                asked.regenerate && thread.is_some() && slot.last_saved.load(Ordering::SeqCst);
             let said = store::Said {
                 outcome: if parked { "proposed" } else { "answered" },
                 text: reply_text.clone(),
@@ -809,7 +824,8 @@ fn send(
                 &store::Turned {
                     key: &format!("thread.save_turn:{session_id}:{turn_id}"),
                     thread: thread.as_deref(),
-                    replace_last: replace,
+                    replace_last: false,
+                    branch_last: branch.is_some(),
                     append_to: None,
                     scope: scope.as_deref(),
                     question: text.trim(),
@@ -818,6 +834,24 @@ fn send(
                     checkpoint: Some(&checkpoint),
                 },
             );
+            if let Some(new_state) = branch {
+                if saved.is_none() {
+                    *locked(&slot.last_pending_wire) = None;
+                    drop(running);
+                    return Ok(refusal_response(
+                        handle,
+                        session_id,
+                        turn_id,
+                        wire::AssistRefusalReason::QueryFailed,
+                        String::new(),
+                        None,
+                        true,
+                    ));
+                }
+                *state = new_state;
+            }
+            *locked(&slot.last_pending_wire) = wire_pending.clone();
+            *locked(&slot.last_chips) = chips.clone();
             *locked(&slot.last_attachments) = refs;
             slot.last_saved.store(saved.is_some(), Ordering::SeqCst);
             if let Some(s) = &saved {
@@ -832,6 +866,7 @@ fn send(
                     wire::assist_event::Kind::Saved(wire::AssistSaved {
                         thread_id: s.thread_id.clone(),
                         thread_title: s.title.clone(),
+                        assistant_ordinal: s.assistant_ordinal,
                     }),
                 );
             }
@@ -1025,6 +1060,7 @@ fn chip_tap(handle: &Handle, asked: &wire::AssistChipTapRequest) -> Result<wire:
                 key: &format!("thread.save_turn:{session_id}:{turn_id}:{tap_key}"),
                 thread: Some(&thread),
                 replace_last: !is_show_more,
+                branch_last: false,
                 append_to: is_show_more.then(|| slot.last_ordinal.load(Ordering::SeqCst)),
                 scope: state.scope_app.as_deref(),
                 question: &turn.user,

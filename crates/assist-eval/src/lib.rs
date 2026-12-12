@@ -7,8 +7,8 @@ pub mod score;
 pub use compare::{ComparisonReport, DEFAULT_MIN_Z, SensitiveRegression, compare_reports};
 pub use score::{
     CaseOutcome, EvalCase, EvalReport, PredictionRecord, SensitiveDomain, SensitiveSummary, Slice,
-    SliceSummary, classify_sensitive_domain, load_eval_cases_jsonl, load_predictions_jsonl,
-    score_case, score_predictions,
+    SliceSummary, classify_sensitive_domain, exec_ir_eq, load_eval_cases_jsonl,
+    load_predictions_jsonl, score_case, score_predictions,
 };
 
 /// Version tag of the v0 evaluation harness.

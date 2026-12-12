@@ -29,8 +29,7 @@ pub const EARLIER_COLUMNS: &[(&str, &[&str])] = &[
     ("contact_point", &["value", "label"]),
     ("place", &["address", "locality"]),
     ("note", &["mood"]),
-    ("workout", &["notes"]),
-    ("touch", &["notes"]),
+    ("activity", &["notes"]),
     ("txn", &["memo", "check_number"]),
     ("txn_split", &["memo"]),
     (
@@ -117,8 +116,7 @@ const BODY_COLUMNS: &[(&str, &str)] = &[
     ("event", "description"),
     ("event", "conference_url"),
     ("task", "description"),
-    ("workout", "notes"),
-    ("touch", "notes"),
+    ("activity", "notes"),
     ("txn", "memo"),
     ("txn_split", "memo"),
 ];

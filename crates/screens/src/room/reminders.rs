@@ -668,17 +668,6 @@ impl RoomScreen for RemindersRoot {
                 .ready(content)
                 .build();
         }
-        let inbox_count = match b.run(&reads::INBOX_COUNT, &Args::new()) {
-            Ok(answer) => answer.rows.first().copied().unwrap_or_default(),
-            Err(_) => {
-                return room(wire::RoomKind::AppPlace, REMINDERS)
-                    .title(&words::app_title(EN))
-                    .band(reminders_band(b))
-                    .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
-                    .build();
-            }
-        };
-
         let counts = match b.run(&reads::SMART_COUNTS, &Args::new().text("today", &today)) {
             Ok(answer) => answer.rows.first().copied().unwrap_or_default(),
             Err(err) => {
@@ -797,7 +786,7 @@ impl RoomScreen for RemindersRoot {
                 Handler::Open("reminders/inbox".to_owned()),
             )
             .mark(blocks::round_glyph_mark("Inbox", "graphite"))
-            .trailing(&inbox_count.to_string(), wire::RoomTone::Neutral)
+            .trailing(&counts.inbox.to_string(), wire::RoomTone::Neutral)
             .into_block(),
         );
         let mut list_section =
@@ -815,7 +804,7 @@ impl RoomScreen for RemindersRoot {
         );
         add_list.link = true;
         let add_list = blocks::action_pills(vec![add_list]);
-        if holds || !lists.is_empty() || inbox_count > 0 {
+        if holds || !lists.is_empty() || counts.inbox > 0 {
             content.push(list_section.into_block());
             content.push(add_list);
         }

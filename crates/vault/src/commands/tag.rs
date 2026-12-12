@@ -1,7 +1,7 @@
 //! `tag.add` and `tag.remove`: a member's word on anything.
 //!
 //! A tag is a `concept` of kind `tag`, minted by its label the first time it is used (its id is a
-//! UUIDv7 like every row's; its `key` is the folded label, and `concept(kind, key)` is what finds
+//! UUIDv7 like every row's; its `key` is the folded label, and `grouping(kind, key)` is what finds
 //! it again), and a tagging is a `tagged` edge. Which kinds take a tag is the `edge_shape` table
 //! (a `*` end is any linkable kind: a container, a concept, a chat or a reading takes none) and
 //! the edge's own trigger refuses the rest; [`tag_refusal`] says it in a sentence first. A tag has a
@@ -24,7 +24,7 @@ pub(crate) fn find_concept(
 ) -> Result<Option<String>> {
     Ok(connection
         .query_row(
-            "SELECT id FROM concept WHERE kind = ?1 AND key = ?2",
+            "SELECT id FROM grouping WHERE kind = ?1 AND key = ?2",
             [kind.as_str(), fold_label(label).as_str()],
             |row| crate::id::get_id(row, 0),
         )
@@ -56,7 +56,7 @@ pub(crate) fn ensure_concept(ctx: &CommandCtx<'_, '_>, kind: Kind, label: &str) 
     let id = ctx.insert_entity(kind, &title)?;
     let id_bytes = crate::id::parse_id_bytes(&id)?;
     ctx.connection().execute(
-        "INSERT INTO concept (id, kind, key) VALUES (?1, ?2, ?3)",
+        "INSERT INTO grouping (is_label, id, kind, key) VALUES (1, ?1, ?2, ?3)",
         rusqlite::params![id_bytes, kind.as_str(), key.as_str()],
     )?;
     Ok(id)
@@ -66,7 +66,7 @@ pub(crate) fn ensure_concept(ctx: &CommandCtx<'_, '_>, kind: Kind, label: &str) 
 pub(crate) fn prune_unworn(ctx: &CommandCtx<'_, '_>, tag: &str) -> Result<()> {
     let tag_bytes = crate::id::parse_id_bytes(tag)?;
     let (alive, worn): (i64, i64) = ctx.connection().query_row(
-        "SELECT (SELECT COUNT(*) FROM concept WHERE id = ?1),
+        "SELECT (SELECT COUNT(*) FROM grouping WHERE id = ?1),
                 (SELECT COUNT(*) FROM edge WHERE to_id = ?1 AND rel = 'tagged')",
         [tag_bytes],
         |row| Ok((row.get(0)?, row.get(1)?)),

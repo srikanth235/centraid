@@ -652,7 +652,7 @@ pub(crate) fn follow_home(
         let cal_bytes = crate::id::parse_id_bytes(calendar)?;
         if let Some(color) = home.color {
             connection.execute(
-                "UPDATE container SET color = ?2 WHERE id = ?1 AND color IS NOT ?2",
+                "UPDATE grouping SET color = ?2 WHERE id = ?1 AND color IS NOT ?2",
                 rusqlite::params![cal_bytes, color],
             )?;
         }
@@ -674,7 +674,7 @@ pub(crate) fn follow_home(
     }
     let id = ctx.insert_entity(crate::model::Kind::Calendar, home.label)?;
     connection.execute(
-        "INSERT INTO container (id, kind, color) VALUES (?1, 'calendar', ?2)",
+        "INSERT INTO grouping (id, kind, color) VALUES (?1, 'calendar', ?2)",
         rusqlite::params![crate::id::parse_id_bytes(&id)?, home.color],
     )?;
     Ok(id)

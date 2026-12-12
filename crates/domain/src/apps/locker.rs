@@ -342,10 +342,9 @@ pub const COUNTS: Read<LockerCounts> = read(
         sql: "SELECT \
                 (SELECT count(*) FROM entity e INDEXED BY entity_by_updated \
                   WHERE e.kind = 'locker_item' AND e.deleted_at IS NULL) AS all_live, \
-                (SELECT count(*) FROM entity e INDEXED BY entity_by_updated \
-                  WHERE e.kind = 'locker_item' AND e.deleted_at IS NULL \
-                    AND EXISTS (SELECT 1 FROM locker_item_field f INDEXED BY locker_item_field_by_item \
-                      WHERE f.item_id = e.id AND f.kind = 'otp')) AS codes, \
+                (SELECT count(DISTINCT f.item_id) FROM locker_item_field f INDEXED BY field_code_items \
+                  CROSS JOIN entity e ON e.id = f.item_id \
+                  WHERE f.kind = 'otp' AND e.kind = 'locker_item' AND e.deleted_at IS NULL) AS codes, \
                 (SELECT count(*) FROM locker_item l INDEXED BY locker_item_by_type \
                   CROSS JOIN entity e ON e.id = l.id \
                   WHERE l.type = 'card' AND e.deleted_at IS NULL) AS cards, \
@@ -383,11 +382,11 @@ pub const ITEM_TAGS: Read<LockerTag> = read(
         name: "locker.item_tags",
         shape: Shape::BoundedChild,
         sql: "SELECT c.id, e.title \
-              FROM edge x JOIN concept c ON c.id = x.to_id JOIN entity e ON e.id = c.id \
+              FROM edge x JOIN grouping c ON c.id = x.to_id JOIN entity e ON e.id = c.id \
               WHERE x.from_id = :id AND x.rel = 'tagged' AND c.kind = 'tag' AND e.deleted_at IS NULL \
               ORDER BY x.to_id ASC LIMIT 51",
         params: &[param("id", ParamTy::Id)],
-        reads: &["edge", "concept", "entity"],
+        reads: &["edge", "grouping", "entity"],
         across: &[],
         bound: 50,
         cursor: &[],

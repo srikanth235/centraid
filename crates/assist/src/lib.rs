@@ -1,10 +1,10 @@
 //! `centraid-assist` — the on-device assistant plane (v0).
 //!
 //! Architecture:
-//! 1. [`manifest`]: compiled domain micro-cards, `PROTOCOL_HASH`, and `CATALOG_HASH`.
-//! 2. [`ground`]: pre-grounder (`extract`, `retrieve`, `prompt`) emitting 7 handle classes (`@e*`,
-//!    `@?*`, `@s*`, `$1/$2`, `@d*`, `@m*`, `@n*`, `@p*`, `@em*`, `@reply`).
-//! 3. [`grammar`]: Provenance GBNF compiler restricting typed slots to live handles and depth-1 `find()`.
+//! 1. [`manifest`]: compiled full domain micro-card catalog, `PROTOCOL_HASH`, and `CATALOG_HASH`.
+//! 2. [`ground`]: pre-grounder (`extract`, `prompt`) emitting pointer handles (`@e*`,
+//!    `@?*`, `@s*`, `$1/$2`, `@d*`, `@m*`, `@n*`, `@p*`, `@em*`, `@reply`) and `EXTRA_TOOLS:` deltas.
+//! 3. [`grammar`]: Full-catalog Provenance GBNF compiler restricting typed slots to live handles and depth-1 `find()`.
 //! 4. [`ir`]: composable Python-native IR (`do`, `find`, `more`, `calc`, `chat`, `open`, `undo`, `cancel`) + [`ir::AstGuard`].
 //! 5. [`state`]: O(1) session state (`@s*`, `@d0`, `@reply`, salience ring, unified [`state::Proposal`]).
 //! 6. [`turn`]: turn engine & [`turn::VaultDoor`] (`SAVEPOINT` dry-run, 0-ms proposal field edits, commit, query).

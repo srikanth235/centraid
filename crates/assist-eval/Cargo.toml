@@ -28,6 +28,7 @@ cuda = ["engine", "dep:llama-cpp-2"]
 anyhow.workspace = true
 centraid-assist = { path = "../assist" }
 centraid-assist-llama = { path = "../assist-llama", optional = true }
+centraid-domain = { path = "../domain" }
 clap.workspace = true
 hex.workspace = true
 llama-cpp-2 = { version = "=0.1.161", default-features = false, features = [

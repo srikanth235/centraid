@@ -313,15 +313,9 @@ fn merge(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
                 rusqlite::params![loser_bytes, winner_bytes],
             )?;
         }
-        Kind::WorkoutKind => {
+        Kind::WorkoutKind | Kind::TouchKind => {
             connection.execute(
-                "UPDATE workout SET type_id = ?2 WHERE type_id = ?1",
-                rusqlite::params![loser_bytes, winner_bytes],
-            )?;
-        }
-        Kind::TouchKind => {
-            connection.execute(
-                "UPDATE touch SET type_id = ?2 WHERE type_id = ?1",
+                "UPDATE activity SET type_id = ?2 WHERE type_id = ?1",
                 rusqlite::params![loser_bytes, winner_bytes],
             )?;
         }

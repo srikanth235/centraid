@@ -406,30 +406,30 @@ fn a_mention_names_a_linkable_item_or_waits_and_belongs_to_an_existing_source() 
     let tag = w.entity(105, "tag", "T");
     let reading = w.entity(106, "reading", "");
     w.takes(&format!("INSERT INTO note (id) VALUES ({note})"));
-    for bad in [&tag, &reading] {
-        w.refuses_with(
-            &format!(
-                "INSERT INTO mention (source_id, ordinal, wikilink, to_id) VALUES ({note}, 0, 'x', {bad})"
-            ),
-            "cannot mention",
-        );
+    w.takes(&format!(
+        "INSERT INTO mention (token_id, source_id, token_index, wikilink) VALUES (randomblob(16), {note}, 0, 'waits')"
+    ));
+    let bind = |id: &str| {
+        format!(
+            "INSERT INTO mention_match SELECT token_id, source_id, {id}, 0 FROM mention WHERE source_id = {note}"
+        )
+    };
+    for bad in [&tag, &reading, &note] {
+        w.refuses_with(&bind(bad), "cannot mention");
     }
-    w.takes(&format!(
-        "INSERT INTO mention (source_id, ordinal, wikilink) VALUES ({note}, 0, 'waits')"
-    ));
-    w.refuses_with(
-        &format!("UPDATE mention SET to_id = {tag} WHERE source_id = {note}"),
-        "cannot mention",
-    );
-    w.takes(&format!(
-        "UPDATE mention SET to_id = {item} WHERE source_id = {note}"
-    ));
-    w.takes(&format!(
-        "INSERT INTO mention (source_id, ordinal, wikilink) VALUES ({item}, 1, 'x')"
-    ));
-    w.refuses("INSERT INTO mention (source_id, ordinal, wikilink) VALUES (x'00000000000000000000000000000000', 0, 'x')");
+    w.takes(&bind(&item));
     w.refuses(&format!(
-        "INSERT INTO mention (source_id, ordinal, wikilink) VALUES ({note}, 2, '  ')"
+        "UPDATE mention_match SET target_id = {tag} WHERE source_id = {note}"
+    ));
+    w.refuses(&format!(
+        "UPDATE mention SET source_id = {item} WHERE source_id = {note}"
+    ));
+    w.takes(&format!(
+        "INSERT INTO mention (token_id, source_id, token_index, wikilink) VALUES (randomblob(16), {item}, 1, 'x')"
+    ));
+    w.refuses("INSERT INTO mention (token_id, source_id, token_index, wikilink) VALUES (randomblob(16), x'00000000000000000000000000000000', 0, 'x')");
+    w.refuses(&format!(
+        "INSERT INTO mention (token_id, source_id, token_index, wikilink) VALUES (randomblob(16), {note}, 2, '  ')"
     ));
 }
 
@@ -476,7 +476,7 @@ fn an_edge_joins_the_kinds_a_shape_names_and_wears_what_the_shape_allows() {
             &person,
             "related",
             &other,
-            ", label_id",
+            ", label_key",
             &format!(", {tag}"),
         ),
         "no edge of this relation",
@@ -485,7 +485,7 @@ fn an_edge_joins_the_kinds_a_shape_names_and_wears_what_the_shape_allows() {
         &person,
         "related",
         &other,
-        ", label_id",
+        ", label_key",
         &format!(", {relation}"),
     ));
     w.refuses_with(
@@ -493,11 +493,28 @@ fn an_edge_joins_the_kinds_a_shape_names_and_wears_what_the_shape_allows() {
             &note,
             "about",
             &other,
-            ", label_id",
+            ", label_key",
             &format!(", {relation}"),
         ),
         "no edge of this relation",
     );
+    w.refuses_with(
+        &format!("UPDATE edge SET label_key = x'' WHERE from_id = {person}"),
+        "never change",
+    );
+    // A nullable label cascades independently of both ends and unrelated edges.
+    w.takes(&format!("DELETE FROM entity WHERE id = {relation}"));
+    let db = rusqlite::Connection::open(w.scratch.vault.path()).unwrap();
+    let remaining: (i64, i64) = db
+        .query_row(
+            &format!(
+                "SELECT count(*), count(label_id) FROM edge WHERE from_id IN ({person}, {note})"
+            ),
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(remaining, (1, 0));
     // A place only where the relation is ordered, on insert and on update.
     w.refuses_with(
         &insert(&task, "about", &person, ", position", ", 1.0"),
@@ -628,7 +645,7 @@ fn the_edge_trigger_joins_exactly_the_pairs_edge_shape_says_over_every_pair_of_k
                         c.execute_batch("SAVEPOINT pair")?;
                         let done = c
                             .prepare_cached(
-                                "INSERT INTO edge (from_id, rel, to_id, label_id, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                                "INSERT INTO edge (from_id, rel, to_id, label_key, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
                             )?
                             .execute(rusqlite::params![&fid[..], rel, &tid[..], label_slice, AT]);
                         c.execute_batch("ROLLBACK TO pair; RELEASE pair")?;
@@ -648,14 +665,27 @@ fn the_edge_trigger_joins_exactly_the_pairs_edge_shape_says_over_every_pair_of_k
 // ---------------------------------------------------------------------------------------------
 
 #[test]
-fn a_container_colour_is_a_palette_key() {
+fn a_collection_colour_is_a_palette_key_and_a_label_wears_none() {
     let w = World::new("rules_colours");
+    let tag = w.entity(14, "tag", "t");
     let list = w.entity(16, "list", "l");
     w.refuses(&format!(
-        "INSERT INTO container (id, kind, color) VALUES ({list}, 'list', 'chartreuse')"
+        "INSERT INTO grouping (is_label, id, kind) VALUES (1, {tag}, 'tag')"
+    ));
+    w.refuses(&format!(
+        "INSERT INTO grouping (is_label, id, kind, key) VALUES (0, {list}, 'list', 't')"
+    ));
+    w.refuses(&format!(
+        "INSERT INTO grouping (is_label, id, kind, key, color) VALUES (1, {tag}, 'tag', 't', 'blue')"
     ));
     w.takes(&format!(
-        "INSERT INTO container (id, kind, color) VALUES ({list}, 'list', 'rose')"
+        "INSERT INTO grouping (is_label, id, kind, key) VALUES (1, {tag}, 'tag', 't')"
+    ));
+    w.refuses(&format!(
+        "INSERT INTO grouping (id, kind, color) VALUES ({list}, 'list', 'chartreuse')"
+    ));
+    w.takes(&format!(
+        "INSERT INTO grouping (id, kind, color) VALUES ({list}, 'list', 'rose')"
     ));
 }
 
@@ -737,8 +767,8 @@ fn a_source_is_of_a_kind_its_system_yields_and_names_a_device_only_where_its_sys
                   entity: &str,
                   kind: &str| {
         format!(
-            "INSERT INTO source (id, origin_id, system, external_id, device_id, entity_id, entity_kind, stated, seen_at)
-             VALUES ({}, {origin}, '{system}', '{ext}', {device}, {entity}, '{kind}', '{{}}', {AT})",
+            "INSERT INTO source (stated_shape, id, origin_id, system, external_id, device_id, entity_id, entity_kind, stated, seen_at)
+             VALUES (1, {}, {origin}, '{system}', '{ext}', {device}, {entity}, '{kind}', '{{}}', {AT})",
             id(n)
         )
     };
@@ -891,8 +921,8 @@ fn the_owner_is_nobodys_record_and_a_purged_rows_source_never_takes_a_row_again(
     ));
     let source = |n: u64, ext: &str, entity: &str| {
         format!(
-            "INSERT INTO source (id, origin_id, system, external_id, device_id, entity_id, entity_kind, stated, seen_at)
-             VALUES ({}, {orig}, 'contacts', '{ext}', 'phone-1', {entity}, 'person', '{{}}', {AT})",
+            "INSERT INTO source (stated_shape, id, origin_id, system, external_id, device_id, entity_id, entity_kind, stated, seen_at)
+             VALUES (1, {}, {orig}, 'contacts', '{ext}', 'phone-1', {entity}, 'person', '{{}}', {AT})",
             id(n)
         )
     };
@@ -905,7 +935,7 @@ fn the_owner_is_nobodys_record_and_a_purged_rows_source_never_takes_a_row_again(
     );
     // Turning the source into a tombstone clears entity_id, entity_kind, stated, stated_title, gone_at.
     w.takes(&format!(
-        "UPDATE source SET entity_id = NULL, entity_kind = NULL, stated = NULL, stated_title = NULL, gone_at = NULL WHERE id = {s1}"
+        "UPDATE source SET entity_id = NULL, entity_kind = NULL, stated_shape = NULL, stated = NULL, stated_title = NULL, gone_at = NULL WHERE id = {s1}"
     ));
     w.takes(&format!("DELETE FROM entity WHERE id = {ada}"));
     // A tombstone cannot carry `stated` and never takes a row again.
@@ -1159,8 +1189,8 @@ fn an_account_a_line_a_transfer_a_budget_and_a_rule_hold_the_rules_money_states(
     // A rule has a valid scope, match_mode, non-blank match_text, sane bounds, and either category_id or action_json.
     let rule = |n: u64, mode: &str, text: &str, min: &str, max: &str, name: &str| {
         format!(
-            "INSERT INTO rule (id, match_mode, match_text, min_minor, max_minor, display_name, category_id, position, created_at)
-             VALUES ({}, '{mode}', '{text}', {min}, {max}, {name}, {cat_food}, 1, {AT})",
+            "INSERT INTO rule (id, match_mode, match_text, min_minor, max_minor, amount_currency, display_name, category_id, position, created_at)
+             VALUES ({}, '{mode}', '{text}', {min}, {max}, CASE WHEN {min} IS NOT NULL OR {max} IS NOT NULL THEN 'USD' END, {name}, {cat_food}, 1, {AT})",
             id(n)
         )
     };
@@ -1576,7 +1606,7 @@ fn a_mention_is_one_row_of_its_note_by_ordinal_and_goes_with_it() {
     w.takes(&format!("INSERT INTO note (id) VALUES ({note})"));
     let mention = |ordinal: i64, words: &str| {
         format!(
-            "INSERT INTO mention (source_id, ordinal, wikilink) VALUES ({note}, {ordinal}, '{words}')"
+            "INSERT INTO mention (token_id, source_id, token_index, wikilink) VALUES (randomblob(16), {note}, {ordinal}, '{words}')"
         )
     };
     // The same words twice are two rows; one ordinal is one row.
@@ -1802,30 +1832,32 @@ fn a_touch_has_a_touch_kind_and_does_not_end_before_it_starts() {
     let w = World::new("rules_touch");
     let kind = w.entity(85, "touch_kind", "Call");
     w.takes(&format!(
-        "INSERT INTO concept (id, kind, key) VALUES ({kind}, 'touch_kind', 'postcard')"
+        "INSERT INTO grouping (is_label, id, kind, key) VALUES (1, {kind}, 'touch_kind', 'postcard')"
     ));
     let tag = w.entity(86, "tag", "Tag");
     w.takes(&format!(
-        "INSERT INTO concept (id, kind, key) VALUES ({tag}, 'tag', 'tag')"
+        "INSERT INTO grouping (is_label, id, kind, key) VALUES (1, {tag}, 'tag', 'tag')"
     ));
     let touch = |n: u64, type_id: &str, starts: i64, ends: &str| {
         let t = w.entity(n, "touch", "Call");
         format!(
-            "INSERT INTO touch (id, type_id, starts, ends) VALUES ({t}, {type_id}, {starts}, {ends})"
+            "INSERT INTO activity (kind, id, type_id, starts, ends) VALUES ('touch', {t}, {type_id}, {starts}, {ends})"
         )
     };
     w.takes(&touch(87, &kind, AT, &LATER.to_string()));
     w.takes(&touch(88, &kind, AT, "NULL"));
+    w.refuses("UPDATE activity SET moving_s = 10 WHERE kind = 'touch'");
+    w.refuses("UPDATE activity SET is_exercise = 1 WHERE kind = 'touch'");
     w.refuses(&touch(89, &kind, AT, &EARLIER.to_string()));
     // A tag is not a touch kind; pre-1970 touch starts are allowed and offset_min stays bounded.
     w.refuses(&touch(90, &tag, AT, "NULL"));
     w.takes(&touch(91, &kind, -86_400_000, "NULL"));
     let t92 = w.entity(92, "touch", "Call");
     w.refuses(&format!(
-        "INSERT INTO touch (id, type_id, starts, offset_min) VALUES ({t92}, {kind}, {AT}, -1500)"
+        "INSERT INTO activity (kind, id, type_id, starts, offset_min) VALUES ('touch', {t92}, {kind}, {AT}, -1500)"
     ));
     w.takes(&format!(
-        "INSERT INTO touch (id, type_id, starts, offset_min) VALUES ({t92}, {kind}, {AT}, -300)"
+        "INSERT INTO activity (kind, id, type_id, starts, offset_min) VALUES ('touch', {t92}, {kind}, {AT}, -300)"
     ));
 }
 
@@ -2270,7 +2302,7 @@ fn a_workout_is_of_a_workout_kind_in_a_span_and_a_place_that_is_one() {
         let wid = id(n);
         format!(
             "INSERT INTO entity (id, kind, title, created_at, updated_at) VALUES ({wid}, 'workout', 'Run', {AT}, {AT});
-             INSERT INTO workout (id, starts{columns}) VALUES ({wid}, {AT}{values});"
+             INSERT INTO activity (is_exercise, kind, id, starts{columns}) VALUES (1, 'workout', {wid}, {AT}{values});"
         )
     };
     let with = |n: u64, columns: &str, values: &str| {
@@ -2285,6 +2317,8 @@ fn a_workout_is_of_a_workout_kind_in_a_span_and_a_place_that_is_one() {
     w.refuses(&workout(134, ", type_id", &format!(", {person}")));
     w.refuses(&workout(135, ", type_id", &format!(", {note}")));
     w.takes(&with(136, "", ""));
+    // Even with no metrics, a workout belongs to the exercise vocabulary.
+    w.refuses("UPDATE activity SET is_exercise = 0 WHERE kind = 'workout'");
     // a span ends at or after its start; the figures are not negative or empty
     w.refuses_with(&with(137, ", ends", &format!(", {EARLIER}")), "CHECK");
     w.takes(&with(138, ", ends", &format!(", {AT}")));
@@ -2306,7 +2340,7 @@ fn a_workout_is_of_a_workout_kind_in_a_span_and_a_place_that_is_one() {
     // Pre-1970 workout starts are allowed (`offset_min` stays bounded to real timezones).
     w.takes(&format!(
         "INSERT INTO entity (id, kind, title, created_at, updated_at) VALUES ({}, 'workout', 'Old Run', {AT}, {AT});
-         INSERT INTO workout (id, type_id, starts, offset_min) VALUES ({}, {run_kind}, -86400000, -300);",
+         INSERT INTO activity (is_exercise, kind, id, type_id, starts, offset_min) VALUES (1, 'workout', {}, {run_kind}, -86400000, -300);",
         id(145),
         id(145),
     ));
@@ -2389,7 +2423,7 @@ fn a_reading_may_be_negative_has_a_context_when_it_says_so_and_is_a_person_s() {
     let rid = id(162);
     w.refuses_with(
         &format!(
-            "INSERT INTO mention (source_id, ordinal, wikilink, to_id) VALUES ({note}, 0, 'x', {rid})"
+            "INSERT INTO mention_match(token_id, source_id, target_id, binding) VALUES ({note}, {note}, {rid}, 0)"
         ),
         "cannot mention",
     );
@@ -2692,8 +2726,8 @@ fn an_attachment_is_a_photo_a_document_or_an_image_and_a_purged_item_leaves_its_
     ));
     let attach = |position: i64, form: &str, label: &str, entity: &str, thumb: &str| {
         format!(
-            "INSERT INTO message_attachment (thread_id, ordinal, position, form, label, entity_id, thumb)
-             VALUES ({chat}, 0, {position}, '{form}', {label}, {entity}, {thumb})"
+            "INSERT INTO message_part (part, thread_id, ordinal, position, form, label, entity_id, thumb)
+             VALUES ('attachment', {chat}, 0, {position}, '{form}', {label}, {entity}, {thumb})"
         )
     };
     let label = "'l'";
@@ -2721,7 +2755,7 @@ fn an_attachment_is_a_photo_a_document_or_an_image_and_a_purged_item_leaves_its_
         w.scratch
             .vault
             .read(|c| Ok(c.query_row(
-                "SELECT count(*) FROM message_attachment WHERE form = 'document' AND label IS NULL AND entity_id IS NULL",
+                "SELECT count(*) FROM message_part WHERE part = 'attachment' AND form = 'document' AND label IS NULL AND entity_id IS NULL",
                 [],
                 |r| r.get::<_, i64>(0)
             )?))
@@ -2732,7 +2766,7 @@ fn an_attachment_is_a_photo_a_document_or_an_image_and_a_purged_item_leaves_its_
         w.scratch
             .vault
             .read(|c| Ok(c.query_row(
-                "SELECT count(*) FROM message_attachment WHERE form = 'image' AND label = 'l'",
+                "SELECT count(*) FROM message_part WHERE part = 'attachment' AND form = 'image' AND label = 'l'",
                 [],
                 |r| r.get::<_, i64>(0)
             )?))
@@ -2753,8 +2787,8 @@ fn a_card_is_an_item_and_a_closed_code_and_a_purged_item_leaves_a_tombstone() {
     ));
     let card = |position: i64, entity: &str, qualifier: &str| {
         format!(
-            "INSERT INTO message_card (thread_id, ordinal, position, entity_id, qualifier)
-             VALUES ({chat}, 0, {position}, {entity}, {qualifier})"
+            "INSERT INTO message_part (part, thread_id, ordinal, position, entity_id, qualifier)
+             VALUES ('card', {chat}, 0, {position}, {entity}, {qualifier})"
         )
     };
     w.refuses(&card(0, &id(9999), "NULL"));
@@ -2770,9 +2804,16 @@ fn a_card_is_an_item_and_a_closed_code_and_a_purged_item_leaves_a_tombstone() {
     }
     w.refuses(&card(-1, &note, "NULL"));
     w.refuses(&format!(
-        "INSERT INTO message_card (thread_id, ordinal, position) VALUES ({chat}, 7, 0)"
+        "INSERT INTO message_part (part, thread_id, ordinal, position) VALUES ('card', {chat}, 7, 0)"
     ));
     w.takes(&card(0, &note, "NULL"));
+    // Each list starts at zero. A second attachment at the same position is ambiguous.
+    let attachment = format!(
+        "INSERT INTO message_part (thread_id, ordinal, part, position, form)
+         VALUES ({chat}, 0, 'attachment', 0, 'document')"
+    );
+    w.takes(&attachment);
+    w.refuses(&attachment);
     w.takes(&card(1, &note, "'edit_secret'"));
     w.refuses(&card(1, &note, "'due'"));
     // The item is purged: the card stays, pointing at nothing.
@@ -2781,7 +2822,7 @@ fn a_card_is_an_item_and_a_closed_code_and_a_purged_item_leaves_a_tombstone() {
         w.scratch
             .vault
             .read(|c| Ok(c.query_row(
-                "SELECT count(*) FROM message_card WHERE entity_id IS NULL",
+                "SELECT count(*) FROM message_part WHERE part = 'card' AND entity_id IS NULL",
                 [],
                 |r| r.get::<_, i64>(0)
             )?))
@@ -2793,10 +2834,11 @@ fn a_card_is_an_item_and_a_closed_code_and_a_purged_item_leaves_a_tombstone() {
     assert_eq!(
         w.scratch
             .vault
-            .read(
-                |c| Ok(c.query_row("SELECT count(*) FROM message_card", [], |r| r
-                    .get::<_, i64>(0))?)
-            )
+            .read(|c| Ok(c.query_row(
+                "SELECT count(*) FROM message_part WHERE part = 'card'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )?))
             .unwrap(),
         0
     );
@@ -3181,8 +3223,8 @@ fn source_tombstone_and_live_stated_invariants_are_enforced() {
     ));
     // Tombstone (entity_id IS NULL) carrying stated, stated_title, or gone_at is refused.
     w.refuses(&format!(
-        "INSERT INTO source (id, origin_id, system, external_id, device_id, stated, seen_at)
-         VALUES ({}, {orig}, 'contacts', 't1', 'phone-1', '{{}}', {AT})",
+        "INSERT INTO source (stated_shape, id, origin_id, system, external_id, device_id, stated, seen_at)
+         VALUES (1, {}, {orig}, 'contacts', 't1', 'phone-1', '{{}}', {AT})",
         id(1521)
     ));
     w.refuses(&format!(
@@ -3203,14 +3245,14 @@ fn source_tombstone_and_live_stated_invariants_are_enforced() {
     ));
     // Live source (entity_id IS NOT NULL) with stated IS NULL is refused.
     w.refuses(&format!(
-        "INSERT INTO source (id, origin_id, system, external_id, device_id, entity_id, entity_kind, stated, seen_at)
-         VALUES ({}, {orig}, 'contacts', 'l1', 'phone-1', {person}, 'person', NULL, {AT})",
+        "INSERT INTO source (stated_shape, id, origin_id, system, external_id, device_id, entity_id, entity_kind, stated, seen_at)
+         VALUES (1, {}, {orig}, 'contacts', 'l1', 'phone-1', {person}, 'person', NULL, {AT})",
         id(1525)
     ));
     // Live source with stated JSON is accepted.
     w.takes(&format!(
-        "INSERT INTO source (id, origin_id, system, external_id, device_id, entity_id, entity_kind, stated, seen_at)
-         VALUES ({}, {orig}, 'contacts', 'l2', 'phone-1', {person}, 'person', '{{}}', {AT})",
+        "INSERT INTO source (stated_shape, id, origin_id, system, external_id, device_id, entity_id, entity_kind, stated, seen_at)
+         VALUES (1, {}, {orig}, 'contacts', 'l2', 'phone-1', {person}, 'person', '{{}}', {AT})",
         id(1526)
     ));
 }
@@ -3232,12 +3274,12 @@ fn container_cover_photo_requires_album_membership_and_clears_on_edge_delete() {
     ));
     // Setting cover_photo_id on a non-album container is refused.
     w.refuses(&format!(
-        "INSERT INTO container (id, kind, cover_photo_id) VALUES ({folder}, 'folder', {photo_in})"
+        "INSERT INTO grouping (id, kind, cover_photo_id) VALUES ({folder}, 'folder', {photo_in})"
     ));
     // Setting cover_photo_id on an album for a photo not in the album is refused on insert.
     w.refuses_with(
         &format!(
-            "INSERT INTO container (id, kind, cover_photo_id) VALUES ({album}, 'album', {photo_out})"
+            "INSERT INTO grouping (id, kind, cover_photo_id) VALUES ({album}, 'album', {photo_out})"
         ),
         "album cover must be a photograph in that album",
     );
@@ -3246,11 +3288,11 @@ fn container_cover_photo_requires_album_membership_and_clears_on_edge_delete() {
         "INSERT INTO edge (from_id, rel, to_id, position, created_at) VALUES ({album}, 'contains', {photo_in}, 1.0, {AT})"
     ));
     w.takes(&format!(
-        "INSERT INTO container (id, kind, cover_photo_id) VALUES ({album}, 'album', {photo_in})"
+        "INSERT INTO grouping (id, kind, cover_photo_id) VALUES ({album}, 'album', {photo_in})"
     ));
     // Updating cover_photo_id to a photo not in the album is refused.
     w.refuses_with(
-        &format!("UPDATE container SET cover_photo_id = {photo_out} WHERE id = {album}"),
+        &format!("UPDATE grouping SET cover_photo_id = {photo_out} WHERE id = {album}"),
         "album cover must be a photograph in that album",
     );
     // Deleting the `contains` edge clears `cover_photo_id` automatically.
@@ -3263,7 +3305,7 @@ fn container_cover_photo_requires_album_membership_and_clears_on_edge_delete() {
         .vault
         .read(|c| {
             Ok(c.query_row(
-                "SELECT cover_photo_id FROM container WHERE id = ?1",
+                "SELECT cover_photo_id FROM grouping WHERE id = ?1",
                 [&album_bytes[..]],
                 |r| r.get(0),
             )?)

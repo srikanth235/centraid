@@ -226,7 +226,7 @@ const RENTING: &[(&str, &str)] = &[
     ("derivative", "out"),
     ("document", "blob"),
     ("locker_item_field", "value_blob"),
-    ("message_attachment", "thumb"),
+    ("message_part", "thumb"),
     ("note_asset", "blob"),
     ("person", "avatar"),
     ("photo", "blob"),

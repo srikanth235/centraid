@@ -131,7 +131,7 @@ fn app_read_plans_keep_the_note_people_and_calendar_indexes_bounded() {
         (
             "entity.mentioned_in",
             &entity::MENTIONED_IN.decl,
-            &["mention_by_target"],
+            &["match_by_target"],
             &["SCAN m", "USE TEMP B-TREE"],
         ),
         (
@@ -760,8 +760,8 @@ fn file_source_ids_are_unique_keyset_pages_over_the_origin_device() {
         let source_b =
             centraid_vault::id::parse_id_bytes(&format!("source:{index:03}")).expect("source id");
         tx.execute(
-            "INSERT INTO source (id, origin_id, system, external_id, device_id, entity_id, entity_kind, stated, seen_at)
-             VALUES (?1, ?2, 'files', ?3, 'phone-a', NULL, NULL, NULL, ?4)",
+            "INSERT INTO source (stated_shape, id, origin_id, system, external_id, device_id, entity_id, entity_kind, stated, seen_at)
+             VALUES (NULL, ?1, ?2, 'files', ?3, 'phone-a', NULL, NULL, NULL, ?4)",
             rusqlite::params![
                 source_b.as_slice(),
                 origin_b.as_slice(),
@@ -1075,7 +1075,9 @@ fn named_year3_shape_walks_bounded_hot_reads_for_every_domain_app() {
     let messages = reader
         .run(
             &chat::MESSAGES,
-            &Args::new().text("thread_id", &ids.first_thread),
+            &Args::new()
+                .text("thread_id", &ids.first_thread)
+                .int("before", i64::MAX),
         )
         .expect("bounded chat turns");
     assert_eq!(messages.rows.len(), shape.messages / shape.threads);
@@ -1178,9 +1180,12 @@ fn named_year3_shape_walks_bounded_hot_reads_for_every_domain_app() {
     );
 
     let inbox_count = reader
-        .run(&reminders::INBOX_COUNT, &Args::new())
+        .run(
+            &reminders::SMART_COUNTS,
+            &Args::new().day("today", "2026-01-01"),
+        )
         .expect("exact inbox count");
-    assert_eq!(inbox_count.rows, vec![shape.tasks as i64]);
+    assert_eq!(inbox_count.rows[0].inbox, shape.tasks as i64);
     assert!(matches!(
         reader.run(
             &health::METRIC_TREND,
@@ -1796,6 +1801,21 @@ fn money_window_aggregates_are_posted_only_and_separate_by_currency() {
     let window = Args::new()
         .day("from_day", "2026-03-01")
         .day("to_day", "2026-03-31");
+    let amounts = reader
+        .run(
+            &apps::money::CATEGORY_AMOUNTS,
+            &window.clone().text("account", ""),
+        )
+        .expect("posted category rows");
+    let grouped: BTreeMap<_, _> = amounts
+        .rows
+        .into_iter()
+        .map(|row| (row.currency, row.total_minor))
+        .collect();
+    assert_eq!(
+        grouped,
+        BTreeMap::from([("EUR".to_owned(), -240), ("USD".to_owned(), -125)])
+    );
     let cashflow = reader
         .run(&apps::money::CASHFLOW_WINDOW, &window)
         .expect("currency cashflow");
@@ -2460,4 +2480,46 @@ fn calendar_person_date_counts_uses_bounded_cte_and_plan_gate_rejects_aliased_sc
             .any(|finding| matches!(finding, Finding::Scan(_))),
         "expected aliased centraid_year_days rejection, got {spoofed:?}"
     );
+}
+
+#[test]
+fn weight_mean_uses_both_complete_periods_and_half_open_boundaries() {
+    let world = World::new("health-mean");
+    for (day, kg) in [("2026-03-01", 60), ("2026-03-02", 80)] {
+        for minute in 0..55 {
+            world.ok(
+                "reading.add",
+                serde_json::json!({
+                    "metric":"weight_kg","at":format!("{day}T00:{minute:02}:00Z"),"value": kg
+                }),
+            );
+        }
+    }
+    let person = world
+        .vault
+        .read(|c| {
+            Ok(c.query_row("SELECT self_id FROM vault", [], |r| {
+                centraid_vault::id::get_id(r, 0)
+            })?)
+        })
+        .expect("owner");
+    let reader = world.reader();
+    let mean = |day: i64| {
+        let low =
+            centraid_vault::clock::parse_iso_ms("2026-03-01T00:00:00Z").unwrap() + day * 86_400_000;
+        reader
+            .run(
+                &apps::health::READING_MEAN,
+                &Args::new()
+                    .text("person", &person)
+                    .text("metric", "weight_kg")
+                    .int("low", low)
+                    .int("high", low + 86_400_000),
+            )
+            .expect("aggregate")
+            .rows[0]
+    };
+    assert_eq!(mean(0), Some(60.0));
+    assert_eq!(mean(1), Some(80.0));
+    assert_eq!(mean(2), None);
 }

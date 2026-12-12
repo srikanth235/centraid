@@ -29,7 +29,7 @@ fn rust_words<'a>(words: impl IntoIterator<Item = &'a str>) -> BTreeSet<String> 
 // ---------------------------------------------------------------------------------------------
 
 #[test]
-fn the_lookup_list_is_the_tables_founding_seeds_beyond_the_three_that_hold_members() {
+fn the_lookup_list_is_the_tables_founding_seeds_beyond_the_two_that_hold_members() {
     let scratch = common::Scratch::empty("lookups_list").expect("a vault");
     let tables = words(
         &scratch,
@@ -55,7 +55,7 @@ fn the_lookup_list_is_the_tables_founding_seeds_beyond_the_three_that_hold_membe
     }
     // The seeded entities, their concept and container rows are the founding's own members: a
     // member may edit, trash and add to them. Everything else founding seeds is vocabulary.
-    for member_table in ["entity", "concept", "container"] {
+    for member_table in ["entity", "grouping"] {
         assert!(seeded.remove(member_table), "{member_table} is seeded");
     }
     assert_eq!(
@@ -334,8 +334,8 @@ fn refused_by_the_foreign_key(scratch: &common::Scratch, sql: &str) {
 fn a_vocabulary_column_refuses_an_unknown_code_and_a_code_of_another_domain() {
     let scratch = common::Scratch::empty("lookups_vocab_fk").expect("a vault");
     for sql in [
-        "UPDATE container SET color = 'zebra'",
-        "UPDATE container SET color = 'notebook'",
+        "UPDATE grouping SET color = 'zebra' WHERE is_label = 0",
+        "UPDATE grouping SET color = 'notebook' WHERE is_label = 0",
     ] {
         refused_by_the_foreign_key(&scratch, sql);
     }

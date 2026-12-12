@@ -1,0 +1,124 @@
+use super::selector::{Handler, Sel};
+use crate::kit::rich_text::{self, LinkTarget};
+use crate::strings::{Locale, chat as words};
+use centraid_api_proto::core_v1 as wire;
+
+fn cells(line: &str) -> Option<Vec<String>> {
+    let inner = line.trim().strip_prefix('|')?.strip_suffix('|')?;
+    let parts: Vec<_> = inner.split('|').map(|s| s.trim().to_owned()).collect();
+    (2..=12).contains(&parts.len()).then_some(parts)
+}
+
+fn table(lines: &[&str]) -> Option<wire::RoomChatPart> {
+    let header = cells(lines.first()?)?;
+    let separator = cells(lines.get(1)?)?;
+    if header.len() != separator.len()
+        || !separator.iter().all(|s| {
+            let rule = s.trim_matches(':');
+            rule.len() >= 3 && rule.bytes().all(|b| b == b'-')
+        })
+    {
+        return None;
+    }
+    let count = header.len();
+    let mut rows = vec![wire::RoomChatRow { cells: header }];
+    for line in &lines[2..] {
+        let Some(cells) = cells(line).filter(|v| v.len() == count) else {
+            break;
+        };
+        rows.push(wire::RoomChatRow { cells });
+    }
+    Some(wire::RoomChatPart {
+        rows,
+        ..Default::default()
+    })
+}
+
+pub(super) fn parts(
+    sel: &mut Sel,
+    key: &str,
+    text: &str,
+    snippets: &mut Vec<String>,
+) -> Vec<wire::RoomChatPart> {
+    let lines: Vec<_> = text.lines().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        if lines[i].trim_start().starts_with("```") {
+            let start = i + 1;
+            i = start;
+            while i < lines.len() && lines[i].trim() != "```" {
+                i += 1;
+            }
+            let code = lines[start..i].join("\n");
+            i += 1;
+            if code.is_empty() {
+                continue;
+            }
+            let selector_id = sel.on(
+                format!("{key}/code/{start}"),
+                Handler::Tag(format!("chat:snippet:{}", snippets.len())),
+            );
+            snippets.push(code.clone());
+            out.push(wire::RoomChatPart {
+                code,
+                copy_code: Some(wire::RoomAction {
+                    label: words::copy_code(Locale::En),
+                    selector_id,
+                    enabled: true,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            });
+        } else if let Some(block) = table(&lines[i..]) {
+            i += block.rows.len() + 1;
+            out.push(block);
+        } else {
+            let start = i;
+            i += 1;
+            while i < lines.len()
+                && !lines[i].trim_start().starts_with("```")
+                && table(&lines[i..]).is_none()
+            {
+                i += 1;
+            }
+            let prose = rich_text::wire_lines(
+                sel,
+                &lines[start..i].join("\n"),
+                |_, title| LinkTarget {
+                    kind: wire::RoomRichSpanKind::Text,
+                    label: Some(format!("[[{title}]]")),
+                    hue_key: String::new(),
+                    selector_id: String::new(),
+                },
+                None,
+            );
+            out.push(wire::RoomChatPart {
+                prose,
+                ..Default::default()
+            });
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn markdown_keeps_code_literal_and_tables_rectangular() {
+        let mut snippets = Vec::new();
+        let blocks = parts(
+            &mut Sel::default(),
+            "a",
+            "# Plan\n| Week | Cost |\n| --- | ---: |\n| 1 | 25 |\n```rs\n  **raw**\n```\nNext",
+            &mut snippets,
+        );
+        assert_eq!(blocks.len(), 4);
+        assert_eq!(blocks[1].rows[1].cells, ["1", "25"]);
+        assert_eq!(snippets, ["  **raw**"]);
+        assert!(blocks[2].copy_code.is_some());
+        assert_eq!(blocks[3].prose[0].spans[0].text, "Next");
+    }
+}

@@ -14,13 +14,22 @@
 -- against its live schema on every run.
 
 -- index account_by_currency on account
-CREATE INDEX account_by_currency ON account(currency, id);
+CREATE UNIQUE INDEX account_by_currency ON account(currency, id);
 
 -- index account_by_type on account
 CREATE INDEX account_by_type ON account(type, id);
 
 -- index action_key_by_at on action_key
 CREATE INDEX action_key_by_at ON action_key(at);
+
+-- index activity_by_place on activity
+CREATE INDEX activity_by_place ON activity(place_id, kind, starts DESC, id DESC) WHERE place_id IS NOT NULL;
+
+-- index activity_by_start on activity
+CREATE UNIQUE INDEX activity_by_start ON activity(kind, starts, id);
+
+-- index activity_by_type on activity
+CREATE INDEX activity_by_type ON activity(type_id, kind);
 
 -- index arrival_via_kind_by_kind on arrival_via_kind
 CREATE INDEX arrival_via_kind_by_kind ON arrival_via_kind(entity_kind, via);
@@ -43,15 +52,6 @@ CREATE UNIQUE INDEX contact_point_preferred ON contact_point(person_id, kind) WH
 -- index contact_point_unique on contact_point
 CREATE UNIQUE INDEX contact_point_unique ON contact_point(person_id, kind, normalized, coalesce(label, ''));
 
--- index container_by_color on container
-CREATE INDEX container_by_color       ON container(color) WHERE color IS NOT NULL;
-
--- index container_by_cover_photo on container
-CREATE INDEX container_by_cover_photo ON container(cover_photo_id) WHERE cover_photo_id IS NOT NULL;
-
--- index container_by_kind on container
-CREATE INDEX container_by_kind        ON container(kind, id);
-
 -- index derivative_by_out on derivative
 CREATE INDEX derivative_by_out ON derivative(out) WHERE out IS NOT NULL;
 
@@ -65,16 +65,16 @@ CREATE INDEX document_by_blob ON document(blob, id);
 CREATE INDEX document_by_expires_on ON document(expires_on, id) WHERE expires_on IS NOT NULL;
 
 -- index document_by_media_type on document
-CREATE INDEX document_by_media_type ON document(media_type, id) WHERE library_hidden = 0;
+CREATE INDEX document_by_media_type ON document(media_type, id);
 
 -- index edge_label on edge
-CREATE INDEX edge_label   ON edge(label_id) WHERE label_id <> x'';
+CREATE INDEX edge_label   ON edge(label_id) WHERE label_id IS NOT NULL;
 
 -- index edge_order on edge
 CREATE INDEX edge_order   ON edge(from_id, rel, position) WHERE position IS NOT NULL;
 
 -- index edge_reverse on edge
-CREATE INDEX edge_reverse ON edge(to_id, rel, from_id, label_id);
+CREATE INDEX edge_reverse ON edge(to_id, rel, from_id);
 
 -- index entity_archived on entity
 CREATE INDEX entity_archived   ON entity(kind, archived_at, id) WHERE archived_at IS NOT NULL;
@@ -105,6 +105,10 @@ CREATE INDEX entity_live_kind  ON entity(kind, parent_id) WHERE deleted_at IS NU
 
 -- index entity_purge on entity
 CREATE INDEX entity_purge      ON entity(purge_at) WHERE purge_at IS NOT NULL;
+
+-- index entity_root_docs on entity
+CREATE INDEX entity_root_docs ON entity(kind, updated_at, id)
+  WHERE kind = 'document' AND deleted_at IS NULL AND parent_id IS NULL;
 
 -- index entity_starred on entity
 CREATE INDEX entity_starred    ON entity(kind, starred_at, id)  WHERE starred_at IS NOT NULL;
@@ -154,6 +158,24 @@ CREATE UNIQUE INDEX event_guest_one_per_person  ON event_guest(event_id, person_
 -- index event_long on event
 CREATE INDEX event_long            ON event(starts, id) WHERE long = 1;
 
+-- index field_code_items on locker_item_field
+CREATE INDEX field_code_items ON locker_item_field(kind, item_id) WHERE kind = 'otp';
+
+-- index grouping_by_color on grouping
+CREATE INDEX grouping_by_color ON grouping(color) WHERE color IS NOT NULL;
+
+-- index grouping_by_cover_photo on grouping
+CREATE INDEX grouping_by_cover_photo ON grouping(cover_photo_id) WHERE cover_photo_id IS NOT NULL;
+
+-- index grouping_by_kind on grouping
+CREATE INDEX grouping_by_kind ON grouping(kind, id);
+
+-- index grouping_collections on grouping
+CREATE INDEX grouping_collections ON grouping(collection_type) WHERE collection_type IS NOT NULL;
+
+-- index grouping_labels on grouping
+CREATE INDEX grouping_labels ON grouping(label_type) WHERE label_type IS NOT NULL;
+
 -- index home_shape_by_home on home_shape
 CREATE INDEX home_shape_by_home ON home_shape(home_kind, kind);
 
@@ -199,29 +221,17 @@ CREATE INDEX locker_item_passkey_by_rp   ON locker_item_passkey(rp_id, item_id);
 -- index locker_item_passkey_by_rp_cred on locker_item_passkey
 CREATE UNIQUE INDEX locker_item_passkey_by_rp_cred ON locker_item_passkey(rp_id, credential_id) WHERE credential_id IS NOT NULL;
 
+-- index match_by_target on mention_match
+CREATE INDEX match_by_target ON mention_match(target_id, source_id, token_id);
+
 -- index measurement_by_metric on measurement
 CREATE INDEX measurement_by_metric ON measurement(metric, person_id, day);
 
 -- index measurement_by_origin on measurement
 CREATE INDEX measurement_by_origin ON measurement(origin_id) WHERE origin_id IS NOT NULL;
 
--- index mention_by_pin on mention
-CREATE INDEX mention_by_pin    ON mention(pin_id) WHERE pin_id IS NOT NULL;
-
--- index mention_by_target on mention
-CREATE INDEX mention_by_target ON mention(to_id, source_id) WHERE to_id IS NOT NULL;
-
 -- index mention_by_words on mention
-CREATE INDEX mention_by_words  ON mention(wikilink COLLATE NOCASE) WHERE to_id IS NULL;
-
--- index mention_pin_by_item on mention_pin
-CREATE INDEX mention_pin_by_item ON mention_pin(pin_id);
-
--- index message_attachment_by_entity on message_attachment
-CREATE INDEX message_attachment_by_entity ON message_attachment(entity_id) WHERE entity_id IS NOT NULL;
-
--- index message_attachment_by_thumb on message_attachment
-CREATE INDEX message_attachment_by_thumb  ON message_attachment(thumb) WHERE thumb IS NOT NULL;
+CREATE INDEX mention_by_words ON mention(wikilink COLLATE NOCASE, source_id) WHERE token_index IS NOT NULL;
 
 -- index message_by_notice on message
 CREATE INDEX message_by_notice  ON message(notice, thread_id)  WHERE notice  IS NOT NULL;
@@ -229,11 +239,14 @@ CREATE INDEX message_by_notice  ON message(notice, thread_id)  WHERE notice  IS 
 -- index message_by_refusal on message
 CREATE INDEX message_by_refusal ON message(refusal, thread_id) WHERE refusal IS NOT NULL;
 
--- index message_card_by_entity on message_card
-CREATE INDEX message_card_by_entity ON message_card(entity_id) WHERE entity_id IS NOT NULL;
-
 -- index message_one_proposal_waiting on message
 CREATE UNIQUE INDEX message_one_proposal_waiting ON message(thread_id) WHERE outcome = 'proposed';
+
+-- index message_part_by_entity on message_part
+CREATE INDEX message_part_by_entity ON message_part(entity_id) WHERE entity_id IS NOT NULL;
+
+-- index message_part_by_thumb on message_part
+CREATE INDEX message_part_by_thumb ON message_part(thumb) WHERE thumb IS NOT NULL;
 
 -- index note_asset_by_blob on note_asset
 CREATE INDEX note_asset_by_blob ON note_asset(blob);
@@ -370,6 +383,9 @@ CREATE UNIQUE INDEX source_key    ON source(origin_id, external_id, ifnull(devic
 -- index source_shape_by_kind on source_shape
 CREATE INDEX source_shape_by_kind ON source_shape(entity_kind, system);
 
+-- index split_by_txn_category on txn_split
+CREATE INDEX split_by_txn_category ON txn_split(txn_id, category_id);
+
 -- index task_by_anchor on task
 CREATE INDEX task_by_anchor    ON task(anchor, id);
 
@@ -388,17 +404,12 @@ CREATE INDEX task_by_section   ON task(section_id, position, id) WHERE section_i
 -- index task_by_series on task
 CREATE INDEX task_by_series    ON task(series_id, due, id) WHERE series_id IS NOT NULL;
 
+-- index task_open_rules on task
+CREATE INDEX task_open_rules ON task(due, id)
+  WHERE status = 'open' AND rule IS NOT NULL AND due IS NOT NULL;
+
 -- index task_section_by_list on task_section
 CREATE INDEX task_section_by_list ON task_section(list_id, position, id);
-
--- index touch_by_place on touch
-CREATE INDEX touch_by_place ON touch(place_id, starts DESC, id DESC) WHERE place_id IS NOT NULL;
-
--- index touch_by_start on touch
-CREATE INDEX touch_by_start ON touch(starts, id);
-
--- index touch_by_type on touch
-CREATE INDEX touch_by_type  ON touch(type_id);
 
 -- index transfer_by_inflow on transfer
 CREATE INDEX transfer_by_inflow ON transfer(inflow_id);
@@ -407,7 +418,7 @@ CREATE INDEX transfer_by_inflow ON transfer(inflow_id);
 CREATE INDEX txn_by_account_day  ON txn(account_id, posted_on, id);
 
 -- index txn_by_day on txn
-CREATE INDEX txn_by_day          ON txn(posted_on, id);
+CREATE UNIQUE INDEX txn_by_day          ON txn(posted_on, id);
 
 -- index txn_by_status on txn
 CREATE INDEX txn_by_status       ON txn(status, id);
@@ -420,15 +431,6 @@ CREATE INDEX txn_match_dismissal_by_statement ON txn_match_dismissal(statement_i
 
 -- index txn_split_by_category on txn_split
 CREATE INDEX txn_split_by_category ON txn_split(category_id, txn_id);
-
--- index workout_by_place on workout
-CREATE INDEX workout_by_place ON workout(place_id, starts DESC, id DESC) WHERE place_id IS NOT NULL;
-
--- index workout_by_start on workout
-CREATE INDEX workout_by_start ON workout(starts, id);
-
--- index workout_by_type on workout
-CREATE INDEX workout_by_type  ON workout(type_id);
 
 -- table account on account
 CREATE TABLE account (
@@ -454,6 +456,34 @@ CREATE TABLE action_key (
   asked TEXT NOT NULL,
   at    INTEGER NOT NULL CHECK (at >= 0)
 ) STRICT, WITHOUT ROWID;
+
+-- table activity on activity
+CREATE TABLE activity (
+  id               BLOB PRIMARY KEY CHECK (length(id) = 16),
+  kind             TEXT NOT NULL,
+  type_id          BLOB NOT NULL CHECK (length(type_id) = 16),
+  type_kind        TEXT GENERATED ALWAYS AS (kind || '_kind') VIRTUAL,
+  is_exercise      INTEGER NOT NULL DEFAULT 0 CHECK (is_exercise IN (0, 1)),
+  activity_domain  TEXT GENERATED ALWAYS AS (
+    CASE WHEN is_exercise = 1 THEN 'exercise_kind' ELSE 'activity_kind' END
+  ) VIRTUAL,
+  starts           INTEGER NOT NULL,
+  ends             INTEGER CHECK (ends IS NULL OR ends >= starts),
+  offset_min       INTEGER CHECK (offset_min IS NULL OR offset_min BETWEEN -1080 AND 1080),
+  place_id         BLOB REFERENCES place(id) ON DELETE NO ACTION CHECK (place_id IS NULL OR length(place_id) = 16),
+  recorded_by TEXT,
+  moving_s         INTEGER CHECK (moving_s IS NULL OR moving_s > 0),
+  distance_m       REAL CHECK (distance_m IS NULL OR distance_m >= 0),
+  energy_kcal      REAL CHECK (energy_kcal IS NULL OR energy_kcal >= 0),
+  heart_bpm        INTEGER CHECK (heart_bpm IS NULL OR heart_bpm > 0),
+  climb_m          REAL CHECK (climb_m IS NULL OR climb_m >= 0),
+  notes       TEXT,
+  FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
+  CHECK (is_exercise = 1 OR (recorded_by IS NULL AND moving_s IS NULL AND distance_m IS NULL
+                             AND energy_kcal IS NULL AND heart_bpm IS NULL AND climb_m IS NULL)),
+  FOREIGN KEY (kind, activity_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
+  FOREIGN KEY (type_id, type_kind) REFERENCES entity(id, kind) ON DELETE NO ACTION
+) STRICT;
 
 -- table arrival_via_kind on arrival_via_kind
 CREATE TABLE arrival_via_kind (
@@ -490,15 +520,6 @@ CREATE TABLE checkpoint (
   PRIMARY KEY (account_id, day)
 ) STRICT, WITHOUT ROWID;
 
--- table concept on concept
-CREATE TABLE concept (
-  id      BLOB PRIMARY KEY CHECK (length(id) = 16),
-  kind    TEXT NOT NULL REFERENCES concept_kind(code) ON DELETE NO ACTION,
-  key     TEXT NOT NULL,
-  FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
-  UNIQUE (kind, key)
-) STRICT;
-
 -- table concept_kind on concept_kind
 CREATE TABLE concept_kind (
   code        TEXT PRIMARY KEY REFERENCES entity_kind(code) ON DELETE NO ACTION
@@ -516,21 +537,6 @@ CREATE TABLE contact_point (
   preferred  INTEGER NOT NULL DEFAULT 0 CHECK (preferred IN (0,1)),
   position   REAL NOT NULL,
   FOREIGN KEY (kind, kind_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION
-) STRICT;
-
--- table container on container
-CREATE TABLE container (
-  id             BLOB PRIMARY KEY CHECK (length(id) = 16),
-  kind           TEXT NOT NULL,
-  kind_domain    TEXT GENERATED ALWAYS AS ('container_kind') VIRTUAL,
-  color          TEXT,
-  color_domain   TEXT GENERATED ALWAYS AS ('palette') VIRTUAL,
-  icon           TEXT CHECK (icon IS NULL OR length(trim(icon)) > 0),
-  cover_photo_id BLOB REFERENCES photo(id) ON DELETE SET NULL CHECK (cover_photo_id IS NULL OR length(cover_photo_id) = 16),
-  position       REAL NOT NULL DEFAULT 0,
-  FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
-  FOREIGN KEY (kind, kind_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
-  FOREIGN KEY (color, color_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION
 ) STRICT;
 
 -- table derivative on derivative
@@ -564,20 +570,21 @@ CREATE TABLE document (
   original_name   TEXT,
   file_created_at INTEGER CHECK (file_created_at IS NULL OR file_created_at >= 0),
   expires_on      TEXT CHECK (expires_on IS NULL OR date(expires_on) IS expires_on),
-  library_hidden INTEGER NOT NULL DEFAULT 0 CHECK (library_hidden IN (0, 1)),
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE
 ) STRICT;
 
 -- table edge on edge
 CREATE TABLE edge (
-  from_id    BLOB NOT NULL REFERENCES entity(id) ON DELETE CASCADE CHECK (length(from_id) = 16),
-  rel        TEXT NOT NULL,
-  to_id      BLOB NOT NULL REFERENCES entity(id) ON DELETE CASCADE CHECK (length(to_id) = 16),
-  label_id   BLOB NOT NULL DEFAULT x'' CHECK (length(label_id) IN (0, 16)),
-  position   REAL,
-  anchor     TEXT CHECK (anchor IS NULL OR (json_valid(anchor) AND json_type(anchor) IS 'object' AND json_type(anchor, '$.v') IS 'integer' AND coalesce(json_extract(anchor, '$.v'), 0) >= 1)),
-  created_at INTEGER NOT NULL CHECK (created_at >= 0),
-  PRIMARY KEY (from_id, rel, to_id, label_id),
+  from_id     BLOB NOT NULL REFERENCES entity(id) ON DELETE CASCADE CHECK (length(from_id) = 16),
+  rel         TEXT NOT NULL,
+  to_id       BLOB NOT NULL REFERENCES entity(id) ON DELETE CASCADE CHECK (length(to_id) = 16),
+  label_key   BLOB NOT NULL DEFAULT x'' CHECK (length(label_key) IN (0, 16)),
+  label_id    BLOB GENERATED ALWAYS AS (nullif(label_key, x'')) VIRTUAL REFERENCES entity(id) ON DELETE CASCADE,
+  from_filing INTEGER NOT NULL DEFAULT 0 CHECK (from_filing = 0 OR (from_filing = 1 AND rel = 'attached')),
+  position    REAL,
+  anchor      TEXT CHECK (anchor IS NULL OR (json_valid(anchor) AND json_type(anchor) IS 'object' AND json_type(anchor, '$.v') IS 'integer' AND coalesce(json_extract(anchor, '$.v'), 0) >= 1)),
+  created_at  INTEGER NOT NULL CHECK (created_at >= 0),
+  PRIMARY KEY (from_id, rel, to_id, label_key),
   CHECK (from_id <> to_id)
 ) STRICT, WITHOUT ROWID;
 
@@ -702,6 +709,30 @@ CREATE TABLE event_guest (
   FOREIGN KEY (role, role_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
   FOREIGN KEY (status, status_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
   CHECK (address IS NOT NULL OR person_id IS NOT NULL)
+) STRICT;
+
+-- table grouping on grouping
+CREATE TABLE grouping (
+  id               BLOB PRIMARY KEY CHECK (length(id) = 16),
+  kind             TEXT NOT NULL,
+  is_label         INTEGER NOT NULL DEFAULT 0 CHECK (is_label IN (0, 1)),
+  key            TEXT,
+  color          TEXT,
+  icon             TEXT CHECK (icon IS NULL OR length(trim(icon)) > 0),
+  cover_photo_id   BLOB REFERENCES photo(id) ON DELETE SET NULL CHECK (cover_photo_id IS NULL OR length(cover_photo_id) = 16),
+  position         REAL NOT NULL DEFAULT 0,
+  label_type       TEXT GENERATED ALWAYS AS (CASE WHEN is_label = 1 THEN kind END) VIRTUAL,
+  collection_type  TEXT GENERATED ALWAYS AS (CASE WHEN is_label = 0 THEN kind END) VIRTUAL,
+  kind_domain      TEXT GENERATED ALWAYS AS ('container_kind') VIRTUAL,
+  color_domain     TEXT GENERATED ALWAYS AS ('palette') VIRTUAL,
+  UNIQUE (kind, key),
+  FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
+  FOREIGN KEY (label_type) REFERENCES concept_kind(code) ON DELETE NO ACTION,
+  FOREIGN KEY (collection_type, kind_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
+  FOREIGN KEY (color, color_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
+  CHECK ((key IS NOT NULL) = is_label),
+  CHECK (is_label = 0 OR (color IS NULL AND icon IS NULL AND position = 0 AND cover_photo_id IS NULL)),
+  CHECK (cover_photo_id IS NULL OR kind = 'album')
 ) STRICT;
 
 -- table health_metric on health_metric
@@ -841,24 +872,24 @@ CREATE TABLE measurement (
 
 -- table mention on mention
 CREATE TABLE mention (
-  source_id BLOB NOT NULL CHECK (length(source_id) = 16),
-  slot      TEXT NOT NULL DEFAULT '',
-  ordinal   INTEGER NOT NULL CHECK (ordinal >= 0),
-  wikilink  TEXT NOT NULL CHECK (length(trim(wikilink)) > 0),
-  to_id     BLOB REFERENCES entity(id) ON DELETE SET NULL CHECK (to_id IS NULL OR length(to_id) = 16),
-  pin_id    BLOB REFERENCES entity(id) ON DELETE SET NULL CHECK (pin_id IS NULL OR length(pin_id) = 16),
-  PRIMARY KEY (source_id, slot, ordinal),
-  FOREIGN KEY (source_id) REFERENCES entity(id) ON DELETE CASCADE
-) STRICT, WITHOUT ROWID;
+  token_id    BLOB PRIMARY KEY CHECK (length(token_id) = 16),
+  source_id   BLOB NOT NULL REFERENCES entity(id) ON DELETE CASCADE CHECK (length(source_id) = 16),
+  slot        TEXT NOT NULL DEFAULT '',
+  token_index INTEGER CHECK (token_index >= 0),
+  wikilink    TEXT NOT NULL CHECK (length(trim(wikilink)) > 0),
+  UNIQUE (source_id, slot, token_index),
+  UNIQUE (token_id, source_id)
+) STRICT;
 
--- table mention_pin on mention_pin
-CREATE TABLE mention_pin (
-  source_id BLOB NOT NULL CHECK (length(source_id) = 16),
-  slot      TEXT NOT NULL DEFAULT '',
-  title     TEXT NOT NULL CHECK (length(trim(title)) > 0),
-  pin_id    BLOB NOT NULL REFERENCES entity(id) ON DELETE CASCADE CHECK (length(pin_id) = 16),
-  PRIMARY KEY (source_id, slot, title),
-  FOREIGN KEY (source_id) REFERENCES entity(id) ON DELETE CASCADE
+-- table mention_match on mention_match
+CREATE TABLE mention_match (
+  token_id  BLOB NOT NULL,
+  source_id BLOB NOT NULL,
+  target_id BLOB NOT NULL REFERENCES entity(id) ON DELETE CASCADE,
+  -- 0 resolves by title, 1 is a single explicit pick, 2 retains a target after a rename.
+  binding   INTEGER NOT NULL CHECK (binding IN (0, 1, 2)),
+  PRIMARY KEY (token_id, target_id),
+  FOREIGN KEY (token_id, source_id) REFERENCES mention(token_id, source_id) ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
 
 -- table message on message
@@ -882,31 +913,24 @@ CREATE TABLE message (
   FOREIGN KEY (notice, notice_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION
 ) STRICT;
 
--- table message_attachment on message_attachment
-CREATE TABLE message_attachment (
-  thread_id   BLOB NOT NULL CHECK (length(thread_id) = 16),
-  ordinal     INTEGER NOT NULL,
-  position    REAL NOT NULL CHECK (position >= 0),
-  form        TEXT NOT NULL CHECK (form IN ('photo','document','image')),
-  label       TEXT,
-  entity_id   BLOB REFERENCES entity(id) ON DELETE SET NULL CHECK (entity_id IS NULL OR length(entity_id) = 16),
-  thumb       BLOB REFERENCES blob(hash) ON DELETE NO ACTION CHECK (thumb IS NULL OR length(thumb) = 32),
-  PRIMARY KEY (thread_id, ordinal, position),
-  FOREIGN KEY (thread_id, ordinal) REFERENCES message(thread_id, ordinal) ON DELETE CASCADE,
-  CHECK ((form = 'image') = (thumb IS NOT NULL)),
-  CHECK ((form = 'image') = (label IS NOT NULL)),
-  CHECK (form <> 'image' OR entity_id IS NULL)
-) STRICT;
-
--- table message_card on message_card
-CREATE TABLE message_card (
+-- table message_part on message_part
+CREATE TABLE message_part (
   thread_id BLOB NOT NULL CHECK (length(thread_id) = 16),
   ordinal   INTEGER NOT NULL,
+  part      TEXT NOT NULL CHECK (part IN ('card', 'attachment')),
   position  REAL NOT NULL CHECK (position >= 0),
   entity_id BLOB REFERENCES entity(id) ON DELETE SET NULL CHECK (entity_id IS NULL OR length(entity_id) = 16),
+  form      TEXT CHECK (form IN ('photo', 'document', 'image')),
+  label     TEXT,
+  thumb     BLOB REFERENCES blob(hash) ON DELETE NO ACTION CHECK (thumb IS NULL OR length(thumb) = 32),
   qualifier TEXT CHECK (qualifier IS NULL OR (length(qualifier) <= 24 AND qualifier GLOB '[a-z]*' AND qualifier NOT GLOB '*[^a-z_]*')),
-  PRIMARY KEY (thread_id, ordinal, position),
-  FOREIGN KEY (thread_id, ordinal) REFERENCES message(thread_id, ordinal) ON DELETE CASCADE
+  PRIMARY KEY (thread_id, ordinal, position, part),
+  FOREIGN KEY (thread_id, ordinal) REFERENCES message(thread_id, ordinal) ON DELETE CASCADE,
+  CHECK ((part = 'attachment') = (form IS NOT NULL)),
+  CHECK (qualifier IS NULL OR part = 'card'),
+  CHECK ((form IS 'image') = (thumb IS NOT NULL)),
+  CHECK ((form IS 'image') = (label IS NOT NULL)),
+  CHECK (form IS NOT 'image' OR entity_id IS NULL)
 ) STRICT;
 
 -- table note on note
@@ -1095,7 +1119,6 @@ CREATE TABLE photo (
   burst       TEXT,
   edited_from BLOB REFERENCES photo(id) ON DELETE NO ACTION CHECK (edited_from IS NULL OR length(edited_from) = 16),
   place_id    BLOB REFERENCES place(id) ON DELETE NO ACTION CHECK (place_id IS NULL OR length(place_id) = 16),
-  library_hidden INTEGER NOT NULL DEFAULT 0 CHECK (library_hidden IN (0, 1)),
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
   CHECK ((lat IS NULL) = (lon IS NULL)),
   CHECK (motion_duration_s IS NULL OR motion_blob IS NOT NULL),
@@ -1174,6 +1197,7 @@ CREATE TABLE revision (
   at         INTEGER NOT NULL CHECK (at >= 0),
   actor      TEXT NOT NULL CHECK (actor IN ('member','assistant','store')),
   origin_id  BLOB REFERENCES origin(id) ON DELETE NO ACTION CHECK (origin_id IS NULL OR length(origin_id) = 16),
+  operation_id BLOB CHECK (operation_id IS NULL OR length(operation_id) = 16),
   cause      TEXT NOT NULL DEFAULT '',
   shape      INTEGER NOT NULL CHECK (shape >= 1),
   state      TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(state)),
@@ -1202,8 +1226,12 @@ CREATE TABLE revision_blob (
 CREATE TABLE rule (
   id                BLOB PRIMARY KEY CHECK (length(id) = 16),
   scope             TEXT NOT NULL DEFAULT 'txn',
-  scope_domain      TEXT GENERATED ALWAYS AS ('rule_scope') VIRTUAL,
+  scope_domain      TEXT GENERATED ALWAYS AS (
+    CASE WHEN account_id IS NULL AND amount_currency IS NULL AND category_id IS NULL
+    THEN 'rule_scope' ELSE 'money_rule_scope' END
+  ) VIRTUAL,
   enabled           INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)),
+  amount_currency   TEXT CHECK (amount_currency IS NULL OR amount_currency GLOB '[A-Z][A-Z][A-Z]'),
   match_mode        TEXT NOT NULL,
   match_mode_domain TEXT GENERATED ALWAYS AS ('rule_match_mode') VIRTUAL,
   account_id        BLOB REFERENCES account(id) ON DELETE CASCADE CHECK (account_id IS NULL OR length(account_id) = 16),
@@ -1218,6 +1246,9 @@ CREATE TABLE rule (
   action_json       TEXT CHECK (action_json IS NULL OR (json_valid(action_json) AND json_type(action_json) IS 'object')),
   position          REAL NOT NULL,
   created_at        INTEGER NOT NULL CHECK (created_at >= 0),
+  FOREIGN KEY (account_id, amount_currency) REFERENCES account(id, currency) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,
+  CHECK ((min_minor IS NOT NULL OR max_minor IS NOT NULL) = (amount_currency IS NOT NULL)),
+
   CHECK (min_minor IS NULL OR max_minor IS NULL OR min_minor <= max_minor),
   CHECK (category_id IS NOT NULL OR action_json IS NOT NULL),
   FOREIGN KEY (scope, scope_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
@@ -1240,7 +1271,8 @@ CREATE TABLE source (
   device_id   TEXT CHECK (device_id IS NULL OR length(trim(device_id)) > 0),
   entity_id   BLOB CHECK (entity_id IS NULL OR length(entity_id) = 16),
   entity_kind TEXT,
-  stated      TEXT CHECK (stated IS NULL OR json_valid(stated)),
+  stated_shape INTEGER CHECK (stated_shape IS NULL OR stated_shape > 0),
+  stated      TEXT CHECK (stated IS NULL OR (json_valid(stated) AND json_type(stated) = 'object')),
   stated_title TEXT,
   seen_at     INTEGER NOT NULL CHECK (seen_at >= 0),
   -- When the follower trashed the row because its record left a complete read: the trash it may
@@ -1253,6 +1285,7 @@ CREATE TABLE source (
   FOREIGN KEY (entity_id, entity_kind) REFERENCES entity(id, kind) ON DELETE NO ACTION,
   CHECK ((entity_id IS NULL) = (entity_kind IS NULL)),
   CHECK ((entity_id IS NULL) = (stated IS NULL)),
+  CHECK ((stated IS NULL) = (stated_shape IS NULL)),
   CHECK (entity_id IS NOT NULL OR (stated_title IS NULL AND gone_at IS NULL))
 ) STRICT;
 
@@ -1331,21 +1364,6 @@ CREATE TABLE thread (
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE
 ) STRICT;
 
--- table touch on touch
-CREATE TABLE touch (
-  id         BLOB PRIMARY KEY CHECK (length(id) = 16),
-  kind       TEXT GENERATED ALWAYS AS ('touch') VIRTUAL,
-  type_id    BLOB NOT NULL CHECK (length(type_id) = 16),
-  type_kind  TEXT GENERATED ALWAYS AS ('touch_kind') VIRTUAL,
-  starts     INTEGER NOT NULL,
-  ends       INTEGER CHECK (ends IS NULL OR ends >= starts),
-  offset_min INTEGER CHECK (offset_min IS NULL OR offset_min BETWEEN -1080 AND 1080),
-  place_id   BLOB REFERENCES place(id) ON DELETE NO ACTION CHECK (place_id IS NULL OR length(place_id) = 16),
-  notes     TEXT,
-  FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
-  FOREIGN KEY (type_id, type_kind) REFERENCES entity(id, kind) ON DELETE NO ACTION
-) STRICT;
-
 -- table transfer on transfer
 CREATE TABLE transfer (
   outflow_id BLOB NOT NULL UNIQUE REFERENCES txn(id) ON DELETE CASCADE CHECK (length(outflow_id) = 16),
@@ -1422,35 +1440,14 @@ CREATE TABLE vocab (
   PRIMARY KEY (domain, code)
 ) STRICT, WITHOUT ROWID;
 
--- table workout on workout
-CREATE TABLE workout (
-  id          BLOB PRIMARY KEY CHECK (length(id) = 16),
-  kind        TEXT GENERATED ALWAYS AS ('workout') VIRTUAL,
-  type_id     BLOB NOT NULL CHECK (length(type_id) = 16),
-  type_kind   TEXT GENERATED ALWAYS AS ('workout_kind') VIRTUAL,
-  starts      INTEGER NOT NULL,
-  ends        INTEGER CHECK (ends IS NULL OR ends >= starts),
-  offset_min  INTEGER CHECK (offset_min IS NULL OR offset_min BETWEEN -1080 AND 1080),
-  place_id    BLOB REFERENCES place(id) ON DELETE NO ACTION CHECK (place_id IS NULL OR length(place_id) = 16),
-  recorded_by TEXT,
-  moving_s    INTEGER CHECK (moving_s IS NULL OR moving_s > 0),
-  distance_m  REAL CHECK (distance_m IS NULL OR distance_m >= 0),
-  energy_kcal REAL CHECK (energy_kcal IS NULL OR energy_kcal >= 0),
-  heart_bpm   INTEGER CHECK (heart_bpm IS NULL OR heart_bpm > 0),
-  climb_m     REAL CHECK (climb_m IS NULL OR climb_m >= 0),
-  notes       TEXT,
-  FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
-  FOREIGN KEY (type_id, type_kind) REFERENCES entity(id, kind) ON DELETE NO ACTION
-) STRICT;
-
--- trigger container_cover_is_album_member_on_insert on container
-CREATE TRIGGER container_cover_is_album_member_on_insert BEFORE INSERT ON container
+-- trigger container_cover_is_album_member_on_insert on grouping
+CREATE TRIGGER container_cover_is_album_member_on_insert BEFORE INSERT ON grouping
   WHEN new.cover_photo_id IS NOT NULL
    AND NOT EXISTS (SELECT 1 FROM edge WHERE from_id = new.id AND rel = 'contains' AND to_id = new.cover_photo_id)
   BEGIN SELECT RAISE(ABORT, 'an album cover must be a photograph in that album'); END;
 
--- trigger container_cover_is_album_member_on_update on container
-CREATE TRIGGER container_cover_is_album_member_on_update BEFORE UPDATE OF cover_photo_id ON container
+-- trigger container_cover_is_album_member_on_update on grouping
+CREATE TRIGGER container_cover_is_album_member_on_update BEFORE UPDATE OF cover_photo_id ON grouping
   WHEN new.cover_photo_id IS NOT NULL
    AND NOT EXISTS (SELECT 1 FROM edge WHERE from_id = new.id AND rel = 'contains' AND to_id = new.cover_photo_id)
   BEGIN SELECT RAISE(ABORT, 'an album cover must be a photograph in that album'); END;
@@ -1477,7 +1474,7 @@ CREATE TRIGGER edge_anchor_needs_an_anchored_shape BEFORE UPDATE OF anchor ON ed
   BEGIN SELECT RAISE(ABORT, 'this edge cannot carry an anchor'); END;
 
 -- trigger edge_ends_are_fixed on edge
-CREATE TRIGGER edge_ends_are_fixed BEFORE UPDATE OF from_id, rel, to_id, label_id ON edge
+CREATE TRIGGER edge_ends_are_fixed BEFORE UPDATE OF from_id, rel, to_id, label_key ON edge
   BEGIN SELECT RAISE(ABORT, 'an edge''s ends never change; remove it and add another'); END;
 
 -- trigger edge_has_a_shape on edge
@@ -1486,18 +1483,14 @@ CREATE TRIGGER edge_has_a_shape BEFORE INSERT ON edge
     SELECT 1 FROM edge_shape s
       JOIN entity f ON f.id = new.from_id JOIN entity_kind fk ON fk.code = f.kind
       JOIN entity t ON t.id = new.to_id   JOIN entity_kind tk ON tk.code = t.kind
-      LEFT JOIN entity l ON new.label_id <> x'' AND l.id = new.label_id
+      LEFT JOIN entity l ON new.label_id IS NOT NULL AND l.id = new.label_id
      WHERE s.rel = new.rel
        AND (s.from_kind = f.kind OR (s.from_kind = '*' AND fk.linkable = 1))
        AND (s.to_kind   = t.kind OR (s.to_kind   = '*' AND tk.linkable = 1))
-       AND ((new.label_id = x'' AND s.label_kind IS NULL) OR (new.label_id <> x'' AND l.kind = s.label_kind))
+       AND ((new.label_id IS NULL AND s.label_kind IS NULL) OR (new.label_id IS NOT NULL AND l.kind = s.label_kind))
        AND (new.position IS NULL OR s.ordered = 1)
        AND (new.anchor IS NULL OR s.anchored = 1))
   BEGIN SELECT RAISE(ABORT, 'no edge of this relation joins these kinds, or it cannot carry this'); END;
-
--- trigger edge_label_cascade_delete on entity
-CREATE TRIGGER edge_label_cascade_delete AFTER DELETE ON entity
-  BEGIN DELETE FROM edge WHERE label_id = old.id AND label_id <> x''; END;
 
 -- trigger edge_position_needs_an_ordered_shape on edge
 CREATE TRIGGER edge_position_needs_an_ordered_shape BEFORE UPDATE OF position ON edge
@@ -1513,7 +1506,7 @@ CREATE TRIGGER edge_position_needs_an_ordered_shape BEFORE UPDATE OF position ON
 -- trigger edge_remove_clears_album_cover on edge
 CREATE TRIGGER edge_remove_clears_album_cover AFTER DELETE ON edge
   WHEN old.rel = 'contains'
-  BEGIN UPDATE container SET cover_photo_id = NULL WHERE id = old.from_id AND cover_photo_id = old.to_id; END;
+  BEGIN UPDATE grouping SET cover_photo_id = NULL WHERE id = old.from_id AND cover_photo_id = old.to_id; END;
 
 -- trigger entity_home_is_acyclic on entity
 CREATE TRIGGER entity_home_is_acyclic BEFORE UPDATE OF parent_id ON entity
@@ -1615,6 +1608,25 @@ CREATE TRIGGER locker_item_field_matches_builtin_on_update BEFORE UPDATE OF item
    )
   BEGIN SELECT RAISE(ABORT, 'a built-in Locker field must match its type''s storage kind and cardinality'); END;
 
+-- trigger match_fixed on mention_match
+CREATE TRIGGER match_fixed BEFORE UPDATE ON mention_match
+  WHEN old.source_id <> new.source_id OR old.token_id <> new.token_id
+    OR (old.binding <> new.binding AND NOT (old.binding = 0 AND new.binding = 2))
+    OR (old.target_id <> new.target_id AND NOT EXISTS (
+      SELECT 1 FROM entity e JOIN entity_kind k ON e.kind = k.code
+       WHERE e.id = new.target_id AND k.linkable = 1 AND e.id <> new.source_id))
+  BEGIN SELECT RAISE(ABORT, 'replace changed mention bindings together'); END;
+
+-- trigger match_insert on mention_match
+CREATE TRIGGER match_insert BEFORE INSERT ON mention_match
+  WHEN NOT EXISTS (
+    SELECT 1 FROM entity e JOIN mention m ON m.token_id = new.token_id
+     WHERE e.id = new.target_id AND e.id <> m.source_id
+       AND e.kind IN (SELECT code FROM entity_kind WHERE linkable = 1))
+    OR EXISTS (
+    SELECT 1 FROM mention_match WHERE token_id = new.token_id AND (new.binding = 1 OR binding = 1))
+  BEGIN SELECT RAISE(ABORT, 'cannot mention this item or mix a pick with other targets'); END;
+
 -- trigger measurement_bounds_on_insert on measurement
 CREATE TRIGGER measurement_bounds_on_insert BEFORE INSERT ON measurement
   WHEN EXISTS (
@@ -1634,18 +1646,6 @@ CREATE TRIGGER measurement_bounds_on_update BEFORE UPDATE OF metric, manual_valu
          OR (m.max_value IS NOT NULL AND (new.manual_value > m.max_value OR new.stated_value > m.max_value)))
   )
   BEGIN SELECT RAISE(ABORT, 'a daily total is outside its metric bounds'); END;
-
--- trigger mention_target_is_linkable on mention
-CREATE TRIGGER mention_target_is_linkable BEFORE INSERT ON mention
-  WHEN new.to_id IS NOT NULL AND EXISTS (
-    SELECT 1 FROM entity e JOIN entity_kind k ON k.code = e.kind WHERE e.id = new.to_id AND k.linkable = 0)
-  BEGIN SELECT RAISE(ABORT, 'an item cannot mention this kind of item'); END;
-
--- trigger mention_target_is_linkable_on_resolve on mention
-CREATE TRIGGER mention_target_is_linkable_on_resolve BEFORE UPDATE OF to_id ON mention
-  WHEN new.to_id IS NOT NULL AND EXISTS (
-    SELECT 1 FROM entity e JOIN entity_kind k ON k.code = e.kind WHERE e.id = new.to_id AND k.linkable = 0)
-  BEGIN SELECT RAISE(ABORT, 'an item cannot mention this kind of item'); END;
 
 -- trigger message_is_not_born_settled on message
 CREATE TRIGGER message_is_not_born_settled BEFORE INSERT ON message
@@ -1761,6 +1761,20 @@ CREATE TRIGGER photo_lineage_is_acyclic BEFORE UPDATE OF edited_from ON photo
        SELECT 1 FROM ancestors WHERE id = new.id);
   END;
 
+-- trigger reading_bounds_insert on reading
+CREATE TRIGGER reading_bounds_insert BEFORE INSERT ON reading
+  WHEN EXISTS (
+    SELECT 1 FROM health_metric WHERE code = new.metric
+       AND (new.value < min_value OR new.value > max_value))
+  BEGIN SELECT RAISE(ABORT, 'reading outside declared bounds'); END;
+
+-- trigger reading_bounds_update on reading
+CREATE TRIGGER reading_bounds_update BEFORE UPDATE OF metric, value ON reading
+  WHEN EXISTS (
+    SELECT 1 FROM health_metric WHERE code = new.metric
+       AND (new.value < min_value OR new.value > max_value))
+  BEGIN SELECT RAISE(ABORT, 'reading outside declared bounds'); END;
+
 -- trigger reminder_lead_change_clears_the_snooze on reminder
 CREATE TRIGGER reminder_lead_change_clears_the_snooze AFTER UPDATE OF offset_min ON reminder
   WHEN new.offset_min <> old.offset_min
@@ -1784,13 +1798,17 @@ CREATE TRIGGER reminder_needs_an_expiry BEFORE INSERT ON reminder
   WHEN EXISTS (SELECT 1 FROM document WHERE id = new.entity_id AND expires_on IS NULL)
   BEGIN SELECT RAISE(ABORT, 'a reminder counts back from an expiry date: this document has none'); END;
 
+-- trigger retain_renamed_match on entity
+CREATE TRIGGER retain_renamed_match AFTER UPDATE OF title ON entity WHEN old.title <> new.title
+  BEGIN UPDATE mention_match SET binding = 2 WHERE target_id = new.id AND binding = 0; END;
+
 -- trigger revision_blob_is_history on revision_blob
 CREATE TRIGGER revision_blob_is_history BEFORE UPDATE ON revision_blob
   BEGIN SELECT RAISE(ABORT, 'a revision is history'); END;
 
 -- trigger revision_is_history on revision
 CREATE TRIGGER revision_is_history
-  BEFORE UPDATE OF entity_id, seq, at, actor, origin_id, cause, shape, state, body, autosave ON revision
+  BEFORE UPDATE OF entity_id, seq, at, actor, origin_id, operation_id, cause, shape, state, body, autosave ON revision
   BEGIN SELECT RAISE(ABORT, 'a revision is history'); END;
 
 -- trigger source_never_moves_to_the_owner on source
@@ -1905,3 +1923,8 @@ CREATE TRIGGER txn_match_dismissal_is_a_hand_line_against_a_statement_line BEFOR
                     WHERE h.id = new.hand_id AND h.entered = 'hand'
                       AND s.id = new.statement_id AND s.entered = 'statement')
   BEGIN SELECT RAISE(ABORT, 'a dismissal is a hand line against a statement line of one account'); END;
+
+-- view container on container
+CREATE VIEW container AS
+  SELECT id, kind, kind_domain, color, color_domain, icon, cover_photo_id, position
+    FROM grouping WHERE is_label = 0;

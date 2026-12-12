@@ -1031,7 +1031,7 @@ fn a_trashed_item_or_one_in_a_trashed_holder_has_no_alert_restore_brings_it_back
     let cal = id(40);
     w.sql(&format!(
         "INSERT INTO entity (id, kind, title, created_at, updated_at) VALUES ('{cal}', 'calendar', 'Work', '{AT}', '{AT}');
-         INSERT INTO container (id, kind) VALUES ('{cal}', 'calendar')"
+         INSERT INTO grouping (id, kind) VALUES ('{cal}', 'calendar')"
     ));
     let e = id(41);
     w.sql(&format!(
@@ -1078,8 +1078,8 @@ impl World {
     ) -> String {
         let s = format!("source-{n}");
         self.sql(&format!(
-            "INSERT INTO source (id, origin_id, system, external_id, entity_id, entity_kind, stated, seen_at)
-               VALUES ('{s}', '{origin}', '{system}', 'x{n}', '{entity}', '{kind}', '{stated}', '{AT}')"
+            "INSERT INTO source (stated_shape, id, origin_id, system, external_id, entity_id, entity_kind, stated, seen_at)
+               VALUES (1, '{s}', '{origin}', '{system}', 'x{n}', '{entity}', '{kind}', '{stated}', '{AT}')"
         ));
         s
     }

@@ -1,37 +1,5 @@
-//! `mention`: the items an item's own words name, compiled from the words.
-//!
-//! ## The words are the source; `mention` is their compilation
-//!
-//! A `[[title]]` in any prose an item keeps ([`FIELDS`]: a note's body or mood, an event's
-//! description or location, an occurrence's description, a task's description, a touch's or a
-//! workout's notes, a transaction's memo, a person's role, organisation, nickname or how you met,
-//! a reading's context, a text document's words, a Locker item's notes) is one `mention` row,
-//! `(source, slot, ordinal, words, target)`. The slot names the field: `""` for an item's main
-//! words, the field's name for another, an occurrence's `original_start` for its description. Nothing else lives in the table: every `about` the
-//! member made is an `edge` (it may carry an anchor), a hand link is a `link`. `[[Alex]]` twice
-//! keeps two rows; two live items titled Alex keep one row each. A title nothing carries keeps its
-//! row with no target, and **creating or renaming any linkable item** ([`resolve_waiting`]) points
-//! the rows waiting for that title at it. A purge turns a target's rows back to waiting (the
-//! foreign key's `ON DELETE SET NULL`). What may be a target is the lookup's attribute
-//! (`entity_kind.linkable`), read by the query, never a list here. A rename never rewrites a
-//! text: the row keeps the target it has, whatever the target is now called.
-//!
-//! ## Where the rows are written: the commit door
-//!
-//! [`derive`] runs once per commit over every entity the commit changed, so every writer (a
-//! command, a restore, an Undo, an import, a followed store) leaves the rows true to the words,
-//! and a text no one edited keeps the rows it has. It compares the words with what the last
-//! commit held and compiles again only when they differ (or a pin arrived).
-//!
-//! ## A pin binds a mention to the item the member picked
-//!
-//! A pick from the `@` sheet comes with the command as `mentions: [{title, id}]`
-//! ([`stage_pins`]); the row it compiles to carries `pin_id` and means that item alone, whatever
-//! else carries the title, and survives the target's rename. The stored words stay `[[Title]]`.
-//! The pick is kept in `mention_pin`, per source, text and title, after the words go: an Undo, a
-//! restored version or the words typed again mean the same item, and the pick goes with its item or
-//! its source. A `[[X]]` in a text where nothing was picked has no pin and means every live item
-//! titled X.
+//! Each wikilink has its own token. A picked token names one item, a typed one can
+//! match several. Inactive picks survive text removal so undo can restore them.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -79,8 +47,8 @@ const FIELDS: [(Kind, &str, Store); 14] = [
     (Kind::Event, "", Store::Column("event", "description")),
     (Kind::Event, "location", Store::Column("event", "location")),
     (Kind::Task, "", Store::Column("task", "description")),
-    (Kind::Touch, "", Store::Column("touch", "notes")),
-    (Kind::Workout, "", Store::Column("workout", "notes")),
+    (Kind::Touch, "", Store::Column("activity", "notes")),
+    (Kind::Workout, "", Store::Column("activity", "notes")),
     (Kind::Txn, "", Store::Column("txn", "memo")),
     (Kind::Person, "role", Store::Column("person", "role")),
     (Kind::Person, "org", Store::Column("person", "org")),
@@ -111,8 +79,8 @@ const TEXTS: &str = "SELECT e.kind,
    LEFT JOIN note n ON n.id = e.id
    LEFT JOIN event ev ON ev.id = e.id
    LEFT JOIN task t ON t.id = e.id
-   LEFT JOIN touch tc ON tc.id = e.id
-   LEFT JOIN workout w ON w.id = e.id
+   LEFT JOIN activity tc ON tc.kind = 'touch' AND tc.id = e.id
+   LEFT JOIN activity w ON w.kind = 'workout' AND w.id = e.id
    LEFT JOIN txn x ON x.id = e.id
    LEFT JOIN person p ON p.id = e.id
    LEFT JOIN reading r ON r.id = e.id
@@ -243,7 +211,8 @@ pub fn wikilinks(body: &str) -> Vec<String> {
 /// `body` with every `[[title]]` (or `[[title|alias]]`, `[[title#anchor]]`, `![[title]]`) whose
 /// trimmed target is in `titles` written as its alias or plain title. The scan is
 /// [`wikilinks`]'s, so what it unlinks is exactly what a mention row was made from.
-fn unwikilink(body: &str, titles: &HashSet<String>) -> String {
+fn unwikilink(body: &str, indices: &HashSet<i64>) -> String {
+    let mut index = 0;
     let mut out = String::with_capacity(body.len());
     for line in body.split_inclusive('\n') {
         let mut rest = line;
@@ -264,7 +233,9 @@ fn unwikilink(body: &str, titles: &HashSet<String>) -> String {
                 continue;
             }
             let (title, alias) = parse_wikilink(inner);
-            if !title.is_empty() && titles.contains(title) {
+            let unlink = !title.is_empty() && indices.contains(&index);
+            index += i64::from(!title.is_empty());
+            if unlink {
                 let bang = usize::from(rest[..open].ends_with('!'));
                 out.push_str(&rest[..open - bang]);
                 out.push_str(alias.unwrap_or(title));
@@ -345,84 +316,112 @@ pub(crate) const NAMED_BY: &str = "SELECT e.id FROM entity_kind k
        CROSS JOIN entity e ON e.kind = k.code
       WHERE k.linkable = 1 AND e.title = ?2 COLLATE NOCASE AND e.deleted_at IS NULL AND e.id <> ?1
       ORDER BY e.created_at, e.id";
-pub(crate) const RESOLVE_WAITING_SQL: &str = "UPDATE mention SET to_id = ?1
-          WHERE to_id IS NULL AND source_id <> ?1
-            AND wikilink = (SELECT title FROM entity WHERE id = ?1) COLLATE NOCASE
-            AND EXISTS (SELECT 1 FROM entity e JOIN entity_kind k ON k.code = e.kind
-                         WHERE e.id = ?1 AND k.linkable = 1 AND e.deleted_at IS NULL)";
+pub(crate) const RESOLVE_WAITING_SQL: &str =
+    "INSERT INTO mention_match(token_id, source_id, target_id, binding)
+    SELECT m.token_id, m.source_id, ?1, 0 FROM mention m INDEXED BY mention_by_words
+    WHERE m.token_index IS NOT NULL AND m.source_id <> ?1
+    AND m.wikilink = (SELECT title FROM entity WHERE id = ?1) COLLATE NOCASE
+    AND NOT EXISTS (SELECT 1 FROM mention_match x WHERE x.token_id=m.token_id)
+    AND EXISTS (SELECT 1 FROM entity e JOIN entity_kind k ON k.code = e.kind
+                WHERE e.id = ?1 AND k.linkable = 1 AND e.deleted_at IS NULL)";
 
-/// A compiled row: `(to_id, pin_id)`.
-type Row = (Option<Vec<u8>>, Option<Vec<u8>>);
+type Pins = HashMap<String, Vec<Vec<u8>>>;
 
-/// Compile one text again: all its rows, from the words and the pins alone.
 fn rebuild(
     connection: &Connection,
     source: &[u8],
     slot: &str,
     text: Option<&str>,
-    staged: &HashMap<String, Vec<u8>>,
+    staged: &Pins,
 ) -> Result<()> {
-    let mut pins: HashMap<String, Vec<u8>> = connection
-        .prepare_cached("SELECT title, pin_id FROM mention_pin WHERE source_id = ?1 AND slot = ?2")?
-        .query_map(rusqlite::params![source, slot], |row| {
-            Ok((row.get::<_, String>(0)?, row.get(1)?))
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    pins.extend(staged.iter().map(|(title, id)| (title.clone(), id.clone())));
-    connection
-        .prepare_cached("DELETE FROM mention WHERE source_id = ?1 AND slot = ?2")?
-        .execute(rusqlite::params![source, slot])?;
-    let Some(text) = text else {
-        return Ok(());
-    };
-    let mut named = connection.prepare_cached(NAMED_BY)?;
-    let mut insert = connection.prepare_cached(
-        "INSERT INTO mention (source_id, slot, ordinal, wikilink, to_id, pin_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+    let mut held = connection.prepare_cached(
+        "SELECT wikilink,token_id FROM mention WHERE source_id=?1 AND slot=?2
+         ORDER BY token_index IS NULL, token_index, rowid",
     )?;
-    let mut remember = connection.prepare_cached(
-        "INSERT INTO mention_pin (source_id, slot, title, pin_id) VALUES (?1, ?2, ?3, ?4)
-         ON CONFLICT (source_id, slot, title) DO UPDATE SET pin_id = excluded.pin_id",
+    let mut tokens = HashMap::<String, std::collections::VecDeque<Vec<u8>>>::new();
+    for pair in held.query_map(rusqlite::params![source, slot], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
+    })? {
+        let (title, token) = pair?;
+        tokens
+            .entry(title.to_lowercase())
+            .or_default()
+            .push_back(token);
+    }
+    connection.execute("UPDATE mention SET token_index=NULL WHERE source_id=?1 AND slot=?2 AND token_index IS NOT NULL",rusqlite::params![source,slot])?;
+    let mut named = connection.prepare_cached(&format!(
+        "INSERT OR IGNORE INTO mention_match(token_id,source_id,target_id,binding)
+         SELECT ?3, ?1, id, 0 FROM ({NAMED_BY} LIMIT ?4)"
+    ))?;
+    let mut bind = connection.prepare_cached(
+        "INSERT INTO mention_match(token_id,source_id,target_id,binding) VALUES (?1,?2,?3,?4)
+         ON CONFLICT(token_id,target_id) DO NOTHING",
     )?;
-    let mut ordinal: i64 = 0;
-    'words: for title in wikilinks(text) {
-        let pinned = match pins.get(&title.to_lowercase()) {
-            Some(target) if target.as_slice() != source && pinnable(connection, target)? => {
-                Some(target.clone())
-            }
-            _ => None,
-        };
-        let rows: Vec<Row> = if let Some(target) = pinned {
-            remember.execute(rusqlite::params![
-                source,
-                slot,
-                title.to_lowercase(),
-                target
-            ])?;
-            vec![(Some(target.clone()), Some(target))]
+    let mut seen = HashMap::<String, usize>::new();
+    let mut remaining = MAX_MENTIONS;
+    for (index, title) in (0_i64..).zip(wikilinks(text.unwrap_or_default())) {
+        if remaining == 0 {
+            break;
+        }
+        let key = title.to_lowercase();
+        let offset = seen.entry(key.clone()).or_default();
+        let picked = staged.get(&key).and_then(|picks| picks.get(*offset));
+        *offset += 1;
+        let previous = tokens
+            .get_mut(&key)
+            .and_then(std::collections::VecDeque::pop_front);
+        let repeated = previous.is_none() && *offset > 1;
+        let token = if let Some(old) = previous {
+            connection.execute(
+                "UPDATE mention SET token_index=?1, wikilink=?2 WHERE token_id=?3",
+                rusqlite::params![index, title, old],
+            )?;
+            old
         } else {
-            let targets = named
-                .query_map(rusqlite::params![source, title], |row| {
-                    row.get::<_, Vec<u8>>(0)
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            // A title nothing carries keeps its row, waiting.
-            if targets.is_empty() {
-                vec![(None, None)]
-            } else {
-                targets.into_iter().map(|t| (Some(t), None)).collect()
-            }
+            connection.query_row("INSERT INTO mention(token_id,source_id,slot,token_index,wikilink) VALUES(randomblob(16),?1,?2,?3,?4) RETURNING token_id",
+                rusqlite::params![source,slot,index,title],|r|r.get(0))?
         };
-        for (to_id, pin_id) in rows {
-            if ordinal >= MAX_MENTIONS {
-                break 'words;
-            }
-            insert.execute(rusqlite::params![
-                source, slot, ordinal, title, to_id, pin_id
-            ])?;
-            ordinal += 1;
+        // Typing the same words again inherits a single unambiguous pick.
+        let inherited: Option<Vec<u8>> =
+            if repeated && picked.is_none() {
+                connection.query_row(
+                "SELECT min(x.target_id) FROM mention m JOIN mention_match x USING(token_id)
+                 WHERE m.source_id=?1 AND m.slot=?2 AND m.token_index IS NOT NULL
+                   AND m.wikilink=?3 COLLATE NOCASE AND x.binding=1
+                 HAVING min(x.target_id)=max(x.target_id)",
+                rusqlite::params![source, slot, title], |r| r.get(0)
+            ).optional()?
+            } else {
+                None
+            };
+        if let Some(target) = picked.map(AsRef::<[u8]>::as_ref).or(inherited.as_deref()) {
+            connection.execute("DELETE FROM mention_match WHERE token_id=?1", [&token])?;
+            bind.execute(rusqlite::params![token, source, target, 1])?;
+            remaining -= 1;
+            continue;
+        }
+        connection.execute(
+            "DELETE FROM mention_match WHERE token_id=?1 AND binding=0",
+            [&token],
+        )?;
+        let (fixed, held_count): (bool, i64) = connection.query_row(
+            "SELECT ifnull(max(binding=1),0), count(*) FROM mention_match WHERE token_id=?1",
+            [&token],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        let before = remaining;
+        remaining = (remaining - held_count).max(0);
+        if !fixed && remaining > 0 {
+            let added = named.execute(rusqlite::params![source, title, token, remaining])?;
+            remaining -= i64::try_from(added).unwrap_or(remaining);
+        }
+        if before == remaining {
+            remaining -= 1;
         }
     }
+    connection.execute("DELETE FROM mention WHERE source_id=?1 AND slot=?2 AND token_index IS NULL
+        AND NOT EXISTS(SELECT 1 FROM mention_match x WHERE x.token_id=mention.token_id AND binding<>0)",
+        rusqlite::params![source,slot])?;
     Ok(())
 }
 
@@ -438,13 +437,15 @@ pub(crate) fn derive(
     owed: &BTreeSet<String>,
     pins: &[StagedPin],
 ) -> Result<()> {
-    let mut staged: HashMap<(String, String), HashMap<String, Vec<u8>>> = HashMap::new();
+    let mut staged: HashMap<(String, String), Pins> = HashMap::new();
     for pin in pins {
         if let Some(target) = crate::id::try_parse_id_bytes(&pin.target) {
             staged
                 .entry((pin.source.clone(), pin.slot.clone()))
                 .or_default()
-                .insert(pin.title.to_lowercase(), target.to_vec());
+                .entry(pin.title.to_lowercase())
+                .or_default()
+                .push(target.to_vec());
         }
     }
     let mut work: BTreeSet<&String> = owed.iter().collect();
@@ -490,24 +491,6 @@ pub(crate) fn derive(
 pub(crate) fn resolve_waiting(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<()> {
     let id_bytes = crate::id::parse_id_bytes(id)?;
     ctx.connection().execute(RESOLVE_WAITING_SQL, [id_bytes])?;
-    Ok(())
-}
-
-/// Pin every resolved unpinned `[[title]]` pointing at `id` before `id`'s title changes, so
-/// hand-typed `[[OldTitle]]` links keep pointing to the renamed item without editing the note.
-pub(crate) fn pin_on_rename(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<()> {
-    let id_bytes = crate::id::parse_id_bytes(id)?;
-    ctx.connection().execute(
-        "INSERT OR IGNORE INTO mention_pin (source_id, slot, title, pin_id)
-         SELECT source_id, slot, lower(trim(wikilink)), ?1
-           FROM mention
-          WHERE to_id = ?1 AND pin_id IS NULL",
-        [id_bytes.as_slice()],
-    )?;
-    ctx.connection().execute(
-        "UPDATE mention SET pin_id = ?1 WHERE to_id = ?1 AND pin_id IS NULL",
-        [id_bytes.as_slice()],
-    )?;
     Ok(())
 }
 
@@ -561,25 +544,31 @@ fn remove_mention(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
 /// Write the plain title back for every `[[title]]` of `source` that names `target`.
 fn unlink(ctx: &CommandCtx<'_, '_>, source_id: &str, source: &[u8], target: &[u8]) -> Result<bool> {
     let connection = ctx.connection();
-    let named: Vec<(String, String)> = connection
-        .prepare_cached("SELECT slot, wikilink FROM mention WHERE source_id = ?1 AND to_id = ?2")?
+    let named: Vec<(String, i64)> = connection
+        .prepare_cached(
+            "SELECT m.slot, m.token_index FROM mention m JOIN mention_match x USING (token_id)
+              WHERE m.source_id = ?1 AND x.target_id = ?2 AND m.token_index IS NOT NULL",
+        )?
         .query_map(rusqlite::params![source, target], |row| {
             Ok((row.get(0)?, row.get(1)?))
         })?
         .collect::<rusqlite::Result<_>>()?;
-    let mut by_slot: BTreeMap<String, HashSet<String>> = BTreeMap::new();
-    for (slot, title) in named {
-        by_slot.entry(slot).or_default().insert(title);
+    let mut by_slot: BTreeMap<String, HashSet<i64>> = BTreeMap::new();
+    for (slot, index) in named {
+        by_slot.entry(slot).or_default().insert(index);
     }
     let (now, _) = words(connection, source)?;
     let mut changed = false;
-    for (slot, titles) in &by_slot {
+    for (slot, indices) in &by_slot {
         let Some(text) = now.get(slot) else {
             continue;
         };
-        let rewritten = unwikilink(text, titles);
+        let rewritten = unwikilink(text, indices);
         if rewritten == *text {
             continue;
+        }
+        for index in indices {
+            connection.execute("UPDATE mention SET token_index=NULL WHERE source_id=?1 AND slot=?2 AND token_index=?3",rusqlite::params![source,slot,index])?;
         }
         changed |= set_words(ctx, source_id, source, slot, &rewritten)?;
     }
@@ -595,7 +584,7 @@ fn unlink(ctx: &CommandCtx<'_, '_>, source_id: &str, source: &[u8], target: &[u8
 pub(crate) fn unlink_purged(ctx: &CommandCtx<'_, '_>, target: &[u8]) -> Result<()> {
     let sources: Vec<Vec<u8>> = ctx
         .connection()
-        .prepare_cached("SELECT DISTINCT source_id FROM mention WHERE to_id = ?1")?
+        .prepare_cached("SELECT DISTINCT source_id FROM mention_match WHERE target_id = ?1")?
         .query_map([target], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     for source in sources {
@@ -928,6 +917,8 @@ mod year_three {
         let ids =
             |count: usize| -> Vec<String> { (0..count).map(|_| vault.ids().next()).collect() };
         let (people, notes, tasks) = (ids(people), ids(notes), ids(tasks));
+        // Both fixtures resolve both tokens, including the per-target integrity triggers.
+        let roster = people.len();
         let list = vault.ids().next();
         let (founded, statements) = count_statements(&vault, || {
             vault
@@ -935,7 +926,7 @@ mod year_three {
                     let connection = tx.connection();
                     tx.insert_entity_in(&list, Kind::TaskList, "Home", None, &now)?;
                     connection.execute(
-                        "INSERT INTO container (id, kind) VALUES (?1, 'task_list')",
+                        "INSERT INTO grouping (id, kind) VALUES (?1, 'task_list')",
                         [crate::id::parse_id_bytes(&list)?],
                     )?;
                     for (n, id) in people.iter().enumerate() {
@@ -950,8 +941,8 @@ mod year_three {
                         let body = if n % 5 == 0 {
                             format!(
                                 "with [[Person {}]] and [[Person {}]]",
-                                n % 300,
-                                (n + 1) % 300
+                                n % roster,
+                                (n + 1) % roster
                             )
                         } else {
                             "plain words".to_owned()
@@ -972,8 +963,8 @@ mod year_three {
                         let words = (n % 10 == 0).then(|| {
                             format!(
                                 "ask [[Person {}]] and [[Person {}]]",
-                                n % 300,
-                                (n + 2) % 300
+                                n % roster,
+                                (n + 2) % roster
                             )
                         });
                         connection.execute(
@@ -1097,21 +1088,19 @@ mod year_three {
                     "mentions": [{ "title": "Person 8", "id": twin }] }),
         );
         assert!(pinned <= b + 6, "{pinned} against {b}");
-        let held: Vec<super::Row> = big
+        let held: Vec<Option<Vec<u8>>> = big
             .vault
             .read(|c| {
                 Ok(
-                    c.prepare("SELECT to_id, pin_id FROM mention WHERE source_id = ?1")?
-                        .query_map([crate::id::parse_id_bytes(&big.notes[2])?], |r| {
-                            Ok((r.get(0)?, r.get(1)?))
-                        })?
+                    c.prepare("SELECT CASE WHEN x.binding IN (1, 2) THEN x.target_id END FROM mention m LEFT JOIN mention_match x USING (token_id) WHERE m.token_index IS NOT NULL AND m.source_id = ?1")?
+                        .query_map([crate::id::parse_id_bytes(&big.notes[2])?], |r| r.get(0))?
                         .collect::<rusqlite::Result<_>>()?,
                 )
             })
             .expect("rows");
         assert_eq!(held.len(), 1, "two Person 8s, one row: {held:?}");
         assert_eq!(
-            held[0].1.as_deref(),
+            held[0].as_deref(),
             Some(crate::id::parse_id_bytes(&twin).unwrap().as_slice())
         );
     }
@@ -1129,17 +1118,18 @@ mod year_three {
                LEFT JOIN note n ON n.id = e.id
                LEFT JOIN event ev ON ev.id = e.id
                LEFT JOIN task t ON t.id = e.id
-               LEFT JOIN touch tc ON tc.id = e.id
-               LEFT JOIN workout w ON w.id = e.id
+               LEFT JOIN activity tc ON tc.kind = 'touch' AND tc.id = e.id
+               LEFT JOIN activity w ON w.kind = 'workout' AND w.id = e.id
                LEFT JOIN txn x ON x.id = e.id
               WHERE e.id = ?1",
             "SELECT original_start, description FROM occurrence
               WHERE series_id = ?1 AND description LIKE '%[[%'",
             "SELECT slot FROM mention WHERE source_id = ?1",
-            "SELECT wikilink, pin_id FROM mention
-              WHERE source_id = ?1 AND slot = ?2 AND pin_id IS NOT NULL",
+            "SELECT m.wikilink, x.target_id FROM mention m JOIN mention_match x USING (token_id)
+              WHERE m.source_id = ?1 AND m.slot = ?2 AND m.token_index IS NOT NULL AND x.binding IN (1, 2)",
             "DELETE FROM mention WHERE source_id = ?1 AND slot = ?2",
-            "SELECT slot, wikilink FROM mention WHERE source_id = ?1 AND to_id = ?2",
+            "SELECT m.slot, m.token_index FROM mention m JOIN mention_match x USING (token_id)
+              WHERE m.source_id = ?1 AND x.target_id = ?2 AND m.token_index IS NOT NULL",
             "SELECT 1 FROM entity e JOIN entity_kind k ON k.code = e.kind
               WHERE e.id = ?1 AND k.linkable = 1",
         ];

@@ -352,7 +352,7 @@ pub(crate) fn sync_tags(ctx: &CommandCtx<'_, '_>, id: &str, body: &str) -> Resul
     let held: Vec<(String, String)> = ctx
         .connection()
         .prepare_cached(
-            "SELECT c.id, c.key FROM edge t JOIN concept c ON c.id = t.to_id AND c.kind = 'tag'
+            "SELECT c.id, c.key FROM edge t JOIN grouping c ON c.id = t.to_id AND c.kind = 'tag'
               WHERE t.from_id = ?1 AND t.rel = 'tagged'",
         )?
         .query_map([id_bytes], |row| {
@@ -822,9 +822,9 @@ fn notebook_under(
     let id = ctx.insert_entity_under(Kind::Notebook, title, parent)?;
     let id_bytes = crate::id::parse_id_bytes(&id)?;
     ctx.connection().execute(
-        "INSERT INTO container (id, kind, position)
+        "INSERT INTO grouping (id, kind, position)
          VALUES (?1, ?2,
-                 (SELECT COALESCE(MAX(c.position), 0) + 1 FROM container c
+                 (SELECT COALESCE(MAX(c.position), 0) + 1 FROM grouping c
                     JOIN entity e ON e.id = c.id
                    WHERE c.kind = ?2 AND e.parent_id IS ?3))",
         rusqlite::params![id_bytes, Kind::Notebook.as_str(), parent_bytes],
@@ -1256,7 +1256,7 @@ pub(crate) fn markdown_entries(
     }
     let mut nb_rows = connection.prepare_cached(
         "SELECT e.id, e.parent_id, e.title
-           FROM container c JOIN entity e ON e.id = c.id
+           FROM grouping c JOIN entity e ON e.id = c.id
           WHERE c.kind = ?1 AND e.deleted_at IS NULL",
     )?;
     let nb_map: BTreeMap<Vec<u8>, (Option<Vec<u8>>, String)> = nb_rows
@@ -1301,7 +1301,7 @@ pub(crate) fn markdown_entries(
         )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut tags = connection.prepare_cached(
-        "SELECT c.key FROM edge t JOIN concept c ON c.id = t.to_id AND c.kind = ?2
+        "SELECT c.key FROM edge t JOIN grouping c ON c.id = t.to_id AND c.kind = ?2
           WHERE t.from_id = ?1 AND t.rel = 'tagged' ORDER BY c.key",
     )?;
     let mut assets = connection.prepare_cached(

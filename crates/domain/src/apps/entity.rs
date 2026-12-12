@@ -406,11 +406,10 @@ pub const ATTACHMENTS: Read<AttachmentRow> = read(
         sql: "SELECT id, kind, title, media_type, size FROM (
                 SELECT e.id AS id, e.kind AS kind, e.title AS title,
                        COALESCE(d.media_type, '') AS media_type, COALESCE(bd.size, bp.size) AS size
-                FROM edge x INDEXED BY edge_reverse
-                JOIN entity e ON e.id = x.from_id
+                FROM entity e INDEXED BY entity_by_home
                 LEFT JOIN document d ON d.id = e.id LEFT JOIN blob bd ON bd.hash = d.blob
                 LEFT JOIN photo p ON p.id = e.id LEFT JOIN blob bp ON bp.hash = p.blob
-                WHERE x.to_id = :id AND x.rel = 'captured_in'
+                WHERE e.parent_id = :id AND e.parent_kind <> 'folder' AND e.kind IN ('document','photo')
                   AND e.deleted_at IS NULL LIMIT 41
               ) UNION ALL
               SELECT id, kind, title, media_type, size FROM (
@@ -420,9 +419,7 @@ pub const ATTACHMENTS: Read<AttachmentRow> = read(
                 LEFT JOIN document d ON d.id = e.id LEFT JOIN blob bd ON bd.hash = d.blob
                 LEFT JOIN photo p ON p.id = e.id LEFT JOIN blob bp ON bp.hash = p.blob
                 WHERE x.from_id = :id AND x.rel = 'attached' AND e.deleted_at IS NULL
-                  AND NOT EXISTS (
-                    SELECT 1 FROM edge c WHERE c.from_id = e.id AND c.rel = 'captured_in' AND c.to_id = :id
-                  )
+                  AND (e.parent_id IS NOT :id OR e.parent_kind = 'folder')
                 LIMIT 41
               ) LIMIT 41",
         params: &[param("id", ParamTy::Id)],
@@ -485,10 +482,10 @@ pub const AROUND_ANCHOR: Read<AroundAnchor> = read(
         sql: "SELECT t_text, t_ms FROM (SELECT v.starts AS t_text, NULL AS t_ms FROM event v WHERE v.id = :id \
               UNION ALL SELECT t.posted_on, NULL FROM txn t WHERE t.id = :id \
               UNION ALL SELECT NULL, p.effective_at FROM photo p WHERE p.id = :id \
-              UNION ALL SELECT NULL, w.starts FROM workout w WHERE w.id = :id \
-              UNION ALL SELECT NULL, u.starts FROM touch u WHERE u.id = :id) LIMIT 2",
+              UNION ALL SELECT NULL, w.starts FROM activity w WHERE w.kind = 'workout' AND w.id = :id \
+              UNION ALL SELECT NULL, u.starts FROM activity u WHERE u.kind = 'touch' AND u.id = :id) LIMIT 2",
         params: &[param("id", ParamTy::Id)],
-        reads: &["event", "txn", "photo", "workout", "touch"],
+        reads: &["event", "txn", "photo", "activity"],
         across: &[],
         bound: 1,
         cursor: &[],
@@ -529,10 +526,10 @@ pub const AROUND_DAY: Read<SameDay> = read(
                                 WHERE o.posted_on >= :day AND o.posted_on < :next LIMIT 12) \
                 UNION ALL SELECT * FROM (SELECT o.id FROM photo o INDEXED BY photo_by_effective \
                                 WHERE o.effective_at >= :from_ms AND o.effective_at < :to_ms LIMIT 12) \
-                UNION ALL SELECT * FROM (SELECT o.id FROM workout o INDEXED BY workout_by_start \
-                                WHERE o.starts >= :from_ms AND o.starts < :to_ms LIMIT 6) \
-                UNION ALL SELECT * FROM (SELECT o.id FROM touch o INDEXED BY touch_by_start \
-                                WHERE o.starts >= :from_ms AND o.starts < :to_ms LIMIT 6) \
+                UNION ALL SELECT * FROM (SELECT o.id FROM activity o INDEXED BY activity_by_start \
+                                WHERE o.kind = 'workout' AND o.starts >= :from_ms AND o.starts < :to_ms LIMIT 6) \
+                UNION ALL SELECT * FROM (SELECT o.id FROM activity o INDEXED BY activity_by_start \
+                                WHERE o.kind = 'touch' AND o.starts >= :from_ms AND o.starts < :to_ms LIMIT 6) \
                 UNION ALL SELECT * FROM (SELECT o.id FROM entity o INDEXED BY entity_by_created \
                                 WHERE o.kind = 'note' AND o.created_at >= :from_ms AND o.created_at < :to_ms LIMIT 6) \
                 UNION ALL SELECT * FROM (SELECT o.id FROM entity o INDEXED BY entity_by_created \
@@ -549,7 +546,7 @@ pub const AROUND_DAY: Read<SameDay> = read(
             param("from_ms", ParamTy::Int),
             param("to_ms", ParamTy::Int),
         ],
-        reads: &["task", "event", "txn", "photo", "workout", "touch", "edge"],
+        reads: &["task", "event", "txn", "photo", "activity", "edge"],
         across: &["entity"],
         bound: 60,
         cursor: &[],
@@ -562,11 +559,11 @@ pub const MENTIONED_IN: Read<Titled> = read(
         name: "entity.mentioned_in",
         shape: Shape::BoundedChild,
         sql: "SELECT m.source_id AS id, e.title AS title \
-              FROM mention m JOIN entity e ON e.id = m.source_id \
-              WHERE m.to_id = :id AND e.deleted_at IS NULL \
+              FROM mention_match m INDEXED BY match_by_target CROSS JOIN mention t ON t.token_id=m.token_id CROSS JOIN entity e ON e.id = m.source_id \
+              WHERE m.target_id = :id AND t.token_index IS NOT NULL AND e.deleted_at IS NULL \
               ORDER BY m.source_id DESC LIMIT 21",
         params: &[param("id", ParamTy::Id)],
-        reads: &["mention"],
+        reads: &["mention", "mention_match"],
         across: &["entity"],
         bound: 20,
         cursor: &[],
@@ -582,12 +579,12 @@ pub const NAMES_PLAINLY: Read<Titled> = read(
         shape: Shape::BoundedChild,
         sql: "SELECT e.id AS id, e.title AS title FROM entity e \
               WHERE e.id = :id AND e.deleted_at IS NULL \
-                AND NOT EXISTS (SELECT 1 FROM mention m WHERE m.source_id = e.id AND m.to_id = :target) \
+                AND NOT EXISTS (SELECT 1 FROM mention_match m JOIN mention t ON t.token_id=m.token_id WHERE m.source_id = e.id AND m.target_id = :target AND t.token_index IS NOT NULL) \
                 AND (EXISTS (SELECT 1 FROM note x WHERE x.id = e.id AND instr(x.body, :title) > 0) \
                   OR EXISTS (SELECT 1 FROM event x WHERE x.id = e.id AND instr(x.description, :title) > 0) \
                   OR EXISTS (SELECT 1 FROM task x WHERE x.id = e.id AND instr(x.description, :title) > 0) \
-                  OR EXISTS (SELECT 1 FROM touch x WHERE x.id = e.id AND instr(x.notes, :title) > 0) \
-                  OR EXISTS (SELECT 1 FROM workout x WHERE x.id = e.id AND instr(x.notes, :title) > 0) \
+                  OR EXISTS (SELECT 1 FROM activity x WHERE x.kind = 'touch' AND x.id = e.id AND instr(x.notes, :title) > 0) \
+                  OR EXISTS (SELECT 1 FROM activity x WHERE x.kind = 'workout' AND x.id = e.id AND instr(x.notes, :title) > 0) \
                   OR EXISTS (SELECT 1 FROM txn x WHERE x.id = e.id AND instr(x.memo, :title) > 0)) LIMIT 2",
         params: &[
             param("id", ParamTy::Id),
@@ -596,7 +593,13 @@ pub const NAMES_PLAINLY: Read<Titled> = read(
         ],
         reads: &["entity"],
         across: &[
-            "mention", "note", "event", "task", "touch", "workout", "txn",
+            "mention",
+            "mention_match",
+            "note",
+            "event",
+            "task",
+            "activity",
+            "txn",
         ],
         bound: 1,
         cursor: &[],
@@ -650,11 +653,11 @@ pub const CONTAINERS_BY_KIND: Read<ContainerRow> = read(
         name: "entity.containers_by_kind",
         shape: Shape::BoundedChild,
         sql: "SELECT c.id, c.kind, e.title, c.color, c.icon \
-              FROM container c INDEXED BY container_by_kind JOIN entity e ON e.id = c.id \
+              FROM grouping c INDEXED BY grouping_by_kind JOIN entity e ON e.id = c.id \
               WHERE c.kind = :kind AND e.deleted_at IS NULL \
               ORDER BY c.id ASC LIMIT 101",
         params: &[param("kind", ParamTy::Text)],
-        reads: &["container"],
+        reads: &["grouping"],
         across: &["entity"],
         bound: 100,
         cursor: &[],
@@ -669,11 +672,11 @@ pub const CONTAINERS_BY_KIND_PAGE: Read<ContainerRow> = read(
         name: "entity.containers_by_kind_page",
         shape: Shape::PagedList,
         sql: "SELECT c.id, c.kind, e.title, c.color, c.icon \
-              FROM container c INDEXED BY container_by_kind JOIN entity e ON e.id = c.id \
+              FROM grouping c INDEXED BY grouping_by_kind JOIN entity e ON e.id = c.id \
               WHERE c.kind = :kind AND e.deleted_at IS NULL AND c.id > :after_id \
               ORDER BY c.id ASC LIMIT :n",
         params: &[param("kind", ParamTy::Text)],
-        reads: &["container"],
+        reads: &["grouping"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[asc_id("id", "after_id")],

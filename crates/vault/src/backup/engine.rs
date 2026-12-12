@@ -1530,7 +1530,7 @@ pub fn held_whole(env: &Env<'_>, gateway_id: &str, h: &PlaintextHash) -> Result<
 pub fn holders(env: &Env<'_>, h: &PlaintextHash) -> Result<Vec<String>> {
     Ok(if env.state.blob_confirmed(h)? {
         env.state
-            .gateways()?
+            .paired_gateway()?
             .into_iter()
             .map(|g| g.gateway_id)
             .collect()
@@ -1738,12 +1738,10 @@ pub fn housekeeping(env: &Env<'_>, extra_roots: &[RecordsRef]) -> Result<(usize,
     if let Some(root) = env.newest()? {
         window.root(&root)?;
     }
-    for gateway in env.state.gateways()? {
-        if let Some((name, _)) = gateway.conf
-            && let Some(root) = env.node_ref(&name)?
-        {
-            window.root(&root)?;
-        }
+    if let Some((name, _)) = env.state.paired_gateway()?.and_then(|gateway| gateway.conf)
+        && let Some(root) = env.node_ref(&name)?
+    {
+        window.root(&root)?;
     }
     window.pinned_roots()?;
     let mut cursor = None;

@@ -81,12 +81,10 @@ fn runtime_added_and_mutated_action_cards_pass_retrieval_gbnf_and_resolution_wit
         Some("2026-12-01T10:00"),
     );
 
+    let prompt = grounded.render_for_input(&state, &mutated, false);
     assert!(
-        grounded
-            .candidate_ops
-            .contains(&"vehicle.log_service".to_owned()),
-        "new runtime action must surface in Top-10: {:?}",
-        grounded.candidate_ops
+        prompt.contains("EXTRA_TOOLS:") && prompt.contains("vehicle.log_service("),
+        "new runtime action must surface in EXTRA_TOOLS delta: {prompt}"
     );
 
     let gbnf = compile_provenance_gbnf_with_state(&grounded, &mutated, &state);

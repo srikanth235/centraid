@@ -32,6 +32,7 @@ pub enum Nav {
     Stay,
     Push(String),
     Ask(String),
+    ChatDraft(String),
     Pop,
     Replace(String),
     /// The room on top is replaced by this one and nothing else changes: the rooms under it stay.
@@ -326,6 +327,9 @@ pub trait RoomScreen: Send {
     fn key(&self) -> String;
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room;
+
+    /// Discard cached read results after a commit affects this room, even when covered.
+    fn invalidate_reads(&mut self) {}
 
     /// Force sensitive screens to their closed state after a lifecycle relock failure.
     fn force_locked_wall(&mut self) {}

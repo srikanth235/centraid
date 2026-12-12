@@ -30,23 +30,39 @@ internal class ChatDictation(private val context: Context) {
     val available: Boolean
         get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
 
-    fun start(onText: (String) -> Unit) {
-        if (listening || Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !available) return
-        val created = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+    fun start(onText: (String) -> Unit, onFinal: ((String?) -> Unit)? = null) {
+        if (listening || Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !available) {
+            onFinal?.invoke(null)
+            return
+        }
+        val created = runCatching { SpeechRecognizer.createOnDeviceSpeechRecognizer(context) }.getOrNull()
+        if (created == null) {
+            onFinal?.invoke(null)
+            return
+        }
         created.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) = Unit
             override fun onBeginningOfSpeech() = Unit
             override fun onRmsChanged(rmsdB: Float) {
+                if (recognizer !== created) return
                 level = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f)
             }
             override fun onBufferReceived(buffer: ByteArray?) = Unit
             override fun onEndOfSpeech() = Unit
-            override fun onError(error: Int) = stop()
-            override fun onResults(results: Bundle?) {
-                words(results)?.let { transcript = it; onText(it) }
+            override fun onError(error: Int) {
+                if (recognizer !== created) return
                 stop()
+                onFinal?.invoke(null)
+            }
+            override fun onResults(results: Bundle?) {
+                if (recognizer !== created) return
+                val result = words(results)
+                result?.let { transcript = it; onText(it) }
+                stop()
+                onFinal?.invoke(result)
             }
             override fun onPartialResults(partialResults: Bundle?) {
+                if (recognizer !== created) return
                 words(partialResults)?.let { transcript = it; onText(it) }
             }
             override fun onEvent(eventType: Int, params: Bundle?) = Unit
@@ -54,18 +70,22 @@ internal class ChatDictation(private val context: Context) {
         recognizer = created
         transcript = ""
         listening = true
-        created.startListening(
+        runCatching { created.startListening(
             Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true),
-        )
+        ) }.onFailure {
+            stop()
+            onFinal?.invoke(null)
+        }
     }
 
     fun stop() {
-        recognizer?.stopListening()
-        recognizer?.destroy()
+        val previous = recognizer
         recognizer = null
+        previous?.cancel()
+        previous?.destroy()
         listening = false
         level = 0f
     }

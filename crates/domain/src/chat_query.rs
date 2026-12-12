@@ -237,13 +237,41 @@ struct Field {
 
 fn field(kind: &ChatKind, key: &str, source: &Source) -> Result<Field> {
     if matches!(key, "title" | "text" | "query") {
+        let expr = if key == "title" {
+            source.title.to_owned()
+        } else {
+            match kind.id {
+                "note" => format!(
+                    "coalesce({},'') || ' ' || coalesce(t.body,'')",
+                    source.title
+                ),
+                "task" | "event" => format!(
+                    "coalesce({},'') || ' ' || coalesce(t.description,'')",
+                    source.title
+                ),
+                "document" => format!(
+                    "coalesce({},'') || ' ' || coalesce((SELECT d.text FROM derivative d WHERE d.blob=t.blob AND d.variant='text'),'')",
+                    source.title
+                ),
+                _ => source.title.to_owned(),
+            }
+        };
         return Ok(Field {
-            expr: source.title.to_owned(),
+            expr,
             ty: "text",
             unit: None,
         });
     }
-    let date = kind.date.filter(|(name, _)| name.replace(' ', "_") == key);
+    if key == "updated" && source.entity {
+        return Ok(Field {
+            expr: "e.updated_at".to_owned(),
+            ty: "epoch",
+            unit: None,
+        });
+    }
+    let date = kind
+        .date
+        .filter(|(name, _)| name.replace(' ', "_") == key || key == "date");
     let (table, col, ty, unit) = if let Some((_, (t, c))) = date {
         (t, c, "date", None)
     } else {
@@ -256,7 +284,7 @@ fn field(kind: &ChatKind, key: &str, source: &Source) -> Result<Field> {
     };
     let expr = match (kind.id, key, table, col) {
         ("event","duration",_,_) => "(julianday(t.ends)-julianday(t.starts))*1440".into(),
-        ("person",_, "touch",_) => "(SELECT max(x.starts) FROM edge ed JOIN touch x ON x.id=ed.from_id JOIN entity xe ON xe.id=x.id AND xe.deleted_at IS NULL WHERE ed.to_id=e.id AND ed.rel='with')".into(),
+        ("person",_, "activity",_) => "(SELECT max(x.starts) FROM edge ed JOIN activity x ON x.id=ed.from_id AND x.kind='touch' JOIN entity xe ON xe.id=x.id AND xe.deleted_at IS NULL WHERE ed.to_id=e.id AND ed.rel='with')".into(),
         ("transaction","category",_,_) => "(SELECT group_concat(c.title, ' ') FROM txn_split s JOIN entity c ON c.id=s.category_id WHERE s.txn_id=t.id)".into(),
         ("transaction","transfer",_,_) => "(SELECT en.title FROM transfer tr JOIN txn partner ON partner.id=CASE WHEN tr.inflow_id=t.id THEN tr.outflow_id ELSE tr.inflow_id END JOIN entity en ON en.id=partner.account_id WHERE tr.inflow_id=t.id OR tr.outflow_id=t.id)".into(),
         (_,_,_, "account_id"|"category_id"|"parent_id") => format!("(SELECT p.title FROM entity p WHERE p.id={}.{} AND p.deleted_at IS NULL)", if table=="entity" {"e"} else {"t"},col),
@@ -270,8 +298,7 @@ fn field(kind: &ChatKind, key: &str, source: &Source) -> Result<Field> {
         expr
     };
     let ty = if ty == "date"
-        && (matches!(col, "created_at" | "taken_at" | "done_at")
-            || matches!(table, "touch" | "workout"))
+        && (matches!(col, "created_at" | "taken_at" | "done_at") || table == "activity")
     {
         "epoch"
     } else if ty == "date"
@@ -339,6 +366,36 @@ fn currency_of(kind: &ChatKind) -> Result<&'static str> {
     }
 }
 
+#[must_use]
+pub fn normalize_query_text(kind: &ChatKind, raw: &str) -> String {
+    let trimmed = raw.trim();
+    let words: Vec<&str> = trimmed.split_whitespace().collect();
+    if words.len() >= 2
+        && let Some(last) = words.last()
+    {
+        let last_lower = last.to_ascii_lowercase();
+        let strip = match kind.id {
+            "note" => matches!(last_lower.as_str(), "note" | "notes"),
+            "document" => {
+                matches!(
+                    last_lower.as_str(),
+                    "doc" | "docs" | "document" | "documents"
+                )
+            }
+            "event" => matches!(last_lower.as_str(), "event" | "events"),
+            "task" => matches!(last_lower.as_str(), "task" | "tasks"),
+            _ => false,
+        };
+        if strip {
+            let stem = words[..words.len() - 1].join(" ");
+            if !stem.is_empty() {
+                return stem;
+            }
+        }
+    }
+    trimmed.to_owned()
+}
+
 fn predicate_sql(
     pred: &Predicate,
     kind: &ChatKind,
@@ -360,12 +417,26 @@ fn predicate_sql(
         zone,
     } in &pred.fields
     {
-        let f = field(kind, name, source)?;
+        if name == "tag" && source.entity {
+            let p = bind(values, Bind::Text(val.clone()));
+            clauses.push(format!(
+                "EXISTS (SELECT 1 FROM edge tx JOIN entity te ON te.id=tx.to_id AND te.deleted_at IS NULL WHERE tx.from_id=e.id AND tx.rel='tagged' AND lower(te.title)=lower({p}))"
+            ));
+            continue;
+        }
+        let (base_name, cmp) = if let Some(stem) = name.strip_suffix("_before") {
+            (stem, Some('<'))
+        } else if let Some(stem) = name.strip_suffix("_after") {
+            (stem, Some('>'))
+        } else {
+            (name.as_str(), None)
+        };
+        let f = field(kind, base_name, source)?;
         let expr = f.expr;
         let mapped = kind
             .fields
             .iter()
-            .find(|f| f.name == name)
+            .find(|f| f.name == base_name)
             .and_then(|f| f.values.iter().find(|(m, _)| *m == val))
             .map_or(val.as_str(), |(_, v)| *v);
         if mapped.len() == 10 && matches!(f.ty, "epoch" | "temporal") {
@@ -373,7 +444,11 @@ fn predicate_sql(
             let lo = bind(values, Bind::Int(start));
             let hi = bind(values, Bind::Int(end));
             if f.ty == "epoch" {
-                clauses.push(format!("({expr}>={lo} AND {expr}<{hi})"));
+                match cmp {
+                    Some('<') => clauses.push(format!("({expr}<{lo})")),
+                    Some('>') => clauses.push(format!("({expr}>={hi})")),
+                    _ => clauses.push(format!("({expr}>={lo} AND {expr}<{hi})")),
+                }
             } else {
                 let timing = if kind.id == "task" {
                     "t.due_timing"
@@ -381,7 +456,11 @@ fn predicate_sql(
                     "t.timing"
                 };
                 let day = bind(values, Bind::Text(mapped.into()));
-                clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000>={lo} AND unixepoch({expr},'subsec')*1000<{hi}) OR ({timing}!='zoned' AND substr({expr},1,10)={day}))"));
+                match cmp {
+                    Some('<') => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000<{lo}) OR ({timing}!='zoned' AND substr({expr},1,10)<{day}))")),
+                    Some('>') => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000>={hi}) OR ({timing}!='zoned' AND substr({expr},1,10)>{day}))")),
+                    _ => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000>={lo} AND unixepoch({expr},'subsec')*1000<{hi}) OR ({timing}!='zoned' AND substr({expr},1,10)={day}))")),
+                }
             }
             continue;
         }
@@ -405,13 +484,24 @@ fn predicate_sql(
                 clauses.push(format!("{currency}={code_bind}"));
                 Bind::Int(minor_value(number, crate::money::minor_units(code))?)
             }
-            _ => Bind::Text(mapped.into()),
+            _ => {
+                if matches!(base_name, "query" | "text") {
+                    Bind::Text(normalize_query_text(kind, mapped))
+                } else {
+                    Bind::Text(mapped.into())
+                }
+            }
         };
         let p = bind(values, arg);
+        let op = match cmp {
+            Some('<') => "<",
+            Some('>') => ">",
+            _ => "=",
+        };
         let cond = match f.ty {
             "text" => format!("instr(lower({expr}),lower({p}))>0"),
-            "date" if mapped.len() == 10 => format!("substr({expr},1,10)={p}"),
-            _ => format!("({expr})={p}"),
+            "date" if mapped.len() == 10 => format!("substr({expr},1,10){op}{p}"),
+            _ => format!("({expr}){op}{p}"),
         };
         clauses.push(cond);
     }
@@ -657,4 +747,37 @@ pub fn card(name: &str, key: Vec<u8>) -> Result<(&'static ChatKind, Compiled)> {
         sql.push_str(" AND e.kind=?2 AND e.deleted_at IS NULL");
     }
     Ok((kind, Compiled { sql, binds }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalize_query_text_strips_trailing_kind_noun_only_on_multi_word_queries() {
+        let note = kind("note").unwrap();
+        let doc = kind("document").unwrap();
+        let event = kind("event").unwrap();
+        let task = kind("task").unwrap();
+
+        assert_eq!(
+            normalize_query_text(note, "interview prep notes"),
+            "interview prep"
+        );
+        assert_eq!(
+            normalize_query_text(note, "trip packing NOTE"),
+            "trip packing"
+        );
+        assert_eq!(normalize_query_text(note, "notes"), "notes");
+        assert_eq!(normalize_query_text(note, "tax"), "tax");
+        assert_eq!(
+            normalize_query_text(doc, "car insurance card doc"),
+            "car insurance card"
+        );
+        assert_eq!(
+            normalize_query_text(event, "physical therapy events"),
+            "physical therapy"
+        );
+        assert_eq!(normalize_query_text(task, "buy milk task"), "buy milk");
+    }
 }

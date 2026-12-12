@@ -7,8 +7,8 @@
 //! [`ACTION_VERBS`] and [`SYSTEM_VERBS`] together are the vault's verbs
 //! (`crates/vault/tests/command_list.rs`): a new vault verb must be classified.
 
-/// The verbs a member or the assistant intends. The vault's other 22 are called by core
-/// services and followers, never by a screen or chat.
+/// The verbs a member or the assistant intends. System verbs belong to services such as
+/// chat history and are never exposed to the assistant as actions.
 pub const ACTION_VERBS: [&str; 89] = [
     "add",
     "add_date",
@@ -101,9 +101,10 @@ pub const ACTION_VERBS: [&str; 89] = [
     "unlink_transfer",
 ];
 
-/// The verbs only core services and followers call.
-pub const SYSTEM_VERBS: [&str; 23] = [
+/// Internal service operations, including transcript management.
+pub const SYSTEM_VERBS: [&str; 24] = [
     "advance_cursor",
+    "branch",
     "calendar",
     "camera_roll",
     "collect",

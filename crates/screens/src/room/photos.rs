@@ -1821,14 +1821,9 @@ impl RoomScreen for PhotoViewer {
                     .and_then(|place| place.locality)
                     .filter(|locality| !locality.trim().is_empty());
                 let here = b
-                    .run(&reads::PLACE_COUNTS, &Args::new())
+                    .run(&reads::PLACE_TALLY, &Args::new().text("place", place_id))
                     .ok()
-                    .and_then(|answer| {
-                        answer
-                            .rows
-                            .into_iter()
-                            .find(|tally| tally.place == place_id)
-                    })
+                    .and_then(|answer| answer.rows.into_iter().next())
                     .map(|tally| words::photos_here(EN, u64::try_from(tally.count).unwrap_or(0)));
                 let place_line = locality
                     .into_iter()

@@ -308,7 +308,7 @@ fn pre_account(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
 
 /// The tables that keep a figure in an account's currency, each with the filter that reaches the
 /// account's rows. `original_*` (another currency) and a budget (per category) are not among them.
-const FIGURES: [(&str, &str, &str); 4] = [
+const FIGURES: [(&str, &str, &str); 6] = [
     ("account", "opening_minor", "id = ?1"),
     ("txn", "amount_minor", "account_id = ?1"),
     (
@@ -317,6 +317,8 @@ const FIGURES: [(&str, &str, &str); 4] = [
         "txn_id IN (SELECT id FROM txn WHERE account_id = ?1)",
     ),
     ("checkpoint", "balance_minor", "account_id = ?1"),
+    ("rule", "min_minor", "account_id = ?1"),
+    ("rule", "max_minor", "account_id = ?1"),
 ];
 
 /// How an account's figures scale when its currency changes: `Some((true, f))` multiplies by `f`,
@@ -375,15 +377,27 @@ fn rescale_sentence(connection: &Connection, id: &str, currency: &str) -> Result
 /// the digits scale by the change of the currencies' minor units. Whether anything changed.
 fn relabel(connection: &Connection, id: &str, currency: &str) -> Result<bool> {
     let id_bytes = crate::id::parse_id_bytes(id)?;
-    let Some(scaled) = scale(connection, id, currency)? else {
+    let scaled = scale(connection, id, currency)?;
+    let (up, factor) = scaled.unwrap_or((true, 1));
+    let operator = if up { '*' } else { '/' };
+    // Change both ends atomically so the range never inverts. The account FK is deferred.
+    connection.execute(
+        &format!("UPDATE rule SET amount_currency = ?2,
+                  min_minor = min_minor {operator} {factor}, max_minor = max_minor {operator} {factor}
+                  WHERE account_id = ?1 AND amount_currency IS NOT NULL AND amount_currency <> ?2"),
+        rusqlite::params![id_bytes, currency],
+    )?;
+    if scaled.is_none() {
         return Ok(connection.execute(
             "UPDATE account SET currency = ?2 WHERE id = ?1 AND currency IS NOT ?2",
             rusqlite::params![id_bytes, currency],
         )? > 0);
-    };
-    let (up, factor) = scaled;
-    let operator = if up { '*' } else { '/' };
-    for (table, column, filter) in FIGURES.iter().skip(1) {
+    }
+    for (table, column, filter) in FIGURES
+        .iter()
+        .skip(1)
+        .filter(|(table, _, _)| *table != "rule")
+    {
         connection.execute(
             &format!("UPDATE {table} SET {column} = {column} {operator} {factor} WHERE {filter}"),
             [id_bytes],
@@ -1071,7 +1085,7 @@ fn pre_new_category(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             }
             let held: Option<(String, Option<String>)> = connection
                 .query_row(
-                    "SELECT c.key, e.parent_id FROM concept c JOIN entity e ON e.id = c.id
+                    "SELECT c.key, e.parent_id FROM grouping c JOIN entity e ON e.id = c.id
                       WHERE c.id = ?1",
                     [crate::id::parse_id_bytes(parent)?],
                     |row| Ok((row.get(0)?, crate::id::get_opt_id(row, 1)?)),
@@ -1089,7 +1103,7 @@ fn pre_new_category(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     };
     let key = category_key(parent_key.as_deref(), &title);
     let taken: bool = connection.query_row(
-        "SELECT EXISTS (SELECT 1 FROM concept WHERE kind = 'category' AND key = ?1)",
+        "SELECT EXISTS (SELECT 1 FROM grouping WHERE kind = 'category' AND key = ?1)",
         [&key],
         |row| row.get(0),
     )?;
@@ -1117,7 +1131,7 @@ fn category_rename_keys(
     let id_bytes = crate::id::parse_id_bytes(id)?;
     let held: Option<(Option<String>, String)> = connection
         .query_row(
-            "SELECT e.parent_id, c.key FROM entity e JOIN concept c ON c.id = e.id
+            "SELECT e.parent_id, c.key FROM entity e JOIN grouping c ON c.id = e.id
               WHERE e.id = ?1 AND e.kind = 'category'",
             [id_bytes],
             |row| Ok((crate::id::get_opt_id(row, 0)?, row.get(1)?)),
@@ -1129,7 +1143,7 @@ fn category_rename_keys(
 
     if let Some(parent_id) = parent_id {
         let group_key: String = connection.query_row(
-            "SELECT key FROM concept WHERE id = ?1 AND kind = 'category'",
+            "SELECT key FROM grouping WHERE id = ?1 AND kind = 'category'",
             [crate::id::parse_id_bytes(&parent_id)?],
             |row| row.get(0),
         )?;
@@ -1139,7 +1153,7 @@ fn category_rename_keys(
     let group_key = category_key(None, title);
     let mut assignments = vec![(id.to_owned(), group_key.clone())];
     let mut children = connection.prepare(
-        "SELECT e.id, e.title FROM entity e JOIN concept c ON c.id = e.id
+        "SELECT e.id, e.title FROM entity e JOIN grouping c ON c.id = e.id
           WHERE e.kind = 'category' AND e.parent_id = ?1 ORDER BY e.id",
     )?;
     assignments.extend(
@@ -1179,7 +1193,7 @@ pub(crate) fn category_retitle_refusal(
         ));
     }
     let mut statement =
-        connection.prepare("SELECT id FROM concept WHERE kind = 'category' AND key = ?1")?;
+        connection.prepare("SELECT id FROM grouping WHERE kind = 'category' AND key = ?1")?;
     let mut conflicts = false;
     for key in wanted {
         if let Some(other_id) = statement
@@ -1203,7 +1217,7 @@ pub(crate) fn retitle_category_keys(connection: &Connection, id: &str, title: &s
         .map(|(entity_id, key)| {
             let held: Option<String> = connection
                 .query_row(
-                    "SELECT key FROM concept WHERE id = ?1 AND kind = 'category'",
+                    "SELECT key FROM grouping WHERE id = ?1 AND kind = 'category'",
                     [crate::id::parse_id_bytes(&entity_id)?],
                     |row| row.get(0),
                 )
@@ -1232,7 +1246,7 @@ pub(crate) fn retitle_category_keys(connection: &Connection, id: &str, title: &s
         let temporary = loop {
             let candidate = format!("\u{001f}category:{entity_id}:{index}:{suffix}");
             let exists: bool = connection.query_row(
-                "SELECT EXISTS (SELECT 1 FROM concept WHERE kind = 'category' AND key = ?1)",
+                "SELECT EXISTS (SELECT 1 FROM grouping WHERE kind = 'category' AND key = ?1)",
                 [&candidate],
                 |row| row.get(0),
             )?;
@@ -1242,13 +1256,13 @@ pub(crate) fn retitle_category_keys(connection: &Connection, id: &str, title: &s
             suffix += 1;
         };
         connection.execute(
-            "UPDATE concept SET key = ?2 WHERE id = ?1 AND kind = 'category'",
+            "UPDATE grouping SET key = ?2 WHERE id = ?1 AND kind = 'category'",
             rusqlite::params![crate::id::parse_id_bytes(entity_id)?, temporary],
         )?;
     }
     for (entity_id, key) in assignments {
         connection.execute(
-            "UPDATE concept SET key = ?2 WHERE id = ?1 AND kind = 'category'",
+            "UPDATE grouping SET key = ?2 WHERE id = ?1 AND kind = 'category'",
             rusqlite::params![crate::id::parse_id_bytes(&entity_id)?, key],
         )?;
     }
@@ -1268,7 +1282,7 @@ fn add_category(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let parent = input.parent_id.as_deref();
     let group_key: Option<String> = match parent {
         Some(parent) => Some(connection.query_row(
-            "SELECT key FROM concept WHERE id = ?1",
+            "SELECT key FROM grouping WHERE id = ?1",
             [crate::id::parse_id_bytes(parent)?],
             |row| row.get(0),
         )?),
@@ -1284,7 +1298,7 @@ fn add_category(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         None => ctx.insert_entity_under(Kind::Category, &title, parent)?,
     };
     connection.execute(
-        "INSERT INTO concept (id, kind, key) VALUES (?1, 'category', ?2)",
+        "INSERT INTO grouping (is_label, id, kind, key) VALUES (1, ?1, 'category', ?2)",
         rusqlite::params![crate::id::parse_id_bytes(&id)?, key],
     )?;
     Ok(json!({ "id": id }))

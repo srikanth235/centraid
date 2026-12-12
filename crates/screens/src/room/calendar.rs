@@ -991,12 +991,7 @@ fn task_projections(
         else {
             continue;
         };
-        let detail = b.run(&task_reads::BY_ID, &Args::new().text("id", &task.id))?;
-        if detail
-            .rows
-            .first()
-            .is_none_or(|row| row.anchor == "completion")
-        {
+        if task.anchor == "completion" {
             continue;
         }
         let series = reads::EventSummary {
@@ -1230,14 +1225,29 @@ impl RoomScreen for CalendarRoot {
                 Ok(rows) => rows,
                 Err(error) => return calendar_failed(b, &error.0),
             };
-        let tasks = match read_all_pages(b, &task_reads::OPEN_BY_DUE, Args::new()) {
+        let low = shift_day(&first_day, -1);
+        let high = shift_day(&last_day, 2);
+        let overdue = lens == "day" && anchor == today;
+        let task_window = Args::new().text("low", &low).text("high", &high);
+        let open_window = if overdue {
+            Args::new().text("low", "0000-01-01").text("high", &high)
+        } else {
+            task_window.clone()
+        };
+        let mut tasks = match read_all_pages(b, &task_reads::OPEN_WINDOW, open_window) {
             Ok(rows) => rows,
             Err(error) => return calendar_failed(b, &error.0),
         };
-
+        let rules = match read_all_pages(b, &task_reads::OPEN_RULES, Args::new()) {
+            Ok(rows) => rows,
+            Err(error) => return calendar_failed(b, &error.0),
+        };
+        tasks.extend(rules);
+        tasks.sort_unstable_by(|a, b| (&a.due, &a.id).cmp(&(&b.due, &b.id)));
+        let mut event_ids = std::collections::BTreeSet::new();
         let mut all_events: Vec<(reads::EventSummary, Option<String>)> = Vec::new();
         for event in short_events.into_iter().chain(long_events) {
-            if !all_events.iter().any(|(loaded, _)| loaded.id == event.id) {
+            if event_ids.insert(event.id.clone()) {
                 all_events.push((event, None));
             }
         }
@@ -1336,8 +1346,8 @@ impl RoomScreen for CalendarRoot {
             calendar_hues.insert(calendar_id.to_owned(), hue);
         }
 
-        let completed = match b.run(&task_reads::COMPLETED, &Args::new()) {
-            Ok(answer) => answer.rows,
+        let completed = match read_all_pages(b, &task_reads::DONE_WINDOW, task_window) {
+            Ok(rows) => rows,
             Err(error) => return calendar_failed(b, &error.0),
         };
         let projections = match task_projections(b, &tasks, &visible_start, &visible_end) {
@@ -1379,7 +1389,7 @@ impl RoomScreen for CalendarRoot {
             let Some(due_day) = local_due.get(..10) else {
                 continue;
             };
-            if lens == "day" && anchor == today && due_day < today.as_str() {
+            if overdue && due_day < today.as_str() {
                 let ago = super::schedule_words::due_label(EN, due_day, "", &today, false);
                 let a11y_label =
                     words::calendar_item_a11y(EN, &task.title, &ago, true, false, false, true);

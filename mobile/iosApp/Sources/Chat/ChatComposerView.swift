@@ -15,6 +15,7 @@ struct ChatComposerView: View {
     @Binding var text: String
     let words: Words
     let enabled: Bool
+    var hasAttachment = false
     let streaming: Bool
     let note: String
     var onSend: () -> Void = {}
@@ -25,7 +26,7 @@ struct ChatComposerView: View {
     @FocusState private var focused: Bool
 
     private var canSend: Bool {
-        enabled && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        enabled && (hasAttachment || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
     var body: some View {

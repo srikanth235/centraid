@@ -57,7 +57,7 @@ fn facts(world: &World) -> Facts {
     for (kind, home) in words("SELECT kind, home_kind FROM home_shape") {
         homes.entry(kind).or_default().insert(home);
     }
-    let captured = words("SELECT from_kind, to_kind FROM edge_shape WHERE rel = 'captured_in' AND from_kind = 'photo'")
+    let captured = words("SELECT kind, home_kind FROM home_shape WHERE kind = 'photo'")
         .into_iter()
         .map(|(_, home)| home)
         .collect();
@@ -423,7 +423,7 @@ fn the_action_verbs_and_the_system_verbs_are_the_vaults_verbs() {
     let actions: BTreeSet<&str> = ACTION_VERBS.into_iter().collect();
     let system: BTreeSet<&str> = SYSTEM_VERBS.into_iter().collect();
     assert_eq!(actions.len(), 89);
-    assert_eq!(system.len(), 23);
+    assert_eq!(system.len(), 24);
     assert!(
         actions.is_disjoint(&system),
         "a verb is an action's or a system's, never both"

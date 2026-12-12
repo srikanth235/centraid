@@ -12,7 +12,7 @@ use centraid_vault::backup::state::DeviceState;
 use centraid_vault::backup::store::Store as _;
 use centraid_vault::backup::tree;
 
-use super::link::{self, Fleet};
+use super::link::{self, ConnectionFailure, ConnectionOutcome};
 use super::{Keyring, Plane, plane_error, status};
 use crate::error::{CoreError, Result};
 use crate::handle::{Cancellation, HandleState as Handle};
@@ -131,22 +131,16 @@ fn snapshot_due(
     state: &DeviceState,
     vault: &Vault,
     keyring: &Keyring,
-    request: &wire::DrainRequest,
-    now_ms: u64,
 ) -> Result<bool> {
-    let gateways = state.gateways().map_err(plane_error)?;
-    if gateways.is_empty() {
+    let Some(gateway) = state.paired_gateway().map_err(plane_error)? else {
         return Ok(false);
-    }
+    };
     let device = state.device().map_err(plane_error)?;
     let Some((name, _)) = device.newest else {
         return Ok(true);
     };
 
-    let regressed = gateways
-        .iter()
-        .any(|gateway| gateway.moved_epoch.is_none() && gateway.regressed);
-    if plane.snapshot_owed() || regressed {
+    if plane.snapshot_owed() || (gateway.moved_epoch.is_none() && gateway.regressed) {
         return Ok(true);
     }
     let reference = status::node_ref(state, &keyring.backup, &name);
@@ -154,12 +148,7 @@ fn snapshot_due(
         // The newest snapshot's node is gone from the cache: only a new one can be listed.
         return Ok(true);
     };
-    let changed = history(vault)?.writes != root.writes;
-    if !changed {
-        return Ok(false);
-    }
-    let _ = (request, now_ms);
-    Ok(true)
+    Ok(history(vault)?.writes != root.writes)
 }
 
 /// What the stops of a pass add up to, as the shell is told.
@@ -201,15 +190,19 @@ fn flush_stop(error: CoreError) -> Result<Stop> {
     }
 }
 
-fn note_refusal(plane: &Plane, gateway: &str, stop: Option<&Stop>) {
+fn note_refusal(state: &DeviceState, gateway: &str, stop: Option<&Stop>) -> Result<()> {
     let refusal = match stop {
         Some(Stop::Full) => Some(wire::WaitReason::Refused),
         Some(Stop::Refused(code)) if code == "TOO_LARGE" => Some(wire::WaitReason::TooLarge),
         Some(Stop::Refused(_)) => Some(wire::WaitReason::RefusedOther),
         None => None,
-        _ => return,
+        _ => return Ok(()),
     };
-    plane.note(gateway, |notes| notes.refusal = refusal);
+    state
+        .update_gateway_notes(gateway, |notes| {
+            notes.refusal_code = refusal.map(|r| r as i32)
+        })
+        .map_err(plane_error)
 }
 
 fn native_precedes_store(state: &DeviceState, conditions: &Conditions) -> Result<bool> {
@@ -285,11 +278,11 @@ fn native_precedes_store(state: &DeviceState, conditions: &Conditions) -> Result
 /// For the reachable gateway with an outstanding claim, inspect its head first,
 /// durably pin its checkpoint if incomparable with or ahead of our lineage,
 /// then claim the writer epoch and clear `claim_owed` before any upload runs.
-fn resolve_owed_claims(
-    plane: &Plane,
+fn resolve_owed_claim(
+    token: centraid_gateway::rules::ids::Token,
     state: &DeviceState,
     keyring: &Keyring,
-    fleet: &mut Fleet,
+    reached: &mut link::Reached,
     now_ms: u64,
     runtime: &tokio::runtime::Handle,
 ) -> Result<()> {
@@ -303,88 +296,108 @@ fn resolve_owed_claims(
             Some((name, root))
         });
 
-    let mut kept = Vec::with_capacity(fleet.reached.len());
-    for mut reached in std::mem::take(&mut fleet.reached) {
-        if !reached.gateway.claim_owed {
-            kept.push(reached);
-            continue;
-        }
-        let gw_hex = reached.gateway.gateway_id.clone();
-        let gw_id = link::gateway_of(&gw_hex)?;
-        let Some(token) = plane.tokens().get(&gw_hex).copied() else {
-            continue;
-        };
-        let Ok(Some(read_grant)) =
-            super::pair::read_grant(reached.store.client(), keyring, &gw_id, runtime)
-        else {
-            continue;
-        };
-        reached.store.client().set_token(read_grant.token);
-        let Ok((epoch, head)) = reached.store.head_and_epoch() else {
-            continue;
-        };
-        if let Some(remote_head) = &head {
-            let mut bytes = Vec::new();
-            let remote_root = reached
-                .store
-                .get(&remote_head.name, &mut bytes)
-                .ok()
-                .and_then(|_| {
-                    centraid_media::sealed::open_checked(
-                        &keyring.backup,
-                        &remote_head.name,
-                        Class::Records,
-                        None,
-                        None,
-                        &bytes,
-                    )
-                    .ok()
-                })
-                .and_then(|plain| tree::Node::decode(&plain).ok())
-                .and_then(|node| match node {
-                    tree::Node::Root(root) => Some(*root),
-                    _ => None,
-                });
-            let should_pin = match (&local_newest, &remote_root) {
-                (Some((local_name, local_root)), Some(remote_root)) => matches!(
-                    tree::compare_lineage(local_name, local_root, &remote_head.name, remote_root),
-                    tree::LineageOrder::Divergent | tree::LineageOrder::SecondNewer
-                ),
-                (None, Some(_)) => true,
-                (_, None) => continue,
+    let gw_hex = reached.gateway.gateway_id.clone();
+    let gw_id = link::gateway_of(&gw_hex)?;
+    let read_grant = super::pair::read_grant(reached.store.client(), keyring, &gw_id, runtime)?
+        .ok_or_else(|| CoreError::GatewayRefused {
+            reason: "read grant refused".to_owned(),
+        })?;
+    reached.store.client().set_token(read_grant.token);
+    let (epoch, head) = reached.store.head_and_epoch().map_err(super::store_error)?;
+    if let Some(remote_head) = &head {
+        let mut bytes = Vec::new();
+        if let Err(error) = reached.store.get(&remote_head.name, &mut bytes) {
+            return match error {
+                centraid_vault::backup::store::StoreError::Missing(_)
+                | centraid_vault::backup::store::StoreError::Damaged(_) => {
+                    tracing::warn!(
+                        "cannot claim writer position: gateway checkpoint is missing or damaged"
+                    );
+                    Err(CoreError::GatewayRefused {
+                        reason: "unreadable checkpoint".to_owned(),
+                    })
+                }
+                other => Err(super::store_error(other)),
             };
-            if should_pin {
-                state
-                    .pin_checkpoint(
-                        &gw_hex,
-                        &remote_head.name,
-                        i64::try_from(now_ms).unwrap_or(i64::MAX),
-                    )
-                    .map_err(plane_error)?;
-            }
         }
-        let head_wire = head.as_ref().map(|h| link::wire_name(&h.name));
-        if let Ok(super::pair::ClaimAnswer::Claimed(granted)) = super::pair::try_claim(
-            reached.store.client(),
-            token,
-            keyring,
-            &gw_id,
-            epoch.saturating_add(1),
-            head_wire,
-            runtime,
-        ) {
-            reached.store.claimed(granted.token, granted.epoch);
-            if let Some(mut row) = state.gateway(&gw_hex).map_err(plane_error)? {
-                row.epoch = granted.epoch;
-                row.claim_owed = false;
-                state.add_gateway(&row).map_err(plane_error)?;
-                reached.gateway = row;
+        let remote_root = centraid_media::sealed::open_checked(
+            &keyring.backup,
+            &remote_head.name,
+            Class::Records,
+            None,
+            None,
+            &bytes,
+        )
+        .ok()
+        .and_then(|plain| tree::Node::decode(&plain).ok())
+        .and_then(|node| match node {
+            tree::Node::Root(root) => Some(*root),
+            _ => None,
+        });
+        let should_pin = match (&local_newest, &remote_root) {
+            (Some((local_name, local_root)), Some(remote_root)) => matches!(
+                tree::compare_lineage(local_name, local_root, &remote_head.name, remote_root),
+                tree::LineageOrder::Divergent | tree::LineageOrder::SecondNewer
+            ),
+            (None, Some(_)) => true,
+            (_, None) => {
+                tracing::warn!(
+                    "cannot claim writer position: gateway checkpoint failed authentication or decoding"
+                );
+                return Err(CoreError::GatewayRefused {
+                    reason: "unreadable checkpoint".to_owned(),
+                });
             }
-            kept.push(reached);
+        };
+        if should_pin {
+            state
+                .pin_checkpoint(
+                    &gw_hex,
+                    &remote_head.name,
+                    i64::try_from(now_ms).unwrap_or(i64::MAX),
+                )
+                .map_err(plane_error)?;
         }
     }
-    fleet.reached = kept;
+    let head_wire = head.as_ref().map(|h| link::wire_name(&h.name));
+    let super::pair::ClaimAnswer::Claimed(granted) = super::pair::try_claim(
+        reached.store.client(),
+        token,
+        keyring,
+        &gw_id,
+        epoch.saturating_add(1),
+        head_wire,
+        runtime,
+    )?
+    else {
+        return Err(CoreError::GatewayRefused {
+            reason: "writer claim conflicted with a newer checkpoint".to_owned(),
+        });
+    };
+    let Some(mut row) = state.gateway(&gw_hex).map_err(plane_error)? else {
+        return Err(CoreError::Unpaired);
+    };
+    row.epoch = granted.epoch;
+    row.claim_owed = false;
+    state
+        .transaction(|ledger| {
+            ledger.add_gateway(&row)?;
+            ledger.update_gateway_notes(&gw_hex, |notes| notes.refusal_code = None)
+        })
+        .map_err(plane_error)?;
+    reached.store.claimed(granted.token, granted.epoch);
+    reached.gateway = row;
     Ok(())
+}
+
+fn connection_stop(outcome: &ConnectionOutcome) -> wire::DrainStop {
+    match outcome {
+        Ok(_) => wire::DrainStop::Empty,
+        Err(ConnectionFailure::TooOld) => wire::DrainStop::TooOld,
+        Err(ConnectionFailure::Untrusted) => wire::DrainStop::Untrusted,
+        Err(ConnectionFailure::PairAgain | ConnectionFailure::Refused) => wire::DrainStop::Refused,
+        Err(ConnectionFailure::Silent) => wire::DrainStop::Unreachable,
+    }
 }
 
 pub(crate) fn flush_records(
@@ -476,7 +489,7 @@ fn flush_records_force(
         } else {
             Stop::Refused(refusal.code().to_owned())
         };
-        note_refusal(handle.plane(), store.gateway_id(), Some(&stop));
+        note_refusal(state, store.gateway_id(), Some(&stop))?;
     }
     if let Err(PlaneError::Store(centraid_vault::backup::store::StoreError::Moved { epoch })) =
         &taken
@@ -511,7 +524,7 @@ fn flush_records_force(
         pass.step().map_err(plane_error)?;
     }
     if let Some(stop) = pass.stop_reason() {
-        note_refusal(handle.plane(), store.gateway_id(), Some(stop));
+        note_refusal(state, store.gateway_id(), Some(stop))?;
         if let Stop::Moved { epoch } = stop {
             return Err(CoreError::VaultMoved {
                 current_epoch: *epoch,
@@ -529,7 +542,7 @@ fn flush_records_force(
         });
     }
     if pass.stats.heads_set > 0 || pass.stats.bundles > 0 || taken.ranges_new > 0 {
-        note_refusal(handle.plane(), store.gateway_id(), None);
+        note_refusal(state, store.gateway_id(), None)?;
     }
     Ok(())
 }
@@ -577,6 +590,45 @@ pub(crate) fn flush_priority_blobs(
     Ok(())
 }
 
+fn connect(
+    plane: &Plane,
+    state: &DeviceState,
+    keyring: &Keyring,
+    runtime: &tokio::runtime::Handle,
+    cancellation: Option<&Cancellation>,
+    now_ms: u64,
+) -> Result<ConnectionOutcome> {
+    let tokens = plane.tokens();
+    let outcome = link::reach(state, &tokens, keyring.vault.identity.signing(), runtime)?;
+    if let Some(epoch) = super::moved_epoch(state)? {
+        return Err(CoreError::VaultMoved {
+            current_epoch: epoch,
+            moved_at_ms: 0,
+        });
+    }
+    let mut reached = match outcome {
+        Ok(reached) => reached,
+        Err(reason) => return Ok(Err(reason)),
+    };
+    reached.store.set_cancellation(cancellation.cloned());
+    if reached.gateway.claim_owed {
+        let id = reached.gateway.gateway_id.clone();
+        let Some(token) = tokens.get(&id).copied() else {
+            return Ok(Err(ConnectionFailure::PairAgain));
+        };
+        match resolve_owed_claim(token, state, keyring, &mut reached, now_ms, runtime) {
+            Ok(()) => {}
+            Err(CoreError::GatewayRefused { reason }) => {
+                note_refusal(state, &id, Some(&Stop::Refused(reason)))?;
+                return Ok(Err(ConnectionFailure::Refused));
+            }
+            Err(CoreError::Unavailable { .. }) => return Ok(Err(ConnectionFailure::Silent)),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(Ok(reached))
+}
+
 pub(crate) fn flush_now(
     handle: &Handle,
     keyring: &Keyring,
@@ -590,33 +642,24 @@ pub(crate) fn flush_now(
     let conditions = Conditions::of(request);
     handle.plane().remember(conditions);
     let state = handle.plane().state()?;
-    let gateways = state.gateways().map_err(plane_error)?;
     if let Some(cancellation) = &cancellation {
         cancellation.check()?;
     }
-    let mut fleet = link::reach_all(
-        &gateways,
+    let now_ms =
+        handle.with_vault(|vault| Ok(u64::try_from(vault.clock().now_ms()).unwrap_or(0)))?;
+    let outcome = connect(
+        handle.plane(),
         &state,
-        &handle.plane().tokens(),
-        keyring.vault.identity.signing(),
+        keyring,
         runtime,
+        cancellation.as_ref(),
+        now_ms,
     )?;
-    if let Some(epoch) = super::superseded_everywhere(&state)? {
-        return Err(CoreError::VaultMoved {
-            current_epoch: epoch,
-            moved_at_ms: 0,
-        });
-    }
-    for reached in &mut fleet.reached {
-        reached.store.set_cancellation(cancellation.clone());
-    }
     let mut stops = Vec::new();
-    if let Some(reached) = fleet.reached.first() {
-        let now_ms =
-            handle.with_vault(|vault| Ok(u64::try_from(vault.clock().now_ms()).unwrap_or(0)))?;
+    if let Ok(reached) = &outcome {
         let due = request.wants_snapshot
             || handle.with_vault(|vault| {
-                if snapshot_due(handle.plane(), &state, vault, keyring, request, now_ms)?
+                if snapshot_due(handle.plane(), &state, vault, keyring)?
                     || !snapshot::has_trusted_disk_mark(vault, &state).map_err(plane_error)?
                 {
                     return Ok(true);
@@ -645,13 +688,7 @@ pub(crate) fn flush_now(
         .with_vault(|vault| status::backup_status(handle.plane(), Some(vault), Some(keyring)))?;
     Ok(wire::DrainResponse {
         pending_bytes: status.pending_bytes,
-        stopped: stop_of(&stops).unwrap_or({
-            if fleet.reached.is_empty() {
-                wire::DrainStop::Unreachable
-            } else {
-                wire::DrainStop::Empty
-            }
-        }) as i32,
+        stopped: stop_of(&stops).unwrap_or_else(|| connection_stop(&outcome)) as i32,
         acked_at_ms: status.acked_at_ms,
         classes: status.classes,
         ..Default::default()
@@ -678,7 +715,7 @@ pub(crate) fn run_cancellable(
     state
         .set_exclude_videos(conditions.exclude_videos)
         .map_err(plane_error)?;
-    if let Some(epoch) = super::superseded_everywhere(&state)? {
+    if let Some(epoch) = super::moved_epoch(&state)? {
         return Err(CoreError::VaultMoved {
             current_epoch: epoch,
             moved_at_ms: 0,
@@ -690,24 +727,14 @@ pub(crate) fn run_cancellable(
     check()?;
     let now_ms =
         handle.with_vault(|vault| Ok(u64::try_from(vault.clock().now_ms()).unwrap_or(0)))?;
-    let gateways = state.gateways().map_err(plane_error)?;
-    let mut fleet = link::reach_all(
-        &gateways,
+    let outcome = connect(
+        plane,
         &state,
-        &plane.tokens(),
-        keyring.vault.identity.signing(),
+        keyring,
         runtime,
+        cancellation.as_ref(),
+        now_ms,
     )?;
-    if let Some(epoch) = super::superseded_everywhere(&state)? {
-        return Err(CoreError::VaultMoved {
-            current_epoch: epoch,
-            moved_at_ms: 0,
-        });
-    }
-    for reached in &mut fleet.reached {
-        reached.store.set_cancellation(cancellation.clone());
-    }
-    resolve_owed_claims(plane, &state, keyring, &mut fleet, now_ms, runtime)?;
     let path = handle.with_vault(|vault| Ok(vault.path().to_owned()))?;
     let bytes = handle.bytes();
     let blobs = bytes
@@ -716,9 +743,8 @@ pub(crate) fn run_cancellable(
     let mut stats = engine::PassStats::default();
     let mut stops = Vec::new();
     let mut deadline_hit = false;
-    if let Some(reached) = fleet.reached.first() {
-        let due = handle
-            .with_vault(|vault| snapshot_due(plane, &state, vault, keyring, request, now_ms))?;
+    if let Ok(reached) = &outcome {
+        let due = handle.with_vault(|vault| snapshot_due(plane, &state, vault, keyring))?;
         if due
             && let Err(error) = flush_records(
                 handle,
@@ -809,14 +835,15 @@ pub(crate) fn run_cancellable(
                 stops.push(stop.clone());
             }
             if !stops.is_empty() || stats.bundles > 0 {
-                note_refusal(plane, &reached.gateway.gateway_id, stops.last());
+                note_refusal(&state, &reached.gateway.gateway_id, stops.last())?;
             }
             drop(pass);
             handle.note_blob_source_bytes(env.source_bytes());
-            let readback_ms = state
+            let (readback_ms, notes) = state
                 .gateway(&reached.gateway.gateway_id)
                 .map_err(plane_error)?
-                .map_or(0, |gateway| gateway.readback_ms);
+                .map(|gateway| (gateway.readback_ms, gateway.notes))
+                .unwrap_or_default();
             if !deadline_hit
                 && stops.is_empty()
                 && !handle.native_backup_stream_active()
@@ -824,7 +851,7 @@ pub(crate) fn run_cancellable(
                     .restore_blob_page(None, 1)
                     .map_err(plane_error)?
                     .is_empty()
-                && (plane.notes(&reached.gateway.gateway_id).damaged
+                && (notes.damaged
                     || readback_ms == 0
                     || now_ms.saturating_sub(readback_ms) >= COLLECT_EVERY_MS)
                 && (!conditions.metered
@@ -835,13 +862,15 @@ pub(crate) fn run_cancellable(
                 state
                     .set_readback_ms(&reached.gateway.gateway_id, now_ms)
                     .map_err(plane_error)?;
-                plane.note(&reached.gateway.gateway_id, |notes| {
-                    notes.sample_checked = u32::try_from(report.drawn).unwrap_or(u32::MAX);
-                    notes.sample_of = u32::try_from(report.population).unwrap_or(u32::MAX);
-                    notes.damaged = !report.damaged.is_empty();
-                });
+                state
+                    .update_gateway_notes(&reached.gateway.gateway_id, |notes| {
+                        notes.sample_checked = report.drawn;
+                        notes.sample_of = report.population;
+                        notes.damaged = !report.damaged.is_empty();
+                    })
+                    .map_err(plane_error)?;
             }
-            let last = plane.notes(&reached.gateway.gateway_id).collected_ms;
+            let last = notes.collected_ms;
             if !deadline_hit
                 && !conditions.metered
                 && last > 0
@@ -851,31 +880,38 @@ pub(crate) fn run_cancellable(
                     retention::Collected::Done { .. } => {
                         engine::housekeeping(&env, &[]).map_err(plane_error)?;
                         let held = super::held_entries(&reached.store).ok();
-                        plane.note(&reached.gateway.gateway_id, |notes| {
-                            notes.collected_ms = now_ms;
-                            notes.manifest_unreadable = false;
-                            if let Some(held) = held {
-                                notes.held_count = u32::try_from(held.len()).unwrap_or(u32::MAX);
-                                notes.held_purge_at_ms = held
-                                    .iter()
-                                    .filter_map(|entry| i64::try_from(entry.purge_after_ms).ok())
-                                    .min()
-                                    .unwrap_or(0);
-                            }
-                        });
+                        state
+                            .update_gateway_notes(&reached.gateway.gateway_id, |notes| {
+                                notes.collected_ms = now_ms;
+                                notes.manifest_unreadable = false;
+                                if let Some(held) = held {
+                                    notes.held_count = held.len() as u64;
+                                    notes.held_purge_at_ms = held
+                                        .iter()
+                                        .filter_map(|entry| {
+                                            i64::try_from(entry.purge_after_ms).ok()
+                                        })
+                                        .min();
+                                }
+                            })
+                            .map_err(plane_error)?;
                     }
                     retention::Collected::Pending { .. } => {}
                     retention::Collected::Doubt(_) => {
-                        plane.note(&reached.gateway.gateway_id, |notes| {
-                            notes.collected_ms = now_ms;
-                            notes.manifest_unreadable = true;
-                        });
+                        state
+                            .update_gateway_notes(&reached.gateway.gateway_id, |notes| {
+                                notes.collected_ms = now_ms;
+                                notes.manifest_unreadable = true;
+                            })
+                            .map_err(plane_error)?;
                     }
                 }
             } else if last == 0 {
-                plane.note(&reached.gateway.gateway_id, |notes| {
-                    notes.collected_ms = now_ms
-                });
+                state
+                    .update_gateway_notes(&reached.gateway.gateway_id, |notes| {
+                        notes.collected_ms = now_ms
+                    })
+                    .map_err(plane_error)?;
             }
         }
     } else {
@@ -887,7 +923,7 @@ pub(crate) fn run_cancellable(
     if !deadline_hit {
         super::sync_dirty_discovery_slots(plane, keyring, &state, runtime);
     }
-    let restore_more = if !deadline_hit && !fleet.reached.is_empty() {
+    let restore_more = if !deadline_hit && outcome.is_ok() {
         super::fetch::bring_originals(
             handle,
             keyring,
@@ -903,7 +939,7 @@ pub(crate) fn run_cancellable(
     state
         .retry_discovery_candidates(now_ms, retry_cloud)
         .map_err(plane_error)?;
-    let can_upload = !fleet.reached.is_empty() && stops.is_empty() && !deadline_hit;
+    let can_upload = outcome.is_ok() && stops.is_empty() && !deadline_hit;
     let (need, plan) = need_bytes(handle, &state, &conditions, can_upload)?;
     handle.plan_library(plan);
     let status =
@@ -912,16 +948,8 @@ pub(crate) fn run_cancellable(
         wire::DrainStop::Deadline
     } else if let Some(stop) = stop_of(&stops) {
         stop
-    } else if !fleet.too_old.is_empty() {
-        wire::DrainStop::TooOld
-    } else if !fleet.untrusted.is_empty() {
-        wire::DrainStop::Untrusted
-    } else if !fleet.pair_again.is_empty() {
-        wire::DrainStop::Refused
-    } else if fleet.reached.is_empty() {
-        wire::DrainStop::Unreachable
     } else {
-        wire::DrainStop::Empty
+        connection_stop(&outcome)
     };
     Ok(wire::DrainResponse {
         pending_bytes: status.pending_bytes,

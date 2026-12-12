@@ -1,9 +1,9 @@
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::action::MAX_TARGETS;
 use centraid_domain::apps::{chat as reads, entity as entity_reads, locker as locker_reads};
-use centraid_domain::read::{Answer, Args};
+use centraid_domain::read::Args;
 use serde_json::json;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use zeroize::Zeroizing;
 
 use super::blocks::{self, Confirm, glyph};
@@ -11,7 +11,7 @@ use super::chat_live::AssistChatState;
 use super::door::Door;
 use super::form::{self, Explicit, Save};
 use super::frame::room;
-use super::screen::{Build, Event, Input, Nav, Outcome, Registry, RoomScreen};
+use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::search_view;
 use super::selector::{Act, Handler, Sel};
 use crate::kit::civil;
@@ -20,6 +20,8 @@ use crate::strings::{Locale, chat as words, fill, home as home_words, shared};
 pub const CHAT: &str = "chat";
 pub const THREADS: &str = "chat/threads";
 const THREADS_FROM: &str = "chat/threads/from/";
+const ARCHIVED: &str = "chat/threads/archived";
+pub(super) const FORK: &str = "chat/fork";
 const DELETE_ALL: &str = "chat/threads/delete-all";
 pub const CONCEPTS: &str = "chat/concepts";
 
@@ -30,6 +32,18 @@ const THREAD_TITLE_MAX_CHARS: usize = 60;
 pub fn registry() -> Registry {
     Registry::new()
         .exact(CHAT, || Box::new(ChatRootRoom::default()))
+        .exact(FORK, || {
+            Box::new(ChatRootRoom {
+                fork: true,
+                ..Default::default()
+            })
+        })
+        .exact(ARCHIVED, || {
+            Box::new(ThreadsListRoom {
+                archived: true,
+                ..Default::default()
+            })
+        })
         .exact(THREADS, || Box::new(ThreadsListRoom::default()))
         .exact(CONCEPTS, || Box::new(ConceptsRoom))
         .exact(DELETE_ALL, || Box::new(DeleteAllConfirm::default()))
@@ -41,6 +55,7 @@ pub fn registry() -> Registry {
                 return Some(Box::new(ThreadsListRoom {
                     loaded: 0,
                     current: Some(id.to_owned()),
+                    archived: false,
                 }));
             }
             if let Some(rest) = key.strip_prefix("chat/concept/") {
@@ -80,7 +95,8 @@ pub fn registry() -> Registry {
                     assist: AssistChatState::default(),
                     vault_shown: None,
                     stored: 0,
-                    stored_texts: BTreeMap::new(),
+                    pages: 1,
+                    history: ChatHistory::default(),
                     last_question: None,
                 }));
             }
@@ -206,36 +222,64 @@ pub(crate) fn app_of_kind(kind: &str) -> (&'static str, String) {
 
 #[derive(Default)]
 struct ChatRootRoom {
+    fork: bool,
     assist: AssistChatState,
 }
 
 impl RoomScreen for ChatRootRoom {
+    fn invalidate_reads(&mut self) {
+        self.assist.thread_title = None;
+    }
+
     fn key(&self) -> String {
+        if self.fork {
+            return FORK.to_owned();
+        }
         CHAT.to_owned()
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         let mut blocks_out = Vec::new();
         let question = b.ui.search_term().trim().to_owned();
-        if !question.is_empty() {
+        let live = self.assist.has_live();
+        b.ui.search_private = live;
+        if !live && !question.is_empty() {
             blocks_out.push(blocks::prose(&fill(
                 &words::question_context(EN),
                 &[("question", &question)],
             )));
         }
-        let thread = thread_block(&mut self.assist, b, Vec::new());
+        let thread = thread_block(&mut self.assist, b, Vec::new(), None);
         let setting_up = matches!(
             &thread.kind,
             Some(wire::room_block::Kind::ChatThread(chat)) if chat.setup.is_some()
         );
         blocks_out.push(thread);
 
-        let mut frame = room(wire::RoomKind::PushedPage, CHAT)
+        // Saved supplies the title. A rename from the Chats list invalidates it.
+        if let Some(id) = &self.assist.thread_id {
+            b.read(&reads::THREAD_BY_ID.decl);
+            if self.assist.thread_title.is_none()
+                && let Ok(page) = b.run(&reads::THREAD_BY_ID, &Args::new().text("id", id))
+            {
+                self.assist.thread_title = page.rows.into_iter().next().map(|thread| thread.title);
+            }
+        }
+        let title = self
+            .assist
+            .thread_title
+            .clone()
+            .unwrap_or_else(|| words::new_chat(EN));
+        let mut frame = room(wire::RoomKind::PushedPage, &self.key())
             .plain_page()
-            .title(&words::new_chat(EN))
+            .title(&title)
             .back_to(
                 &mut b.sel,
-                &home_words::band_home(EN),
+                &if self.fork {
+                    words::title(EN)
+                } else {
+                    home_words::band_home(EN)
+                },
                 Handler::Tag("chat:home".to_owned()),
             )
             .key(
@@ -251,6 +295,9 @@ impl RoomScreen for ChatRootRoom {
                         .map_or_else(|| THREADS.to_owned(), |id| format!("{THREADS_FROM}{id}")),
                 ),
             );
+        if live {
+            frame = frame.search(&mut b.sel, b.ui, &words::search_loaded(EN));
+        }
         if !setting_up {
             frame = frame.key(
                 &mut b.sel,
@@ -266,6 +313,18 @@ impl RoomScreen for ChatRootRoom {
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         match tag {
+            "chat:previous-match" => {
+                self.assist.find_offset = self.assist.find_offset.saturating_add(1);
+                return Outcome::default();
+            }
+            "chat:next-match" => {
+                self.assist.find_offset = self.assist.find_offset.saturating_sub(1);
+                return Outcome::default();
+            }
+            "chat:send" => e.ui.close_search(),
+            "chat:home" if self.fork => {
+                return Outcome::pop();
+            }
             "chat:home" => return Outcome::replace(super::shell::HOME),
             "chat:new" => return Outcome::replace(CHAT),
             _ => {}
@@ -285,31 +344,149 @@ impl RoomScreen for ChatRootRoom {
     }
 }
 
+// A cancelled question can stand alone. A page can also start mid-exchange.
+fn exchanges(messages: &[wire::RoomChatMessage]) -> impl Iterator<Item = &[wire::RoomChatMessage]> {
+    messages.chunk_by(|_, next| !next.mine)
+}
+
 /// The conversation: stored `messages` first, then the live turns, the lifecycle while the model
 /// is not ready, and the composer once it is.
 fn thread_block(
     assist: &mut AssistChatState,
     b: &mut Build<'_>,
     mut messages: Vec<wire::RoomChatMessage>,
+    history: Option<(&str, &mut ChatHistory)>,
 ) -> wire::RoomBlock {
+    let earlier = history.as_ref().is_some_and(|(_, history)| history.earlier);
     assist.prepare(b.door);
     messages.extend(assist.messages(&mut b.sel));
+    assist.decorate(&mut b.sel, &mut messages);
     let empty = messages.is_empty();
+    let needle = if b.ui.search_private && b.ui.search_open() {
+        b.ui.search_term().trim().to_lowercase()
+    } else {
+        String::new()
+    };
+    if assist.find_text != needle {
+        assist.find_text = needle;
+        assist.find_offset = 0;
+    }
+    let mut intro = String::new();
+    let mut more_to_search = false;
+    if !assist.find_text.is_empty() {
+        let hits: Vec<_> = exchanges(&messages)
+            .filter(|pair| {
+                pair.iter()
+                    .any(|m| m.text.to_lowercase().contains(&assist.find_text))
+            })
+            .collect();
+        let loaded = hits.len();
+        let mut older_count = 0;
+        let mut older_pair = Vec::new();
+        if let Some((id, history)) = history
+            && earlier
+        {
+            match history.search_older(
+                b,
+                id,
+                &assist.find_text,
+                assist.find_offset.checked_sub(loaded),
+            ) {
+                Ok((count, pair)) => {
+                    older_count = count;
+                    older_pair = pair;
+                }
+                Err(_) => {
+                    intro = shared::read_failed(EN);
+                }
+            }
+            more_to_search = history.search.as_ref().is_some_and(|s| s.more);
+        }
+        let total = loaded + older_count;
+        assist.find_offset = assist.find_offset.min(total.saturating_sub(1));
+        let n = total - assist.find_offset;
+        messages = hits
+            .into_iter()
+            .rev()
+            .nth(assist.find_offset)
+            .map_or(older_pair, <[_]>::to_vec);
+        for message in &mut messages {
+            if message.text.to_lowercase().contains(&assist.find_text) {
+                message.highlight = assist.find_text.clone();
+            }
+        }
+        if let Some(reply) = messages.last_mut() {
+            if intro.is_empty() {
+                intro = fill(
+                    &if more_to_search {
+                        words::partial_match_position(EN)
+                    } else {
+                        words::match_position(EN)
+                    },
+                    &[("n", &n.to_string()), ("total", &total.to_string())],
+                );
+            }
+            if n > 1 {
+                reply.reply_chips.push(message_action(
+                    &mut b.sel,
+                    "chat/previous-match",
+                    &words::previous_match(EN),
+                    "",
+                    "chat:previous-match".to_owned(),
+                ));
+            }
+            if n < total {
+                reply.reply_chips.push(message_action(
+                    &mut b.sel,
+                    "chat/next-match",
+                    &words::next_match(EN),
+                    "",
+                    "chat:next-match".to_owned(),
+                ));
+            }
+        } else if intro.is_empty() {
+            intro = if more_to_search {
+                words::no_matches_yet(EN)
+            } else {
+                words::no_loaded(EN)
+            };
+        }
+    }
     let setup = assist.setup(&mut b.sel, b.door);
     let banner = assist.banner(&mut b.sel);
     let composer = assist.composer(&mut b.sel, &mut b.ui.fields, b.door, empty);
     blocks::block(wire::room_block::Kind::ChatThread(Box::new(
         wire::RoomChatThread {
-            intro: if empty && setup.is_none() {
+            intro: if intro.is_empty() && empty && setup.is_none() && assist.examples_open {
                 words::intro(EN)
             } else {
-                String::new()
+                intro
             },
             messages,
             composer,
             setup,
             banner,
+            searching: !assist.find_text.is_empty(),
             latest_label: words::latest(EN),
+            earlier: if more_to_search {
+                Some(message_action(
+                    &mut b.sel,
+                    "chat/search-earlier",
+                    &words::search_earlier(EN),
+                    "Search",
+                    "chat:search-earlier".to_owned(),
+                ))
+            } else {
+                (earlier && assist.find_text.is_empty()).then(|| {
+                    message_action(
+                        &mut b.sel,
+                        "chat/earlier",
+                        &words::earlier(EN),
+                        "History",
+                        "chat:earlier".to_owned(),
+                    )
+                })
+            },
         },
     )))
 }
@@ -356,6 +533,7 @@ fn thread_hits(b: &mut Build<'_>) -> Vec<wire::RoomBlock> {
 
 #[derive(Default)]
 struct ThreadsListRoom {
+    archived: bool,
     loaded: usize,
     current: Option<String>,
 }
@@ -368,6 +546,9 @@ impl ThreadsListRoom {
 
 impl RoomScreen for ThreadsListRoom {
     fn key(&self) -> String {
+        if self.archived {
+            return ARCHIVED.to_owned();
+        }
         match &self.current {
             Some(id) => format!("{THREADS_FROM}{id}"),
             None => THREADS.to_owned(),
@@ -401,30 +582,45 @@ impl RoomScreen for ThreadsListRoom {
                 .ready(content)
                 .build();
         }
-        let page = match b.reload(&reads::THREADS, &Args::new(), self.page_size()) {
-            Ok(ans) => ans,
-            Err(refused) => {
+        let groups = if self.archived {
+            vec![(&reads::ARCHIVED, "archived", String::new())]
+        } else {
+            vec![
+                (&reads::PINNED, "pinned", words::pinned(EN)),
+                (&reads::RECENT, "threads", words::recent(EN)),
+            ]
+        };
+        let mut blocks_out = Vec::new();
+        let mut listed = Vec::new();
+        let selecting = b.ui.selecting();
+        for (read, group, title) in groups {
+            let Ok(page) = b.reload(read, &Args::new(), self.page_size()) else {
                 return room(wire::RoomKind::PushedPage, &self.key())
                     .title(&words::threads_title(EN))
                     .back(&mut b.sel, &words::title(EN))
-                    .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                    .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
                     .build();
+            };
+            if page.rows.is_empty() {
+                continue;
             }
-        };
-        let filtered: Vec<&reads::ThreadSummary> = page.rows.iter().collect();
-
-        let blocks_out = if filtered.is_empty() {
-            vec![blocks::empty(
-                glyph("History", ""),
-                &words::threads_empty_title(EN),
-                "",
-                None,
-            )]
-        } else {
+            listed.extend(page.rows.iter().map(|row| row.id.clone()));
+            let filtered = &page.rows;
             let rows: Vec<wire::RoomBlock> = filtered
                 .iter()
                 .map(|t| {
                     let ago = ago(b.door, &t.at);
+                    if selecting {
+                        return blocks::row(
+                            &mut b.sel,
+                            &format!("thread/{}", t.id),
+                            &t.title,
+                            Handler::Pick(t.id.clone()),
+                        )
+                        .selected(b.ui.is_picked(&t.id))
+                        .meta(&ago)
+                        .into_block();
+                    }
                     blocks::row(
                         &mut b.sel,
                         &format!("thread/{}", t.id),
@@ -442,15 +638,92 @@ impl RoomScreen for ThreadsListRoom {
                     .into_block()
                 })
                 .collect();
-            let mut section = blocks::section(&mut b.sel, "section/threads", "").blocks(rows);
+            let mut section =
+                blocks::section(&mut b.sel, &format!("section/{group}"), &title).blocks(rows);
             if page.next.is_some() {
-                section = section.next_page(&mut b.sel, "section/threads/next");
+                section = section.next_page(&mut b.sel, &format!("section/{group}/next"));
             }
-            vec![section.into_block()]
-        };
-
-        let mut blocks_out = blocks_out;
-        if !filtered.is_empty() {
+            blocks_out.push(section.into_block());
+        }
+        let empty = blocks_out.is_empty();
+        if empty {
+            let title = if self.archived {
+                words::no_archived(EN)
+            } else {
+                words::threads_empty_title(EN)
+            };
+            blocks_out.push(blocks::empty(glyph("History", ""), &title, "", None));
+        }
+        b.ui.list(listed);
+        let picked: Vec<_> = b.ui.picked().map(str::to_owned).collect();
+        let mut actions = Vec::new();
+        if !picked.is_empty() {
+            let mut trash = blocks::menu_item(
+                &mut b.sel,
+                "selection/trash",
+                &shared::trash_move(EN),
+                Handler::Act(Act::new("entity.trash", json!({"ids":picked}))),
+            );
+            trash.destructive = true;
+            actions.push(blocks::menu_item(
+                &mut b.sel,
+                "selection/archive",
+                &if self.archived {
+                    words::unarchive(EN)
+                } else {
+                    words::archive(EN)
+                },
+                Handler::Tag("chat:archive-selection".to_owned()),
+            ));
+            actions.push(trash);
+        }
+        let mut frame = room(wire::RoomKind::PushedPage, &self.key())
+            .title(&if self.archived {
+                words::archived(EN)
+            } else {
+                words::threads_title(EN)
+            })
+            .back(
+                &mut b.sel,
+                &if self.archived {
+                    words::threads_title(EN)
+                } else {
+                    words::title(EN)
+                },
+            )
+            .selection(
+                &mut b.sel,
+                b.ui,
+                &shared::selected_count(EN, picked.len() as u64),
+                actions,
+            );
+        if !empty && !selecting {
+            frame = frame.key(
+                &mut b.sel,
+                "threads/select",
+                wire::RoomKeyRole::Tool,
+                "CheckCircle",
+                &shared::menu_select(EN),
+                Handler::SelectMode(true),
+            );
+        }
+        if self.archived || selecting {
+            return frame.ready(blocks_out).build();
+        }
+        blocks_out.insert(
+            0,
+            blocks::action_stack(vec![blocks::action(
+                &mut b.sel,
+                "threads/archive",
+                &words::archived(EN),
+                "",
+                Handler::Open(ARCHIVED.to_owned()),
+            )]),
+        );
+        if !empty
+            || b.run(&reads::ARCHIVED, &Args::new())
+                .is_ok_and(|page| !page.rows.is_empty())
+        {
             let mut delete = blocks::action(
                 &mut b.sel,
                 "threads/delete-all",
@@ -461,16 +734,28 @@ impl RoomScreen for ThreadsListRoom {
             delete.destructive = true;
             blocks_out.push(blocks::action_stack(vec![delete]));
         }
-        let frame = room(wire::RoomKind::PushedPage, &self.key())
-            .title(&words::threads_title(EN))
-            .back(&mut b.sel, &words::title(EN));
         frame
             .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
             .ready(blocks_out)
             .build()
     }
 
-    fn on(&mut self, _e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+        if tag == "chat:archive-selection" {
+            let ids: Vec<_> = e.ui.picked().collect();
+            let verb = if self.archived {
+                "flag.clear/archived"
+            } else {
+                "flag.set/archived"
+            };
+            if let Err(refused) = e
+                .door
+                .act(&Act::new(verb, json!({"ids":ids,"flag":"archived"})))
+            {
+                return Outcome::refuse(&refused.0);
+            }
+            e.ui.select_mode(false);
+        }
         if tag.starts_with("next:") {
             self.loaded = self.page_size().saturating_add(50);
         }
@@ -514,18 +799,30 @@ impl RoomScreen for DeleteAllConfirm {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        self.ids = b
-            .run(&reads::THREADS, &Args::new())
-            .map(|page| all_thread_ids(b, &page))
-            .unwrap_or_default();
+        let Ok(ids) = all_thread_ids(b) else {
+            self.ids.clear();
+            return room(wire::RoomKind::Sheet, DELETE_ALL)
+                .title(&words::delete_all_title(EN))
+                .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
+                .build();
+        };
+        self.ids = ids;
         let title = words::delete_all_title(EN);
+        let warning = if self.ids.len() > MAX_TARGETS {
+            fill(
+                &words::trash_batches(EN),
+                &[("n", &MAX_TARGETS.to_string())],
+            )
+        } else {
+            String::new()
+        };
         let confirm = blocks::confirm(
             &mut b.sel,
             Confirm {
                 class: wire::RoomConfirmClass::Filled,
                 title: &title,
                 body: &words::delete_all_body(EN),
-                warning: "",
+                warning: &warning,
                 confirm_label: &words::clear_action(EN),
                 confirm: Handler::Tag("delete".to_owned()),
                 cancel_label: &shared::kit_cancel(EN),
@@ -542,16 +839,235 @@ impl RoomScreen for DeleteAllConfirm {
         if tag != "delete" {
             return Outcome::default();
         }
-        match e
-            .door
-            .act(&Act::new("entity.trash", json!({ "ids": self.ids })))
-        {
-            Ok(_) => Outcome {
-                nav: Nav::Pop,
-                ..Outcome::default()
-            },
-            Err(refused) => Outcome::refuse(&refused.0),
+        let mut undo = false;
+        for (index, ids) in self.ids.chunks(MAX_TARGETS).enumerate() {
+            match e.door.act(&Act::new("entity.trash", json!({"ids": ids}))) {
+                Ok(done) => undo = done.undo,
+                Err(refused) if index == 0 => return Outcome::refuse(&refused.0),
+                Err(_) => return Outcome::done(&words::partial_delete(EN), undo),
+            }
         }
+        let sentence = if self.ids.len() > MAX_TARGETS {
+            words::trashed_groups(EN)
+        } else {
+            words::trashed_all(EN)
+        };
+        Outcome {
+            nav: super::screen::Nav::Pop,
+            ..Outcome::done(&sentence, undo)
+        }
+    }
+}
+
+fn message_children<R: 'static>(
+    b: &mut Build<'_>,
+    read: &centraid_domain::read::Read<R>,
+    args: &Args,
+) -> Result<Vec<R>, super::door::Refused> {
+    let mut rows = Vec::new();
+    let mut next = args.clone();
+    loop {
+        let page = b.run(read, &next)?;
+        rows.extend(page.rows);
+        let Some(cursor) = page.next else { break };
+        next = args.clone().after(cursor);
+    }
+    rows.reverse();
+    Ok(rows)
+}
+
+#[derive(Default)]
+struct ChatHistory {
+    messages: VecDeque<reads::MessageRow>,
+    cards: BTreeMap<i64, Vec<reads::MessageCardRow>>,
+    attachments: BTreeMap<i64, Vec<reads::MessageAttachmentRow>>,
+    pages: usize,
+    earlier: bool,
+    search: Option<OlderMatches>,
+}
+
+#[derive(Default)]
+struct OlderMatches {
+    query: String,
+    before: i64,
+    end: i64,
+    hit: bool,
+    more: bool,
+    advance: bool,
+    ranges: Vec<(i64, i64)>,
+    selected: Vec<reads::MessageRow>,
+}
+
+impl ChatHistory {
+    // Keep only exchange boundaries for matches beyond the visible pages.
+    fn search_older(
+        &mut self,
+        b: &mut Build<'_>,
+        id: &str,
+        query: &str,
+        selected: Option<usize>,
+    ) -> Result<(usize, Vec<wire::RoomChatMessage>), super::door::Refused> {
+        let Some(oldest) = self.messages.front() else {
+            return Ok((0, Vec::new()));
+        };
+        let args = |before| Args::new().text("thread_id", id).int("before", before);
+        if self.search.as_ref().is_none_or(|s| s.query != query) {
+            self.search = Some(OlderMatches {
+                query: query.into(),
+                before: oldest.ordinal,
+                end: oldest.ordinal,
+                more: true,
+                advance: true,
+                ..Default::default()
+            });
+        }
+        let search = self.search.as_mut().expect("search populated");
+        if search.advance && search.more {
+            // Commit one bounded batch at a time. Carry a split exchange across batches.
+            const PAGES_PER_SEARCH: usize = 3;
+            let (mut before, mut end, mut hit) = (search.before, search.end, search.hit);
+            let mut ranges = Vec::new();
+            let mut more = true;
+            for _ in 0..PAGES_PER_SEARCH {
+                let page = b.run(&reads::MESSAGES, &args(before))?;
+                more = page.next.is_some() && !page.rows.is_empty();
+                for row in page.rows {
+                    hit |= row.outcome != "proposed" && row.text.to_lowercase().contains(query);
+                    if row.role == "user" {
+                        if hit {
+                            ranges.push((row.ordinal, end));
+                        }
+                        end = row.ordinal;
+                        hit = false;
+                    }
+                    before = row.ordinal;
+                }
+                if !more {
+                    if hit {
+                        ranges.push((before, end));
+                    }
+                    break;
+                }
+            }
+            search.ranges.extend(ranges);
+            search.before = before;
+            search.end = end;
+            search.hit = hit;
+            search.more = more;
+            search.advance = false;
+        }
+        let count = search.ranges.len();
+        let Some(&(start, end)) =
+            selected.and_then(|i| search.ranges.get(i.min(count.saturating_sub(1))))
+        else {
+            return Ok((count, Vec::new()));
+        };
+        if search
+            .selected
+            .first()
+            .is_none_or(|row| row.ordinal != start)
+        {
+            let page = b.run(&reads::MESSAGES, &args(end))?;
+            let mut rows: Vec<_> = page
+                .rows
+                .into_iter()
+                .take_while(|row| row.ordinal >= start)
+                .collect();
+            rows.reverse();
+            search.selected = rows;
+        }
+        let messages = search
+            .selected
+            .iter()
+            .map(|row| {
+                let key = format!("msg/{}", row.ordinal);
+                let mut actions = vec![message_action(
+                    &mut b.sel,
+                    &format!("{key}/copy"),
+                    &words::copy(EN),
+                    "Copy",
+                    format!("chat:copy:vault:{}", row.ordinal),
+                )];
+                if row.role == "assistant" && row.outcome != "proposed" {
+                    actions.push(super::chat_live::branch_action(
+                        &mut b.sel,
+                        &key,
+                        row.ordinal,
+                    ));
+                }
+                wire::RoomChatMessage {
+                    key,
+                    text: if row.outcome == "proposed" {
+                        String::new()
+                    } else {
+                        row.text.clone()
+                    },
+                    mine: row.role == "user",
+                    actions,
+                    ..Default::default()
+                }
+            })
+            .collect();
+        Ok((count, messages))
+    }
+
+    fn load(
+        &mut self,
+        b: &mut Build<'_>,
+        id: &str,
+        before: i64,
+        wanted: usize,
+    ) -> Result<(), super::door::Refused> {
+        // Retain the read dependencies on redraws that don't touch the vault.
+        b.read(&reads::MESSAGES.decl);
+        b.read(&reads::MESSAGE_CARDS.decl);
+        b.read(&reads::MESSAGE_ATTACHMENTS.decl);
+        if self.messages.back().is_some_and(|m| m.ordinal >= before) {
+            // Editing or retrying a stored turn hides it behind the live turn.
+            *self = Self::default();
+        }
+        while self.pages < wanted && (self.pages == 0 || self.earlier) {
+            let end = self.messages.front().map_or(before, |m| m.ordinal);
+            let args = Args::new().text("thread_id", id).int("before", end);
+            let mut page = b.run(&reads::MESSAGES, &args)?;
+            // A lone question can shift a page boundary into the middle of an exchange.
+            if page.next.is_some()
+                && let Some(oldest) = page.rows.last()
+                && oldest.role == "assistant"
+            {
+                let prior = b.run(
+                    &reads::MESSAGES,
+                    &Args::new()
+                        .text("thread_id", id)
+                        .int("before", oldest.ordinal),
+                )?;
+                if prior.rows.first().is_some_and(|m| m.role == "user") {
+                    if prior.rows.len() == 1 && prior.next.is_none() {
+                        page.next = None;
+                    }
+                    page.rows.extend(prior.rows.into_iter().take(1));
+                }
+            }
+            if let Some(oldest) = page.rows.last() {
+                let range = args.int("first", oldest.ordinal);
+                // Publish a page only after all of its parts have loaded, so Retry is safe.
+                let cards = message_children(b, &reads::MESSAGE_CARDS, &range)?;
+                let attachments = message_children(b, &reads::MESSAGE_ATTACHMENTS, &range)?;
+                for row in cards {
+                    self.cards.entry(row.ordinal).or_default().push(row);
+                }
+                for row in attachments {
+                    self.attachments.entry(row.ordinal).or_default().push(row);
+                }
+            }
+            for row in page.rows {
+                self.messages.push_front(row);
+            }
+            self.search = None;
+            self.earlier = page.next.is_some();
+            self.pages += 1;
+        }
+        Ok(())
     }
 }
 
@@ -562,9 +1078,10 @@ struct ThreadDetailRoom {
     assist: AssistChatState,
     /// Stored messages drawn when this session's first live turn began; the live turns stand
     /// for what was saved after them.
-    vault_shown: Option<usize>,
-    stored: usize,
-    stored_texts: BTreeMap<i64, String>,
+    vault_shown: Option<i64>,
+    stored: i64,
+    pages: usize,
+    history: ChatHistory,
     last_question: Option<String>,
 }
 
@@ -575,6 +1092,10 @@ impl ThreadDetailRoom {
 }
 
 impl RoomScreen for ThreadDetailRoom {
+    fn invalidate_reads(&mut self) {
+        self.history = ChatHistory::default();
+    }
+
     fn key(&self) -> String {
         format!("chat/{}", self.id)
     }
@@ -600,21 +1121,25 @@ impl RoomScreen for ThreadDetailRoom {
             }
         };
 
-        let mut messages = b
-            .run(&reads::MESSAGES, &Args::new().text("thread_id", &self.id))
-            .map(|a| a.rows)
-            .unwrap_or_default();
-        self.stored = messages.len();
-        let shown = self
+        self.assist.thread_id.get_or_insert_with(|| self.id.clone());
+        let before = self
             .vault_shown
-            .unwrap_or(messages.len())
-            .saturating_sub(self.assist.hidden_vault)
-            .min(messages.len());
-        messages.truncate(shown);
-        self.stored_texts = messages
-            .iter()
-            .map(|m| (m.ordinal, m.text.clone()))
-            .collect();
+            .unwrap_or(i64::MAX)
+            .saturating_sub(i64::try_from(self.assist.hidden_vault).unwrap_or(i64::MAX));
+        if self.history.load(b, &self.id, before, self.pages).is_err() {
+            return room(wire::RoomKind::PushedPage, &self.key())
+                .title(&words::title(EN))
+                .back(&mut b.sel, &words::threads_title(EN))
+                .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
+                .build();
+        }
+        let ChatHistory {
+            messages,
+            cards,
+            attachments,
+            ..
+        } = &self.history;
+        self.stored = messages.back().map_or(0, |m| m.ordinal.saturating_add(1));
         self.last_question = messages
             .iter()
             .rev()
@@ -623,21 +1148,51 @@ impl RoomScreen for ThreadDetailRoom {
         let last_user = messages.iter().rposition(|m| m.role == "user");
         let last_answer = messages.iter().rposition(|m| m.role != "user");
         let live = self.assist.has_live();
-        let cards = b
-            .run(
-                &reads::MESSAGE_CARDS,
-                &Args::new().text("thread_id", &self.id),
-            )
-            .map(|a| a.rows)
-            .unwrap_or_default();
-        let attachments = b
-            .run(
-                &reads::MESSAGE_ATTACHMENTS,
-                &Args::new().text("thread_id", &self.id),
-            )
-            .map(|a| a.rows)
-            .unwrap_or_default();
-
+        let mut can_replace = !live
+            && last_user.is_some_and(|i| last_answer == Some(i + 1))
+            && last_answer.is_some_and(|i| {
+                !matches!(
+                    messages[i].outcome.as_str(),
+                    "applied" | "proposed" | "dismissed"
+                )
+            });
+        self.assist.saved_attachments.clear();
+        self.assist.saved_image_missing = false;
+        for source in last_user
+            .and_then(|i| attachments.get(&messages[i].ordinal))
+            .into_iter()
+            .flatten()
+        {
+            if source.form == "image" {
+                self.assist.saved_image_missing = true;
+                continue;
+            }
+            let Some(id) = source
+                .entity_id
+                .clone()
+                .filter(|_| source.entity_deleted_at.is_none())
+            else {
+                can_replace = false;
+                continue;
+            };
+            let kind = match source.form.as_str() {
+                "photo" => wire::assist_attachment::Kind::VaultPhoto(wire::AssistVaultPhoto {
+                    asset_id: id,
+                }),
+                "document" => {
+                    wire::assist_attachment::Kind::VaultDoc(wire::AssistVaultDoc { doc_id: id })
+                }
+                _ => {
+                    can_replace = false;
+                    continue;
+                }
+            };
+            self.assist.saved_attachments.push(wire::AssistAttachment {
+                label: source.entity_title.clone().unwrap_or_default(),
+                kind: Some(kind),
+                ocr_lines: Vec::new(),
+            });
+        }
         let mut thread_messages = Vec::new();
         self.reveal_targets.clear();
         for (index, msg) in messages.iter().enumerate() {
@@ -674,8 +1229,9 @@ impl RoomScreen for ThreadDetailRoom {
             let mut items = Vec::new();
 
             for (idx, att) in attachments
-                .iter()
-                .filter(|a| a.ordinal == msg.ordinal)
+                .get(&msg.ordinal)
+                .into_iter()
+                .flatten()
                 .enumerate()
             {
                 let att_id = format!("msg/{}/att/{idx}", msg.ordinal);
@@ -708,11 +1264,7 @@ impl RoomScreen for ThreadDetailRoom {
                 }
             }
 
-            for (idx, card) in cards
-                .iter()
-                .filter(|c| c.ordinal == msg.ordinal)
-                .enumerate()
-            {
+            for (idx, card) in cards.get(&msg.ordinal).into_iter().flatten().enumerate() {
                 let card_id = format!("msg/{}/card/{idx}", msg.ordinal);
                 if card.entity_id.is_none() || card.entity_deleted_at.is_some() {
                     items.push(wire::RoomChatItem {
@@ -773,7 +1325,7 @@ impl RoomScreen for ThreadDetailRoom {
                         if self.revealed.contains_key(&card_key) {
                             fact.copy_selector_id = b.sel.on(
                                 format!("chat/card/{card_key}/copy"),
-                                Handler::Tag(format!("chat:copy:{card_key}")),
+                                Handler::Tag(format!("chat:secret-copy:{card_key}")),
                             );
                             fact.reveal_selector_id = b.sel.on(
                                 format!("chat/card/{card_key}/hide"),
@@ -800,7 +1352,7 @@ impl RoomScreen for ThreadDetailRoom {
                     format!("chat:copy:vault:{}", msg.ordinal),
                 ));
             }
-            if !live && Some(index) == last_user {
+            if can_replace && Some(index) == last_user {
                 actions.push(message_action(
                     &mut b.sel,
                     &format!("msg/{}/edit", msg.ordinal),
@@ -809,13 +1361,20 @@ impl RoomScreen for ThreadDetailRoom {
                     "chat:edit:vault".to_owned(),
                 ));
             }
-            if !live && Some(index) == last_answer && last_answer > last_user {
+            if can_replace && Some(index) == last_answer {
                 actions.push(message_action(
                     &mut b.sel,
                     &format!("msg/{}/retry", msg.ordinal),
                     &words::try_again(EN),
                     "Refresh",
                     "chat:retry:vault".to_owned(),
+                ));
+            }
+            if msg.role == "assistant" && msg.outcome != "proposed" {
+                actions.push(super::chat_live::branch_action(
+                    &mut b.sel,
+                    &format!("msg/{}", msg.ordinal),
+                    msg.ordinal,
                 ));
             }
             thread_messages.push(wire::RoomChatMessage {
@@ -836,13 +1395,56 @@ impl RoomScreen for ThreadDetailRoom {
         self.revealed
             .retain(|key, _| self.reveal_targets.contains_key(key));
 
-        let blocks_out = vec![thread_block(&mut self.assist, b, thread_messages)];
+        b.ui.search_private = true;
+        let blocks_out = vec![thread_block(
+            &mut self.assist,
+            b,
+            thread_messages,
+            Some((&self.id, &mut self.history)),
+        )];
 
         let rename_item = blocks::menu_item(
             &mut b.sel,
             "menu/rename",
             &words::rename_action(EN),
             Handler::Open(format!("chat/{}/rename", self.id)),
+        );
+        let pin_item = blocks::menu_item(
+            &mut b.sel,
+            "menu/pin",
+            &if thread.pinned {
+                words::unpin(EN)
+            } else {
+                words::pin(EN)
+            },
+            Handler::Act(Act::new(
+                if thread.pinned {
+                    "flag.clear/starred"
+                } else {
+                    "flag.set/starred"
+                },
+                json!({"ids":[self.id],"flag":"starred"}),
+            )),
+        );
+        let archive_item = blocks::menu_item(
+            &mut b.sel,
+            "menu/archive",
+            &if thread.archived {
+                words::unarchive(EN)
+            } else {
+                words::archive(EN)
+            },
+            Handler::Act(
+                Act::new(
+                    if thread.archived {
+                        "flag.clear/archived"
+                    } else {
+                        "flag.set/archived"
+                    },
+                    json!({"ids":[self.id],"flag":"archived"}),
+                )
+                .then_back(),
+            ),
         );
         let mut trash_item = blocks::menu_item(
             &mut b.sel,
@@ -853,7 +1455,10 @@ impl RoomScreen for ThreadDetailRoom {
         trash_item.destructive = true;
         let menu = blocks::menu(
             "thread/menu",
-            vec![blocks::menu_section("", vec![rename_item, trash_item])],
+            vec![blocks::menu_section(
+                "",
+                vec![rename_item, pin_item, archive_item, trash_item],
+            )],
             &mut b.sel,
         );
 
@@ -862,6 +1467,7 @@ impl RoomScreen for ThreadDetailRoom {
             .title(&thread.title)
             .back(&mut b.sel, &words::threads_title(EN))
             .menu_key(&mut b.sel, "key/menu", &words::title(EN), menu)
+            .search(&mut b.sel, b.ui, &words::search_loaded(EN))
             .ready(blocks_out);
         if !self.revealed.is_empty() {
             frame = frame.secure();
@@ -875,6 +1481,28 @@ impl RoomScreen for ThreadDetailRoom {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        match tag {
+            "chat:previous-match" => {
+                self.assist.find_offset = self.assist.find_offset.saturating_add(1);
+                return Outcome::default();
+            }
+            "chat:next-match" => {
+                self.assist.find_offset = self.assist.find_offset.saturating_sub(1);
+                return Outcome::default();
+            }
+            "chat:send" | "chat:retry:vault" => e.ui.close_search(),
+            _ => {}
+        }
+        if tag == "chat:search-earlier" {
+            if let Some(search) = &mut self.history.search {
+                search.advance = true;
+            }
+            return Outcome::default();
+        }
+        if tag == "chat:earlier" {
+            self.pages = self.pages.saturating_add(1);
+            return Outcome::default();
+        }
         if let Some(card_key) = tag.strip_prefix("chat:reveal:") {
             if let Input::Effect(result) = input {
                 let Some((item_id, field_id, otp)) = self.reveal_targets.get(card_key) else {
@@ -939,7 +1567,7 @@ impl RoomScreen for ThreadDetailRoom {
             self.revealed.remove(card_key);
             return Outcome::default();
         }
-        if let Some(card_key) = tag.strip_prefix("chat:copy:") {
+        if let Some(card_key) = tag.strip_prefix("chat:secret-copy:") {
             if let Some(value) = self.revealed.get(card_key) {
                 let Some((item_id, _, _)) = self.reveal_targets.get(card_key) else {
                     return Outcome::default();
@@ -961,7 +1589,14 @@ impl RoomScreen for ThreadDetailRoom {
             let text = ordinal
                 .parse::<i64>()
                 .ok()
-                .and_then(|o| self.stored_texts.get(&o).cloned())
+                .and_then(|o| {
+                    self.history
+                        .messages
+                        .iter()
+                        .chain(self.history.search.iter().flat_map(|s| s.selected.iter()))
+                        .find(|m| m.ordinal == o)
+                        .map(|m| m.text.clone())
+                })
                 .unwrap_or_default();
             return super::chat_live::copy(&text);
         }
@@ -982,7 +1617,15 @@ impl RoomScreen for ThreadDetailRoom {
     }
 
     fn on_assist(&mut self, e: &mut Event<'_>, event: &wire::AssistEvent) -> Option<Outcome> {
-        self.assist.on_assist(e, event)
+        let outcome = self.assist.on_assist(e, event);
+        if outcome.is_some()
+            && let Some(id) = &self.assist.thread_id
+            && *id != self.id
+        {
+            self.id.clone_from(id);
+            self.invalidate_reads();
+        }
+        outcome
     }
 
     fn on_device(&mut self, e: &mut Event<'_>) -> Option<Outcome> {
@@ -1086,21 +1729,17 @@ impl RoomScreen for ThreadRenameForm {
     }
 }
 
-fn all_thread_ids(b: &mut Build<'_>, first: &Answer<reads::ThreadSummary>) -> Vec<String> {
-    let mut ids: Vec<String> = first.rows.iter().map(|t| t.id.clone()).collect();
-    let mut cursor = first.next.clone();
-    while let Some(after) = cursor.take() {
-        if ids.len() >= MAX_TARGETS {
-            break;
-        }
-        let Ok(more) = b.run(&reads::THREADS, &Args::new().after(after)) else {
-            break;
+fn all_thread_ids(b: &mut Build<'_>) -> Result<Vec<String>, super::door::Refused> {
+    let mut ids = Vec::new();
+    let mut args = Args::new();
+    loop {
+        let page = b.run(&reads::THREADS, &args)?;
+        ids.extend(page.rows.into_iter().map(|t| t.id));
+        let Some(cursor) = page.next else {
+            return Ok(ids);
         };
-        ids.extend(more.rows.into_iter().map(|t| t.id));
-        cursor = more.next;
+        args = Args::new().after(cursor);
     }
-    ids.truncate(MAX_TARGETS);
-    ids
 }
 
 struct ConceptsRoom;
@@ -1399,6 +2038,65 @@ impl RoomScreen for ConceptMergeConfirm {
 #[cfg(test)]
 mod scope_tests {
     use super::*;
+
+    struct NoReader;
+
+    impl Door for NoReader {
+        fn undo_generation(&self) -> u64 {
+            0
+        }
+        fn now_ms(&self) -> i64 {
+            0
+        }
+        fn act(&self, _: &Act) -> Result<super::super::door::Done, super::super::door::Refused> {
+            unreachable!()
+        }
+        fn undo(&self) -> Result<super::super::door::Done, super::super::door::Refused> {
+            unreachable!()
+        }
+    }
+
+    #[test]
+    fn redraw_reuses_history_and_a_failed_earlier_page_remains_retryable() {
+        let mut history = ChatHistory {
+            pages: 1,
+            earlier: true,
+            ..Default::default()
+        };
+        let mut ui = super::super::ui::Ui::default();
+        let mut build = Build::new(&mut ui, &NoReader, 1);
+        history.load(&mut build, "thread", i64::MAX, 1).unwrap();
+        let (_, reads, _, failed) = build.into_parts();
+        assert!(!failed);
+        for table in ["message", "message_part", "entity"] {
+            assert!(reads.intersects([table]));
+        }
+        let mut build = Build::new(&mut ui, &NoReader, 1);
+        assert!(history.load(&mut build, "thread", i64::MAX, 2).is_err());
+        assert_eq!(history.pages, 1);
+        assert!(history.earlier);
+        assert!(message_children(&mut build, &reads::MESSAGE_CARDS, &Args::new()).is_err());
+    }
+
+    #[test]
+    fn search_keeps_lone_questions_and_page_boundaries_out_of_later_exchanges() {
+        let messages =
+            [false, true, true, false, true, false, true].map(|mine| wire::RoomChatMessage {
+                mine,
+                ..Default::default()
+            });
+        let groups: Vec<_> = exchanges(&messages).collect();
+        assert_eq!(
+            groups,
+            [
+                &messages[..1],
+                &messages[1..2],
+                &messages[2..4],
+                &messages[4..6],
+                &messages[6..]
+            ]
+        );
+    }
 
     #[test]
     fn assist_routes_map_to_room_keys() {

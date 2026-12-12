@@ -126,7 +126,7 @@ pub(crate) fn install(connection: &Connection) -> Result<()> {
     connection.execute_batch(&format!(
         "CREATE TEMP TRIGGER IF NOT EXISTS centraid_index_edge_insert AFTER INSERT ON main.edge BEGIN {new} END;
          CREATE TEMP TRIGGER IF NOT EXISTS centraid_index_edge_delete AFTER DELETE ON main.edge BEGIN {old} END;
-         CREATE TEMP TRIGGER IF NOT EXISTS centraid_index_edge_update AFTER UPDATE OF from_id,to_id,rel,label_id ON main.edge
+         CREATE TEMP TRIGGER IF NOT EXISTS centraid_index_edge_update AFTER UPDATE OF from_id,to_id,rel,label_key ON main.edge
          BEGIN {old} {new} END;"
     ))?;
     Ok(())
@@ -232,10 +232,8 @@ const DEPENDENTS: &str = "\
     SELECT id AS dep FROM entity WHERE parent_id = ?1
     UNION ALL SELECT id FROM event WHERE place_id = ?1
     UNION ALL SELECT id FROM photo WHERE place_id = ?1
-    UNION ALL SELECT id FROM workout WHERE place_id = ?1
-    UNION ALL SELECT id FROM workout WHERE type_id = ?1
-    UNION ALL SELECT id FROM touch WHERE place_id = ?1
-    UNION ALL SELECT id FROM touch WHERE type_id = ?1
+    UNION ALL SELECT id FROM activity WHERE place_id = ?1
+    UNION ALL SELECT id FROM activity WHERE type_id = ?1
     UNION ALL SELECT txn_id FROM txn_split WHERE category_id = ?1
     UNION ALL SELECT id FROM txn WHERE account_id = ?1
     UNION ALL SELECT event_id FROM event_guest WHERE person_id = ?1

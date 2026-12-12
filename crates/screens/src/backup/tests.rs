@@ -2373,6 +2373,7 @@ mod check_my_backup {
     #[test]
     fn a_device_that_was_not_checked_is_never_drawn_as_a_pass() {
         let reasons = [
+            (NotRun::NotPaired, "It isn't paired with this phone."),
             (NotRun::DidNotAnswer, "It didn't answer."),
             (NotRun::WaitingForWifi, "Waiting for Wi-Fi."),
             (NotRun::NeedsSpace, "This phone needs more free space."),

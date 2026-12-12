@@ -19,6 +19,7 @@ use super::{ParamTy, RELOAD_CAP, Read, ReadDecl, Shape};
 pub enum Bound {
     Text(String),
     Int(i64),
+    RealBits(u64),
     Blob(Vec<u8>),
 }
 
@@ -53,6 +54,12 @@ impl Args {
     #[must_use]
     pub fn int(mut self, name: &'static str, value: i64) -> Self {
         self.values.push((name, Bound::Int(value)));
+        self
+    }
+
+    #[must_use]
+    pub fn real(mut self, name: &'static str, value: f64) -> Self {
+        self.values.push((name, Bound::RealBits(value.to_bits())));
         self
     }
 
@@ -537,11 +544,13 @@ fn execute<R>(
                         Ok(Term::Text(String::from_utf8_lossy(text).into_owned()))
                     }
                     ValueRef::Integer(number) => Ok(Term::Int(number)),
+                    ValueRef::Real(number) if number.is_finite() => {
+                        Ok(Term::RealBits(number.to_bits()))
+                    }
                     ValueRef::Blob(bytes) => Ok(Term::Blob(bytes.to_vec())),
                     _ => Err(ReadError::Declared {
                         read: decl.name,
-                        why: "a cursor key is NULL, and a keyset cannot continue over one"
-                            .to_owned(),
+                        why: "a cursor key is NULL or non-finite".to_owned(),
                     }),
                 })
                 .collect::<Result<_>>()?;
@@ -566,6 +575,7 @@ impl From<&Term> for Bound {
         match term {
             Term::Text(text) => Self::Text(text.clone()),
             Term::Int(number) => Self::Int(*number),
+            Term::RealBits(bits) => Self::RealBits(*bits),
             Term::Blob(bytes) => Self::Blob(bytes.clone()),
         }
     }
@@ -575,6 +585,7 @@ fn bind(statement: &mut rusqlite::Statement<'_>, at: usize, value: &Bound) -> ru
     match value {
         Bound::Text(text) => statement.raw_bind_parameter(at, text.as_str()),
         Bound::Int(number) => statement.raw_bind_parameter(at, *number),
+        Bound::RealBits(bits) => statement.raw_bind_parameter(at, f64::from_bits(*bits)),
         Bound::Blob(bytes) => statement.raw_bind_parameter(at, bytes.as_slice()),
     }
 }
@@ -588,6 +599,7 @@ fn fits(ty: ParamTy, value: &Bound) -> bool {
         }
         (ParamTy::OptId, Bound::Blob(bytes)) => bytes.is_empty() || bytes.len() == 16,
         (ParamTy::Text, Bound::Text(_)) | (ParamTy::Int, Bound::Int(_)) => true,
+        (ParamTy::Real, Bound::RealBits(bits)) => f64::from_bits(*bits).is_finite(),
         (ParamTy::Day, Bound::Text(text)) => is_day(text),
         (ParamTy::Hash, Bound::Blob(bytes)) => bytes.len() == 32,
         _ => false,
@@ -633,6 +645,7 @@ fn placeholder(read: &ReadDecl, name: &str) -> Bound {
         .map(|p| p.ty)
     {
         Some(ParamTy::Int) => Bound::Int(1),
+        Some(ParamTy::Real) => Bound::RealBits(1_f64.to_bits()),
         Some(ParamTy::Day) => Bound::Text("2026-01-01".to_owned()),
         Some(ParamTy::Id) => Bound::Blob(vec![0u8; 16]),
         Some(ParamTy::OptId) => Bound::Blob(Vec::new()),

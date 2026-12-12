@@ -109,7 +109,10 @@ fn a_single_gateway_preserves_authenticated_divergent_checkpoints() {
     drain(&phone1, at_home());
     let (s1_name, s1_root) = decode_gateway_head_root(&gw);
     let ledger = state(phone1.path());
-    let row = ledger.gateways().expect("gateway").remove(0);
+    let row = ledger
+        .paired_gateway()
+        .expect("ledger")
+        .expect("paired gateway");
     let store = GatewayStore::for_gateway(
         &row,
         paired.tokens[0].token.parse().expect("writer token"),
@@ -158,7 +161,10 @@ fn a_single_gateway_preserves_authenticated_divergent_checkpoints() {
         "each branch made one note commit"
     );
     let ledger2 = state(phone2.path());
-    let row = ledger2.gateways().expect("gateway").remove(0);
+    let row = ledger2
+        .paired_gateway()
+        .expect("ledger")
+        .expect("paired gateway");
     let writer = GatewayStore::for_gateway(
         &row,
         restored.tokens[0]

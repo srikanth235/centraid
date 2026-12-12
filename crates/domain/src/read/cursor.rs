@@ -19,6 +19,8 @@ const PREFIX: &str = "c1.";
 pub enum Term {
     Text(String),
     Int(i64),
+    // Preserve the exact SQLite REAL through JSON, including adjacent fractional positions.
+    RealBits(u64),
     Blob(Vec<u8>),
 }
 
@@ -27,6 +29,7 @@ impl Term {
         match self {
             Self::Text(text) => Value::String(text.clone()),
             Self::Int(number) => Value::from(*number),
+            Self::RealBits(bits) => serde_json::json!({ "r": bits }),
             Self::Blob(bytes) => serde_json::json!({ "b": encode_hex(bytes) }),
         }
     }
@@ -35,6 +38,11 @@ impl Term {
         match value {
             Value::String(text) => Some(Self::Text(text.clone())),
             Value::Number(number) => number.as_i64().map(Self::Int),
+            Value::Object(map) if map.len() == 1 && map.contains_key("r") => map
+                .get("r")?
+                .as_u64()
+                .filter(|bits| f64::from_bits(*bits).is_finite())
+                .map(Self::RealBits),
             Value::Object(map) if map.len() == 1 => map
                 .get("b")
                 .and_then(Value::as_str)
@@ -143,6 +151,8 @@ pub fn first_page(read: &ReadDecl) -> Vec<Term> {
             (false, super::ParamTy::Id | super::ParamTy::OptId) => Term::Blob(vec![0xff; 17]),
             (true, super::ParamTy::Hash) => Term::Blob(Vec::new()),
             (false, super::ParamTy::Hash) => Term::Blob(vec![0xff; 33]),
+            (true, super::ParamTy::Real) => Term::RealBits(f64::MIN.to_bits()),
+            (false, super::ParamTy::Real) => Term::RealBits(f64::MAX.to_bits()),
             (true, super::ParamTy::Int) => Term::Int(i64::MIN),
             (false, super::ParamTy::Int) => Term::Int(i64::MAX),
         })
@@ -191,6 +201,9 @@ mod tests {
         prop_oneof![
             any::<String>().prop_map(Term::Text),
             any::<i64>().prop_map(Term::Int),
+            any::<f64>()
+                .prop_filter("finite", |x| x.is_finite())
+                .prop_map(|x| Term::RealBits(x.to_bits())),
             proptest::collection::vec(any::<u8>(), 0..32).prop_map(Term::Blob),
         ]
     }

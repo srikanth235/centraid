@@ -17,23 +17,35 @@ final class ChatDictation {
     @ObservationIgnored private var request: SFSpeechAudioBufferRecognitionRequest?
     @ObservationIgnored private var task: SFSpeechRecognitionTask?
 
-    func start(onText: @escaping @MainActor (String) -> Void) {
+    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var silence: Task<Void, Never>?
+
+    func start(onText: @escaping @MainActor (String) -> Void, onFinal: (@MainActor (String?) -> Void)? = nil) {
         guard !listening else { return }
+        generation += 1
+        let token = generation
         Task {
             guard await Self.authorized(),
                   let recognizer = SFSpeechRecognizer(locale: .current) ?? SFSpeechRecognizer(),
                   recognizer.supportsOnDeviceRecognition, recognizer.isAvailable
-            else { return }
-            begin(recognizer, onText: onText)
+            else {
+                if token == generation { onFinal?(nil) }
+                return
+            }
+            guard token == generation else { return }
+            begin(recognizer, onText: onText, onFinal: onFinal)
         }
     }
 
     func stop() {
+        generation += 1
+        silence?.cancel()
+        silence = nil
         guard listening else { return }
         engine?.stop()
         engine?.inputNode.removeTap(onBus: 0)
         request?.endAudio()
-        task?.finish()
+        task?.cancel()
         engine = nil
         request = nil
         task = nil
@@ -42,39 +54,76 @@ final class ChatDictation {
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
-    private func begin(_ recognizer: SFSpeechRecognizer, onText: @escaping @MainActor (String) -> Void) {
+    private func begin(_ recognizer: SFSpeechRecognizer, onText: @escaping @MainActor (String) -> Void, onFinal: (@MainActor (String?) -> Void)?) {
+        let token = generation
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(.record, mode: .measurement, options: .duckOthers)
             try session.setActive(true, options: .notifyOthersOnDeactivation)
-        } catch { return }
+        } catch { onFinal?(nil); return }
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.requiresOnDeviceRecognition = true
         request.shouldReportPartialResults = true
         let engine = AVAudioEngine()
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            onFinal?(nil)
+            return
+        }
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
             request.append(buffer)
             let level = Self.level(of: buffer)
-            Task { @MainActor [weak self] in self?.level = level }
+            Task { @MainActor [weak self] in
+                if self?.generation == token { self?.level = level }
+            }
         }
         engine.prepare()
-        do { try engine.start() } catch { return }
+        do { try engine.start() } catch {
+            input.removeTap(onBus: 0)
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            onFinal?(nil)
+            return
+        }
         self.engine = engine
         self.request = request
         transcript = ""
         listening = true
+        if let onFinal {
+            silence = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(15))
+                guard !Task.isCancelled, let self, self.generation == token else { return }
+                self.stop()
+                onFinal(nil)
+            }
+        }
         task = recognizer.recognitionTask(with: request) { [weak self] result, error in
             let text = result?.bestTranscription.formattedString
-            let done = error != nil || result?.isFinal == true
+            let failed = error != nil
+            let done = failed || result?.isFinal == true
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, self.generation == token else { return }
                 if let text {
                     self.transcript = text
                     onText(text)
                 }
-                if done { self.stop() }
+                if done {
+                    self.stop()
+                    onFinal?(failed ? nil : text)
+                } else if onFinal != nil, text != nil {
+                    self.silence?.cancel()
+                    self.silence = Task { @MainActor [weak self] in
+                        try? await Task.sleep(for: .milliseconds(1400))
+                        guard !Task.isCancelled, let self, self.generation == token else { return }
+                        self.engine?.pause()
+                        self.request?.endAudio()
+                        try? await Task.sleep(for: .seconds(5))
+                        guard !Task.isCancelled, self.generation == token else { return }
+                        self.stop()
+                        onFinal?(nil)
+                    }
+                }
             }
         }
     }

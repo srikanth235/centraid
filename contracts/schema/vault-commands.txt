@@ -140,6 +140,7 @@ task.reopen
 task_list.section_add
 task_list.section_edit
 task_list.section_remove
+thread.branch
 thread.rename
 thread.save_turn
 thread.settle_proposal

@@ -378,6 +378,7 @@ impl Check {
             ),
             Verdict::NotRun | Verdict::Unspecified => {
                 let why = match NotRun::try_from(device.not_run).unwrap_or(NotRun::Unspecified) {
+                    NotRun::NotPaired => words::check_not_paired(locale),
                     NotRun::WaitingForWifi => words::check_wifi(locale),
                     NotRun::NeedsSpace => words::check_space(locale),
                     NotRun::Stopped => words::check_stopped(locale),
@@ -394,7 +395,11 @@ impl Check {
         };
         wire::BackupCheckRow {
             gateway_id: device.gateway_id.clone(),
-            name: device.label.clone(),
+            name: if device.label.is_empty() {
+                crate::strings::backup::backup_unnamed(locale)
+            } else {
+                device.label.clone()
+            },
             line,
             detail,
             tone: tone as i32,

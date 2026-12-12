@@ -1260,7 +1260,7 @@ message LeftOutOriginal {
 // vault; it obeys the member's transfer rule and a stated scratch-space budget. A sampled file
 // that fails is marked unconfirmed, so the next pass sends it again.
 message CheckBackupRequest {
-  // One device, or every paired one when empty.
+  // The paired device when empty. A different ID returns NOT_RUN_NOT_PAIRED.
   string gateway_id = 1;
   // The member's rule, as a drain states it (zero is `WIFI_ONLY`); and whether the link is metered.
   TransferRule rule = 2;
@@ -1324,5 +1324,6 @@ message DeviceCheck {
     NOT_RUN_NO_BACKUP_YET = 5;
     // A backup pass is running: files in flight would read as missing.
     NOT_RUN_BACKUP_RUNNING = 6;
+    NOT_RUN_NOT_PAIRED = 7;
   }
 }

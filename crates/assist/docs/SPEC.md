@@ -2,9 +2,9 @@
 
 ## 1. Overview
 
-Centraid Assist is an on-device assistant running `Qwen3.5-0.8B` (`Q4_0` base + `F16` vision `mmproj` + optional `Q4_0`-dequantized Meta-LoRA adapter) inside the phone's Rust core via [`crates/assist-llama`](../../assist-llama/src/lib.rs). Nothing the member says leaves the device.
+Centraid Assist is an on-device assistant running `Qwen3.5-0.8B` (`Qwen3.5-0.8B-Q4_0-embq4k.gguf` — `Q4_0` transformer layers + `Q4_K` tied embeddings — with `F16` vision `mmproj` and optional `Q4_0`-dequantized Meta-LoRA adapter) inside the phone's Rust core via [`crates/assist-llama`](../../assist-llama/src/lib.rs). Nothing the member says leaves the device.
 
-The compiler uses a bounded history and a split dynamic prompt budget (`380` tokens for Top-8 full candidate micro-cards + `260` tokens for state/values/entities/OCR, `max_tokens = 144`). The shipped manifest selects the zero-shot base and vision projector. A trained adapter, independent held-out metrics and physical-phone latency measurements are release targets.
+The compiler uses a bounded history and a split dynamic prompt budget (`380` tokens for Top-8 full candidate micro-cards + `260` tokens for state/values/entities/OCR, `max_tokens = 144`). The shipped manifest ([`crates/assist/model.json`](../model.json)) pins `Qwen3.5-0.8B-Q4_0-embq4k.gguf`, `Qwen3.5-0.8B-mmproj-F16.gguf`, and the verified `centraid-meta-lora-v8.gguf` adapter; physical-phone latency measurements remain a release target.
 
 A turn has four stages.
 

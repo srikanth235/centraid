@@ -23,7 +23,7 @@
     {
       "id": "g04_calc_composable",
       "user": "How much did I spend on coffee last month?",
-      "expected_ir": "calc(find(transaction, category=\"coffee\", date=@d1), sum, amount)",
+      "expected_ir": "calc(find(transaction, category=\"coffee\", posted=@d1), sum, amount)",
       "category": "calc_composable"
     },
     {

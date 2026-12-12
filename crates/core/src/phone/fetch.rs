@@ -181,7 +181,7 @@ pub(crate) fn fetch_original_cancellable(
         .ok_or_else(|| CoreError::InvalidRequest {
             detail: "this vault names no content with that hash".to_owned(),
         })?;
-    let Some(destination) = ledger.gateways().map_err(plane_error)?.into_iter().next() else {
+    let Some(destination) = ledger.paired_gateway().map_err(plane_error)? else {
         return Ok(answer(wire::FetchOutcome::NotInBackup, None));
     };
     let tokens = handle.plane().tokens();
@@ -407,7 +407,7 @@ pub(crate) fn bring_originals(
     if page.is_empty() {
         return Ok(false);
     }
-    let Some(gateway) = state.gateways().map_err(plane_error)?.into_iter().next() else {
+    let Some(gateway) = state.paired_gateway().map_err(plane_error)? else {
         return Ok(false);
     };
     let tokens = plane.tokens();

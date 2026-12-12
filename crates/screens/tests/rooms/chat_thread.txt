@@ -5,7 +5,10 @@ room pushed_page key="chat/43268b44-6247-7599-853a-b80cfff7a81f"
       menu #thread/menu
         section
           item "Rename" #menu/rename
+          item "Pin" #menu/pin
+          item "Archive" #menu/archive
           item "Move to trash" destructive #menu/trash
+  search placeholder="Find in this chat" #search
   ready
     chat_thread
       setup checking "Checking this phone" body="Looking at memory and free space for the model."
@@ -16,5 +19,6 @@ room pushed_page key="chat/43268b44-6247-7599-853a-b80cfff7a81f"
       answer "You are meeting Ana Diaz."
         action "Copy" #msg/1/copy
         action "Try again" #msg/1/retry
+        action "Branch here" #msg/1/branch
         item "Ana Diaz" app="people" label="People" #msg/1/card/0
         item "An item you deleted" gone

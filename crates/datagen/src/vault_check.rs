@@ -132,9 +132,9 @@ fn validate_slot_type(
             matches!(actual, SlotValue::Enum(v) if values.iter().any(|allowed| allowed == v))
         }
         FieldType::EntityRef => match actual {
-            SlotValue::Handle(Handle::Entity(_) | Handle::Ambiguous(_) | Handle::ChainRef(_)) => {
-                true
-            }
+            SlotValue::Handle(
+                Handle::Entity(_) | Handle::Ambiguous(_) | Handle::ChainRef(_) | Handle::Set(_),
+            ) => true,
             SlotValue::HandleList(list) => list.iter().all(|h| {
                 matches!(
                     h,

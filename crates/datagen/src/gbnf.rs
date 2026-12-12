@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeSet, HashMap};
 
 #[derive(Debug, Clone)]
 enum Expr {
@@ -21,12 +21,12 @@ pub fn gbnf_accepts(grammar_src: &str, input: &str) -> bool {
     let Some(root) = rules.get("root") else {
         return false;
     };
-    let mut memo: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
+    let mut memo: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
     match_expr(root, &rules, input, 0, &mut memo).contains(&input.len())
 }
 
-fn parse_gbnf(src: &str) -> BTreeMap<String, Expr> {
-    let mut rules = BTreeMap::new();
+fn parse_gbnf(src: &str) -> HashMap<String, Expr> {
+    let mut rules = HashMap::new();
     for line in src.lines() {
         let line = line.trim();
         if line.is_empty() {
@@ -221,10 +221,10 @@ impl<'a> GbnfParser<'a> {
 
 fn match_expr(
     expr: &Expr,
-    rules: &BTreeMap<String, Expr>,
+    rules: &HashMap<String, Expr>,
     input: &str,
     pos: usize,
-    memo: &mut BTreeMap<(usize, usize), Vec<usize>>,
+    memo: &mut HashMap<(usize, usize), Vec<usize>>,
 ) -> BTreeSet<usize> {
     let key = (expr as *const Expr as usize, pos);
     if let Some(cached) = memo.get(&key) {

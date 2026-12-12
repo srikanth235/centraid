@@ -137,6 +137,18 @@ pub fn table_rows(connection: &Connection, table: &str) -> usize {
         .map_or(0, |n| usize::try_from(n).unwrap_or(0))
 }
 
+/// People interactions in the demo, excluding workouts from the same table.
+#[must_use]
+pub fn touch_rows(connection: &Connection) -> i64 {
+    connection
+        .query_row(
+            "SELECT count(*) FROM activity WHERE kind = 'touch'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("count People interactions")
+}
+
 /// The name of every live person with no birthday, in name order.
 #[must_use]
 pub fn people_without_birthday(connection: &Connection) -> Vec<String> {
@@ -274,7 +286,7 @@ pub fn add_album_of_photos(vault: &crate::Vault, id: &str, members: usize) -> cr
                 "2020-01-01T00:00:00.000Z",
             )?;
             tx.connection().execute(
-                "INSERT INTO container (id, kind) VALUES (?1, 'album')",
+                "INSERT INTO grouping (id, kind) VALUES (?1, 'album')",
                 [id_bytes],
             )?;
             Ok(tx.connection().execute(
@@ -832,6 +844,19 @@ pub fn seed_backup_files(vault: &crate::Vault, count: u32) -> crate::Result<()> 
             crate::blob::stage(tx.connection(), &hash, content.len() as i64)?;
         }
         Ok(())
+    })?;
+    Ok(())
+}
+
+pub fn interrupt_backup_verdict(
+    state: &crate::backup::state::DeviceState,
+    interrupt: bool,
+) -> crate::backup::Result<()> {
+    state.connection().execute_batch(if interrupt {
+        "CREATE TRIGGER interrupt_verdict BEFORE UPDATE OF checked_head ON gateway
+         WHEN NEW.checked_head IS NOT NULL BEGIN SELECT RAISE(ABORT, 'interrupted'); END;"
+    } else {
+        "DROP TRIGGER interrupt_verdict"
     })?;
     Ok(())
 }

@@ -138,7 +138,7 @@ fn a_turn_is_one_commit_with_its_cards_and_attachments() {
     assert_eq!(
         count(
             &w,
-            "SELECT count(*) FROM message_attachment WHERE thread_id = ?1 AND thumb IS NOT NULL",
+            "SELECT count(*) FROM message_part WHERE part = 'attachment' AND thread_id = ?1 AND thumb IS NOT NULL",
             &[thread]
         ),
         1
@@ -146,7 +146,7 @@ fn a_turn_is_one_commit_with_its_cards_and_attachments() {
     assert_eq!(
         w.strings(
             &format!("SELECT ordinal || ':' || CAST(position AS INTEGER) || ':' || {} || ':' || qualifier
-               FROM message_card WHERE thread_id = ?1", common::uuid_sql("entity_id")),
+               FROM message_part WHERE part = 'card' AND thread_id = ?1", common::uuid_sql("entity_id")),
             &[thread]
         ),
         [format!("1:0:{task}:due")]
@@ -282,8 +282,7 @@ fn a_chat_is_renamed_trashed_restored_and_deleted_forever_like_every_kind() {
         ("entity", "id"),
         ("thread", "id"),
         ("message", "thread_id"),
-        ("message_attachment", "thread_id"),
-        ("message_card", "thread_id"),
+        ("message_part", "thread_id"),
     ] {
         assert_eq!(
             count(
@@ -343,7 +342,7 @@ fn a_chat_is_no_link_end_no_title_target_and_takes_no_tag() {
         .to_owned();
     assert_eq!(
         w.one::<i64>(
-            "SELECT count(*) FROM mention WHERE source_id = ?1 AND to_id IS NOT NULL",
+            "SELECT count(*) FROM mention m JOIN mention_match x USING (token_id) WHERE m.source_id = ?1 AND m.token_index IS NOT NULL",
             &[&note]
         ),
         0,
@@ -546,7 +545,7 @@ fn a_refusal_never_quotes_what_was_said() {
 }
 
 #[test]
-fn a_retry_replaces_the_last_turn_and_only_that_one() {
+fn an_in_place_correction_replaces_the_last_turn_and_only_that_one() {
     let w = world("chat_retry");
     let thread = chat(&w, "first");
     turn(&w, Some(&thread), "second", answered("two"));
@@ -712,6 +711,76 @@ fn a_proposal_settles_once_as_each_of_its_four_outcomes() {
 }
 
 #[test]
+fn branches_keep_only_the_chosen_prefix_and_never_replay_an_action() {
+    let w = world("chat_branch");
+    let saved = w.ok("thread.save_turn", json!({"turn":{
+        "question":{"text":"Photo","attachments":[{"form":"image","label":"pic","thumbnail_data_uri":PIXEL_A}]},
+        "answer":answered("First")}}));
+    let source = saved["thread_id"].as_str().unwrap();
+    turn(
+        &w,
+        Some(source),
+        "Set reminder",
+        json!({"outcome":"proposed","text":"Set?"}),
+    );
+    w.ok(
+        "thread.settle_proposal",
+        json!({"thread_id":source,"outcome":"applied","text":"Set"}),
+    );
+    turn(&w, Some(source), "Later question", answered("Later"));
+    assert!(
+        w.refused("thread.branch", json!({"id":source,"ordinal":2}))
+            .contains("no longer available")
+    );
+    assert!(
+        w.refused("thread.branch", json!({"id":source,"ordinal":99}))
+            .contains("no longer available")
+    );
+    let fork = w.ok("thread.branch", json!({"id":source,"ordinal":3}));
+    let id = fork["id"].as_str().unwrap();
+    assert_ne!(source, id);
+    assert_eq!(
+        count(&w, "SELECT count(*) FROM message WHERE thread_id=?1", &[id]),
+        4
+    );
+    assert_eq!(
+        count(
+            &w,
+            "SELECT count(*) FROM message WHERE thread_id=?1 AND outcome='applied'",
+            &[id]
+        ),
+        1
+    );
+    assert!(!w.vault().chat_proposal_waiting(id).unwrap());
+    assert!(
+        w.vault()
+            .resume_thread(id)
+            .unwrap()
+            .unwrap()
+            .turn_context
+            .is_none()
+    );
+    w.ok("entity.trash", json!({"id":source}));
+    w.ok("entity.purge", json!({"id":source}));
+    assert_eq!(
+        count(
+            &w,
+            "SELECT count(*) FROM message_part WHERE thread_id=?1 AND thumb IS NOT NULL",
+            &[id]
+        ),
+        1
+    );
+    assert_eq!(
+        w.vault().chat_thread(id).unwrap().unwrap().messages.len(),
+        4
+    );
+    assert_eq!(
+        w.vault().recent_chat_exchanges(id, false).unwrap(),
+        vec![("Photo".to_owned(), "First".to_owned())]
+    );
+}
+
+#[test]
 fn a_new_turn_dismisses_the_proposal_waiting_and_only_the_last_can_wait() {
     let w = world("chat_dismiss");
     let proposed = json!({ "outcome": "proposed", "text": "Mark it done?" });
@@ -763,8 +832,8 @@ fn a_card_is_an_item_and_a_closed_code_and_no_word_of_it() {
     let assistant = saved["assistant_ordinal"].as_i64().unwrap().to_string();
     assert_eq!(
         w.strings(
-            "SELECT CAST(position AS INTEGER) || ':' || ifnull(qualifier, '-') FROM message_card
-              WHERE thread_id = ?1 AND ordinal = ?2 ORDER BY position",
+            "SELECT CAST(position AS INTEGER) || ':' || ifnull(qualifier, '-') FROM message_part
+              WHERE part = 'card' AND thread_id = ?1 AND ordinal = ?2 ORDER BY position",
             &[&thread, &assistant]
         ),
         ["0:-", "1:edit_secret"]
@@ -801,7 +870,7 @@ fn a_card_is_an_item_and_a_closed_code_and_no_word_of_it() {
     );
     assert_eq!(
         w.one::<Option<String>>(
-            "SELECT entity_id FROM message_card WHERE thread_id = ?1 AND ordinal = ?2",
+            "SELECT entity_id FROM message_part WHERE part = 'card' AND thread_id = ?1 AND ordinal = ?2",
             &[
                 &thread,
                 &said["assistant_ordinal"].as_i64().unwrap().to_string()
@@ -849,8 +918,8 @@ fn a_purged_item_leaves_none_of_its_words_in_a_chat_and_its_card_is_a_tombstone(
     // No text column of the chat holds a word of what was purged.
     for (table, column) in [
         ("message", "text"),
-        ("message_card", "qualifier"),
-        ("message_attachment", "label"),
+        ("message_part", "qualifier"),
+        ("message_part", "label"),
     ] {
         for held in w.strings(
             &format!("SELECT ifnull({column}, '') FROM {table} WHERE thread_id = ?1"),
@@ -907,29 +976,22 @@ fn a_thread_reopens_with_the_live_title_of_an_attached_photo_or_a_tombstone() {
             { "form": "image", "label": "receipt", "thumbnail_data_uri": PIXEL_A }] },
             "answer": { "outcome": "refused", "refusal": "model_failed" } } }),
     );
-    let history = w.vault().chat_history(&thread, 8).unwrap();
+    let history = w.vault().chat_thread(&thread).unwrap().unwrap().messages;
+    assert_eq!(history[0].text, "what is this?");
+    assert_eq!(history[1].text, "A river.");
+    assert_eq!(history[0].attachments[0].label, "Truckee river bend");
+    assert_eq!(history[0].attachments[1].label, "Tahoe packing list");
+    let recent = w.vault().recent_chat_exchanges(&thread, false).unwrap();
     assert_eq!(
-        history.len(),
-        1,
-        "only an answered turn that carried attachments"
-    );
-    assert_eq!(history[0].question, "what is this?");
-    assert_eq!(history[0].answer, "A river.");
-    let held: Vec<(&str, Option<&str>)> = history[0]
-        .attachments
-        .iter()
-        .map(|a| (a.form.as_str(), a.label.as_deref()))
-        .collect();
-    assert_eq!(
-        held,
+        recent,
         [
-            ("photo", Some("Truckee river bend")),
-            ("document", Some("Tahoe packing list"))
+            ("no attachment".to_owned(), "plain".to_owned()),
+            ("an image".to_owned(), "A receipt.".to_owned())
         ]
     );
     w.ok("entity.retitle", json!({ "id": photo, "title": "River" }));
-    let history = w.vault().chat_history(&thread, 8).unwrap();
-    assert_eq!(history[0].attachments[0].label.as_deref(), Some("River"));
+    let stored = w.vault().chat_thread(&thread).unwrap().unwrap();
+    assert_eq!(stored.messages[0].attachments[0].label, "River");
     // Purged, no column holds its title and the thread reopens with the tombstone.
     w.ok("entity.trash", json!({ "id": photo }));
     w.ok("entity.purge", json!({ "id": photo }));
@@ -944,21 +1006,19 @@ fn a_thread_reopens_with_the_live_title_of_an_attached_photo_or_a_tombstone() {
             );
         }
     }
-    let history = w.vault().chat_history(&thread, 8).unwrap();
-    assert_eq!(history[0].attachments[0].label, None);
-    assert_eq!(
-        history[0].attachments[1].label.as_deref(),
-        Some("Tahoe packing list")
-    );
     let stored = w.vault().chat_thread(&thread).unwrap().unwrap();
     assert_eq!(
         stored.messages[0].attachments[0].label,
         centraid_vault::chat::DELETED_PHOTO
     );
+    assert_eq!(
+        stored.messages[0].attachments[1].label,
+        "Tahoe packing list"
+    );
     // Deleting the thread removes every row.
     w.ok("entity.trash", json!({ "id": thread }));
     w.ok("entity.purge", json!({ "id": thread }));
-    for table in ["message", "message_card", "message_attachment"] {
+    for table in ["message", "message_part"] {
         assert_eq!(
             count(&w, &format!("SELECT count(*) FROM {table}"), &[]),
             0,
@@ -1016,22 +1076,22 @@ fn an_attachment_is_a_photo_a_document_or_an_image_and_names_only_its_own() {
     assert_eq!(saved["user_ordinal"], 2);
     let forms = w.strings(
         "SELECT form || ':' || (entity_id IS NOT NULL) || ':' || (thumb IS NOT NULL)
-           FROM message_attachment WHERE thread_id = ?1 ORDER BY ordinal, position",
+           FROM message_part WHERE part = 'attachment' AND thread_id = ?1 ORDER BY ordinal, position",
         &[thread],
     );
     assert_eq!(forms, ["photo:1:0", "document:1:0", "image:0:1"]);
     // Only an image stores a label: a photo's and a document's are read live.
     assert_eq!(
         w.strings(
-            "SELECT form || ':' || ifnull(label, '-') FROM message_attachment
-              WHERE thread_id = ?1 ORDER BY ordinal, position",
+            "SELECT form || ':' || ifnull(label, '-') FROM message_part
+              WHERE part = 'attachment' AND thread_id = ?1 ORDER BY ordinal, position",
             &[thread]
         ),
         ["photo:-", "document:-", "image:receipt"]
     );
     // The thumbnail is a rented blob: a row, a file, and a renter.
     let thumb: String = w.one(
-        "SELECT thumb FROM message_attachment WHERE form = 'image'",
+        "SELECT thumb FROM message_part WHERE part = 'attachment' AND form = 'image'",
         &[],
     );
     assert!(on_disk(&w, &thumb));
@@ -1102,7 +1162,7 @@ fn a_trashed_attachment_reads_as_lost_and_a_purged_one_leaves_the_pointer_empty(
     assert_eq!(
         count(
             &w,
-            "SELECT count(*) FROM message_attachment WHERE entity_id = ?1",
+            "SELECT count(*) FROM message_part WHERE part = 'attachment' AND entity_id = ?1",
             &[&doc]
         ),
         1
@@ -1121,7 +1181,7 @@ fn a_trashed_attachment_reads_as_lost_and_a_purged_one_leaves_the_pointer_empty(
     assert_eq!(
         count(
             &w,
-            "SELECT count(*) FROM message_attachment WHERE thread_id = ?1 AND entity_id IS NULL AND label IS NULL",
+            "SELECT count(*) FROM message_part WHERE part = 'attachment' AND thread_id = ?1 AND entity_id IS NULL AND label IS NULL",
             &[thread]
         ),
         1
@@ -1142,7 +1202,10 @@ fn a_thumbnail_is_kept_while_its_chat_lives_and_released_when_it_is_purged() {
             "answer": answered("kept") } }),
     );
     let thread = saved["thread_id"].as_str().unwrap().to_owned();
-    let thumb: String = w.one("SELECT thumb FROM message_attachment", &[]);
+    let thumb: String = w.one(
+        "SELECT thumb FROM message_part WHERE part = 'attachment'",
+        &[],
+    );
     assert!(on_disk(&w, &thumb));
     // Nothing collects what a chat rents, whether the chat is live or in the trash.
     assert!(hashes(&w.ok("blob.collect", json!({}))["released"]).is_empty());
@@ -1173,7 +1236,10 @@ fn a_regenerated_turn_releases_the_thumbnail_it_replaced_as_hashes() {
     };
     let saved = w.ok("thread.save_turn", with(PIXEL_A));
     let thread = saved["thread_id"].as_str().unwrap().to_owned();
-    let old: String = w.one("SELECT thumb FROM message_attachment", &[]);
+    let old: String = w.one(
+        "SELECT thumb FROM message_part WHERE part = 'attachment'",
+        &[],
+    );
     let mut again = with(PIXEL_B);
     again["thread_id"] = json!(thread);
     again["replace_last"] = json!(true);
@@ -1183,7 +1249,10 @@ fn a_regenerated_turn_releases_the_thumbnail_it_replaced_as_hashes() {
         !on_disk(&w, &old),
         "the replaced turn's thumbnail file went"
     );
-    let kept: String = w.one("SELECT thumb FROM message_attachment", &[]);
+    let kept: String = w.one(
+        "SELECT thumb FROM message_part WHERE part = 'attachment'",
+        &[],
+    );
     assert!(on_disk(&w, &kept), "the new one is kept");
 }
 
