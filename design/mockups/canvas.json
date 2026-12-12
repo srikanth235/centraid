@@ -3572,7 +3572,7 @@
     "NoteMentionDocked.dc.html": {
       "h": 844,
       "page": "light",
-      "title": "2 · Mention, option A, docked list",
+      "title": "2 · A note, the @ list at the caret",
       "w": 390,
       "x": 5170,
       "y": 15080
@@ -3580,7 +3580,7 @@
     "NoteMentionDockedDark.dc.html": {
       "h": 844,
       "page": "dark",
-      "title": "2 · Mention, option A, docked list · dark",
+      "title": "2 · A note, the @ list at the caret · dark",
       "w": 390,
       "x": 5170,
       "y": 15080
@@ -3600,6 +3600,22 @@
       "w": 390,
       "x": 3760,
       "y": 29520
+    },
+    "NoteTagSuggest.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "2 · A note, the # list at the caret",
+      "w": 390,
+      "x": 5600,
+      "y": 15080
+    },
+    "NoteTagSuggestDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "2 · A note, the # list at the caret · dark",
+      "w": 390,
+      "x": 5600,
+      "y": 15080
     },
     "NoteVersion.dc.html": {
       "h": 844,
@@ -7041,6 +7057,7 @@
     "NoteEditor.dc.html",
     "NoteMention.dc.html",
     "NoteMentionDocked.dc.html",
+    "NoteTagSuggest.dc.html",
     "NotesSearch.dc.html",
     "NotesSelection.dc.html",
     "NotesNotebooks.dc.html",
