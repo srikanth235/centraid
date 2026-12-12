@@ -465,6 +465,9 @@ fn chips_of(chips: &[wire::RoomChip]) -> String {
             if !chip.remove_selector_id.is_empty() {
                 let _ = write!(text, " x{}", sel(&chip.remove_selector_id));
             }
+            if !chip.selector_id.is_empty() {
+                let _ = write!(text, " key{}", sel(&chip.selector_id));
+            }
             text
         })
         .collect::<Vec<_>>()

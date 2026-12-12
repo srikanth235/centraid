@@ -304,3 +304,40 @@ fn renaming_a_tag_onto_an_existing_one_offers_the_merge() {
     assert!(text.contains("#travel already exists"), "{text}");
     assert!(text.contains("Merge 1 note into #travel"), "{text}");
 }
+
+#[test]
+fn bulk_tagging_is_a_sheet_whose_shared_tags_are_chips_and_a_partial_tag_adds_to_all() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "tag-bulk");
+    let make = |title: &str, body: &str| {
+        command(
+            &handle,
+            "note.create",
+            json!({ "title": title, "body": body, "format": "plain" }),
+            title,
+        )["id"]
+            .as_str()
+            .expect("a note")
+            .to_owned()
+    };
+    let one = make("One", "a #both #only-one");
+    let two = make("Two", "b #both");
+    let shown = open(&handle, &format!("organize/{one},{two}"));
+    let text = rendered(&shown);
+    assert!(text.starts_with("room sheet"), "{text}");
+    assert!(text.contains("Done"), "{text}");
+    assert!(text.contains("#field/tag-field"), "{text}");
+    let all = text
+        .lines()
+        .find(|line| line.contains("only-one\" key"))
+        .expect("a partial chip");
+    let selector = all
+        .split_whitespace()
+        .find(|word| word.starts_with("key#"))
+        .expect("its key")
+        .trim_start_matches("key#")
+        .trim_end_matches(',')
+        .to_owned();
+    let _ = send(&handle, &shown, tap(&selector));
+    assert!(body_of(&handle, &two).contains("#only-one"));
+}

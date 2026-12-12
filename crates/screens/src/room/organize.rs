@@ -86,12 +86,18 @@ pub fn tag_block(
     always_open: bool,
 ) -> Result<wire::RoomBlock, String> {
     let mut worn: Option<Vec<(String, String)>> = None;
+    let mut some: Vec<(String, String)> = Vec::new();
     for id in ids {
         let rows = b
             .run(&notes::NOTE_TAGS, &Args::new().text("id", id))
             .map_err(|error| error.0)?
             .rows;
         let mine: Vec<(String, String)> = rows.into_iter().map(|tag| (tag.id, tag.title)).collect();
+        for tag in &mine {
+            if !some.contains(tag) {
+                some.push(tag.clone());
+            }
+        }
         worn = Some(match worn {
             None => mine,
             Some(kept) => kept
@@ -101,7 +107,9 @@ pub fn tag_block(
         });
     }
     let worn = worn.unwrap_or_default();
-    let chips: Vec<wire::RoomChip> = worn
+    let partial: Vec<(String, String)> =
+        some.into_iter().filter(|tag| !worn.contains(tag)).collect();
+    let mut chips: Vec<wire::RoomChip> = worn
         .iter()
         .map(|(tag, title)| {
             let mut chip = blocks::chip(title, wire::RoomTone::Neutral);
@@ -112,6 +120,14 @@ pub fn tag_block(
             chip
         })
         .collect();
+    for (tag, title) in &partial {
+        let mut chip = blocks::chip(title, wire::RoomTone::Neutral);
+        chip.selector_id = b.sel.on(
+            format!("tag-field/{tag}/all"),
+            Handler::Tag(format!("tag-field:add:{title}")),
+        );
+        chips.push(chip);
+    }
     let open = always_open || b.ui.fields.value(TAG_OPEN) == Some("1");
     if !open {
         let add = blocks::action(
@@ -270,7 +286,7 @@ impl RoomScreen for Organizer {
             let meta = match b.run(&entity::META_BY_ID, &Args::new().text("id", id)) {
                 Ok(answer) => answer.rows.into_iter().next(),
                 Err(error) => {
-                    return room(wire::RoomKind::PushedPage, &self.key())
+                    return room(wire::RoomKind::Sheet, &self.key())
                         .title(&shared::organize(EN))
                         .back_from(b, &shared::back(EN))
                         .failed(&mut b.sel, &error.0, &shared::kit_retry(EN))
@@ -278,7 +294,7 @@ impl RoomScreen for Organizer {
                 }
             };
             let Some(meta) = meta else {
-                return room(wire::RoomKind::PushedPage, &self.key())
+                return room(wire::RoomKind::Sheet, &self.key())
                     .title(&shared::organize(EN))
                     .back_from(b, &shared::back(EN))
                     .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
@@ -321,7 +337,7 @@ impl RoomScreen for Organizer {
                     let answer = match b.run(&entity::CONTAINERS_BY_KIND_PAGE, &args) {
                         Ok(answer) => answer,
                         Err(error) => {
-                            return room(wire::RoomKind::PushedPage, &self.key())
+                            return room(wire::RoomKind::Sheet, &self.key())
                                 .title(&shared::organize(EN))
                                 .back_from(b, &shared::back(EN))
                                 .failed(&mut b.sel, &error.0, &shared::kit_retry(EN))
@@ -410,7 +426,7 @@ impl RoomScreen for Organizer {
             match tag_block(b, &self.ids, true) {
                 Ok(block) => content.push(block),
                 Err(error) => {
-                    return room(wire::RoomKind::PushedPage, &self.key())
+                    return room(wire::RoomKind::Sheet, &self.key())
                         .title(&shared::organize(EN))
                         .back_from(b, &shared::back(EN))
                         .failed(&mut b.sel, &error, &shared::kit_retry(EN))
@@ -424,9 +440,17 @@ impl RoomScreen for Organizer {
         } else {
             shared::selected_count(EN, u64::try_from(self.ids.len()).unwrap_or(u64::MAX))
         };
-        room(wire::RoomKind::PushedPage, &self.key())
+        content.push(
+            blocks::row(
+                &mut b.sel,
+                "organize/done",
+                &shared::kit_done(EN),
+                Handler::Back,
+            )
+            .into_block(),
+        );
+        room(wire::RoomKind::Sheet, &self.key())
             .title(&title)
-            .back_from(b, &shared::back(EN))
             .ready(content)
             .build()
     }

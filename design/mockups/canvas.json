@@ -3857,6 +3857,22 @@
       "x": 4230,
       "y": 11600
     },
+    "NotesTags.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "4 · Tags with note counts, a row's menu",
+      "w": 390,
+      "x": 3290,
+      "y": 11600
+    },
+    "NotesTagsDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "4 · Tags with note counts, a row's menu · dark",
+      "w": 390,
+      "x": 3290,
+      "y": 11600
+    },
     "NotesTagsEmpty.dc.html": {
       "h": 844,
       "page": "light",
@@ -3940,7 +3956,7 @@
     "OrganizePicker.dc.html": {
       "h": 844,
       "page": "light",
-      "title": "2 · Move or tag selected items, tags inline",
+      "title": "2 · Bulk tag, a half sheet with the inline field",
       "w": 390,
       "x": 1410,
       "y": 3480
@@ -3948,7 +3964,7 @@
     "OrganizePickerDark.dc.html": {
       "h": 844,
       "page": "dark",
-      "title": "2 · Move or tag selected items, tags inline · dark",
+      "title": "2 · Bulk tag, a half sheet with the inline field · dark",
       "w": 390,
       "x": 1410,
       "y": 3480
@@ -7080,6 +7096,7 @@
     "NotesNotebooks.dc.html",
     "NotebookMenu.dc.html",
     "NotesTagsEmpty.dc.html",
+    "NotesTags.dc.html",
     "NotesTagMenu.dc.html",
     "NotesTagMerge.dc.html",
     "UnlinkedMentions.dc.html",
