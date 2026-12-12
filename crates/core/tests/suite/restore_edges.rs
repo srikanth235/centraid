@@ -1762,7 +1762,7 @@ fn offline_gateway_is_dialled_at_most_once_during_restore_fetch() {
         status(&phone).restoring.is_some(),
         "restoring stays active while the gateway is offline"
     );
-    // `reach_all` dials once (up to 4 attempts with client retries) and `bring_originals` dials
+    // `reach` dials once (up to 4 attempts with client retries) and `bring_originals` dials
     // once (up to 4 attempts) before skipping the offline gateway for all remaining 11 entries.
     // Without 12g, 12 entries would make 12 * 4 = 48+ connections.
     assert!(

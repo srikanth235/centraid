@@ -374,7 +374,8 @@ CREATE INDEX range_state_by_name ON range_state(substr(range_ref,1,32)) WHERE ra
 CREATE INDEX idx_blob_os_ready ON blob_state(tier,priority_ts_ms DESC,hash)
  WHERE gateway_confirmed=0 AND must_backup=1 AND wait_reason IN(0,4) AND source_kind=1;
 CREATE INDEX idx_blob_confirmed ON blob_state(hash) WHERE gateway_confirmed=1;
-CREATE INDEX local_os_page ON local_bytes(seq) WHERE source='os';
+CREATE INDEX local_os_item ON local_bytes(substr(ref,1,instr(ref||'#','#')-1),edited,hash)
+ WHERE source='os';
 
 CREATE INDEX local_os_ref ON local_bytes(ref,seq DESC) WHERE source='os';
 CREATE TABLE ingest_pending_name (

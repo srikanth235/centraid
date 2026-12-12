@@ -152,7 +152,11 @@ fn check_shared_still(references: [&str; 2], check_page: bool) {
         assert!(page.items.len() < released.items.len());
         assert_eq!(page.total_bytes, released.total_bytes);
     }
-    let checked_head = ledger.gateways().unwrap()[0].checked_head;
+    let checked_head = ledger
+        .paired_gateway()
+        .expect("ledger")
+        .expect("paired gateway")
+        .checked_head;
     for n in 0..67 {
         command(
             &phone,
@@ -169,13 +173,21 @@ fn check_shared_still(references: [&str; 2], check_page: bool) {
         );
     }
     assert_ne!(
-        ledger.gateways().unwrap()[0].conf.map(|c| c.0),
+        ledger
+            .paired_gateway()
+            .expect("ledger")
+            .expect("paired gateway")
+            .conf
+            .map(|c| c.0),
         checked_head
     );
     let after_edits = releasable(&phone);
     assert_eq!(after_edits.items, released.items);
     assert_eq!(after_edits.total_bytes, released.total_bytes);
-    let checked = ledger.gateways().unwrap().remove(0);
+    let checked = ledger
+        .paired_gateway()
+        .expect("ledger")
+        .expect("paired gateway");
     let checked_root = checked.checked_head.unwrap();
     let unknown_root = centraid_media::sealed::Name::from_bytes([0x5a; 32]);
     ledger
@@ -218,20 +230,14 @@ fn check_shared_still(references: [&str; 2], check_page: bool) {
     assert!(releasable(&phone).items.is_empty());
 }
 
-#[test]
-fn excluded_video_not_proved_by_latest_check() {
-    let home = gateway();
-    let dir = tempfile::tempdir().unwrap();
-    let phone = phone(dir.path());
-    pair(&phone, &home);
-    let bytes = bytes_of("only camera copy", 20000);
+fn back_up_old_movie(phone: &centraid_core::Handle, bytes: &[u8]) {
     let staged = stage(
-        &phone,
-        library("video/mp4", "old-movie", &bytes, false),
-        &bytes,
+        phone,
+        library("video/mp4", "old-movie", bytes, false),
+        bytes,
     );
     command(
-        &phone,
+        phone,
         "follow.camera_roll",
         &serde_json::json!({
             "origin":{"ref":"camera-roll","label":"Camera roll","device_id":"this-phone"},
@@ -240,20 +246,78 @@ fn excluded_video_not_proved_by_latest_check() {
         }),
         "follow-test",
     );
-    let pass = drain(&phone, at_home());
+    let pass = drain(phone, at_home());
     if !pass.need_bytes.is_empty() {
         stage(
-            &phone,
-            library("video/mp4", "old-movie", &bytes, false),
-            &bytes,
+            phone,
+            library("video/mp4", "old-movie", bytes, false),
+            bytes,
         );
     }
-    drain(&phone, at_home());
+    drain(phone, at_home());
     assert!(
         state(phone.path())
-            .blob_confirmed(&PlaintextHash::of(&bytes))
+            .blob_confirmed(&PlaintextHash::of(bytes))
             .unwrap()
     );
+}
+
+#[test]
+fn a_failed_check_after_a_good_one_releases_nothing_even_for_intact_files() {
+    let home = gateway();
+    let dir = tempfile::tempdir().unwrap();
+    let phone = phone(dir.path());
+    pair(&phone, &home);
+    let movie = bytes_of("intact movie", 20000);
+    back_up_old_movie(&phone, &movie);
+    let other = bytes_of("lost photograph", 12000);
+    let staged = stage(&phone, owned("image/jpeg", &other), &other);
+    add_asset(&phone, &staged, "photo");
+    drain(&phone, at_home());
+    let check = || {
+        let wire::response::Kind::CheckBackup(result) = ask(
+            &phone,
+            wire::request::Kind::CheckBackup(wire::CheckBackupRequest {
+                rule: wire::TransferRule::WifiOnly as i32,
+                ..Default::default()
+            }),
+        ) else {
+            panic!("check response")
+        };
+        result.devices[0].verdict
+    };
+    assert_eq!(check(), wire::device_check::Verdict::Opens as i32);
+    assert_eq!(releasable(&phone).items.len(), 1);
+    home.spawned
+        .lose(
+            &vault_id(),
+            &chunk_of(&other, 0, centraid_media::sealed::Class::Originals),
+        )
+        .unwrap();
+    assert_eq!(check(), wire::device_check::Verdict::MissingFiles as i32);
+    let ledger = state(phone.path());
+    let hash = PlaintextHash::of(&movie);
+    assert!(ledger.blob_confirmed(&hash).unwrap());
+    assert!(!ledger.blob_was_checked(&hash).unwrap());
+    assert!(
+        ledger
+            .paired_gateway()
+            .unwrap()
+            .unwrap()
+            .checked_ms
+            .is_none()
+    );
+    assert!(releasable(&phone).items.is_empty());
+}
+
+#[test]
+fn excluded_video_not_proved_by_latest_check() {
+    let home = gateway();
+    let dir = tempfile::tempdir().unwrap();
+    let phone = phone(dir.path());
+    pair(&phone, &home);
+    let bytes = bytes_of("only camera copy", 20000);
+    back_up_old_movie(&phone, &bytes);
     let _ = ask(
         &phone,
         wire::request::Kind::CheckBackup(wire::CheckBackupRequest {

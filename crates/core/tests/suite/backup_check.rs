@@ -350,6 +350,7 @@ fn a_damaged_large_manifest_repairs_without_withdrawing_other_receipts() {
     assert_eq!(device.verdict, Verdict::DamagedFile as i32, "{device:?}");
     assert_eq!((device.files_damaged, device.files_held), (1, 1));
     let ledger = state(phone.path());
+    assert!(!ledger.blob_was_checked(&small_hash).unwrap());
     assert!(
         ledger
             .blob_confirmed(&small_hash)
@@ -360,7 +361,10 @@ fn a_damaged_large_manifest_repairs_without_withdrawing_other_receipts() {
             .blob_confirmed(&large_hash)
             .expect("damaged large file")
     );
-    let conf = ledger.gateways().expect("gateway")[0]
+    let conf = ledger
+        .paired_gateway()
+        .expect("ledger")
+        .expect("paired gateway")
         .conf
         .map(|(name, _)| name);
     let repaired = drain(&phone, at_home());
@@ -379,7 +383,10 @@ fn a_damaged_large_manifest_repairs_without_withdrawing_other_receipts() {
             .expect("repaired large file")
     );
     assert_eq!(
-        ledger.gateways().expect("gateway")[0]
+        ledger
+            .paired_gateway()
+            .expect("ledger")
+            .expect("paired gateway")
             .conf
             .map(|(name, _)| name),
         conf
@@ -462,10 +469,16 @@ fn a_clean_gateway_restart_preserves_the_successful_check_and_media_receipts() {
     let answer = check(&handle, at_home_check());
     assert_eq!(only(&answer).verdict, Verdict::Opens as i32);
     let ledger = state(handle.path());
-    let before = ledger.gateways().unwrap().remove(0);
+    let before = ledger
+        .paired_gateway()
+        .expect("ledger")
+        .expect("paired gateway");
     let home = home.restart();
     drain(&handle, at_home());
-    let after = ledger.gateways().unwrap().remove(0);
+    let after = ledger
+        .paired_gateway()
+        .expect("ledger")
+        .expect("paired gateway");
     assert_eq!(after.conf, before.conf);
     assert_eq!(after.checked_head, before.checked_head);
     assert_eq!(after.checked_ms, before.checked_ms);
@@ -528,4 +541,81 @@ fn note_videos_stay_included_but_a_metered_check_never_opens_them() {
             .blob_was_checked(&PlaintextHash::of(&bytes))
             .unwrap()
     );
+}
+
+#[test]
+fn only_a_check_for_this_gateway_can_replace_release_evidence() {
+    let home = gateway();
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    pair(&handle, &home);
+    let photo = photos(&handle, 1);
+    drain(&handle, at_home());
+    let hash = PlaintextHash::of(&photo[0]);
+    let ledger = state(handle.path());
+    assert_eq!(
+        only(&check(&handle, at_home_check())).verdict,
+        Verdict::Opens as i32
+    );
+    let other = check(
+        &handle,
+        wire::CheckBackupRequest {
+            gateway_id: "different".to_owned(),
+            ..at_home_check()
+        },
+    );
+    assert_eq!(only(&other).gateway_id, "different");
+    assert_eq!(only(&other).verdict, Verdict::NotRun as i32);
+    assert_eq!(only(&other).not_run, NotRun::NotPaired as i32);
+    assert!(ledger.blob_was_checked(&hash).unwrap());
+    assert!(
+        ledger
+            .paired_gateway()
+            .unwrap()
+            .unwrap()
+            .checked_head
+            .is_some()
+    );
+    let postponed = check(
+        &handle,
+        wire::CheckBackupRequest {
+            metered: true,
+            ..at_home_check()
+        },
+    );
+    assert_eq!(only(&postponed).not_run, NotRun::WaitingForWifi as i32);
+    assert!(!ledger.blob_was_checked(&hash).unwrap());
+    assert!(
+        ledger
+            .paired_gateway()
+            .unwrap()
+            .unwrap()
+            .checked_head
+            .is_none()
+    );
+    assert!(ledger.blob_confirmed(&hash).unwrap());
+}
+
+#[test]
+fn an_interrupted_verdict_neither_authorizes_release_nor_advances_sampling() {
+    let home = gateway();
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    pair(&handle, &home);
+    photos(&handle, 1);
+    drain(&handle, at_home());
+    let ledger = state(handle.path());
+    let gateway = || ledger.paired_gateway().unwrap().unwrap();
+    let before = gateway().sample_counter;
+    centraid_vault::testdoor::interrupt_backup_verdict(&ledger, true).unwrap();
+    assert!(try_ask(&handle, wire::request::Kind::CheckBackup(at_home_check())).is_err());
+    assert_eq!(gateway().sample_counter, before);
+    assert!(gateway().checked_head.is_none());
+    centraid_vault::testdoor::interrupt_backup_verdict(&ledger, false).unwrap();
+    assert_eq!(
+        only(&check(&handle, at_home_check())).verdict,
+        Verdict::Opens as i32
+    );
+    assert_eq!(gateway().sample_counter, before + 1);
+    assert!(gateway().checked_head.is_some());
 }

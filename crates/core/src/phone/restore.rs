@@ -1563,17 +1563,13 @@ mod cancellation_tests {
                 let file = PathBuf::from(&restored.vaults[0].path);
                 let vault = Vault::open(&file).expect("the adopted vault opens");
                 vault.close().expect("closes");
-                let destinations = Plane::of(&file)
+                let gateway = Plane::of(&file)
                     .state()
                     .expect("ledger")
-                    .gateways()
-                    .expect("destinations");
-                assert_eq!(
-                    destinations.len(),
-                    1,
-                    "the landed token survives cancellation"
-                );
-                assert_eq!(destinations[0].epoch, epoch);
+                    .paired_gateway()
+                    .expect("gateway")
+                    .expect("the landed token survives cancellation");
+                assert_eq!(gateway.epoch, epoch);
                 assert_eq!(epoch, 2);
             } else {
                 assert!(matches!(

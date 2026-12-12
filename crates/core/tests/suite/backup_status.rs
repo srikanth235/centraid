@@ -258,19 +258,15 @@ fn a_collection_notes_the_deletes_the_gateway_is_holding_and_undo_clears_them() 
     backup.spawned.advance_clock(2 * DAY_MS);
     clock.advance_ms(2 * DAY_MS);
     state(phone.path())
-        .set_gateway_notes(
-            &id,
-            &centraid_vault::backup::state::GatewayNotesRecord {
-                collected_ms: 1,
-                ..Default::default()
-            },
-        )
+        .update_gateway_notes(&id, |notes| notes.collected_ms = 1)
         .expect("the last collection was long ago");
     write("Moons");
     let mut passes = 0;
     while state(phone.path())
-        .gateway_notes(&id)
-        .expect("the notes")
+        .gateway(&id)
+        .expect("ledger")
+        .expect("paired")
+        .notes
         .collected_ms
         == 1
     {
@@ -384,4 +380,46 @@ fn read_back_damage_drives_repairing_until_repaired() {
         wire::DestinationReach::Ok as i32,
         "clean repair must clear DestinationReach::Repairing: {after_repair:?}"
     );
+}
+
+#[test]
+fn an_unreadable_checkpoint_refuses_both_claim_paths_without_publishing() {
+    let home = gateway();
+    let dir = tempfile::tempdir().unwrap();
+    let phone = phone(dir.path());
+    let id = id_of(&phone, &home);
+    drain(&phone, at_home());
+    let ledger = state(phone.path());
+    let mut paired = ledger.paired_gateway().unwrap().unwrap();
+    paired.claim_owed = true;
+    ledger.add_gateway(&paired).unwrap();
+    home.spawned
+        .corrupt(
+            &vault_id(),
+            &centraid_gateway::rules::ids::Name::from_bytes(*head_of(phone.path(), &id).as_bytes()),
+        )
+        .unwrap();
+    for records_only in [true, false] {
+        let result = drain(
+            &phone,
+            wire::DrainRequest {
+                records_only,
+                ..at_home()
+            },
+        );
+        assert_eq!(
+            result.stopped,
+            wire::DrainStop::Refused as i32,
+            "{result:?}"
+        );
+        let status = status(&phone);
+        assert_eq!(
+            row(&status, &id).reach,
+            wire::WaitReason::RefusedOther as i32
+        );
+        let after = ledger.paired_gateway().unwrap().unwrap();
+        assert!(after.claim_owed);
+        assert_eq!(after.epoch, paired.epoch);
+        assert_eq!(after.conf, paired.conf);
+    }
 }
