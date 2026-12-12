@@ -2014,7 +2014,11 @@ impl RoomScreen for NewSectionForm {
                 cancel_label: &shared::kit_cancel(EN),
                 cancel: Handler::Back,
                 save_enabled: true,
-                dirty: false,
+                dirty: b
+                    .ui
+                    .fields
+                    .value("title")
+                    .is_some_and(|text| !text.trim().is_empty()),
                 drafted: false,
             },
         );

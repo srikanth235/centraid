@@ -456,8 +456,20 @@ pub struct Explicit<'a> {
     pub drafted: bool,
 }
 
-/// Cancel and Save.
+/// Cancel and Save. Save stays off until a field has changed (`dirty`), in every structured form.
 pub fn explicit(sel: &mut Sel, spec: Explicit<'_>) -> wire::RoomExplicitSave {
+    let save_enabled = spec.save_enabled && spec.dirty;
+    done(
+        sel,
+        Explicit {
+            save_enabled,
+            ..spec
+        },
+    )
+}
+
+/// A sheet's Done: on whenever the sheet says so, changed or not.
+pub fn done(sel: &mut Sel, spec: Explicit<'_>) -> wire::RoomExplicitSave {
     wire::RoomExplicitSave {
         save_label: spec.save_label.to_owned(),
         save_selector_id: sel.on("form/save", spec.save),
@@ -529,4 +541,30 @@ pub fn lead(mut form: wire::RoomBlock, lead: usize) -> wire::RoomBlock {
         held.lead = u32::try_from(lead).unwrap_or(u32::MAX);
     }
     form
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(save_enabled: bool, dirty: bool) -> Explicit<'static> {
+        Explicit {
+            save_label: "Save",
+            save: Handler::Back,
+            cancel_label: "Cancel",
+            cancel: Handler::Back,
+            save_enabled,
+            dirty,
+            drafted: false,
+        }
+    }
+
+    #[test]
+    fn save_stays_off_until_a_field_changes_in_every_structured_form() {
+        let mut sel = Sel::new();
+        assert!(!explicit(&mut sel, spec(true, false)).save_enabled);
+        assert!(explicit(&mut sel, spec(true, true)).save_enabled);
+        assert!(!explicit(&mut sel, spec(false, true)).save_enabled);
+        assert!(done(&mut sel, spec(true, false)).save_enabled);
+    }
 }

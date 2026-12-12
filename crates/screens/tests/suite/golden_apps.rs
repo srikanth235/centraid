@@ -556,7 +556,10 @@ fn the_edit_person_form_is_name_values_add_rows_then_reach_out_and_more_details(
     let more = form.fields.last().expect("More details");
     assert!(matches!(
         more.input,
-        Some(wire::room_field::Input::Toggle(wire::RoomToggle { disclosure: true, on: false }))
+        Some(wire::room_field::Input::Toggle(wire::RoomToggle {
+            disclosure: true,
+            on: false
+        }))
     ));
     let reach = form
         .fields
@@ -571,7 +574,14 @@ fn the_edit_person_form_is_name_values_add_rows_then_reach_out_and_more_details(
     let options: Vec<&str> = reach.options.iter().map(|o| o.label.as_str()).collect();
     assert_eq!(
         options,
-        ["Never", "Every 2 weeks", "Every month", "Every 3 months", "Every 6 months", "Every year"]
+        [
+            "Never",
+            "Every 2 weeks",
+            "Every month",
+            "Every 3 months",
+            "Every 6 months",
+            "Every year"
+        ]
     );
     assert_eq!(reach.style, wire::RoomChoiceStyle::Menu as i32);
 }

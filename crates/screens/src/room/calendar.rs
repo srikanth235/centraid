@@ -4524,7 +4524,7 @@ impl RepeatSheet {
             }
             _ => {}
         }
-        let save = form::explicit(
+        let save = form::done(
             &mut b.sel,
             Explicit {
                 save_label: &words::custom_repeat_done(EN),
