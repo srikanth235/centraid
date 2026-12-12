@@ -48,13 +48,11 @@ fn the_bar_of_keys_is_a_top_level_pinned_section_and_not_part_of_the_row() {
     let pinned: Vec<&&wire::RoomSection> = sections.iter().filter(|s| s.pinned).collect();
     assert_eq!(pinned.len(), 1, "one pinned section on the page");
     assert!(pinned[0].selector_id.ends_with("capture-keys"));
-    let row = sections
-        .iter()
-        .find(|s| s.selector_id.ends_with("section/capture"))
-        .expect("the capture row");
     assert!(
-        row.blocks.iter().all(|block| section(block).is_none()),
-        "no section nested in the row, where a shell would not pin it"
+        sections
+            .iter()
+            .all(|s| s.blocks.iter().all(|block| section(block).is_none())),
+        "no section nested in another, where a shell would not pin it"
     );
 }
 
@@ -268,17 +266,27 @@ fn the_hash_key_types_a_hash_and_opens_the_tag_list_and_a_typed_tag_is_put_on_th
 }
 
 #[test]
-fn the_note_line_is_closed_until_asked_for() {
+fn the_note_line_is_a_faint_add_note_under_the_title_and_the_row_joins_the_list_card() {
     let dir = tempfile::tempdir().expect("dir");
     let handle = phone(dir.path(), "capture-note");
+    let _ = command(&handle, "task.add", json!({ "title": "Pay rent" }), "pay");
     let shown = open(&handle, ROOM);
     let page = rendered(&shown);
-    assert!(page.contains("capture/add-note"), "{page}");
-    assert!(!page.contains("field/capture_notes"), "{page}");
-    let shown = tapped(&handle, &shown, "capture/add-note");
-    let page = rendered(&shown);
-    assert!(page.contains("field/capture_notes"), "{page}");
-    assert!(!page.contains("capture/add-note"), "{page}");
+    assert!(
+        page.contains("field/capture_notes") && page.contains("hint=\"Add note\""),
+        "{page}"
+    );
+    let list = blocks(&shown)
+        .iter()
+        .filter_map(section)
+        .find(|s| s.selector_id.ends_with("section/inbox"))
+        .expect("the list card");
+    assert!(
+        list.blocks
+            .last()
+            .is_some_and(|block| matches!(block.kind, Some(wire::room_block::Kind::Form(_)))),
+        "the row being added is the card's last row"
+    );
 }
 
 #[test]

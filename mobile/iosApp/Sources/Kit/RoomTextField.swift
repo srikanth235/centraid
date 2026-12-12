@@ -48,6 +48,7 @@ struct RoomTextField: View {
     var preview: Centraid_Core_V1_RoomGlyph?
     var prominent = false
     var bare = false
+    var quiet = false
     let onTap: (String) -> Void
 
     @State private var typed = ""
@@ -75,7 +76,7 @@ struct RoomTextField: View {
     }
 
     private var accessiblePrompt: Text {
-        Text(hint).foregroundColor(Surface.body)
+        Text(hint).foregroundColor(quiet ? Surface.meta : Surface.body)
     }
 
     var body: some View {
@@ -94,7 +95,7 @@ struct RoomTextField: View {
                     }
                 }
             }
-            HStack(spacing: 8) {
+            HStack(spacing: infoSelectorID.isEmpty ? 8 : 12) {
             if let preview {
                 if infoSelectorID.isEmpty {
                     CentraidIconView(iconKey: preview.icon, tint: .white, size: 20)
@@ -102,10 +103,8 @@ struct RoomTextField: View {
                         .background(KitHue.color(preview.hueKey, scheme: colorScheme) ?? accent.fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .accessibilityHidden(true)
                 } else {
-                    Circle()
-                        .strokeBorder(accent.fill, lineWidth: 1.5)
-                        .frame(width: 22, height: 22)
-                        .padding(.horizontal, 2)
+                    KitCheckBox(state: .off, label: "", round: true, action: {})
+                        .allowsHitTesting(false)
                         .accessibilityHidden(true)
                 }
             }
@@ -126,7 +125,7 @@ struct RoomTextField: View {
                         onTap(infoSelectorID)
                     } label: {
                         CentraidIconView(iconKey: "Info", tint: accent.fill, size: 20)
-                            .frame(minWidth: 32, minHeight: 32)
+                            .frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -134,9 +133,9 @@ struct RoomTextField: View {
                     .accessibilityIdentifier(infoSelectorID)
                 }
             }
-                .kitType(inCard && prominent ? .section : .row)
+                .kitType(quiet ? .meta : inCard && prominent ? .section : .row)
                 .fontWeight(inCard && prominent ? .bold : nil)
-                .foregroundStyle(Surface.ink)
+                .foregroundStyle(quiet ? Surface.meta : Surface.ink)
                 .padding(.horizontal, inCard || bare ? 0 : 12)
                 .padding(.vertical, inCard || bare ? 2 : 10)
                 .frame(minHeight: inCard ? 0 : CentraidGeometry.targetMinCoarse, alignment: .leading)
@@ -170,6 +169,7 @@ struct RoomTextField: View {
                 Text(note)
                     .kitType(.meta)
                     .foregroundStyle(Surface.meta)
+                    .padding(.leading, infoSelectorID.isEmpty ? 0 : 44 + 12)
                     .accessibilityIdentifier("\(selectorID)-note")
             }
         }

@@ -33,7 +33,6 @@ struct Staged {
     list: String,
     list_name: String,
     star: bool,
-    notes: bool,
 }
 
 fn load(fields: &mut super::field::Fields) -> Staged {
@@ -46,14 +45,12 @@ fn load(fields: &mut super::field::Fields) -> Staged {
         list: text(&held["list"]),
         list_name: text(&held["list_name"]),
         star: held["star"].as_bool().unwrap_or(false),
-        notes: held["notes"].as_bool().unwrap_or(false),
     }
 }
 
 fn save(fields: &mut super::field::Fields, staged: &Staged) {
     let held = json!({ "panel": staged.panel, "due": staged.due, "remind": staged.remind,
-                       "list": staged.list, "list_name": staged.list_name, "star": staged.star,
-                       "notes": staged.notes });
+                       "list": staged.list, "list_name": staged.list_name, "star": staged.star });
     fields.reset(STATE, held.to_string());
 }
 
@@ -88,11 +85,8 @@ pub(super) fn hash_query(typed: &str) -> Option<String> {
         .then(|| label.to_owned())
 }
 
-/// The note line, once the member has opened it.
+/// The note line under the title: a faint "Add note" until it is tapped and written in.
 pub(super) fn fields(b: &mut Build<'_>) -> Vec<wire::RoomField> {
-    if !load(&mut b.ui.fields).notes {
-        return Vec::new();
-    }
     vec![
         form::text(
             &mut b.sel,
@@ -104,26 +98,7 @@ pub(super) fn fields(b: &mut Build<'_>) -> Vec<wire::RoomField> {
             500,
         )
         .hint(&words::capture_notes(EN))
-        .focused()
         .build(),
-    ]
-}
-
-/// Under the title: the faint "Add note" line while the note is closed.
-pub(super) fn under(b: &mut Build<'_>) -> Vec<wire::RoomBlock> {
-    if load(&mut b.ui.fields).notes {
-        return Vec::new();
-    }
-    vec![
-        blocks::row(
-            &mut b.sel,
-            "capture/add-note",
-            &words::capture_notes(EN),
-            Handler::Tag(format!("{PREFIX}notes")),
-        )
-        .dimmed()
-        .indent()
-        .into_block(),
     ]
 }
 
@@ -295,7 +270,6 @@ pub(super) fn on(e: &mut Event<'_>, tag: &str) -> Option<Outcome> {
     match name {
         "date" | "remind" | "list" => toggle(&mut staged.panel, name),
         "star" => staged.star = !staged.star,
-        "notes" => staged.notes = true,
         "hash" => {
             staged.panel.clear();
             let typed = e.ui.fields.value(QUICK).unwrap_or("").to_owned();

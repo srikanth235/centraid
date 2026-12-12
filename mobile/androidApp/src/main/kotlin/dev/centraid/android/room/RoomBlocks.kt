@@ -528,7 +528,10 @@ internal fun RoomSectionBlock(
     Column(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = KitGeometry.GUTTER, vertical = if (noteList) 0.dp else 6.dp)
+            .padding(
+                horizontal = if (section.pinned && section.blocks.any { it.actions?.toolbar == true }) 0.dp else KitGeometry.GUTTER,
+                vertical = if (noteList || (section.pinned && section.blocks.any { it.actions?.toolbar == true })) 0.dp else 6.dp,
+            )
             .then(
                 if (!noteList && section.style == RoomSectionStyle.ROOM_SECTION_STYLE_TITLE && section.heading.isNotEmpty())
                     Modifier.padding(top = 12.dp) else Modifier,
@@ -603,15 +606,31 @@ internal fun RoomSectionBlock(
                 }
             }
         }
-        val allRows = section.blocks.isNotEmpty() && section.blocks.all { it.row != null }
+        // THE INLINE ADD ROW is the list's last row, drawn in the list's own card.
+        val addRow = section.blocks.lastOrNull()?.form?.takeIf { it.fields.firstOrNull()?.info_selector_id == "capture/info" }
+        val listed = if (addRow != null) section.blocks.dropLast(1) else section.blocks
+        val allRows = section.blocks.isNotEmpty() && listed.all { it.row != null }
         if (allRows) {
-            val rows = section.blocks.mapNotNull { it.row }
+            val rows = listed.mapNotNull { it.row }
             val inboxRows = section.selector_id == "section/inbox"
-            ReorderRows(rows, onChange, rowSpacing = if (inboxRows) 0.dp else GROUP_GAP) { index, lift ->
-                if (inboxRows) {
-                    RoomRowBlock(row = rows[index], onTap = onTap, hairline = index < rows.lastIndex, lift = lift)
-                } else GroupedRow(first = index == 0, last = index == rows.lastIndex) {
-                    RoomRowBlock(row = rows[index], onTap = onTap, hairline = false, lift = lift)
+            Column(Modifier.fillMaxWidth()) {
+                ReorderRows(rows, onChange, rowSpacing = if (inboxRows) 0.dp else GROUP_GAP) { index, lift ->
+                    if (inboxRows) {
+                        RoomRowBlock(row = rows[index], onTap = onTap, hairline = index < rows.lastIndex || addRow != null, lift = lift)
+                    } else GroupedRow(first = index == 0, last = index == rows.lastIndex && addRow == null) {
+                        RoomRowBlock(row = rows[index], onTap = onTap, hairline = false, lift = lift)
+                    }
+                }
+                if (addRow != null) {
+                    val form = @Composable {
+                        RoomFormBlock(form = addRow, onTap = onTap, onChange = onChange, bringIntoViewBottomInset = bringIntoViewBottomInset)
+                    }
+                    if (inboxRows || rows.isEmpty()) {
+                        Box(Modifier.fillMaxWidth().background(Surface.card)) { form() }
+                    } else {
+                        Spacer(Modifier.height(GROUP_GAP))
+                        GroupedRow(first = false, last = true) { form() }
+                    }
                 }
             }
         } else {
@@ -937,8 +956,8 @@ internal fun RoomActionsBlock(
         return
     }
     if (pills.toolbar && pills.actions.isNotEmpty()) {
-        // ONE ICON TOOLBAR (the inline add row's, docked on the keyboard): the glyphs evenly spaced on one bar, a set one in the accent, the words kept for TalkBack.
-        Column(modifier.fillMaxWidth().testTag("block-actions")) {
+        // ONE ICON TOOLBAR (the inline add row's, docked on the keyboard): the glyphs evenly spaced on one bar in the keyboard's own grey, a set one in the accent, the words kept for TalkBack.
+        Column(modifier.fillMaxWidth().background(if (centraidDark()) Color(0xFF2B2D31) else Color(0xFFE6E8EC)).testTag("block-actions")) {
             RoomHairline(startIndent = 0.dp)
             Row(Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 2.dp)) {
                 pills.actions.forEach { action ->

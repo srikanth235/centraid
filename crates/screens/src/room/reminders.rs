@@ -1163,7 +1163,9 @@ impl RoomScreen for SmartListPage {
             page = page.filter_select(&mut b.sel, only, Vec::new(), b.ui);
         }
         if self.capturing {
-            content.extend(capture_row(b, ""));
+            let [row, keys] = capture_row(b, "");
+            place_capture(b, &mut content, row);
+            content.push(keys);
         }
         if self.landing().is_some() {
             page = capture_key(page, &mut b.sel, self.capturing);
@@ -1277,7 +1279,9 @@ impl RoomScreen for InboxList {
             content.push(section.into_block());
         }
         if self.capturing {
-            content.extend(capture_row(b, ""));
+            let [row, keys] = capture_row(b, "");
+            place_capture(b, &mut content, row);
+            content.push(keys);
         }
         let selection = task_selection_actions(&mut b.sel, &picked, unstar);
         let selected_count = shared::selected_count(EN, picked.len() as u64);
@@ -1410,12 +1414,28 @@ fn capture_row(b: &mut Build<'_>, home: &str) -> [wire::RoomBlock; 2] {
         Vec::new(),
         Save::Autosave(form::autosave(wire::RoomAutosavePhase::Clean, "")),
     );
-    let under = staged::under(b);
-    let capture = blocks::section(&mut b.sel, "section/capture", "")
-        .block(row)
-        .blocks_after(under)
-        .into_block();
-    [capture, staged::keys(b, read.is_some(), home)]
+    [row, staged::keys(b, read.is_some(), home)]
+}
+
+/// The row joins the list's own card as its last row when the page ends in one; else it stands in a
+/// card of its own.
+fn place_capture(b: &mut Build<'_>, content: &mut Vec<wire::RoomBlock>, row: wire::RoomBlock) {
+    use wire::room_block::Kind;
+    if let Some(Kind::Section(section)) = content.last_mut().and_then(|block| block.kind.as_mut())
+        && !section.blocks.is_empty()
+        && section
+            .blocks
+            .iter()
+            .all(|block| matches!(block.kind, Some(Kind::Row(_))))
+    {
+        section.blocks.push(row);
+        return;
+    }
+    content.push(
+        blocks::section(&mut b.sel, "section/capture", "")
+            .block(row)
+            .into_block(),
+    );
 }
 
 /// The header's + while no row is open, and Done while one is.
@@ -1728,7 +1748,9 @@ impl RoomScreen for TaskListDetail {
             );
         }
         if self.capturing {
-            content.extend(capture_row(b, &self.id));
+            let [row, keys] = capture_row(b, &self.id);
+            place_capture(b, &mut content, row);
+            content.push(keys);
         } else {
             content.push(
                 blocks::row(

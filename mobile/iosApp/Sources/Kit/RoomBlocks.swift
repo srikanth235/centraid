@@ -568,7 +568,13 @@ struct RoomActionsBlock: View {
         }
         .padding(.horizontal, CentraidGeometry.pageMargin)
         .padding(.vertical, 4)
+        .background(keyboardSurface.ignoresSafeArea(edges: .horizontal))
         .overlay(alignment: .top) { KitHairline(inset: 0) }
+    }
+
+    /// THE KEYBOARD'S OWN GREY, so the bar reads as the top of the keyboard it sits on.
+    private var keyboardSurface: Color {
+        Color(UIColor { $0.userInterfaceStyle == .dark ? .systemGray5 : .systemGray4 })
     }
 
     var body: some View {
@@ -693,6 +699,7 @@ struct RoomSectionBlock: View {
     private var allRows: Bool {
         !section.blocks.isEmpty && section.blocks.allSatisfy {
             if case .row? = $0.kind { return true }
+            if case .form(let form)? = $0.kind { return form.fields.first?.infoSelectorID.isEmpty == false }
             return false
         }
     }

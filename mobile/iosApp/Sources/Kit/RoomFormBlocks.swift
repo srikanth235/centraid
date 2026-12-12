@@ -13,7 +13,20 @@ struct RoomFormBlock: View {
             : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
     }
 
+    /// THE INLINE ADD ROW: a row of the list, its note line under the title, no form around it.
+    private var isCaptureRow: Bool { form.fields.first?.infoSelectorID.isEmpty == false }
+
     var body: some View {
+        if isCaptureRow {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(form.fields.enumerated()), id: \.offset) { index, _ in line(index) }
+            }
+        } else {
+            formBody
+        }
+    }
+
+    private var formBody: some View {
         VStack(alignment: .leading, spacing: 14) {
             if form.fields.contains(where: \.hasIcon) {
                 ForEach(Array(Self.iconCards(form.fields).enumerated()), id: \.offset) { _, card in
@@ -115,7 +128,9 @@ struct RoomFieldView: View {
     @State private var seq: UInt64 = 0
     @Environment(\.roomCardField) private var inCard
 
-    private var margin: CGFloat { inCard ? 0 : CentraidGeometry.pageMargin }
+    private var captureRow: Bool { !field.infoSelectorID.isEmpty }
+    private var captureNote: Bool { field.selectorID == "field/capture_notes" }
+    private var margin: CGFloat { captureRow || captureNote ? 14 : inCard ? 0 : CentraidGeometry.pageMargin }
 
     /// A switch or a choice has no placeholder to carry its hint, so it is a line under it.
     @ViewBuilder
@@ -203,9 +218,12 @@ struct RoomFieldView: View {
                     suffix: field.suffix,
                     preview: field.hasPreview ? field.preview : nil,
                     prominent: field.required,
+                    bare: captureRow || captureNote,
+                    quiet: captureNote,
                     onTap: callbacks.tap
                 )
-                .padding(.horizontal, margin)
+                .padding(.leading, captureNote ? 14 + 44 + 12 : margin)
+                .padding(.trailing, margin)
 
             case .money(let money)?:
                 RoomMoneyField(

@@ -159,7 +159,8 @@ internal fun RoomTextField(
     val inlineCapture = field.preview != null && field.info_selector_id.isNotEmpty()
     val plain = LocalFlatFields.current
     val keyboard = LocalSoftwareKeyboardController.current
-    val textRung = if (plain && field.selector_id == "field/title") KitType.Section else KitType.Row
+    val quietNote = field.selector_id == "field/capture_notes"
+    val textRung = if (plain && field.selector_id == "field/title") KitType.Section else if (quietNote) KitType.Meta else KitType.Row
     val keyboardOptions = when (text.kind) {
         RoomTextKind.ROOM_TEXT_KIND_EMAIL -> KeyboardOptions(
             keyboardType = KeyboardType.Email,
@@ -214,7 +215,7 @@ internal fun RoomTextField(
         }
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (inlineCapture) 12.dp else 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (inlineCapture) 28.dp else 8.dp),
         ) {
         if (unit && field.label.isNotEmpty()) KitText(field.label, KitType.Row, Surface.ink)
         field.preview?.let { glyph ->
@@ -280,7 +281,7 @@ internal fun RoomTextField(
                 },
                 singleLine = !multiline,
                 visualTransformation = if (text.suggest == null) VisualTransformation.None else mentionTint(appAccent("people").text, appAccent("people").tint ?: appAccent("people").wash(centraidDark())),
-                textStyle = kitTextStyle(textRung).copy(color = Surface.ink),
+                textStyle = kitTextStyle(textRung).copy(color = if (quietNote) Surface.meta else Surface.ink),
                 cursorBrush = SolidColor(Surface.ink),
                 keyboardOptions = keyboardOptions,
                 keyboardActions = KeyboardActions(
@@ -351,7 +352,7 @@ internal fun RoomTextField(
                 KitType.Meta,
                 Surface.meta,
                 Modifier
-                    .then(if (inlineCapture) Modifier.padding(start = 34.dp) else Modifier)
+                    .then(if (inlineCapture) Modifier.padding(start = 50.dp) else Modifier)
                     .testTag("${field.selector_id}-note"),
             )
         }

@@ -250,7 +250,10 @@ private fun RoomStandardLayout(
     val photoDate = remember(room.key) { mutableStateOf("") }
     val photoLibrary = room.ready?.blocks?.firstOrNull()?.photo_grid?.let { it.library && it.viewer == null } == true
     val readyBlocks = room.ready?.blocks.orEmpty()
-    val capturing = readyBlocks.any { it.section?.selector_id == "section/capture" }
+    val capturing = readyBlocks.any { top ->
+        top.section?.blocks?.any { it.form?.fields?.firstOrNull()?.info_selector_id == "capture/info" } == true ||
+            top.form?.fields?.firstOrNull()?.info_selector_id == "capture/info"
+    }
     val hasWidgets = remember(readyBlocks) { readyBlocks.any { it.widgets != null } }
     val search = room.search?.takeIf { it.open_ }
     val recents = search?.recent.orEmpty()
