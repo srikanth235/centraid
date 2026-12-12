@@ -504,7 +504,7 @@ impl Rel {
 }
 
 /// The id of a SEEDED concept: `<kind>:<key>`. A concept the member makes has a minted id and is
-/// found by `concept(kind, key)`, never by this.
+/// found by `grouping(kind, key)`, never by this.
 #[must_use]
 pub fn concept_id(kind: Kind, key: &str) -> String {
     format!("{}:{key}", kind.as_str())
@@ -530,7 +530,7 @@ pub const DEFAULT_CALENDAR_ID: &str = "calendar:default";
 /// A member's label as a key: NFKC, lowercased, whitespace collapsed.
 ///
 /// The one function. A tag named "Road  Trip" and one named "road trip" are
-/// the same tag, and `concept(kind, key)` is unique on this.
+/// the same tag, and `grouping(kind, key)` is unique on this.
 #[must_use]
 pub fn fold_label(label: &str) -> String {
     let folded: String = label.nfkc().collect::<String>().to_lowercase();

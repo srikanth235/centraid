@@ -878,6 +878,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "health.latest_reading",
                 "money.txn_activity",
                 "money.txn_activity_filtered",
+                "money.txn_by_category",
                 "money.category_amounts",
                 "notes.list",
                 "notes.list_by_title",

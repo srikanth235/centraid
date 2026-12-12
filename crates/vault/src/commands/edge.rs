@@ -323,7 +323,7 @@ fn remove(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         require(ctx.connection(), &input.to)?,
     );
     let shape = shape_of(ctx.connection(), rel, from.kind, to.kind)?;
-    // A label is found by its words (`concept(kind, key)`), never built from them: a member's own
+    // A label is found by its words (`grouping(kind, key)`), never built from them: a member's own
     // label has a minted id. A word no label carries names no edge.
     let label_id = match (
         shape

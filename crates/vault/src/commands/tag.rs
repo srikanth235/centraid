@@ -1,7 +1,7 @@
 //! `tag.add`, `tag.remove` and `tag.color`: a member's word on anything.
 //!
 //! A tag is a `concept` of kind `tag`, minted by its label the first time it is used (its id is a
-//! UUIDv7 like every row's; its `key` is the folded label, and `concept(kind, key)` is what finds
+//! UUIDv7 like every row's; its `key` is the folded label, and `grouping(kind, key)` is what finds
 //! it again), and a tagging is a `tagged` edge. Which kinds take a tag is the `edge_shape` table
 //! (a `*` end is any linkable kind: a container, a concept, a chat or a reading takes none) and
 //! the edge's own trigger refuses the rest; [`tag_refusal`] says it in a sentence first. A colour

@@ -537,9 +537,9 @@ pub const ALBUM_COUNTS: Read<AlbumTally> = read(
         sql: "SELECT c.id AS album, count(*) AS count, \
                      coalesce(max(CASE WHEN e.id = c.cover_photo_id THEN e.id END), max(e.id)) AS cover \
               FROM grouping c INDEXED BY grouping_by_kind \
-              JOIN edge x ON x.from_id = c.id AND x.rel = 'contains' \
-              JOIN entity e ON e.id = x.to_id \
-              JOIN photo p ON p.id = e.id \
+              CROSS JOIN edge x ON x.from_id = c.id AND x.rel = 'contains' \
+              CROSS JOIN entity e ON e.id = x.to_id \
+              CROSS JOIN photo p ON p.id = e.id \
               WHERE c.kind = 'album' AND e.kind = 'photo' \
                 AND e.parent_id IS NULL AND e.deleted_at IS NULL \
               GROUP BY c.id",

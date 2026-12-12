@@ -35,7 +35,7 @@ pub const NOTES_BUDGET_BYTES: usize = 16 * 1024;
 /// The most people one workout may be logged `with`.
 pub const MAX_WITH: usize = 50;
 
-/// The columns of `workout` a health store states, besides its kind and span: the figures.
+/// The columns of `activity` a health store states, besides its kind and span: the figures.
 pub const MEASURES: [&str; 6] = [
     "recorded_by",
     "moving_s",

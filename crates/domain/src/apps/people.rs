@@ -484,9 +484,9 @@ pub const RECENT_TOUCHES: Read<RecentTouch> = read(
         sql: "SELECT t.id AS id, t.starts AS starts, t.notes AS notes, k.title AS kind_title, \
                      x.to_id AS person_id, pe.title AS person_name \
               FROM activity t INDEXED BY activity_by_start \
-              JOIN entity te ON te.id = t.id \
               CROSS JOIN edge x ON x.from_id = t.id AND x.rel = 'with' \
-              JOIN entity pe ON pe.id = x.to_id \
+              CROSS JOIN entity te ON te.id = t.id \
+              CROSS JOIN entity pe ON pe.id = x.to_id \
               LEFT JOIN entity k ON k.id = t.type_id \
               WHERE t.kind = 'touch' AND (t.starts, t.id) <= (:a, :b) AND (t.starts, t.id, x.to_id) < (:a, :b, :c) \
                 AND te.deleted_at IS NULL AND pe.kind = 'person' AND pe.deleted_at IS NULL \

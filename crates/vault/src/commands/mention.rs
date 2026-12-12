@@ -1087,21 +1087,19 @@ mod year_three {
                     "mentions": [{ "title": "Person 8", "id": twin }] }),
         );
         assert!(pinned <= b + 6, "{pinned} against {b}");
-        let held: Vec<(Option<Vec<u8>>, Option<Vec<u8>>)> = big
+        let held: Vec<Option<Vec<u8>>> = big
             .vault
             .read(|c| {
                 Ok(
-                    c.prepare("SELECT to_id, pin_id FROM resolved_mention WHERE source_id = ?1")?
-                        .query_map([crate::id::parse_id_bytes(&big.notes[2])?], |r| {
-                            Ok((r.get(0)?, r.get(1)?))
-                        })?
+                    c.prepare("SELECT pin_id FROM resolved_mention WHERE source_id = ?1")?
+                        .query_map([crate::id::parse_id_bytes(&big.notes[2])?], |r| r.get(0))?
                         .collect::<rusqlite::Result<_>>()?,
                 )
             })
             .expect("rows");
         assert_eq!(held.len(), 1, "two Person 8s, one row: {held:?}");
         assert_eq!(
-            held[0].1.as_deref(),
+            held[0].as_deref(),
             Some(crate::id::parse_id_bytes(&twin).unwrap().as_slice())
         );
     }
