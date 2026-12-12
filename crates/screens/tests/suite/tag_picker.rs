@@ -41,7 +41,10 @@ fn typing_filters_the_tags_and_offers_create_only_when_no_tag_is_the_word() {
     ));
     let text = rendered(&shown);
     assert!(text.contains("Café") && !text.contains("work"), "{text}");
-    assert!(!text.contains("Create “"), "one tag, however it is spelt: {text}");
+    assert!(
+        !text.contains("Create “"),
+        "one tag, however it is spelt: {text}"
+    );
 
     let shown = last(send(
         &handle,
@@ -63,17 +66,19 @@ fn typing_filters_the_tags_and_offers_create_only_when_no_tag_is_the_word() {
 }
 
 fn trigger(trigger: &str, query: &str) -> centraid_api_proto::core_v1::room_event::Kind {
-    centraid_api_proto::core_v1::room_event::Kind::Canvas(centraid_api_proto::core_v1::RoomCanvasEvent {
-        selector_id: "editor".to_owned(),
-        kind: Some(
-            centraid_api_proto::core_v1::room_canvas_event::Kind::NoteTrigger(
-                centraid_api_proto::core_v1::RoomNoteTriggered {
-                    trigger: trigger.to_owned(),
-                    query: query.to_owned(),
-                },
+    centraid_api_proto::core_v1::room_event::Kind::Canvas(
+        centraid_api_proto::core_v1::RoomCanvasEvent {
+            selector_id: "editor".to_owned(),
+            kind: Some(
+                centraid_api_proto::core_v1::room_canvas_event::Kind::NoteTrigger(
+                    centraid_api_proto::core_v1::RoomNoteTriggered {
+                        trigger: trigger.to_owned(),
+                        query: query.to_owned(),
+                    },
+                ),
             ),
-        ),
-    })
+        },
+    )
 }
 
 #[test]

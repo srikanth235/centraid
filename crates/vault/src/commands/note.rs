@@ -1131,10 +1131,9 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
                 .query_row("SELECT date(?1) IS ?1", [day], |row| row.get(0))
                 .unwrap_or(false)
         });
-        let body = note
-            .tags
-            .iter()
-            .fold(note.body.clone(), |body, tag| inline_tag::with_tag(&body, tag));
+        let body = note.tags.iter().fold(note.body.clone(), |body, tag| {
+            inline_tag::with_tag(&body, tag)
+        });
         let id = found(
             ctx,
             &Founding {

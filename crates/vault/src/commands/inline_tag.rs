@@ -108,7 +108,10 @@ pub fn written(label: &str) -> String {
 #[must_use]
 pub fn with_tag(body: &str, label: &str) -> String {
     let key = fold_label(label);
-    if spans(body).iter().any(|span| fold_label(&span.label) == key) {
+    if spans(body)
+        .iter()
+        .any(|span| fold_label(&span.label) == key)
+    {
         return body.to_owned();
     }
     let tag = format!("#{}", written(label));
@@ -157,7 +160,10 @@ mod tests {
 
     #[test]
     fn a_hash_and_a_space_is_a_heading_and_a_hash_and_a_letter_is_a_tag() {
-        assert_eq!(labels("# Heading\nbody #work and #Road-trip"), ["work", "Road-trip"]);
+        assert_eq!(
+            labels("# Heading\nbody #work and #Road-trip"),
+            ["work", "Road-trip"]
+        );
         assert!(labels("# Heading\n#1 and a#b and `#code`").is_empty());
         assert!(labels("```\n#fenced\n```").is_empty());
     }
@@ -168,6 +174,9 @@ mod tests {
         assert_eq!(with_tag("Hello\n\n#a", "b"), "Hello\n\n#a #b");
         assert_eq!(with_tag("Hello #work", "WORK"), "Hello #work");
         assert_eq!(retag("a #work b\n#Work", "work", None), "a b");
-        assert_eq!(retag("a #work b", "work", Some("job done")), "a #job-done b");
+        assert_eq!(
+            retag("a #work b", "work", Some("job done")),
+            "a #job-done b"
+        );
     }
 }

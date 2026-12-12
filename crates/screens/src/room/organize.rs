@@ -268,27 +268,28 @@ impl RoomScreen for Organizer {
 
         if kinds.iter().all(|kind| can_tag(kind)) {
             let search = form::form(
-                vec![form::text(
-                    &mut b.sel,
-                    &mut b.ui.fields,
-                    "tag-search",
-                    &shared::find_or_create_tag(EN),
-                    wire::RoomTextKind::Line,
-                    "",
-                    120,
-                )
-                .build()],
+                vec![
+                    form::text(
+                        &mut b.sel,
+                        &mut b.ui.fields,
+                        "tag-search",
+                        &shared::find_or_create_tag(EN),
+                        wire::RoomTextKind::Line,
+                        "",
+                        120,
+                    )
+                    .build(),
+                ],
                 Vec::new(),
                 form::Save::None,
             );
-            let typed = b
-                .ui
-                .fields
-                .value("tag-search")
-                .unwrap_or_default()
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ");
+            let typed =
+                b.ui.fields
+                    .value("tag-search")
+                    .unwrap_or_default()
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ");
             let wanted = fold_label(&typed);
             let mut worn: Vec<BTreeSet<String>> = Vec::new();
             for id in &self.ids {

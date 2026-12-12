@@ -239,7 +239,11 @@ fn front_tags(front: &str) -> Vec<String> {
                     out.extend(tags.into_iter().map(|tag| super::inline_tag::clean(&tag)));
                 } else {
                     let value = value.trim_start_matches('[').trim_end_matches(']');
-                    out.extend(value.split(',').map(|tag| super::inline_tag::clean(unquote(tag))));
+                    out.extend(
+                        value
+                            .split(',')
+                            .map(|tag| super::inline_tag::clean(unquote(tag))),
+                    );
                 }
             }
         } else if in_list && let Some(item) = line.trim().strip_prefix('-') {

@@ -2286,16 +2286,13 @@ impl RoomScreen for NoteEditor {
             }
         }
 
-        let mut suggest = self
-            .trigger
-            .clone()
-            .map(|(trig, query)| {
-                if trig == "#" {
-                    super::mention::tag_sheet(b, query)
-                } else {
-                    super::mention::sheet(b, "suggest", trig, query)
-                }
-            });
+        let mut suggest = self.trigger.clone().map(|(trig, query)| {
+            if trig == "#" {
+                super::mention::tag_sheet(b, query)
+            } else {
+                super::mention::sheet(b, "suggest", trig, query)
+            }
+        });
         if let (Some(sheet), Some(own)) = (suggest.as_mut(), self.id.as_deref()) {
             sheet
                 .candidates

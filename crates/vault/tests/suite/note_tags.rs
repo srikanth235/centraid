@@ -29,9 +29,15 @@ fn saving_a_note_makes_its_tags_the_hash_tags_of_its_text() {
     let w = World::new("note_tags_sync");
     let id = note(&w, "# Plan\nfor #Work and #road-trip");
     assert_eq!(tags_of(&w, &id), ["Work", "road-trip"]);
-    w.ok("note.edit", json!({ "id": &id, "body": "# Plan\nfor #work" }));
+    w.ok(
+        "note.edit",
+        json!({ "id": &id, "body": "# Plan\nfor #work" }),
+    );
     assert_eq!(tags_of(&w, &id), ["Work"], "one word, whatever its case");
-    w.ok("note.edit", json!({ "id": &id, "body": "# Plan #1\nno tags" }));
+    w.ok(
+        "note.edit",
+        json!({ "id": &id, "body": "# Plan #1\nno tags" }),
+    );
     assert!(tags_of(&w, &id).is_empty(), "a heading is not a tag");
 }
 
