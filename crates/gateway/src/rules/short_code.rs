@@ -1,7 +1,9 @@
 //! Universal 8-character Crockford Base32 short pairing codes (`XXXX-XXXX`).
 //!
 //! A 40-bit random secret encodes as 8 Crockford Base32 symbols (`ABCD-EFGH`).
-//! From those 5 bytes both ends deterministically derive:
+//! The 5 bytes are first stretched with Argon2id (`STRETCH_*`): a 40-bit secret is otherwise
+//! guessable offline by anyone who sees the published packet. From the stretched key both ends
+//! deterministically derive:
 //! - an Ed25519 signing seed whose public key is the Pkarr rendezvous address,
 //! - an XChaCha20-Poly1305 encryption key, and
 //! - a deterministic 24-byte nonce bound to the rendezvous public key (each
@@ -9,6 +11,9 @@
 
 use core::fmt;
 use core::str::FromStr;
+use std::sync::{Mutex, PoisonError};
+
+use argon2::{Algorithm, Argon2, Params, Version};
 
 use chacha20poly1305::aead::{Aead as _, KeyInit as _, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
@@ -18,6 +23,31 @@ use crate::rules::payload::{PairPayload, PayloadError};
 
 /// Wire prefix for a sealed short-code pairing payload.
 pub const SHORT_CODE_MAGIC: &[u8; 3] = b"CP1";
+
+const STRETCH_SALT: &[u8] = b"centraid pair v2 argon2id salt";
+/// Argon2id memory in KiB (64 MiB), passes and lanes. About 0.3 s on a mid-range phone.
+pub const STRETCH_MEMORY_KIB: u32 = 65_536;
+pub const STRETCH_PASSES: u32 = 3;
+pub const STRETCH_LANES: u32 = 1;
+
+static LAST_STRETCH: Mutex<Option<([u8; 5], [u8; 32])>> = Mutex::new(None);
+
+fn stretch(code: &[u8; 5]) -> [u8; 32] {
+    let mut last = LAST_STRETCH.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((cached, key)) = *last
+        && cached == *code
+    {
+        return key;
+    }
+    let params = Params::new(STRETCH_MEMORY_KIB, STRETCH_PASSES, STRETCH_LANES, Some(32))
+        .expect("fixed Argon2id parameters are valid");
+    let mut key = [0_u8; 32];
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
+        .hash_password_into(code, STRETCH_SALT, &mut key)
+        .expect("fixed Argon2id parameters and a 5-byte input never fail");
+    *last = Some((*code, key));
+    key
+}
 
 const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const SIGN_CTX: &str = "centraid pair v1 rendezvous sign";
@@ -114,7 +144,7 @@ impl ShortCode {
     /// address for this short code.
     #[must_use]
     pub fn rendezvous_sign_seed(&self) -> [u8; 32] {
-        blake3::derive_key(SIGN_CTX, &self.0)
+        blake3::derive_key(SIGN_CTX, &stretch(&self.0))
     }
 
     /// The 32-byte Ed25519 verifying key (Pkarr public key) for this code.
@@ -128,7 +158,7 @@ impl ShortCode {
     /// The 32-byte XChaCha20-Poly1305 key protecting the rendezvous payload.
     #[must_use]
     pub fn rendezvous_enc_key(&self) -> [u8; 32] {
-        blake3::derive_key(ENC_CTX, &self.0)
+        blake3::derive_key(ENC_CTX, &stretch(&self.0))
     }
 
     /// Deterministic 24-byte XChaCha20-Poly1305 nonce derived from the
@@ -325,6 +355,26 @@ mod tests {
         assert_eq!(
             code.open_pair_payload(b"XX1short"),
             Err(ShortCodeError::MalformedEnvelope)
+        );
+    }
+
+    #[test]
+    fn the_stretch_is_deterministic_and_matches_its_known_answer() {
+        let code = ShortCode::generate([0x01, 0x23, 0x45, 0x67, 0x89]);
+        let again = ShortCode::generate([0x01, 0x23, 0x45, 0x67, 0x89]);
+        assert_eq!(code.rendezvous_public_key(), again.rendezvous_public_key());
+        assert_eq!(code.rendezvous_enc_key(), again.rendezvous_enc_key());
+        assert_ne!(
+            code.rendezvous_public_key(),
+            ShortCode::generate([0x01, 0x23, 0x45, 0x67, 0x8a]).rendezvous_public_key()
+        );
+        assert_eq!(
+            hex::encode(code.rendezvous_public_key()),
+            "78a6ec49f43faf2fef0d5dfbc031cbfcf016061036c1660ba1ddf6942c5938d4"
+        );
+        assert_eq!(
+            hex::encode(code.rendezvous_enc_key()),
+            "ca832052d70f61aa2686e13bbafa2fd43aa7f4b2363cb7670a60f4296d69fa61"
         );
     }
 
