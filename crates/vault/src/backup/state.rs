@@ -489,10 +489,6 @@ impl DeviceState {
             .transpose()
     }
 
-    pub fn gateways(&self) -> Result<Vec<Gateway>> {
-        Ok(self.paired_gateway()?.into_iter().collect())
-    }
-
     pub fn remove_gateway(&self, gateway_id: &str) -> Result<()> {
         self.transaction(|state| {
             state
@@ -697,34 +693,22 @@ impl DeviceState {
         Ok(out)
     }
 
-    pub fn gateway_notes(&self, gateway_id: &str) -> Result<GatewayNotesRecord> {
-        let row = self
-            .connection
-            .query_row(
-                "SELECT collected_ms, held_count, held_purge_at_ms, refusal_code, damaged_flag,
-                        sample_checked, sample_of, manifest_unreadable
-                 FROM gateway WHERE gateway_id = ?1",
-                [gateway_id],
-                |row| {
-                    Ok(GatewayNotesRecord {
-                        collected_ms: unsigned(row.get(0)?),
-                        held_count: unsigned(row.get(1)?),
-                        held_purge_at_ms: row.get(2)?,
-                        refusal_code: row
-                            .get::<_, Option<i64>>(3)?
-                            .map(|code| i32::try_from(code).unwrap_or(i32::MAX)),
-                        damaged: row.get::<_, i64>(4)? != 0,
-                        sample_checked: unsigned(row.get(5)?),
-                        sample_of: unsigned(row.get(6)?),
-                        manifest_unreadable: row.get::<_, i64>(7)? != 0,
-                    })
-                },
-            )
-            .optional()?;
-        Ok(row.unwrap_or_default())
+    pub fn update_gateway_notes(
+        &self,
+        gateway_id: &str,
+        change: impl FnOnce(&mut GatewayNotesRecord),
+    ) -> Result<()> {
+        self.transaction(|state| {
+            let mut notes = state
+                .gateway(gateway_id)?
+                .ok_or_else(|| invariant("cannot update notes for an unpaired gateway"))?
+                .notes;
+            change(&mut notes);
+            state.set_gateway_notes(gateway_id, &notes)
+        })
     }
 
-    pub fn set_gateway_notes(&self, gateway_id: &str, notes: &GatewayNotesRecord) -> Result<()> {
+    fn set_gateway_notes(&self, gateway_id: &str, notes: &GatewayNotesRecord) -> Result<()> {
         self.connection.execute(
             "UPDATE gateway SET
                 collected_ms = ?2,

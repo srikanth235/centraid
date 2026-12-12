@@ -128,6 +128,31 @@ fn not_run(destination: &Destination, why: NotRun) -> wire::DeviceCheck {
     }
 }
 
+pub(crate) fn skipped(
+    request: &wire::CheckBackupRequest,
+    paired: Option<&Destination>,
+    reason: NotRun,
+) -> wire::CheckBackupResponse {
+    let device = match paired {
+        Some(destination)
+            if request.gateway_id.is_empty() || destination.gateway_id == request.gateway_id =>
+        {
+            not_run(destination, reason)
+        }
+        _ if !request.gateway_id.is_empty() => wire::DeviceCheck {
+            gateway_id: request.gateway_id.clone(),
+            verdict: Verdict::NotRun as i32,
+            not_run: NotRun::NotPaired as i32,
+            ..Default::default()
+        },
+        _ => return wire::CheckBackupResponse::default(),
+    };
+    wire::CheckBackupResponse {
+        devices: vec![device],
+        progress: None,
+    }
+}
+
 /// Check the paired gateway if it matches the request.
 ///
 /// # Errors
@@ -149,7 +174,7 @@ pub(crate) fn run(
         .map_err(plane_error)?
         .filter(|d| request.gateway_id.is_empty() || d.gateway_id == request.gateway_id)
     else {
-        return Ok(wire::CheckBackupResponse::default());
+        return Ok(skipped(request, None, NotRun::NotPaired));
     };
     ledger
         .clear_check(&destination.gateway_id)
@@ -183,6 +208,12 @@ pub(crate) fn run(
         }
         .one(&destination);
         progress.end();
+        // Page writes are provisional until the whole check succeeds.
+        if !matches!(&checked, Ok(device) if device.verdict == Verdict::Opens as i32) {
+            ledger
+                .clear_check(&destination.gateway_id)
+                .map_err(plane_error)?;
+        }
         match checked {
             Ok(device) => device,
             Err(CoreError::Cancelled { .. }) => not_run(&destination, NotRun::Stopped),

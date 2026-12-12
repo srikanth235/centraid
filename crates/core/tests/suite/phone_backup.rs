@@ -1221,6 +1221,13 @@ fn revoked_token_stops_with_pair_again_and_persists_across_restart() {
     assert_eq!(first.stopped, wire::DrainStop::Empty as i32, "{first:?}");
     assert_eq!(tokens(&home), 1);
 
+    // A previous refusal must not hide the new pairing requirement.
+    state(phone.path())
+        .update_gateway_notes(&id, |notes| {
+            notes.refusal_code = Some(wire::WaitReason::TooLarge as i32)
+        })
+        .unwrap();
+
     // Revoke this phone's token on the gateway.
     home.spawned
         .shared()

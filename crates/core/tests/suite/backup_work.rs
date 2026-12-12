@@ -417,7 +417,11 @@ fn a_quiet_records_only_wake_reuses_its_checkpoint_and_flushes_the_next_edit() {
     pair(&phone, &home);
     drain(&phone, at_home());
     let path = phone.path().to_owned();
-    let checkpoint = state(&path).gateways().expect("gateway").remove(0).conf;
+    let checkpoint = state(&path)
+        .paired_gateway()
+        .expect("ledger")
+        .expect("paired gateway")
+        .conf;
     phone.close();
     drop(phone);
     let phone = reopen(&path);
@@ -430,7 +434,11 @@ fn a_quiet_records_only_wake_reuses_its_checkpoint_and_flushes_the_next_edit() {
     assert!(wake.acked_at_ms.is_some());
     assert_eq!(phone.walks_taken(), (0, 0));
     assert_eq!(
-        state(&path).gateways().expect("gateway").remove(0).conf,
+        state(&path)
+            .paired_gateway()
+            .expect("ledger")
+            .expect("paired gateway")
+            .conf,
         checkpoint
     );
     command(
@@ -494,7 +502,10 @@ fn an_edit_after_a_recent_snapshot_is_acknowledged_without_a_settle_gap() {
     pair(&phone, &home);
     drain(&phone, at_home());
     let ledger = state(phone.path());
-    let baseline = ledger.gateways().expect("gateway").remove(0);
+    let baseline = ledger
+        .paired_gateway()
+        .expect("ledger")
+        .expect("paired gateway");
     let first = baseline.acked_writes;
     let first_root = baseline.conf.expect("first checkpoint").0;
     let first_nodes = ledger.node_count().expect("cached nodes");
@@ -522,7 +533,10 @@ fn an_edit_after_a_recent_snapshot_is_acknowledged_without_a_settle_gap() {
         },
     );
     assert!(pass.acked_at_ms.is_some());
-    let gateway = state(phone.path()).gateways().expect("gateway").remove(0);
+    let gateway = state(phone.path())
+        .paired_gateway()
+        .expect("ledger")
+        .expect("paired gateway");
     let writes = phone
         .with_vault(|vault| Ok(vault.read(centraid_vault::clock::writes_and_written_at)?.0))
         .expect("writes");

@@ -1290,9 +1290,12 @@ fn a_second_gateway_is_refused_without_changing_the_first_pairing() {
         T0,
     );
     assert!(rig.state.add_gateway(&other).is_err());
-    let gateways = rig.state.gateways().expect("gateways");
-    assert_eq!(gateways.len(), 1);
-    assert_eq!(gateways[0].gateway_id, store.gateway_id());
+    let gateway = rig
+        .state
+        .paired_gateway()
+        .expect("ledger")
+        .expect("paired gateway");
+    assert_eq!(gateway.gateway_id, store.gateway_id());
 }
 
 #[test]

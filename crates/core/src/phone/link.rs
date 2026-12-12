@@ -832,14 +832,15 @@ pub struct Reached {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Unreached {
+pub enum ConnectionFailure {
     Silent,
     Untrusted,
     TooOld,
     PairAgain,
+    Refused,
 }
 
-pub type ConnectionOutcome = std::result::Result<Reached, Unreached>;
+pub type ConnectionOutcome = std::result::Result<Reached, ConnectionFailure>;
 
 pub const REACH_CAP: std::time::Duration = std::time::Duration::from_secs(12);
 
@@ -861,30 +862,15 @@ pub fn reach(
         .map_err(super::plane_error)?
         .filter(|gateway| gateway.reach != Reach::Moved)
     else {
-        return Ok(Err(Unreached::Silent));
+        return Ok(Err(ConnectionFailure::Silent));
     };
     let store = if let Some(token) = tokens.get(&gateway.gateway_id) {
         GatewayStore::for_gateway(&gateway, *token, identity, runtime)?
-    } else if gateway.claim_owed {
-        let gw_id = gateway_of(&gateway.gateway_id)?;
-        GatewayStore::over(
-            Client::first_contact(&Destination {
-                gateway_id: gw_id,
-                relay_url: gateway.relay_url.clone(),
-                addrs: gateway.addrs.clone(),
-                custom_relay: gateway.relay_custom,
-            }),
-            identity,
-            gateway.gateway_id.clone(),
-            gateway.epoch,
-            gateway.generation,
-            runtime,
-        )?
     } else {
         state
             .set_reach(&gateway.gateway_id, Reach::PairAgain, None, super::now_ms())
             .map_err(super::plane_error)?;
-        return Ok(Err(Unreached::PairAgain));
+        return Ok(Err(ConnectionFailure::PairAgain));
     };
     let answer = runtime.block_on(probe(store.probe(), REACH_CAP));
     match answer {
@@ -892,9 +878,7 @@ pub fn reach(
             time_ms,
             incarnation,
         } => {
-            if tokens.contains_key(&gateway.gateway_id)
-                && let Err(error) = state.observe_gateway_store(&store, &incarnation)
-            {
+            if let Err(error) = state.observe_gateway_store(&store, &incarnation) {
                 if matches!(
                     &error,
                     centraid_vault::backup::PlaneError::Store(StoreError::Refused(
@@ -904,7 +888,7 @@ pub fn reach(
                     state
                         .set_reach(&gateway.gateway_id, Reach::PairAgain, None, super::now_ms())
                         .map_err(super::plane_error)?;
-                    return Ok(Err(Unreached::PairAgain));
+                    return Ok(Err(ConnectionFailure::PairAgain));
                 }
                 if let centraid_vault::backup::PlaneError::Store(StoreError::Moved { epoch }) =
                     &error
@@ -937,14 +921,14 @@ pub fn reach(
             state
                 .set_reach(&gateway.gateway_id, Reach::Untrusted, None, super::now_ms())
                 .map_err(super::plane_error)?;
-            Ok(Err(Unreached::Untrusted))
+            Ok(Err(ConnectionFailure::Untrusted))
         }
         Probe::Old => {
             // "UPDATE YOUR GATEWAY": its own word, never folded into unreachable.
             state
                 .set_reach(&gateway.gateway_id, Reach::TooOld, None, super::now_ms())
                 .map_err(super::plane_error)?;
-            Ok(Err(Unreached::TooOld))
+            Ok(Err(ConnectionFailure::TooOld))
         }
         Probe::Silent => {
             tracing::debug!(gateway = %gateway.gateway_id, "a paired gateway did not answer");
@@ -956,7 +940,7 @@ pub fn reach(
                     super::now_ms(),
                 )
                 .map_err(super::plane_error)?;
-            Ok(Err(Unreached::Silent))
+            Ok(Err(ConnectionFailure::Silent))
         }
     }
 }

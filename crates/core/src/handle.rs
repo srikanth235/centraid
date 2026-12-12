@@ -2762,7 +2762,16 @@ impl HandleState {
         self.check_progress.reset();
         if self.draining.load(Ordering::SeqCst) || self.staging.backup_stream_open() {
             self.checking.store(false, Ordering::SeqCst);
-            return Ok(self.check_refused(request, wire::device_check::NotRun::BackupRunning));
+            let paired = self
+                .plane
+                .state()?
+                .paired_gateway()
+                .map_err(crate::phone::plane_error)?;
+            return Ok(crate::phone::check::skipped(
+                request,
+                paired.as_ref(),
+                wire::device_check::NotRun::BackupRunning,
+            ));
         }
         let answer = self.runtime_handle().and_then(|runtime| {
             crate::phone::check::run(
@@ -2830,33 +2839,6 @@ impl HandleState {
     #[must_use]
     pub fn check_was_asked_to_stop(&self) -> bool {
         self.check_progress.stop_asked()
-    }
-
-    /// Every device the check would have visited, not run for `why`.
-    fn check_refused(
-        &self,
-        request: &wire::CheckBackupRequest,
-        why: wire::device_check::NotRun,
-    ) -> wire::CheckBackupResponse {
-        let devices = self
-            .plane
-            .state()
-            .and_then(|ledger| ledger.paired_gateway().map_err(crate::phone::plane_error))
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|d| request.gateway_id.is_empty() || d.gateway_id == request.gateway_id)
-            .map(|d| wire::DeviceCheck {
-                gateway_id: d.gateway_id,
-                label: d.label,
-                verdict: wire::device_check::Verdict::NotRun as i32,
-                not_run: why as i32,
-                ..Default::default()
-            })
-            .collect();
-        wire::CheckBackupResponse {
-            devices,
-            progress: None,
-        }
     }
 
     /// One pass, one at a time.

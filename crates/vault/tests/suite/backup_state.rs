@@ -552,11 +552,20 @@ fn gateway_relay_fields_round_trip_and_update_on_re_pair() {
 #[test]
 fn gateway_notes_and_dirty_ranges_round_trip() {
     let (_dir, state) = open();
-    assert_eq!(
-        state.gateway_notes(GATEWAY).expect("default"),
-        GatewayNotesRecord::default()
+    assert!(
+        state
+            .update_gateway_notes(GATEWAY, |notes| notes.damaged = true)
+            .is_err()
     );
     state.add_gateway(&paired(GATEWAY, 1)).expect("pairs");
+    let stored = || {
+        state
+            .paired_gateway()
+            .expect("reads")
+            .expect("paired")
+            .notes
+    };
+    assert_eq!(stored(), GatewayNotesRecord::default());
     let notes = GatewayNotesRecord {
         collected_ms: 123_456,
         held_count: 7,
@@ -568,19 +577,11 @@ fn gateway_notes_and_dirty_ranges_round_trip() {
         manifest_unreadable: true,
     };
     state
-        .set_gateway_notes(GATEWAY, &notes)
+        .update_gateway_notes(GATEWAY, |current| *current = notes)
         .expect("sets notes");
-    assert_eq!(state.gateway_notes(GATEWAY).expect("reads notes"), notes);
-    assert_eq!(
-        state
-            .gateway(GATEWAY)
-            .expect("gateway")
-            .expect("there")
-            .notes,
-        notes
-    );
+    assert_eq!(stored(), notes);
     state.add_gateway(&paired(GATEWAY, 1)).expect("re-adds");
-    assert_eq!(state.gateway_notes(GATEWAY).expect("kept"), notes);
+    assert_eq!(stored(), notes);
 
     assert!(state.dirty_ranges().expect("empty").is_empty());
     state.add_dirty_ranges([3_u64, 1], 1_000).expect("adds");

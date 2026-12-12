@@ -101,45 +101,6 @@ impl Keyring {
     }
 }
 
-/// What a pass learned of one gateway that the status draws without dialling (#1191): the
-/// deletes it is holding, the last read-back, whether a kept manifest could not be read.
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct GatewayNotes {
-    pub held_count: u32,
-    /// The earliest purge among the holds, on the gateway's clock; 0 when none is held.
-    pub held_purge_at_ms: i64,
-    pub sample_checked: u32,
-    pub sample_of: u32,
-    pub manifest_unreadable: bool,
-    /// When retention last collected there, on the phone's clock; 0 until the gateway was first
-    /// seen by a pass.
-    pub collected_ms: u64,
-    /// Why the last pass stopped at this gateway when it refused (its disk is full, an object
-    /// too large, another code): the reason the status names, until a pass is not refused there.
-    pub refusal: Option<wire::WaitReason>,
-    /// Whether the last read-back found missing or damaged chunks at this gateway, until a clean
-    /// repair or clean read-back clears it.
-    pub damaged: bool,
-}
-
-impl From<&centraid_vault::backup::state::GatewayNotesRecord> for GatewayNotes {
-    fn from(rec: &centraid_vault::backup::state::GatewayNotesRecord) -> Self {
-        Self {
-            collected_ms: rec.collected_ms,
-            held_count: u32::try_from(rec.held_count).unwrap_or(u32::MAX),
-            held_purge_at_ms: rec.held_purge_at_ms.unwrap_or(0),
-            refusal: rec
-                .refusal_code
-                .and_then(|c| wire::WaitReason::try_from(c).ok())
-                .filter(|r| *r != wire::WaitReason::Unspecified),
-            damaged: rec.damaged,
-            sample_checked: u32::try_from(rec.sample_checked).unwrap_or(u32::MAX),
-            sample_of: u32::try_from(rec.sample_of).unwrap_or(u32::MAX),
-            manifest_unreadable: rec.manifest_unreadable,
-        }
-    }
-}
-
 #[derive(Debug)]
 pub struct Plane {
     vault_file: PathBuf,
@@ -160,8 +121,6 @@ pub struct Plane {
     /// A snapshot something asked for that no pass has taken yet: the shell, or a library item
     /// whose chunks were just sealed (the tree lists them only in the next snapshot).
     snapshot_owed: std::sync::atomic::AtomicBool,
-    /// What the last pass learned of each gateway that the status shows and does not dial for.
-    notes: std::sync::Mutex<BTreeMap<String, GatewayNotes>>,
     /// Whether an unlocked snapshot is actively running in this process, so in-process writes
     /// skip `fold_wal_if_oversized` while the snapshot pins the WAL.
     snapshot_in_flight: std::sync::atomic::AtomicBool,
@@ -183,7 +142,6 @@ impl Plane {
             tokens: std::sync::Mutex::new(link::Tokens::new()),
             conditions: std::sync::Mutex::new(None),
             snapshot_owed: std::sync::atomic::AtomicBool::new(false),
-            notes: std::sync::Mutex::new(BTreeMap::new()),
             snapshot_in_flight: std::sync::atomic::AtomicBool::new(false),
             snapshot_wait: std::sync::Mutex::new(()),
             snapshot_ready: std::sync::Condvar::new(),
@@ -218,47 +176,6 @@ impl Plane {
             .conditions
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    /// What the last pass learned of `gateway_id`.
-    pub(crate) fn notes(&self, gateway_id: &str) -> GatewayNotes {
-        if let Ok(state) = self.state()
-            && let Ok(rec) = state.gateway_notes(gateway_id)
-        {
-            return GatewayNotes::from(&rec);
-        }
-        self.notes
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(gateway_id)
-            .copied()
-            .unwrap_or_default()
-    }
-
-    /// Change what is known of `gateway_id`.
-    pub(crate) fn note(&self, gateway_id: &str, change: impl FnOnce(&mut GatewayNotes)) {
-        let mut current = self.notes(gateway_id);
-        change(&mut current);
-        self.notes
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(gateway_id.to_owned(), current);
-        if let Ok(state) = self.state() {
-            let _ = state.set_gateway_notes(
-                gateway_id,
-                &centraid_vault::backup::state::GatewayNotesRecord {
-                    collected_ms: current.collected_ms,
-                    held_count: u64::from(current.held_count),
-                    held_purge_at_ms: (current.held_purge_at_ms > 0)
-                        .then_some(current.held_purge_at_ms),
-                    refusal_code: current.refusal.map(|r| r as i32),
-                    damaged: current.damaged,
-                    sample_checked: u64::from(current.sample_checked),
-                    sample_of: u64::from(current.sample_of),
-                    manifest_unreadable: current.manifest_unreadable,
-                },
-            );
-        }
     }
 
     /// Whether a snapshot something asked for is still owed.
@@ -322,10 +239,6 @@ impl Plane {
 
     pub(crate) fn restored(&self, tokens: link::Tokens) {
         self.set_tokens(tokens);
-        self.notes
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clear();
         *self
             .conditions
             .lock()
@@ -898,10 +811,12 @@ pub fn undo_held(
             now_ms().saturating_add(UNDO_KEEP_MS),
         )
         .map_err(plane_error)?;
-    plane.note(&row.gateway_id, |notes| {
-        notes.held_count = 0;
-        notes.held_purge_at_ms = 0;
-    });
+    state
+        .update_gateway_notes(&row.gateway_id, |notes| {
+            notes.held_count = 0;
+            notes.held_purge_at_ms = None;
+        })
+        .map_err(plane_error)?;
     Ok(wire::UndoHeldResponse {
         restored: u32::try_from(restored).unwrap_or(u32::MAX),
     })
@@ -973,11 +888,6 @@ pub fn forget_destination(
     state
         .forget_gateway(&request.gateway_id)
         .map_err(plane_error)?;
-    plane
-        .notes
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .remove(&request.gateway_id);
     plane.set_snapshot_owed(true);
     if let Some(keyring) = keyring
         && let Some(slot) = destination.discovery_slot

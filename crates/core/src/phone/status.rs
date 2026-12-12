@@ -188,7 +188,7 @@ impl BackupHealth {
         } = self;
         let notes = destination
             .as_ref()
-            .map(|gateway| super::GatewayNotes::from(&gateway.notes))
+            .map(|gateway| gateway.notes)
             .unwrap_or_default();
         let frozen = destination
             .as_ref()
@@ -211,11 +211,11 @@ impl BackupHealth {
             .sum::<u64>();
         let held_bytes = counts.tiers.iter().map(|tier| tier.held_bytes).sum::<u64>();
         let pending = total.saturating_sub(held);
-        let refusal = notes.refusal.filter(|_| {
-            destination
-                .as_ref()
-                .is_some_and(|d| d.reach != Reach::Frozen)
-        });
+        let refusal = notes
+            .refusal_code
+            .and_then(|code| wire::WaitReason::try_from(code).ok())
+            .filter(|reason| *reason != wire::WaitReason::Unspecified)
+            .filter(|_| gateway.is_some_and(|d| d.reach == Reach::Ok));
         let reason = gateway
             .and_then(|gateway| refusal.or_else(|| wait_reason_of(gateway.reach)))
             .unwrap_or_else(|| {
@@ -318,11 +318,11 @@ impl BackupHealth {
             row.head_snapshot_ms = snapshot_ms;
             row.records_behind = writes.is_some_and(|writes| gateway.acked_writes < writes);
             row.rolled_back = gateway.regressed;
-            row.held_count = notes.held_count;
-            row.held_purge_at_ms = notes.held_purge_at_ms;
-            row.held_undoable = notes.held_count;
-            row.sample_checked = notes.sample_checked;
-            row.sample_of = notes.sample_of;
+            row.held_count = u32::try_from(notes.held_count).unwrap_or(u32::MAX);
+            row.held_purge_at_ms = notes.held_purge_at_ms.unwrap_or(0);
+            row.held_undoable = row.held_count;
+            row.sample_checked = u32::try_from(notes.sample_checked).unwrap_or(u32::MAX);
+            row.sample_of = u32::try_from(notes.sample_of).unwrap_or(u32::MAX);
             row.manifest_unreadable = notes.manifest_unreadable;
             row.reach_state = if refusal.is_some() {
                 wire::DestinationReach::Refused
