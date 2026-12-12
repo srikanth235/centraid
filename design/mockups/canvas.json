@@ -4017,22 +4017,6 @@
       "x": 2820,
       "y": 2320
     },
-    "PairDeviceText.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "2b · Pair with the full pairing text",
-      "w": 390,
-      "x": 1880,
-      "y": 2320
-    },
-    "PairDeviceTextDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "2b · Pair with the full pairing text · dark",
-      "w": 390,
-      "x": 1880,
-      "y": 2320
-    },
     "PartAttachments.dc.html": {
       "h": 800,
       "page": "parts",
@@ -7041,7 +7025,6 @@
     "BackupKeyMove.dc.html",
     "BackupDevice.dc.html",
     "PairDevice.dc.html",
-    "PairDeviceText.dc.html",
     "PairDeviceScan.dc.html",
     "PairDeviceFailed.dc.html",
     "PairDevicePaired.dc.html",

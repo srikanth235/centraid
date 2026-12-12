@@ -49,6 +49,8 @@ struct MachineTextField: View {
     /// The machine formats what is typed (a pairing code's hyphen and capitals): its answer replaces the
     /// text even while the field has focus.
     var reformats: Bool = false
+    /// Take focus, and the keyboard with it, as soon as the field appears.
+    var autofocus: Bool = false
     let onEdit: (String) -> Void
 
     @State private var typed = ""
@@ -63,6 +65,7 @@ struct MachineTextField: View {
             .onAppear {
                 echoes = TypedText(initial: value)
                 typed = value
+                if autofocus { focused = true }
             }
             .onChange(of: typed) { _, text in
                 if echoes.edited(next: text) { onEdit(text) }

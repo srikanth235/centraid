@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import centraid.core.v1.CourtyardMark
 import dev.centraid.android.kit.CourtyardMarkView
+import dev.centraid.android.kit.KitType
 import dev.centraid.android.kit.Surface
+import dev.centraid.android.kit.kitTextStyle
 import dev.centraid.android.kit.kitBorderedCard
 import dev.centraid.android.kit.motion
 import androidx.compose.foundation.clickable
@@ -36,6 +38,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.autofill.ContentDataType
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
@@ -63,6 +69,7 @@ import dev.centraid.android.kit.OutlineButton
 import dev.centraid.android.kit.appAccent
 import dev.centraid.android.kit.TypedText
 import dev.centraid.android.screens.words.WordsControls
+import dev.centraid.android.screens.words.WordsLink
 import dev.centraid.android.screens.words.WordsHead
 import dev.centraid.android.screens.words.WordsNotice
 import dev.centraid.android.screens.words.WordsPage
@@ -75,15 +82,14 @@ import dev.centraid.design.CentraidGeometry
 //
 // **THIS VIEW DECIDES NOTHING.** Every phase, sentence, label and whether a
 // control is enabled arrive in the state. What is the view's is what only a
-// platform can do: the two fields' keystrokes. Scan is an intent Rust turns
+// platform can do: the code field's keystrokes. Scan is an intent Rust turns
 // into the `ScanCode` effect (`CodeScanDoor`); what it reads goes back to Rust,
 // which pairs at once. The code is spent on first use and expires, so pasting
 // is allowed and the screen is not shielded.
 
 /**
- * WAITING/FAILED: the scan control, the pairing-code field, the quiet link to the full
- * pairing text field (`text_link_label`, the intent `TextOpened`) and that field once
- * `text_open`; PAIRING: a spinner;
+ * WAITING/FAILED: the command, the pairing-code field (the hero) and under the primary the quiet
+ * scan link; PAIRING: a spinner;
  * PAIRED: the safety number in its 12 groups of 5, to compare with the
  * gateway's terminal; NEEDS_WORDS: the door to the words (`words_label`, the
  * intent `WordsTapped`). [onDone] pops the page once Rust says it is `finished`.
@@ -102,9 +108,9 @@ internal fun PairLaptopPage(
         if (joined != null) {
             PairJoin(joined, state.joined_device)
         } else {
-            CentraidIcon("Monitor", centraidColor("text"), size = 32.dp)
+            CentraidIcon("Monitor", centraidColor("text"), size = 28.dp)
         }
-        WordsHead(state.title, state.body)
+        WordsHead(state.title, state.body, hero = true)
         // THE COMMAND TO RUN, drawn as the terminal line it is (PairDevice).
         if (state.command.isNotEmpty()) {
             Row(
@@ -120,47 +126,16 @@ internal fun PairLaptopPage(
                 Text(state.command, style = centraidType("mono"), color = Color.White)
             }
         }
-        if (state.payload_label.isNotEmpty()) {
-            PairField(
-                label = state.payload_label,
+        if (state.after_command.isNotEmpty()) {
+            Text(state.after_command, style = kitTextStyle(KitType.Row), color = Surface.body, modifier = Modifier.testTag("pair-after-command"))
+        }
+        if (state.code_slots > 0) {
+            PairCodeField(
                 value = state.payload,
-                placeholder = state.payload_placeholder,
-                multiline = false,
-                testTag = "pair-payload",
+                slots = state.code_slots,
+                label = state.payload_label,
             ) { text ->
                 onEvent(PairLaptopEvent(typed = PairLaptopEvent.PayloadTyped(text = text)))
-            }
-        }
-        if (state.text_link_label.isNotEmpty()) {
-            Box(
-                Modifier
-                    .heightIn(min = CentraidGeometry.TARGET_MIN_COARSE.dp)
-                    .clickable { onEvent(PairLaptopEvent(text_opened = PairLaptopEvent.TextOpened())) }
-                    .testTag("pair-text-link")
-                    .semantics { role = Role.Button },
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                Text(
-                    state.text_link_label,
-                    style = centraidType("small").copy(fontWeight = FontWeight.Medium),
-                    color = appAccent().text,
-                )
-            }
-        }
-        if (state.scan_label.isNotEmpty()) {
-            OutlineButton(label = state.scan_label, testTag = "pair-scan", modifier = Modifier.fillMaxWidth()) {
-                onEvent(PairLaptopEvent(scan = PairLaptopEvent.ScanTapped()))
-            }
-        }
-        if (state.text_open && state.text_label.isNotEmpty()) {
-            PairField(
-                label = state.text_label,
-                value = state.text,
-                placeholder = "",
-                multiline = true,
-                testTag = "pair-text",
-            ) { text ->
-                onEvent(PairLaptopEvent(text_typed = PairLaptopEvent.PayloadTyped(text = text)))
             }
         }
         if (state.safety_groups.isNotEmpty()) {
@@ -219,19 +194,29 @@ internal fun PairLaptopPage(
                 KitSpinner(state.progress)
             }
         }
-        // THE WORDS DOOR AND THE PRIMARY ARE ALTERNATIVES: one stack.
+        // THE PRIMARY, THEN THE QUIET WAYS ELSEWHERE: scan, the words door, the sheet's Cancel.
         ChoiceStack {
             WordsControls(
                 primary = state.primary_label,
                 primaryEnabled = state.primary_enabled,
-                secondary = state.secondary_label,
+                secondary = "",
                 prefix = "pair",
                 onPrimary = { onEvent(PairLaptopEvent(primary = PairLaptopEvent.Primary())) },
-                onSecondary = { onEvent(PairLaptopEvent(secondary = PairLaptopEvent.Secondary())) },
+                onSecondary = { },
             )
+            if (state.scan_label.isNotEmpty()) {
+                WordsLink(state.scan_label, testTag = "pair-scan") {
+                    onEvent(PairLaptopEvent(scan = PairLaptopEvent.ScanTapped()))
+                }
+            }
             if (state.words_label.isNotEmpty()) {
                 OutlineButton(label = state.words_label, testTag = "pair-words") {
                     onEvent(PairLaptopEvent(words = PairLaptopEvent.WordsTapped()))
+                }
+            }
+            if (state.secondary_label.isNotEmpty()) {
+                WordsLink(state.secondary_label, testTag = "pair-secondary", ink = Surface.meta) {
+                    onEvent(PairLaptopEvent(secondary = PairLaptopEvent.Secondary()))
                 }
             }
         }
@@ -280,76 +265,86 @@ private val JOIN_LINE = 40.dp
 private const val JOIN_LINE_MS = 360
 
 /**
- * ONE OF THE TWO PAIRING FIELDS, no autocorrect and no autofill. The code is a
- * single line in capitals; the full pairing text is a few monospaced lines.
- * Paste is allowed: the code is one-time.
+ * THE CODE, THE HERO OF THE PAGE: [slots] cells in two groups with a dash between, drawn over one
+ * invisible field that holds the keystrokes, no autocorrect and no autofill. Rust formats what is typed
+ * and what is pasted. The keyboard is up as the page opens. Paste is allowed: the code is one-time.
  */
 @Composable
-private fun PairField(
-    label: String,
+private fun PairCodeField(
     value: String,
-    placeholder: String,
-    multiline: Boolean,
-    testTag: String,
+    slots: Int,
+    label: String,
     onEdit: (String) -> Unit,
 ) {
     val text = remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
     val echoes = remember { TypedText(value) }
-    // A pairing field is opaque, including its whitespace. Keep the entire local
-    // TextFieldValue (caret/composition too) for every echo, unlike recovery-phrase cells
-    // whose spaces deliberately spread words. Only a genuinely new machine value replaces it.
-    (if (multiline) echoes.answer(value, shown = text.value.text) else echoes.answerFormatted(value, shown = text.value.text))?.let { adopted ->
+    echoes.answerFormatted(value, shown = text.value.text)?.let { adopted ->
         text.value = TextFieldValue(adopted, TextRange(adopted.length))
     }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(label, style = centraidType("small"), color = centraidColor("textSoft"), modifier = Modifier.clearAndSetSemantics { })
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = KitGeometry.ROW_MIN)
-                .border(KitGeometry.HAIRLINE, centraidColor("lineStrong"), RoundedCornerShape(KitGeometry.RADIUS))
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            BasicTextField(
-                value = text.value,
-                onValueChange = { next ->
-                    text.value = next
-                    if (echoes.edited(next.text)) onEdit(next.text)
-                },
-                singleLine = !multiline,
-                minLines = if (multiline) 2 else 1,
-                maxLines = if (multiline) 5 else 1,
-                keyboardOptions = KeyboardOptions(
-                    capitalization = if (multiline) KeyboardCapitalization.None else KeyboardCapitalization.Characters,
-                    autoCorrectEnabled = false,
-                    keyboardType = KeyboardType.Ascii,
-                    imeAction = if (multiline) ImeAction.Default else ImeAction.Done,
-                ),
-                textStyle = centraidType("mono").copy(color = centraidColor("text")),
-                cursorBrush = SolidColor(centraidColor("text")),
-                decorationBox = { field ->
-                    Box(contentAlignment = Alignment.CenterStart) {
-                        if (text.value.text.isEmpty() && placeholder.isNotEmpty()) {
-                            Text(
-                                placeholder,
-                                style = centraidType("mono"),
-                                color = centraidColor("textFaint"),
-                                modifier = Modifier.clearAndSetSemantics { },
-                            )
-                        }
-                        field()
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .revealWhenFocused()
-                    .testTag(testTag)
-                    .semantics {
-                        contentDescription = label
-                        contentDataType = ContentDataType.None
-                    },
-            )
-        }
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) {
+        focus.requestFocus()
+        keyboard?.show()
     }
+    val symbols = text.value.text.filter { it != '-' }
+    BasicTextField(
+        value = text.value,
+        onValueChange = { next ->
+            text.value = next
+            if (echoes.edited(next.text)) onEdit(next.text)
+        },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(
+            capitalization = KeyboardCapitalization.Characters,
+            autoCorrectEnabled = false,
+            keyboardType = KeyboardType.Ascii,
+            imeAction = ImeAction.Done,
+        ),
+        textStyle = centraidType("pairCode").copy(color = Color.Transparent),
+        cursorBrush = SolidColor(Color.Transparent),
+        decorationBox = { field ->
+            Row(
+                Modifier.fillMaxWidth().clearAndSetSemantics { },
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val next = minOf(symbols.length, slots - 1)
+                for (index in 0 until slots) {
+                    if (index > 0 && index % 4 == 0) {
+                        Text("\u2013", style = centraidType("pairCode"), color = centraidColor("textFaint"))
+                    }
+                    val active = index == next
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .heightIn(min = 56.dp)
+                            .background(Surface.card, RoundedCornerShape(KitGeometry.RADIUS))
+                            .border(
+                                if (active) 2.dp else KitGeometry.HAIRLINE,
+                                if (active) Surface.ink else centraidColor("lineStrong"),
+                                RoundedCornerShape(KitGeometry.RADIUS),
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            if (index < symbols.length) symbols[index].toString() else "",
+                            style = centraidType("pairCode"),
+                            color = Surface.ink,
+                        )
+                    }
+                }
+                Box(Modifier.size(1.dp).alpha(0f)) { field() }
+            }
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .focusRequester(focus)
+            .revealWhenFocused()
+            .testTag("pair-payload")
+            .semantics {
+                contentDescription = label
+                contentDataType = ContentDataType.None
+            },
+    )
 }

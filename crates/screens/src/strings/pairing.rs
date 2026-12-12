@@ -6,24 +6,19 @@
 catalog! {
     plain title = ("Pair with your backup device", "Pair with your backup device");
     plain ask = (
-        "Run “centraid-gateway pair” on your backup device, then type the 8-character code it shows.",
-        "Run “centraid-gateway pair” on your backup device, then type the 8-character code it shows."
+        "On your backup device, run:",
+        "On your backup device, run:"
     );
+    plain ask_after = ("Then type the code it shows.", "Then type the code it shows.");
     plain empty = (
         "Type the 8-character code from your backup device.",
         "Type the 8-character code from your backup device."
     );
     plain paste_label = ("Pairing code", "Pairing code");
     plain code_example = ("K7QM-4XPD", "K7QM-4XPD");
-    plain text_label = ("Pairing text", "Pairing text");
-    plain text_link = ("Paste the full pairing text instead", "Paste the full pairing text instead");
     plain code_malformed = (
         "That isn’t a pairing code. It is 8 letters and numbers, like K7QM-4XPD. Check it and type it again.",
         "That isn’t a pairing code. It is 8 letters and numbers, like K7QM-4XPD. Check it and type it again."
-    );
-    plain text_malformed = (
-        "That isn’t the pairing text. Copy all of it from your backup device and paste it here.",
-        "That isn’t the pairing text. Copy all of it from your backup device and paste it here."
     );
     plain scan = (
         "Scan a QR code instead",
@@ -37,7 +32,6 @@ catalog! {
     plain primary = ("Pair", "Pair");
     plain pairing = ("Pairing with your backup device…", "Pairing with your backup device…");
     plain paired_title = ("Check it’s your backup device", "Check it’s your backup device");
-    plain failed_title = ("Not paired", "Not paired");
     plain needs_words_title = ("Enter your recovery key first", "Enter your recovery key first");
     plain needs_words = (
         "This vault is open without your recovery key. Enter it, then pair.",
