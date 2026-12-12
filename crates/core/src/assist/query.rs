@@ -29,7 +29,7 @@ fn catalog(kind: &str) -> Result<&'static ChatKind, String> {
     compile::kind(kind).map_err(|e| e.0)
 }
 
-fn values(binds: &[Bind]) -> Vec<Value> {
+pub(super) fn values(binds: &[Bind]) -> Vec<Value> {
     binds
         .iter()
         .map(|b| match b {
@@ -498,6 +498,7 @@ fn query_rows(
             limit + CARD_CAP,
         )
         .map_err(|e| e.0)?;
+    let said = super::said::Said::new(tz, now_ms);
     let mut stmt = conn.prepare_cached(&page.sql).map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map(params_from_iter(values(&page.binds)), |row| {
@@ -508,7 +509,11 @@ fn query_rows(
                 _ => return Err(centraid_vault::rusqlite::Error::InvalidQuery),
             };
             let title: String = row.get(2)?;
-            let fact: Option<String> = row.get(3)?;
+            let fact = row.get::<_, Option<String>>(3)?.unwrap_or_default();
+            let words = said
+                .as_ref()
+                .map(|said| said.of(kind.id, &fact))
+                .unwrap_or_default();
             let id_str = if compile::key_is_id(kind) {
                 centraid_vault::id::format_id_bytes(&id).unwrap_or_default()
             } else {
@@ -520,7 +525,8 @@ fn query_rows(
                     key: hex::encode(&id),
                 },
                 card: Card::new(kind.app, kind.id, id_str, title)
-                    .subtitle(fact.unwrap_or_default()),
+                    .subtitle(fact)
+                    .said(words),
             })
         })
         .map_err(|e| e.to_string())?;
@@ -997,5 +1003,90 @@ mod tests {
         };
         assert_eq!(read(wanted), ["Buy eggs", "Buy milk"]);
         assert!(read(Vec::new()).is_empty());
+    }
+
+    #[test]
+    fn what_is_due_lists_the_latest_first_across_pages_and_the_starter_counts_the_same() {
+        use centraid_assist::ir::Handle;
+        use centraid_assist::state::SessionState;
+        const NOW: i64 = 1_797_141_600_000;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle = crate::Core::open(crate::CoreConfig::new(dir.path().join("vault.db")))
+            .expect("core opens");
+        handle
+            .with_vault(|vault| Ok(vault.found("Test", "Owner")?))
+            .expect("vault founded");
+        let door = handle.assist_door();
+        let days = [
+            "2026-12-13T10:00",
+            "2026-12-12",
+            "2026-12-11",
+            "2026-12-10",
+            "2026-12-09",
+            "2026-12-08",
+            "2026-12-07",
+            "2026-12-14",
+        ];
+        for day in days {
+            let call = vec![ActCall {
+                op: "task.add".to_owned(),
+                slots: BTreeMap::from([
+                    ("title".to_owned(), SlotValue::Text(day.to_owned())),
+                    ("due".to_owned(), SlotValue::Text(day.to_owned())),
+                ]),
+            }];
+            let preview = door.dry_run_savepoint(&call, "UTC").unwrap();
+            door.commit_pending(&preview.proposal, "UTC").unwrap();
+        }
+        let ask = |query: QueryCall, state: &SessionState| {
+            handle
+                .with_vault(|vault| {
+                    Ok(vault.read(|conn| Ok(super::run(conn, &query, state, "UTC", NOW)))?)
+                })
+                .unwrap()
+                .unwrap()
+        };
+        let mut state = SessionState::default();
+        let first = ask(
+            QueryCall {
+                kind: "task".to_owned(),
+                within: None,
+                exclude: Vec::new(),
+                filters: BTreeMap::from([
+                    ("status".to_owned(), SlotValue::Enum("open".to_owned())),
+                    (
+                        "due_before".to_owned(),
+                        SlotValue::Text("2026-12-14".to_owned()),
+                    ),
+                ]),
+                aggregate: None,
+                page: None,
+            },
+            &state,
+        );
+        let said: Vec<_> = first.cards.iter().map(|c| c.said.as_str()).collect();
+        assert_eq!(said[..2], ["due today at 10:00", "due yesterday"]);
+        let mut titles: Vec<_> = first.cards.iter().map(|c| c.title.clone()).collect();
+        let total = first.working_set.total_count;
+        let set = state.register_working_set(first.working_set);
+        let second = ask(
+            QueryCall {
+                kind: "page".to_owned(),
+                within: Some(Handle::Set(set)),
+                exclude: Vec::new(),
+                filters: BTreeMap::new(),
+                aggregate: None,
+                page: None,
+            },
+            &state,
+        );
+        titles.extend(second.cards.iter().map(|c| c.title.clone()));
+        assert_eq!(titles, days[..7]);
+        let starters = handle
+            .with_vault(|vault| {
+                Ok(vault.read(|conn| Ok(crate::assist::starters::starters(conn, NOW, "UTC")))?)
+            })
+            .unwrap();
+        assert_eq!(starters[0].meta, format!("{total} reminders"));
     }
 }

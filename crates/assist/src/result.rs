@@ -13,6 +13,8 @@ pub struct Card {
     pub title: String,
     pub subtitle: String,
     pub meta: String,
+    /// What an answer says after the title, in a member's words; never shown to the model.
+    pub said: String,
 }
 
 impl Card {
@@ -31,12 +33,19 @@ impl Card {
             title: title.into(),
             subtitle: String::new(),
             meta: String::new(),
+            said: String::new(),
         }
     }
 
     #[must_use]
     pub fn subtitle(mut self, subtitle: impl Into<String>) -> Self {
         self.subtitle = subtitle.into();
+        self
+    }
+
+    #[must_use]
+    pub fn said(mut self, said: impl Into<String>) -> Self {
+        self.said = said.into();
         self
     }
 

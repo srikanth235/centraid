@@ -4,9 +4,11 @@
 //! sleep data, and this month's spending when there is any. An app with nothing is skipped, and the
 //! gaps are filled from the general questions, with the app's name for the line under them.
 
-use centraid_domain::apps::{calendar, entity, health, money, reminders};
+use centraid_assist::state::WORKING_SET_ID_CAP;
+use centraid_domain::apps::{calendar, entity, health, money};
+use centraid_domain::chat_query::{Filter, Predicate, matched};
 use centraid_domain::read::{Args, door::run_on};
-use centraid_vault::rusqlite::Connection;
+use centraid_vault::rusqlite::{Connection, params_from_iter};
 use centraid_vault::time::zone::FireZone;
 use std::collections::BTreeMap;
 
@@ -42,17 +44,30 @@ fn app_name(app: &str) -> &'static str {
     }
 }
 
-fn due(connection: &Connection, day: &str) -> Option<Starter> {
-    let counts = run_on(
-        connection,
-        &reminders::SMART_COUNTS,
-        &Args::new().day("today", day),
-    )
+/// Counted by the statement that answers its question, so the card and the answer agree.
+fn due(connection: &Connection, zone_name: &str, day: &str) -> Option<Starter> {
+    let field = |name: &str, value: String| Filter {
+        name: name.to_owned(),
+        value,
+        zone: zone_name.to_owned(),
+    };
+    let query = matched(&Predicate {
+        kind: "task".to_owned(),
+        fields: vec![
+            field("status", "open".to_owned()),
+            field("due_before", centraid_domain::civil::shift_day(day, 1)?),
+        ],
+        ..Predicate::default()
+    })
     .ok()?
-    .rows
-    .into_iter()
-    .next()?;
-    let count = counts.today;
+    .count(WORKING_SET_ID_CAP + 1);
+    let count: i64 = connection
+        .query_row(
+            &query.sql,
+            params_from_iter(super::query::values(&query.binds)),
+            |row| row.get(0),
+        )
+        .ok()?;
     (count > 0).then(|| Starter {
         title: words::starter_due_title().to_owned(),
         question: words::starter_due_question().to_owned(),
@@ -179,7 +194,7 @@ pub fn starters(connection: &Connection, now_ms: i64, zone_name: &str) -> Vec<St
     let mut out = Vec::new();
     if let Ok(zone) = FireZone::named(zone_name).or_else(|_| FireZone::named("UTC")) {
         let (day, from, to) = super::super::device::widget::day_parts(&zone, now_ms);
-        out.extend(due(connection, &day));
+        out.extend(due(connection, zone_name, &day));
         out.extend(next_event(connection, &zone, &day, (from, to), now_ms));
         out.extend(slept(connection, &day));
         out.extend(spent(connection, &day));

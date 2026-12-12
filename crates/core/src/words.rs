@@ -64,6 +64,38 @@ catalog! {
     plain starter_sleep_meta = ("Last 7 nights", "Last 7 nights");
     plain starter_spent_question = ("What did I spend on {category} this month?", "What did I spend on {category} this month?");
     plain starter_spent_meta = ("This month", "This month");
+
+    plain said_today = ("today", "today");
+    plain said_tomorrow = ("tomorrow", "tomorrow");
+    plain said_yesterday = ("yesterday", "yesterday");
+    plain said_repeats = ("repeats", "repeats");
+    plain said_due_template = ("due {when}", "due {when}");
+    plain said_at_template = ("{day} at {time}", "{day} at {time}");
+    plain said_minutes_template = ("{n} min", "{n} min");
+    plain said_weekdays = ("Sun Mon Tue Wed Thu Fri Sat", "Sun Mon Tue Wed Thu Fri Sat");
+    plain said_months = ("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec", "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec");
+}
+
+pub(crate) fn said_due(when: &str) -> String {
+    fill(said_due_template(), &[("when", when)])
+}
+
+pub(crate) fn said_at(day: &str, time: &str) -> String {
+    fill(said_at_template(), &[("day", day), ("time", time)])
+}
+
+pub(crate) fn said_minutes(n: i64) -> String {
+    fill(said_minutes_template(), &[("n", &n.to_string())])
+}
+
+/// Sunday is 0.
+pub(crate) fn said_weekday(index: usize) -> Option<&'static str> {
+    said_weekdays().split(' ').nth(index)
+}
+
+/// January is 1.
+pub(crate) fn said_month(number: usize) -> Option<&'static str> {
+    said_months().split(' ').nth(number.checked_sub(1)?)
 }
 
 fn fill(template: &str, values: &[(&str, &str)]) -> String {

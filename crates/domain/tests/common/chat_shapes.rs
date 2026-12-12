@@ -72,6 +72,12 @@ fn predicates(kind: &ChatKind) -> Vec<(String, Predicate)> {
             ),
         ));
     }
+    if kind.id == "task" {
+        let mut due = filter(kind, "status", "open");
+        due.fields
+            .extend(filter(kind, "due_before", "2026-11-05").fields);
+        out.push(("open and due by".into(), due));
+    }
     out.push((
         "only".into(),
         Predicate {

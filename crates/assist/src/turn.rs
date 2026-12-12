@@ -676,6 +676,7 @@ impl TurnEngine {
                 }
             }
             IntentIr::Find(mut query) => {
+                count_overdue_as_due(&mut query, grounded);
                 substitute_query_handles(&mut query, grounded, state);
                 Ok(self.run_query(&query, door, state, tz, on_event))
             }
@@ -696,6 +697,7 @@ impl TurnEngine {
                 let set_handle = match calc.source {
                     CalcSource::Set(h) => h,
                     CalcSource::Find(mut inner) => {
+                        count_overdue_as_due(&mut inner, grounded);
                         substitute_query_handles(&mut inner, grounded, state);
                         match door.execute_scoped_query(&inner, state, tz) {
                             Ok(res) => {
@@ -1035,6 +1037,7 @@ impl TurnEngine {
             }
             Some(ChatSource::Find(inner)) => {
                 let mut query = inner.clone();
+                count_overdue_as_due(&mut query, grounded);
                 substitute_query_handles(&mut query, grounded, state);
                 match door.execute_scoped_query(&query, state, tz) {
                     Ok(res) => {
@@ -1163,6 +1166,29 @@ impl TurnEngine {
     }
 }
 
+/// What is due today is everything open and due by the end of today, as Reminders counts it. Only
+/// a read widens: a change to what is due today never reaches an overdue reminder.
+fn count_overdue_as_due(query: &mut QueryCall, grounded: &GroundedTurn) {
+    let open = matches!(query.filters.get("status"), Some(SlotValue::Enum(s)) if s == "open");
+    if query.kind != "task" || !open || query.filters.contains_key("due_before") {
+        return;
+    }
+    let Some(SlotValue::Handle(Handle::Date(h))) = query.filters.get("due") else {
+        return;
+    };
+    let tomorrow = grounded
+        .values
+        .iter()
+        .find(|v| v.handle == *h && v.raw.eq_ignore_ascii_case("today"))
+        .and_then(|v| centraid_domain::civil::shift_day(&v.normalized, 1));
+    if let Some(tomorrow) = tomorrow {
+        query.filters.remove("due");
+        query
+            .filters
+            .insert("due_before".to_owned(), SlotValue::Text(tomorrow));
+    }
+}
+
 fn substitute_query_handles(query: &mut QueryCall, grounded: &GroundedTurn, state: &SessionState) {
     let group_of = |handle: &str| grounded.ambiguous.iter().find(|g| g.handle == handle);
     if let Some(SlotValue::Handle(Handle::Ambiguous(h))) = query.filters.get("id")
@@ -1231,10 +1257,10 @@ fn format_query_summary(query: &QueryCall, kind: &str, total: u64, cards: &[Card
 }
 
 fn summarize_card(card: &Card) -> String {
-    if card.subtitle.is_empty() {
+    if card.said.is_empty() {
         card.title.clone()
     } else {
-        format!("{} ({})", card.title, card.subtitle)
+        format!("{} ({})", card.title, card.said)
     }
 }
 
