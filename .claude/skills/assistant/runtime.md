@@ -11,8 +11,7 @@
    - **`chat(...)`**: fetches grounded vault rows when scoped, then streams stock `Qwen3.5-0.8B` at `lora_scale = 0.0`.
    - **`undo()` / `cancel()`**: 1-token session control.
 4. **0-ms Chip & Proposal Pill Handling** (`AssistChipTapRequest`): updates Proposal fields (`field_name`/`value`) in place (immediately promoting complete proposals via `SAVEPOINT` preview) or advances `@s*` pagination cursors directly in Rust without re-invoking the model.
-   A vault text document supplies up to 3,000 characters for a free-form answer. Document text goes directly to the answer prompt and cannot request an action. Free-form answers use up to six recent exchanges from the active session and show the vault items used as sources. The router and saved checkpoint retain their two-turn windows.
-5. **Persistence**: a temporary session skips saving conversation history and drafts. Changes the member confirms still take effect. A regular session commits the turn and serialized `turn_context BLOB` (`SESSION_STATE`) in the vault chat tables (`001_baseline.sql`).
+5. **Persistence**: commits the turn and serialized `turn_context BLOB` (`SESSION_STATE`) in the vault chat tables (`001_baseline.sql`).
 
 ## Screens & Native Shells
 
@@ -23,8 +22,9 @@
   - A model already on disk is loaded with a detached `AssistLoadRequest`. Files the plan retires are deleted through `delete_model_file`.
   - A question goes out as a detached `AssistSendRequest`. The core hands each `AssistEvent` to the rooms (`RoomHost::assist` → `RoomScreen::on_assist`), so tokens, the activity line and Stop draw live.
   - Change cards confirm, dismiss and undo by tap. Refusals keep their reason with Try again. Edit and Try again regenerate ordinary answers. Change cards keep their own controls.
+  - An empty composer offers optional examples. Choosing an example fills an editable draft. The live header adopts the vault title on save. A live reply shows the current activity and an expandable list of lookups and previews reported for that turn. These descriptions stay in the open room.
   - History starts at the latest 50 messages. Earlier messages, cards and attachments use keyset pagination. A private search steps through matches in the loaded exchanges. Pin and Archive use the thread’s starred and archived flags.
-  - Ordinary text drafts use the device draft store. Quoting or editing a message in a new chat seeds a separate composer. A retry sends the original question and available attachments again.
+  - Unsent chat text stays in memory for the lifetime of the open room. Quoting or editing a message in a new chat seeds a separate composer. A retry sends the original question and available attachments again.
   - The member renames a chat with `thread.rename`.
 - Without weights: a debug build run with `CENTRAID_MOCK_MODEL=1` (and every test that calls `Hub::use_mock_model`) answers through a deterministic stand-in ([`crates/core/src/assist/mock.rs`](../../../crates/core/src/assist/mock.rs)). It streams a reply, proposes a reminder for "remind me to …", finds nothing for "plumber", and refuses "weather". Release builds carry no mock.
 - Native shells (`mobile/iosApp`, `mobile/androidApp`): extract on-device Vision / ML Kit `ocr_lines` on image attach, send `AssistUnloadRequest` on OS background memory warning.

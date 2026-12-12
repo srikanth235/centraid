@@ -219,7 +219,27 @@ fn the_chat_checks_the_phone_first_and_draws_no_composer_until_it_can_send() {
     let composer = ready.composer.expect("the composer is drawn once ready");
     assert!(!composer.text_selector_id.is_empty());
     assert!(!composer.send_selector_id.is_empty());
-    assert_eq!(ready.intro, "Ask about anything in your vault.");
+    assert!(ready.intro.is_empty());
+    assert_eq!(composer.suggestions.len(), 1);
+    assert_eq!(composer.suggestions[0].label, "What can I ask?");
+}
+
+#[test]
+fn examples_are_optional_and_fill_an_editable_draft_without_sending() {
+    let phone = phone(true);
+    let _ = phone.open();
+    let ready = phone.facts(wire::AssistNetwork::Wifi).unwrap();
+    let opened = phone.tap(ready.instance, "composer/examples");
+    let shown = thread(opened.shown.last().unwrap().room.as_ref().unwrap());
+    let choices = shown.composer.unwrap().suggestions;
+    assert_eq!(choices.last().unwrap().label, "Hide examples");
+    assert!(choices.len() > 1);
+    let response = phone.tap(ready.instance, &choices[0].selector_id);
+    let picked = thread(response.shown.last().unwrap().room.as_ref().unwrap());
+    assert!(picked.messages.is_empty());
+    let composer = picked.composer.unwrap();
+    assert!(composer.suggestions.is_empty());
+    assert_eq!(composer.draft.unwrap().value, choices[0].label);
 }
 
 #[test]
@@ -285,6 +305,10 @@ fn a_question_streams_in_and_offers_copy_edit_and_try_again() {
     let _ = phone.open();
     let shown = phone.facts(wire::AssistNetwork::Wifi).expect("ready");
     let done = phone.ask(&shown, "hello there");
+    assert_eq!(
+        done.room.as_ref().unwrap().header.as_ref().unwrap().title,
+        "hello there"
+    );
     let reply = answer(&done);
     assert!(!reply.mine);
     assert_eq!(reply.text, centraid_core::assist::mock::REPLY);
@@ -390,7 +414,18 @@ fn a_proposed_reminder_is_added_by_a_tap_and_taken_back_by_undo() {
     );
     let change = answer(&done).change.expect("a change card");
     assert_eq!(change.state(), wire::RoomChatChangeState::Proposed);
-    assert_eq!(change.heading, "Proposed change");
+    assert_eq!(change.heading, "Add reminder?");
+    let reply = answer(&done);
+    assert!(reply.activity.is_empty());
+    assert_eq!(reply.activity_label, "Activity");
+    assert!(
+        reply
+            .activity_steps
+            .iter()
+            .any(|step| step.contains("Change preview")),
+        "{:?}",
+        reply.activity_steps
+    );
     assert!(
         change.steps.iter().all(|step| step.changes.is_empty()),
         "a plain add draws title and meta only: {:?}",
@@ -404,6 +439,7 @@ fn a_proposed_reminder_is_added_by_a_tap_and_taken_back_by_undo() {
     let change = answer(&applied).change.expect("a change card");
     assert_eq!(change.state(), wire::RoomChatChangeState::Done);
     assert_eq!(change.note, "Made by Chat");
+    assert_eq!(change.heading, "Reminder added");
     let undo = change.steps[0].undo.clone().expect("Undo");
 
     let undone = phone.tap(applied.instance, &undo.selector_id);
@@ -790,7 +826,7 @@ fn pinned_and_archived_chats_move_between_lists() {
 }
 
 #[test]
-fn draft_survives_reopening_and_clears_on_send() {
+fn unsent_draft_stays_in_the_open_room() {
     let mut phone = phone(true);
     let _ = phone.open();
     let shown = phone.facts(wire::AssistNetwork::Wifi).unwrap();
@@ -804,11 +840,11 @@ fn draft_survives_reopening_and_clears_on_send() {
             value: Some(wire::room_change::Value::Text("Unsent question".to_owned())),
         }),
     );
-    let next = crate::room_support::open(&phone.handle, "chat", true);
+    let next = phone.facts(wire::AssistNetwork::Offline).unwrap();
     let next_thread = thread(next.room.as_ref().unwrap());
     let composer = next_thread.composer.unwrap();
+    assert!(composer.suggestions.is_empty());
     assert_eq!(composer.draft.unwrap().value, "Unsent question");
-    let _ = phone.ask(&next, "Unsent question");
     let after = crate::room_support::open(&phone.handle, "chat", true);
     let draft = thread(after.room.as_ref().unwrap())
         .composer

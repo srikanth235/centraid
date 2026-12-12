@@ -673,23 +673,6 @@ impl Door for CtxDoor<'_> {
                     .get("written")
                     .and_then(serde_json::Value::as_bool)
                     == Some(true));
-        if decl.verb == "trash"
-            && !outcome.replayed
-            && let Ok(device) = self.ctx.device()
-        {
-            let prefix = format!("draft.{}.chat.", self.vault_id());
-            if let Ok(keys) = device.list(&prefix) {
-                for key in keys {
-                    if outcome
-                        .settled_entities
-                        .iter()
-                        .any(|entity| key.strip_prefix(&prefix) == Some(entity.id.as_str()))
-                    {
-                        let _ = device.delete_core_owned(&key);
-                    }
-                }
-            }
-        }
         let settled_entities = outcome.settled_entities;
         let output = outcome.output;
         let record = match decl.inverse {

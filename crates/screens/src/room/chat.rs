@@ -3,7 +3,7 @@ use centraid_domain::action::MAX_TARGETS;
 use centraid_domain::apps::{chat as reads, entity as entity_reads, locker as locker_reads};
 use centraid_domain::read::Args;
 use serde_json::json;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use zeroize::Zeroizing;
 
 use super::blocks::{self, Confirm, glyph};
@@ -22,7 +22,6 @@ pub const THREADS: &str = "chat/threads";
 const THREADS_FROM: &str = "chat/threads/from/";
 const ARCHIVED: &str = "chat/threads/archived";
 pub(super) const FORK: &str = "chat/fork";
-const TEMPORARY: &str = "chat/temporary";
 const DELETE_ALL: &str = "chat/threads/delete-all";
 pub const CONCEPTS: &str = "chat/concepts";
 
@@ -38,11 +37,6 @@ pub fn registry() -> Registry {
                 fork: true,
                 ..Default::default()
             })
-        })
-        .exact(TEMPORARY, || {
-            let mut chat = ChatRootRoom::default();
-            chat.assist.temporary = true;
-            Box::new(chat)
         })
         .exact(ARCHIVED, || {
             Box::new(ThreadsListRoom {
@@ -62,15 +56,6 @@ pub fn registry() -> Registry {
                     loaded: 0,
                     current: Some(id.to_owned()),
                     archived: false,
-                }));
-            }
-            if let Some(id) = key
-                .strip_prefix("chat/document/")
-                .filter(|id| !id.is_empty() && !id.contains('/'))
-            {
-                return Some(Box::new(ChatRootRoom {
-                    document: Some(id.to_owned()),
-                    ..ChatRootRoom::default()
                 }));
             }
             if let Some(rest) = key.strip_prefix("chat/concept/") {
@@ -109,8 +94,8 @@ pub fn registry() -> Registry {
                     assist: AssistChatState::default(),
                     vault_shown: None,
                     stored: 0,
-                    loaded: reads::MESSAGES.decl.bound,
-                    stored_texts: BTreeMap::new(),
+                    pages: 1,
+                    history: ChatHistory::default(),
                     last_question: None,
                 }));
             }
@@ -237,50 +222,23 @@ pub(crate) fn app_of_kind(kind: &str) -> (&'static str, String) {
 #[derive(Default)]
 struct ChatRootRoom {
     fork: bool,
-    document: Option<String>,
-    attached: bool,
     assist: AssistChatState,
 }
 
 impl RoomScreen for ChatRootRoom {
+    fn invalidate_reads(&mut self) {
+        self.assist.thread_title = None;
+    }
+
     fn key(&self) -> String {
         if self.fork {
             return FORK.to_owned();
         }
-        if self.assist.temporary {
-            return TEMPORARY.to_owned();
-        }
-        self.document
-            .as_ref()
-            .map_or_else(|| CHAT.to_owned(), |id| format!("chat/document/{id}"))
+        CHAT.to_owned()
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         let mut blocks_out = Vec::new();
-        if let Some(id) = self.document.as_ref().filter(|_| !self.attached) {
-            let Some(doc) = b
-                .run(
-                    &centraid_domain::apps::docs::BY_ID,
-                    &Args::new().text("id", id),
-                )
-                .ok()
-                .and_then(|page| page.rows.into_iter().next())
-            else {
-                return room(wire::RoomKind::PushedPage, &self.key())
-                    .title(&words::title(EN))
-                    .back(&mut b.sel, &words::title(EN))
-                    .failed(&mut b.sel, &words::deleted_item(EN), &shared::kit_retry(EN))
-                    .build();
-            };
-            self.assist.picked.push(wire::AssistAttachment {
-                label: doc.title,
-                kind: Some(wire::assist_attachment::Kind::VaultDoc(
-                    wire::AssistVaultDoc { doc_id: doc.id },
-                )),
-                ocr_lines: Vec::new(),
-            });
-            self.attached = true;
-        }
         let question = b.ui.search_term().trim().to_owned();
         if !question.is_empty() {
             blocks_out.push(blocks::prose(&fill(
@@ -288,7 +246,6 @@ impl RoomScreen for ChatRootRoom {
                 &[("question", &question)],
             )));
         }
-        self.assist.contextual = self.document.is_some() || self.fork;
         let thread = thread_block(&mut self.assist, b, Vec::new(), false);
         let setting_up = matches!(
             &thread.kind,
@@ -296,18 +253,26 @@ impl RoomScreen for ChatRootRoom {
         );
         blocks_out.push(thread);
 
+        // Saved supplies the title. A rename from the Chats list invalidates it.
+        if let Some(id) = &self.assist.thread_id {
+            b.read(&reads::THREAD_BY_ID.decl);
+            if self.assist.thread_title.is_none()
+                && let Ok(page) = b.run(&reads::THREAD_BY_ID, &Args::new().text("id", id))
+            {
+                self.assist.thread_title = page.rows.into_iter().next().map(|thread| thread.title);
+            }
+        }
+        let title = self
+            .assist
+            .thread_title
+            .clone()
+            .unwrap_or_else(|| words::new_chat(EN));
         let mut frame = room(wire::RoomKind::PushedPage, &self.key())
             .plain_page()
-            .title(&if self.assist.temporary {
-                words::temporary(EN)
-            } else {
-                words::new_chat(EN)
-            })
+            .title(&title)
             .back_to(
                 &mut b.sel,
-                &if self.document.is_some() {
-                    home_words::app_docs(EN)
-                } else if self.fork || self.assist.temporary {
+                &if self.fork {
                     words::title(EN)
                 } else {
                     home_words::band_home(EN)
@@ -342,7 +307,7 @@ impl RoomScreen for ChatRootRoom {
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         match tag {
-            "chat:home" if self.document.is_some() || self.fork || self.assist.temporary => {
+            "chat:home" if self.fork => {
                 return Outcome::pop();
             }
             "chat:home" => return Outcome::replace(super::shell::HOME),
@@ -366,6 +331,11 @@ impl RoomScreen for ChatRootRoom {
 
 /// The conversation: stored `messages` first, then the live turns, the lifecycle while the model
 /// is not ready, and the composer once it is.
+// A cancelled question can stand alone. A page can also start mid-exchange.
+fn exchanges(messages: &[wire::RoomChatMessage]) -> impl Iterator<Item = &[wire::RoomChatMessage]> {
+    messages.chunk_by(|_, next| !next.mine)
+}
+
 fn thread_block(
     assist: &mut AssistChatState,
     b: &mut Build<'_>,
@@ -387,8 +357,7 @@ fn thread_block(
     }
     let mut intro = String::new();
     if !assist.find_text.is_empty() {
-        let hits: Vec<_> = messages
-            .chunks(2)
+        let hits: Vec<_> = exchanges(&messages)
             .filter(|pair| {
                 pair.iter()
                     .any(|m| m.text.to_lowercase().contains(&assist.find_text))
@@ -435,7 +404,7 @@ fn thread_block(
     let composer = assist.composer(&mut b.sel, &mut b.ui.fields, b.door, empty);
     blocks::block(wire::room_block::Kind::ChatThread(Box::new(
         wire::RoomChatThread {
-            intro: if intro.is_empty() && empty && setup.is_none() {
+            intro: if intro.is_empty() && empty && setup.is_none() && assist.examples_open {
                 words::intro(EN)
             } else {
                 intro
@@ -679,22 +648,13 @@ impl RoomScreen for ThreadsListRoom {
         }
         blocks_out.insert(
             0,
-            blocks::action_stack(vec![
-                blocks::action(
-                    &mut b.sel,
-                    "threads/temporary",
-                    &words::temporary(EN),
-                    "",
-                    Handler::Open(TEMPORARY.to_owned()),
-                ),
-                blocks::action(
-                    &mut b.sel,
-                    "threads/archive",
-                    &words::archived(EN),
-                    "",
-                    Handler::Open(ARCHIVED.to_owned()),
-                ),
-            ]),
+            blocks::action_stack(vec![blocks::action(
+                &mut b.sel,
+                "threads/archive",
+                &words::archived(EN),
+                "",
+                Handler::Open(ARCHIVED.to_owned()),
+            )]),
         );
         if !empty
             || b.run(&reads::ARCHIVED, &Args::new())
@@ -784,13 +744,21 @@ impl RoomScreen for DeleteAllConfirm {
         };
         self.ids = ids;
         let title = words::delete_all_title(EN);
+        let warning = if self.ids.len() > MAX_TARGETS {
+            fill(
+                &words::trash_batches(EN),
+                &[("n", &MAX_TARGETS.to_string())],
+            )
+        } else {
+            String::new()
+        };
         let confirm = blocks::confirm(
             &mut b.sel,
             Confirm {
                 class: wire::RoomConfirmClass::Filled,
                 title: &title,
                 body: &words::delete_all_body(EN),
-                warning: "",
+                warning: &warning,
                 confirm_label: &words::clear_action(EN),
                 confirm: Handler::Tag("delete".to_owned()),
                 cancel_label: &shared::kit_cancel(EN),
@@ -807,16 +775,23 @@ impl RoomScreen for DeleteAllConfirm {
         if tag != "delete" {
             return Outcome::default();
         }
+        let mut undo = false;
         for (index, ids) in self.ids.chunks(MAX_TARGETS).enumerate() {
-            if let Err(refused) = e.door.act(&Act::new("entity.trash", json!({"ids": ids}))) {
-                return if index == 0 {
-                    Outcome::refuse(&refused.0)
-                } else {
-                    Outcome::refuse(&words::partial_delete(EN))
-                };
+            match e.door.act(&Act::new("entity.trash", json!({"ids": ids}))) {
+                Ok(done) => undo = done.undo,
+                Err(refused) if index == 0 => return Outcome::refuse(&refused.0),
+                Err(_) => return Outcome::done(&words::partial_delete(EN), undo),
             }
         }
-        Outcome::pop()
+        let sentence = if self.ids.len() > MAX_TARGETS {
+            words::trashed_groups(EN)
+        } else {
+            words::trashed_all(EN)
+        };
+        Outcome {
+            nav: super::screen::Nav::Pop,
+            ..Outcome::done(&sentence, undo)
+        }
     }
 }
 
@@ -824,16 +799,68 @@ fn message_children<R: 'static>(
     b: &mut Build<'_>,
     read: &centraid_domain::read::Read<R>,
     args: &Args,
-) -> Vec<R> {
+) -> Result<Vec<R>, super::door::Refused> {
     let mut rows = Vec::new();
     let mut next = args.clone();
-    while let Ok(page) = b.run(read, &next) {
+    loop {
+        let page = b.run(read, &next)?;
         rows.extend(page.rows);
         let Some(cursor) = page.next else { break };
         next = args.clone().after(cursor);
     }
     rows.reverse();
-    rows
+    Ok(rows)
+}
+
+#[derive(Default)]
+struct ChatHistory {
+    messages: VecDeque<reads::MessageRow>,
+    cards: BTreeMap<i64, Vec<reads::MessageCardRow>>,
+    attachments: BTreeMap<i64, Vec<reads::MessageAttachmentRow>>,
+    pages: usize,
+    earlier: bool,
+}
+
+impl ChatHistory {
+    fn load(
+        &mut self,
+        b: &mut Build<'_>,
+        id: &str,
+        before: i64,
+        wanted: usize,
+    ) -> Result<(), super::door::Refused> {
+        // Retain the read dependencies on redraws that don't touch the vault.
+        b.read(&reads::MESSAGES.decl);
+        b.read(&reads::MESSAGE_CARDS.decl);
+        b.read(&reads::MESSAGE_ATTACHMENTS.decl);
+        if self.messages.back().is_some_and(|m| m.ordinal >= before) {
+            // Editing or retrying a stored turn hides it behind the live turn.
+            *self = Self::default();
+        }
+        while self.pages < wanted && (self.pages == 0 || self.earlier) {
+            let end = self.messages.front().map_or(before, |m| m.ordinal);
+            let args = Args::new().text("thread_id", id).int("before", end);
+            let page = b.run(&reads::MESSAGES, &args)?;
+            if let Some(oldest) = page.rows.last() {
+                let range = args.int("first", oldest.ordinal);
+                // Publish a page only after all of its parts have loaded, so Retry is safe.
+                let cards = message_children(b, &reads::MESSAGE_CARDS, &range)?;
+                let attachments = message_children(b, &reads::MESSAGE_ATTACHMENTS, &range)?;
+                for row in cards {
+                    self.cards.entry(row.ordinal).or_default().push(row);
+                }
+                for row in attachments {
+                    self.attachments.entry(row.ordinal).or_default().push(row);
+                }
+            }
+            for row in page.rows {
+                self.messages.push_front(row);
+            }
+            self.earlier = page.next.is_some();
+            self.pages += 1;
+        }
+        Ok(())
+    }
 }
 
 struct ThreadDetailRoom {
@@ -845,8 +872,8 @@ struct ThreadDetailRoom {
     /// for what was saved after them.
     vault_shown: Option<i64>,
     stored: i64,
-    loaded: usize,
-    stored_texts: BTreeMap<i64, String>,
+    pages: usize,
+    history: ChatHistory,
     last_question: Option<String>,
 }
 
@@ -857,6 +884,10 @@ impl ThreadDetailRoom {
 }
 
 impl RoomScreen for ThreadDetailRoom {
+    fn invalidate_reads(&mut self) {
+        self.history = ChatHistory::default();
+    }
+
     fn key(&self) -> String {
         format!("chat/{}", self.id)
     }
@@ -887,19 +918,22 @@ impl RoomScreen for ThreadDetailRoom {
             .vault_shown
             .unwrap_or(i64::MAX)
             .saturating_sub(i64::try_from(self.assist.hidden_vault).unwrap_or(i64::MAX));
-        let args = Args::new()
-            .text("thread_id", &self.id)
-            .int("before", before);
-        let (mut messages, earlier) = b
-            .reload(&reads::MESSAGES, &args, self.loaded)
-            .map(|page| (page.rows, page.next.is_some()))
-            .unwrap_or_default();
-        self.stored = messages.first().map_or(0, |m| m.ordinal.saturating_add(1));
-        messages.reverse();
-        self.stored_texts = messages
-            .iter()
-            .map(|m| (m.ordinal, m.text.clone()))
-            .collect();
+        if self.history.load(b, &self.id, before, self.pages).is_err() {
+            return room(wire::RoomKind::PushedPage, &self.key())
+                .title(&words::title(EN))
+                .back(&mut b.sel, &words::threads_title(EN))
+                .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
+                .build();
+        }
+        let ChatHistory {
+            messages,
+            cards,
+            attachments,
+            earlier,
+            ..
+        } = &self.history;
+        let earlier = *earlier;
+        self.stored = messages.back().map_or(0, |m| m.ordinal.saturating_add(1));
         self.last_question = messages
             .iter()
             .rev()
@@ -909,21 +943,19 @@ impl RoomScreen for ThreadDetailRoom {
         let last_answer = messages.iter().rposition(|m| m.role != "user");
         let live = self.assist.has_live();
         let mut can_replace = !live
+            && last_user.is_some_and(|i| last_answer == Some(i + 1))
             && last_answer.is_some_and(|i| {
                 !matches!(
                     messages[i].outcome.as_str(),
                     "applied" | "proposed" | "dismissed"
                 )
             });
-        let range = args.int("first", messages.first().map_or(before, |m| m.ordinal));
-        let cards = message_children(b, &reads::MESSAGE_CARDS, &range);
-        let attachments = message_children(b, &reads::MESSAGE_ATTACHMENTS, &range);
-
         self.assist.saved_attachments.clear();
         self.assist.saved_image_missing = false;
-        for source in attachments
-            .iter()
-            .filter(|a| Some(a.ordinal) == last_user.map(|i| messages[i].ordinal))
+        for source in last_user
+            .and_then(|i| attachments.get(&messages[i].ordinal))
+            .into_iter()
+            .flatten()
         {
             if source.form == "image" {
                 self.assist.saved_image_missing = true;
@@ -941,9 +973,6 @@ impl RoomScreen for ThreadDetailRoom {
                 "photo" => wire::assist_attachment::Kind::VaultPhoto(wire::AssistVaultPhoto {
                     asset_id: id,
                 }),
-                "document" => {
-                    wire::assist_attachment::Kind::VaultDoc(wire::AssistVaultDoc { doc_id: id })
-                }
                 _ => {
                     can_replace = false;
                     continue;
@@ -991,8 +1020,9 @@ impl RoomScreen for ThreadDetailRoom {
             let mut items = Vec::new();
 
             for (idx, att) in attachments
-                .iter()
-                .filter(|a| a.ordinal == msg.ordinal)
+                .get(&msg.ordinal)
+                .into_iter()
+                .flatten()
                 .enumerate()
             {
                 let att_id = format!("msg/{}/att/{idx}", msg.ordinal);
@@ -1025,11 +1055,7 @@ impl RoomScreen for ThreadDetailRoom {
                 }
             }
 
-            for (idx, card) in cards
-                .iter()
-                .filter(|c| c.ordinal == msg.ordinal)
-                .enumerate()
-            {
+            for (idx, card) in cards.get(&msg.ordinal).into_iter().flatten().enumerate() {
                 let card_id = format!("msg/{}/card/{idx}", msg.ordinal);
                 if card.entity_id.is_none() || card.entity_deleted_at.is_some() {
                     items.push(wire::RoomChatItem {
@@ -1126,7 +1152,7 @@ impl RoomScreen for ThreadDetailRoom {
                     "chat:edit:vault".to_owned(),
                 ));
             }
-            if can_replace && Some(index) == last_answer && last_answer > last_user {
+            if can_replace && Some(index) == last_answer {
                 actions.push(message_action(
                     &mut b.sel,
                     &format!("msg/{}/retry", msg.ordinal),
@@ -1247,7 +1273,7 @@ impl RoomScreen for ThreadDetailRoom {
             _ => {}
         }
         if tag == "chat:earlier" {
-            self.loaded = self.loaded.saturating_add(reads::MESSAGES.decl.bound);
+            self.pages = self.pages.saturating_add(1);
             return Outcome::default();
         }
         if let Some(card_key) = tag.strip_prefix("chat:reveal:") {
@@ -1336,7 +1362,13 @@ impl RoomScreen for ThreadDetailRoom {
             let text = ordinal
                 .parse::<i64>()
                 .ok()
-                .and_then(|o| self.stored_texts.get(&o).cloned())
+                .and_then(|o| {
+                    self.history
+                        .messages
+                        .iter()
+                        .find(|m| m.ordinal == o)
+                        .map(|m| m.text.clone())
+                })
                 .unwrap_or_default();
             return super::chat_live::copy(&text);
         }
@@ -1760,6 +1792,65 @@ impl RoomScreen for ConceptMergeConfirm {
 #[cfg(test)]
 mod scope_tests {
     use super::*;
+
+    struct NoReader;
+
+    impl Door for NoReader {
+        fn undo_generation(&self) -> u64 {
+            0
+        }
+        fn now_ms(&self) -> i64 {
+            0
+        }
+        fn act(&self, _: &Act) -> Result<super::super::door::Done, super::super::door::Refused> {
+            unreachable!()
+        }
+        fn undo(&self) -> Result<super::super::door::Done, super::super::door::Refused> {
+            unreachable!()
+        }
+    }
+
+    #[test]
+    fn redraw_reuses_history_and_a_failed_earlier_page_remains_retryable() {
+        let mut history = ChatHistory {
+            pages: 1,
+            earlier: true,
+            ..Default::default()
+        };
+        let mut ui = super::super::ui::Ui::default();
+        let mut build = Build::new(&mut ui, &NoReader, 1);
+        history.load(&mut build, "thread", i64::MAX, 1).unwrap();
+        let (_, reads, _, failed) = build.into_parts();
+        assert!(!failed);
+        for table in ["message", "message_part", "entity"] {
+            assert!(reads.intersects([table]));
+        }
+        let mut build = Build::new(&mut ui, &NoReader, 1);
+        assert!(history.load(&mut build, "thread", i64::MAX, 2).is_err());
+        assert_eq!(history.pages, 1);
+        assert!(history.earlier);
+        assert!(message_children(&mut build, &reads::MESSAGE_CARDS, &Args::new()).is_err());
+    }
+
+    #[test]
+    fn search_keeps_lone_questions_and_page_boundaries_out_of_later_exchanges() {
+        let messages =
+            [false, true, true, false, true, false, true].map(|mine| wire::RoomChatMessage {
+                mine,
+                ..Default::default()
+            });
+        let groups: Vec<_> = exchanges(&messages).collect();
+        assert_eq!(
+            groups,
+            [
+                &messages[..1],
+                &messages[1..2],
+                &messages[2..4],
+                &messages[4..6],
+                &messages[6..]
+            ]
+        );
+    }
 
     #[test]
     fn assist_routes_map_to_room_keys() {

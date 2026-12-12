@@ -365,6 +365,9 @@ message RoomChatMessage {
   repeated RoomChatPart parts = 12;
   string read_aloud_label = 13;
   string stop_reading_label = 14;
+  // Human-readable operations reported during this live turn, without arguments or output.
+  repeated string activity_steps = 15;
+  string activity_label = 16;
 }
 
 message RoomChatPart {

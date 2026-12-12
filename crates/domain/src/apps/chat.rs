@@ -1,6 +1,8 @@
 use rusqlite::Row;
 
-use crate::read::{DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, desc_id, desc_int, param, read};
+use crate::read::{
+    DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, desc_id, desc_int, desc_real, param, read,
+};
 
 use super::{id, instant, opt_blob_hash, opt_id, opt_instant};
 
@@ -297,7 +299,7 @@ pub const MESSAGE_CARDS: Read<MessageCardRow> = read(
     ReadDecl {
         name: "chat.message_cards",
         shape: Shape::PagedList,
-        sql: "SELECT c.thread_id, c.ordinal, c.position, CAST(c.position AS INTEGER) AS slot, c.entity_id, c.qualifier, \
+        sql: "SELECT c.thread_id, c.ordinal, c.position, c.entity_id, c.qualifier, \
                      e.kind AS entity_kind, e.title AS entity_title, e.deleted_at AS entity_deleted_at \
               FROM message_part c LEFT JOIN entity e ON e.id = c.entity_id \
               WHERE c.part = 'card' AND c.thread_id = :thread_id \
@@ -314,7 +316,7 @@ pub const MESSAGE_CARDS: Read<MessageCardRow> = read(
         bound: 200,
         cursor: &[
             desc_int("ordinal", "last_ordinal"),
-            desc_int("slot", "last_slot"),
+            desc_real("position", "last_slot"),
         ],
     },
     MessageCardRow::of,
@@ -324,7 +326,7 @@ pub const MESSAGE_ATTACHMENTS: Read<MessageAttachmentRow> = read(
     ReadDecl {
         name: "chat.message_attachments",
         shape: Shape::PagedList,
-        sql: "SELECT a.thread_id, a.ordinal, a.position, CAST(a.position AS INTEGER) AS slot, a.form, a.label, a.entity_id, a.thumb, \
+        sql: "SELECT a.thread_id, a.ordinal, a.position, a.form, a.label, a.entity_id, a.thumb, \
                      e.kind AS entity_kind, e.title AS entity_title, e.deleted_at AS entity_deleted_at \
               FROM message_part a LEFT JOIN entity e ON e.id = a.entity_id \
               WHERE a.part = 'attachment' AND a.thread_id = :thread_id \
@@ -341,7 +343,7 @@ pub const MESSAGE_ATTACHMENTS: Read<MessageAttachmentRow> = read(
         bound: 200,
         cursor: &[
             desc_int("ordinal", "last_ordinal"),
-            desc_int("slot", "last_slot"),
+            desc_real("position", "last_slot"),
         ],
     },
     MessageAttachmentRow::of,

@@ -328,6 +328,9 @@ pub trait RoomScreen: Send {
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room;
 
+    /// Discard cached read results after a commit affects this room, even when covered.
+    fn invalidate_reads(&mut self) {}
+
     /// Force sensitive screens to their closed state after a lifecycle relock failure.
     fn force_locked_wall(&mut self) {}
 

@@ -247,8 +247,6 @@ enum AssistVisionState {
 message AssistStartRequest {
   string app = 1;
   string thread_id = 2;
-  // A new in-memory conversation. Confirmed vault changes persist as usual.
-  bool temporary = 3;
 }
 
 message AssistStarted {

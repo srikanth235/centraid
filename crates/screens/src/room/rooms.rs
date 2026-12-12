@@ -988,6 +988,7 @@ impl Rooms {
                     || secret_source_changed
                     || (search_changed && (entry.ui.search_pending || entry.ui.search_open()))
                 {
+                    entry.screen.invalidate_reads();
                     if search_changed {
                         door.search_cancel(entry.ui.search_channel);
                         entry.ui.refresh_search();

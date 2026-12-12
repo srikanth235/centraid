@@ -69,7 +69,6 @@ fn scope_of(app: &str) -> Result<Option<String>> {
 }
 
 pub(crate) struct Slot {
-    temporary: bool,
     pub(crate) state: Mutex<SessionState>,
     pub(crate) last_chips: Mutex<Vec<Chip>>,
     pub(crate) last_pending_wire: Mutex<Option<wire::AssistPending>>,
@@ -171,14 +170,13 @@ impl Hub {
         Arc::clone(&locked(&self.host))
     }
 
-    fn start_with(&self, state: SessionState, thread: Option<String>, temporary: bool) -> u64 {
+    fn start_with(&self, state: SessionState, thread: Option<String>) -> u64 {
         let mut sessions = locked(&self.sessions);
         sessions.last += 1;
         let id = sessions.last;
         sessions.slots.insert(
             id,
             Arc::new(Slot {
-                temporary,
                 state: Mutex::new(state),
                 last_chips: Mutex::new(Vec::new()),
                 last_pending_wire: Mutex::new(None),
@@ -467,14 +465,11 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
             host.unload();
             Ok(status_response(&host, "", ""))
         }
-        K::Start(asked) if asked.temporary && !asked.thread_id.is_empty() => {
-            Err(invalid("temporary chat cannot resume a thread"))
-        }
         K::Start(asked) if !asked.thread_id.is_empty() => {
             let reopened =
                 store::reopen(handle, &asked.thread_id)?.ok_or_else(|| invalid("no such chat"))?;
             let scope_app = reopened.scope.clone().unwrap_or_default();
-            let session_id = hub.start_with(reopened.state, Some(asked.thread_id.clone()), false);
+            let session_id = hub.start_with(reopened.state, Some(asked.thread_id.clone()));
             Ok(response(wire::assist_response::Kind::Started(
                 wire::AssistStarted {
                     session_id,
@@ -489,7 +484,7 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
                 scope_app: scope.clone(),
                 ..SessionState::default()
             };
-            let session_id = hub.start_with(state, None, asked.temporary);
+            let session_id = hub.start_with(state, None);
             Ok(response(wire::assist_response::Kind::Started(
                 wire::AssistStarted {
                     session_id,
@@ -730,70 +725,52 @@ fn send(
     let ocr_lines = &resolved_attachments.ocr_lines;
 
     let mut read_ran = false;
-    let mut emit_event = |event| match event {
-        TurnEvent::Activity { app, op } => {
-            read_ran = true;
-            emit(
+    let outcome = engine.run_turn(
+        model.as_ref(),
+        &door,
+        &mut state,
+        &text,
+        ocr_lines,
+        vision,
+        &tz,
+        cancel,
+        &mut |event| match event {
+            TurnEvent::Activity { app, op } => {
+                read_ran = true;
+                emit(
+                    handle,
+                    session_id,
+                    turn_id,
+                    wire::assist_event::Kind::Activity(wire::AssistActivity { app, tool: op }),
+                );
+            }
+            TurnEvent::Cards(cards) => emit(
                 handle,
                 session_id,
                 turn_id,
-                wire::assist_event::Kind::Activity(wire::AssistActivity { app, tool: op }),
-            );
-        }
-        TurnEvent::Cards(cards) => emit(
-            handle,
-            session_id,
-            turn_id,
-            wire::assist_event::Kind::Cards(wire::AssistCards {
-                cards: cards.iter().map(card_to_wire).collect(),
-            }),
-        ),
-        TurnEvent::Token(piece) => emit(
-            handle,
-            session_id,
-            turn_id,
-            wire::assist_event::Kind::Token(wire::AssistToken { text: piece }),
-        ),
-        TurnEvent::Pending(proposal) => {
-            let wire_pending = door::proposal_to_wire(&proposal, locked(&door.pending).as_ref());
-            *locked(&slot.last_pending_wire) = Some(wire_pending.clone());
-            emit(
+                wire::assist_event::Kind::Cards(wire::AssistCards {
+                    cards: cards.iter().map(card_to_wire).collect(),
+                }),
+            ),
+            TurnEvent::Token(piece) => emit(
                 handle,
                 session_id,
                 turn_id,
-                wire::assist_event::Kind::Pending(wire_pending),
-            );
-        }
-    };
-    let mut truncated = false;
-    let outcome = if let Some(doc) = &resolved_attachments.doc {
-        let mut chars = doc.text.chars();
-        let excerpt: String = chars.by_ref().take(3000).collect();
-        truncated = chars.next().is_some();
-        engine.answer_document(
-            model.as_ref(),
-            &door,
-            &mut state,
-            &text,
-            &excerpt,
-            ocr_lines,
-            vision,
-            cancel,
-            &mut emit_event,
-        )
-    } else {
-        engine.run_turn(
-            model.as_ref(),
-            &door,
-            &mut state,
-            &text,
-            ocr_lines,
-            vision,
-            &tz,
-            cancel,
-            &mut emit_event,
-        )
-    };
+                wire::assist_event::Kind::Token(wire::AssistToken { text: piece }),
+            ),
+            TurnEvent::Pending(proposal) => {
+                let wire_pending =
+                    door::proposal_to_wire(&proposal, locked(&door.pending).as_ref());
+                *locked(&slot.last_pending_wire) = Some(wire_pending.clone());
+                emit(
+                    handle,
+                    session_id,
+                    turn_id,
+                    wire::assist_event::Kind::Pending(wire_pending),
+                );
+            }
+        },
+    );
 
     match outcome {
         Ok(TurnOutcome::Answered {
@@ -824,27 +801,23 @@ fn send(
                 outcome: if parked { "proposed" } else { "answered" },
                 text: reply_text.clone(),
                 refusal: None,
-                notice: truncated.then_some("doc_truncated"),
+                notice: None,
                 cards: cards.clone(),
             };
-            let saved = if slot.temporary {
-                None
-            } else {
-                store::save(
-                    handle,
-                    &store::Turned {
-                        key: &format!("thread.save_turn:{session_id}:{turn_id}"),
-                        thread: thread.as_deref(),
-                        replace_last: replace,
-                        append_to: None,
-                        scope: scope.as_deref(),
-                        question: text.trim(),
-                        attachments: &refs,
-                        said: &said,
-                        checkpoint: Some(&checkpoint),
-                    },
-                )
-            };
+            let saved = store::save(
+                handle,
+                &store::Turned {
+                    key: &format!("thread.save_turn:{session_id}:{turn_id}"),
+                    thread: thread.as_deref(),
+                    replace_last: replace,
+                    append_to: None,
+                    scope: scope.as_deref(),
+                    question: text.trim(),
+                    attachments: &refs,
+                    said: &said,
+                    checkpoint: Some(&checkpoint),
+                },
+            );
             *locked(&slot.last_attachments) = refs;
             slot.last_saved.store(saved.is_some(), Ordering::SeqCst);
             if let Some(s) = &saved {
@@ -873,10 +846,7 @@ fn send(
             let wire_answer = wire::AssistAnswer {
                 text: reply_text,
                 cards: cards.iter().map(card_to_wire).collect(),
-                notices: truncated
-                    .then_some(wire::AssistNotice::DocTruncated as i32)
-                    .into_iter()
-                    .collect(),
+                notices: Vec::new(),
                 pending: wire_pending,
                 chips: chips.iter().map(chip_to_wire).collect(),
                 guide: guide.as_ref().map(guide_to_wire),

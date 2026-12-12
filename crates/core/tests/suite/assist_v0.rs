@@ -55,7 +55,6 @@ fn v0_session_saves_turn_context_and_reopens_thread() {
         .assist(Ask::Start(wire::AssistStartRequest {
             app: String::new(),
             thread_id: sent.thread_id.clone(),
-            temporary: false,
         }))
         .expect("thread reopens");
     let Some(wire::assist_response::Kind::Started(started)) = reopened.kind else {
@@ -73,7 +72,6 @@ fn v0_locker_scope_is_rejected_on_start_and_suggest() {
             .assist(Ask::Start(wire::AssistStartRequest {
                 app: "locker".to_owned(),
                 thread_id: String::new(),
-                temporary: false,
             }))
             .is_err()
     );
@@ -83,34 +81,5 @@ fn v0_locker_scope_is_rejected_on_start_and_suggest() {
                 app: "locker".to_owned(),
             }))
             .is_err()
-    );
-}
-
-#[test]
-fn temporary_conversation_does_not_make_a_thread() {
-    let sample = common::chat::sample();
-    sample.install(Arc::new(ChatModel));
-    let response = sample
-        .assist(Ask::Start(wire::AssistStartRequest {
-            temporary: true,
-            ..Default::default()
-        }))
-        .unwrap();
-    let Some(wire::assist_response::Kind::Started(started)) = response.kind else {
-        panic!("no session")
-    };
-    for turn in 1..=2 {
-        let sent = sample.send(started.session_id, turn, "hello");
-        assert!(sent.thread_id.is_empty());
-        assert!(matches!(
-            sent.outcome,
-            Some(wire::assist_sent::Outcome::Answered(_))
-        ));
-    }
-    assert!(
-        sample
-            .handle
-            .with_vault(|vault| Ok(vault.chat_threads(1)?.is_empty()))
-            .unwrap()
     );
 }

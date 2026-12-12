@@ -415,8 +415,8 @@ impl SessionState {
             user: truncate_chars(user, 160),
             assistant: truncate_chars(assistant, 200),
         });
-        if self.recent_turns.len() > 6 {
-            let drain = self.recent_turns.len() - 6;
+        if self.recent_turns.len() > 2 {
+            let drain = self.recent_turns.len() - 2;
             self.recent_turns.drain(0..drain);
         }
         if !assistant.trim().is_empty() {
@@ -465,10 +465,6 @@ impl SessionState {
 
     #[must_use]
     pub fn render_session_state(&self) -> String {
-        self.render_context(2, 120)
-    }
-
-    pub(crate) fn render_context(&self, turns: usize, chars: usize) -> String {
         let mut out = String::new();
         out.push_str("SESSION_STATE:");
         if let Some(scope) = &self.scope_app {
@@ -522,12 +518,12 @@ impl SessionState {
 
         if !self.recent_turns.is_empty() {
             out.push_str("RECENT:\n");
-            for turn in self.recent_turns.iter().rev().take(turns).rev() {
+            for turn in self.recent_turns.iter().rev().take(2).rev() {
                 out.push_str("U: ");
-                out.push_str(&vault_text(&truncate_chars(&turn.user, chars)));
+                out.push_str(&vault_text(&truncate_chars(&turn.user, 120)));
                 out.push('\n');
                 out.push_str("A: ");
-                out.push_str(&vault_text(&truncate_chars(&turn.assistant, chars)));
+                out.push_str(&vault_text(&truncate_chars(&turn.assistant, 120)));
                 out.push('\n');
             }
         }

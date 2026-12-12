@@ -148,13 +148,6 @@ struct RoomChatThreadBlock: View {
     @ViewBuilder
     private func foot(_ proxy: ScrollViewProxy) -> some View {
         VStack(spacing: 8) {
-            if let activity = thread.messages.last(where: \.streaming)?.activity, !activity.isEmpty {
-                Text(activity)
-                    .kitScaledFont(13)
-                    .foregroundStyle(Surface.meta)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 4)
-            }
             if thread.hasBanner {
                 banner(thread.banner)
             }
@@ -304,6 +297,25 @@ struct RoomChatThreadBlock: View {
 
     @ViewBuilder
     private func messageView(_ message: Centraid_Core_V1_RoomChatMessage) -> some View {
+        if message.streaming {
+            HStack(spacing: 8) {
+                ThinkingMark(size: 22, thinking: true).accessibilityHidden(true)
+                Text(message.activity).kitScaledFont(13).foregroundStyle(Surface.meta)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("chat-thinking")
+        } else if !message.activitySteps.isEmpty {
+            DisclosureGroup {
+                ForEach(Array(message.activitySteps.enumerated()), id: \.offset) { _, step in
+                    Text(step).kitScaledFont(14).frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } label: {
+                Text(message.activityLabel).kitScaledFont(13).frame(minHeight: 44)
+            }
+            .foregroundStyle(Surface.meta)
+            .tint(Surface.meta)
+            .accessibilityIdentifier("chat-activity")
+        }
         if message.mine {
             Text(message.text)
                 .kitScaledFont(16)
@@ -322,12 +334,6 @@ struct RoomChatThreadBlock: View {
                 .padding(.leading, 64)
                 .contextMenu { holdMenu(message) }
         } else if !message.text.isEmpty || message.streaming {
-            if message.streaming {
-                ThinkingMark(size: 22, thinking: true)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .transition(.opacity)
-                    .accessibilityHidden(true)
-            }
             if !message.parts.isEmpty {
                 ForEach(Array(message.parts.enumerated()), id: \.offset) { _, part in
                     if part.hasCopyCode {

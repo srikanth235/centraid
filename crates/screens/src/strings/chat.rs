@@ -1,10 +1,7 @@
 catalog! {
     plain title = ("Chat", "Chat");
     plain threads_title = ("Chats", "Chats");
-    plain ask_document = ("Ask about this document", "Ask about this document");
-    plain document_attachment = ("Document", "Document");
     plain describe_image = ("Describe this image.", "Describe this image.");
-    plain summarize_document = ("Summarize this document.", "Summarize this document.");
     plain read_aloud = ("Read aloud", "Read aloud");
     plain stop_reading = ("Stop reading", "Stop reading");
     plain fork_question = ("Edit in new chat", "Edit in new chat");
@@ -19,8 +16,6 @@ catalog! {
     plain draft_full = ("Shorten the draft before adding this quote.", "Shorten the draft before adding this quote.");
     plain continue_answer = ("Continue", "Continue");
     plain shorter = ("Make it shorter", "Make it shorter");
-    plain temporary = ("Temporary chat", "Temporary chat");
-    plain temporary_notice = ("This chat stays out of history. Changes you confirm are saved.", "This chat stays out of history. Changes you confirm are saved.");
     plain pin = ("Pin", "Pin");
     plain unpin = ("Unpin", "Unpin");
     plain pinned = ("Pinned", "Pinned");
@@ -29,10 +24,12 @@ catalog! {
     plain unarchive = ("Unarchive", "Unarchive");
     plain archived = ("Archived chats", "Archived chats");
     plain no_archived = ("No archived chats.", "No archived chats.");
-    plain draft_failed = ("Couldn’t save this draft.", "Couldn’t save this draft.");
     plain keep_draft = ("Send or clear your draft first.", "Send or clear your draft first.");
-    plain earlier = ("Earlier messages", "Earlier messages");
-    plain partial_delete = ("Some chats moved to trash. Try again to move the rest.", "Some chats moved to trash. Try again to move the rest.");
+    plain earlier = ("Load earlier messages", "Load earlier messages");
+    plain trash_batches = ("Chats move in groups of up to {n}. Undo restores only the last group.", "Chats move in groups of up to {n}. Undo restores only the last group.");
+    plain trashed_all = ("All chats moved to Trash.", "All chats moved to Trash.");
+    plain trashed_groups = ("All chats moved to Trash. Undo restores only the last group.", "All chats moved to Trash. Undo restores only the last group.");
+    plain partial_delete = ("Some chats moved to Trash. Try again to move the rest.", "Some chats moved to Trash. Try again to move the rest.");
     plain reattach = ("Attach the original again to continue.", "Attach the original again to continue.");
     plain new_chat = ("New chat", "New chat");
     plain empty_title = ("The assistant isn’t available yet", "The assistant isn’t available yet");
@@ -44,8 +41,8 @@ catalog! {
     plain minutes_ago = ("{n} min ago", "{n} min ago");
     plain hours_ago = ("{n} hr ago", "{n} hr ago");
     plain days_ago = ("{n} days ago", "{n} days ago");
-    plain delete_all_title = ("Delete all chats?", "Delete all chats?");
-    plain delete_all_body = ("Every chat moves to trash.", "Every chat moves to trash.");
+    plain delete_all_title = ("Move all chats to Trash?", "Move all chats to Trash?");
+    plain delete_all_body = ("This includes archived chats. You can restore chats from Trash.", "This includes archived chats. You can restore chats from Trash.");
     plain search_placeholder = ("Search chats", "Search chats");
     plain question_context = ("Question: {question}", "Question: {question}");
 
@@ -69,7 +66,7 @@ catalog! {
     plain composer_attach = ("Attach", "Attach");
     plain composer_send = ("Send", "Send");
 
-    plain clear_action = ("Delete all chats", "Delete all chats");
+    plain clear_action = ("Move all chats to Trash", "Move all chats to Trash");
     plain cleared = ("Chats cleared", "Chats cleared");
 
     plain concepts_title = ("Kinds and relations", "Kinds and relations");
@@ -102,8 +99,10 @@ catalog! {
     plain update_action = ("Update ({size})", "Update ({size})");
     plain guide_open_meta = ("Open", "Open");
 
-    plain intro = ("Ask about anything in your vault.", "Ask about anything in your vault.");
-    plain latest = ("Latest", "Latest");
+    plain show_examples = ("What can I ask?", "What can I ask?");
+    plain hide_examples = ("Hide examples", "Hide examples");
+    plain intro = ("Choose an example to edit before sending.", "Choose an example to edit before sending.");
+    plain latest = ("Jump to latest message", "Jump to latest message");
     plain stop = ("Stop", "Stop");
     plain dictate = ("Dictate", "Dictate");
     plain listening = ("Listening on this phone", "Listening on this phone");
@@ -117,21 +116,47 @@ catalog! {
     plain photo_unreadable = ("Chat could not read that photo. Try another.", "Chat could not read that photo. Try another.");
     plain editing_title = ("Editing your question", "Editing your question");
     plain editing_body = ("Chat’s answer to it is replaced when you send.", "Chat’s answer to it is replaced when you send.");
+    plain thinking = ("Thinking…", "Thinking…");
+    plain writing = ("Writing reply…", "Writing reply…");
+    plain activity_label = ("Activity", "Activity");
+    plain lookup = ("{app} · Lookup", "{app} · Lookup");
+    plain preview_step = ("{app} · Change preview", "{app} · Change preview");
+    plain previewing = ("Preparing a change in {app}…", "Preparing a change in {app}…");
     plain activity = ("Looking in {app}…", "Looking in {app}…");
     plain reading_photo = ("Reading the photo…", "Reading the photo…");
     plain reading_document = ("Reading the document…", "Reading the document…");
 
-    plain change_proposed = ("Proposed change", "Proposed change");
+    plain change_question = ("{action}?", "{action}?");
+    plain change_need = ("Choose the missing details", "Choose the missing details");
+    plain change_review = ("Review this change", "Review this change");
+    plain change_many = ("Apply {count} changes", "Apply {count} changes");
+    plain change_edit = ("Update {kind}", "Update {kind}");
+    plain change_trash = ("Move to Trash", "Move to Trash");
+    plain change_remove = ("Remove {kind}", "Remove {kind}");
+    plain change_delete = ("Delete {kind}", "Delete {kind}");
+    plain change_complete = ("Mark as done", "Mark as done");
+    plain change_reschedule = ("Reschedule {kind}", "Reschedule {kind}");
+    plain change_cancel = ("Cancel {kind}", "Cancel {kind}");
+    plain change_added = ("{kind} added", "{kind} added");
+    plain change_updated = ("{kind} updated", "{kind} updated");
+    plain change_trashed = ("Moved to Trash", "Moved to Trash");
+    plain change_removed = ("{kind} removed", "{kind} removed");
+    plain change_deleted = ("{kind} deleted", "{kind} deleted");
+    plain change_completed = ("{kind} completed", "{kind} completed");
+    plain change_rescheduled = ("{kind} rescheduled", "{kind} rescheduled");
+    plain change_canceled = ("{kind} canceled", "{kind} canceled");
+    plain change_editor = ("Edit details", "Edit details");
+    plain change_apply = ("Apply change", "Apply change");
+    plain change_step = ("{action} · {name}", "{action} · {name}");
     plain change_done = ("Done", "Done");
-    plain change_done_many = ("Done: {count} changes", "Done: {count} changes");
-    plain change_not_done = ("Not done", "Not done");
+    plain change_done_many = ("{count} changes applied", "{count} changes applied");
+    plain change_not_done = ("Not saved", "Not saved");
     plain change_undone = ("Undone", "Undone");
-    plain change_dismissed = ("Not now", "Not now");
+    plain change_dismissed = ("No changes made", "No changes made");
     plain change_made_by = ("Made by Chat", "Made by Chat");
     plain change_stale = ("That changed since. Ask again.", "That changed since. Ask again.");
     plain change_gone = ("This item is gone.", "This item is gone.");
     plain change_no_undo = ("This can no longer be undone: it has changed since.", "This can no longer be undone: it has changed since.");
-    plain change_confirm = ("Confirm", "Confirm");
     plain change_add = ("Add {kind}", "Add {kind}");
     plain undo = ("Undo", "Undo");
     plain not_now = ("Not now", "Not now");

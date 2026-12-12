@@ -187,16 +187,6 @@ internal fun RoomChatThreadBlock(
             Modifier.padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            thread.messages.lastOrNull { it.streaming }?.let { thinking ->
-                Row(
-                    Modifier.padding(horizontal = 4.dp).testTag("chat-thinking"),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    ThinkingMark(thinking = true, size = 20.dp)
-                    if (thinking.activity.isNotEmpty()) Text(thinking.activity, color = Surface.meta, fontSize = 13.sp)
-                }
-            }
             thread.banner?.let { ChatBanner(it, onTap) }
             thread.composer?.let { ChatComposerArea(it, dictation, onTap, onChange) }
         }
@@ -431,6 +421,31 @@ private fun RoundKey(
 @Composable
 private fun ChatMessage(message: RoomChatMessage, onTap: (String) -> Unit, reader: ChatReader, listening: Boolean) {
     val shell = appAccent("")
+    if (message.streaming) {
+        Row(
+            Modifier.testTag("chat-thinking"),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ThinkingMark(thinking = true, size = 20.dp)
+            Text(message.activity, color = Surface.meta, fontSize = 13.sp)
+        }
+    } else if (message.activity_steps.isNotEmpty()) {
+        var expanded by remember(message.key) { mutableStateOf(false) }
+        Column {
+            Row(
+                Modifier.clickable { expanded = !expanded }.heightIn(min = 48.dp).testTag("chat-activity"),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(message.activity_label, color = Surface.meta, fontSize = 13.sp)
+                CentraidIcon(iconKey = if (expanded) "ChevronUp" else "ChevronDown", tint = Surface.meta, size = 16.dp)
+            }
+            if (expanded) {
+                message.activity_steps.forEach { step -> Text(step, color = Surface.meta, fontSize = 14.sp) }
+            }
+        }
+    }
     if (message.mine) {
         var menuOpen by remember { mutableStateOf(false) }
         Box(Modifier.fillMaxWidth().padding(start = 64.dp), contentAlignment = Alignment.CenterEnd) {

@@ -235,6 +235,7 @@ fn parameter_value(
             .to_owned(),
         ),
         ParamTy::Hash => Bound::Blob(vec![0; 32]),
+        ParamTy::Real => Bound::RealBits(1_f64.to_bits()),
         ParamTy::Int => Bound::Int(match name {
             "first" if decl.name.starts_with("chat.") => 0,
             "before" if decl.name.starts_with("chat.") => i64::MAX,
@@ -366,6 +367,7 @@ fn args_for(world: &World, ids: &common::Year3Ids, decl: &ReadDecl) -> (Args, Ve
         args = match &value {
             Bound::Text(text) => args.text(parameter.name, text.clone()),
             Bound::Int(number) => args.int(parameter.name, *number),
+            Bound::RealBits(bits) => args.real(parameter.name, f64::from_bits(*bits)),
             Bound::Blob(bytes) => args.text(
                 parameter.name,
                 centraid_vault::id::format_label_id_bytes(bytes).expect("blob id"),
@@ -385,6 +387,7 @@ fn bind_raw(
         match value {
             Bound::Text(text) => statement.raw_bind_parameter(index, text)?,
             Bound::Int(number) => statement.raw_bind_parameter(index, number)?,
+            Bound::RealBits(bits) => statement.raw_bind_parameter(index, f64::from_bits(*bits))?,
             Bound::Blob(bytes) => statement.raw_bind_parameter(index, bytes.as_slice())?,
         }
     }
@@ -420,6 +423,7 @@ fn independent_rows(
         let value = match term {
             centraid_domain::read::cursor::Term::Text(text) => Bound::Text(text),
             centraid_domain::read::cursor::Term::Int(number) => Bound::Int(number),
+            centraid_domain::read::cursor::Term::RealBits(bits) => Bound::RealBits(bits),
             centraid_domain::read::cursor::Term::Blob(bytes) => Bound::Blob(bytes),
         };
         bind_raw(&mut statement, key.param, &value)?;
@@ -789,7 +793,12 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 .execute(
                     "INSERT INTO message_part(thread_id, ordinal, part, position, entity_id)
                      VALUES (?1, ?2, 'card', ?3, ?4)",
-                    (thread.as_slice(), 101 + 2 * i, slot, document.as_slice()),
+                    (
+                        thread.as_slice(),
+                        101 + 2 * i,
+                        f64::from(slot) / 4.0,
+                        document.as_slice(),
+                    ),
                 )
                 .expect("chat card");
         }
