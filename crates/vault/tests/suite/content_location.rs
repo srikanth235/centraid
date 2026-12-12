@@ -2,8 +2,8 @@
 
 use crate::common;
 
-use common::world::World;
 use centraid_vault::blob::PictureSize;
+use common::world::World;
 use serde_json::json;
 
 #[test]
@@ -98,7 +98,9 @@ fn a_picture_of_a_photo_whose_original_is_absent_is_its_preview_until_the_origin
     assert_eq!((own.path, own.stand_in), (None, None));
     assert!(!own.absent_reason.is_empty());
 
-    let picture = vault.picture_location(&photo_id, PictureSize::Full).expect("locates");
+    let picture = vault
+        .picture_location(&photo_id, PictureSize::Full)
+        .expect("locates");
     assert_eq!(picture.hash, photo_id);
     assert_eq!(picture.stand_in.as_deref(), Some("preview"));
     assert_eq!(picture.byte_size, b"a preview".len() as i64);
@@ -120,7 +122,9 @@ fn a_picture_of_a_photo_whose_original_is_absent_is_its_preview_until_the_origin
     );
 
     store.put(original).expect("the original lands");
-    let landed = vault.picture_location(&photo_id, PictureSize::Full).expect("locates");
+    let landed = vault
+        .picture_location(&photo_id, PictureSize::Full)
+        .expect("locates");
     assert_eq!(
         vault
             .picture_location(&photo_id, PictureSize::Tile)

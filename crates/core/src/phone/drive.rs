@@ -181,8 +181,12 @@ fn flush_stop(error: CoreError) -> Result<Stop> {
     use centraid_vault::backup::store::Refusal;
     match error {
         CoreError::Unavailable { .. } => Ok(Stop::Unreachable),
-        CoreError::GatewayRefused { reason } if reason == Refusal::DiskFull.code() => Ok(Stop::Full),
-        CoreError::GatewayRefused { reason } if reason == Refusal::Frozen.code() => Ok(Stop::Frozen),
+        CoreError::GatewayRefused { reason } if reason == Refusal::DiskFull.code() => {
+            Ok(Stop::Full)
+        }
+        CoreError::GatewayRefused { reason } if reason == Refusal::Frozen.code() => {
+            Ok(Stop::Frozen)
+        }
         CoreError::GatewayRefused { reason } if reason == Refusal::Busy.code() => Ok(Stop::Busy),
         CoreError::GatewayRefused { reason } => Ok(Stop::Refused(reason)),
         other => Err(other),

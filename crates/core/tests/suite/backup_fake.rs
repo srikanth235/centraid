@@ -246,7 +246,9 @@ fn a_gateway_its_operator_froze_reads_as_paused_and_not_as_refusing() {
             .expect("fits")
         });
         let shared = centraid_gateway::server::Shared::open(data.path(), clock).expect("opens");
-        let pairings = shared.rules(|gateway| gateway.pairings()).expect("pairings");
+        let pairings = shared
+            .rules(|gateway| gateway.pairings())
+            .expect("pairings");
         let vault = pairings.first().expect("the phone's vault").vault.vault;
         operator::run(&shared, &vault, Verb::Freeze, false).expect("freezes");
     }
@@ -262,7 +264,11 @@ fn a_gateway_its_operator_froze_reads_as_paused_and_not_as_refusing() {
         .into_iter()
         .find(|row| row.gateway_id == id)
         .expect("the device");
-    assert_eq!(row.reach_state, wire::DestinationReach::Frozen as i32, "{row:?}");
+    assert_eq!(
+        row.reach_state,
+        wire::DestinationReach::Frozen as i32,
+        "{row:?}"
+    );
     assert_ne!(row.reach, wire::WaitReason::RefusedOther as i32, "{row:?}");
     runtime.block_on(second.shutdown());
 }
