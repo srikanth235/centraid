@@ -48,7 +48,7 @@ catalog! {
     plain empty_journal_title = ("No journal entries yet", "No journal entries yet");
     plain empty_journal_body = ("A mood and a few lines about your day.", "A mood and a few lines about your day.");
     plain empty_tags_title = ("No tags yet", "No tags yet");
-    plain empty_tags_body = ("Open a note and choose Tags in its … menu, or select notes and choose Move or tag.", "Open a note and choose Tags in its … menu, or select notes and choose Move or tag.");
+    plain empty_tags_body = ("Open a note and choose Tags in its … menu, or select notes and choose Tag.", "Open a note and choose Tags in its … menu, or select notes and choose Tag.");
     plain empty_tags_action = ("Select notes to tag", "Select notes to tag");
     plain empty_tag_notes_title = ("No notes with this tag", "No notes with this tag");
     plain empty_tag_notes_body = ("Tag a note to see it here.", "Tag a note to see it here.");
