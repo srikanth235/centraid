@@ -59,7 +59,7 @@ struct RoomBlockView: View {
                     .environment(\.roomCardField, true)
                     .padding(.horizontal, 16)
                     .kitCard()
-                    .padding(.horizontal, CentraidGeometry.pageMargin)
+                    .padding(.horizontal, 16)
             } else {
                 RoomChoiceBlock(choice: choice, callbacks: callbacks)
             }
