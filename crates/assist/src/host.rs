@@ -103,6 +103,9 @@ impl ModelHost {
         force: bool,
     ) -> Result<EngineHandle, ModelError> {
         let loader = self.loader.as_ref().ok_or(ModelError::NoEngine)?;
+        if !loader.runs_vision() {
+            paths.mmproj_path = None;
+        }
         let reusable = {
             let state = self
                 .state
@@ -195,8 +198,12 @@ impl ModelHost {
     /// Returns [`ModelError`] if the candidate bundle fails to load or generate.
     pub fn self_test(&self, paths: &BundlePaths) -> Result<SelfTestReport, ModelError> {
         let loader = self.loader.as_ref().ok_or(ModelError::NoEngine)?;
-        let candidate = loader.load(paths)?;
-        Self::check_candidate(&candidate, paths)
+        let mut paths = paths.clone();
+        if !loader.runs_vision() {
+            paths.mmproj_path = None;
+        }
+        let candidate = loader.load(&paths)?;
+        Self::check_candidate(&candidate, &paths)
     }
 
     fn check_candidate(

@@ -820,6 +820,25 @@ mod tests {
         }
     }
 
+    struct TextOnlyLoader;
+
+    impl ModelLoader for TextOnlyLoader {
+        fn load(&self, paths: &BundlePaths) -> Result<EngineHandle, ModelError> {
+            assert!(
+                paths.mmproj_path.is_none(),
+                "no projector reaches the engine"
+            );
+            StubLoader {
+                fail_with_adapter: false,
+            }
+            .load(paths)
+        }
+
+        fn runs_vision(&self) -> bool {
+            false
+        }
+    }
+
     fn write_asset(dir: &Path, content: &[u8]) -> AssetPin {
         let sha = sha256_bytes(content);
         fs::write(asset::digest_path(dir, &sha), content).expect("writes asset");
@@ -1124,6 +1143,19 @@ mod tests {
         }));
         assert!(activate_bundle(dir.path(), &bad, &[], &host).is_err());
         assert!(read_active_pointer(dir.path()).is_none());
+    }
+
+    #[test]
+    fn an_engine_that_cannot_run_vision_loads_the_bundle_text_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let spec = make_bundle(
+            write_asset(dir.path(), b"base"),
+            write_asset(dir.path(), b"blind-projector"),
+            None,
+        );
+        let host = ModelHost::new(Box::new(TextOnlyLoader));
+        assert!(activate_bundle(dir.path(), &spec, &[], &host).is_ok());
+        assert!(read_active_pointer(dir.path()).is_some());
     }
 
     #[test]
