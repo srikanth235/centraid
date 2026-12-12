@@ -367,18 +367,12 @@ fn note_row_menu(sel: &mut Sel, prefix: &str, note: &reads::NoteRow) -> wire::Ro
     )
 }
 
-/// What a note row names beside its own words: its notebook, and what it is about.
-struct RowLabels<'a> {
-    notebooks: &'a BTreeMap<String, String>,
-    about: &'a BTreeMap<String, String>,
-}
-
 fn build_note_row(
     door: &dyn super::door::Door,
     sel: &mut Sel,
     prefix: &str,
     note: &reads::NoteRow,
-    labels: &RowLabels<'_>,
+    notebooks: &BTreeMap<String, String>,
     selecting: bool,
     selected: bool,
 ) -> wire::RoomBlock {
@@ -399,18 +393,14 @@ fn build_note_row(
             &[("day", &super::said::day_in_line(EN, door, &note.at))],
         ),
     };
-    if let Some(book) = note
-        .parent_id
-        .as_ref()
-        .and_then(|id| labels.notebooks.get(id))
-    {
+    if let Some(book) = note.parent_id.as_ref().and_then(|id| notebooks.get(id)) {
         meta = format!("{meta} · {book}");
     }
     let mut row = blocks::row(sel, &format!("{prefix}/{id}"), &title, tap)
         .snippet(&snippet_of(&note.head, &title))
         .meta(&meta)
         .selected(selected);
-    if let Some(about) = labels.about.get(id) {
+    if let Some(about) = &note.about_title {
         row = row
             .chip(blocks::chip(
                 &fill(&words::about_line(EN), &[("title", about)]),
@@ -446,14 +436,14 @@ fn build_note_row(
 /// is a mention chip, another item a link in its app's colour, a title nothing carries a missing
 /// link. A title the rows do not hold yet (words not saved) is a plain link.
 fn rich_lines(b: &mut Build<'_>, id: Option<&str>, body: &str) -> Vec<wire::RoomRichLine> {
-    let mut targets: BTreeMap<String, Option<(String, String, String)>> = BTreeMap::new();
+    let mut targets = BTreeMap::new();
     let mut trashed = std::collections::BTreeSet::new();
     if let Some(id) = id
         && let Ok(rows) = b.run(&reads::MENTIONS, &Args::new().text("id", id))
     {
         for row in rows.rows {
             if row.to_id.is_some() && row.target_kind.is_none() {
-                trashed.insert(row.wikilink.to_ascii_lowercase());
+                trashed.insert(row.ordinal);
             }
             let target = row
                 .to_id
@@ -461,7 +451,7 @@ fn rich_lines(b: &mut Build<'_>, id: Option<&str>, body: &str) -> Vec<wire::Room
                 .zip(row.target_title)
                 .map(|((id, kind), title)| (id, kind, title));
             let slot = targets
-                .entry(row.wikilink.to_ascii_lowercase())
+                .entry((row.ordinal, row.wikilink.to_ascii_lowercase()))
                 .or_insert(None);
             if slot.is_none() {
                 *slot = target;
@@ -474,58 +464,62 @@ fn rich_lines(b: &mut Build<'_>, id: Option<&str>, body: &str) -> Vec<wire::Room
             Handler::Tag(format!("check:{line}")),
         )
     };
+    let mut ordinal = -1_i64;
     let mut missing = 0usize;
     let mut seen: BTreeMap<String, usize> = BTreeMap::new();
     rich_text::wire_lines(
         &mut b.sel,
         body,
-        |sel, title| match targets.get(&title.to_ascii_lowercase()) {
-            Some(Some((to_id, kind, label))) => rich_text::LinkTarget {
-                label: Some(label.clone()),
-                kind: if kind == "person" {
-                    wire::RoomRichSpanKind::Mention
-                } else {
-                    wire::RoomRichSpanKind::Link
-                },
-                hue_key: super::chat::app_of_kind(kind).0.to_owned(),
-                selector_id: {
-                    let n = seen.entry(to_id.clone()).or_insert(0);
-                    *n += 1;
-                    let key = if *n == 1 {
-                        format!("link/{to_id}")
+        |sel, title| {
+            ordinal += 1;
+            match targets.get(&(ordinal, title.to_ascii_lowercase())) {
+                Some(Some((to_id, kind, label))) => rich_text::LinkTarget {
+                    label: Some(label.clone()),
+                    kind: if kind == "person" {
+                        wire::RoomRichSpanKind::Mention
                     } else {
-                        format!("link/{to_id}/{n}")
-                    };
-                    sel.on(
-                        key,
-                        Handler::Open(super::home::route_for_entity(kind, to_id)),
-                    )
+                        wire::RoomRichSpanKind::Link
+                    },
+                    hue_key: super::chat::app_of_kind(kind).0.to_owned(),
+                    selector_id: {
+                        let n = seen.entry(to_id.clone()).or_insert(0);
+                        *n += 1;
+                        let key = if *n == 1 {
+                            format!("link/{to_id}")
+                        } else {
+                            format!("link/{to_id}/{n}")
+                        };
+                        sel.on(
+                            key,
+                            Handler::Open(super::home::route_for_entity(kind, to_id)),
+                        )
+                    },
                 },
-            },
-            Some(None) if trashed.contains(&title.to_ascii_lowercase()) => rich_text::LinkTarget {
-                label: None,
-                kind: wire::RoomRichSpanKind::Trashed,
-                hue_key: String::new(),
-                selector_id: String::new(),
-            },
-            Some(None) => {
-                missing += 1;
-                rich_text::LinkTarget {
+                Some(None) if trashed.contains(&ordinal) => rich_text::LinkTarget {
                     label: None,
-                    kind: wire::RoomRichSpanKind::Missing,
+                    kind: wire::RoomRichSpanKind::Trashed,
                     hue_key: String::new(),
-                    selector_id: sel.on(
-                        format!("missing/{missing}"),
-                        Handler::Open(format!("notes/missing/{title}")),
-                    ),
+                    selector_id: String::new(),
+                },
+                Some(None) => {
+                    missing += 1;
+                    rich_text::LinkTarget {
+                        label: None,
+                        kind: wire::RoomRichSpanKind::Missing,
+                        hue_key: String::new(),
+                        selector_id: sel.on(
+                            format!("missing/{missing}"),
+                            Handler::Open(format!("notes/missing/{title}")),
+                        ),
+                    }
                 }
+                None => rich_text::LinkTarget {
+                    label: None,
+                    kind: wire::RoomRichSpanKind::Link,
+                    hue_key: String::new(),
+                    selector_id: String::new(),
+                },
             }
-            None => rich_text::LinkTarget {
-                label: None,
-                kind: wire::RoomRichSpanKind::Link,
-                hue_key: String::new(),
-                selector_id: String::new(),
-            },
         },
         Some(&mut check),
     )
@@ -733,21 +727,6 @@ fn selection_actions(sel: &mut Sel, ids: &[String]) -> Vec<wire::RoomMenuItem> {
 
 fn short_day(door: &dyn super::door::Door, iso: &str) -> String {
     super::said::day(EN, door, iso)
-}
-
-/// What each listed note is about, by note id: one bounded read per row.
-fn about_titles(b: &mut Build<'_>, rows: &[reads::NoteRow]) -> BTreeMap<String, String> {
-    rows.iter()
-        .filter_map(|row| {
-            let about = b
-                .run(&reads::ABOUT, &Args::new().text("id", &row.id))
-                .ok()?
-                .rows
-                .into_iter()
-                .next()?;
-            Some((row.id.clone(), about.title))
-        })
-        .collect()
 }
 
 /// The same menu with its glyphs, in the order its rows were written.
@@ -1018,7 +997,6 @@ impl RoomScreen for NotesList {
         };
 
         let rows = answer.rows;
-        let about = about_titles(b, &rows);
 
         if !term.is_empty()
             && let Err(sentence) = search_view::load(b.ui, b.door, &["note", "notebook"], &term)
@@ -1132,16 +1110,7 @@ impl RoomScreen for NotesList {
                 .map(|row| {
                     let sel_on = b.ui.is_picked(&row.id);
                     build_note_row(
-                        b.door,
-                        &mut b.sel,
-                        "note",
-                        row,
-                        &RowLabels {
-                            notebooks: &notebooks,
-                            about: &about,
-                        },
-                        selecting,
-                        sel_on,
+                        b.door, &mut b.sel, "note", row, &notebooks, selecting, sel_on,
                     )
                 })
                 .collect();
@@ -1166,16 +1135,7 @@ impl RoomScreen for NotesList {
                     .map(|row| {
                         let sel_on = b.ui.is_picked(&row.id);
                         build_note_row(
-                            b.door,
-                            &mut b.sel,
-                            "starred",
-                            row,
-                            &RowLabels {
-                                notebooks: &notebooks,
-                                about: &about,
-                            },
-                            selecting,
-                            sel_on,
+                            b.door, &mut b.sel, "starred", row, &notebooks, selecting, sel_on,
                         )
                     })
                     .collect();
@@ -1194,16 +1154,7 @@ impl RoomScreen for NotesList {
                     .map(|row| {
                         let sel_on = b.ui.is_picked(&row.id);
                         build_note_row(
-                            b.door,
-                            &mut b.sel,
-                            "note",
-                            row,
-                            &RowLabels {
-                                notebooks: &notebooks,
-                                about: &about,
-                            },
-                            selecting,
-                            sel_on,
+                            b.door, &mut b.sel, "note", row, &notebooks, selecting, sel_on,
                         )
                     })
                     .collect();
@@ -1485,18 +1436,7 @@ impl RoomScreen for NotebookDetail {
                 .rows
                 .iter()
                 .map(|row| {
-                    build_note_row(
-                        b.door,
-                        &mut b.sel,
-                        "note",
-                        row,
-                        &RowLabels {
-                            notebooks: &notebooks,
-                            about: &BTreeMap::new(),
-                        },
-                        false,
-                        false,
-                    )
+                    build_note_row(b.door, &mut b.sel, "note", row, &notebooks, false, false)
                 })
                 .collect();
             let mut sec = blocks::section(&mut b.sel, "section/notes", &words::section_notes(EN))
@@ -1796,18 +1736,7 @@ impl RoomScreen for JournalList {
                 .rows
                 .iter()
                 .map(|row| {
-                    build_note_row(
-                        b.door,
-                        &mut b.sel,
-                        "journal",
-                        row,
-                        &RowLabels {
-                            notebooks: &notebooks,
-                            about: &BTreeMap::new(),
-                        },
-                        false,
-                        false,
-                    )
+                    build_note_row(b.door, &mut b.sel, "journal", row, &notebooks, false, false)
                 })
                 .collect();
             let mut sec =
@@ -3079,18 +3008,7 @@ impl RoomScreen for TagDetail {
                 .rows
                 .iter()
                 .map(|row| {
-                    build_note_row(
-                        b.door,
-                        &mut b.sel,
-                        "note",
-                        row,
-                        &RowLabels {
-                            notebooks: &notebooks,
-                            about: &BTreeMap::new(),
-                        },
-                        false,
-                        false,
-                    )
+                    build_note_row(b.door, &mut b.sel, "note", row, &notebooks, false, false)
                 })
                 .collect();
             let mut sec = blocks::section(&mut b.sel, "section/notes", &words::section_notes(EN))

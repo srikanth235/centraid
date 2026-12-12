@@ -800,7 +800,7 @@ fn follow_contacts_tier2_fields_avatar_orgs_lists_relationships_and_starred() {
     );
     assert_eq!(
         w.strings(
-            "SELECT e.title FROM edge x JOIN container c ON c.id = x.from_id JOIN entity e ON e.id = c.id
+            "SELECT e.title FROM edge x JOIN grouping c ON c.id = x.from_id JOIN entity e ON e.id = c.id
               WHERE x.to_id = ?1 AND x.rel = 'contains' AND c.kind = 'list' ORDER BY e.title",
             &[&grace]
         ),
@@ -809,7 +809,7 @@ fn follow_contacts_tier2_fields_avatar_orgs_lists_relationships_and_starred() {
     let howard = id_of(&w, "Howard Aiken");
     assert_eq!(
         w.one::<String>(
-            "SELECT c.key FROM edge x JOIN concept c ON c.id = x.label_id
+            "SELECT c.key FROM edge x JOIN grouping c ON c.id = x.label_id
               WHERE x.from_id = ?1 AND x.to_id = ?2 AND x.rel = 'related'",
             &[&grace, &howard]
         ),
@@ -817,7 +817,7 @@ fn follow_contacts_tier2_fields_avatar_orgs_lists_relationships_and_starred() {
     );
     assert_eq!(
         w.one::<String>(
-            "SELECT c.key FROM edge x JOIN concept c ON c.id = x.label_id
+            "SELECT c.key FROM edge x JOIN grouping c ON c.id = x.label_id
               WHERE x.from_id = ?1 AND x.to_id = ?2 AND x.rel = 'related'",
             &[&howard, &grace]
         ),

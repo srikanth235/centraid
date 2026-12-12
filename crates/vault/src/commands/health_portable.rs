@@ -219,10 +219,10 @@ pub(crate) fn workouts(connection: &Connection, one: Option<&str>) -> Result<Wor
                 (SELECT group_concat(q.title, '; ') FROM edge ed JOIN entity q ON q.id = ed.to_id
                   WHERE ed.from_id = w.id AND ed.rel = 'with'),
                 w.notes
-           FROM workout w
+           FROM activity w
            JOIN entity e ON e.id = w.id
            JOIN entity t ON t.id = w.type_id
-          WHERE e.deleted_at IS NULL AND (?1 IS NULL OR w.id = ?1)
+          WHERE w.kind = 'workout' AND e.deleted_at IS NULL AND (?1 IS NULL OR w.id = ?1)
           ORDER BY w.starts, w.id",
     )?;
     let rows = statement
@@ -612,6 +612,16 @@ struct ImportedReading<'a> {
 
 fn insert_imported_reading(ctx: &CommandCtx<'_, '_>, item: &ImportedReading<'_>) -> Result<bool> {
     if !item.value.is_finite() || item.value2.is_some_and(|v| !v.is_finite()) {
+        return Ok(false);
+    }
+    if super::reading::metric_refusal(
+        ctx.connection(),
+        item.metric,
+        Some(item.value),
+        item.value2.is_some(),
+    )?
+    .is_some()
+    {
         return Ok(false);
     }
     if reading_exists_at_second(ctx.connection(), item.person_bytes, item.metric, item.at_ms)? {
@@ -1084,8 +1094,8 @@ fn import_apple_xml(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
             let sec = starts_ms.div_euclid(1000);
             let exists: bool = ctx.connection().query_row(
                 "SELECT EXISTS (
-                    SELECT 1 FROM workout w JOIN entity e ON e.id = w.id
-                     WHERE w.type_id = ?1 AND (w.starts / 1000) = ?2 AND e.deleted_at IS NULL
+                    SELECT 1 FROM activity w JOIN entity e ON e.id = w.id
+                     WHERE w.kind = 'workout' AND w.type_id = ?1 AND (w.starts / 1000) = ?2 AND e.deleted_at IS NULL
                 )",
                 rusqlite::params![type_bytes, sec],
                 |row| row.get(0),
@@ -1134,8 +1144,8 @@ fn import_apple_xml(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
                 rusqlite::params![id_bytes, &label],
             )?;
             ctx.connection().execute(
-                "INSERT INTO workout (id, type_id, starts, ends, offset_min, recorded_by, moving_s, distance_m, energy_kcal)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                "INSERT INTO activity (kind, id, type_id, starts, ends, offset_min, recorded_by, moving_s, distance_m, energy_kcal)
+                 VALUES ('workout', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 rusqlite::params![
                     id_bytes,
                     type_bytes,

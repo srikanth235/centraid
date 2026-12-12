@@ -269,8 +269,8 @@ fn entity_table_rebuild_preserves_all_children_edges_revisions_and_schema_digest
                 centraid_vault::rusqlite::params![origin_bytes.as_slice(), at],
             )?;
             tx.connection().execute(
-                "INSERT INTO source (id, origin_id, system, external_id, device_id, entity_id, entity_kind, stated, seen_at)
-                 VALUES (?1, ?2, 'contacts', 'ext-alice', 'phone-1', ?3, 'person', '{\"title\":\"Alice\"}', ?4)",
+                "INSERT INTO source (stated_shape, id, origin_id, system, external_id, device_id, entity_id, entity_kind, stated, seen_at)
+                 VALUES (1, ?1, ?2, 'contacts', 'ext-alice', 'phone-1', ?3, 'person', '{\"title\":\"Alice\"}', ?4)",
                 centraid_vault::rusqlite::params![
                     source_bytes.as_slice(),
                     origin_bytes.as_slice(),
@@ -334,8 +334,8 @@ fn entity_table_rebuild_preserves_all_children_edges_revisions_and_schema_digest
          DROP TABLE entity;
          ALTER TABLE entity_new RENAME TO entity;
          {entity_indexes_and_triggers}
-         CREATE TRIGGER edge_label_cascade_delete AFTER DELETE ON entity
-           BEGIN DELETE FROM edge WHERE label_id = old.id AND label_id <> x''; END;
+         CREATE TRIGGER retain_renamed_match AFTER UPDATE OF title ON entity WHEN old.title<>new.title
+ BEGIN UPDATE mention_match SET binding=2 WHERE target_id=new.id AND binding=0; END;
          CREATE TRIGGER task_leaves_its_section_with_its_list AFTER UPDATE OF parent_id ON entity
            WHEN new.parent_id IS NOT old.parent_id
            BEGIN UPDATE task SET section_id = NULL WHERE id = new.id AND section_id IS NOT NULL; END;"

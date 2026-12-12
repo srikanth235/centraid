@@ -737,9 +737,9 @@ fn notebook_under(
     let id = ctx.insert_entity_under(Kind::Notebook, title, parent)?;
     let id_bytes = crate::id::parse_id_bytes(&id)?;
     ctx.connection().execute(
-        "INSERT INTO container (id, kind, position)
+        "INSERT INTO grouping (id, kind, position)
          VALUES (?1, ?2,
-                 (SELECT COALESCE(MAX(c.position), 0) + 1 FROM container c
+                 (SELECT COALESCE(MAX(c.position), 0) + 1 FROM grouping c
                     JOIN entity e ON e.id = c.id
                    WHERE c.kind = ?2 AND e.parent_id IS ?3))",
         rusqlite::params![id_bytes, Kind::Notebook.as_str(), parent_bytes],
@@ -1063,7 +1063,7 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         )?;
         for tag in &note.tags {
             let known: i64 = ctx.connection().query_row(
-                "SELECT COUNT(*) FROM concept WHERE kind = ?1 AND key = ?2",
+                "SELECT COUNT(*) FROM grouping WHERE kind = ?1 AND key = ?2",
                 [Kind::Tag.as_str(), &crate::model::fold_label(tag)],
                 |row| row.get(0),
             )?;
@@ -1071,7 +1071,7 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
             if known == 0 {
                 let concept_bytes = crate::id::parse_id_bytes(&concept)?;
                 ctx.connection().execute(
-                    "UPDATE concept SET color = ?2 WHERE id = ?1",
+                    "UPDATE grouping SET color = ?2 WHERE id = ?1",
                     rusqlite::params![concept_bytes, next_color(ctx)?],
                 )?;
             }
@@ -1184,7 +1184,7 @@ pub(crate) fn markdown_entries(
     }
     let mut nb_rows = connection.prepare_cached(
         "SELECT e.id, e.parent_id, e.title
-           FROM container c JOIN entity e ON e.id = c.id
+           FROM grouping c JOIN entity e ON e.id = c.id
           WHERE c.kind = ?1 AND e.deleted_at IS NULL",
     )?;
     let nb_map: BTreeMap<Vec<u8>, (Option<Vec<u8>>, String)> = nb_rows
@@ -1229,7 +1229,7 @@ pub(crate) fn markdown_entries(
         )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut tags = connection.prepare_cached(
-        "SELECT c.key FROM edge t JOIN concept c ON c.id = t.to_id AND c.kind = ?2
+        "SELECT c.key FROM edge t JOIN grouping c ON c.id = t.to_id AND c.kind = ?2
           WHERE t.from_id = ?1 AND t.rel = 'tagged' ORDER BY c.key",
     )?;
     let mut assets = connection.prepare_cached(

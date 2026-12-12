@@ -575,14 +575,14 @@ fn raw_sql_cannot_file_a_capture_into_a_locker_item() {
 
         let refused_edge = w.vault().commit(|tx| {
             tx.connection().execute(
-                "INSERT INTO edge (from_id, rel, to_id, created_at) VALUES (?1, 'captured_in', ?2, ?3)",
-                rusqlite::params![common::bind_id(&cap_id), common::bind_id(&item), now_ms],
+                "UPDATE entity SET parent_id = ?2, parent_kind = 'locker_item' WHERE id = ?1",
+                rusqlite::params![common::bind_id(&cap_id), common::bind_id(&item)],
             )?;
             Ok(())
         });
         assert!(
             refused_edge.is_err(),
-            "raw SQL must reject `captured_in` from {kind} into locker_item"
+            "raw SQL must reject captures from {kind} into locker_item"
         );
 
         let refused_parent = w.vault().commit(|tx| {

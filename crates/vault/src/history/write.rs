@@ -83,6 +83,6 @@ pub fn keep_overlay(
         "UPDATE entity SET edit_version=edit_version+1 WHERE id=?1",
         [crate::id::parse_id_bytes(id)?],
     )?;
-    keep(connection, id, &held, &now_state, now, settling)?;
+    keep(connection, id, &held, &now_state, now, settling, None)?;
     Ok(Kept::Version(head(connection, id)?))
 }

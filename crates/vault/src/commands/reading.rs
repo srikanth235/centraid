@@ -168,17 +168,21 @@ fn shape(
 struct MetricRow {
     cadence: String,
     has_value2: bool,
+    min: Option<f64>,
+    max: Option<f64>,
 }
 
 fn metric_row(connection: &rusqlite::Connection, code: &str) -> Result<Option<MetricRow>> {
     Ok(connection
         .query_row(
-            "SELECT cadence, has_value2 FROM health_metric WHERE code = ?1",
+            "SELECT cadence, has_value2, min_value, max_value FROM health_metric WHERE code = ?1",
             [code],
             |row| {
                 Ok(MetricRow {
                     cadence: row.get(0)?,
                     has_value2: row.get(1)?,
+                    min: row.get(2)?,
+                    max: row.get(3)?,
                 })
             },
         )
@@ -186,10 +190,11 @@ fn metric_row(connection: &rusqlite::Connection, code: &str) -> Result<Option<Me
 }
 
 /// A sentence when `code` is not a metric a reading may be of, or its second figure is wrong.
-fn metric_refusal(
+pub(super) fn metric_refusal(
     connection: &rusqlite::Connection,
     code: &str,
-    value2: Option<bool>,
+    value: Option<f64>,
+    value2: bool,
 ) -> Result<Option<String>> {
     let Some(row) = metric_row(connection, code)? else {
         return Ok(Some(format!("`{code}` is not a figure Health keeps.")));
@@ -199,14 +204,20 @@ fn metric_refusal(
             "`{code}` is a daily total, not a reading; set the day's figure instead."
         )));
     }
-    Ok(match value2 {
-        Some(given) if given != row.has_value2 => Some(if row.has_value2 {
+    if value
+        .is_some_and(|v| row.min.is_some_and(|min| v < min) || row.max.is_some_and(|max| v > max))
+    {
+        return Ok(Some(format!(
+            "The value is outside the range for `{code}`."
+        )));
+    }
+    Ok((value2 != row.has_value2).then(|| {
+        if row.has_value2 {
             format!("A `{code}` reading has two figures; give both.")
         } else {
             format!("A `{code}` reading has one figure.")
-        }),
-        _ => None,
-    })
+        }
+    }))
 }
 
 fn instant(
@@ -247,7 +258,12 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         .input
         .get("value2")
         .is_some_and(|value| !value.is_null());
-    if let Some(sentence) = metric_refusal(connection, ctx.required_str("metric")?, Some(second))? {
+    if let Some(sentence) = metric_refusal(
+        connection,
+        ctx.required_str("metric")?,
+        ctx.input.get("value").and_then(Json::as_f64),
+        second,
+    )? {
         return Ok(Some(sentence));
     }
     match lookup_live(connection, &subject(ctx)?)? {
@@ -358,7 +374,12 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         Some(value) => !value.is_null(),
         None => second,
     };
-    if let Some(sentence) = metric_refusal(connection, &metric, Some(second))? {
+    if let Some(sentence) = metric_refusal(
+        connection,
+        &metric,
+        ctx.input.get("value").and_then(Json::as_f64),
+        second,
+    )? {
         return Ok(Some(sentence));
     }
     if let Some(at) = ctx.optional_str("at")

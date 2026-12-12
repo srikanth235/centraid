@@ -142,15 +142,17 @@ fn a_member_logs_a_workout_with_its_kind_place_notes_and_people_and_changes_it()
     // the raw rows: an entity of its own kind, a kind row, the kind of workout a concept, no source
     assert_eq!(
         w.one::<String>(
-            "SELECT e.kind || '|' || e.title || '|' || (SELECT kind || ':' || key FROM concept WHERE id=k.type_id) || '|' || k.type_kind || '|' || strftime('%Y-%m-%dT%H:%M:%fZ',k.starts/1000.0,'unixepoch')
+            "SELECT e.kind || '|' || e.title || '|' || (SELECT kind || ':' || key FROM grouping WHERE id=k.type_id) || '|' || k.type_kind || '|' || strftime('%Y-%m-%dT%H:%M:%fZ',k.starts/1000.0,'unixepoch')
                     || '|' || hex(k.place_id) || '|' || k.notes || '|' || k.moving_s || '|' || k.distance_m
-               FROM entity e JOIN workout k ON k.id = e.id WHERE e.id = ?1",
+               FROM entity e JOIN activity k ON k.id = e.id WHERE e.id = ?1",
             &[&id]
         ),
         format!("workout|Run|workout_kind:run|workout_kind|2026-03-04T00:00:00.000Z|{}|felt good|1800|5000.0", common::hex_id(&park))
     );
     assert_eq!(
-        w.count("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('activity', 'type_kind')"),
+        w.count(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('touch', 'workout', 'type_kind')"
+        ),
         0
     );
     assert_eq!(
@@ -173,8 +175,8 @@ fn a_member_logs_a_workout_with_its_kind_place_notes_and_people_and_changes_it()
     assert_eq!(
         w.one::<String>(
             "SELECT e.title || '|' || k.distance_m || '|' || ifnull(k.moving_s, 'none') || '|' || ifnull(k.notes, 'none')
-                    || '|' || (SELECT kind || ':' || key FROM concept WHERE id=k.type_id)
-               FROM entity e JOIN workout k ON k.id = e.id WHERE e.id = ?1",
+                    || '|' || (SELECT kind || ':' || key FROM grouping WHERE id=k.type_id)
+               FROM entity e JOIN activity k ON k.id = e.id WHERE e.id = ?1",
             &[&id]
         ),
         "Morning run|5500.0|none|none|workout_kind:pilates"
@@ -230,7 +232,7 @@ fn a_member_logs_a_workout_with_its_kind_place_notes_and_people_and_changes_it()
     w.ok("entity.trash", json!({"id": id}));
     w.ok("entity.purge", json!({"id": id}));
     assert_eq!(
-        w.count_where("SELECT COUNT(*) FROM workout WHERE id = ?1", &id),
+        w.count_where("SELECT COUNT(*) FROM activity WHERE id = ?1", &id),
         0
     );
 }
@@ -245,8 +247,8 @@ fn whole_measures_take_integer_valued_floats_on_log_and_edit() {
         );
         let read = |id: &str| -> (Option<i64>, Option<i64>) {
             (
-                w.maybe("SELECT moving_s FROM workout WHERE id = ?1", &[id]),
-                w.maybe("SELECT heart_bpm FROM workout WHERE id = ?1", &[id]),
+                w.maybe("SELECT moving_s FROM activity WHERE id = ?1", &[id]),
+                w.maybe("SELECT heart_bpm FROM activity WHERE id = ?1", &[id]),
             )
         };
         assert_eq!(read(&id), (Some(1800), Some(142)));
@@ -293,8 +295,8 @@ fn what_happened_on_a_day_spans_workouts_and_touches_by_an_index_walk() {
     assert_eq!(day.workouts[0].kind, "Run");
     assert_eq!(day.workouts[0].distance.as_deref(), Some("3.3 mi"));
     assert_eq!(day.touches.len(), 1);
-    assert_walks(&plan(&w, workout::ON_DAY_SQL), "workout_by_start");
-    assert_walks(&plan(&w, workout::TOUCHES_ON_DAY_SQL), "touch_by_start");
+    assert_walks(&plan(&w, workout::ON_DAY_SQL), "activity_by_start");
+    assert_walks(&plan(&w, workout::TOUCHES_ON_DAY_SQL), "activity_by_start");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -444,7 +446,10 @@ fn a_reading_has_no_title_cannot_be_linked_or_tagged_or_found() {
                 != centraid_vault::CommandStatus::Executed)
     );
     assert_eq!(
-        w.count_where("SELECT COUNT(*) FROM mention WHERE to_id = ?1", &id),
+        w.count_where(
+            "SELECT COUNT(*) FROM resolved_mention WHERE to_id = ?1",
+            &id
+        ),
         0
     );
     assert!(
@@ -731,8 +736,8 @@ fn a_health_pass_makes_workouts_and_readings_and_a_totals_batch_names_the_same_s
     let id = source_of(&w, "w:1");
     assert_eq!(
         w.one::<String>(
-            "SELECT (SELECT kind || ':' || key FROM concept WHERE id=k.type_id) || ' ' || strftime('%Y-%m-%dT%H:%M:%fZ',k.starts/1000.0,'unixepoch') || ' ' || e.title || ' ' || k.recorded_by || ' ' || k.moving_s || ' ' || k.distance_m
-               FROM workout k JOIN entity e ON e.id = k.id WHERE k.id = ?1",
+            "SELECT (SELECT kind || ':' || key FROM grouping WHERE id=k.type_id) || ' ' || strftime('%Y-%m-%dT%H:%M:%fZ',k.starts/1000.0,'unixepoch') || ' ' || e.title || ' ' || k.recorded_by || ' ' || k.moving_s || ' ' || k.distance_m
+               FROM activity k JOIN entity e ON e.id = k.id WHERE k.id = ?1",
             &[&id]
         ),
         "workout_kind:run 2026-03-04T07:00:00.000Z Run Watch 2700 5234.5"
@@ -849,13 +854,16 @@ fn a_member_edit_of_a_followed_workout_and_reading_is_kept_and_the_phone_says_it
     pass(&w, "follow.health", "phone-a", &[longer], false);
     assert_eq!(
         w.maybe::<f64>(
-            "SELECT distance_m FROM workout WHERE id = ?1",
+            "SELECT distance_m FROM activity WHERE id = ?1",
             &[&workout_id]
         ),
         Some(4_000.0)
     );
     assert_eq!(
-        w.maybe::<i64>("SELECT moving_s FROM workout WHERE id = ?1", &[&workout_id]),
+        w.maybe::<i64>(
+            "SELECT moving_s FROM activity WHERE id = ?1",
+            &[&workout_id]
+        ),
         Some(3_000)
     );
     pass(
@@ -974,7 +982,7 @@ fn a_watch_sync_adopts_the_workout_the_member_logged_and_keeps_their_figure() {
         1
     );
     assert_eq!(
-        w.maybe::<f64>("SELECT distance_m FROM workout WHERE id = ?1", &[&id]),
+        w.maybe::<f64>("SELECT distance_m FROM activity WHERE id = ?1", &[&id]),
         Some(4_000.0)
     );
 }
@@ -1210,7 +1218,7 @@ fn a_workout_keeps_its_earlier_versions_and_gives_one_back() {
     w.ok("history.restore_version", json!({"id": id, "seq": 1}));
     assert_eq!(
         w.one::<String>(
-            "SELECT distance_m || '|' || notes FROM workout WHERE id = ?1",
+            "SELECT distance_m || '|' || notes FROM activity WHERE id = ?1",
             &[&id]
         ),
         "5000.0|first"
@@ -1355,7 +1363,10 @@ fn a_pass_moves_the_cursor_with_its_records_and_another_install_takes_the_origin
     assert_eq!(cursor(&w, "phone-a").as_deref(), Some("a1"));
     let nameless = w.run("follow.health", json!({"origin": {"ref": STORE, "label": "Apple Health", "cursor": "a2"}, "records": [at_hour("w2", 9)]}));
     assert_eq!(nameless.status, centraid_vault::CommandStatus::Failed);
-    assert_eq!(w.count("SELECT COUNT(*) FROM workout"), 1);
+    assert_eq!(
+        w.count("SELECT COUNT(*) FROM activity WHERE kind = 'workout'"),
+        1
+    );
     pass_with(&w, "phone-b", json!([]), json!({}));
     assert_eq!(cursor(&w, "phone-a"), None);
     pass_with(&w, "phone-b", json!([]), json!({"cursor": "b1"}));
@@ -1415,7 +1426,10 @@ fn health_followed_again_after_a_stop_starts_with_no_cursor_and_finds_its_rows()
         w.one::<String>("SELECT id FROM origin WHERE system = 'health'", &[]),
         origin
     );
-    assert_eq!(w.count("SELECT COUNT(*) FROM workout"), 1);
+    assert_eq!(
+        w.count("SELECT COUNT(*) FROM activity WHERE kind = 'workout'"),
+        1
+    );
 }
 
 #[test]
@@ -1430,7 +1444,7 @@ fn taking_what_the_phone_says_of_a_workout_figure_follows_it_again() {
     );
     let id = source_of(&w, "w:1");
     w.raw_result(&format!(
-        "UPDATE workout SET distance_m = 6000.0, heart_bpm = 150 WHERE id = {}",
+        "UPDATE activity SET distance_m = 6000.0, heart_bpm = 150 WHERE id = {}",
         common::sql_id(&id)
     ))
     .expect("a hand edit");
@@ -1445,7 +1459,7 @@ fn taking_what_the_phone_says_of_a_workout_figure_follows_it_again() {
         json!({"entity": id, "field": "distance_m"}),
     );
     assert_eq!(
-        w.maybe::<f64>("SELECT distance_m FROM workout WHERE id = ?1", &[&id]),
+        w.maybe::<f64>("SELECT distance_m FROM activity WHERE id = ?1", &[&id]),
         Some(5_234.5)
     );
     assert_eq!(says().len(), 1, "only the heart rate still differs");
@@ -1462,7 +1476,7 @@ fn taking_what_the_phone_says_of_a_workout_figure_follows_it_again() {
         false,
     );
     assert_eq!(
-        w.maybe::<f64>("SELECT distance_m FROM workout WHERE id = ?1", &[&id]),
+        w.maybe::<f64>("SELECT distance_m FROM activity WHERE id = ?1", &[&id]),
         Some(7_000.0)
     );
 }
@@ -1586,7 +1600,10 @@ fn two_readings_in_same_minute_stay_distinct_and_tombstone_hashes_both_kinds() {
         false,
     );
     assert_eq!(w.count("SELECT COUNT(*) FROM reading"), 2);
-    assert_eq!(w.count("SELECT COUNT(*) FROM workout"), 1);
+    assert_eq!(
+        w.count("SELECT COUNT(*) FROM activity WHERE kind = 'workout'"),
+        1
+    );
 
     let r1 = source_of(&w, "r:1");
     let w1 = source_of(&w, "w:1");
@@ -1644,8 +1661,17 @@ fn offset_min_and_sleep_on_persist_and_csv_uses_stored_offset() {
         w.one::<String>("SELECT sleep_on FROM reading WHERE id = ?1", &[&r]),
         "2026-03-04"
     );
-    assert_eq!(w.one::<i64>("SELECT offset_min FROM workout", &[]), -300);
-    assert_eq!(w.one::<i64>("SELECT offset_min FROM touch", &[]), 60);
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT offset_min FROM activity WHERE kind = 'workout'",
+            &[]
+        ),
+        -300
+    );
+    assert_eq!(
+        w.one::<i64>("SELECT offset_min FROM activity WHERE kind = 'touch'", &[]),
+        60
+    );
 
     let (_, readings_csv) = file(&w, json!({ "what": "readings" }));
     assert!(
@@ -1731,8 +1757,20 @@ fn apple_health_export_xml_streams_records_workouts_and_wake_day_sleep_idempoten
         5000.0
     );
     // Workout imported with offset_min = 330, 5000m, 1800s
-    assert_eq!(w.one::<i64>("SELECT offset_min FROM workout", &[]), 330);
-    assert_eq!(w.one::<f64>("SELECT distance_m FROM workout", &[]), 5000.0);
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT offset_min FROM activity WHERE kind = 'workout'",
+            &[]
+        ),
+        330
+    );
+    assert_eq!(
+        w.one::<f64>(
+            "SELECT distance_m FROM activity WHERE kind = 'workout'",
+            &[]
+        ),
+        5000.0
+    );
 
     // Stream via file path as second idempotent pass: adds 0 rows.
     let tmp =

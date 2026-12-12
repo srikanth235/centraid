@@ -510,6 +510,12 @@ pub(crate) fn settle(
     now: &str,
     settling: &Settling,
 ) -> Result<Vec<crate::log::SettledEntity>> {
+    // Revisions from one multi-entity settlement can be inspected together.
+    let operation: Option<[u8; 16]> = if entities.len() > 1 {
+        Some(writer.query_row("SELECT randomblob(16)", [], |r| r.get(0))?)
+    } else {
+        None
+    };
     let mut settled_entities = Vec::new();
     for id in entities {
         // An entity that is gone (a purge) has no history to add: its rows go with it.
@@ -526,7 +532,7 @@ pub(crate) fn settle(
         if let Some(before) = before
             && !(settling.quiet && folds(writer, id, &before, &after, now, settling)?)
         {
-            keep(writer, id, &before, &after, now, settling)?;
+            keep(writer, id, &before, &after, now, settling, operation)?;
         }
         settled_entities.push(crate::log::SettledEntity {
             id: id.clone(),
@@ -704,6 +710,7 @@ pub(crate) fn keep(
     after: &Json,
     now: &str,
     settling: &Settling,
+    operation: Option<[u8; 16]>,
 ) -> Result<()> {
     let now_ms =
         crate::clock::parse_iso_ms(now).ok_or_else(|| crate::error::VaultError::InvalidInput {
@@ -735,8 +742,8 @@ pub(crate) fn keep(
     let seq = edit_version(connection, id)?;
     connection
         .prepare_cached(
-            "INSERT INTO revision (entity_id, seq, at, actor, origin_id, cause, shape, state, body, autosave)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+            "INSERT INTO revision (entity_id, seq, at, actor, origin_id, cause, shape, state, body, autosave, operation_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         )?
         .execute(rusqlite::params![
             id_bytes,
@@ -749,6 +756,7 @@ pub(crate) fn keep(
             canonical_json(&parsed)?,
             body,
             settling.quiet,
+            operation,
         ])?;
     let mut claim = connection.prepare_cached(
         "INSERT INTO revision_blob (entity_id, seq, slot, blob, media_type)

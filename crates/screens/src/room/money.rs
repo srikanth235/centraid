@@ -49,6 +49,37 @@ fn read_all_currency_pages<R: 'static>(
     }
 }
 
+type CategoryTotals = BTreeMap<String, BTreeMap<String, i64>>;
+
+fn category_totals(
+    b: &mut Build<'_>,
+    window: &Args,
+) -> Result<CategoryTotals, super::door::Refused> {
+    let mut totals = CategoryTotals::new();
+    let mut seen = BTreeSet::new();
+    let mut args = window.clone();
+    loop {
+        let answer = b.run(&reads::CATEGORY_AMOUNTS, &args)?;
+        for row in answer.rows {
+            let amount = totals
+                .entry(row.category)
+                .or_default()
+                .entry(row.currency)
+                .or_default();
+            *amount = amount
+                .checked_add(row.total_minor)
+                .ok_or_else(|| super::door::Refused(shared::read_failed(EN)))?;
+        }
+        let Some(next) = answer.next else {
+            return Ok(totals);
+        };
+        if !seen.insert(next.clone()) {
+            return Err(super::door::Refused(shared::read_failed(EN)));
+        }
+        args = window.clone().after(next);
+    }
+}
+
 fn read_all_app_pages<R: 'static>(
     b: &mut Build<'_>,
     read: &Read<R>,
@@ -1048,7 +1079,16 @@ impl RoomScreen for ActivityRoom {
             .text("category_id", self.category_filter.as_deref().unwrap_or(""))
             .int("pending_only", if pending_only { 1 } else { 0 })
             .int("uncategorized_only", if uncategorized_only { 1 } else { 0 });
-        let answer = b.reload(&reads::TXN_ACTIVITY_FILTERED, &query_args, self.page_size());
+        let activity = if self
+            .account_filter
+            .as_deref()
+            .is_some_and(|id| !id.is_empty())
+        {
+            &reads::ACCOUNT_ACTIVITY_FILTERED
+        } else {
+            &reads::TXN_ACTIVITY_FILTERED
+        };
+        let answer = b.reload(activity, &query_args, self.page_size());
 
         let answer = match answer {
             Ok(ans) => ans,
@@ -1476,21 +1516,17 @@ impl RoomScreen for SpendingRoom {
             .text("account", &account)
             .text("from_day", &from_day)
             .text("to_day", &to_day);
+        let mut totals = match category_totals(b, &window) {
+            Ok(totals) => totals,
+            Err(refused) => return failed(b, &refused.0),
+        };
         for cat in &categories {
-            let rows = match read_all_currency_pages(
-                b,
-                &reads::SPENDING_BY_CATEGORY,
-                window.clone().text("category", &cat.id),
-            ) {
-                Ok(rows) => rows,
-                Err(refused) => return failed(b, &refused.0),
-            };
-            for row in rows {
-                let spent = row.total_minor.checked_neg().map_or(i64::MAX, |v| v.max(0));
+            for (code, amount) in totals.remove(&cat.id).unwrap_or_default() {
+                let spent = amount.saturating_neg().max(0);
                 if spent == 0 {
                     continue;
                 }
-                let group = groups.entry(row.currency).or_default();
+                let group = groups.entry(code).or_default();
                 let Some(total) = group.spent.checked_add(spent) else {
                     return failed(b, &shared::read_failed(EN));
                 };
@@ -1751,7 +1787,7 @@ impl TargetSheet {
         let (from_day, to_day) = month_bounds(year, month);
         let spent = read_all_currency_pages(
             b,
-            &reads::SPENDING_BY_CATEGORY,
+            &reads::MONTHLY_CATEGORY,
             Args::new()
                 .text("account", "")
                 .text("category", category_id)
@@ -6209,27 +6245,26 @@ impl RoomScreen for BudgetsRoom {
             ));
         } else {
             let mut rows = Vec::with_capacity(budgets.len());
+            let window = Args::new()
+                .text("account", "")
+                .text("from_day", &from_day)
+                .text("to_day", &to_day);
+            let totals = match category_totals(b, &window) {
+                Ok(totals) => totals,
+                Err(refused) => {
+                    return room(wire::RoomKind::AppPlace, BUDGETS)
+                        .title(&words::budgets_title(EN))
+                        .band(money_band(&mut b.sel, BUDGETS))
+                        .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                        .build();
+                }
+            };
             for bg in &budgets {
-                let spending = match read_all_currency_pages(
-                    b,
-                    &reads::SPENDING_BY_CATEGORY,
-                    Args::new()
-                        .text("account", "")
-                        .text("category", &bg.category_id)
-                        .text("from_day", &from_day)
-                        .text("to_day", &to_day),
-                ) {
-                    Ok(rows) => rows,
-                    Err(refused) => {
-                        return room(wire::RoomKind::AppPlace, BUDGETS)
-                            .title(&words::budgets_title(EN))
-                            .band(money_band(&mut b.sel, BUDGETS))
-                            .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
-                            .build();
-                    }
-                };
-                let spent = match spending.iter().find(|row| row.currency == currency) {
-                    Some(row) => match row.total_minor.checked_neg() {
+                let spending = totals
+                    .get(&bg.category_id)
+                    .and_then(|group| group.get(&currency));
+                let spent = match spending {
+                    Some(amount) => match amount.checked_neg() {
                         Some(value) => value.max(0),
                         None => {
                             return room(wire::RoomKind::AppPlace, BUDGETS)
@@ -6585,8 +6620,8 @@ fn rule_meta(rule: &reads::RuleRow) -> String {
     if let Some(name) = rule.display_name.as_deref().filter(|name| !name.is_empty()) {
         parts.push(fill(&words::rule_shown_as(EN), &[("name", name)]));
     }
-    if rule.min_minor.is_some() || rule.max_minor.is_some() {
-        parts.push(words::rule_amount_limits(EN));
+    if let Some(currency) = &rule.amount_currency {
+        parts.push(format!("{} · {currency}", words::rule_amount_limits(EN)));
     }
     parts.join(" · ")
 }

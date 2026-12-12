@@ -332,7 +332,7 @@ fn every_link_edge_and_mention_goes_to_the_survivor_with_no_duplicate_either_way
     );
     assert_eq!(
         w.one::<String>(
-            "SELECT to_id FROM mention WHERE source_id = ?1",
+            "SELECT to_id FROM resolved_mention WHERE source_id = ?1",
             &[&mention]
         ),
         bea
@@ -428,7 +428,7 @@ fn every_link_edge_and_mention_goes_to_the_survivor_with_no_duplicate_either_way
     // Mentions of her words now resolve to the survivor.
     assert_eq!(
         w.one::<String>(
-            "SELECT to_id FROM mention WHERE source_id = ?1",
+            "SELECT to_id FROM resolved_mention WHERE source_id = ?1",
             &[&mention]
         ),
         ada

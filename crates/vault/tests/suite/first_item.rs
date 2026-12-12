@@ -316,8 +316,8 @@ fn a_workout_alone_is_a_first_item() {
             tx.set_producer("test.activity");
             tx.insert_entity(&id, Kind::Workout, "Morning run", &at)?;
             tx.connection().execute(
-                "INSERT INTO workout (id, type_id, starts)
-                 SELECT ?1, id, 1 FROM concept WHERE kind = 'workout_kind' ORDER BY id LIMIT 1",
+                "INSERT INTO activity (kind, id, type_id, starts)
+                 SELECT 'workout', ?1, id, 1 FROM grouping WHERE kind = 'workout_kind' ORDER BY id LIMIT 1",
                 [common::bind_param(&id)],
             )?;
             Ok(())

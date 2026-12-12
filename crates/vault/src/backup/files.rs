@@ -157,7 +157,7 @@ pub const RENTERS: &[(&str, &str, &str)] = &[
     // A sealed file is a field of its item (I7); an earlier version names every blob it held
     // through `revision_blob` (B3).
     ("locker_item_field", "value_blob", "item_id"),
-    ("message_attachment", "thumb", "thread_id"),
+    ("message_part", "thumb", "thread_id"),
     ("note_asset", "blob", "note_id"),
     ("person", "avatar", "id"),
     ("photo", "blob", "id"),
@@ -413,7 +413,7 @@ const OWNER_CTE: &str = "WITH owners AS (
  FROM person p JOIN entity e ON e.id=p.id WHERE p.avatar IS NOT NULL
  UNION ALL
  SELECT a.thread_id,'message:'||a.ordinal||':'||a.position,a.thumb,5,'image/jpeg',0,0,e.created_at
- FROM message_attachment a JOIN entity e ON e.id=a.thread_id WHERE a.thumb IS NOT NULL
+ FROM message_part a JOIN entity e ON e.id=a.thread_id WHERE a.thumb IS NOT NULL
  UNION ALL
  SELECT r.entity_id,'revision:'||r.seq||':'||r.slot,r.blob,6,
         CASE WHEN r.slot LIKE 'field:%' THEN 'application/octet-stream' ELSE COALESCE(r.media_type,'application/octet-stream') END,
@@ -500,7 +500,7 @@ pub(crate) fn owners_for_hash_query() -> String {
             true,
         ),
         (
-            "FROM message_attachment a JOIN entity e ON e.id=a.thread_id WHERE a.thumb IS NOT NULL",
+            "FROM message_part a JOIN entity e ON e.id=a.thread_id WHERE a.thumb IS NOT NULL",
             "a.thumb",
             true,
         ),

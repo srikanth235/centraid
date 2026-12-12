@@ -26,7 +26,7 @@ fn is_blob_column(table: &str, column: &str) -> bool {
         ("photo", "blob" | "motion_blob" | "companion_blob")
             | ("document", "blob")
             | ("person", "avatar")
-            | ("container", "cover")
+            | ("grouping", "cover")
             | ("locker_item_field", "value_blob")
     )
 }
@@ -35,7 +35,7 @@ fn is_instant_column(table: &str, column: &str) -> bool {
     matches!(
         (table, column),
         ("reading", "at")
-            | ("workout" | "touch", "starts" | "ends")
+            | ("activity", "starts" | "ends")
             | ("photo", "taken_at" | "effective_at")
             | ("document", "file_created_at")
             | ("task", "done_at")
@@ -251,7 +251,7 @@ fn found_container(
     let id = ctx.insert_entity(kind, label)?;
     let id_bytes = crate::id::parse_id_bytes(&id)?;
     ctx.connection().execute(
-        "INSERT INTO container (id, kind, color) VALUES (?1, ?2, ?3)",
+        "INSERT INTO grouping (id, kind, color) VALUES (?1, ?2, ?3)",
         rusqlite::params![id_bytes.as_slice(), kind.as_str(), color],
     )?;
     Ok(Some(id))
@@ -494,11 +494,30 @@ fn records_of(
 /// its record's absence.
 type SourceRow = (String, Option<String>, Json, Option<i64>);
 
+// Never merge an unknown statement shape as an empty prior record. That would lose overrides.
+fn statement_at(row: &rusqlite::Row<'_>, column: usize) -> rusqlite::Result<Json> {
+    match row.get::<_, Option<i64>>(column + 1)? {
+        None => Ok(Json::Null),
+        Some(1) => serde_json::from_str(&row.get::<_, String>(column)?).map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(
+                column,
+                rusqlite::types::Type::Text,
+                Box::new(error),
+            )
+        }),
+        Some(other) => Err(rusqlite::Error::FromSqlConversionFailure(
+            column + 1,
+            rusqlite::types::Type::Integer,
+            format!("unsupported source statement shape {other}").into(),
+        )),
+    }
+}
+
 fn source_of(connection: &Connection, origin: &str, record: &Record) -> Result<Option<SourceRow>> {
     let origin_bytes = crate::id::parse_id_bytes(origin)?;
     Ok(connection
         .query_row(
-            "SELECT id, entity_id, stated, gone_at FROM source
+            "SELECT id, entity_id, stated, stated_shape, gone_at FROM source
               WHERE origin_id = ?1 AND external_id = ?2 AND ifnull(device_id, '') = ?3",
             rusqlite::params![
                 origin_bytes.as_slice(),
@@ -506,15 +525,11 @@ fn source_of(connection: &Connection, origin: &str, record: &Record) -> Result<O
                 record.device_id.as_deref().unwrap_or("")
             ],
             |row| {
-                let stated: Option<String> = row.get(2)?;
                 Ok((
                     crate::id::get_id(row, 0)?,
                     crate::id::get_opt_id(row, 1)?,
-                    stated
-                        .as_deref()
-                        .and_then(|s| serde_json::from_str(s).ok())
-                        .unwrap_or(Json::Null),
-                    row.get(3)?,
+                    statement_at(row, 2)?,
+                    row.get(4)?,
                 ))
             },
         )
@@ -633,6 +648,9 @@ fn add(
         .filter(|(name, _)| *name != "title" && map.child(name).is_none())
         .map(|(name, value)| (name.as_str(), to_sql_for(host, name, value)))
         .collect();
+    if host == "activity" {
+        columns.push(("kind", map.kind.as_str().to_owned().into()));
+    }
     for (column, value) in (map.defaults)(ctx.connection(), origin)? {
         if !columns.iter().any(|(given, _)| *given == column) {
             columns.push((column, value));
@@ -740,9 +758,9 @@ fn link(
     let origin_id_bytes = crate::id::parse_id_bytes(&origin.id)?;
     let entity_id_bytes = crate::id::parse_id_bytes(entity_id)?;
     ctx.connection().execute(
-        "INSERT INTO source (id, origin_id, system, external_id, device_id, entity_id, entity_kind,
+        "INSERT INTO source (stated_shape, id, origin_id, system, external_id, device_id, entity_id, entity_kind,
                              stated, stated_title, seen_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+         VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         rusqlite::params![
             source_id_bytes.as_slice(),
             origin_id_bytes.as_slice(),
@@ -889,11 +907,13 @@ pub(crate) fn tombstone_sources_for_entity(
     entity_id_bytes: &[u8; 16],
 ) -> Result<()> {
     let secret = vault_match_secret(connection)?;
-    type EntitySourceRow = (Vec<u8>, String, Option<String>, Option<String>);
+    type EntitySourceRow = (Vec<u8>, String, Option<String>, Json);
     let rows: Vec<EntitySourceRow> = connection
-        .prepare("SELECT id, system, entity_kind, stated FROM source WHERE entity_id = ?1")?
+        .prepare(
+            "SELECT id, system, entity_kind, stated, stated_shape FROM source WHERE entity_id = ?1",
+        )?
         .query_map([entity_id_bytes.as_slice()], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, statement_at(row, 3)?))
         })?
         .collect::<rusqlite::Result<_>>()?;
     if rows.is_empty() {
@@ -904,15 +924,14 @@ pub(crate) fn tombstone_sources_for_entity(
     )?;
     let mut clear_source = connection.prepare_cached(
         "UPDATE source
-            SET entity_id = NULL, entity_kind = NULL, stated = NULL, stated_title = NULL, gone_at = NULL
+            SET entity_id = NULL, entity_kind = NULL, stated_shape = NULL, stated = NULL, stated_title = NULL, gone_at = NULL
           WHERE id = ?1",
     )?;
     for (source_id, system, entity_kind, stated_raw) in rows {
         if let Some(map) = super::systems::SYSTEMS
             .iter()
             .find(|m| m.system == system && entity_kind.as_deref() == Some(m.kind.as_str()))
-            && let Some(raw) = stated_raw
-            && let Ok(Json::Object(fields)) = serde_json::from_str::<Json>(&raw)
+            && let Json::Object(fields) = stated_raw
         {
             for fp in compute_fingerprints(&secret, map, &fields) {
                 insert_fp.execute(rusqlite::params![source_id.as_slice(), fp.as_slice()])?;
@@ -1350,7 +1369,7 @@ fn merge_record(
         };
         let statement = Json::Object(statement_fields(connection, map, None, &record.fields)?);
         connection.execute(
-            "UPDATE source SET entity_id=?2,stated=?3,stated_title=?4,seen_at=?5,gone_at=NULL WHERE id=?1",
+            "UPDATE source SET entity_id=?2,stated_shape=1,stated=?3,stated_title=?4,seen_at=?5,gone_at=NULL WHERE id=?1",
             rusqlite::params![crate::id::parse_id_bytes(&source_id)?.as_slice(),crate::id::parse_id_bytes(&target)?.as_slice(),statement.to_string(),stated_title(&statement),ctx.now_ms],
         )?;
         return Ok(());
@@ -1389,7 +1408,7 @@ fn merge_record(
     if statement != stated || gone_at.is_some() {
         let source_id_bytes = crate::id::parse_id_bytes(&source_id)?;
         connection.execute(
-            "UPDATE source SET stated = ?2, stated_title = ?3, seen_at = ?4, gone_at = NULL
+            "UPDATE source SET stated_shape = 1, stated = ?2, stated_title = ?3, seen_at = ?4, gone_at = NULL
               WHERE id = ?1",
             rusqlite::params![
                 source_id_bytes.as_slice(),
@@ -1484,20 +1503,16 @@ fn settle_absent(
     let origin_id_bytes = crate::id::parse_id_bytes(&origin.id)?;
     let rows: Vec<Followed> = connection
         .prepare(
-            "SELECT id, external_id, device_id, entity_id, stated FROM source
+            "SELECT id, external_id, device_id, entity_id, stated, stated_shape FROM source
               WHERE origin_id = ?1",
         )?
         .query_map([origin_id_bytes.as_slice()], |row| {
-            let stated: Option<String> = row.get(4)?;
             Ok(Followed {
                 id: crate::id::get_id(row, 0)?,
                 external_id: row.get(1)?,
                 device_id: row.get(2)?,
                 entity_id: crate::id::get_opt_id(row, 3)?,
-                stated: stated
-                    .as_deref()
-                    .and_then(|value| serde_json::from_str(value).ok())
-                    .unwrap_or(Json::Null),
+                stated: statement_at(row, 4)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;

@@ -108,7 +108,7 @@ fn the_database_refuses_to_delete_what_a_row_still_points_at() {
                 at,
             )?;
             tx.connection().execute(
-                "INSERT INTO container (id, kind) VALUES (?1, 'notebook')",
+                "INSERT INTO grouping (id, kind) VALUES (?1, 'notebook')",
                 [common::bind_param(&book)],
             )?;
             tx.connection().execute(
@@ -139,7 +139,7 @@ fn the_database_refuses_to_delete_what_a_row_still_points_at() {
                 .commit(|tx| {
                     tx.insert_entity(&workout, centraid_vault::model::Kind::Workout, "Run", at)?;
                     tx.connection().execute(
-                        "INSERT INTO workout (id, type_id, starts) VALUES (?1, ?2, ?3)",
+                        "INSERT INTO activity (kind, id, type_id, starts) VALUES ('workout', ?1, ?2, ?3)",
                         rusqlite::params![workout_bytes.as_slice(), run_bytes.as_slice(), at_ms],
                     )?;
                     Ok(())

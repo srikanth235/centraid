@@ -13,7 +13,7 @@
 //! engine reads the columns named in `fields`; there is no child: a figure is a column).
 //!
 //! **One read, "what happened on this day"** ([`on_day`]): the workouts that started in a span of
-//! instants, an index walk of `workout_by_start`. People's `touch` is the other half of the same
+//! instants, an index walk of `activity_by_start`. People's `touch` is the other half of the same
 //! read; Calendar's day view calls both.
 
 use rusqlite::OptionalExtension;
@@ -345,9 +345,9 @@ fn log(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         None => None,
     };
     connection.execute(
-        "INSERT INTO workout (id, type_id, starts, ends, offset_min, place_id, recorded_by, moving_s,
+        "INSERT INTO activity (kind, id, type_id, starts, ends, offset_min, place_id, recorded_by, moving_s,
                               distance_m, energy_kcal, heart_bpm, climb_m, notes)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+         VALUES ('workout', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         rusqlite::params![
             crate::id::parse_id_bytes(&id)?,
             kind_bytes,
@@ -395,7 +395,7 @@ fn pre_edit(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     }
     // NOTHING HERE REFUSES A FOLLOWED WORKOUT (L6): the merge keeps the member's figure.
     let (starts, ends): (String, Option<String>) = connection.query_row(
-        "SELECT starts, ends FROM workout WHERE id = ?1",
+        "SELECT starts, ends FROM activity WHERE id = ?1",
         [crate::id::parse_id_bytes(id)?],
         |row| {
             Ok((
@@ -574,7 +574,7 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         values.extend(sets.into_iter().map(|(_, value)| value));
         // One statement: the table's checks judge the row after it (a span moved whole).
         connection.execute(
-            &format!("UPDATE workout SET {assignments} WHERE id = ?1"),
+            &format!("UPDATE activity SET {assignments} WHERE id = ?1"),
             rusqlite::params_from_iter(values),
         )?;
     }
@@ -599,16 +599,16 @@ fn edit(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
 pub const DAY_LIMIT: i64 = 200;
 
 /// The workouts that started in `[from, to)`, in the order they started: a walk of
-/// `workout_by_start` that stops at [`DAY_LIMIT`]. Calendar's day view calls it with the day's two
+/// `activity_by_start` that stops at [`DAY_LIMIT`]. Calendar's day view calls it with the day's two
 /// instants (it owns the member's zone), and joins People's touches to the same day.
 pub const ON_DAY_SQL: &str =
     "SELECT w.id, e.title, k.title, w.starts, w.ends, w.offset_min, w.place_id,
             w.moving_s, w.distance_m, w.energy_kcal, w.heart_bpm, w.climb_m, w.recorded_by,
             w.notes
-       FROM workout w
+       FROM activity w
        CROSS JOIN entity e ON e.id = w.id
        CROSS JOIN entity k ON k.id = w.type_id
-      WHERE w.starts >= ?1 AND w.starts < ?2 AND e.deleted_at IS NULL
+      WHERE w.kind = 'workout' AND w.starts >= ?1 AND w.starts < ?2 AND e.deleted_at IS NULL
       ORDER BY w.starts, w.id
       LIMIT 200";
 
@@ -679,12 +679,12 @@ pub fn on_day(
 }
 
 /// The touches that started in `[from, to)`, the other half of "what happened on this day": a
-/// walk of `touch_by_start`.
+/// walk of `activity_by_start`.
 pub const TOUCHES_ON_DAY_SQL: &str = "SELECT t.id, k.title, t.starts, t.ends, t.notes
-       FROM touch t
+       FROM activity t
        CROSS JOIN entity e ON e.id = t.id
        CROSS JOIN entity k ON k.id = t.type_id
-      WHERE t.starts >= ?1 AND t.starts < ?2 AND e.deleted_at IS NULL
+      WHERE t.kind = 'touch' AND t.starts >= ?1 AND t.starts < ?2 AND e.deleted_at IS NULL
       ORDER BY t.starts, t.id
       LIMIT 200";
 

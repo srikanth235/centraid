@@ -89,7 +89,7 @@ fn a_preview_writes_nothing_and_the_import_makes_notes_mentions_tags_and_noteboo
     );
     assert_eq!(w.one::<i64>("SELECT COUNT(*) FROM note", &[]), 0);
     assert_eq!(
-        w.one::<i64>("SELECT COUNT(*) FROM concept WHERE kind = 'tag'", &[]),
+        w.one::<i64>("SELECT COUNT(*) FROM grouping WHERE kind = 'tag'", &[]),
         0
     );
 
@@ -121,7 +121,7 @@ fn a_preview_writes_nothing_and_the_import_makes_notes_mentions_tags_and_noteboo
     );
     assert_eq!(
         w.strings(
-            "SELECT m.wikilink || '>' || t.title FROM mention m JOIN entity t ON t.id = m.to_id
+            "SELECT m.wikilink || '>' || t.title FROM resolved_mention m JOIN entity t ON t.id = m.to_id
               WHERE m.source_id = ?1 ORDER BY m.ordinal",
             &[&paris]
         ),
@@ -136,7 +136,7 @@ fn a_preview_writes_nothing_and_the_import_makes_notes_mentions_tags_and_noteboo
         "travel on two notes and food on one: the front-matter travel and the inline one are one tag"
     );
     assert_eq!(
-        w.one::<i64>("SELECT COUNT(*) FROM concept WHERE kind = 'tag'", &[]),
+        w.one::<i64>("SELECT COUNT(*) FROM grouping WHERE kind = 'tag'", &[]),
         2
     );
     // A one-time arrival: stamped on each note, and no origin or source.
@@ -253,7 +253,7 @@ fn an_archive_imported_into_another_vault_gives_the_notes_back_with_their_links_
     let mention_rows = |w: &World| {
         w.strings(
             "SELECT s.title || '>' || m.wikilink || '>' || ifnull(t.title, '-')
-               FROM mention m JOIN entity s ON s.id = m.source_id LEFT JOIN entity t ON t.id = m.to_id
+               FROM resolved_mention m JOIN entity s ON s.id = m.source_id LEFT JOIN entity t ON t.id = m.to_id
               ORDER BY s.title, m.ordinal",
             &[],
         )

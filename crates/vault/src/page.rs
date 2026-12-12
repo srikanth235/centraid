@@ -24,7 +24,7 @@ fn is_instant_column(table: &str, column: &str) -> bool {
             | ("person", "last_touch_at")
             | ("reminder", "snoozed_until")
             | ("task", "done_at")
-            | ("workout" | "touch", "starts" | "ends")
+            | ("activity", "starts" | "ends")
             | ("photo", "taken_at" | "effective_at")
             | ("document", "file_created_at")
             | (
@@ -43,12 +43,12 @@ fn is_blob_hash_column(table: &str, column: &str) -> bool {
     matches!(
         (table, column),
         ("blob", "hash")
-            | ("container", "cover")
+            | ("grouping", "cover")
             | ("derivative", "blob" | "out")
             | ("revision_blob" | "note_asset" | "document", "blob")
             | ("person", "avatar")
             | ("photo", "blob" | "motion_blob" | "companion_blob")
-            | ("message_attachment", "thumb")
+            | ("message_part", "thumb")
             | ("locker_item_field", "value_blob")
     )
 }
@@ -1436,7 +1436,7 @@ mod keyset_tests {
                         &now,
                     )?;
                     tx.connection().execute(
-                        "INSERT INTO concept (id, kind, key) VALUES (?1, 'tag', ?2)",
+                        "INSERT INTO grouping (id, kind, key) VALUES (?1, 'tag', ?2)",
                         rusqlite::params![tag_bytes.as_slice(), format!("k{index}")],
                     )?;
                 }
@@ -1479,7 +1479,7 @@ mod keyset_tests {
                     let tag_bytes = crate::id::parse_id_bytes(&tag_id)?;
                     tx.insert_entity(&tag_id, crate::model::Kind::Tag, "t", &now)?;
                     tx.connection().execute(
-                        "INSERT INTO concept (id, kind, key) VALUES (?1, 'tag', ?2)",
+                        "INSERT INTO grouping (id, kind, key) VALUES (?1, 'tag', ?2)",
                         rusqlite::params![tag_bytes.as_slice(), &tag_id],
                     )?;
                 }

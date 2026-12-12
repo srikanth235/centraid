@@ -726,7 +726,7 @@ fn a_touch_is_logged_with_several_people_edited_and_trashed_and_spawns_no_note()
     assert_eq!(
         w.one::<String>(
             "SELECT e.kind || '|' || e.title || '|' || t.starts || '|' || t.ends || '|' || t.notes || '|' || k.key
-               FROM touch t JOIN entity e ON e.id = t.id JOIN concept k ON k.id = t.type_id WHERE t.id = ?1",
+               FROM activity t JOIN entity e ON e.id = t.id JOIN grouping k ON k.id = t.type_id WHERE t.id = ?1",
             &[&id]
         ),
         format!(
@@ -756,7 +756,7 @@ fn a_touch_is_logged_with_several_people_edited_and_trashed_and_spawns_no_note()
     );
     assert_eq!(
         w.one::<String>(
-            "SELECT c.kind FROM touch t JOIN concept c ON c.id = t.type_id WHERE t.id = ?1",
+            "SELECT c.kind FROM activity t JOIN grouping c ON c.id = t.type_id WHERE t.id = ?1",
             &[&own]
         ),
         "touch_kind"
@@ -781,7 +781,7 @@ fn a_touch_is_logged_with_several_people_edited_and_trashed_and_spawns_no_note()
     );
     assert_eq!(
         w.one::<String>(
-            &format!("SELECT e.title || '|' || (t.ends IS NULL) || '|' || {} || '|' || (t.notes IS NULL) FROM touch t JOIN entity e ON e.id = t.id WHERE t.id = ?1", common::uuid_sql("t.place_id")),
+            &format!("SELECT e.title || '|' || (t.ends IS NULL) || '|' || {} || '|' || (t.notes IS NULL) FROM activity t JOIN entity e ON e.id = t.id WHERE t.id = ?1", common::uuid_sql("t.place_id")),
             &[&id]
         ),
         format!("Call|1|{cafe}|1")
@@ -829,7 +829,7 @@ fn a_touch_is_logged_with_several_people_edited_and_trashed_and_spawns_no_note()
     w.ok("entity.restore", json!({ "id": id }));
     assert_eq!(seen(&bob), ["Call"]);
     // A touch kind in use is not purged out from under it.
-    let kind = w.one::<String>("SELECT type_id FROM touch WHERE id = ?1", &[&id]);
+    let kind = w.one::<String>("SELECT type_id FROM activity WHERE id = ?1", &[&id]);
     assert!(
         w.refused("entity.purge", json!({ "id": kind }))
             .contains("change them first")
@@ -974,7 +974,7 @@ fn last_contacted_is_computed_at_read_and_a_cadence_says_who_is_due() {
         .vault()
         .read(|c| {
             let mut statement = c.prepare(
-                "EXPLAIN QUERY PLAN SELECT max(t.starts) FROM edge w JOIN touch t ON t.id = w.from_id
+                "EXPLAIN QUERY PLAN SELECT max(t.starts) FROM edge w JOIN activity t ON t.id = w.from_id
                    JOIN entity te ON te.id = t.id AND te.deleted_at IS NULL
                   WHERE w.to_id = 'p' AND w.rel = 'with' AND t.starts <= 'x'",
             )?;

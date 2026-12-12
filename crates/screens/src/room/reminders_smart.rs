@@ -145,6 +145,7 @@ mod tests {
             &mut sel,
             Locale::En,
             SmartCounts {
+                inbox: 0,
                 today: 1,
                 scheduled: 2,
                 all: 3,

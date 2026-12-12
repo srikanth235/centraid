@@ -24,7 +24,7 @@ pub(crate) fn find_concept(
 ) -> Result<Option<String>> {
     Ok(connection
         .query_row(
-            "SELECT id FROM concept WHERE kind = ?1 AND key = ?2",
+            "SELECT id FROM grouping WHERE kind = ?1 AND key = ?2",
             [kind.as_str(), fold_label(label).as_str()],
             |row| crate::id::get_id(row, 0),
         )
@@ -69,7 +69,7 @@ pub(crate) fn ensure_concept(ctx: &CommandCtx<'_, '_>, kind: Kind, label: &str) 
     let id = ctx.insert_entity(kind, &title)?;
     let id_bytes = crate::id::parse_id_bytes(&id)?;
     ctx.connection().execute(
-        "INSERT INTO concept (id, kind, key) VALUES (?1, ?2, ?3)",
+        "INSERT INTO grouping (id, kind, key) VALUES (?1, ?2, ?3)",
         rusqlite::params![id_bytes, kind.as_str(), key.as_str()],
     )?;
     Ok(id)
@@ -96,7 +96,7 @@ pub(crate) fn next_color(ctx: &CommandCtx<'_, '_>) -> Result<&'static str> {
     let mut least = (i64::MAX, LABEL_COLORS[0]);
     for color in LABEL_COLORS {
         let used: i64 = ctx.connection().query_row(
-            "SELECT COUNT(*) FROM concept WHERE color = ?1",
+            "SELECT COUNT(*) FROM grouping WHERE color = ?1",
             [color],
             |row| row.get(0),
         )?;
@@ -180,7 +180,7 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         };
         let tag_bytes = crate::id::parse_id_bytes(&tag)?;
         ctx.connection().execute(
-            "UPDATE concept SET color = ?2 WHERE id = ?1",
+            "UPDATE grouping SET color = ?2 WHERE id = ?1",
             rusqlite::params![tag_bytes, color],
         )?;
     }
@@ -233,14 +233,14 @@ fn recolor(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let replaced: Option<String> = ctx
         .connection()
         .query_row(
-            "SELECT color FROM concept WHERE id = ?1",
+            "SELECT color FROM grouping WHERE id = ?1",
             [tag_bytes],
             |row| row.get(0),
         )
         .optional()?
         .flatten();
     let changed = ctx.connection().execute(
-        "UPDATE concept SET color = ?2 WHERE id = ?1 AND color IS NOT ?2",
+        "UPDATE grouping SET color = ?2 WHERE id = ?1 AND color IS NOT ?2",
         rusqlite::params![tag_bytes, input.color.as_str()],
     )?;
     Ok(serde_json::json!({

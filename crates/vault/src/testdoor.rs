@@ -274,7 +274,7 @@ pub fn add_album_of_photos(vault: &crate::Vault, id: &str, members: usize) -> cr
                 "2020-01-01T00:00:00.000Z",
             )?;
             tx.connection().execute(
-                "INSERT INTO container (id, kind) VALUES (?1, 'album')",
+                "INSERT INTO grouping (id, kind) VALUES (?1, 'album')",
                 [id_bytes],
             )?;
             Ok(tx.connection().execute(

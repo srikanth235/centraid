@@ -2241,14 +2241,9 @@ impl RoomScreen for PersonDetail {
                     Handler::Open(format!("person/{}/with/notes", self.id)),
                 ));
             }
-            for note_id in notes.rows.iter().take(PREVIEW_LIMIT) {
-                let title = b
-                    .run(&reads::ENTITY_TITLE, &Args::new().text("id", &note_id.0))
-                    .ok()
-                    .and_then(|a| a.rows.into_iter().next())
-                    .map_or_else(|| shared::trash_untitled(EN), |r| r.title);
+            for note in notes.rows.iter().take(PREVIEW_LIMIT) {
                 note_rows.push(
-                    blocks::still_row(&mut b.sel, &format!("with/notes/{}", note_id.0), &title)
+                    blocks::still_row(&mut b.sel, &format!("with/notes/{}", note.id), &note.title)
                         .into_block(),
                 );
             }
@@ -2688,29 +2683,9 @@ impl RoomScreen for WithSection {
                         .build();
                 }
             },
-            "notes" => match b.reload(&reads::NOTES, &args, self.loaded) {
-                Ok(a) => {
-                    let mut out = Vec::with_capacity(a.rows.len());
-                    for id in a.rows {
-                        let title = b
-                            .run(&reads::ENTITY_TITLE, &Args::new().text("id", &id.0))
-                            .ok()
-                            .and_then(|ans| ans.rows.into_iter().next())
-                            .map_or_else(|| shared::trash_untitled(EN), |r| r.title);
-                        out.push((id.0, title, String::new()));
-                    }
-                    (out, a.next.is_some())
-                }
-                Err(e) => {
-                    return room(wire::RoomKind::PushedPage, &self.key())
-                        .title(&heading)
-                        .back(&mut b.sel, &person_name)
-                        .failed(&mut b.sel, &e.0, &shared::kit_retry(EN))
-                        .build();
-                }
-            },
-            "photos" | "payments" | "workouts" | "catch_ups" | "docs" => {
+            "notes" | "photos" | "payments" | "workouts" | "catch_ups" | "docs" => {
                 let read = match self.source.as_str() {
+                    "notes" => &reads::NOTES,
                     "photos" => &reads::PHOTOS,
                     "payments" => &reads::PAYMENTS,
                     "workouts" => &reads::WORKOUTS,

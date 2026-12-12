@@ -147,7 +147,6 @@ impl FollowedFolder {
     }
 }
 
-// The top-level library excludes documents hidden from the library (`library_hidden = 1`).
 pub const TOP_LEVEL: Read<DocRow> = read(
     ReadDecl {
         name: "docs.top_level",
@@ -155,8 +154,8 @@ pub const TOP_LEVEL: Read<DocRow> = read(
         sql: "SELECT e.id, e.title, e.parent_id, e.updated_at AS at, \
                      e.starred_at IS NOT NULL AS starred, d.blob, d.media_type, d.file_created_at, b.size,\
    (SELECT substr(text, 1, 400) FROM derivative WHERE blob = d.blob AND variant = 'text') AS lead_text \
-              FROM entity e JOIN document d ON d.id = e.id JOIN blob b ON b.hash = d.blob \
-              WHERE e.kind = 'document' AND e.parent_id IS NULL AND d.library_hidden = 0 AND e.deleted_at IS NULL \
+              FROM entity e INDEXED BY entity_root_docs CROSS JOIN document d ON d.id = e.id CROSS JOIN blob b ON b.hash = d.blob \
+              WHERE e.kind = 'document' AND e.parent_id IS NULL AND e.deleted_at IS NULL \
                 AND (e.updated_at, e.id) < (:a, :b) \
               ORDER BY e.updated_at DESC, e.id DESC LIMIT :n",
         params: &[],
@@ -197,7 +196,7 @@ pub const STARRED: Read<DocRow> = read(
    (SELECT substr(text, 1, 400) FROM derivative WHERE blob = d.blob AND variant = 'text') AS lead_text \
               FROM entity e JOIN document d ON d.id = e.id JOIN blob b ON b.hash = d.blob \
               WHERE e.kind = 'document' AND e.starred_at IS NOT NULL AND e.deleted_at IS NULL \
-                AND d.library_hidden = 0 \
+                AND (e.parent_id IS NULL OR e.parent_kind = 'folder') \
                 AND (e.starred_at, e.id) < (:a, :b) \
               ORDER BY e.starred_at DESC, e.id DESC LIMIT :n",
         params: &[],
@@ -221,7 +220,7 @@ pub const LIBRARY: Read<DocRow> = read(
               FROM entity e INDEXED BY entity_by_updated \
               JOIN document d ON d.id = e.id JOIN blob b ON b.hash = d.blob \
               WHERE e.kind = 'document' AND e.deleted_at IS NULL \
-                AND d.library_hidden = 0 \
+                AND (e.parent_id IS NULL OR e.parent_kind = 'folder') \
                 AND e.updated_at >= :since \
                 AND (:mt = '' OR substr(d.media_type, 1, length(:mt)) = :mt) \
                 AND (:label = x'' OR EXISTS (SELECT 1 FROM edge x \
@@ -252,7 +251,7 @@ pub const LIBRARY_OLDEST: Read<DocRow> = read(
               FROM entity e INDEXED BY entity_by_updated \
               JOIN document d ON d.id = e.id JOIN blob b ON b.hash = d.blob \
               WHERE e.kind = 'document' AND e.deleted_at IS NULL \
-                AND d.library_hidden = 0 \
+                AND (e.parent_id IS NULL OR e.parent_kind = 'folder') \
                 AND e.updated_at >= :since \
                 AND (:mt = '' OR substr(d.media_type, 1, length(:mt)) = :mt) \
                 AND (:label = x'' OR EXISTS (SELECT 1 FROM edge x \
@@ -284,7 +283,7 @@ pub const LIBRARY_BY_TITLE: Read<DocRow> = read(
               FROM entity e INDEXED BY entity_by_title_nocase \
               JOIN document d ON d.id = e.id JOIN blob b ON b.hash = d.blob \
               WHERE e.kind = 'document' AND e.deleted_at IS NULL \
-                AND d.library_hidden = 0 \
+                AND (e.parent_id IS NULL OR e.parent_kind = 'folder') \
                 AND e.updated_at >= :since \
                 AND (:mt = '' OR substr(d.media_type, 1, length(:mt)) = :mt) \
                 AND (:label = x'' OR EXISTS (SELECT 1 FROM edge x \
@@ -320,7 +319,7 @@ pub const LIBRARY_BY_TITLE_DESC: Read<DocRow> = read(
               FROM entity e INDEXED BY entity_by_title_nocase \
               JOIN document d ON d.id = e.id JOIN blob b ON b.hash = d.blob \
               WHERE e.kind = 'document' AND e.deleted_at IS NULL \
-                AND d.library_hidden = 0 \
+                AND (e.parent_id IS NULL OR e.parent_kind = 'folder') \
                 AND e.updated_at >= :since \
                 AND (:mt = '' OR substr(d.media_type, 1, length(:mt)) = :mt) \
                 AND (:label = x'' OR EXISTS (SELECT 1 FROM edge x \
@@ -355,7 +354,7 @@ pub const LIBRARY_BY_KIND: Read<DocRow> = read(
               FROM document d INDEXED BY document_by_media_type \
               CROSS JOIN entity e ON e.id = d.id CROSS JOIN blob b ON b.hash = d.blob \
               WHERE e.kind = 'document' AND e.deleted_at IS NULL \
-                AND d.library_hidden = 0 \
+                AND (e.parent_id IS NULL OR e.parent_kind = 'folder') \
                 AND e.updated_at >= :since \
                 AND (:mt = '' OR substr(d.media_type, 1, length(:mt)) = :mt) \
                 AND (:label = x'' OR EXISTS (SELECT 1 FROM edge x \
@@ -387,7 +386,7 @@ pub const LIBRARY_BY_SIZE: Read<DocRow> = read(
               CROSS JOIN document d INDEXED BY document_by_blob ON d.blob = b.hash \
               CROSS JOIN entity e ON e.id = d.id \
               WHERE e.kind = 'document' AND e.deleted_at IS NULL \
-                AND d.library_hidden = 0 \
+                AND (e.parent_id IS NULL OR e.parent_kind = 'folder') \
                 AND e.updated_at >= :since \
                 AND (:mt = '' OR substr(d.media_type, 1, length(:mt)) = :mt) \
                 AND (:label = x'' OR EXISTS (SELECT 1 FROM edge x \
@@ -419,7 +418,7 @@ pub const LIBRARY_COUNT: Read<i64> = read(
         sql: "SELECT count(*) AS count FROM entity e INDEXED BY entity_live_kind \
               JOIN document d ON d.id = e.id \
               WHERE e.kind = 'document' AND e.deleted_at IS NULL \
-                AND d.library_hidden = 0",
+                AND (e.parent_id IS NULL OR e.parent_kind = 'folder')",
         params: &[],
         reads: &["entity", "document"],
         across: &[],
@@ -437,7 +436,7 @@ pub const STARRED_COUNT: Read<i64> = read(
         sql: "SELECT count(*) AS count FROM entity e INDEXED BY entity_starred \
               JOIN document d ON d.id = e.id \
               WHERE e.kind = 'document' AND e.starred_at IS NOT NULL AND e.deleted_at IS NULL \
-                AND d.library_hidden = 0",
+                AND (e.parent_id IS NULL OR e.parent_kind = 'folder')",
         params: &[],
         reads: &["entity", "document"],
         across: &[],
@@ -452,11 +451,11 @@ pub const FOLDERS: Read<FolderRow> = read(
         name: "docs.folders",
         shape: Shape::BoundedChild,
         sql: "SELECT c.id, e.title, e.parent_id, c.color, c.icon \
-              FROM container c INDEXED BY container_by_kind JOIN entity e ON e.id = c.id \
+              FROM grouping c INDEXED BY grouping_by_kind JOIN entity e ON e.id = c.id \
               WHERE c.kind = 'folder' AND e.parent_id IS NULL AND e.deleted_at IS NULL \
               ORDER BY c.id ASC LIMIT 101",
         params: &[],
-        reads: &["container", "entity"],
+        reads: &["grouping", "entity"],
         across: &[],
         bound: 100,
         cursor: &[],
@@ -469,12 +468,12 @@ pub const SUBFOLDERS: Read<FolderRow> = read(
         name: "docs.subfolders",
         shape: Shape::BoundedChild,
         sql: "SELECT e.id, e.title, e.parent_id, c.color, c.icon \
-              FROM entity e LEFT JOIN container c INDEXED BY container_by_kind \
+              FROM entity e LEFT JOIN grouping c INDEXED BY grouping_by_kind \
                 ON c.kind = 'folder' AND c.id = e.id \
               WHERE e.parent_id = :folder AND e.kind = 'folder' AND e.deleted_at IS NULL \
               ORDER BY e.updated_at DESC, e.id DESC LIMIT 101",
         params: &[param("folder", ParamTy::Id)],
-        reads: &["entity", "container"],
+        reads: &["entity", "grouping"],
         across: &[],
         bound: 100,
         cursor: &[],
@@ -568,7 +567,9 @@ pub const KINDS: &[KindDecl] = &[
         "documents",
         Trash::Listed("docs.trash"),
     )
-    .sits_in(&["folder"])
+    .sits_in(&[
+        "folder", "txn", "event", "workout", "note", "task", "person",
+    ])
     .footers(&[
         Footer::Linked,
         Footer::MentionedIn,

@@ -603,7 +603,7 @@ fn a_hosts_snapshot_holds_its_title_home_kind_row_and_owned_children_only() {
     let at = at_ms();
     w.sql(&format!(
         "INSERT INTO edge (from_id, rel, to_id, label_id, created_at)
-         VALUES (X'{}', 'linked', X'{}', x'', {at})",
+         VALUES (X'{}', 'linked', X'{}', NULL, {at})",
         id_hex(a),
         id_hex(b)
     ));
@@ -652,7 +652,7 @@ fn setting_a_budget_writes_no_copy_of_the_categorys_other_budgets_or_rules() {
         Kind::Category,
         "Groceries",
         None,
-        "INSERT INTO concept (id, kind, key) VALUES ('{id}', 'category', 'groceries')",
+        "INSERT INTO grouping (id, kind, key) VALUES ('{id}', 'category', 'groceries')",
     );
     let at = at_ms();
     let cat_hex = id_hex(&category);
@@ -685,7 +685,7 @@ fn setting_a_budget_writes_no_copy_of_the_categorys_other_budgets_or_rules() {
     let held = &w.revisions(&category)[0];
     assert_eq!(
         keys(&held.state),
-        ["concept", "entity"]
+        ["entity", "grouping"]
             .map(str::to_owned)
             .into_iter()
             .collect()
@@ -888,19 +888,19 @@ fn a_containers_cover_is_a_view_and_no_version_keeps_it() {
     let (hx, p1x, p2x) = (id_hex(&id), id_hex(&p1), id_hex(&p2));
     w.sql(&format!(
         "INSERT INTO edge (from_id, rel, to_id, created_at) VALUES (X'{hx}', 'contains', X'{p1x}', {at}), (X'{hx}', 'contains', X'{p2x}', {at});
-         UPDATE container SET cover_photo_id = X'{p1x}' WHERE id = X'{hx}';"
+         UPDATE grouping SET cover_photo_id = X'{p1x}' WHERE id = X'{hx}';"
     ));
     w.sql(&format!(
-        "UPDATE container SET cover_photo_id = X'{p2x}' WHERE id = X'{hx}'"
+        "UPDATE grouping SET cover_photo_id = X'{p2x}' WHERE id = X'{hx}'"
     ));
     w.sql(&format!(
         "UPDATE entity SET title = 'Trip 2' WHERE id = X'{hx}'"
     ));
-    assert!(centraid_vault::history::blob_slot("container", "cover_photo_id").is_none());
+    assert!(centraid_vault::history::blob_slot("grouping", "cover_photo_id").is_none());
     assert!(
         centraid_vault::history::OMITTED
             .iter()
-            .any(|(table, column, _)| (*table, *column) == ("container", "cover_photo_id"))
+            .any(|(table, column, _)| (*table, *column) == ("grouping", "cover_photo_id"))
     );
     assert_eq!(
         w.one::<i64>(&format!(

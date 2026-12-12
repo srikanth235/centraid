@@ -232,7 +232,7 @@ pub fn host_row(
             db.execute("INSERT INTO reading(id,person_id,metric,at,value) SELECT ?, self_id,'weight_kg',1,1 FROM vault", [key])?;
         }
         Kind::Workout | Kind::Touch => {
-            db.execute(&format!("INSERT INTO {} (id,type_id,starts) SELECT ?1,id,1 FROM concept WHERE kind=?2 ORDER BY id LIMIT 1", kind.host()), rusqlite::params![key, format!("{}_kind", kind.as_str())])?;
+            db.execute("INSERT INTO activity (id,kind,type_id,starts) SELECT ?1,?2,id,1 FROM grouping WHERE kind=?2 || '_kind' ORDER BY id LIMIT 1", rusqlite::params![key, kind.as_str()])?;
         }
         Kind::Event => {
             db.execute(
@@ -246,15 +246,15 @@ pub fn host_row(
                 [key],
             )?;
         }
-        _ if kind.host() == "container" => {
+        _ if kind.is_container() => {
             db.execute(
-                "INSERT INTO container(id,kind) VALUES (?,?)",
+                "INSERT INTO grouping(id,kind) VALUES (?,?)",
                 rusqlite::params![key, kind.as_str()],
             )?;
         }
-        _ if kind.host() == "concept" => {
+        _ if kind.is_concept() => {
             db.execute(
-                "INSERT INTO concept(id,kind,key) VALUES (?,?,?)",
+                "INSERT INTO grouping(id,kind,key) VALUES (?,?,?)",
                 rusqlite::params![key, kind.as_str(), id],
             )?;
         }

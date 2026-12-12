@@ -220,6 +220,7 @@ fn decode_opt_value_ref(idx: usize, value: ValueRef<'_>) -> rusqlite::Result<Opt
 
 fn decode_label_value_ref(idx: usize, value: ValueRef<'_>) -> rusqlite::Result<String> {
     match value {
+        ValueRef::Null => Ok(String::new()),
         ValueRef::Blob(bytes) => format_label_id_bytes(bytes).map_err(|err| {
             rusqlite::Error::FromSqlConversionFailure(idx, Type::Blob, Box::new(err))
         }),
@@ -268,7 +269,7 @@ pub fn get_opt_id_by_name(row: &rusqlite::Row<'_>, name: &str) -> rusqlite::Resu
     decode_opt_value_ref(0, row.get_ref(name)?)
 }
 
-/// Read an `edge.label_id` binary column (`x''` or 16-byte ID) from a `rusqlite::Row` by index.
+/// Read an `edge.label_id` binary column (NULL or 16-byte ID) from a `rusqlite::Row` by index.
 ///
 /// # Errors
 /// SQLite column or conversion error.
@@ -284,19 +285,13 @@ pub fn is_id_column(table: &str, column: &str) -> bool {
         ("vault", "self_id")
             | ("entity", "id" | "parent_id" | "trashed_by")
             | ("edge", "from_id" | "to_id")
-            | ("mention", "source_id" | "to_id" | "pin_id")
+            | ("mention", "source_id" | "token_id")
+            | ("mention_match", "source_id" | "target_id" | "token_id")
             | (
-                "concept"
-                    | "person"
-                    | "place"
-                    | "note"
-                    | "document"
-                    | "account"
-                    | "thread"
-                    | "locker_item",
+                "person" | "place" | "note" | "document" | "account" | "thread" | "locker_item",
                 "id"
             )
-            | ("container", "id" | "cover_photo_id")
+            | ("grouping", "id" | "cover_photo_id")
             | ("origin", "id" | "fills")
             | ("source", "id" | "origin_id" | "entity_id")
             | ("source_fingerprint", "source_id" | "origin_id")
@@ -314,7 +309,7 @@ pub fn is_id_column(table: &str, column: &str) -> bool {
             | ("occurrence", "series_id" | "place_id")
             | ("task", "id" | "series_id" | "section_id")
             | ("task_section", "id" | "list_id")
-            | ("workout" | "touch", "id" | "type_id" | "place_id")
+            | ("activity", "id" | "type_id" | "place_id")
             | ("measurement", "person_id" | "origin_id")
             | ("note_asset", "id" | "note_id")
             | ("photo", "id" | "edited_from" | "place_id")
@@ -326,10 +321,7 @@ pub fn is_id_column(table: &str, column: &str) -> bool {
             | ("checkpoint", "account_id")
             | ("rule", "id" | "category_id")
             | ("message", "thread_id")
-            | (
-                "message_attachment" | "message_card",
-                "thread_id" | "entity_id"
-            )
+            | ("message_part", "thread_id" | "entity_id")
             | (
                 "locker_item_field" | "locker_item_passkey",
                 "id" | "item_id"
@@ -338,7 +330,7 @@ pub fn is_id_column(table: &str, column: &str) -> bool {
     )
 }
 
-/// Whether `(table, column)` stores an `edge.label_id` (`x''` or 16-byte ID).
+/// Whether `(table, column)` stores an `edge.label_id` (NULL or 16-byte ID).
 #[must_use]
 pub fn is_label_id_column(table: &str, column: &str) -> bool {
     matches!((table, column), ("edge", "label_id"))

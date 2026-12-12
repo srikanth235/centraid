@@ -781,7 +781,7 @@ fn metric_days(
 fn latest_weight(b: &mut Build<'_>, owner: &str, today: &str) -> Option<(f64, String, String)> {
     let answer = b
         .run(
-            &reads::READINGS_BY_METRIC,
+            &reads::LATEST_READING,
             &Args::new()
                 .text("person", owner)
                 .text("metric", "weight_kg"),
@@ -1134,40 +1134,45 @@ fn weight_trend(
     span: TrendSpan,
     today: &str,
 ) -> Option<wire::RoomHealthMetric> {
-    let rows = b
+    let latest = b
         .run(
-            &reads::READINGS_BY_METRIC,
+            &reads::LATEST_READING,
             &Args::new()
                 .text("person", owner)
                 .text("metric", "weight_kg"),
         )
         .ok()?
-        .rows;
-    let latest = rows.first()?;
+        .rows
+        .into_iter()
+        .next()?;
     let days = span.days();
-    let (now_from, before_from, before_to) = (
-        shift_day(today, -(days - 1)),
-        shift_day(today, -(2 * days - 1)),
-        shift_day(today, -days),
-    );
-    let mut now = Vec::new();
-    let mut before = Vec::new();
-    for row in &rows {
-        let local = b.door.wall_time(&row.at).unwrap_or_else(|| row.at.clone());
-        let day = local.get(..10).unwrap_or(&local).to_owned();
-        if day.as_str() >= now_from.as_str() && day.as_str() <= today {
-            now.push(row.value);
-        } else if day.as_str() >= before_from.as_str() && day.as_str() <= before_to.as_str() {
-            before.push(row.value);
-        }
-    }
-    let mean = |values: &[f64]| {
-        (!values.is_empty()).then(|| values.iter().sum::<f64>() / values.len() as f64)
+    let midnight = |offset| {
+        centraid_vault::time::recurrence::parse_instant_ms(
+            &b.door.day_start(&shift_day(today, offset)),
+        )
+    };
+    let start = midnight(1 - days * 2)?;
+    let middle = midnight(1 - days)?;
+    let end = midnight(1)?;
+    let mut mean = |low, high| {
+        b.run(
+            &reads::READING_MEAN,
+            &Args::new()
+                .text("person", owner)
+                .text("metric", "weight_kg")
+                .int("low", low)
+                .int("high", high),
+        )
+        .ok()?
+        .rows
+        .into_iter()
+        .next()
+        .flatten()
     };
     let (figure, label) = figure_parts(units, "weight_kg", &latest.unit, latest.value);
     let label_words = metric_label("weight_kg");
-    let delta = mean(&now)
-        .zip(mean(&before))
+    let delta = mean(middle, end)
+        .zip(mean(start, middle))
         .map(|(now, before)| signed(units, "weight_kg", &latest.unit, now - before));
     Some(wire::RoomHealthMetric {
         selector_id: b

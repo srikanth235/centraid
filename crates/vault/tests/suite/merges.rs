@@ -87,7 +87,7 @@ fn a_kind_of_workout_and_a_kind_of_touch_merged_move_what_was_of_their_kind() {
     let workout = w.bare(Kind::Workout, "", None);
     w.commit(|tx| {
         tx.connection().execute(
-            "UPDATE workout SET type_id = ?2, starts = ?3 WHERE id = ?1",
+            "UPDATE activity SET type_id = ?2, starts = ?3 WHERE id = ?1",
             rusqlite::params![
                 common::bind_param(&workout),
                 common::bind_param(&jog),
@@ -99,7 +99,7 @@ fn a_kind_of_workout_and_a_kind_of_touch_merged_move_what_was_of_their_kind() {
     });
     w.ok("concept.merge", json!({ "from": &jog, "into": &run }));
     assert_eq!(
-        w.one::<String>("SELECT type_id FROM workout WHERE id = ?1", &[&workout]),
+        w.one::<String>("SELECT type_id FROM activity WHERE id = ?1", &[&workout]),
         run
     );
     assert!(!exists(&w, &jog));
