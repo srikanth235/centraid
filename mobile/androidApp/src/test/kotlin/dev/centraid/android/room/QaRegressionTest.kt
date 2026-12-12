@@ -55,6 +55,7 @@ import centraid.core.v1.RoomPhotoViewer
 import centraid.core.v1.RoomReady
 import centraid.core.v1.RoomPlace
 import centraid.core.v1.RoomSection
+import centraid.core.v1.RoomTags
 import centraid.core.v1.RoomRichLine
 import centraid.core.v1.RoomRichLineKind
 import centraid.core.v1.RoomRichSpan
@@ -135,11 +136,12 @@ class QaRegressionTest {
     fun noteTagsFollowTheTitleAndTheRenderedBodyCanBeEdited() {
         val edits = mutableListOf<String>()
         val editor = RoomNoteEditor(
-            selector_id = "editor", title = "Trip", body = "Pack", chips = listOf(RoomChip(label = "travel", remove_selector_id = "tag/remove")),
+            selector_id = "editor", title = "Trip", body = "Pack",
+            tags = RoomTags(chips = listOf(RoomChip(label = "travel", remove_selector_id = "tag/remove"))),
             rich = listOf(RoomRichLine(spans = listOf(RoomRichSpan(text = "Pack")))),
         )
         rule.setContent {
-            CentraidTheme(dark = false) { NoteEditorCanvas(editor, {}, { it.note_edit?.let { edit -> edits.add(edit.body) } }) }
+            CentraidTheme(dark = false) { NoteEditorCanvas(editor, {}, {}, { it.note_edit?.let { edit -> edits.add(edit.body) } }) }
         }
         val title = rule.onNodeWithTag("editor-title").fetchSemanticsNode().boundsInRoot
         val tags = rule.onNodeWithTag("note-editor-tags").fetchSemanticsNode().boundsInRoot
