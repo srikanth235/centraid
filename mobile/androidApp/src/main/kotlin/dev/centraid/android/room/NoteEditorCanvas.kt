@@ -22,6 +22,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.drawWithContent
+import dev.centraid.android.theme.centraidColor
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.WindowInsets
@@ -73,7 +80,6 @@ import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.RoomAutosave
@@ -297,15 +303,21 @@ internal fun NoteEditorCanvas(
     val accentTint = mention.tint ?: mention.wash(centraidDark())
     val surfaceFill = Surface.fill
 
-    val markdownTransformation = remember(inkColor, metaColor, accentText, accentTint, surfaceFill) {
+    val caretRange = bodyValue.selection.min..bodyValue.selection.max
+    val markdownTransformation = remember(inkColor, metaColor, accentText, accentTint, surfaceFill, caretRange) {
         MarkdownHighlightTransformation(
             ink = inkColor,
             meta = metaColor,
             accentText = accentText,
             accentTint = accentTint,
             codeBg = surfaceFill,
+            caret = caretRange,
         )
     }
+    val bodyMarkup = remember(bodyValue.text, caretRange) { NoteMarkup(bodyValue.text, caretRange) }
+    val checkRing = centraidColor("lineStrong")
+    val checkFill = notesAccent.fill
+    val checkTick = centraidColor("onAccent")
 
     Column(
         modifier
@@ -402,6 +414,19 @@ internal fun NoteEditorCanvas(
                                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .noteCheckBoxes(
+                                        markup = bodyMarkup,
+                                        layout = { bodyLayout },
+                                        ring = checkRing,
+                                        fill = checkFill,
+                                        tick = checkTick,
+                                        onToggle = { check ->
+                                            val flipped = StringBuilder(bodyValue.text)
+                                            flipped.setCharAt(check.from + 3, if (check.checked) ' ' else 'x')
+                                            bodyValue = bodyValue.copy(text = flipped.toString())
+                                            emitEdit(titleValue.text, bodyValue.text)
+                                        },
+                                    )
                                     .focusRequester(bodyFocus)
                                     .onFocusChanged {
                                         if (it.isFocused) bodyHadFocus = true
@@ -746,9 +771,10 @@ private class MarkdownHighlightTransformation(
     private val accentText: Color,
     private val accentTint: Color,
     private val codeBg: Color,
+    private val caret: IntRange,
 ) : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
-        val markup = NoteMarkup(text.text)
+        val markup = NoteMarkup(text.text, caret)
         val raw = text.text
         fun AnnotatedString.Builder.span(style: SpanStyle, from: Int, until: Int) =
             addStyle(style, markup.originalToTransformed(from), markup.originalToTransformed(until))
@@ -760,7 +786,7 @@ private class MarkdownHighlightTransformation(
                 if (line.startsWith("# ")) {
                     span(SpanStyle(fontWeight = FontWeight.Bold, color = ink), lineStart, lineEnd)
                 } else if (line.startsWith("- [x] ") || line.startsWith("- [X] ")) {
-                    span(SpanStyle(color = meta, textDecoration = TextDecoration.LineThrough), lineStart + 6, lineEnd)
+                    span(SpanStyle(color = meta), lineStart + 6, lineEnd)
                 }
                 lineStart = lineEnd + 1
             }
@@ -789,4 +815,62 @@ private fun AnnotatedString.Builder.applyMarkdownSpans(
     CODE_REGEX.findAll(raw).forEach { match ->
         place(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg), match.range.first, match.range.last + 1)
     }
+}
+
+private val NOTE_CHECK_SIZE = 20.dp
+
+/** The round box of each checklist line, drawn over the slot its mark leaves; a tap on it flips the mark. */
+private fun Modifier.noteCheckBoxes(
+    markup: NoteMarkup,
+    layout: () -> TextLayoutResult?,
+    ring: Color,
+    fill: Color,
+    tick: Color,
+    onToggle: (NoteCheck) -> Unit,
+): Modifier = composed {
+    val size = with(androidx.compose.ui.platform.LocalDensity.current) { NOTE_CHECK_SIZE.toPx() }
+    fun boxes(): List<Pair<NoteCheck, androidx.compose.ui.geometry.Rect>> {
+        val result = layout() ?: return emptyList()
+        return markup.checks.mapNotNull { check ->
+            val at = markup.originalToTransformed(check.from)
+            if (at >= result.layoutInput.text.length) return@mapNotNull null
+            val line = result.getBoundingBox(at)
+            check to androidx.compose.ui.geometry.Rect(
+                androidx.compose.ui.geometry.Offset(line.left, line.center.y - size / 2f),
+                androidx.compose.ui.geometry.Size(size, size),
+            )
+        }
+    }
+    this
+        .drawWithContent {
+            drawContent()
+            boxes().forEach { (check, box) ->
+                val center = box.center
+                if (check.checked) {
+                    drawCircle(fill, size / 2f, center)
+                    val tickPath = androidx.compose.ui.graphics.Path().apply {
+                        moveTo(center.x - size * 0.22f, center.y)
+                        lineTo(center.x - size * 0.06f, center.y + size * 0.16f)
+                        lineTo(center.x + size * 0.24f, center.y - size * 0.16f)
+                    }
+                    drawPath(tickPath, tick, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2f * density, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                } else {
+                    drawCircle(ring, size / 2f - 0.75f * density, center, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5f * density))
+                }
+            }
+        }
+        .pointerInput(markup) {
+            awaitEachGesture {
+                val down = awaitFirstDown(pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                val hit = boxes().firstOrNull { (_, box) -> box.inflate(size / 2f).contains(down.position) }?.first
+                if (hit != null) {
+                    down.consume()
+                    val up = waitForUpOrCancellation(pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                    if (up != null) {
+                        up.consume()
+                        onToggle(hit)
+                    }
+                }
+            }
+        }
 }

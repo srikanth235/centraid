@@ -175,7 +175,7 @@ internal fun RoomBlockView(
         block.choice != null -> RoomChoiceBlock(
             block.choice!!,
             onChange,
-            modifier.padding(horizontal = if (LocalBlockInCard.current) 14.dp else KitGeometry.GUTTER),
+            modifier.padding(horizontal = if (LocalBlockInCard.current) 14.dp else if (LocalBlockInSection.current && block.choice!!.mark != null) 0.dp else KitGeometry.GUTTER),
         )
         block.figure != null -> RoomFigureBlock(block.figure!!, onTap, modifier)
         block.prose != null -> RoomProseBlock(block.prose!!, onTap, modifier)
@@ -519,8 +519,6 @@ internal fun RoomSectionBlock(
     onCanvas: (RoomCanvasEvent) -> Unit = {},
     bringIntoViewBottomInset: Dp = 0.dp,
 ) {
-    val noteList = LocalAppAccentId.current.removePrefix("app.") == "notes" &&
-        section.selector_id in setOf("section/starred", "section/notes", "section/starters")
     if (section.style == RoomSectionStyle.ROOM_SECTION_STYLE_CARD) {
         RoomCardSectionBlock(section, onTap, onChange, modifier, onCanvas, bringIntoViewBottomInset)
         return
@@ -528,9 +526,9 @@ internal fun RoomSectionBlock(
     Column(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = KitGeometry.GUTTER, vertical = if (noteList) 0.dp else 6.dp)
+            .padding(horizontal = KitGeometry.GUTTER, vertical = 6.dp)
             .then(
-                if (!noteList && section.style == RoomSectionStyle.ROOM_SECTION_STYLE_TITLE && section.heading.isNotEmpty())
+                if (section.style == RoomSectionStyle.ROOM_SECTION_STYLE_TITLE && section.heading.isNotEmpty())
                     Modifier.padding(top = 12.dp) else Modifier,
             )
             .testTag(section.selector_id.ifEmpty { "block-section" }),
@@ -545,7 +543,7 @@ internal fun RoomSectionBlock(
                     when (section.style) {
                         RoomSectionStyle.ROOM_SECTION_STYLE_TITLE -> Text(
                             text = section.heading,
-                            style = kitTextStyle(if (noteList) KitType.Meta else KitType.Section)
+                            style = kitTextStyle(KitType.Section)
                                 .copy(fontWeight = FontWeight.SemiBold),
                             color = section.headingInk(Surface.ink),
                             modifier = headModifier.semantics { heading() },
@@ -587,7 +585,7 @@ internal fun RoomSectionBlock(
                 }
             }
             if (stacked) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = if (noteList) 14.dp else 0.dp).padding(top = 8.dp, bottom = 6.dp)) {
+                Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp)) {
                     if (section.heading.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) { headline(Modifier) }
                     if (section.count_label.isNotEmpty() || section.trailing != null || section.trailing_after != null) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) { tail(Modifier) }
@@ -595,7 +593,7 @@ internal fun RoomSectionBlock(
                 }
             } else {
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = if (noteList) 14.dp else 0.dp).padding(top = 8.dp, bottom = 6.dp),
+                    Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (section.heading.isNotEmpty()) headline(Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
@@ -758,6 +756,7 @@ internal fun RoomRowBlock(
                 chips = row.chips,
                 dimmed = row.dimmed,
                 destructive = row.destructive,
+                adds = row.add,
                 pending = row.pending,
                 a11y = row.a11y_label,
                 testTag = row.selector_id.ifEmpty { "block-row" },
@@ -1332,7 +1331,7 @@ internal fun RoomChoiceBlock(
                     val labelWidth = textMeasurer.measure(choice.label, kitTextStyle(KitType.Row)).size.width
                     val valueWidth = textMeasurer.measure(current, kitTextStyle(KitType.Meta)).size.width
                     val requiredWidth = with(density) { (labelWidth + valueWidth).toDp() } + 50.dp
-                    val stackValue = !inForm || requiredWidth > maxWidth || with(density) { valueWidth.toDp() } > (maxWidth - 50.dp) / 2
+                    val stackValue = !(inForm || LocalBlockInSection.current) || requiredWidth > maxWidth || with(density) { valueWidth.toDp() } > (maxWidth - 50.dp) / 2
                     if (stackValue) {
                         Column(
                             Modifier
@@ -1358,13 +1357,20 @@ internal fun RoomChoiceBlock(
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .kitCard()
+                                .then(
+                                    if (choice.mark != null) Modifier.clip(RoundedCornerShape(20.dp)).background(Surface.fill)
+                                    else Modifier.kitCard(),
+                                )
                                 .heightIn(min = KitGeometry.ROW_MIN)
                                 .clickable { expanded = true }
-                                .padding(horizontal = if (LocalFlatFields.current) 0.dp else 14.dp, vertical = 10.dp)
+                                .padding(horizontal = if (LocalFlatFields.current) 0.dp else if (choice.mark != null) 12.dp else 14.dp, vertical = 10.dp)
                                 .semantics { role = Role.Button },
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            if (choice.mark != null) {
+                                RoomMarkView(choice.mark!!, onTap = {}, size = 40.dp)
+                                Spacer(Modifier.width(12.dp))
+                            }
                             KitText(choice.label, KitType.Row, Surface.ink, Modifier.weight(1f))
                             KitText(current, KitType.Meta, Surface.meta, Modifier.padding(end = 6.dp).testTag("${choice.selector_id}-current"))
                             CentraidIcon("ChevronDown", tint = Surface.meta, size = 14.dp)

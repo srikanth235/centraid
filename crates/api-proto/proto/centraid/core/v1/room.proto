@@ -822,6 +822,8 @@ message RoomRow {
   // The title is drawn in the monospace face (a rule's match text).
   bool title_mono = 85;
   bool informational = 86;
+  // The row adds something to the list it closes (My lists' "Add list"): title and mark in the app's colour.
+  bool add = 87;
 }
 
 message RoomSection {
@@ -936,6 +938,8 @@ message RoomChoice {
   RoomChoiceStyle style = 3;
   bool multiple = 4;
   repeated RoomOption options = 5;
+  // A tile leading a menu choice drawn as a row of its own (Settings' Lock Locker).
+  RoomMark mark = 6;
 }
 
 enum RoomTextKind {
@@ -1501,14 +1505,13 @@ message RoomOrigin {
 }
 
 // A GRID OF CATEGORY TILES: white cards two to a row, each with its icon in a list colour, count and
-// name, then an optional full-width bar (Reminders' smart lists and Completed; Locker's categories).
+// name (Reminders' smart lists; Locker's categories).
 // The colour is never an app's or a state's. Rust states the words, counts and hue keys; the shell
 // draws the tiles.
 message RoomCategoryGrid {
-  reserved 20;
-  reserved "card";
+  reserved 2, 20;
+  reserved "bar", "card";
   repeated RoomCategoryTile tiles = 1;
-  RoomCategoryTile bar = 2;
 }
 
 message RoomCategoryTile {
@@ -1519,8 +1522,8 @@ message RoomCategoryTile {
   // Icon and colour key ("blue", "raspberry", "graphite", "mustard").
   RoomGlyph glyph = 4;
   string a11y_label = 5;
-  // The bar's trailing word ("Logbook").
-  string trailing = 6;
+  reserved 6;
+  reserved "trailing";
 }
 
 enum RoomCalendarView {

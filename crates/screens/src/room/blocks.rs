@@ -658,6 +658,13 @@ impl Row {
         self
     }
 
+    /// The row adds to the list it closes: its title and mark are drawn in the app's colour.
+    #[must_use]
+    pub fn add(mut self) -> Self {
+        self.0.add = true;
+        self
+    }
+
     #[must_use]
     pub fn dimmed(mut self) -> Self {
         self.0.dimmed = true;
@@ -835,6 +842,7 @@ pub fn choice(
         style: style as i32,
         multiple,
         options,
+        mark: None,
     }
 }
 

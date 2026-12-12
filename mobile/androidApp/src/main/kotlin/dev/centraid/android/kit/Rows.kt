@@ -67,6 +67,8 @@ public fun CentraidRow(
     snippet: String = "",
     /** The title in state red: the row's tap ends something, behind a confirm (Disconnect Photos). */
     destructive: Boolean = false,
+    /** The title in the app's colour: the row adds to the list it closes (My lists' Add list). */
+    adds: Boolean = false,
     trailing: String = "",
     trailingFigure: Boolean = false,
     trailingNote: String = "",
@@ -98,6 +100,7 @@ public fun CentraidRow(
 ) {
     val titleInk = when {
         destructive -> StateColor.Red.text
+        adds -> appAccent().text
         dimmed -> Surface.meta
         else -> Surface.ink
     }

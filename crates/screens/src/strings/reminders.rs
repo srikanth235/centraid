@@ -11,7 +11,6 @@ catalog! {
     counted inbox_count = ("1 open", "{n} open");
     plain section_overdue = ("Overdue", "Overdue");
     counted days_ago = ("1 day ago", "{n} days ago");
-    plain logbook = ("Logbook", "Logbook");
     counted to_do = ("1 to do", "{n} to do");
     plain part_morning = ("Morning", "Morning");
     plain part_afternoon = ("Afternoon", "Afternoon");

@@ -56,6 +56,90 @@ enum NoteMentionSpans {
     }
 }
 
+/// What the editor draws over the markdown it holds: the vault text stays markdown, and the markup
+/// of each token is hidden until the caret is inside that token.
+struct NoteMarkupPlan: Equatable {
+    struct Check: Equatable {
+        let line: NSRange
+        let prefix: NSRange
+        let checked: Bool
+    }
+
+    var hidden: [NSRange] = []
+    var chips: [NSRange] = []
+    var bold: [NSRange] = []
+    var italic: [NSRange] = []
+    var code: [NSRange] = []
+    var headings: [NSRange] = []
+    var checks: [Check] = []
+}
+
+enum NoteMarkup {
+    private static func regex(_ pattern: String) -> NSRegularExpression {
+        // swiftlint:disable:next force_try
+        try! NSRegularExpression(pattern: pattern, options: [.anchorsMatchLines])
+    }
+
+    private static let wiki = regex(#"\[\[[^\]\n]+\]\]"#)
+    private static let bold = regex(#"\*\*[^*\n]+\*\*"#)
+    private static let italic = regex(#"(?<![*\w])\*[^*\n]+\*(?![*\w])"#)
+    private static let code = regex(#"`[^`\n]+`"#)
+    private static let heading = regex(#"^#{1,3} "#)
+    private static let check = regex(#"^- \[( |x|X)\] "#)
+
+    static func plan(for text: String, caret: NSRange) -> NoteMarkupPlan {
+        let whole = NSRange(location: 0, length: (text as NSString).length)
+        var plan = NoteMarkupPlan()
+        let reaches: (NSRange) -> Bool = { caret.location <= NSMaxRange($0) && NSMaxRange(caret) >= $0.location }
+
+        func inline(_ expression: NSRegularExpression, mark: Int, _ into: inout [NSRange]) {
+            for match in expression.matches(in: text, range: whole) {
+                let range = match.range
+                into.append(range)
+                if !reaches(range) {
+                    plan.hidden.append(NSRange(location: range.location, length: mark))
+                    plan.hidden.append(NSRange(location: NSMaxRange(range) - mark, length: mark))
+                }
+            }
+        }
+        var chips: [NSRange] = []
+        inline(wiki, mark: 2, &chips)
+        inline(bold, mark: 2, &plan.bold)
+        inline(italic, mark: 1, &plan.italic)
+        inline(code, mark: 1, &plan.code)
+        plan.chips = chips + NoteMentionSpans.ranges(in: text).filter { range in
+            !chips.contains { NSIntersectionRange($0, range).length > 0 }
+        }
+
+        let source = text as NSString
+        for match in heading.matches(in: text, range: whole) {
+            let line = source.lineRange(for: match.range)
+            plan.headings.append(line)
+            let reveal = caret.location >= match.range.location && caret.location <= NSMaxRange(match.range)
+            if !reveal { plan.hidden.append(match.range) }
+        }
+        for match in check.matches(in: text, range: whole) {
+            let line = source.lineRange(for: match.range)
+            let mark = source.substring(with: NSRange(location: match.range.location + 3, length: 1))
+            let revealed = caret.location > match.range.location && caret.location < NSMaxRange(match.range)
+            if revealed { continue }
+            plan.hidden.append(match.range)
+            plan.checks.append(.init(line: line, prefix: match.range, checked: mark != " "))
+        }
+        return plan
+    }
+
+    /// The text with the box on `line` flipped, `- [ ] ` to `- [x] ` and back.
+    static func toggled(_ text: String, prefixAt location: Int) -> String? {
+        let source = text as NSString
+        let box = NSRange(location: location + 3, length: 1)
+        guard NSMaxRange(box) <= source.length else { return nil }
+        let now = source.substring(with: box)
+        guard ["", " ", "x", "X"].contains(now), now != "" else { return nil }
+        return source.replacingCharacters(in: box, with: now == " " ? "x" : " ")
+    }
+}
+
 enum NoteTriggerDetector {
     struct Match: Equatable, Sendable {
         let trigger: String
@@ -231,6 +315,7 @@ struct NoteBodyTextEditor: UIViewRepresentable {
         view.textContainer.lineFragmentPadding = 0
         view.adjustsFontForContentSizeCategory = true
         view.accessibilityIdentifier = accessibilityID
+        view.clipsToBounds = false
         applyStyle(to: view)
         view.text = text
         view.selectedRange = selection
@@ -249,7 +334,7 @@ struct NoteBodyTextEditor: UIViewRepresentable {
         if view.selectedRange != safeSelection { view.selectedRange = safeSelection }
         if isFocused && !view.isFirstResponder { view.becomeFirstResponder() }
         if !isFocused && view.isFirstResponder { view.resignFirstResponder() }
-        applyMention(to: view)
+        applyMention(to: view, coordinator: context.coordinator)
         context.coordinator.publishCaret(view)
     }
 
@@ -259,27 +344,64 @@ struct NoteBodyTextEditor: UIViewRepresentable {
         return CGSize(width: width, height: max(220, size.height))
     }
 
-    private func applyMention(to view: UITextView) {
+    private func applyMention(to view: UITextView, coordinator: Coordinator) {
         let storage = view.textStorage
         let whole = NSRange(location: 0, length: storage.length)
         let ink = UIColor(named: "CentraidTextInk") ?? .label
+        let metaInk = UIColor(Surface.meta)
         let mentionInk = UIColor(AppAccent("people").text)
-        storage.beginEditing()
-        storage.addAttribute(.foregroundColor, value: ink, range: whole)
-        if let font = view.font {
-            storage.addAttribute(.font, value: font, range: whole)
+        let size = view.font?.pointSize ?? CentraidScale.rowSize
+        let plan = NoteMarkup.plan(for: storage.string, caret: view.selectedRange)
+        let face: (Int) -> UIFont? = { weight in
+            centraidTypeFaces["sans"]?[weight].flatMap { UIFont(name: $0, size: size) }
         }
+        let clip: (NSRange) -> NSRange = { NSIntersectionRange($0, whole) }
+        let indent: CGFloat = 32
+        storage.beginEditing()
+        storage.setAttributes([:], range: whole)
+        storage.addAttribute(.foregroundColor, value: ink, range: whole)
+        if let font = view.font { storage.addAttribute(.font, value: font, range: whole) }
         let mentionTint = AppAccent("people").tint.map { UIColor($0) }
-        for range in NoteMentionSpans.ranges(in: storage.string) where NSMaxRange(range) <= storage.length {
+        for range in plan.chips.map(clip) where range.length > 0 {
             storage.addAttribute(.foregroundColor, value: mentionInk, range: range)
             if let mentionTint { storage.addAttribute(.backgroundColor, value: mentionTint, range: range) }
-            if let face = centraidTypeFaces["sans"]?[600], let font = UIFont(name: face, size: view.font?.pointSize ?? CentraidScale.rowSize) {
-                storage.addAttribute(.font, value: font, range: range)
+            if let font = face(600) { storage.addAttribute(.font, value: font, range: range) }
+        }
+        for range in plan.bold.map(clip) {
+            if let font = face(600) { storage.addAttribute(.font, value: font, range: range) }
+        }
+        for range in plan.italic.map(clip) {
+            let base = (storage.attribute(.font, at: range.location, effectiveRange: nil) as? UIFont) ?? view.font
+            if let base, let slanted = base.fontDescriptor.withSymbolicTraits(.traitItalic) {
+                storage.addAttribute(.font, value: UIFont(descriptor: slanted, size: size), range: range)
             }
+        }
+        for range in plan.code.map(clip) {
+            storage.addAttribute(.font, value: UIFont.monospacedSystemFont(ofSize: size * 0.92, weight: .regular), range: range)
+        }
+        for line in plan.headings.map(clip) {
+            if let font = face(600).map({ UIFont(descriptor: $0.fontDescriptor, size: size * 1.25) }) {
+                storage.addAttribute(.font, value: font, range: line)
+            }
+        }
+        for check in plan.checks {
+            let style = NSMutableParagraphStyle()
+            style.firstLineHeadIndent = indent
+            style.headIndent = indent
+            storage.addAttribute(.paragraphStyle, value: style, range: clip(check.line))
+            if check.checked {
+                let rest = NSRange(location: NSMaxRange(check.prefix), length: max(NSMaxRange(check.line) - NSMaxRange(check.prefix), 0))
+                storage.addAttribute(.foregroundColor, value: metaInk, range: clip(rest))
+            }
+        }
+        let tiny = UIFont.systemFont(ofSize: 0.01)
+        for range in plan.hidden.map(clip) where range.length > 0 {
+            storage.addAttributes([.font: tiny, .foregroundColor: UIColor.clear, .backgroundColor: UIColor.clear], range: range)
         }
         storage.endEditing()
         view.typingAttributes[.foregroundColor] = ink
         if let font = view.font { view.typingAttributes[.font] = font }
+        coordinator.placeBoxes(plan.checks, in: view)
     }
 
     private func applyStyle(to view: UITextView) {
@@ -294,7 +416,42 @@ struct NoteBodyTextEditor: UIViewRepresentable {
         var parent: NoteBodyTextEditor
         private var scrollObservation: NSKeyValueObservation?
 
+        private var boxes: [UIHostingController<KitCheckBox>] = []
+
         init(_ parent: NoteBodyTextEditor) { self.parent = parent }
+
+        func placeBoxes(_ checks: [NoteMarkupPlan.Check], in view: UITextView) {
+            let layout = view.layoutManager
+            layout.ensureLayout(for: view.textContainer)
+            while boxes.count < checks.count {
+                let host = UIHostingController(rootView: KitCheckBox(state: .off, label: "", round: true, action: {}))
+                host.view.backgroundColor = .clear
+                host.view.frame.size = CGSize(width: 44, height: 44)
+                view.addSubview(host.view)
+                boxes.append(host)
+            }
+            for (index, host) in boxes.enumerated() {
+                guard index < checks.count else { host.view.isHidden = true; continue }
+                let check = checks[index]
+                let glyph = layout.glyphIndexForCharacter(at: check.line.location)
+                let rect = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+                host.view.isHidden = false
+                host.view.frame.origin = CGPoint(x: -12, y: rect.midY - 22 + view.textContainerInset.top)
+                let at = check.prefix.location
+                host.rootView = KitCheckBox(
+                    state: check.checked ? .on : .off,
+                    label: KitWords.DONE,
+                    identifier: "note-check/\(check.line.location)",
+                    round: true,
+                    action: { [weak self, weak view] in
+                        guard let self, let view, let next = NoteMarkup.toggled(view.text ?? "", prefixAt: at) else { return }
+                        view.text = next
+                        self.parent.text = next
+                        self.parent.selection = view.selectedRange
+                    }
+                )
+            }
+        }
 
         static func revealCaret(in textView: UITextView) {
             DispatchQueue.main.async { [weak textView] in

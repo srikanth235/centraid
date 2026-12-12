@@ -31,7 +31,6 @@ catalog! {
     plain sort_title = ("Title", "Title");
 
     plain section_starred = ("Starred", "Starred");
-    plain section_notes = ("Notes", "Notes");
     plain section_notebooks = ("Notebooks", "Notebooks");
     plain section_entries = ("Journal", "Journal");
     plain section_tags = ("Tags", "Tags");

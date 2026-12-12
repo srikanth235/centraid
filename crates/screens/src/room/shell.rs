@@ -131,19 +131,41 @@ fn choice_row(
     options: &[(&str, String)],
     selected: &str,
 ) -> wire::RoomBlock {
+    choice_row_as(
+        b,
+        id,
+        "",
+        wire::RoomChoiceStyle::Segmented,
+        None,
+        options,
+        selected,
+    )
+}
+
+fn choice_row_as(
+    b: &mut Build<'_>,
+    id: &str,
+    label: &str,
+    style: wire::RoomChoiceStyle,
+    mark: Option<wire::RoomMark>,
+    options: &[(&str, String)],
+    selected: &str,
+) -> wire::RoomBlock {
     let options = options
         .iter()
         .map(|(value, text)| blocks::option(value, text, *value == selected))
         .collect();
-    blocks::choice_block(blocks::choice(
+    let mut choice = blocks::choice(
         &mut b.sel,
         &format!("choice/{id}"),
-        "",
-        wire::RoomChoiceStyle::Segmented,
+        label,
+        style,
         false,
         options,
         id,
-    ))
+    );
+    choice.mark = mark;
+    blocks::choice_block(choice)
 }
 
 struct Settings;
@@ -170,7 +192,7 @@ impl RoomScreen for Settings {
             ],
             &appearance,
         );
-        let launcher_blocks = if on_ios(b.door) {
+        let launcher_section = if on_ios(b.door) {
             let chosen = stored(b, LAUNCHER_KEY, LAUNCHERS[0]);
             let labels = [
                 settings_words::settings_appearance_light(EN),
@@ -182,20 +204,27 @@ impl RoomScreen for Settings {
                 .zip(labels)
                 .map(|(value, text)| blocks::option(value, &text, *value == chosen))
                 .collect();
-            vec![
-                blocks::choice_block(blocks::choice(
+            Some(
+                blocks::section(
+                    &mut b.sel,
+                    "section/launcher",
+                    &settings_words::settings_launcher(EN),
+                )
+                .style(wire::RoomSectionStyle::Eyebrow)
+                .block(blocks::choice_block(blocks::choice(
                     &mut b.sel,
                     "choice/launcher",
-                    &settings_words::settings_launcher(EN),
+                    "",
                     wire::RoomChoiceStyle::Segmented,
                     false,
                     options,
                     LAUNCHER_TAG,
-                )),
-                blocks::prose(&settings_words::settings_launcher_note(EN)),
-            ]
+                )))
+                .block(blocks::prose(&settings_words::settings_launcher_note(EN)))
+                .into_block(),
+            )
         } else {
-            Vec::new()
+            None
         };
         let units_block = choice_row(
             b,
@@ -207,9 +236,12 @@ impl RoomScreen for Settings {
             ],
             &units,
         );
-        let locker_lock_block = choice_row(
+        let locker_lock_block = choice_row_as(
             b,
             "locker-lock",
+            &settings_words::settings_locker_lock(EN),
+            wire::RoomChoiceStyle::Menu,
+            Some(blocks::glyph_mark("Lock", "app.locker")),
             &[
                 ("now", settings_words::settings_locker_lock_now(EN)),
                 ("minute", settings_words::settings_locker_lock_minute(EN)),
@@ -285,7 +317,7 @@ impl RoomScreen for Settings {
         .trailing(env!("CARGO_PKG_VERSION"), wire::RoomTone::Unspecified)
         .into_block();
 
-        let sections = vec![
+        let mut sections = vec![
             blocks::section(
                 &mut b.sel,
                 "section/appearance",
@@ -294,7 +326,6 @@ impl RoomScreen for Settings {
             .style(wire::RoomSectionStyle::Eyebrow)
             .block(appearance_block)
             .block(blocks::prose(&settings_words::settings_appearance_note(EN)))
-            .blocks(launcher_blocks)
             .into_block(),
             blocks::section(
                 &mut b.sel,
@@ -308,7 +339,7 @@ impl RoomScreen for Settings {
             blocks::section(
                 &mut b.sel,
                 "section/locker",
-                &settings_words::settings_locker_lock(EN),
+                &settings_words::settings_locker(EN),
             )
             .style(wire::RoomSectionStyle::Eyebrow)
             .block(locker_lock_block)
@@ -351,6 +382,9 @@ impl RoomScreen for Settings {
             .block(version)
             .into_block(),
         ];
+        if let Some(launcher) = launcher_section {
+            sections.insert(1, launcher);
+        }
         room(wire::RoomKind::PushedPage, SETTINGS)
             .title(&settings_words::settings_title(EN))
             .back(&mut b.sel, &home_words::band_home(EN))

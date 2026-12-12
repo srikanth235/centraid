@@ -1397,7 +1397,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
         }
         B::CategoryGrid(smart) => {
             out.line(depth, "category_grid", &[]);
-            for list in smart.tiles.iter().chain(smart.bar.as_ref()) {
+            for list in smart.tiles.iter() {
                 let glyph = list.glyph.clone().unwrap_or_default();
                 out.line(
                     depth + 1,
@@ -1407,7 +1407,6 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                         ("count", q(&list.count_label)),
                         ("sym", q(&glyph.symbol())),
                         ("hue", q(&glyph.hue_key)),
-                        ("trailing", q(&list.trailing)),
                         ("say", q(&list.a11y_label)),
                         ("", sel(&list.selector_id)),
                     ],
