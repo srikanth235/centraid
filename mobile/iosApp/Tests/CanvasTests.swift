@@ -433,6 +433,8 @@ final class CanvasTests: XCTestCase {
         XCTAssertEqual(NoteMarkdownFormat.apply(.wikilink, to: "See "), "See [[link]]")
         XCTAssertEqual(NoteMarkdownFormat.apply(.mention, to: "Ask"), "Ask @")
         XCTAssertEqual(NoteMarkdownFormat.apply(.mention, to: "Ask "), "Ask @")
+        XCTAssertEqual(NoteMarkdownFormat.apply(.tag, to: "Pack"), "Pack #")
+        XCTAssertEqual(NoteMarkdownFormat.apply(.tag, to: "Pack "), "Pack #")
     }
 
     func testNoteMarkdownFormatWrapsSelectionAtCaretAndFormatsSelectedLines() {

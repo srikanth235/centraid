@@ -123,6 +123,7 @@ enum NoteMarkdownFormat {
         case code
         case wikilink
         case mention
+        case tag
 
         var id: String { rawValue }
     }
@@ -149,9 +150,10 @@ enum NoteMarkdownFormat {
         case .italic: return wrap("*", around: source, selection: selectedRange, placeholder: "text")
         case .code: return wrap("`", around: source, selection: selectedRange, placeholder: "code")
         case .wikilink: return wrap("[[", around: source, selection: selectedRange, placeholder: "link", suffix: "]]" )
-        case .mention:
+        case .mention, .tag:
+            let mark = action == .tag ? "#" : "@"
             let before = source.substring(to: location).last
-            let insertion = before.map { $0.isWhitespace ? "@" : " @" } ?? "@"
+            let insertion = before.map { $0.isWhitespace ? mark : " " + mark } ?? mark
             let next = source.replacingCharacters(in: NSRange(location: location, length: 0), with: insertion)
             let insertedLength = (insertion as NSString).length
             return Edit(text: next, selection: NSRange(location: location + insertedLength, length: 0))
@@ -352,6 +354,7 @@ struct NoteEditorCanvasView: View {
     let editor: Centraid_Core_V1_RoomNoteEditor
     let onTap: (String) -> Void
     let onCanvas: (Centraid_Core_V1_RoomCanvasEvent) -> Void
+    let callbacks: RoomCallbacks?
 
     private enum Field: Hashable {
         case title
@@ -373,11 +376,13 @@ struct NoteEditorCanvasView: View {
     init(
         editor: Centraid_Core_V1_RoomNoteEditor,
         onTap: @escaping (String) -> Void,
-        onCanvas: @escaping (Centraid_Core_V1_RoomCanvasEvent) -> Void
+        onCanvas: @escaping (Centraid_Core_V1_RoomCanvasEvent) -> Void,
+        callbacks: RoomCallbacks? = nil
     ) {
         self.editor = editor
         self.onTap = onTap
         self.onCanvas = onCanvas
+        self.callbacks = callbacks
         _localTitle = State(initialValue: editor.title)
         _localBody = State(initialValue: editor.body)
         _lastEmittedTitle = State(initialValue: editor.title)
@@ -518,23 +523,13 @@ struct NoteEditorCanvasView: View {
         .padding(.horizontal, CentraidGeometry.pageMargin)
     }
 
-    private var contextChips: [Centraid_Core_V1_RoomChip] {
-        editor.chips.filter { $0.selectorID.isEmpty && $0.removeSelectorID.isEmpty }
-    }
-
-    private var tagChips: [Centraid_Core_V1_RoomChip] {
-        editor.chips.filter { !$0.selectorID.isEmpty || !$0.removeSelectorID.isEmpty }
-    }
+    private var contextChips: [Centraid_Core_V1_RoomChip] { editor.chips }
 
     @ViewBuilder
     private var tagChipsView: some View {
-        if !tagChips.isEmpty {
-            KitWrapLayout(spacing: 8, lineSpacing: 8) {
-                ForEach(Array(tagChips.enumerated()), id: \.offset) { _, chip in
-                    RoomTagChip(chip: chip, onTap: onTap)
-                }
-            }
-            .accessibilityIdentifier("note-editor-tags")
+        if editor.hasTags, let callbacks {
+            RoomTagsBlock(tags: editor.tags, callbacks: callbacks, inset: false)
+                .accessibilityIdentifier("note-editor-tags")
         }
     }
 
@@ -653,10 +648,8 @@ struct NoteEditorCanvasView: View {
                 applyFormat(.mention)
             }
             Spacer()
-            if let tag = editor.chips.first(where: { !$0.selectorID.isEmpty }) {
-                textKey("#", KitWords.NOTE_ADD_TAG, "note-format-tag") { onTap(tag.selectorID) }
-                Spacer()
-            }
+            textKey("#", KitWords.NOTE_ADD_TAG, "note-format-tag") { applyFormat(.tag) }
+            Spacer()
             barKey("ChevronDown", KitWords.NOTE_HIDE_KEYBOARD, "note-format-hide") {
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             }

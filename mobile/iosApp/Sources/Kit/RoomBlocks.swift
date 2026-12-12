@@ -48,7 +48,7 @@ struct RoomBlockView: View {
         case .facts(let facts)?:
             RoomFactsBlock(facts: facts, onTap: callbacks.tap)
         case .tags(let tags)?:
-            RoomTagsBlock(tags: tags, onTap: callbacks.tap)
+            RoomTagsBlock(tags: tags, callbacks: callbacks)
         case .notice(let notice)?:
             RoomNoticeBlock(notice: notice)
         case .form(let form)?:
@@ -108,7 +108,7 @@ struct RoomBlockView: View {
         case .photoGrid(let grid)?:
             PhotoGridCanvasView(grid: grid, callbacks: callbacks)
         case .noteEditor(let editor)?:
-            NoteEditorCanvasView(editor: editor, onTap: callbacks.tap, onCanvas: callbacks.canvas)
+            NoteEditorCanvasView(editor: editor, onTap: callbacks.tap, onCanvas: callbacks.canvas, callbacks: callbacks)
         case .chart(let chart)?:
             ChartCanvasView(chart: chart, onCanvas: callbacks.canvas)
         case .photoCrop(let crop)?:

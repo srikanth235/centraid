@@ -79,9 +79,11 @@ import androidx.compose.ui.unit.dp
 import centraid.core.v1.RoomAutosave
 import centraid.core.v1.RoomAutosavePhase
 import centraid.core.v1.RoomCanvasEvent
+import centraid.core.v1.RoomChange
 import centraid.core.v1.RoomChip
 import centraid.core.v1.RoomNoteEdited
 import centraid.core.v1.RoomNoteEditor
+import centraid.core.v1.RoomTags
 import centraid.core.v1.RoomNoteMentionCandidate
 import centraid.core.v1.RoomNoteMentionSuggest
 import centraid.core.v1.RoomNoteTriggered
@@ -193,6 +195,7 @@ internal fun caretAfterRemoteBody(oldBody: String, newBody: String): Int {
 internal fun NoteEditorCanvas(
     editor: RoomNoteEditor,
     onTap: (String) -> Unit,
+    onChange: (RoomChange) -> Unit,
     onCanvas: (RoomCanvasEvent) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -333,7 +336,7 @@ internal fun NoteEditorCanvas(
                                 .semantics { heading() },
                         )
                     }
-                    NoteEditorTags(editor.chips, onTap)
+                    NoteEditorTags(editor.tags, onTap, onChange)
                     if (editor.rich.isNotEmpty()) RoomRichText(editor.rich, onTap)
                     else KitText(editor.body, KitType.Row, Surface.ink)
                 } else {
@@ -360,7 +363,7 @@ internal fun NoteEditorCanvas(
                         }
                     }
 
-                    NoteEditorTags(editor.chips, onTap)
+                    NoteEditorTags(editor.tags, onTap, onChange)
                     if (!bodyEditing && bodyValue.text.isNotEmpty() && editor.rich.isNotEmpty() && bodyValue.text == editor.body) {
                         Box(Modifier.fillMaxWidth().clickable { bodyEditing = true }.testTag("$selectorId-rendered")) {
                             RoomRichText(editor.rich, onTap)
@@ -445,10 +448,8 @@ internal fun NoteEditorCanvas(
             }
         }
         if (!editor.read_only) {
-            val addTag = editor.chips.firstOrNull { it.selector_id.isNotEmpty() }?.selector_id
             NoteFormattingBar(
                 selectorId = selectorId,
-                onAddTag = addTag?.let { { onTap(it) } },
                 onAction = { action ->
                     val next = applyMarkdownAction(bodyValue, action)
                     bodyValue = next
@@ -557,13 +558,13 @@ private enum class MarkdownFormatAction(val key: String, val label: String) {
     CODE("code", KitWords.NOTE_FORMAT_CODE),
     WIKI_LINK("wiki", KitWords.NOTE_FORMAT_LINK),
     MENTION("mention", KitWords.NOTE_FORMAT_MENTION),
+    TAG("tag", KitWords.NOTE_ADD_TAG),
 }
 
 @Composable
 private fun NoteFormattingBar(
     selectorId: String,
     onAction: (MarkdownFormatAction) -> Unit,
-    onAddTag: (() -> Unit)?,
 ) {
     var styles by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
@@ -601,7 +602,7 @@ private fun NoteFormattingBar(
                 }
             }
             FormatTextKey("@", MarkdownFormatAction.MENTION, "$selectorId-fmt-mention", onAction)
-            if (onAddTag != null) IconKey("Hash", KitWords.NOTE_ADD_TAG, "$selectorId-fmt-tag", bordered = false, onPress = onAddTag)
+            FormatTextKey("#", MarkdownFormatAction.TAG, "$selectorId-fmt-tag", onAction)
             IconKey("KeyboardHide", KitWords.NOTE_HIDE_KEYBOARD, "$selectorId-fmt-hide", bordered = false) { focus.clearFocus() }
         }
     }
@@ -696,8 +697,8 @@ private fun applyMarkdownAction(current: TextFieldValue, action: MarkdownFormatA
             val cursor = start + inserted.length
             TextFieldValue(updated, TextRange(cursor))
         }
-        MarkdownFormatAction.MENTION -> {
-            val inserted = "@$selected"
+        MarkdownFormatAction.MENTION, MarkdownFormatAction.TAG -> {
+            val inserted = (if (action == MarkdownFormatAction.TAG) "#" else "@") + selected
             val updated = text.substring(0, start) + inserted + text.substring(end)
             val cursor = start + inserted.length
             TextFieldValue(updated, TextRange(cursor))
@@ -735,13 +736,8 @@ private fun NoteEditorContext(chips: List<RoomChip>) {
 }
 
 @Composable
-private fun NoteEditorTags(chips: List<RoomChip>, onTap: (String) -> Unit) {
-    val tags = chips.filter { it.selector_id.isNotEmpty() || it.remove_selector_id.isNotEmpty() }
-    if (tags.isNotEmpty()) {
-        FlowRow(Modifier.testTag("note-editor-tags"), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            tags.forEach { TagChip(it, onTap) }
-        }
-    }
+private fun NoteEditorTags(tags: RoomTags?, onTap: (String) -> Unit, onChange: (RoomChange) -> Unit) {
+    if (tags != null) RoomTagsBlock(tags, onTap, onChange, Modifier.testTag("note-editor-tags"), inset = false)
 }
 
 private class MarkdownHighlightTransformation(
