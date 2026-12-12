@@ -1,0 +1,287 @@
+package dev.centraid.android.room.chat
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.min
+import androidx.compose.ui.unit.sp
+import centraid.core.v1.Room
+import centraid.core.v1.RoomChange
+import centraid.core.v1.RoomSearch
+import dev.centraid.android.kit.CentraidIcon
+import dev.centraid.android.kit.FailureView
+import dev.centraid.android.kit.KitGeometry
+import dev.centraid.android.kit.KitWords
+import dev.centraid.android.kit.RowSkeleton
+import dev.centraid.android.kit.Surface
+import dev.centraid.android.kit.rememberReducedMotion
+import dev.centraid.android.room.RoomBlockView
+import dev.centraid.android.room.RoomRowBlock
+import dev.centraid.android.room.RoomDropdownMenu
+import centraid.core.v1.RoomAction
+import centraid.core.v1.RoomRow
+import centraid.core.v1.RoomSection
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.runtime.mutableStateOf
+import dev.centraid.android.room.RoomTextState
+
+private val DRAWER_WIDTH = 320.dp
+
+/**
+ * The list of chats, over the Chat room from the leading edge: a scrim behind, the panel 320 dp
+ * wide at most. The scrim, system back and a swipe all close it; focus moves into it and, with
+ * animations off, it simply appears.
+ */
+@Composable
+internal fun RoomChatDrawer(room: Room, onTap: (String) -> Unit, onChange: (RoomChange) -> Unit, onDismissed: () -> Unit) {
+    val closeSelector = room.header_?.back?.selector_id.orEmpty()
+    val close: () -> Unit = { if (closeSelector.isNotEmpty()) onTap(closeSelector) else onDismissed() }
+    BackHandler(onBack = close)
+    val reduced = rememberReducedMotion()
+    val slide = remember { Animatable(if (reduced) 1f else 0f) }
+    LaunchedEffect(Unit) { if (!reduced) slide.animateTo(1f, tween(200)) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    BoxWithConstraints(Modifier.fillMaxSize().testTag("room-drawer")) {
+        val width = min(DRAWER_WIDTH, maxWidth * 0.85f)
+        val widthPx = with(LocalDensity.current) { width.roundToPx() }
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.32f * slide.value))
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = close)
+                .clearAndSetSemantics {}
+                .testTag("drawer-scrim"),
+        )
+        Column(
+            Modifier
+                .width(width)
+                .fillMaxHeight()
+                .offset { IntOffset((-(1f - slide.value) * widthPx).toInt(), 0) }
+                .shadow(16.dp)
+                .background(Surface.page)
+                .semantics { paneTitle = room.header_?.title.orEmpty() },
+        ) {
+            Box(
+                Modifier
+                    .focusRequester(focus)
+                    .focusable()
+                    .semantics {
+                        heading()
+                        contentDescription = room.header_?.title.orEmpty()
+                    },
+            )
+            Box(Modifier.padding(top = 12.dp))
+            room.search?.let { DrawerSearch(it, onTap, onChange) }
+            DrawerList(room, onTap, onChange)
+        }
+    }
+}
+
+@Composable
+private fun DrawerList(room: Room, onTap: (String) -> Unit, onChange: (RoomChange) -> Unit) {
+    when {
+        room.loading != null -> RowSkeleton()
+        room.failed != null -> {
+            val failed = room.failed!!
+            FailureView(
+                sentence = failed.sentence,
+                remedy = "",
+                onRetry = failed.retry_selector_id.takeIf { it.isNotEmpty() }?.let { id -> { onTap(id) } },
+                retryLabel = failed.retry_label.ifEmpty { KitWords.RETRY },
+            )
+        }
+        else -> {
+            val blocks = room.ready?.blocks.orEmpty()
+            val search = room.search?.takeIf { it.open_ }
+            val firstActions = blocks.indexOfFirst { it.actions != null }
+            val lastActions = blocks.indexOfLast { it.actions != null }
+            val footIndex = if (lastActions > firstActions) lastActions else -1
+            Column(Modifier.fillMaxSize().testTag("drawer-list")) {
+                LazyColumn(Modifier.weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 8.dp)) {
+                    items(search?.containers.orEmpty()) { RoomRowBlock(it, onTap, hairline = false) }
+                    itemsIndexed(blocks) { index, block ->
+                        when {
+                            index == footIndex -> Unit
+                            block.actions != null -> block.actions!!.actions.forEach { DrawerAction(it, bold = true, onTap) }
+                            block.section != null -> DrawerSection(block.section!!, onTap)
+                            else -> RoomBlockView(block, onTap, onChange)
+                        }
+                    }
+                    search?.ask?.let { ask -> item(key = "drawer-ask-" + ask.selector_id) { RoomRowBlock(ask, onTap, hairline = false) } }
+                }
+                if (footIndex >= 0) blocks[footIndex].actions!!.actions.forEach { DrawerAction(it, bold = false, onTap) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DrawerAction(action: RoomAction, bold: Boolean, onTap: (String) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = CHAT_TARGET)
+            .clickable(enabled = action.enabled, role = Role.Button) { onTap(action.selector_id) }
+            .padding(horizontal = KitGeometry.GUTTER + 6.dp, vertical = 8.dp)
+            .testTag(action.selector_id),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        val icon = action.icon.ifEmpty { if (bold) "Compose" else "Sliders" }
+        CentraidIcon(icon, tint = if (bold) Surface.ink else Surface.meta, size = 18.dp)
+        Text(
+            action.label,
+            color = if (bold) Surface.ink else Surface.meta,
+            fontSize = 16.sp,
+            fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal,
+        )
+    }
+}
+
+@Composable
+private fun DrawerSection(section: RoomSection, onTap: (String) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+        if (section.heading.isNotEmpty()) {
+            Text(
+                section.heading,
+                color = Surface.meta,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = KitGeometry.GUTTER + 6.dp, vertical = 6.dp).semantics { heading() },
+            )
+        }
+        section.blocks.forEach { block -> block.row?.let { DrawerRow(it, onTap) } }
+        if (section.next_page_selector_id.isNotEmpty()) {
+            DrawerAction(RoomAction(selector_id = section.next_page_selector_id, label = KitWords.SHOW_MORE, enabled = true, icon = "ChevronDown"), bold = false, onTap)
+        }
+    }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun DrawerRow(row: RoomRow, onTap: (String) -> Unit) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER)) {
+        Text(
+            row.title,
+            color = Surface.ink,
+            fontSize = 16.sp,
+            lineHeight = 22.sp,
+            maxLines = 2,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = CHAT_TARGET)
+                .clip(RoundedCornerShape(16.dp))
+                .then(if (row.current) Modifier.background(Surface.fill) else Modifier)
+                .combinedClickable(
+                    role = Role.Button,
+                    onClick = { onTap(row.selector_id) },
+                    onLongClick = { if (row.menu != null) menuOpen = true },
+                )
+                .padding(horizontal = 6.dp, vertical = 13.dp)
+                .testTag(row.selector_id)
+                .semantics { selected = row.current },
+        )
+        row.menu?.let { RoomDropdownMenu(it, menuOpen, { menuOpen = false }) { id -> menuOpen = false; onTap(id) } }
+    }
+}
+
+@Composable
+private fun DrawerSearch(search: RoomSearch, onTap: (String) -> Unit, onChange: (RoomChange) -> Unit) {
+    val state = remember(search.selector_id) { RoomTextState(search.term, search.accepted_seq) }
+    var term by remember(search.selector_id) { mutableStateOf(search.term) }
+    LaunchedEffect(search.term, search.accepted_seq) {
+        if (state.onRustUpdate(search.term, search.accepted_seq)) term = state.value
+    }
+    val field = remember { FocusRequester() }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp)
+            .heightIn(min = CHAT_TARGET)
+            .clip(CircleShape)
+            .background(Surface.fill)
+            .padding(start = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        CentraidIcon("Search", tint = Surface.meta, size = 16.dp)
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (term.isEmpty()) Text(search.placeholder, color = Surface.meta, fontSize = 16.sp, maxLines = 1)
+            BasicTextField(
+                value = term,
+                onValueChange = { next ->
+                    term = next
+                    state.onEdit(next)?.let { (text, seq) -> onChange(RoomChange(selector_id = search.selector_id, seq = seq, text = text)) }
+                },
+                singleLine = true,
+                textStyle = TextStyle(color = Surface.ink, fontSize = 16.sp),
+                cursorBrush = SolidColor(Surface.ink),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(field)
+                    .onFocusChanged { if (it.isFocused && !search.open_) onTap(search.selector_id) }
+                    .testTag(search.selector_id.ifEmpty { "drawer-search" }),
+            )
+        }
+        if (search.open_ && search.close_selector_id.isNotEmpty()) {
+            ChatGlyphKey("X", KitWords.CLOSE_SEARCH, search.close_selector_id, Surface.meta, glyph = 16.dp) {
+                term = ""
+                onTap(search.close_selector_id)
+            }
+        }
+    }
+}

@@ -702,7 +702,7 @@ impl RoomScreen for ChatSettingsRoom {
                     ])
                     .into_block(),
             );
-            blocks_out.push(blocks::footer(&words::model_note(EN)));
+            blocks_out.push(blocks::quiet(&words::model_note(EN)));
         }
         let any_chat = b
             .run(&reads::THREADS, &Args::new())
@@ -720,7 +720,7 @@ impl RoomScreen for ChatSettingsRoom {
                     .into_block()])
                     .into_block(),
             );
-            blocks_out.push(blocks::footer(&words::chats_note(EN)));
+            blocks_out.push(blocks::quiet(&words::chats_note(EN)));
         }
         if blocks_out.is_empty() {
             blocks_out.push(blocks::quiet(&words::settings_empty(EN)));

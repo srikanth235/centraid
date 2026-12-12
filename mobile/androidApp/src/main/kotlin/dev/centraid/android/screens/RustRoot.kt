@@ -58,6 +58,8 @@ import dev.centraid.android.room.LocalRoomPhotoGridStateHolder
 import dev.centraid.android.room.PhotoGridStateOwners
 import dev.centraid.android.room.RoomPhotoContentResolver
 import dev.centraid.android.room.RoomView
+import dev.centraid.android.room.drawsOver
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import dev.centraid.android.screens.backup.BackupHomeScreen
 import dev.centraid.android.screens.pairing.PairLaptopPage
 import dev.centraid.android.screens.words.VaultWordsScreen
@@ -189,6 +191,16 @@ internal class RustRoot {
         return shown[tab]?.room?.kind == RoomKind.ROOM_KIND_STAGE
     }
 
+    /** Chat's canvas is the plain page, so the strip under the status bar is too. */
+    @Composable
+    fun onChat(): Boolean {
+        val roomClient = rooms ?: return false
+        val tab by roomClient.activeTab.collectAsState()
+        val shown by roomClient.tabs.collectAsState()
+        val under by roomClient.underSheets.collectAsState()
+        return (under[tab] ?: shown[tab])?.room?.kind == RoomKind.ROOM_KIND_CHAT
+    }
+
     @Composable
     fun Content(phoneDark: Boolean) {
         val runtime = screens
@@ -260,7 +272,7 @@ internal class RustRoot {
         val active by roomClient.activeTab.collectAsState()
         val unders by roomClient.underSheets.collectAsState()
         val top = tabs[active]
-        val under = unders[active]?.takeIf { top?.room?.kind == RoomKind.ROOM_KIND_SHEET }
+        val under = unders[active]?.takeIf { top?.room?.kind.drawsOver() }
         val shown = under ?: top
         val room = shown?.room
         if (shown == null || room == null) {
@@ -305,7 +317,11 @@ internal class RustRoot {
             LocalRoomPhotoContentResolver provides photoResolver,
             LocalRoomPhotoGridStateHolder provides photoGridStateHolder,
         ) {
-            RoomPresentation(roomClient, shown)
+            if (under != null && top?.room?.kind == RoomKind.ROOM_KIND_DRAWER) {
+                Box(Modifier.clearAndSetSemantics {}) { RoomPresentation(roomClient, shown) }
+            } else {
+                RoomPresentation(roomClient, shown)
+            }
             if (under != null && top != null) RoomPresentation(roomClient, top)
         }
     }

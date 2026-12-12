@@ -78,6 +78,8 @@ internal class RoomClient internal constructor(
     private val ownerPromptCancellationRevision = AtomicLong(0)
     private val byTab = MutableStateFlow<Map<String, RoomShown>>(emptyMap())
     private val underByTab = MutableStateFlow<Map<String, RoomShown>>(emptyMap())
+    /** The Chat room last shown on a tab: what the list of chats is drawn over after a page pushed on it is closed. */
+    private val chatBelow = mutableMapOf<String, RoomShown>()
     private val selectedTab = MutableStateFlow(DEFAULT_TAB)
     private val appearanceState = MutableStateFlow(APPEARANCE_SYSTEM)
     private val noticeState = MutableStateFlow<List<String>>(emptyList())
@@ -636,8 +638,8 @@ internal class RoomClient internal constructor(
             if (tab == CHAT_TAB && chatRoomsShown.add(shown.instance)) onChatRoomShown?.invoke()
             val current = byTab.value[tab]
             if (current?.instance == shown.instance && shown.revision <= current.revision) return
-            val sheet = shown.room?.kind == RoomKind.ROOM_KIND_SHEET
-            val covered = current?.room?.kind == RoomKind.ROOM_KIND_SHEET
+            val sheet = shown.room?.kind.drawsOver()
+            val covered = current?.room?.kind.drawsOver()
             if (covered && !sheet && shown.transition == RoomTransition.ROOM_TRANSITION_RELOAD &&
                 current?.instance != shown.instance
             ) {
@@ -648,10 +650,15 @@ internal class RoomClient internal constructor(
                 }
                 return
             }
+            if (shown.room?.kind == RoomKind.ROOM_KIND_CHAT) chatBelow[tab] = shown
+            val beneath = when {
+                shown.room?.kind == RoomKind.ROOM_KIND_DRAWER && current?.room?.kind != RoomKind.ROOM_KIND_CHAT -> chatBelow[tab]
+                else -> current
+            }
             underByTab.value = when {
                 !sheet -> underByTab.value - tab
-                current != null && !covered ->
-                    underByTab.value + (tab to if (current.room?.secure == true) maskedSecureSnapshot(current) else current)
+                beneath != null && !covered ->
+                    underByTab.value + (tab to if (beneath.room?.secure == true) maskedSecureSnapshot(beneath) else beneath)
                 else -> underByTab.value
             }
             val inactiveSecureReload = shown.room?.secure == true &&
@@ -727,6 +734,9 @@ internal class RoomClient internal constructor(
         private const val MAX_SECURE_REVISION_FLOORS = 2_048
     }
 }
+
+/** A sheet or the list of chats is drawn over the room beneath it, which stays shown. */
+internal fun RoomKind?.drawsOver(): Boolean = this == RoomKind.ROOM_KIND_SHEET || this == RoomKind.ROOM_KIND_DRAWER
 
 internal fun followNotice(outcome: CoreOutcome<Envelope>): String? {
     val response = (outcome as? CoreOutcome.Answered)?.value?.response?.follow ?: return null

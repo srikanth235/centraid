@@ -1,0 +1,242 @@
+package dev.centraid.android.room.chat
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import centraid.core.v1.RoomChatStarter
+import centraid.core.v1.RoomChatThread
+import dev.centraid.android.kit.appAccent
+import dev.centraid.android.kit.rememberLargestText
+import androidx.compose.ui.text.style.TextAlign
+import dev.centraid.android.kit.CentraidIcon
+import dev.centraid.android.kit.KitGeometry
+import dev.centraid.android.kit.Surface
+import dev.centraid.android.kit.rememberReducedMotion
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+
+/**
+ * The canvas. An empty chat is the greeting at the top and the starters just above the composer.
+ * Otherwise the messages: a new question goes to the top of the viewport, and streamed text follows
+ * the bottom only while the reader is already there; otherwise the Latest key offers the way down.
+ */
+@Composable
+internal fun ChatTranscript(thread: RoomChatThread, env: ChatEnv, modifier: Modifier = Modifier) {
+    val body = chatBody(thread)
+    if (ChatBody.MESSAGES !in body) {
+        ChatEmptyCanvas(thread, body, env, modifier)
+        return
+    }
+    val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    val reduced = rememberReducedMotion()
+    val density = LocalDensity.current
+    val messages = thread.messages
+    val lastQuestion = messages.indexOfLast { it.mine }
+    val head = if (lastQuestion > 0) messages.subList(0, lastQuestion) else emptyList()
+    val tail = if (lastQuestion >= 0) messages.subList(lastQuestion, messages.size) else messages
+    val questionKey = messages.getOrNull(lastQuestion)?.key
+    val last = messages.last()
+    var viewportPx by remember { mutableIntStateOf(0) }
+    var tailPx by remember { mutableIntStateOf(0) }
+    var tailTop by remember { mutableIntStateOf(0) }
+    var pinned by remember { mutableStateOf(false) }
+    var following by remember { mutableStateOf(true) }
+    var seenQuestion by remember { mutableStateOf(questionKey) }
+    var seenFirst by remember { mutableStateOf(messages.first().key) }
+    var seenHeight by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(Unit) {
+        snapshotFlow { scroll.maxValue }.first { it > 0 }
+        scroll.scrollTo(scroll.maxValue)
+    }
+    LaunchedEffect(scroll) {
+        snapshotFlow { scroll.value }.collect { value ->
+            if (scroll.isScrollInProgress) following = value >= scroll.maxValue - AT_BOTTOM_PX
+        }
+    }
+    LaunchedEffect(questionKey) {
+        if (questionKey == null || questionKey == seenQuestion) return@LaunchedEffect
+        seenQuestion = questionKey
+        pinned = true
+        following = true
+        snapshotFlow { scroll.maxValue >= tailTop && tailPx > 0 }.first { it }
+        if (reduced) scroll.scrollTo(tailTop) else scroll.animateScrollTo(tailTop)
+        following = true
+    }
+    LaunchedEffect(last.text.length, last.streaming) {
+        if (last.streaming && following && !scroll.isScrollInProgress) scroll.scrollTo(scroll.maxValue)
+    }
+    val first = messages.first().key
+    LaunchedEffect(first, scroll.maxValue) {
+        if (seenFirst != first && messages.any { it.key == seenFirst }) {
+            scroll.scrollTo((scroll.value + scroll.maxValue - seenHeight).coerceAtLeast(0))
+        }
+        seenHeight = scroll.maxValue
+        seenFirst = first
+    }
+    val awayFromBottom by remember { derivedStateOf { scroll.maxValue - scroll.value > AT_BOTTOM_PX * 4 } }
+    val spacer = if (pinned) with(density) { (viewportPx - tailPx).coerceAtLeast(0).toDp() } else 0.dp
+
+    Box(modifier.fillMaxSize().onSizeChanged { viewportPx = it.height }) {
+        Column(
+            Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp),
+        ) {
+            thread.earlier?.let { ChatChips(listOf(it), env.onTap, Modifier.padding(bottom = 12.dp)) }
+            if (head.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(20.dp)) { head.forEach { ChatMessageView(it, env) } }
+            }
+            Column(
+                Modifier
+                    .padding(top = if (head.isNotEmpty()) 20.dp else 0.dp)
+                    .onSizeChanged { tailPx = it.height }
+                    .onGloballyPositioned { tailTop = it.positionInParent().y.toInt() },
+                verticalArrangement = Arrangement.spacedBy(20.dp),
+            ) { tail.forEach { ChatMessageView(it, env) } }
+            Spacer(Modifier.height(spacer))
+        }
+        if (awayFromBottom && thread.latest_label.isNotEmpty()) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 4.dp)
+                    .size(CHAT_TARGET)
+                    .clickable(role = Role.Button) { scope.launch { scroll.animateScrollTo(scroll.maxValue) } }
+                    .semantics { contentDescription = thread.latest_label }
+                    .testTag("chat-latest"),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    Modifier.size(40.dp).clip(CircleShape).background(Surface.card).border(1.dp, Surface.border, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) { CentraidIcon(iconKey = "ArrowDown", tint = Surface.ink, size = 18.dp) }
+            }
+        }
+    }
+}
+
+private const val AT_BOTTOM_PX = 16
+
+@Composable
+private fun ChatEmptyCanvas(thread: RoomChatThread, body: List<ChatBody>, env: ChatEnv, modifier: Modifier) {
+    val settingUp = thread.setup != null
+    val greeting: @Composable () -> Unit = {
+        thread.greeting?.takeIf { ChatBody.GREETING in body }?.let { greeting ->
+            Column(
+                Modifier.fillMaxWidth().padding(top = if (settingUp) 32.dp else 0.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    greeting.title,
+                    color = Surface.ink,
+                    fontSize = 26.sp,
+                    lineHeight = 33.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.semantics { heading() },
+                )
+                if (greeting.line.isNotEmpty()) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        CentraidIcon(iconKey = "Lock", tint = Surface.meta, size = 12.dp)
+                        Text(greeting.line, color = Surface.meta, fontSize = 13.sp, lineHeight = 18.sp)
+                    }
+                }
+            }
+        }
+    }
+    val starters = ChatBody.STARTERS in body
+    if (settingUp) {
+        Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)) {
+            greeting()
+            if (starters) ChatStarterGrid(thread.starters, env.onTap, Modifier.padding(top = 24.dp))
+        }
+        return
+    }
+    Column(modifier.fillMaxSize().padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)) {
+        Box(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) { greeting() }
+        if (starters) ChatStarterGrid(thread.starters, env.onTap, Modifier.padding(top = 16.dp, bottom = 8.dp))
+    }
+}
+
+/** Two cards to a row; a lone last one leaves the cell beside it empty. */
+@Composable
+private fun ChatStarterGrid(starters: List<RoomChatStarter>, onTap: (String) -> Unit, modifier: Modifier) {
+    val columns = if (rememberLargestText()) 1 else 2
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        starters.chunked(columns).forEach { row ->
+            Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { ChatStarterCard(it, onTap, Modifier.weight(1f).fillMaxHeight()) }
+                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatStarterCard(starter: RoomChatStarter, onTap: (String) -> Unit, modifier: Modifier) {
+    val live = starter.selector_id.isNotEmpty()
+    Column(
+        modifier
+            .alpha(if (live) 1f else 0.45f)
+            .clip(RoundedCornerShape(16.dp))
+            .border(1.dp, Surface.line, RoundedCornerShape(16.dp))
+            .background(Surface.card)
+            .heightIn(min = CHAT_TARGET)
+            .then(if (live) Modifier.clickable(role = Role.Button) { onTap(starter.selector_id) }.testTag(starter.selector_id) else Modifier)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            Box(Modifier.padding(top = 6.dp).size(8.dp).clip(CircleShape).background(appAccent(starter.app_key).fill))
+            Text(starter.title, color = Surface.ink, fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold)
+        }
+        if (starter.meta.isNotEmpty()) {
+            Text(starter.meta, color = Surface.meta, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(start = 15.dp))
+        }
+    }
+}

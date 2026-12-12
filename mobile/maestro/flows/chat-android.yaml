@@ -1,8 +1,7 @@
-# Chat on Android is currently an unavailable state; this flow checks the Rust-owned room and navigation.
+# Chat on Android without a model: the conversation room, its band, the list of chats over it and the way back.
 #
-# Chat is an unavailable state today: no composer or Send action is drawn. This flow checks the
-# empty-state block, opens the thread list, returns to Chat, and uses the band's Home tab. It never
-# submits a fake message. Selectors are from the Rust room state (`chat_root.txt`).
+# On a phone or emulator without the model the composer is drawn at the faint state under the setup
+# card, so this flow never submits a message. Selectors are from the Rust room state.
 #
 # THE DEMO VAULT (`mobile/scripts/demo-vault.sh`), as `home.yaml`.
 appId: dev.centraid
@@ -21,22 +20,34 @@ name: chat-android
 - assertVisible:
     id: "key/threads"
 - assertVisible:
-    id: "block-empty"
-- assertVisible: "No chats yet"
-- assertNotVisible:
-    id: "field/composer"
-- assertNotVisible:
-    id: "form/save"
+    id: "key/new"
+- assertVisible:
+    id: "chat-field"
+- assertVisible:
+    id: "tab/home"
+# The list of chats is drawn over Chat; system back closes it.
 - tapOn:
     id: "key/threads"
 - assertVisible:
-    id: "room-chat/threads"
+    id: "room-drawer"
 - assertVisible:
-    id: "block-empty"
-- tapOn:
-    id: "room-back"
+    id: "threads/new"
+- assertVisible:
+    id: "threads/settings"
+- back
+- assertNotVisible:
+    id: "room-drawer"
 - assertVisible:
     id: "room-chat"
+# New chat from the list replaces the conversation.
+- tapOn:
+    id: "key/threads"
+- tapOn:
+    id: "threads/new"
+- assertVisible:
+    id: "room-chat"
+- assertNotVisible:
+    id: "room-drawer"
 # The band's Home place returns the springboard.
 - tapOn:
     id: "tab/home"

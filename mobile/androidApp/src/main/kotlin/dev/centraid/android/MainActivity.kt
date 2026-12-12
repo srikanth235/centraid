@@ -186,6 +186,7 @@ public class MainActivity : FragmentActivity() {
                 // SLIDESHOW AND PHOTO EDITING use stage ground and light system-bar icons.
                 // The ordinary photo viewer follows its page ground and the selected appearance.
                 val onStage = rust.onStage()
+                val onChat = rust.onChat()
                 val underStatusBar = rust.underStatusBar()
                 val view = LocalView.current
                 val darkScheme = centraidDark()
@@ -205,7 +206,7 @@ public class MainActivity : FragmentActivity() {
                         // EVERY TEST TAG IS A RESOURCE ID (#1128, Q-1128-2), so Maestro's `id:`
                         // selectors see the Compose `testTag`s as they see iOS identifiers.
                         .semantics { testTagsAsResourceId = true }
-                        .background(if (onStage) centraidColor("stage") else Surface.page)
+                        .background(if (onStage) centraidColor("stage") else if (onChat) Surface.plainPage else Surface.page)
                         .windowInsetsPadding(
                             if (underStatusBar) {
                                 WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal).union(WindowInsets.ime)

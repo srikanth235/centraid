@@ -17,8 +17,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import kotlin.math.PI
-import kotlin.math.cos
 
 /**
  * EVERY COURTYARD MOTION, IN ONE TABLE (#1273). Each is 600 ms or less, plays once per event (the
@@ -45,10 +43,6 @@ internal object CourtyardTiming {
     /** The courtyard loader: one trip round the four rooms. */
     const val LOADER_CYCLE_MS: Int = 600
 
-    /** The assistant thinking: one breath, each room [BREATH_STAGGER_MS] after the one before. */
-    const val BREATH_MS: Int = 600
-    const val BREATH_STAGGER_MS: Int = 150
-
     /** Home's pull-to-turn: the full turn, and the snap back on release. */
     const val PULL_TURN_DEGREES: Float = 90f
     const val PULL_SNAP_MS: Int = 250
@@ -58,7 +52,7 @@ internal object CourtyardTiming {
 
     val all: List<Int> = listOf(
         LAUNCH_TOTAL_MS, HANDOFF_MS, FILL_IN_MS, DOORS_OUT_MS + DOORS_BACK_MS,
-        LOADER_CYCLE_MS, BREATH_MS, PULL_SNAP_MS,
+        LOADER_CYCLE_MS, PULL_SNAP_MS,
     )
 
     /** How lit room [room] is at [phase] (0..1 round one cycle) while the loader runs: a bright head that travels A to D, its trail fading behind. */
@@ -68,18 +62,10 @@ internal object CourtyardTiming {
         return (1f - behind / LOADER_TRAIL).coerceAtLeast(0f)
     }
 
-    /** How full room [room]'s colour is at [phase] (0..1 round one breath): each room breathes [BREATH_STAGGER_MS] after the one before. */
-    fun breath(room: Int, phase: Float): Float {
-        val shifted = phase - room * BREATH_STAGGER_MS.toFloat() / BREATH_MS
-        val wrapped = shifted - kotlin.math.floor(shifted)
-        return BREATH_LOW + (1f - BREATH_LOW) * (0.5f + 0.5f * cos(2.0 * PI * wrapped).toFloat())
-    }
-
     /** The turn a pull of [pull] pixels makes, to at most [PULL_TURN_DEGREES], over a pull of [full] pixels. */
     fun turn(pull: Float, full: Float): Float =
         if (full <= 0f) 0f else (pull / full).coerceIn(0f, 1f) * PULL_TURN_DEGREES
 
-    private const val BREATH_LOW: Float = 0.45f
     private const val LOADER_TRAIL: Float = 1.5f
 }
 
@@ -112,23 +98,6 @@ internal fun CourtyardLoader(
         CourtyardCanvas(modifier.then(named), size) { room ->
             val glow = CourtyardTiming.loaderGlow(room, phase.value)
             RoomPaint(if (glow > 0f) CourtyardRooms.Look.Lit else CourtyardRooms.Look.Neutral, fill = glow)
-        }
-    }
-}
-
-/**
- * THE ASSISTANT'S AVATAR (#1273): the whole mark, its rooms breathing in order while it [thinking]
- * and settling when it is done. Reduced motion draws the mark still.
- */
-@Composable
-internal fun ThinkingMark(thinking: Boolean, modifier: Modifier = Modifier, size: Dp = 22.dp) {
-    val reduced = rememberReducedMotion()
-    if (!thinking || reduced) {
-        CourtyardCanvas(modifier, size) { RoomPaint(CourtyardRooms.Look.Lit) }
-    } else {
-        val phase = rememberLoop(CourtyardTiming.BREATH_MS)
-        CourtyardCanvas(modifier, size) { room ->
-            RoomPaint(CourtyardRooms.Look.Lit, alpha = CourtyardTiming.breath(room, phase.value))
         }
     }
 }
