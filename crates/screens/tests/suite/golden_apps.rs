@@ -495,7 +495,7 @@ fn an_undo_line_names_the_item_only_when_the_act_left_its_page() {
         .shown
         .iter()
         .filter_map(|shown| shown.room.as_ref()?.status_line.as_ref())
-        .last()
+        .next_back()
         .expect("a status line");
     assert_eq!(line.sentence, "Moved to trash");
 
@@ -506,7 +506,7 @@ fn an_undo_line_names_the_item_only_when_the_act_left_its_page() {
         .shown
         .iter()
         .filter_map(|shown| shown.room.as_ref()?.status_line.as_ref())
-        .last()
+        .next_back()
         .expect("a status line");
     assert_eq!(line.sentence, "Questions for the bank moved to trash");
 }
