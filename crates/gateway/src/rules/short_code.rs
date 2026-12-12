@@ -44,7 +44,9 @@ pub const STRETCH_MEMORY_KIB: u32 = 65_536;
 pub const STRETCH_PASSES: u32 = 3;
 pub const STRETCH_LANES: u32 = 1;
 
-static LAST_STRETCH: Mutex<Option<([u8; 5], u64, [u8; 32])>> = Mutex::new(None);
+type Stretched = ([u8; 5], u64, [u8; 32]);
+
+static LAST_STRETCH: Mutex<Option<Stretched>> = Mutex::new(None);
 
 fn stretch(code: &[u8; 5], hour: u64) -> [u8; 32] {
     let mut last = LAST_STRETCH.lock().unwrap_or_else(PoisonError::into_inner);

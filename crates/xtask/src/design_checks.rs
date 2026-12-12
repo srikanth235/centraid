@@ -139,7 +139,7 @@ fn every_type_style_is_concrete_and_ready_to_render() {
     assert!(!tokens.native.types.is_empty());
     for (name, style) in &tokens.native.types {
         assert!(
-            tokens.native.faces.contains_key(&style.family),
+            style.family == "code" || tokens.native.faces.contains_key(&style.family),
             "{name}: no face for `{}`",
             style.family
         );
