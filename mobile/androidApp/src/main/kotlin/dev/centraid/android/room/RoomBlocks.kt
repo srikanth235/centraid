@@ -178,7 +178,7 @@ internal fun RoomBlockView(
             modifier.padding(
                 horizontal = when {
                     LocalBlockInCard.current -> 14.dp
-                    block.choice!!.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_MENU -> 0.dp
+                    block.choice!!.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_MENU || LocalBlockInSection.current -> 0.dp
                     else -> KitGeometry.GUTTER
                 },
             ),
@@ -1620,6 +1620,7 @@ internal fun RoomProseBlock(
     }
     val editSelector = prose.edit_selector_id
     val tag = editSelector.ifEmpty { "block-prose" }
+    val gutter = if (LocalBlockInSection.current) 0.dp else KitGeometry.GUTTER
     val editTap = if (editSelector.isEmpty()) {
         Modifier
     } else {
@@ -1628,7 +1629,7 @@ internal fun RoomProseBlock(
             .clickable(onClickLabel = KitWords.OPEN, role = Role.Button) { onTap(editSelector) }
     }
     if (prose.quiet) {
-        KitText(prose.text, KitType.Row, Surface.meta, modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp).testTag(tag))
+        KitText(prose.text, KitType.Row, Surface.meta, modifier.fillMaxWidth().padding(horizontal = gutter, vertical = 8.dp).testTag(tag))
         return
     }
     if (prose.centred) {
@@ -1700,7 +1701,7 @@ internal fun RoomProseBlock(
         modifier = modifier
             .fillMaxWidth()
             .then(editTap)
-            .padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp)
+            .padding(horizontal = gutter, vertical = 4.dp)
             .testTag(tag),
     )
 }

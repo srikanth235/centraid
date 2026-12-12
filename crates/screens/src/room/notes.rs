@@ -3204,6 +3204,7 @@ struct RenameForm {
     id: String,
     what: Renamed,
     initialized: bool,
+    original: String,
     error: Option<String>,
 }
 
@@ -3213,6 +3214,7 @@ impl RenameForm {
             id,
             what,
             initialized: false,
+            original: String::new(),
             error: None,
         }
     }
@@ -3243,6 +3245,7 @@ impl RoomScreen for RenameForm {
             };
             if let Some(title) = current {
                 b.ui.fields.get_or("name", &title);
+                self.original = title;
             }
         }
         let (label, title) = match self.what {
@@ -3275,7 +3278,7 @@ impl RoomScreen for RenameForm {
                 save_label: &save_label,
                 cancel_label: &cancel_label,
                 save_enabled: !name_val.trim().is_empty(),
-                dirty: true,
+                dirty: name_val != self.original,
                 drafted: false,
                 save: Handler::Tag("save".to_owned()),
                 cancel: Handler::Back,

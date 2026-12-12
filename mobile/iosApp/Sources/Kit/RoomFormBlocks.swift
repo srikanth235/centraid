@@ -28,8 +28,8 @@ struct RoomFormBlock: View {
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 12)
-                            .padding(.vertical, 10)
-                            if at < card.count - 1 { KitHairline().padding(.leading, dynamicTypeSize >= Theme.reflowSize ? 12 : 56) }
+                            .padding(.vertical, form.fields[index].hasIcon ? 10 : 2)
+                            if at < card.count - 1 { KitHairline().padding(.leading, dynamicTypeSize >= Theme.reflowSize || !form.fields[card[at + 1]].hasIcon ? 12 : 56) }
                         }
                     }
                     .kitCard()

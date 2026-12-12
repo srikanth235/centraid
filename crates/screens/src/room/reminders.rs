@@ -3986,13 +3986,14 @@ impl TaskForm {
 }
 
 impl TaskForm {
-    fn more_page(&mut self, b: &mut Build<'_>) -> wire::Room {
+    fn more_fields(&self, b: &mut Build<'_>) -> Vec<wire::RoomField> {
+        let hint = words::field_add_value(EN);
         let mut fields = vec![
             form::choice(
                 &mut b.sel,
                 "priority",
                 &words::field_priority(EN),
-                wire::RoomChoiceStyle::Segmented,
+                wire::RoomChoiceStyle::Menu,
                 vec![
                     blocks::option("0", &words::priority_none(EN), self.priority == "0"),
                     blocks::option("7", &words::priority_low(EN), self.priority == "7"),
@@ -4002,73 +4003,53 @@ impl TaskForm {
             )
             .build(),
         ];
-        fields.push(
-            form::text(
-                &mut b.sel,
-                &mut b.ui.fields,
+        let rows = [
+            (
                 "url",
-                &words::field_url(EN),
+                words::field_url(EN),
                 wire::RoomTextKind::Url,
-                "",
                 MAX_TEXT,
-            )
-            .build(),
-        );
-        let mut loc_name_field = form::text(
-            &mut b.sel,
-            &mut b.ui.fields,
-            "location_name",
-            &words::field_location_name(EN),
-            wire::RoomTextKind::Line,
-            "",
-            MAX_TEXT,
-        );
-        if let Some(err) = &self.location_error {
-            loc_name_field = loc_name_field.error(err);
-        }
-        fields.push(loc_name_field.build());
-        fields.push(
-            form::text(
-                &mut b.sel,
-                &mut b.ui.fields,
+            ),
+            (
+                "location_name",
+                words::field_location_name(EN),
+                wire::RoomTextKind::Line,
+                MAX_TEXT,
+            ),
+            (
                 "location_lat",
-                &words::field_location_lat(EN),
+                words::field_location_lat(EN),
                 wire::RoomTextKind::Line,
-                "",
                 32,
-            )
-            .build(),
-        );
-        fields.push(
-            form::text(
-                &mut b.sel,
-                &mut b.ui.fields,
+            ),
+            (
                 "location_lon",
-                &words::field_location_lon(EN),
+                words::field_location_lon(EN),
                 wire::RoomTextKind::Line,
-                "",
                 32,
-            )
-            .build(),
-        );
-        fields.push(
-            form::text(
-                &mut b.sel,
-                &mut b.ui.fields,
+            ),
+            (
                 "location_radius_m",
-                &words::field_location_radius(EN),
+                words::field_location_radius(EN),
                 wire::RoomTextKind::Line,
-                "",
                 32,
-            )
-            .build(),
-        );
+            ),
+        ];
+        for (name, label, kind, max) in rows {
+            let mut field = form::text(&mut b.sel, &mut b.ui.fields, name, &label, kind, "", max);
+            if name == "location_name"
+                && let Some(err) = &self.location_error
+            {
+                field = field.error(err);
+            }
+            fields.push(field.row(&hint).build());
+        }
         fields.push(
             form::choice(
                 &mut b.sel,
                 "location_proximity",
                 &words::field_location_proximity(EN),
-                wire::RoomChoiceStyle::Segmented,
+                wire::RoomChoiceStyle::Menu,
                 vec![
                     blocks::option(
                         "",
@@ -4089,43 +4070,7 @@ impl TaskForm {
             )
             .build(),
         );
-        let dirty = self.is_dirty(&b.ui.fields);
-        let save_label = shared::kit_save(EN);
-        let save_spec = form::explicit(
-            &mut b.sel,
-            Explicit {
-                save_label: &save_label,
-                save: Handler::Tag("form:save".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Tag("form:cancel".to_owned()),
-                save_enabled: true,
-                dirty,
-                drafted: false,
-            },
-        );
-        form::iconed(
-            &mut fields,
-            "graphite",
-            &[
-                ("priority", "Flag"),
-                ("url", "Link"),
-                ("location_name", "MapPin"),
-            ],
-            &["priority", "url", "location_name"],
-        );
-        room(wire::RoomKind::Editor, &self.key())
-            .title(&words::field_more(EN))
-            .back_to(
-                &mut b.sel,
-                &words::edit_task(EN),
-                Handler::Tag("more:close".to_owned()),
-            )
-            .ready(vec![form::form(
-                fields,
-                Vec::new(),
-                Save::Explicit(save_spec),
-            )])
-            .build()
+        fields
     }
 }
 
@@ -4162,10 +4107,6 @@ impl RoomScreen for TaskForm {
             }
             self.loaded_values = self.values(&b.ui.fields);
             self.loaded = true;
-        }
-
-        if self.more {
-            return self.more_page(b);
         }
 
         let lists = if self.is_subtask {
@@ -4281,16 +4222,11 @@ impl RoomScreen for TaskForm {
         if !self.is_subtask {
             fields.push(self.list_field(b, &lists));
         }
-        fields.push(
-            form::item_pick(
-                &mut b.sel,
-                "more",
-                &words::field_more(EN),
-                &words::field_more_hint(EN),
-                "",
-            )
-            .build(),
-        );
+        fields
+            .push(form::disclosure(&mut b.sel, "more", &words::field_more(EN), self.more).build());
+        if self.more {
+            fields.extend(self.more_fields(b));
+        }
 
         let dirty = self.is_dirty(&b.ui.fields);
         let save_label = if self.preview_confirm {
@@ -4448,11 +4384,9 @@ impl RoomScreen for TaskForm {
                 Outcome::default()
             }
             "more" => {
-                self.more = true;
-                Outcome::default()
-            }
-            "more:close" => {
-                self.more = false;
+                if let Input::Flag(on) = input {
+                    self.more = *on;
+                }
                 Outcome::default()
             }
             "parent_id" | "priority" | "repeat" | "alert" | "alert2" | "location_proximity" => {

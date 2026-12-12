@@ -162,7 +162,7 @@ catalog! {
     plain field_alert = ("Alert", "Alert");
     plain field_alert_second = ("Second alert", "Second alert");
     plain field_more = ("More details", "More details");
-    plain field_more_hint = ("Priority, link, place", "Priority, link, place");
+    plain field_add_value = ("Add", "Add");
     plain fact_location = ("Place", "Place");
     plain field_location_name = ("Place", "Place");
     plain field_location_lat = ("Latitude", "Latitude");

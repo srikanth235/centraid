@@ -3886,6 +3886,7 @@ impl RoomScreen for NewPlaceForm {
 struct RenamePlaceForm {
     id: String,
     initialized: bool,
+    original: String,
     error: Option<String>,
 }
 
@@ -3894,6 +3895,7 @@ impl RenamePlaceForm {
         Self {
             id,
             initialized: false,
+            original: String::new(),
             error: None,
         }
     }
@@ -3911,6 +3913,7 @@ impl RoomScreen for RenamePlaceForm {
                 && let Some(place) = answer.rows.into_iter().next()
             {
                 b.ui.fields.get_or("name", &place.title);
+                self.original = place.title;
             }
         }
         let mut field = form::text(
@@ -3936,7 +3939,7 @@ impl RoomScreen for RenamePlaceForm {
                 save_label: &save_label,
                 cancel_label: &cancel_label,
                 save_enabled: !name_val.trim().is_empty(),
-                dirty: true,
+                dirty: name_val != self.original,
                 drafted: false,
                 save: Handler::Tag("save".to_owned()),
                 cancel: Handler::Back,

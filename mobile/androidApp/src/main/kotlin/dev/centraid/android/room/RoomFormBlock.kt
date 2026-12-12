@@ -146,7 +146,7 @@ internal fun RoomFormBlock(
                 Column(Modifier.fillMaxWidth().kitCard()) {
                     card.forEachIndexed { at, index ->
                         val field = form.fields[index]
-                        val inset = if (field.text != null || field.moment != null) 10.dp else 2.dp
+                        val inset = if ((field.text != null && !field.text!!.row) || field.moment != null) 10.dp else 2.dp
                         Row(
                             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = inset),
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -157,7 +157,7 @@ internal fun RoomFormBlock(
                             }
                             Box(Modifier.weight(1f)) { shown(index) }
                         }
-                        if (at < card.lastIndex) RoomHairline(startIndent = 56.dp)
+                        if (at < card.lastIndex) RoomHairline(startIndent = if (form.fields[card[at + 1]].icon != null) 56.dp else 12.dp)
                     }
                 }
             }

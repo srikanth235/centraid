@@ -19,6 +19,7 @@ const FIELD: &str = "when";
 pub(super) struct AdjustWhen {
     id: String,
     initialized: bool,
+    original: String,
     error: Option<String>,
 }
 
@@ -27,6 +28,7 @@ impl AdjustWhen {
         Self {
             id,
             initialized: false,
+            original: String::new(),
             error: None,
         }
     }
@@ -77,6 +79,7 @@ impl RoomScreen for AdjustWhen {
             self.initialized = true;
             let local = capture_local(b.door, &photo);
             b.ui.fields.get_or(FIELD, &local.stamp);
+            self.original = local.stamp.clone();
         }
         let value = b.ui.fields.value(FIELD).unwrap_or_default().to_owned();
         let mut field = form::moment(
@@ -102,7 +105,7 @@ impl RoomScreen for AdjustWhen {
                 save_label: &save_label,
                 cancel_label: &cancel_label,
                 save_enabled: value.len() >= 16,
-                dirty: true,
+                dirty: value != self.original,
                 drafted: false,
                 save: Handler::Tag("save".to_owned()),
                 cancel: Handler::Back,

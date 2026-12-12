@@ -3969,11 +3969,16 @@ impl RoomScreen for WorkoutKindsRoom {
 struct WorkoutKindRenameForm {
     id: String,
     loaded: bool,
+    original: String,
 }
 
 impl WorkoutKindRenameForm {
     fn new(id: String) -> Self {
-        Self { id, loaded: false }
+        Self {
+            id,
+            loaded: false,
+            original: String::new(),
+        }
     }
 }
 
@@ -3988,6 +3993,7 @@ impl RoomScreen for WorkoutKindRenameForm {
                 && let Some(meta) = ans.rows.into_iter().next()
             {
                 b.ui.fields.get_or("name", &meta.title);
+                self.original = meta.title;
             }
             self.loaded = true;
         }
@@ -4002,6 +4008,7 @@ impl RoomScreen for WorkoutKindRenameForm {
         )
         .focused()
         .build();
+        let dirty = b.ui.fields.value("name").unwrap_or("") != self.original;
         let save = form::explicit(
             &mut b.sel,
             Explicit {
@@ -4010,7 +4017,7 @@ impl RoomScreen for WorkoutKindRenameForm {
                 cancel_label: &shared::kit_cancel(EN),
                 cancel: Handler::Back,
                 save_enabled: true,
-                dirty: true,
+                dirty,
                 drafted: false,
             },
         );
