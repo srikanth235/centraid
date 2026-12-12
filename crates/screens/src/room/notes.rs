@@ -2026,12 +2026,12 @@ fn about_chips(b: &mut Build<'_>, note: &reads::NoteDetail) -> Vec<wire::RoomChi
 }
 
 /// The note's tags, each with its remove, then the add chip or the inline field.
-fn note_tags(b: &mut Build<'_>, id: &str) -> Option<wire::RoomTags> {
+fn note_tags(b: &mut Build<'_>, id: &str) -> Option<Box<wire::RoomTags>> {
     match super::organize::tag_block(b, &[id.to_owned()], false) {
         Ok(wire::RoomBlock {
             kind: Some(wire::room_block::Kind::Tags(tags)),
             ..
-        }) => Some(tags),
+        }) => Some(Box::new(tags)),
         _ => None,
     }
 }
@@ -2138,7 +2138,7 @@ impl RoomScreen for NoteEditor {
         let mut counts = MenuCounts::default();
         let mut subtitle: Option<String> = None;
         let mut chips = Vec::new();
-        let mut tags: Option<wire::RoomTags> = None;
+        let mut tags: Option<Box<wire::RoomTags>> = None;
         let mut edited: Option<String> = None;
         let mut assets_blocks = Vec::new();
         let mut footer_blocks = Vec::new();

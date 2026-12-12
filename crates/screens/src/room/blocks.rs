@@ -1134,7 +1134,7 @@ pub fn tags_open(
         chips,
         add: None,
         a11y_label: a11y_label.to_owned(),
-        input: Some(input),
+        input: Some(Box::new(input)),
         close_selector_id: close_selector_id.to_owned(),
     }))
 }
