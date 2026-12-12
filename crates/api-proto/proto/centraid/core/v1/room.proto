@@ -22,6 +22,10 @@ enum RoomKind {
   ROOM_KIND_SHEET = 5;
   ROOM_KIND_SYSTEM_PLACE = 6;
   ROOM_KIND_STAGE = 7;
+  // Chat's conversation: the Chat tab's root, the shell band at the foot, no back chevron.
+  ROOM_KIND_CHAT = 8;
+  // Chat's list of chats, drawn over the current CHAT room from the leading edge.
+  ROOM_KIND_DRAWER = 9;
 }
 
 enum RoomTone {
@@ -104,6 +108,8 @@ message RoomHeader {
   // `crumbs_caption` under them in place of `subtitle`.
   repeated RoomCrumb crumbs = 11;
   string crumbs_caption = 12;
+  // A chevron after the title opens this menu (a saved chat's Rename, Pin, Delete).
+  RoomMenu title_menu = 13;
 }
 
 message RoomCrumb {
@@ -152,6 +158,8 @@ enum RoomKeyRole {
   ROOM_KEY_ROLE_VERB = 4;
   // A word on the header's glass plate, the same plate as the round keys (Edit).
   ROOM_KEY_ROLE_WORD = 5;
+  // The leading edge's key (Chat's list of chats).
+  ROOM_KEY_ROLE_LEADING = 6;
 }
 
 message RoomKey {
@@ -345,13 +353,28 @@ message RoomChatThread {
   RoomChatSetup setup = 3;
   // "A newer model is ready": an offer drawn above the composer while the chat still answers.
   RoomChatBanner banner = 4;
-  // The empty thread's line ("Ask about anything in your vault."); empty once it has messages.
-  string intro = 5;
+  reserved 5, 8;
+  reserved "intro", "searching";
   // The pill that scrolls back to the newest message while the member reads above it ("Latest").
   string latest_label = 6;
   RoomAction earlier = 7;
-  // Keep the transcript scroll position independent from filtered results, even for zero hits.
-  bool searching = 8;
+  // Set only on an empty chat.
+  RoomChatGreeting greeting = 9;
+  // At most four, only on an empty chat with an empty draft.
+  repeated RoomChatStarter starters = 10;
+}
+
+message RoomChatGreeting {
+  string title = 1;
+  string line = 2;
+}
+
+// A question to start with. During setup `selector_id` is empty and the shell draws it inert.
+message RoomChatStarter {
+  string title = 1;
+  string meta = 2;
+  string app_key = 3;
+  string selector_id = 4;
 }
 
 message RoomChatMessage {
@@ -364,23 +387,62 @@ message RoomChatMessage {
   repeated RoomChatItem items = 5;
   // The answer is still arriving: `text` grows with each room the core pushes.
   bool streaming = 6;
-  // What a streaming answer is doing ("Looking in Money…"); empty when nothing is said.
-  string activity = 7;
-  // The message's own actions, in order: Copy, Edit, Try again.
+  reserved 7, 10, 15, 16, 17;
+  reserved "activity", "notice", "activity_steps", "activity_label", "highlight";
+  // The row under the latest finished answer: Copy, Try again.
   repeated RoomAction actions = 8;
   // A write the answer proposed or made, as a card.
   RoomChatChange change = 9;
-  // A line under the message ("Chat could not answer. Try again.").
-  string notice = 10;
   // Deterministic follow-up choices, rendered after the result cards in this message.
   repeated RoomAction reply_chips = 11;
   repeated RoomChatPart parts = 12;
   string read_aloud_label = 13;
   string stop_reading_label = 14;
-  // Human-readable operations reported during this live turn, without arguments or output.
-  repeated string activity_steps = 15;
-  string activity_label = 16;
-  string highlight = 17;
+  // The apps the answer read, or what it is doing now.
+  RoomChatWork work = 18;
+  // The long-press menu's core-handled entries: Copy, Edit on the last question, Try again on the last answer.
+  repeated RoomAction menu = 19;
+  // How the answer ended when it did not finish.
+  RoomChatEnded ended = 20;
+  // On a question that has earlier versions.
+  RoomChatVersions versions = 21;
+  // The question being edited, drawn as a field in place.
+  RoomChatEdit edit = 22;
+  // The shell inserts Select text, Read aloud and Share into `menu` natively, with these words.
+  string select_text_label = 23;
+  string share_label = 24;
+  // After the question being edited.
+  bool dimmed = 25;
+}
+
+// "Looking in Money…" while running; "Looked in Calendar and People" once finished. A tap shows
+// `steps` inline; with none there is no chevron.
+message RoomChatWork {
+  string label = 1;
+  bool running = 2;
+  repeated string steps = 3;
+}
+
+message RoomChatEnded {
+  // "Stopped" or "Didn't finish.".
+  string label = 1;
+  bool failed = 2;
+  RoomAction retry = 3;
+}
+
+message RoomChatVersions {
+  // "2 / 2".
+  string label = 1;
+  // An absent action is drawn faint and inert.
+  RoomAction earlier = 2;
+  RoomAction later = 3;
+}
+
+message RoomChatEdit {
+  string text_selector_id = 1;
+  RoomText draft = 2;
+  RoomAction cancel = 3;
+  RoomAction send = 4;
 }
 
 message RoomChatPart {
@@ -425,17 +487,17 @@ message RoomChatChange {
   // "Proposed change", "Done", "Done: 2 changes", "Not done", "Undone".
   string heading = 2;
   repeated RoomChatChangeStep steps = 3;
-  // While proposed: the confirm ("Add reminder") then "Not now".
+  // While proposed: the primary ("Add"), "Edit" when the full form exists, then "Not now".
   repeated RoomAction actions = 4;
-  // "Made by Chat", "That changed since. Ask again.", "This item is gone."
+  // "That changed since. Ask again.", "This item is gone."
   string note = 5;
   // The write deletes, cancels or cannot be taken back: the confirm is the destructive control.
   bool destructive = 6;
   string remaining = 7;
   // Interactive field pills rendered on the unified Proposal Card.
   repeated RoomChatChangeField fields = 8;
-  // Optional "Open in Editor" action for full-form editing in 0 ms.
-  RoomAction open_editor = 9;
+  reserved 9;
+  reserved "open_editor";
 }
 
 message RoomChatChangeStep {
@@ -448,6 +510,8 @@ message RoomChatChangeStep {
   RoomAction undo = 5;
   string note = 6;
   string changes = 7;
+  // Once settled, the line the step becomes ("Reminder added", "Moved to Friday", "Not saved", "Undone").
+  string receipt = 8;
 }
 
 enum RoomChatPhase {
@@ -483,10 +547,12 @@ message RoomChatSetup {
   RoomChatProgress progress = 5;
   // In order; the first is the primary ("Download on Wi-Fi", "Pause", "Check again").
   repeated RoomAction actions = 6;
-  // A question over the block ("Use mobile data?"), with its own answers.
-  RoomChatAsk ask = 7;
+  reserved 7;
+  reserved "ask";
   // The glyph the unsupported state wears; empty for none.
   string icon = 8;
+  // "563 MB", trailing on the title row.
+  string size_label = 9;
 }
 
 message RoomChatProgress {
@@ -498,14 +564,8 @@ message RoomChatProgress {
   string percent_label = 4;
   // 0 to 1000.
   uint32 fraction_milli = 5;
-  // The model download is a long wait: the shell draws the courtyard loader in place of the bar.
-  bool courtyard = 6;
-}
-
-message RoomChatAsk {
-  string title = 1;
-  string body = 2;
-  repeated RoomAction actions = 3;
+  reserved 6;
+  reserved "courtyard";
 }
 
 message RoomChatBanner {
@@ -536,9 +596,10 @@ message RoomChatComposer {
   reserved 2;
   string attach_label = 3;
   string send_label = 4;
-  // Sending works. False while the assistant isn't available; `note` then says so.
+  // Sending works. False while Chat is getting ready: the composer is drawn disabled.
   bool enabled = 5;
-  string note = 6;
+  reserved 6;
+  reserved "note";
   // The draft is a text field: edits are `RoomChange.text` on this selector, accepted by `seq`.
   string text_selector_id = 7;
   // The draft as Rust holds it. Prefilled by Edit; kept when a message is too long.
@@ -553,11 +614,8 @@ message RoomChatComposer {
   string stop_label = 13;
   // What rides on the next send (a photo), each removable.
   repeated RoomChip attachments = 14;
-  // Questions this vault can answer, drawn above the composer on an empty thread.
-  repeated RoomAction suggestions = 15;
-  // Editing an earlier question: "Editing your question", what sending does, and Cancel.
-  RoomChatEditing editing = 16;
-  reserved 17, 18;
+  reserved 15, 16, 17, 18;
+  reserved "suggestions", "editing";
   // The dictation key, and what the composer says while it listens ("Listening on this phone").
   // Dictation is the shell's own speech-to-text into the draft; nothing reaches Rust until it is.
   string dictate_label = 19;
@@ -565,13 +623,10 @@ message RoomChatComposer {
   string voice_label = 21;
   string end_voice_label = 22;
   string voice_error = 23;
-}
-
-message RoomChatEditing {
-  string title = 1;
-  string body = 2;
-  string cancel_selector_id = 3;
-  string cancel_label = 4;
+  // Said in the state red directly above the composer (too long, reattach).
+  string error = 24;
+  string dictate_cancel_label = 25;
+  string dictate_accept_label = 26;
 }
 
 // LOCKER'S ONE-TIME CODE (`PartLockerCode.dc.html`): the current code, never the setup key. The room

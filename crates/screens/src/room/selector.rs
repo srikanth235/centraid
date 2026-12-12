@@ -40,6 +40,8 @@ pub struct Act {
     pub quiet: bool,
     /// Once it commits, the page returns to its parent (a detail whose record just left).
     pub back: bool,
+    /// Once it commits, the page is replaced by this room (the chat that just left, for a new one).
+    pub replace: Option<String>,
 }
 
 impl Act {
@@ -51,6 +53,7 @@ impl Act {
             input,
             quiet: false,
             back: false,
+            replace: None,
         }
     }
 
@@ -58,6 +61,13 @@ impl Act {
     #[must_use]
     pub fn quiet(mut self) -> Self {
         self.quiet = true;
+        self
+    }
+
+    /// Replace the page with the room `key` once committed.
+    #[must_use]
+    pub fn then_replace(mut self, key: &str) -> Self {
+        self.replace = Some(key.to_owned());
         self
     }
 

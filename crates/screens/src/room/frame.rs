@@ -73,6 +73,13 @@ impl Frame {
         self.back(&mut b.sel, &label)
     }
 
+    /// A chevron after the title opens this menu.
+    #[must_use]
+    pub fn title_menu(mut self, menu: wire::RoomMenu) -> Self {
+        self.header().title_menu = Some(menu);
+        self
+    }
+
     #[must_use]
     pub fn back_to(mut self, sel: &mut Sel, label: &str, handler: Handler) -> Self {
         self.header().back = Some(wire::RoomBack {

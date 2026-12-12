@@ -905,7 +905,6 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
             == [
                 "calendar.range_short",
                 "chat.threads",
-                "chat.archived",
                 "chat.pinned",
                 "chat.recent",
                 "chat.messages",

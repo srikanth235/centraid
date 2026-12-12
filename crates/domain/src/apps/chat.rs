@@ -32,7 +32,6 @@ pub struct ThreadDetail {
     pub scope: Option<String>,
     pub updated_at: String,
     pub pinned: bool,
-    pub archived: bool,
 }
 
 impl ThreadDetail {
@@ -43,7 +42,6 @@ impl ThreadDetail {
             scope: row.get("scope")?,
             updated_at: instant(row, "updated_at")?,
             pinned: row.get("pinned")?,
-            archived: row.get("archived")?,
         })
     }
 }
@@ -176,7 +174,7 @@ pub const RECENT: Read<ThreadSummary> = read(
         shape: Shape::PagedList,
         sql: "SELECT e.id, e.title, t.scope, e.updated_at AS at, e.updated_at AS stamp \
               FROM entity e JOIN thread t ON t.id = e.id \
-              WHERE e.kind = 'thread' AND e.deleted_at IS NULL AND e.starred_at IS NULL AND e.archived_at IS NULL \
+              WHERE e.kind = 'thread' AND e.deleted_at IS NULL AND e.starred_at IS NULL \
                 AND (e.updated_at, e.id) < (:a, :b) \
               ORDER BY e.updated_at DESC, e.id DESC LIMIT :n",
         params: &[],
@@ -194,27 +192,9 @@ pub const PINNED: Read<ThreadSummary> = read(
         shape: Shape::PagedList,
         sql: "SELECT e.id, e.title, t.scope, e.updated_at AS at, e.starred_at AS stamp \
               FROM entity e JOIN thread t ON t.id = e.id \
-              WHERE e.kind = 'thread' AND e.deleted_at IS NULL AND e.starred_at IS NOT NULL AND e.archived_at IS NULL \
+              WHERE e.kind = 'thread' AND e.deleted_at IS NULL AND e.starred_at IS NOT NULL \
                 AND (e.starred_at, e.id) < (:a, :b) \
               ORDER BY e.starred_at DESC, e.id DESC LIMIT :n",
-        params: &[],
-        reads: &["thread"],
-        across: &["entity"],
-        bound: DEFAULT_PAGE,
-        cursor: &[desc_int("stamp", "a"), desc_id("id", "b")],
-    },
-    ThreadSummary::of,
-);
-
-pub const ARCHIVED: Read<ThreadSummary> = read(
-    ReadDecl {
-        name: "chat.archived",
-        shape: Shape::PagedList,
-        sql: "SELECT e.id, e.title, t.scope, e.updated_at AS at, e.archived_at AS stamp \
-              FROM entity e JOIN thread t ON t.id = e.id \
-              WHERE e.kind = 'thread' AND e.deleted_at IS NULL AND e.archived_at IS NOT NULL \
-                AND (e.archived_at, e.id) < (:a, :b) \
-              ORDER BY e.archived_at DESC, e.id DESC LIMIT :n",
         params: &[],
         reads: &["thread"],
         across: &["entity"],
@@ -228,7 +208,7 @@ pub const THREAD_BY_ID: Read<ThreadDetail> = read(
     ReadDecl {
         name: "chat.thread_by_id",
         shape: Shape::ByKey,
-        sql: "SELECT thread.id, entity.title, thread.scope, entity.updated_at, entity.starred_at IS NOT NULL AS pinned, entity.archived_at IS NOT NULL AS archived \
+        sql: "SELECT thread.id, entity.title, thread.scope, entity.updated_at, entity.starred_at IS NOT NULL AS pinned \
               FROM thread JOIN entity ON entity.id = thread.id \
               WHERE thread.id = :id AND entity.deleted_at IS NULL",
         params: &[param("id", ParamTy::Id)],
@@ -368,7 +348,6 @@ pub const CONCEPTS_BY_KIND: Read<ConceptRow> = read(
 
 pub const READS: &[ReadDecl] = &[
     THREADS.decl,
-    ARCHIVED.decl,
     PINNED.decl,
     RECENT.decl,
     THREAD_BY_ID.decl,

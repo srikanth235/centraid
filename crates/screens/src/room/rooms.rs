@@ -377,12 +377,8 @@ impl Rooms {
                 .origin_for_chat(&source.screen.key(), &source.handlers);
         }
         if let Some((term, private)) = term {
-            if key == super::chat::FORK {
-                ui.fields.get_or(super::chat_live::DRAFT, term);
-            } else {
-                ui.set_term(term);
-                ui.search_private = private;
-            }
+            ui.set_term(term);
+            ui.search_private = private;
         }
         let mut entry = Entry {
             id,
@@ -758,6 +754,11 @@ impl Rooms {
             .and_then(|stack| stack.get_mut(from))
             .map(|entry| std::mem::take(&mut entry.outbox))
             .unwrap_or_default();
+        let from_drawer = self
+            .stacks
+            .get(tab)
+            .and_then(|stack| stack.get(from))
+            .is_some_and(|entry| entry.screen.key().starts_with(super::chat::THREADS));
         let shown = match nav {
             Nav::Push(key) => {
                 let from_sheet = self
@@ -781,19 +782,11 @@ impl Rooms {
                     opened
                 }
             }
-            Nav::ChatDraft(draft) => self.open_with_term(
-                door,
-                super::chat::FORK,
-                tab,
-                false,
-                Some((&draft, true)),
-                None,
-            )?,
             Nav::Ask(question) => self.open_with_term(
                 door,
                 super::chat::CHAT,
                 tab,
-                false,
+                from_drawer,
                 Some((&question, false)),
                 Some(tab),
             )?,
@@ -1535,7 +1528,9 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
                     });
                     entry.status_undo_generation = None;
                 }
-                if act.back {
+                if let Some(key) = &act.replace {
+                    Then::Go(Nav::Replace(key.clone()))
+                } else if act.back {
                     Then::Go(Nav::Pop)
                 } else if supersedes_undo {
                     Then::RebuildAfterCommit
@@ -1584,7 +1579,11 @@ fn dispatch(entry: &mut Entry, selector: &str, input: &Input, door: &dyn Door) -
         Handler::OpenSearchResult(key) => {
             entry.ui.search_private |= key.split('/').next() == Some(super::locker::LOCKER);
             let _ = super::search_view::remember(door, &entry.ui);
-            Then::Go(Nav::Push(key))
+            if key.starts_with("chat/") && entry.screen.key().starts_with(super::chat::THREADS) {
+                Then::Go(Nav::Replace(key))
+            } else {
+                Then::Go(Nav::Push(key))
+            }
         }
         Handler::Ask(_) if entry.ui.search_private => Then::Nothing,
         Handler::Ask(question) => Then::Go(Nav::Ask(question)),

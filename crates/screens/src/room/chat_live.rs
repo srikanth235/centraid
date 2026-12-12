@@ -18,6 +18,10 @@ use crate::strings::{Locale, chat as words, fill};
 
 const EN: Locale = Locale::En;
 pub(super) const DRAFT: &str = "chat_draft";
+const EDIT: &str = "chat_edit";
+const STARTERS: usize = 4;
+const APPS_WITH_QUESTIONS: [&str; 6] =
+    ["reminders", "calendar", "people", "photos", "notes", "docs"];
 const DRAFT_MAX_CHARS: usize = 4000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -68,10 +72,18 @@ struct LiveTurn {
     text: String,
     activity: String,
     activity_steps: Vec<String>,
+    apps: Vec<String>,
     end: End,
     answer: Option<wire::AssistAnswer>,
     cards: Vec<wire::AssistCard>,
     change: Option<Change>,
+}
+
+#[derive(Clone, Debug)]
+struct Starter {
+    question: String,
+    app_key: String,
+    app: String,
 }
 
 /// Which earlier question an Edit or a Try again replaces.
@@ -100,18 +112,12 @@ pub(super) struct AssistChatState {
     next_turn_id: u64,
     live_turns: Vec<LiveTurn>,
     editing: Option<Last>,
+    in_place: bool,
     too_long: bool,
     pub(super) picked: Vec<wire::AssistAttachment>,
     pub(super) saved_attachments: Vec<wire::AssistAttachment>,
-    pub(super) saved_image_missing: bool,
-    needs_source: bool,
-    pub(super) find_text: String,
-    pub(super) find_offset: usize,
-    suggestions: Option<Vec<String>>,
-    pub(super) examples_open: bool,
+    starters: Option<Vec<Starter>>,
     snippets: Vec<String>,
-    quotes: Vec<String>,
-    forks: Vec<String>,
     /// Stored messages an Edit or a Try again replaced: the live turn now stands for them.
     pub(super) hidden_vault: usize,
     pub(super) thread_id: Option<String>,
@@ -182,18 +188,6 @@ fn tz(door: &dyn Door) -> String {
         .unwrap_or_default()
 }
 
-pub(super) fn branch_action(sel: &mut Sel, key: &str, ordinal: i64) -> wire::RoomAction {
-    iconic(
-        tag(
-            sel,
-            &format!("{key}/branch"),
-            &words::branch_here(EN),
-            format!("chat:branch:{ordinal}"),
-        ),
-        "GitBranch",
-    )
-}
-
 fn is_document(attachment: &wire::AssistAttachment) -> bool {
     matches!(
         attachment.kind,
@@ -221,43 +215,143 @@ fn value_json(value: &wire::Value) -> Json {
 }
 
 impl AssistChatState {
-    pub(super) fn decorate(&mut self, sel: &mut Sel, messages: &mut [wire::RoomChatMessage]) {
+    /// What Edit and Try again would replace: the live turn when there is one, else the stored one.
+    fn replace_tags(&self, vault_replaceable: bool) -> (Option<String>, Option<String>) {
+        if self.streaming() {
+            return (None, None);
+        }
+        match self.live_turns.last() {
+            Some(turn) if turn.change.is_none() => (
+                Some(format!("chat:edit:{}", turn.turn_id)),
+                Some(format!("chat:retry:{}", turn.turn_id)),
+            ),
+            Some(_) => (None, None),
+            None if vault_replaceable => (
+                Some("chat:edit:vault".to_owned()),
+                Some("chat:retry:vault".to_owned()),
+            ),
+            None => (None, None),
+        }
+    }
+
+    /// Everything that depends on where a message sits: the row under the latest answer, the
+    /// long-press menu, the question being edited, and what the edit dims.
+    pub(super) fn decorate(
+        &mut self,
+        sel: &mut Sel,
+        fields: &mut Fields,
+        messages: &mut [wire::RoomChatMessage],
+        vault_replaceable: bool,
+    ) {
         self.snippets.clear();
-        self.quotes.clear();
-        self.forks.clear();
         let ready = self.is_ready();
         let count = messages.len();
+        let (edit_tag, retry_tag) = self.replace_tags(vault_replaceable);
+        let last_question = messages.iter().rposition(|m| m.mine);
+        let last_answer = messages.iter().rposition(|m| !m.mine);
+        let editing = if self.in_place { last_question } else { None };
         for (index, message) in messages.iter_mut().enumerate() {
-            if ready
-                && !message.streaming
+            let offered = editing.is_none() && !message.streaming;
+            let latest = Some(index) == last_answer;
+            let mut menu = Vec::new();
+            if offered
                 && !message.text.is_empty()
-                && message.change.is_none()
-                && (!message.mine || message.items.is_empty())
+                && let Some(copy) = copy_tag(&message.key)
             {
-                let (label, seed) = if message.mine {
-                    (words::fork_question(EN), message.text.clone())
-                } else {
-                    let quoted = message
-                        .text
-                        .lines()
-                        .map(|s| format!("> {s}"))
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    (words::fork_answer(EN), format!("{quoted}\n\n"))
-                };
-                if seed.chars().count() <= DRAFT_MAX_CHARS {
+                menu.push(iconic(
+                    tag(
+                        sel,
+                        &format!("{}/menu/copy", message.key),
+                        &words::copy(EN),
+                        copy,
+                    ),
+                    "Copy",
+                ));
+            }
+            if offered
+                && message.mine
+                && Some(index) == last_question
+                && let Some(edit) = &edit_tag
+            {
+                menu.push(iconic(
+                    tag(
+                        sel,
+                        &format!("{}/menu/edit", message.key),
+                        &words::edit(EN),
+                        edit.clone(),
+                    ),
+                    "Pencil",
+                ));
+            }
+            if offered
+                && !message.mine
+                && latest
+                && message.change.is_none()
+                && let Some(retry) = &retry_tag
+            {
+                menu.push(iconic(
+                    tag(
+                        sel,
+                        &format!("{}/menu/retry", message.key),
+                        &words::try_again(EN),
+                        retry.clone(),
+                    ),
+                    "Refresh",
+                ));
+                if let Some(ended) = message.ended.as_mut()
+                    && ended.failed
+                {
+                    ended.retry = Some(iconic(
+                        tag(
+                            sel,
+                            &format!("{}/ended/retry", message.key),
+                            &words::try_again(EN),
+                            retry.clone(),
+                        ),
+                        "Refresh",
+                    ));
+                }
+            }
+            if !menu.is_empty() && !message.text.is_empty() {
+                message.select_text_label = words::select_text(EN);
+                message.share_label = words::share(EN);
+            }
+            message.menu = menu;
+            let can_retry = !message.mine
+                && latest
+                && message.change.is_none()
+                && message.ended.as_ref().is_none_or(|e| e.retry.is_none());
+            if offered && latest && !message.mine {
+                if !message.text.is_empty()
+                    && let Some(copy) = copy_tag(&message.key)
+                {
                     message.actions.push(iconic(
                         tag(
                             sel,
-                            &format!("{}/fork", message.key),
-                            &label,
-                            format!("chat:fork:{}", self.forks.len()),
+                            &format!("{}/copy", message.key),
+                            &words::copy(EN),
+                            copy,
                         ),
-                        "NewChat",
+                        "Copy",
                     ));
-                    self.forks.push(seed);
+                }
+                if can_retry && let Some(retry) = &retry_tag {
+                    message.actions.push(iconic(
+                        tag(
+                            sel,
+                            &format!("{}/retry", message.key),
+                            &words::try_again(EN),
+                            retry.clone(),
+                        ),
+                        "Refresh",
+                    ));
                 }
             }
+            if editing == Some(index) {
+                message.menu.clear();
+                message.edit = Some(self.edit_field(sel, fields));
+            }
+            message.dimmed = editing.is_some_and(|at| index > at);
             if message.mine || message.streaming || message.text.is_empty() {
                 continue;
             }
@@ -270,16 +364,6 @@ impl AssistChatState {
             if !ready {
                 continue;
             }
-            message.actions.push(iconic(
-                tag(
-                    sel,
-                    &format!("{key}/quote"),
-                    &words::quote(EN),
-                    format!("chat:quote:{}", self.quotes.len()),
-                ),
-                "MessageCircle",
-            ));
-            self.quotes.push(message.text.clone());
             if index + 1 == count
                 && message.change.is_none()
                 && message.reply_chips.is_empty()
@@ -297,6 +381,29 @@ impl AssistChatState {
                     ));
                 }
             }
+        }
+    }
+
+    fn edit_field(&self, sel: &mut Sel, fields: &mut Fields) -> wire::RoomChatEdit {
+        let (text_selector_id, draft) = draft_field(sel, fields, EDIT, "edit/text");
+        wire::RoomChatEdit {
+            text_selector_id,
+            draft: Some(draft),
+            cancel: Some(tag(
+                sel,
+                "edit/cancel",
+                &crate::strings::shared::kit_cancel(EN),
+                "chat:edit:cancel".to_owned(),
+            )),
+            send: Some(iconic(
+                tag(
+                    sel,
+                    "edit/send",
+                    &words::composer_send(EN),
+                    "chat:edit:send".to_owned(),
+                ),
+                "ArrowUp",
+            )),
         }
     }
 
@@ -413,20 +520,87 @@ impl AssistChatState {
         }
     }
 
-    pub(super) fn suggestions(&mut self, door: &dyn Door) -> &[String] {
-        if self.suggestions.is_none() {
-            let prompts = match assist_call(
+    fn starters(&mut self, door: &dyn Door) -> &[Starter] {
+        if self.starters.is_none() {
+            let asked = |app: &str| match assist_call(
                 door,
                 wire::assist_request::Kind::Suggest(wire::AssistSuggestRequest {
-                    app: String::new(),
+                    app: app.to_owned(),
                 }),
             ) {
                 Some(wire::assist_response::Kind::Suggestions(s)) => s.prompts,
                 _ => Vec::new(),
             };
-            self.suggestions = Some(prompts);
+            let mut starters: Vec<Starter> = asked("")
+                .into_iter()
+                .take(STARTERS)
+                .map(|question| Starter {
+                    question,
+                    app_key: String::new(),
+                    app: String::new(),
+                })
+                .collect();
+            for app in APPS_WITH_QUESTIONS {
+                for question in asked(app) {
+                    for starter in starters
+                        .iter_mut()
+                        .filter(|s| s.question == question && s.app_key.is_empty())
+                    {
+                        starter.app_key = app.to_owned();
+                        starter.app = app_words(app);
+                    }
+                }
+            }
+            self.starters = Some(starters);
         }
-        self.suggestions.as_deref().unwrap_or_default()
+        self.starters.as_deref().unwrap_or_default()
+    }
+
+    /// An empty chat's greeting and the questions it starts with. While Chat is getting ready the
+    /// questions are drawn inert (no selector).
+    pub(super) fn opening(
+        &mut self,
+        sel: &mut Sel,
+        fields: &Fields,
+        door: &dyn Door,
+    ) -> (Option<wire::RoomChatGreeting>, Vec<wire::RoomChatStarter>) {
+        let setting_up = self.phase(door).is_some();
+        let greeting = if setting_up {
+            wire::RoomChatGreeting {
+                title: words::setup_greeting_title(EN),
+                line: words::setup_greeting_line(EN),
+            }
+        } else {
+            wire::RoomChatGreeting {
+                title: words::greeting_title(EN),
+                line: words::greeting_line(EN),
+            }
+        };
+        if !fields.value(DRAFT).unwrap_or_default().is_empty()
+            || self.streaming()
+            || !self.picked.is_empty()
+        {
+            return (Some(greeting), Vec::new());
+        }
+        let questions: Vec<Starter> = self.starters(door).to_vec();
+        let starters = questions
+            .into_iter()
+            .enumerate()
+            .map(|(i, starter)| wire::RoomChatStarter {
+                title: starter.question,
+                meta: starter.app,
+                app_key: starter.app_key,
+                selector_id: if setting_up {
+                    String::new()
+                } else {
+                    sel.on(
+                        format!("starter/{i}"),
+                        Handler::Tag(format!("chat:starter:{i}")),
+                    )
+                },
+            })
+            .collect();
+        (Some(greeting), starters)
     }
 
     fn phase(&self, door: &dyn Door) -> Option<wire::RoomChatPhase> {
@@ -514,7 +688,6 @@ impl AssistChatState {
                 &[("percent", &(fraction_milli / 10).to_string())],
             ),
             fraction_milli,
-            courtyard: true,
         }
     }
 
@@ -555,36 +728,35 @@ impl AssistChatState {
             P::Offer => {
                 setup.icon = "Smartphone".to_owned();
                 setup.title = words::offer_title(EN);
-                setup.body = fill(&words::offer_body(EN), &[("size", &size)]);
+                setup.body = words::offer_body(EN);
+                setup.size_label = size;
                 setup.actions = vec![wifi(sel), mobile(sel)];
             }
             P::AskMobileData => {
                 setup.icon = "Smartphone".to_owned();
-                setup.title = words::offer_title(EN);
-                setup.body = fill(&words::offer_short_body(EN), &[("size", &size)]);
-                setup.ask = Some(wire::RoomChatAsk {
-                    title: words::cellular_title(EN),
-                    body: fill(&words::cellular_body(EN), &[("size", &size)]),
-                    actions: vec![
-                        tag(
-                            sel,
-                            "assist/cellular",
-                            &words::download_now(EN),
-                            "chat:plan:download_cellular".to_owned(),
-                        ),
-                        tag(
-                            sel,
-                            "assist/wait_wifi",
-                            &words::wait_for_wifi(EN),
-                            "chat:plan:wait_wifi".to_owned(),
-                        ),
-                    ],
-                });
+                setup.title = words::cellular_title(EN);
+                setup.body = words::cellular_body(EN);
+                setup.size_label = size;
+                setup.actions = vec![
+                    tag(
+                        sel,
+                        "assist/cellular",
+                        &words::download_now(EN),
+                        "chat:plan:download_cellular".to_owned(),
+                    ),
+                    tag(
+                        sel,
+                        "assist/wait_wifi",
+                        &words::wait_for_wifi(EN),
+                        "chat:plan:wait_wifi".to_owned(),
+                    ),
+                ];
             }
             P::UpdateNeeded => {
                 setup.icon = "Refresh".to_owned();
                 setup.title = words::update_needed_title(EN);
-                setup.body = fill(&words::update_needed_body(EN), &[("size", &size)]);
+                setup.body = words::update_needed_body(EN);
+                setup.size_label = size;
                 setup.actions = vec![wifi(sel), mobile(sel)];
             }
             P::WaitingWifi => {
@@ -682,45 +854,33 @@ impl AssistChatState {
         })
     }
 
+    /// The composer: disabled while Chat is getting ready, absent while a question is edited in place.
     pub(super) fn composer(
         &mut self,
         sel: &mut Sel,
         fields: &mut Fields,
         door: &dyn Door,
-        empty_thread: bool,
     ) -> Option<wire::RoomChatComposer> {
-        if !self.is_ready() || self.phase(door).is_some() {
+        use wire::RoomChatPhase as P;
+        if self.in_place {
             return None;
         }
-        let photos = self.vision_ready || self.plan.as_ref().is_some_and(|p| p.mock);
-        let (text_selector_id, draft) = draft(sel, fields);
-        let streaming = self.streaming();
-        let mut suggestions = Vec::new();
-        if empty_thread && draft.value.is_empty() && !streaming && self.picked.is_empty() {
-            if self.examples_open {
-                for (i, prompt) in self.suggestions(door).iter().enumerate() {
-                    suggestions.push(tag(
-                        sel,
-                        &format!("suggest/{i}"),
-                        prompt,
-                        format!("chat:suggest:{i}"),
-                    ));
-                }
-            }
-            let label = if self.examples_open {
-                words::hide_examples(EN)
-            } else {
-                words::show_examples(EN)
-            };
-            suggestions.push(tag(
-                sel,
-                "composer/examples",
-                &label,
-                "chat:examples".to_owned(),
-            ));
-        } else {
-            self.examples_open = false;
+        if let Some(phase) = self.phase(door) {
+            return Some(wire::RoomChatComposer {
+                placeholder: match phase {
+                    P::Checking | P::Loading | P::Unspecified => words::composer_getting_ready(EN),
+                    P::UpdateNeeded => words::composer_after_update(EN),
+                    P::Unsupported | P::LoadFailed => words::composer_unavailable(EN),
+                    _ => words::composer_after_download(EN),
+                },
+                send_label: words::composer_send(EN),
+                enabled: false,
+                ..wire::RoomChatComposer::default()
+            });
         }
+        let photos = self.vision_ready || self.plan.as_ref().is_some_and(|p| p.mock);
+        let (text_selector_id, draft) = draft_field(sel, fields, DRAFT, "composer/text");
+        let streaming = self.streaming();
         let attachments = self
             .picked
             .iter()
@@ -742,9 +902,7 @@ impl AssistChatState {
             attach_label: words::composer_attach(EN),
             send_label: words::composer_send(EN),
             enabled: true,
-            note: if self.needs_source {
-                words::reattach(EN)
-            } else if self.too_long {
+            error: if self.too_long {
                 words::too_long(EN)
             } else {
                 String::new()
@@ -765,49 +923,20 @@ impl AssistChatState {
             },
             stop_label: words::stop(EN),
             dictate_label: words::dictate(EN),
+            dictate_cancel_label: words::dictate_cancel(EN),
+            dictate_accept_label: words::dictate_accept(EN),
             listening_label: words::listening(EN),
             attachments,
-            suggestions,
-            editing: self.editing.as_ref().map(|_| wire::RoomChatEditing {
-                title: words::editing_title(EN),
-                body: words::editing_body(EN),
-                cancel_selector_id: sel.on(
-                    "composer/editing/cancel",
-                    Handler::Tag("chat:edit:cancel".to_owned()),
-                ),
-                cancel_label: crate::strings::shared::kit_cancel(EN),
-            }),
         })
     }
 
-    /// The live turns as messages. The newest one's question can be edited and its answer asked
-    /// again, unless an earlier stored turn is what `last` names.
+    /// The live turns as messages; where each one sits decides what is offered on it.
     pub(super) fn messages(&self, sel: &mut Sel) -> Vec<wire::RoomChatMessage> {
         let mut out = Vec::new();
         let newest = self.live_turns.last().map(|t| t.turn_id);
         for turn in &self.live_turns {
             let id = turn.turn_id;
             let is_newest = Some(id) == newest && turn.end != End::Streaming;
-            let mut q_actions = vec![iconic(
-                tag(
-                    sel,
-                    &format!("live/{id}/q/copy"),
-                    &words::copy(EN),
-                    format!("chat:copy:q:{id}"),
-                ),
-                "Copy",
-            )];
-            if is_newest && turn.change.is_none() {
-                q_actions.push(iconic(
-                    tag(
-                        sel,
-                        &format!("live/{id}/q/edit"),
-                        &words::edit(EN),
-                        format!("chat:edit:{id}"),
-                    ),
-                    "Pencil",
-                ));
-            }
             out.push(wire::RoomChatMessage {
                 key: format!("live/{id}/q"),
                 mine: true,
@@ -825,7 +954,6 @@ impl AssistChatState {
                         ..Default::default()
                     })
                     .collect(),
-                actions: q_actions,
                 ..wire::RoomChatMessage::default()
             });
             out.push(self.answer_message(sel, turn, is_newest));
@@ -844,13 +972,7 @@ impl AssistChatState {
             key: format!("live/{id}/a"),
             text: turn.text.clone(),
             streaming: turn.end == End::Streaming,
-            activity: turn.activity.clone(),
-            activity_steps: turn.activity_steps.clone(),
-            activity_label: if turn.activity_steps.is_empty() {
-                String::new()
-            } else {
-                words::activity_label(EN)
-            },
+            work: self.work(turn),
             ..wire::RoomChatMessage::default()
         };
         let cards = turn
@@ -913,60 +1035,51 @@ impl AssistChatState {
                 ));
             }
         }
-        match turn.end {
-            End::Streaming => {}
-            End::Answered => {}
-            End::Stopped => message.chips.push(wire::RoomChip {
-                icon: "Stop".to_owned(),
-                selector_id: String::new(),
-                ..blocks::chip(&words::outcome_stopped(EN), wire::RoomTone::Neutral)
+        message.ended = match turn.end {
+            End::Streaming | End::Answered => None,
+            End::Stopped => Some(wire::RoomChatEnded {
+                label: words::outcome_stopped(EN),
+                failed: false,
+                retry: None,
             }),
-            End::Failed => {
-                if !turn.text.is_empty() {
-                    message.chips.push(wire::RoomChip {
-                        icon: "AlertCircle".to_owned(),
-                        selector_id: String::new(),
-                        ..blocks::chip(&words::did_not_finish(EN), wire::RoomTone::Warning)
-                    });
-                }
-                message.notice = words::failed_notice(EN);
-            }
-        }
+            End::Failed => Some(wire::RoomChatEnded {
+                label: words::did_not_finish(EN),
+                failed: true,
+                retry: None,
+            }),
+        };
         if let Some(change) = &turn.change {
             message.change = Some(change_card(sel, id, change));
         }
-        if turn.end != End::Streaming {
-            if !turn.text.is_empty() {
-                message.actions.push(iconic(
-                    tag(
-                        sel,
-                        &format!("live/{id}/a/copy"),
-                        &words::copy(EN),
-                        format!("chat:copy:a:{id}"),
-                    ),
-                    "Copy",
-                ));
-            }
-            if let Some(ordinal) = turn.saved_ordinal
-                && turn.change.is_none()
-            {
-                message
-                    .actions
-                    .push(branch_action(sel, &message.key, ordinal));
-            }
-            if is_newest && turn.change.is_none() {
-                message.actions.push(iconic(
-                    tag(
-                        sel,
-                        &format!("live/{id}/a/retry"),
-                        &words::try_again(EN),
-                        format!("chat:retry:{id}"),
-                    ),
-                    "Refresh",
-                ));
-            }
-        }
         message
+    }
+
+    /// What the turn is doing now, or the apps it read once it stopped looking.
+    fn work(&self, turn: &LiveTurn) -> Option<wire::RoomChatWork> {
+        if turn.end == End::Streaming && !turn.activity.is_empty() {
+            return Some(wire::RoomChatWork {
+                label: turn.activity.clone(),
+                running: true,
+                steps: turn.activity_steps.clone(),
+            });
+        }
+        let label = match turn.apps.as_slice() {
+            [] => return None,
+            [one] => fill(&words::looked_in_one(EN), &[("app", one)]),
+            [first, second] => fill(
+                &words::looked_in_two(EN),
+                &[("first", first), ("second", second)],
+            ),
+            many => fill(
+                &words::looked_in_many(EN),
+                &[("count", &many.len().to_string())],
+            ),
+        };
+        Some(wire::RoomChatWork {
+            label,
+            running: false,
+            steps: turn.activity_steps.clone(),
+        })
     }
 
     fn turn_mut(&mut self, turn_id: u64) -> Option<&mut LiveTurn> {
@@ -1053,12 +1166,13 @@ impl AssistChatState {
                 };
                 turn.activity = fill(&status, &[("app", &app)]);
                 turn.activity_steps.push(fill(&step, &[("app", &app)]));
+                if !preview && !turn.apps.contains(&app) {
+                    turn.apps.push(app);
+                }
             }
             K::Cards(cards) => turn.cards.clone_from(&cards.cards),
             K::Token(token) => {
-                if turn.text.is_empty() || !turn.activity_steps.is_empty() {
-                    turn.activity = words::writing(EN);
-                }
+                turn.activity.clear();
                 turn.text.push_str(&token.text);
             }
             K::Pending(pending) => turn.change = Some(proposed(pending.clone())),
@@ -1363,6 +1477,7 @@ impl AssistChatState {
                 words::reading_photo(EN)
             },
             activity_steps: Vec::new(),
+            apps: Vec::new(),
             end: End::Streaming,
             answer: None,
             cards: Vec::new(),
@@ -1417,43 +1532,8 @@ impl AssistChatState {
         input: &Input,
     ) -> Option<Outcome> {
         let door = e.door;
-        if let Some(ordinal) = tag.strip_prefix("chat:branch:") {
-            let id = self.thread_id.as_deref()?;
-            let ordinal = ordinal.parse::<i64>().ok()?;
-            return Some(
-                match door.command_result(
-                    "thread.branch",
-                    &serde_json::json!({"id":id,"ordinal":ordinal}),
-                ) {
-                    Ok(value) => Outcome::push(&format!("chat/{}", value.get("id")?.as_str()?)),
-                    Err(error) => Outcome::refuse(&error.0),
-                },
-            );
-        }
-        if let Some(index) = tag.strip_prefix("chat:fork:") {
-            let seed = self.forks.get(index.parse::<usize>().ok()?)?;
-            return Some(Outcome {
-                nav: super::screen::Nav::ChatDraft(seed.clone()),
-                ..Default::default()
-            });
-        }
         if let Some(index) = tag.strip_prefix("chat:snippet:") {
             return Some(copy(self.snippets.get(index.parse::<usize>().ok()?)?));
-        }
-        if let Some(index) = tag.strip_prefix("chat:quote:") {
-            let quote = self.quotes.get(index.parse::<usize>().ok()?)?;
-            let current = e.ui.fields.value(DRAFT).unwrap_or_default();
-            let quoted = quote
-                .lines()
-                .map(|line| format!("> {line}"))
-                .collect::<Vec<_>>()
-                .join("\n");
-            let draft = format!("{quoted}\n\n{current}");
-            if draft.chars().count() > DRAFT_MAX_CHARS {
-                return Some(Outcome::refuse(&words::draft_full(EN)));
-            }
-            set_draft(&mut e.ui.fields, &draft);
-            return Some(Outcome::default());
         }
         if let Some(kind) = tag.strip_prefix("chat:refine:") {
             let request = if kind == "continue" {
@@ -1473,13 +1553,7 @@ impl AssistChatState {
             .and_then(|s| s.parse::<usize>().ok())
         {
             if index < self.picked.len() {
-                let removed = self.picked.remove(index);
-                if self.editing == Some(Last::Vault)
-                    && self.saved_image_missing
-                    && !is_document(&removed)
-                {
-                    self.needs_source = true;
-                }
+                self.picked.remove(index);
             }
             return Some(Outcome::default());
         }
@@ -1592,7 +1666,6 @@ impl AssistChatState {
                     && item.chat_image.len() <= 1024 * 1024
                 {
                     self.picked.retain(is_document);
-                    self.needs_source = false;
                     self.picked.push(wire::AssistAttachment {
                         label: item.name.clone(),
                         ocr_lines: item.ocr_lines.clone(),
@@ -1622,10 +1695,29 @@ impl AssistChatState {
             }
             "chat:edit:cancel" => {
                 self.editing = None;
+                self.in_place = false;
                 self.picked.clear();
-                self.needs_source = false;
-                set_draft(&mut e.ui.fields, "");
+                set_draft_of(&mut e.ui.fields, EDIT, "");
                 return Some(Outcome::default());
+            }
+            "chat:edit:send" => {
+                if self.streaming() {
+                    return Some(Outcome::default());
+                }
+                let text =
+                    e.ui.fields
+                        .value(EDIT)
+                        .unwrap_or_default()
+                        .trim()
+                        .to_owned();
+                if text.is_empty() {
+                    return Some(Outcome::default());
+                }
+                set_draft_of(&mut e.ui.fields, EDIT, "");
+                self.in_place = false;
+                let attachments = std::mem::take(&mut self.picked);
+                let retry = self.editing.take();
+                return Some(self.send(door, thread, text, attachments, retry, &e.ui.chat_origin));
             }
             "chat:send" => {
                 if self.streaming() {
@@ -1637,9 +1729,6 @@ impl AssistChatState {
                         .unwrap_or_default()
                         .trim()
                         .to_owned();
-                if self.needs_source {
-                    return Some(Outcome::refuse(&words::reattach(EN)));
-                }
                 let text = if !text.is_empty() {
                     text
                 } else if !self.picked.is_empty() {
@@ -1654,18 +1743,17 @@ impl AssistChatState {
             }
             _ => {}
         }
-        if tag == "chat:examples" {
-            self.examples_open = !self.examples_open;
-            return Some(Outcome::default());
-        }
-        if let Some(i) = tag.strip_prefix("chat:suggest:") {
-            let prompt = self.suggestions.as_ref()?.get(i.parse::<usize>().ok()?)?;
-            if !e.ui.fields.value(DRAFT).unwrap_or_default().is_empty() {
-                return Some(Outcome::refuse(&words::keep_draft(EN)));
+        if let Some(i) = tag.strip_prefix("chat:starter:") {
+            if self.streaming() {
+                return Some(Outcome::default());
             }
-            set_draft(&mut e.ui.fields, prompt);
-            self.examples_open = false;
-            return Some(Outcome::default());
+            let question = self
+                .starters
+                .as_ref()?
+                .get(i.parse::<usize>().ok()?)?
+                .question
+                .clone();
+            return Some(self.send(door, thread, question, Vec::new(), None, &e.ui.chat_origin));
         }
         if let Some(rest) = tag.strip_prefix("chat:copy:") {
             let (which, id) = rest.split_once(':')?;
@@ -1693,7 +1781,7 @@ impl AssistChatState {
                     self.last(vault_last).filter(|(l, _)| *l == Last::Live(id))
                 }
             }?;
-            self.needs_source = last.0 == Last::Vault && self.saved_image_missing;
+            self.in_place = true;
             self.picked = match last.0 {
                 Last::Vault => self.saved_attachments.clone(),
                 Last::Live(id) => self
@@ -1703,7 +1791,7 @@ impl AssistChatState {
                     .attachments
                     .clone(),
             };
-            set_draft(&mut e.ui.fields, &last.1);
+            set_draft_of(&mut e.ui.fields, EDIT, &last.1);
             self.editing = Some(last.0);
             return Some(Outcome::default());
         }
@@ -1726,13 +1814,6 @@ impl AssistChatState {
                     .find(|t| t.turn_id == *id)?
                     .attachments
                     .clone(),
-                Last::Vault if self.saved_image_missing => {
-                    self.editing = Some(Last::Vault);
-                    self.needs_source = true;
-                    self.picked.clone_from(&self.saved_attachments);
-                    set_draft(&mut e.ui.fields, &question);
-                    return Some(Outcome::default());
-                }
                 Last::Vault => self.saved_attachments.clone(),
             };
             return Some(self.send(
@@ -2086,40 +2167,93 @@ fn change_fields(sel: &mut Sel, turn_id: u64, change: &Change) -> Vec<wire::Room
         .collect()
 }
 
+/// What one previewed step is called while it waits, on its primary button and once it is made.
+struct StepWords {
+    heading: String,
+    primary: String,
+    result: String,
+}
+
 // Describe the operation that Core previewed. Never infer a write from the question.
-fn step_labels(step: &wire::AssistPendingStep) -> Option<(String, String)> {
+fn step_words(step: &wire::AssistPendingStep) -> Option<StepWords> {
     let kind = kind_word(&step.kind);
-    let (action, result) = match step.verb.as_str() {
-        "add" | "create" => (words::change_add(EN), words::change_added(EN)),
-        "complete" => (words::change_complete(EN), words::change_completed(EN)),
-        "edit" | "update" | "rename" => (words::change_edit(EN), words::change_updated(EN)),
-        "reschedule" => (words::change_reschedule(EN), words::change_rescheduled(EN)),
-        "trash" => (words::change_trash(EN), words::change_trashed(EN)),
-        "delete" => (words::change_delete(EN), words::change_deleted(EN)),
-        "remove" => (words::change_remove(EN), words::change_removed(EN)),
-        "cancel" => (words::change_cancel(EN), words::change_canceled(EN)),
+    let result_kind = crate::strings::enum_words(&kind);
+    let (heading, primary, result) = match step.verb.as_str() {
+        "add" | "create" => (
+            words::change_new(EN),
+            words::primary_add(EN),
+            words::change_added(EN),
+        ),
+        "complete" => (
+            words::change_complete(EN),
+            words::primary_complete(EN),
+            words::change_completed(EN),
+        ),
+        "edit" | "update" | "rename" => (
+            words::change_edit(EN),
+            words::primary_save(EN),
+            words::change_updated(EN),
+        ),
+        "reschedule" => (
+            words::change_move(EN),
+            words::primary_move(EN),
+            if step.when.is_empty() {
+                words::change_moved(EN)
+            } else {
+                fill(&words::change_moved_to(EN), &[("when", &step.when)])
+            },
+        ),
+        "trash" => (
+            words::change_trash(EN),
+            words::change_trash(EN),
+            words::change_trashed(EN),
+        ),
+        "delete" => (
+            words::change_delete(EN),
+            words::primary_delete(EN),
+            words::change_deleted(EN),
+        ),
+        "remove" => (
+            words::change_remove(EN),
+            words::primary_remove(EN),
+            words::change_removed(EN),
+        ),
+        "cancel" => (
+            words::change_cancel(EN),
+            words::change_cancel(EN),
+            words::change_canceled(EN),
+        ),
         _ => return None,
     };
-    Some((
-        fill(&action, &[("kind", &kind)]),
-        fill(&result, &[("kind", &crate::strings::enum_words(&kind))]),
-    ))
+    Some(StepWords {
+        heading: fill(&heading, &[("kind", &kind)]),
+        primary: fill(&primary, &[("kind", &kind)]),
+        result: fill(&result, &[("kind", &result_kind)]),
+    })
 }
 
 fn change_card(sel: &mut Sel, turn_id: u64, change: &Change) -> wire::RoomChatChange {
     let total = change.pending.steps.len() + change.pending.more as usize;
-    let labels = if total > 1 {
+    let words_of = if total > 1 {
         let count = total.to_string();
-        Some((
-            fill(&words::change_many(EN), &[("count", &count)]),
-            fill(&words::change_done_many(EN), &[("count", &count)]),
-        ))
+        Some(StepWords {
+            heading: fill(&words::change_many(EN), &[("count", &count)]),
+            primary: words::primary_apply(EN),
+            result: fill(&words::change_done_many(EN), &[("count", &count)]),
+        })
     } else {
-        change.pending.steps.first().and_then(step_labels)
+        change.pending.steps.first().and_then(step_words)
     };
-    let specific = labels.is_some();
-    let (confirm_label, result_label) =
-        labels.unwrap_or_else(|| (words::change_apply(EN), words::change_done(EN)));
+    let specific = words_of.is_some();
+    let StepWords {
+        heading: proposed_heading,
+        primary,
+        result: result_label,
+    } = words_of.unwrap_or_else(|| StepWords {
+        heading: words::change_review(EN),
+        primary: words::primary_apply(EN),
+        result: words::change_done(EN),
+    });
     let waiting_input = change.state == ChangeState::Proposed && needs_input(&change.pending);
     let mut card = wire::RoomChatChange {
         destructive: change.pending.destructive,
@@ -2138,13 +2272,14 @@ fn change_card(sel: &mut Sel, turn_id: u64, change: &Change) -> wire::RoomChatCh
         } else {
             format!("{app_label} · {}", step.when)
         };
+        let one = step_words(step);
         let mut row = wire::RoomChatChangeStep {
-            title: match step_labels(step) {
+            title: match &one {
                 _ if step.title.is_empty() => step.summary.clone(),
                 None if !step.summary.is_empty() => step.summary.clone(),
-                Some((action, _)) if total > 1 && change.state == ChangeState::Proposed => fill(
+                Some(one) if total > 1 && change.state == ChangeState::Proposed => fill(
                     &words::change_step(EN),
-                    &[("action", &action), ("name", &step.title)],
+                    &[("action", &one.heading), ("name", &step.title)],
                 ),
                 _ => step.title.clone(),
             },
@@ -2154,39 +2289,38 @@ fn change_card(sel: &mut Sel, turn_id: u64, change: &Change) -> wire::RoomChatCh
             app_label,
             ..wire::RoomChatChangeStep::default()
         };
-        if change.state == ChangeState::Done {
-            if change.lost.get(idx).copied().unwrap_or(false) {
-                row.note = words::change_no_undo(EN);
-            } else if change.undone.get(idx).copied().unwrap_or(false) {
-                row.note = words::change_undone(EN);
-            } else if change
-                .undo
-                .get(idx)
-                .is_some_and(|inverse| !inverse.action.is_empty())
-            {
-                row.undo = Some(iconic(
-                    tag(
-                        sel,
-                        &format!("live/{turn_id}/change/{idx}/undo"),
-                        &words::undo(EN),
-                        format!("chat:undo:{turn_id}:{idx}"),
-                    ),
-                    "Reset",
-                ));
+        match &change.state {
+            ChangeState::Done => {
+                if change.undone.get(idx).copied().unwrap_or(false) {
+                    row.receipt = words::change_undone(EN);
+                } else {
+                    row.receipt = one.map_or_else(|| words::change_done(EN), |one| one.result);
+                    if change.lost.get(idx).copied().unwrap_or(false) {
+                        row.note = words::change_no_undo(EN);
+                    } else if change
+                        .undo
+                        .get(idx)
+                        .is_some_and(|inverse| !inverse.action.is_empty())
+                    {
+                        row.undo = Some(iconic(
+                            tag(
+                                sel,
+                                &format!("live/{turn_id}/change/{idx}/undo"),
+                                &words::undo(EN),
+                                format!("chat:undo:{turn_id}:{idx}"),
+                            ),
+                            "Reset",
+                        ));
+                    }
+                }
             }
+            ChangeState::NotDone(note) => {
+                row.receipt = words::change_not_done(EN);
+                row.note.clone_from(note);
+            }
+            ChangeState::Proposed | ChangeState::Dismissed => {}
         }
         card.steps.push(row);
-    }
-    if change.state == ChangeState::Proposed
-        && !change.pending.editor_route.is_empty()
-        && let Some(route_key) = assist_route_to_room_key(&change.pending.editor_route)
-    {
-        card.open_editor = Some(action(
-            sel,
-            &format!("live/{turn_id}/change/open_editor"),
-            &words::change_editor(EN),
-            Handler::Open(route_key),
-        ));
     }
     let all_undone = change.state == ChangeState::Done
         && !change.undone.is_empty()
@@ -2206,34 +2340,36 @@ fn change_card(sel: &mut Sel, turn_id: u64, change: &Change) -> wire::RoomChatCh
             } else if !specific {
                 words::change_review(EN)
             } else {
-                fill(&words::change_question(EN), &[("action", &confirm_label)])
+                proposed_heading
             };
-            let mut confirm_action = tag(
+            let mut primary_action = tag(
                 sel,
                 &format!("live/{turn_id}/change/confirm"),
-                &confirm_label,
+                &primary,
                 format!("chat:confirm:{turn_id}"),
             );
-            confirm_action.enabled = !waiting_input;
-            card.actions = vec![
-                confirm_action,
-                tag(
+            primary_action.enabled = !waiting_input;
+            card.actions = vec![primary_action];
+            if !change.pending.editor_route.is_empty()
+                && let Some(route_key) = assist_route_to_room_key(&change.pending.editor_route)
+            {
+                card.actions.push(action(
                     sel,
-                    &format!("live/{turn_id}/change/dismiss"),
-                    &words::not_now(EN),
-                    format!("chat:dismiss:{turn_id}"),
-                ),
-            ];
+                    &format!("live/{turn_id}/change/open_editor"),
+                    &words::change_editor(EN),
+                    Handler::Open(route_key),
+                ));
+            }
+            card.actions.push(tag(
+                sel,
+                &format!("live/{turn_id}/change/dismiss"),
+                &words::not_now(EN),
+                format!("chat:dismiss:{turn_id}"),
+            ));
         }
         ChangeState::Done if all_undone => card.heading = words::change_undone(EN),
-        ChangeState::Done => {
-            card.heading = result_label;
-            card.note = words::change_made_by(EN);
-        }
-        ChangeState::NotDone(note) => {
-            card.heading = words::change_not_done(EN);
-            card.note.clone_from(note);
-        }
+        ChangeState::Done => card.heading = result_label,
+        ChangeState::NotDone(_) => card.heading = words::change_not_done(EN),
         ChangeState::Dismissed => card.heading = words::change_dismissed(EN),
     }
     card
@@ -2241,15 +2377,25 @@ fn change_card(sel: &mut Sel, turn_id: u64, change: &Change) -> wire::RoomChatCh
 
 /// Rust's own change of the draft (an Edit, a sent message): the shell adopts it by `rev`.
 fn set_draft(fields: &mut Fields, text: &str) {
-    fields.get_or(DRAFT, "");
-    if let Some(field) = fields.get_mut(DRAFT) {
+    set_draft_of(fields, DRAFT, text);
+}
+
+fn set_draft_of(fields: &mut Fields, name: &str, text: &str) {
+    fields.get_or(name, "");
+    if let Some(field) = fields.get_mut(name) {
         field.set(text);
     }
 }
 
-fn draft(sel: &mut Sel, fields: &mut Fields) -> (String, wire::RoomText) {
-    fields.limit(DRAFT, DRAFT_MAX_CHARS);
-    let state = fields.get_or(DRAFT, "");
+/// The text field `name` as a block of the thread draws it, with the selector its edits arrive on.
+fn draft_field(
+    sel: &mut Sel,
+    fields: &mut Fields,
+    name: &str,
+    selector: &str,
+) -> (String, wire::RoomText) {
+    fields.limit(name, DRAFT_MAX_CHARS);
+    let state = fields.get_or(name, "");
     let text = wire::RoomText {
         kind: wire::RoomTextKind::Paragraph as i32,
         value: state.value().to_owned(),
@@ -2261,10 +2407,17 @@ fn draft(sel: &mut Sel, fields: &mut Fields) -> (String, wire::RoomText) {
         submit_selector_id: String::new(),
         row: false,
     };
-    (
-        sel.on("composer/text", Handler::Field(DRAFT.to_owned())),
-        text,
-    )
+    (sel.on(selector, Handler::Field(name.to_owned())), text)
+}
+
+/// The tag that copies a message, from the key its room gave it.
+fn copy_tag(key: &str) -> Option<String> {
+    if let Some(rest) = key.strip_prefix("live/") {
+        let (id, side) = rest.split_once('/')?;
+        return Some(format!("chat:copy:{side}:{id}"));
+    }
+    key.strip_prefix("msg/")
+        .map(|ordinal| format!("chat:copy:vault:{ordinal}"))
 }
 
 #[cfg(test)]
@@ -2446,6 +2599,7 @@ mod tests {
                 text: String::new(),
                 activity: words::thinking(EN),
                 activity_steps: Vec::new(),
+                apps: Vec::new(),
                 end: End::Streaming,
                 answer: None,
                 cards: Vec::new(),
@@ -2478,7 +2632,7 @@ mod tests {
             text: "Lunch".into(),
         }));
         state.on_assist(&mut event, &token);
-        assert_eq!(state.live_turns[0].activity, "Writing reply…");
+        assert!(state.live_turns[0].activity.is_empty());
         let stop = push(K::Failed(wire::AssistRefusal {
             reason: wire::AssistRefusalReason::Cancelled as i32,
             ..Default::default()
@@ -2487,9 +2641,15 @@ mod tests {
         assert!(state.on_assist(&mut event, &token).is_none());
         let answer = &state.messages(&mut Sel::new())[1];
         assert!(!answer.streaming);
-        assert!(answer.activity.is_empty());
-        assert_eq!(answer.activity_steps, ["Calendar · Lookup"]);
+        let work = answer.work.as_ref().expect("the work line stays");
+        assert_eq!(work.label, "Looked in Calendar");
+        assert!(!work.running);
+        assert_eq!(work.steps, ["Calendar · Lookup"]);
         assert_eq!(answer.text, "Lunch");
+        assert_eq!(
+            answer.ended.as_ref().map(|e| e.label.as_str()),
+            Some("Stopped")
+        );
     }
 
     #[test]
@@ -2502,17 +2662,92 @@ mod tests {
         pending.steps[0].changes = "starts: today → Friday".into();
         let mut change = proposed(pending);
         let card = change_card(&mut Sel::new(), 1, &change);
-        assert_eq!(card.heading, "Reschedule event?");
-        assert_eq!(card.actions[0].label, "Reschedule event");
+        assert_eq!(card.heading, "Move event");
+        assert_eq!(card.actions[0].label, "Move");
+        assert_eq!(labels(&card.actions), ["Move", "Edit", "Not now"]);
         assert_eq!(card.steps[0].changes, "starts: today → Friday");
         change.pending.more = 3;
         let bulk = change_card(&mut Sel::new(), 1, &change);
-        assert_eq!(bulk.actions[0].label, "Apply 4 changes");
-        assert!(bulk.steps[0].title.starts_with("Reschedule event"));
+        assert_eq!(bulk.heading, "4 changes");
+        assert_eq!(bulk.actions[0].label, "Apply");
+        assert!(bulk.steps[0].title.starts_with("Move event"));
         change.state = ChangeState::Done;
         let result = change_card(&mut Sel::new(), 1, &change);
         assert_eq!(result.heading, "4 changes applied");
         assert!(result.actions.is_empty());
+    }
+
+    fn labels(actions: &[wire::RoomAction]) -> Vec<&str> {
+        actions.iter().map(|a| a.label.as_str()).collect()
+    }
+
+    fn two_steps() -> wire::AssistPending {
+        let mut pending = incomplete_pending();
+        pending.ready = true;
+        pending.fields.clear();
+        pending.steps = vec![
+            wire::AssistPendingStep {
+                verb: "add".into(),
+                kind: "task".into(),
+                title: "Call plumber".into(),
+                ..Default::default()
+            },
+            wire::AssistPendingStep {
+                verb: "reschedule".into(),
+                kind: "event".into(),
+                title: "Lunch".into(),
+                when: "Friday".into(),
+                ..Default::default()
+            },
+        ];
+        pending
+    }
+
+    #[test]
+    fn a_settled_change_becomes_one_receipt_line_per_step() {
+        let mut change = proposed(two_steps());
+        let waiting = change_card(&mut Sel::new(), 1, &change);
+        assert_eq!(waiting.heading, "2 changes");
+        assert_eq!(labels(&waiting.actions), ["Apply", "Edit", "Not now"]);
+
+        change.state = ChangeState::Done;
+        change.undo = vec![
+            wire::AssistUndo {
+                action: "entity.trash".into(),
+                ..Default::default()
+            },
+            wire::AssistUndo::default(),
+        ];
+        change.undone = vec![false, false];
+        change.lost = vec![false, true];
+        let done = change_card(&mut Sel::new(), 1, &change);
+        assert_eq!(done.heading, "2 changes applied");
+        assert!(done.note.is_empty() && done.actions.is_empty());
+        assert_eq!(done.steps[0].receipt, "Reminder added");
+        assert!(done.steps[0].undo.is_some() && done.steps[0].note.is_empty());
+        assert_eq!(done.steps[1].receipt, "Moved to Friday");
+        assert!(done.steps[1].undo.is_none());
+        assert_eq!(
+            done.steps[1].note,
+            "This can no longer be undone: it has changed since."
+        );
+
+        change.undone = vec![true, false];
+        let undone = change_card(&mut Sel::new(), 1, &change);
+        assert_eq!(undone.steps[0].receipt, "Undone");
+        assert!(undone.steps[0].undo.is_none());
+    }
+
+    #[test]
+    fn a_change_that_wrote_nothing_says_not_saved_and_why_under_the_step() {
+        let mut change = proposed(two_steps());
+        change.pending.steps.truncate(1);
+        change.state = ChangeState::NotDone("This item is gone.".into());
+        let card = change_card(&mut Sel::new(), 1, &change);
+        assert_eq!(card.state, wire::RoomChatChangeState::NotDone as i32);
+        assert_eq!(card.steps[0].receipt, "Not saved");
+        assert_eq!(card.steps[0].note, "This item is gone.");
+        assert!(card.note.is_empty());
     }
 
     #[test]
@@ -2535,7 +2770,7 @@ mod tests {
 
         assert_eq!(card.state, wire::RoomChatChangeState::NeedsInput as i32);
         assert_eq!(card.heading, "Choose the missing details");
-        assert_eq!(card.actions[0].label, "Add transaction");
+        assert_eq!(card.actions[0].label, "Add");
         assert_eq!(card.fields.len(), 2);
         assert_eq!(card.fields[0].label, "Amount");
         assert_eq!(card.fields[0].value, "$5.00");
@@ -2548,12 +2783,13 @@ mod tests {
         assert_eq!(card.fields[1].choices[0].label, "Checking");
         assert!(card.fields[1].choices[0].enabled);
 
-        assert_eq!(card.actions.len(), 2);
+        assert_eq!(card.actions.len(), 3);
         assert!(!card.actions[0].enabled);
         assert!(card.actions[1].enabled);
+        assert_eq!(card.actions[2].label, "Not now");
 
-        let editor = card.open_editor.expect("open_editor populated");
-        assert_eq!(editor.label, "Edit details");
+        let editor = &card.actions[1];
+        assert_eq!(editor.label, "Edit");
         assert_eq!(
             handlers.get(&editor.selector_id),
             Some(&Handler::Open("money/txn/new".to_owned()))
@@ -2574,6 +2810,7 @@ mod tests {
                 text: String::new(),
                 activity: String::new(),
                 activity_steps: Vec::new(),
+                apps: Vec::new(),
                 end: End::Answered,
                 answer: None,
                 cards: Vec::new(),

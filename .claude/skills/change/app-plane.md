@@ -162,9 +162,9 @@ A currency change on an account (`account.edit` with `currency`, N2) is `outline
 
 ## 5. Rooms and blocks (M6)
 
-### 5.1 The seven rooms
+### 5.1 The nine rooms
 
-A `Room` is one of seven kinds (`RoomKind`, as named in [behaviour](../design/behaviour.md#rooms)). The room owns the header, back, search, the empty/loading/failed states, the status line, selection and the gutter. Fields: `kind`, `key` (the screen's stable identity for keep-my-place and snapshots; never shown, never routed on), `header`, `band`, `state` (`loading | ready | failed`), `status_line`, `search`, `selection`, `restore`, `secure`.
+A `Room` is one of nine kinds (`RoomKind`, as named in [behaviour](../design/behaviour.md#rooms)). The room owns the header, back, search, the empty/loading/failed states, the status line, selection and the gutter. Fields: `kind`, `key` (the screen's stable identity for keep-my-place and snapshots; never shown, never routed on), `header`, `band`, `state` (`loading | ready | failed`), `status_line`, `search`, `selection`, `restore`, `secure`.
 
 | Room | Holds | Slots it draws |
 | --- | --- | --- |
@@ -174,6 +174,8 @@ A `Room` is one of seven kinds (`RoomKind`, as named in [behaviour](../design/be
 | `EDITOR` | Full screen, `form` or `note_editor`; band hidden | `status_line` hosted inside |
 | `SHEET` | One `confirm`, `menu` or `form` | `status_line` hosted inside |
 | `SYSTEM_PLACE` | Settings, Backup: section and row blocks only | `band` on a root; `back` on a sub-page |
+| `CHAT` | Chat's conversation (`chat`, `chat/{id}`): a `chat_thread` block; header keys `key/threads` (`LEADING`) and `key/new`, and a saved chat's `header.title_menu`; no back | `band` is the shell's, not the room's |
+| `DRAWER` | Chat's list of chats (`chat/threads`, `chat/threads/from/{id}`), drawn over the current `CHAT`: search, New chat, the chats by date, Chat settings | `search` |
 | `STAGE` | Full-bleed media: a `photo_grid` viewer's slideshow or a video; no header or band; a swipe down closes | None; the shell draws one close key |
 
 `secure` is set on every room that draws a Locker value: the shell shields capture and keeps keyboard and clipboard learning off.

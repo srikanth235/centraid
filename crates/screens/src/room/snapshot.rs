@@ -1206,7 +1206,26 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             ],
         ),
         B::ChatThread(thread) => {
-            out.line(depth, "chat_thread", &[("intro", q(&thread.intro))]);
+            out.line(depth, "chat_thread", &[]);
+            if let Some(greeting) = &thread.greeting {
+                out.line(
+                    depth + 1,
+                    "greeting",
+                    &[("", q(&greeting.title)), ("line", q(&greeting.line))],
+                );
+            }
+            for starter in &thread.starters {
+                out.line(
+                    depth + 1,
+                    "starter",
+                    &[
+                        ("", q(&starter.title)),
+                        ("meta", q(&starter.meta)),
+                        ("app", q(&starter.app_key)),
+                        ("", sel(&starter.selector_id)),
+                    ],
+                );
+            }
             if let Some(setup) = &thread.setup {
                 let phase = wire::RoomChatPhase::try_from(setup.phase)
                     .map(|phase| lower(phase.as_str_name(), "ROOM_CHAT_PHASE_"))
@@ -1214,7 +1233,11 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 out.line(
                     depth + 1,
                     &format!("setup {phase}"),
-                    &[("", q(&setup.title)), ("body", q(&setup.body))],
+                    &[
+                        ("", q(&setup.title)),
+                        ("body", q(&setup.body)),
+                        ("size", q(&setup.size_label)),
+                    ],
                 );
                 for action in &setup.actions {
                     out.line(
@@ -1239,9 +1262,90 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                         ("", q(&message.text)),
                         ("chips", chips_of(&message.chips)),
                         ("streaming", flag(message.streaming)),
-                        ("notice", q(&message.notice)),
+                        ("dimmed", flag(message.dimmed)),
                     ],
                 );
+                if let Some(work) = &message.work {
+                    out.line(
+                        depth + 2,
+                        "work",
+                        &[
+                            ("", q(&work.label)),
+                            ("running", flag(work.running)),
+                            ("steps", q(&work.steps.join(" | "))),
+                        ],
+                    );
+                }
+                if let Some(ended) = &message.ended {
+                    out.line(
+                        depth + 2,
+                        "ended",
+                        &[
+                            ("", q(&ended.label)),
+                            ("failed", flag(ended.failed)),
+                            (
+                                "retry",
+                                ended
+                                    .retry
+                                    .as_ref()
+                                    .map(|retry| sel(&retry.selector_id))
+                                    .unwrap_or_default(),
+                            ),
+                        ],
+                    );
+                }
+                if let Some(edit) = &message.edit {
+                    out.line(
+                        depth + 2,
+                        "edit",
+                        &[
+                            (
+                                "",
+                                q(edit.draft.as_ref().map_or("", |draft| draft.value.as_str())),
+                            ),
+                            ("", sel(&edit.text_selector_id)),
+                        ],
+                    );
+                }
+                if let Some(change) = &message.change {
+                    out.line(
+                        depth + 2,
+                        "change",
+                        &[("", q(&change.heading)), ("note", q(&change.note))],
+                    );
+                    for step in &change.steps {
+                        out.line(
+                            depth + 3,
+                            "step",
+                            &[
+                                ("", q(&step.title)),
+                                ("receipt", q(&step.receipt)),
+                                ("note", q(&step.note)),
+                                (
+                                    "undo",
+                                    step.undo
+                                        .as_ref()
+                                        .map(|undo| sel(&undo.selector_id))
+                                        .unwrap_or_default(),
+                                ),
+                            ],
+                        );
+                    }
+                    for action in &change.actions {
+                        out.line(
+                            depth + 3,
+                            "action",
+                            &[("", q(&action.label)), ("", sel(&action.selector_id))],
+                        );
+                    }
+                }
+                for action in &message.menu {
+                    out.line(
+                        depth + 2,
+                        "menu",
+                        &[("", q(&action.label)), ("", sel(&action.selector_id))],
+                    );
+                }
                 for action in &message.actions {
                     out.line(
                         depth + 2,
@@ -1278,7 +1382,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     &[
                         ("", q(&composer.placeholder)),
                         ("enabled", flag(composer.enabled)),
-                        ("note", q(&composer.note)),
+                        ("error", q(&composer.error)),
                         ("text", sel(&composer.text_selector_id)),
                         ("send", sel(&composer.send_selector_id)),
                         ("attach", sel(&composer.attach_selector_id)),
