@@ -229,7 +229,11 @@ fn a_title_written_in_a_notes_text_reads_in_text_from_both_ends_and_a_picked_lin
     // The note's own save writes its mentions; here the rows stand where it would put them.
     w.commit(|tx| {
         tx.connection().execute(
-            "INSERT INTO mention (source_id, ordinal, wikilink, to_id) VALUES (?1, 0, 'Packing list', ?2)",
+            "INSERT INTO mention (token_id, source_id, token_index, wikilink) VALUES (randomblob(16), ?1, 0, 'Packing list')",
+            [common::bind_id(&host)],
+        )?;
+        tx.connection().execute(
+            "INSERT INTO mention_match SELECT token_id,source_id,?2,0 FROM mention WHERE source_id=?1",
             [common::bind_id(&host), common::bind_id(&target)],
         )?;
         Ok(())
@@ -267,7 +271,11 @@ fn a_purged_item_takes_its_links_with_it_and_its_mentions_wait_for_a_title_again
     w.ok("link.add", json!({"a": &keep, "b": &gone}));
     w.commit(|tx| {
         tx.connection().execute(
-            "INSERT INTO mention (source_id, ordinal, wikilink, to_id) VALUES (?1, 0, 'Lisbon', ?2)",
+            "INSERT INTO mention (token_id, source_id, token_index, wikilink) VALUES (randomblob(16), ?1, 0, 'Lisbon')",
+            [common::bind_id(&host)],
+        )?;
+        tx.connection().execute(
+            "INSERT INTO mention_match SELECT token_id,source_id,?2,0 FROM mention WHERE source_id=?1",
             [common::bind_id(&host), common::bind_id(&gone)],
         )?;
         Ok(())
@@ -276,7 +284,10 @@ fn a_purged_item_takes_its_links_with_it_and_its_mentions_wait_for_a_title_again
     w.ok("entity.purge", json!({"id": &gone}));
     assert_eq!(link_rows(&w), 0, "the link went by the purge");
     assert_eq!(
-        w.one::<Option<String>>("SELECT to_id FROM mention WHERE source_id = ?1", &[&host]),
+        w.one::<Option<String>>(
+            "SELECT x.target_id FROM mention m LEFT JOIN mention_match x USING (token_id) WHERE m.token_index IS NOT NULL AND m.source_id = ?1",
+            &[&host]
+        ),
         None,
         "the mention is unresolved again, as the note's text reads"
     );

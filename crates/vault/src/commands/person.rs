@@ -296,7 +296,7 @@ fn lists_read(connection: &Connection, person: &str) -> Result<Json> {
     let person_bytes = crate::id::parse_id_bytes(person)?;
     let mut stmt = connection.prepare_cached(
         "SELECT e.title FROM edge x
-           JOIN container c ON c.id = x.from_id AND c.kind = 'list'
+           JOIN grouping c ON c.id = x.from_id AND c.kind = 'list'
            JOIN entity e ON e.id = c.id
           WHERE x.to_id = ?1 AND x.rel = 'contains' AND e.deleted_at IS NULL
           ORDER BY lower(trim(e.title)), e.id",
@@ -336,7 +336,7 @@ fn lists_held(connection: &Connection, person: &str) -> Result<BTreeMap<String, 
     let person_bytes = crate::id::parse_id_bytes(person)?;
     let mut stmt = connection.prepare_cached(
         "SELECT e.id, e.title FROM edge x
-           JOIN container c ON c.id = x.from_id AND c.kind = 'list'
+           JOIN grouping c ON c.id = x.from_id AND c.kind = 'list'
            JOIN entity e ON e.id = c.id
           WHERE x.to_id = ?1 AND x.rel = 'contains' AND e.deleted_at IS NULL
           ORDER BY e.created_at, e.id",
@@ -360,7 +360,7 @@ fn ensure_list(ctx: &CommandCtx<'_, '_>, title: &str) -> Result<String> {
         .connection()
         .query_row(
             "SELECT e.id FROM entity e
-               JOIN container c ON c.id = e.id
+               JOIN grouping c ON c.id = e.id
               WHERE e.kind = 'list' AND c.kind = 'list' AND e.deleted_at IS NULL
                 AND e.title = ?1 COLLATE NOCASE
               ORDER BY e.created_at, e.id LIMIT 1",
@@ -374,9 +374,9 @@ fn ensure_list(ctx: &CommandCtx<'_, '_>, title: &str) -> Result<String> {
     let id = ctx.insert_entity(Kind::List, title)?;
     let id_bytes = crate::id::parse_id_bytes(&id)?;
     ctx.connection().execute(
-        "INSERT INTO container (id, kind, position)
+        "INSERT INTO grouping (id, kind, position)
          VALUES (?1, 'list',
-                 (SELECT COALESCE(MAX(c.position), 0) + 1 FROM container c JOIN entity e ON e.id = c.id
+                 (SELECT COALESCE(MAX(c.position), 0) + 1 FROM grouping c JOIN entity e ON e.id = c.id
                    WHERE c.kind = 'list' AND e.parent_id IS NULL))",
         [id_bytes],
     )?;
@@ -475,7 +475,7 @@ fn relationships_read(connection: &Connection, person: &str) -> Result<Json> {
            FROM edge x
            JOIN entity t ON t.id = x.to_id
            LEFT JOIN entity l ON l.id = x.label_id
-           LEFT JOIN concept c ON c.id = x.label_id
+           LEFT JOIN grouping c ON c.id = x.label_id
           WHERE x.from_id = ?1 AND x.rel = 'related' AND t.deleted_at IS NULL
           ORDER BY lower(trim(t.title)), x.to_id",
     )?;
@@ -551,7 +551,7 @@ fn relationships_held(
            FROM edge x
            JOIN entity t ON t.id = x.to_id
            LEFT JOIN entity l ON l.id = x.label_id
-           LEFT JOIN concept c ON c.id = x.label_id
+           LEFT JOIN grouping c ON c.id = x.label_id
           WHERE x.from_id = ?1 AND x.rel = 'related' AND t.deleted_at IS NULL
           ORDER BY t.created_at, x.to_id",
     )?;
@@ -1680,14 +1680,14 @@ fn move_person(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         .connection()
         .query_row(
             "SELECT from_id FROM edge WHERE rel = 'contains' AND to_id = ?1
-                AND from_id IN (SELECT id FROM container WHERE kind = 'list')",
+                AND from_id IN (SELECT id FROM grouping WHERE kind = 'list')",
             [id_bytes],
             |row| crate::id::get_id(row, 0),
         )
         .optional()?;
     ctx.connection().execute(
         "DELETE FROM edge WHERE rel = 'contains' AND to_id = ?1
-            AND from_id IN (SELECT id FROM container WHERE kind = 'list')",
+            AND from_id IN (SELECT id FROM grouping WHERE kind = 'list')",
         [id_bytes],
     )?;
     if let Some(list) = input.list_id.as_deref() {

@@ -957,7 +957,7 @@ impl Rooms {
                 let secret_source_changed = entry.screen.key().starts_with("chat/")
                     && written
                         .iter()
-                        .any(|table| matches!(*table, "locker_item_field" | "message_card"));
+                        .any(|table| matches!(*table, "locker_item_field" | "message_part"));
                 if secret_source_changed {
                     clear_chat_entry(entry, Some(door));
                 }

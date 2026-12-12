@@ -33,7 +33,7 @@ fn the_edge_order_index_has_a_reader_and_is_kept() {
             c.execute_batch(
                 "INSERT INTO entity (id, kind, title, created_at, updated_at)
                    VALUES (x'01900000000070008000ffffffffff01', 'list', 'Big list', 1772355600000, 1772355600000);
-                 INSERT INTO container (id, kind) VALUES (x'01900000000070008000ffffffffff01', 'list');
+                 INSERT INTO grouping (id, kind) VALUES (x'01900000000070008000ffffffffff01', 'list');
                  WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000)
                    INSERT INTO entity (id, kind, title, created_at, updated_at)
                    SELECT unhex(printf('01900000000070008000%012x', i)), 'person', 'P' || i, 1772355600000, 1772355600000 FROM n;

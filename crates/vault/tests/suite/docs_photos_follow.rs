@@ -967,7 +967,7 @@ fn camera_roll_merges_starred_hidden_and_albums_with_member_precedence() {
     );
     assert_eq!(
         w.strings(
-            "SELECT e.title FROM edge x JOIN container c ON c.id = x.from_id JOIN entity e ON e.id = c.id
+            "SELECT e.title FROM edge x JOIN grouping c ON c.id = x.from_id JOIN entity e ON e.id = c.id
               WHERE x.rel = 'contains' AND x.to_id = ?1 AND c.kind = 'album' AND e.deleted_at IS NULL
               ORDER BY e.title",
             &[&id]
@@ -979,7 +979,7 @@ fn camera_roll_merges_starred_hidden_and_albums_with_member_precedence() {
     w.ok("flag.clear", json!({ "id": id, "flag": "starred" }));
     w.ok("flag.clear", json!({ "id": id, "flag": "archived" }));
     let summer = w.one::<String>(
-        "SELECT c.id FROM container c JOIN entity e ON e.id = c.id WHERE c.kind = 'album' AND e.title = 'Summer'",
+        "SELECT c.id FROM grouping c JOIN entity e ON e.id = c.id WHERE c.kind = 'album' AND e.title = 'Summer'",
         &[],
     );
     w.ok(
@@ -1030,7 +1030,7 @@ fn camera_roll_merges_starred_hidden_and_albums_with_member_precedence() {
     );
     assert_eq!(
         w.strings(
-            "SELECT e.title FROM edge x JOIN container c ON c.id = x.from_id JOIN entity e ON e.id = c.id
+            "SELECT e.title FROM edge x JOIN grouping c ON c.id = x.from_id JOIN entity e ON e.id = c.id
               WHERE x.rel = 'contains' AND x.to_id = ?1 AND c.kind = 'album' AND e.deleted_at IS NULL
               ORDER BY e.title",
             &[&id]
@@ -1045,7 +1045,7 @@ fn camera_roll_merges_starred_hidden_and_albums_with_member_precedence() {
     );
     assert_eq!(
         w.strings(
-            "SELECT e.title FROM edge x JOIN container c ON c.id = x.from_id JOIN entity e ON e.id = c.id
+            "SELECT e.title FROM edge x JOIN grouping c ON c.id = x.from_id JOIN entity e ON e.id = c.id
               WHERE x.rel = 'contains' AND x.to_id = ?1 AND c.kind = 'album' AND e.deleted_at IS NULL
               ORDER BY e.title",
             &[&id]
@@ -1058,7 +1058,7 @@ fn camera_roll_merges_starred_hidden_and_albums_with_member_precedence() {
     );
     assert_eq!(
         w.strings(
-            "SELECT e.title FROM edge x JOIN container c ON c.id = x.from_id JOIN entity e ON e.id = c.id
+            "SELECT e.title FROM edge x JOIN grouping c ON c.id = x.from_id JOIN entity e ON e.id = c.id
               WHERE x.rel = 'contains' AND x.to_id = ?1 AND c.kind = 'album' AND e.deleted_at IS NULL
               ORDER BY e.title",
             &[&id]
@@ -1121,7 +1121,7 @@ fn follow_files_syncs_file_created_at_folder_path_and_tags() {
     );
     assert_eq!(
         w.strings(
-            "SELECT e.title FROM edge x JOIN concept c ON c.id = x.to_id JOIN entity e ON e.id = c.id
+            "SELECT e.title FROM edge x JOIN grouping c ON c.id = x.to_id JOIN entity e ON e.id = c.id
               WHERE x.from_id = ?1 AND x.rel = 'tagged' AND c.kind = 'tag' ORDER BY c.key",
             &[&doc_id]
         ),
@@ -1215,7 +1215,7 @@ fn follow_files_syncs_file_created_at_folder_path_and_tags() {
     );
     assert_eq!(
         w.strings(
-            "SELECT e.title FROM edge x JOIN concept c ON c.id = x.to_id JOIN entity e ON e.id = c.id
+            "SELECT e.title FROM edge x JOIN grouping c ON c.id = x.to_id JOIN entity e ON e.id = c.id
               WHERE x.from_id = ?1 AND x.rel = 'tagged' AND c.kind = 'tag' ORDER BY c.key",
             &[&doc_id]
         ),
@@ -1243,7 +1243,7 @@ fn follow_files_syncs_file_created_at_folder_path_and_tags() {
     );
     assert_eq!(
         w.strings(
-            "SELECT e.title FROM edge x JOIN concept c ON c.id = x.to_id JOIN entity e ON e.id = c.id
+            "SELECT e.title FROM edge x JOIN grouping c ON c.id = x.to_id JOIN entity e ON e.id = c.id
               WHERE x.from_id = ?1 AND x.rel = 'tagged' AND c.kind = 'tag' ORDER BY c.key",
             &[&doc_id]
         ),

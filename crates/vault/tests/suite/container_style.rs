@@ -41,8 +41,8 @@ fn the_curated_icons_are_all_in_icons_toml_and_the_colours_are_the_list_palette(
 
 fn style_of(w: &World, id: &str) -> (Option<String>, Option<String>) {
     (
-        w.one("SELECT color FROM container WHERE id = ?1", &[id]),
-        w.one("SELECT icon FROM container WHERE id = ?1", &[id]),
+        w.one("SELECT color FROM grouping WHERE id = ?1", &[id]),
+        w.one("SELECT icon FROM grouping WHERE id = ?1", &[id]),
     )
 }
 

@@ -325,13 +325,13 @@ pub const WORKOUTS: Read<WorkoutSummary> = read(
         shape: Shape::PagedList,
         sql: "SELECT w.id, e.title, w.type_id, te.title AS type_title, w.starts, w.ends, w.offset_min, \
                      w.moving_s, w.distance_m, w.energy_kcal, w.heart_bpm, w.climb_m, e.starred_at \
-              FROM workout w INDEXED BY workout_by_start \
+              FROM activity w INDEXED BY activity_by_start \
               JOIN entity e ON e.id = w.id \
               JOIN entity te ON te.id = w.type_id \
-              WHERE e.deleted_at IS NULL AND (w.starts, w.id) < (:a, :b) \
+              WHERE w.kind = 'workout' AND e.deleted_at IS NULL AND (w.starts, w.id) < (:a, :b) \
               ORDER BY w.starts DESC, w.id DESC LIMIT :n",
         params: &[],
-        reads: &["workout"],
+        reads: &["activity"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[desc_int("starts", "a"), desc_id("id", "b")],
@@ -345,17 +345,17 @@ pub const WORKOUTS_IN_RANGE: Read<WorkoutSummary> = read(
         shape: Shape::PagedList,
         sql: "SELECT w.id, e.title, w.type_id, te.title AS type_title, w.starts, w.ends, w.offset_min, \
                      w.moving_s, w.distance_m, w.energy_kcal, w.heart_bpm, w.climb_m, e.starred_at \
-              FROM workout w INDEXED BY workout_by_start \
+              FROM activity w INDEXED BY activity_by_start \
               JOIN entity e ON e.id = w.id \
               JOIN entity te ON te.id = w.type_id \
-              WHERE e.deleted_at IS NULL AND w.starts >= :from_iso AND w.starts < :to_iso \
+              WHERE w.kind = 'workout' AND e.deleted_at IS NULL AND w.starts >= :from_iso AND w.starts < :to_iso \
                 AND (w.starts, w.id) < (:a, :b) \
               ORDER BY w.starts DESC, w.id DESC LIMIT :n",
         params: &[
             param("from_iso", ParamTy::Int),
             param("to_iso", ParamTy::Int),
         ],
-        reads: &["workout"],
+        reads: &["activity"],
         across: &["entity"],
         bound: DEFAULT_PAGE,
         cursor: &[desc_int("starts", "a"), desc_id("id", "b")],
@@ -367,14 +367,14 @@ pub const WORKOUT_BY_ID: Read<WorkoutDetail> = read(
     ReadDecl {
         name: "health.workout_by_id",
         shape: Shape::ByKey,
-        sql: "SELECT workout.id, entity.title, workout.type_id, workout.starts, workout.ends, workout.offset_min, \
-                     workout.place_id, workout.recorded_by, workout.moving_s, workout.distance_m, \
-                     workout.energy_kcal, workout.heart_bpm, workout.climb_m, workout.notes, \
+        sql: "SELECT activity.id, entity.title, activity.type_id, activity.starts, activity.ends, activity.offset_min, \
+                     activity.place_id, activity.recorded_by, activity.moving_s, activity.distance_m, \
+                     activity.energy_kcal, activity.heart_bpm, activity.climb_m, activity.notes, \
                      entity.starred_at, entity.arrived_via, entity.arrived_label, entity.updated_at \
-              FROM workout JOIN entity ON entity.id = workout.id \
-              WHERE workout.id = :id AND entity.deleted_at IS NULL",
+              FROM activity JOIN entity ON entity.id = activity.id \
+              WHERE activity.kind = 'workout' AND activity.id = :id AND entity.deleted_at IS NULL",
         params: &[param("id", ParamTy::Id)],
-        reads: &["workout"],
+        reads: &["activity"],
         across: &["entity"],
         bound: 1,
         cursor: &[],
@@ -387,11 +387,11 @@ pub const WORKOUT_NAMING: Read<WorkoutNaming> = read(
     ReadDecl {
         name: "health.workout_naming",
         shape: Shape::ByKey,
-        sql: "SELECT entity.title AS title, workout.type_id AS type_id, workout.starts AS starts \
-              FROM workout JOIN entity ON entity.id = workout.id \
-              WHERE workout.id = :id",
+        sql: "SELECT entity.title AS title, activity.type_id AS type_id, activity.starts AS starts \
+              FROM activity JOIN entity ON entity.id = activity.id \
+              WHERE activity.kind = 'workout' AND activity.id = :id",
         params: &[param("id", ParamTy::Id)],
-        reads: &["workout"],
+        reads: &["activity"],
         across: &["entity"],
         bound: 1,
         cursor: &[],
@@ -436,6 +436,48 @@ pub const READINGS_BY_METRIC: Read<ReadingRow> = read(
     ReadingRow::of,
 );
 
+pub const LATEST_READING: Read<ReadingRow> = read(
+    ReadDecl {
+        name: "health.latest_reading",
+        shape: Shape::PagedList,
+        sql: "SELECT r.id, r.metric, r.at, r.offset_min, r.sleep_on, r.value, r.value2, r.context, hm.unit \
+              FROM reading r INDEXED BY reading_by_person \
+              JOIN entity e ON e.id = r.id \
+              JOIN health_metric hm ON hm.code = r.metric \
+              WHERE r.person_id = :person AND r.metric = :metric \
+                AND e.deleted_at IS NULL AND (r.at, r.id) < (:a, :b) \
+              ORDER BY r.at DESC, r.id DESC LIMIT :n",
+        params: &[param("person", ParamTy::Id), param("metric", ParamTy::Text)],
+        reads: &["reading", "health_metric"],
+        across: &["entity"],
+        bound: 1,
+        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
+    },
+    ReadingRow::of,
+);
+
+pub const READING_MEAN: Read<Option<f64>> = read(
+    ReadDecl {
+        name: "health.reading_mean",
+        shape: Shape::Aggregate,
+        sql: "SELECT count(*) AS observations, avg(r.value) AS mean \
+              FROM reading r INDEXED BY reading_by_person CROSS JOIN entity e ON e.id = r.id \
+              WHERE r.person_id = :person AND r.metric = :metric AND e.deleted_at IS NULL \
+                AND r.at >= :low AND r.at < :high",
+        params: &[
+            param("person", ParamTy::Id),
+            param("metric", ParamTy::Text),
+            param("low", ParamTy::Int),
+            param("high", ParamTy::Int),
+        ],
+        reads: &["reading"],
+        across: &["entity"],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get("mean"),
+);
+
 pub const READING_BY_ID: Read<ReadingDetail> = read(
     ReadDecl {
         name: "health.reading_by_id",
@@ -461,11 +503,11 @@ pub const WORKOUT_KINDS: Read<WorkoutKindRow> = read(
         name: "health.workout_kinds",
         shape: Shape::BoundedChild,
         sql: "SELECT c.id, c.key, e.title \
-              FROM concept c JOIN entity e ON e.id = c.id \
+              FROM grouping c JOIN entity e ON e.id = c.id \
               WHERE c.kind = 'workout_kind' AND e.deleted_at IS NULL \
               ORDER BY c.key ASC LIMIT 101",
         params: &[],
-        reads: &["concept"],
+        reads: &["grouping"],
         across: &["entity"],
         bound: 100,
         cursor: &[],
@@ -477,10 +519,10 @@ pub const WORKOUT_COUNT_BY_TYPE: Read<i64> = read(
     ReadDecl {
         name: "health.workout_count_by_type",
         shape: Shape::Aggregate,
-        sql: "SELECT count(*) AS count FROM workout w JOIN entity e ON e.id = w.id \
-              WHERE w.type_id = :type_id AND e.deleted_at IS NULL",
+        sql: "SELECT count(*) AS count FROM activity w JOIN entity e ON e.id = w.id \
+              WHERE w.kind = 'workout' AND w.type_id = :type_id AND e.deleted_at IS NULL",
         params: &[param("type_id", ParamTy::Id)],
-        reads: &["workout"],
+        reads: &["activity"],
         across: &["entity"],
         bound: 1,
         cursor: &[],
@@ -576,6 +618,8 @@ pub const READS: &[ReadDecl] = &[
     WORKOUT_BY_ID.decl,
     WORKOUT_NAMING.decl,
     READINGS_BY_METRIC.decl,
+    LATEST_READING.decl,
+    READING_MEAN.decl,
     READING_BY_ID.decl,
     WORKOUT_KINDS.decl,
     WORKOUT_COUNT_BY_TYPE.decl,

@@ -265,7 +265,12 @@ fn parameter_value(
                 "source" | "destination" | "category" => Some("category"),
                 _ => None,
             };
-            if name == "person" && decl.name == "health.readings_by_metric" {
+            if name == "person"
+                && matches!(
+                    decl.name,
+                    "health.readings_by_metric" | "health.latest_reading"
+                )
+            {
                 Bound::Text(ids.reading_person.clone())
             } else if name == "tag" && decl.name == "notes.by_tag" {
                 Bound::Text(
@@ -302,6 +307,11 @@ fn parameter_value(
             } else {
                 Bound::Text(id_for(world, "person"))
             }
+        }
+        ParamTy::OptId
+            if name == "account_id" && decl.name == "money.account_activity_filtered" =>
+        {
+            Bound::Text(id_for(world, "account"))
         }
         ParamTy::OptId => Bound::Text(String::new()),
         ParamTy::Text => {
@@ -576,7 +586,14 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "due": "2026-06-15", "scheduled_on": "2026-06-15" }),
     );
     world.ok("flag.set", json!({ "id": due_task, "flag": "starred" }));
-    let done_task = world.made("task.add", json!({ "title": "Audit completed task" }));
+    world.ok(
+        "task.add",
+        json!({"title":"Weekly audit", "due":"2026-05-12","rule":"FREQ=WEEKLY"}),
+    );
+    let done_task = world.made(
+        "task.add",
+        json!({ "title": "Audit completed task", "due":"2026-05-12" }),
+    );
     world.ok("task.complete", json!({ "id": done_task }));
     let done_in_list = world.made(
         "task.add",
@@ -717,9 +734,13 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         "txn.dismiss_match",
         json!({ "hand_id": match_hand, "statement_id": match_statement }),
     );
+    // Put the page boundary inside one touch with more participants than a page.
+    let participants: Vec<_> = (0..55)
+        .map(|offset| id_at(&world, "person", offset))
+        .collect();
     let catch_up = world.made(
         "touch.log",
-        json!({ "people": [person], "kind": "Met up", "starts": "2026-06-14T10:00:00Z" }),
+        json!({ "people": participants, "kind": "Met up", "starts": "2026-06-14T10:00:00Z" }),
     );
     assert!(!catch_up.is_empty());
     let trashed_person = world.made("person.add", json!({ "title": "Audit archived person" }));
@@ -749,13 +770,21 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         .expect("found an enrolled Files origin");
     fixture_db
         .execute(
-            "INSERT INTO source (id, origin_id, system, external_id, device_id, entity_id, entity_kind, stated, seen_at) \
-             VALUES (?1, ?2, 'files', '/audit/report.pdf', 'review-phone', NULL, NULL, NULL, ?3)",
+            "INSERT INTO source (stated_shape, id, origin_id, system, external_id, device_id, entity_id, entity_kind, stated, seen_at) \
+             VALUES (NULL, ?1, ?2, 'files', '/audit/report.pdf', 'review-phone', NULL, NULL, NULL, ?3)",
             rusqlite::params![source_b.as_slice(), origin_b.as_slice(), origin_at_ms],
         )
         .expect("seed a valid Files source record with the origin device binding");
     let roll_origin = centraid_vault::id::parse_id_bytes("origin:audit-roll").expect("origin id");
     let roll_source = centraid_vault::id::parse_id_bytes("source:audit-roll").expect("source id");
+    fixture_db
+        .execute(
+            "INSERT INTO txn_split(txn_id, position, category_id, amount_minor)
+         SELECT id, 0, ?1, amount_minor FROM txn WHERE posted_on = '2026-03-01'
+           AND NOT EXISTS(SELECT 1 FROM txn_split WHERE txn_id=txn.id)",
+            [centraid_vault::id::parse_id_bytes(&category).expect("category")],
+        )
+        .expect("monthly spending across a page boundary");
     let (roll_photo, roll_kind): (Vec<u8>, String) = fixture_db
         .query_row(
             "SELECT p.id, 'photo' FROM photo p JOIN entity e ON e.id = p.id \
@@ -773,8 +802,8 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
         .expect("found an enrolled camera roll origin");
     fixture_db
         .execute(
-            "INSERT INTO source (id, origin_id, system, external_id, device_id, entity_id, entity_kind, stated, seen_at, gone_at) \
-             VALUES (?1, ?2, 'camera_roll', 'roll-gone-1', 'review-phone', ?3, ?4, '{}', ?5, ?5)",
+            "INSERT INTO source (stated_shape, id, origin_id, system, external_id, device_id, entity_id, entity_kind, stated, seen_at, gone_at) \
+             VALUES (1, ?1, ?2, 'camera_roll', 'roll-gone-1', 'review-phone', ?3, ?4, '{}', ?5, ?5)",
             rusqlite::params![
                 roll_source.as_slice(),
                 roll_origin.as_slice(),
@@ -846,8 +875,11 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "health.workouts",
                 "health.workouts_in_range",
                 "health.readings_by_metric",
+                "health.latest_reading",
                 "money.txn_activity",
                 "money.txn_activity_filtered",
+                "money.txn_by_category",
+                "money.category_amounts",
                 "notes.list",
                 "notes.list_by_title",
                 "notes.in_notebook",
@@ -855,6 +887,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "notes.about_kind",
                 "people.roster",
                 "people.derived_contacts",
+                "people.recent_touches",
                 "people.list",
                 "people.contact_points",
                 "people.list_members",
@@ -869,7 +902,7 @@ fn every_registered_paged_read_matches_an_independent_full_sql_walk() {
                 "reminders.inbox",
                 "reminders.in_list",
             ],
-        "expected the known 37 high-volume or scoped walks to cross at least one page bound; remaining reads are smaller for these selected fixtures: {crossed_reads:?}"
+        "expected the known high-volume or scoped walks to cross at least one page bound; remaining reads are smaller for these selected fixtures: {crossed_reads:?}"
     );
 }
 

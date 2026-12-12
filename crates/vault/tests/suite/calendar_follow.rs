@@ -596,13 +596,13 @@ fn each_phone_calendar_is_a_calendar_of_the_vault_with_the_phones_colour() {
     read_into(&w, "home", Some("teal"), vec![dated(1, "home")], true);
     read_into(&w, "work", Some("rose"), vec![dated(1, "work")], true);
     let own = &format!(
-        "SELECT COUNT(*) FROM container WHERE kind = 'calendar' AND id <> {}",
+        "SELECT COUNT(*) FROM grouping WHERE kind = 'calendar' AND id <> {}",
         common::sql_id("calendar:default")
     );
     assert_eq!(w.one::<i64>(own, &[]), 2, "one calendar per phone calendar");
     let home: String = w.one("SELECT fills FROM origin WHERE ref = 'calendar:home'", &[]);
     assert_eq!(
-        w.one::<String>("SELECT color FROM container WHERE id = ?1", &[&home]),
+        w.one::<String>("SELECT color FROM grouping WHERE id = ?1", &[&home]),
         "teal"
     );
     assert_eq!(
@@ -619,7 +619,7 @@ fn each_phone_calendar_is_a_calendar_of_the_vault_with_the_phones_colour() {
     );
     read_into(&w, "home", Some("indigo"), vec![dated(1, "home")], true);
     assert_eq!(
-        w.one::<String>("SELECT color FROM container WHERE id = ?1", &[&home]),
+        w.one::<String>("SELECT color FROM grouping WHERE id = ?1", &[&home]),
         "indigo"
     );
     assert_eq!(w.one::<i64>(own, &[]), 2);

@@ -99,7 +99,7 @@ fn a_relation_label_is_a_concept_the_member_names_found_by_its_key_and_never_bui
     );
     assert_eq!(
         w.one::<String>(
-            "SELECT kind || '/' || key FROM concept WHERE id = ?1",
+            "SELECT kind || '/' || key FROM grouping WHERE id = ?1",
             &[&label]
         ),
         "relation/colleague"
@@ -141,7 +141,7 @@ fn a_relation_label_is_a_concept_the_member_names_found_by_its_key_and_never_bui
     assert_eq!(edges(&w, "related"), 1);
     // The relation label stays a word the member made, to be offered again.
     assert_eq!(
-        w.one::<i64>("SELECT COUNT(*) FROM concept WHERE id = ?1", &[&label]),
+        w.one::<i64>("SELECT COUNT(*) FROM grouping WHERE id = ?1", &[&label]),
         1
     );
 }

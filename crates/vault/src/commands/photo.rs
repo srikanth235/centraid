@@ -197,17 +197,13 @@ fn pre_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if let Some(sentence) = together_refusal(ctx) {
         return Ok(Some(sentence));
     }
-    if let Some(target_id) = ctx.optional_str("home") {
-        let target = match lookup_live(ctx.connection(), target_id)? {
-            Ok(found) => found,
-            Err(sentence) => return Ok(Some(sentence)),
-        };
-        if edge::shape_of(ctx.connection(), Rel::CapturedIn, Kind::Photo, target.kind)?.is_none() {
-            return Ok(Some(format!(
-                "a photograph does not go inside a {}",
-                target.kind.noun()
-            )));
-        }
+    if let Some(sentence) = super::entity::home_refusal(
+        ctx.connection(),
+        Kind::Photo,
+        None,
+        ctx.optional_str("home"),
+    )? {
+        return Ok(Some(sentence));
     }
     if let Some(source) = ctx.optional_str("edited_from")
         && let Err(sentence) = is_photo(ctx.connection(), source)?
@@ -271,8 +267,7 @@ fn photograph_over(
                 "SELECT p.id, e.deleted_at IS NOT NULL
                    FROM photo p
                    JOIN entity e ON e.id = p.id
-                   JOIN edge x ON x.from_id = p.id AND x.rel = 'captured_in' AND x.to_id = ?2
-                  WHERE p.blob = ?1 ORDER BY e.n LIMIT 1",
+                  WHERE p.blob = ?1 AND e.parent_id = ?2 ORDER BY e.n LIMIT 1",
                 rusqlite::params![blob_bytes.as_slice(), target_bytes],
                 |row| Ok((crate::id::get_id(row, 0)?, row.get(1)?)),
             )
@@ -282,7 +277,7 @@ fn photograph_over(
             .query_row(
                 "SELECT p.id, e.deleted_at IS NOT NULL
                    FROM photo p JOIN entity e ON e.id = p.id
-                  WHERE p.blob = ?1 AND p.library_hidden = 0 ORDER BY e.n LIMIT 1",
+                  WHERE p.blob = ?1 AND e.parent_id IS NULL ORDER BY e.n LIMIT 1",
                 [blob_bytes.as_slice()],
                 |row| Ok((crate::id::get_id(row, 0)?, row.get(1)?)),
             )
@@ -356,12 +351,11 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let title = input.title.as_deref().unwrap_or(&source.title).trim();
     let id = match input.id.as_deref() {
         Some(id) => {
-            ctx.insert_entity_in(id, Kind::Photo, title, None)?;
+            ctx.insert_entity_in(id, Kind::Photo, title, input.home.as_deref())?;
             id.to_owned()
         }
-        None => ctx.insert_entity_under(Kind::Photo, title, None)?,
+        None => ctx.insert_entity_under(Kind::Photo, title, input.home.as_deref())?,
     };
-    let library_hidden = i64::from(input.home.is_some());
     let form = input
         .form
         .as_deref()
@@ -401,9 +395,8 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     ctx.connection().execute(
         "INSERT INTO photo (id, blob, media_type, form, taken_at, effective_at, offset_min, width, height,
                             duration_s, lat, lon, motion_blob, motion_duration_s, companion_blob,
-                            companion_media_type, exif, edit_params, burst, edited_from, place_id,
-                            library_hidden)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
+                            companion_media_type, exif, edit_params, burst, edited_from, place_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)",
         rusqlite::params![
             id_bytes,
             blob_bytes.as_slice(),
@@ -426,12 +419,8 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
             input.burst,
             edited_from_bytes,
             place_id_bytes,
-            library_hidden,
         ],
     )?;
-    if let Some(target) = input.home.as_deref() {
-        edge::put(ctx, &id, Rel::CapturedIn, target, None, &Extras::default())?;
-    }
     // What the phone worked out about the picture rides with it: two small values, so a library of
     // thousands is one command each, not three.
     for (variant, value) in [
@@ -702,7 +691,7 @@ fn set_cover(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
         .map(crate::id::parse_id_bytes)
         .transpose()?;
     ctx.connection().execute(
-        "UPDATE container SET cover_photo_id = ?2 WHERE id = ?1",
+        "UPDATE grouping SET cover_photo_id = ?2 WHERE id = ?1",
         rusqlite::params![id_bytes, cover_photo],
     )?;
     ctx.touch(&input.id)?;
@@ -807,7 +796,7 @@ fn albums_read(connection: &Connection, id: &str) -> Result<Json> {
     let mut statement = connection.prepare_cached(
         "SELECT e.title
            FROM edge x INDEXED BY edge_reverse
-           JOIN container c ON c.id = x.from_id
+           JOIN grouping c ON c.id = x.from_id
            JOIN entity e ON e.id = c.id
           WHERE x.rel = 'contains' AND x.to_id = ?1
             AND c.kind = 'album' AND e.deleted_at IS NULL
@@ -854,7 +843,7 @@ fn ensure_album(ctx: &CommandCtx<'_, '_>, title: &str) -> Result<String> {
         .connection()
         .query_row(
             "SELECT c.id
-               FROM container c JOIN entity e ON e.id = c.id
+               FROM grouping c JOIN entity e ON e.id = c.id
               WHERE c.kind = 'album' AND e.title = ?1 COLLATE NOCASE AND e.deleted_at IS NULL
               ORDER BY e.created_at, e.id LIMIT 1",
             [title],
@@ -867,9 +856,9 @@ fn ensure_album(ctx: &CommandCtx<'_, '_>, title: &str) -> Result<String> {
     let id = ctx.insert_entity_under(Kind::Album, title, None)?;
     let id_bytes = crate::id::parse_id_bytes(&id)?;
     ctx.connection().execute(
-        "INSERT INTO container (id, kind, position)
+        "INSERT INTO grouping (id, kind, position)
          VALUES (?1, 'album',
-           (SELECT COALESCE(MAX(c.position), 0) + 1 FROM container c JOIN entity e ON e.id = c.id
+           (SELECT COALESCE(MAX(c.position), 0) + 1 FROM grouping c JOIN entity e ON e.id = c.id
              WHERE c.kind = 'album' AND e.parent_id IS NULL))",
         [id_bytes],
     )?;
@@ -898,7 +887,7 @@ fn set_album_member(
             "DELETE FROM edge
               WHERE rel = 'contains' AND to_id = ?1
                 AND from_id IN (
-                    SELECT c.id FROM container c JOIN entity e ON e.id = c.id
+                    SELECT c.id FROM grouping c JOIN entity e ON e.id = c.id
                      WHERE c.kind = 'album' AND e.title = ?2 COLLATE NOCASE AND e.deleted_at IS NULL
                 )",
             rusqlite::params![photo_bytes, title],

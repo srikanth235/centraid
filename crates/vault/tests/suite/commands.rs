@@ -208,7 +208,7 @@ fn a_command_executes_and_reports_the_tables_it_changed() {
     );
     // The census names the model's tables, never the action keys, the write counter or the index.
     assert!(outcome.tables.contains(&"entity".to_owned()));
-    assert!(outcome.tables.contains(&"container".to_owned()));
+    assert!(outcome.tables.contains(&"grouping".to_owned()));
     assert!(
         !outcome
             .tables

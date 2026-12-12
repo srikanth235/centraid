@@ -275,6 +275,7 @@ mod tests {
             done_at: None,
             cancelled_at: None,
             rule: None,
+            anchor: "scheduled".into(),
             series_id: None,
             section_id: None,
             starred_at: None,

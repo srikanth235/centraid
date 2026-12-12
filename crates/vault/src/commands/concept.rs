@@ -313,15 +313,9 @@ fn merge(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
                 rusqlite::params![loser_bytes, winner_bytes],
             )?;
         }
-        Kind::WorkoutKind => {
+        Kind::WorkoutKind | Kind::TouchKind => {
             connection.execute(
-                "UPDATE workout SET type_id = ?2 WHERE type_id = ?1",
-                rusqlite::params![loser_bytes, winner_bytes],
-            )?;
-        }
-        Kind::TouchKind => {
-            connection.execute(
-                "UPDATE touch SET type_id = ?2 WHERE type_id = ?1",
+                "UPDATE activity SET type_id = ?2 WHERE type_id = ?1",
                 rusqlite::params![loser_bytes, winner_bytes],
             )?;
         }
@@ -330,9 +324,9 @@ fn merge(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let repointed = links::repoint(connection, loser, winner)?;
     let homed = repoint_homes(ctx, loser, winner)?;
     connection.execute(
-        "UPDATE concept SET color = (SELECT color FROM concept WHERE id = ?1)
+        "UPDATE grouping SET color = (SELECT color FROM grouping WHERE id = ?1)
           WHERE id = ?2 AND color IS NULL AND EXISTS (
-            SELECT 1 FROM concept_kind WHERE code = concept.kind AND takes_color = 1)",
+            SELECT 1 FROM concept_kind WHERE code = grouping.kind AND takes_color = 1)",
         rusqlite::params![loser_bytes, winner_bytes],
     )?;
     let mut purged = Vec::new();

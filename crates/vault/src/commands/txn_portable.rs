@@ -436,7 +436,7 @@ fn stream_categories<W: Write>(
     write_array_start(writer, "categories")?;
     let mut stmt = connection.prepare_cached(
         "SELECT c.id, c.key, e.title, e.parent_id, e.archived_at, e.deleted_at
-           FROM concept c
+           FROM grouping c
            JOIN entity e ON e.id = c.id
           WHERE c.kind = 'category' AND e.kind = 'category'
             AND (?1 != 0 OR e.deleted_at IS NULL)

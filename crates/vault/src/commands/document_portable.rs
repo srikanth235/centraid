@@ -214,7 +214,7 @@ pub fn live_folders(connection: &Connection) -> Result<BTreeMap<String, Folder>>
 pub fn live_documents(connection: &Connection) -> Result<Vec<DocumentRow>> {
     let mut statement = connection.prepare_cached(
         "SELECT e.n, e.title, d.blob,
-                coalesce(e.parent_id, (SELECT c.to_id FROM edge c WHERE c.from_id = e.id AND c.rel = 'captured_in' LIMIT 1)),
+                e.parent_id,
                 d.media_type
            FROM entity e JOIN document d ON d.id = e.id
           WHERE e.kind = 'document' AND e.deleted_at IS NULL",

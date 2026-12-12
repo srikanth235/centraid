@@ -257,14 +257,14 @@ pub(super) fn split(ctx: &crate::commands::CommandCtx<'_, '_>, input: &EditInput
     }
     // What is hung on the event, not part of its time: its tags, attachments and links.
     connection.execute(
-        "INSERT INTO edge (from_id, rel, to_id, label_id, position, anchor, created_at)
-         SELECT ?2, rel, to_id, label_id, position, anchor, ?3 FROM edge
+        "INSERT INTO edge (from_id, rel, to_id, label_key, position, anchor, created_at)
+         SELECT ?2, rel, to_id, label_key, position, anchor, ?3 FROM edge
           WHERE from_id = ?1 AND rel IN ('tagged', 'attached', 'linked')",
         rusqlite::params![id_bytes, new_id_bytes, ctx.now_ms],
     )?;
     connection.execute(
-        "INSERT INTO edge (from_id, rel, to_id, label_id, position, anchor, created_at)
-         SELECT to_id, 'linked', ?2, label_id, position, anchor, ?3 FROM edge
+        "INSERT INTO edge (from_id, rel, to_id, label_key, position, anchor, created_at)
+         SELECT to_id, 'linked', ?2, label_key, position, anchor, ?3 FROM edge
           WHERE from_id = ?1 AND rel = 'linked'",
         rusqlite::params![id_bytes, new_id_bytes, ctx.now_ms],
     )?;

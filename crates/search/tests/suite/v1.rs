@@ -305,7 +305,7 @@ fn corrected_home_groups_rank_literal_hits_first_and_share_four_slots_per_app() 
                 &f.vault.clock().now_text(),
             )?;
             tx.connection().execute(
-                "INSERT INTO container(id,kind) VALUES(?1,'notebook')",
+                "INSERT INTO grouping(id,kind) VALUES(?1,'notebook')",
                 [centraid_vault::id::parse_id_bytes(&notebook)?],
             )?;
             Ok(())
@@ -636,8 +636,8 @@ fn related_notes_and_touches_supply_context_in_their_target_scope() {
         .commit(|tx| {
             tx.insert_entity(&touch, Kind::Touch, "Lunch", &f.vault.clock().now_text())?;
             tx.connection().execute(
-                "INSERT INTO touch(id,type_id,starts,notes)
-                 SELECT ?1,id,1,'exhibition' FROM entity WHERE kind='touch_kind' LIMIT 1",
+                "INSERT INTO activity (kind, id,type_id,starts,notes)
+                 SELECT 'touch', ?1,id,1,'exhibition' FROM entity WHERE kind='touch_kind' LIMIT 1",
                 [centraid_vault::id::parse_id_bytes(&touch)?],
             )?;
             for (source, relation, target) in [(&log, "about", &packing), (&touch, "with", &person)]
@@ -1016,7 +1016,7 @@ fn notebook_title_fragments_cannot_fill_the_notes_candidate_budget() {
                     &f.vault.clock().now_text(),
                 )?;
                 tx.connection().execute(
-                    "INSERT INTO container(id,kind) VALUES(?1,'notebook')",
+                    "INSERT INTO grouping(id,kind) VALUES(?1,'notebook')",
                     [centraid_vault::id::parse_id_bytes(&id)?],
                 )?;
             }

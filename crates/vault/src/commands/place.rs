@@ -26,7 +26,7 @@ use crate::model::Kind;
 
 /// The five columns that name a place: an event, one day of a series, a workout, a touch and a
 /// photograph.
-const PLACE_COLUMNS: [&str; 5] = ["event", "occurrence", "workout", "touch", "photo"];
+const PLACE_COLUMNS: [&str; 4] = ["event", "occurrence", "activity", "photo"];
 
 fn pre_merge(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let (from, into) = (ctx.required_str("from")?, ctx.required_str("into")?);

@@ -206,7 +206,7 @@ fn mentions(w: &World, note: &str) -> Vec<(String, Option<String>)> {
     w.vault()
         .read(|c| {
             Ok(c.prepare(
-                "SELECT wikilink, to_id FROM mention WHERE source_id = ?1 ORDER BY ordinal",
+                "SELECT wikilink, x.target_id FROM mention m LEFT JOIN mention_match x USING (token_id) WHERE m.token_index IS NOT NULL AND m.source_id = ?1 ORDER BY m.token_index",
             )?
             .query_map([common::bind_id(note)], |row| {
                 Ok((row.get(0)?, common::column(row, 1)?))

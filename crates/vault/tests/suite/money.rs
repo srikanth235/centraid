@@ -271,6 +271,11 @@ fn changing_an_accounts_currency_rescales_every_figure_kept_in_it_and_refuses_a_
     let w = world("currency_change");
     let id = account_in(&w, "Wallet", "checking", "JPY");
     w.ok(
+        "rule.add",
+        json!({"match":"contains", "text":"dinner","min":200, "max":400,
+        "account_id":id, "category_id":"category:food.dining"}),
+    );
+    w.ok(
         "account.set_opening",
         json!({ "id": id, "opening_minor": 5_000, "opening_on": "2026-01-01" }),
     );
@@ -308,6 +313,7 @@ fn changing_an_accounts_currency_rescales_every_figure_kept_in_it_and_refuses_a_
     let revisions = w.one::<i64>("SELECT COUNT(*) FROM revision WHERE entity_id = ?1", &[&id]);
     let changed = w.ok("account.edit", json!({ "id": id, "currency": "USD" }));
     assert_eq!(changed["replaced"], json!({ "currency": "JPY" }));
+    assert_eq!(w.one::<String>("SELECT amount_currency || ' ' || min_minor || ' ' || max_minor FROM rule WHERE account_id=?1",&[&id]), "USD 20000 40000");
     assert_eq!(
         figures(&w),
         "500000 -120000,-8000000 -5000000,-3000000 500000",
@@ -1694,7 +1700,7 @@ fn a_category_is_added_under_a_group() {
         .expect("an id")
         .to_owned();
     assert_eq!(
-        w.one::<String>("SELECT key FROM concept WHERE id = ?1", &[&beans]),
+        w.one::<String>("SELECT key FROM grouping WHERE id = ?1", &[&beans]),
         "food.beans & co"
     );
     assert_eq!(
@@ -2452,7 +2458,7 @@ fn retitling_a_category_group_rekeys_its_children_and_undo_restores_the_live_tre
     let food = category(&w, "Review Group Alpha", None);
     let groceries = category(&w, "Review Child Alpha", Some(&food));
     assert_eq!(
-        w.one::<String>("SELECT key FROM concept WHERE id = ?1", &[&groceries]),
+        w.one::<String>("SELECT key FROM grouping WHERE id = ?1", &[&groceries]),
         "review group alpha.review child alpha"
     );
 
@@ -2463,17 +2469,17 @@ fn retitling_a_category_group_rekeys_its_children_and_undo_restores_the_live_tre
     assert_eq!(saved["title"], "Review Group Home");
     assert_eq!(saved["rev"], 1);
     assert_eq!(
-        w.one::<String>("SELECT key FROM concept WHERE id = ?1", &[&food]),
+        w.one::<String>("SELECT key FROM grouping WHERE id = ?1", &[&food]),
         "review group home"
     );
     assert_eq!(
-        w.one::<String>("SELECT key FROM concept WHERE id = ?1", &[&groceries]),
+        w.one::<String>("SELECT key FROM grouping WHERE id = ?1", &[&groceries]),
         "review group home.review child alpha"
     );
 
     let bills = category(&w, "Review Child Bills", Some(&food));
     assert_eq!(
-        w.one::<String>("SELECT key FROM concept WHERE id = ?1", &[&bills]),
+        w.one::<String>("SELECT key FROM grouping WHERE id = ?1", &[&bills]),
         "review group home.review child bills"
     );
 
@@ -2483,15 +2489,15 @@ fn retitling_a_category_group_rekeys_its_children_and_undo_restores_the_live_tre
         "Review Group Alpha"
     );
     assert_eq!(
-        w.one::<String>("SELECT key FROM concept WHERE id = ?1", &[&food]),
+        w.one::<String>("SELECT key FROM grouping WHERE id = ?1", &[&food]),
         "review group alpha"
     );
     assert_eq!(
-        w.one::<String>("SELECT key FROM concept WHERE id = ?1", &[&groceries]),
+        w.one::<String>("SELECT key FROM grouping WHERE id = ?1", &[&groceries]),
         "review group alpha.review child alpha"
     );
     assert_eq!(
-        w.one::<String>("SELECT key FROM concept WHERE id = ?1", &[&bills]),
+        w.one::<String>("SELECT key FROM grouping WHERE id = ?1", &[&bills]),
         "review group alpha.review child bills"
     );
     assert_eq!(
@@ -2523,11 +2529,11 @@ fn category_retitle_refuses_sibling_key_collisions_and_stale_saves_without_write
     );
     assert_eq!(w.stamp(&food), stamp);
     assert_eq!(
-        w.one::<String>("SELECT key FROM concept WHERE id = ?1", &[&groceries]),
+        w.one::<String>("SELECT key FROM grouping WHERE id = ?1", &[&groceries]),
         "review group alpha.review child alpha"
     );
     assert_eq!(
-        w.one::<String>("SELECT key FROM concept WHERE id = ?1", &[&home_bills]),
+        w.one::<String>("SELECT key FROM grouping WHERE id = ?1", &[&home_bills]),
         "review group beta.review child beta"
     );
     assert_eq!(
@@ -2553,11 +2559,11 @@ fn category_retitle_refuses_sibling_key_collisions_and_stale_saves_without_write
     );
     assert_eq!(w.stamp(&food), held_stamp);
     assert_eq!(
-        w.one::<String>("SELECT key FROM concept WHERE id = ?1", &[&food]),
+        w.one::<String>("SELECT key FROM grouping WHERE id = ?1", &[&food]),
         "review group market"
     );
     assert_eq!(
-        w.one::<String>("SELECT key FROM concept WHERE id = ?1", &[&groceries]),
+        w.one::<String>("SELECT key FROM grouping WHERE id = ?1", &[&groceries]),
         "review group market.review child alpha"
     );
 }
@@ -2969,4 +2975,26 @@ fn check_number_and_value_date_are_validated_edited_and_confirmed_like_memo() {
         w.one::<Option<String>>("SELECT value_date FROM txn WHERE id = ?1", &[&hand_kept]),
         Some("2026-04-01".to_owned())
     );
+}
+
+#[test]
+fn bounded_rules_keep_their_currency_and_batch_changes_share_an_operation() {
+    let w = world("rules_by_currency");
+    let usd = account_in(&w, "Dollar", "checking", "USD");
+    let eur = account_in(&w, "Euro", "checking", "EUR");
+    let a = hand(&w, &usd, "2026-03-01", -450, "Coffee");
+    let b = hand(&w, &usd, "2026-03-02", -450, "Coffee");
+    let c = hand(&w, &eur, "2026-03-02", -450, "Coffee");
+    w.ok(
+        "rule.add",
+        json!({"match":"contains","text":"coffee","min":400,
+        "max":500,"category_id":"category:food.dining"}),
+    );
+    assert_eq!(w.ok("rule.apply", json!({}))["recategorised"], 2);
+    assert_eq!(parts(&w, &a)[0].0, "category:food.dining");
+    assert_eq!(parts(&w, &b)[0].0, "category:food.dining");
+    assert!(parts(&w, &c).is_empty());
+    assert!(w.one::<bool>(
+        "SELECT EXISTS(SELECT 1 FROM revision WHERE entity_id IN (?1,?2) AND operation_id IS NOT NULL
+          GROUP BY operation_id HAVING count(DISTINCT entity_id)=2)", &[&a,&b]));
 }

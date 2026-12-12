@@ -48,7 +48,7 @@
 //!
 //! ## What a card is, and what is never stored
 //!
-//! A card is a `message_card` row: the `entity_id` it shows and a closed `qualifier` code, and no
+//! A card is a `message_part` row: the `entity_id` it shows and a closed `qualifier` code, and no
 //! word of the item. The thread read resolves the title live, so purging an item leaves none of its
 //! words in a card, and the engine sets `entity_id` to NULL, which the read draws as a tombstone.
 //! The apps a chat may be scoped to are [`crate::roster`], read here for the input schema and
@@ -458,9 +458,9 @@ fn append_cards(
     if cards.is_empty() {
         return Ok(());
     }
-    let mut next:i64=conn.query_row("SELECT CAST(coalesce(max(position),-1) AS INTEGER)+1 FROM message_card WHERE thread_id=?1 AND ordinal=?2",rusqlite::params![thread,ordinal],|r|r.get(0))?;
-    let mut insert=conn.prepare_cached("INSERT INTO message_card(thread_id,ordinal,position,entity_id,qualifier)
-        SELECT ?1,?2,?3,?4,?5 WHERE ?4 IS NULL OR NOT EXISTS(SELECT 1 FROM message_card WHERE thread_id=?1 AND ordinal=?2 AND entity_id=?4 AND qualifier IS ?5)")?;
+    let mut next:i64=conn.query_row("SELECT CAST(coalesce(max(position),-1) AS INTEGER)+1 FROM message_part WHERE part = 'card' AND thread_id=?1 AND ordinal=?2",rusqlite::params![thread,ordinal],|r|r.get(0))?;
+    let mut insert=conn.prepare_cached("INSERT INTO message_part (part, thread_id,ordinal,position,entity_id,qualifier)
+        SELECT 'card', ?1,?2,?3,?4,?5 WHERE ?4 IS NULL OR NOT EXISTS(SELECT 1 FROM message_part WHERE part = 'card' AND thread_id=?1 AND ordinal=?2 AND entity_id=?4 AND qualifier IS ?5)")?;
     for card in cards {
         let id = if find(conn, &card.entity_id)?.is_some() {
             Some(crate::id::parse_id_bytes(&card.entity_id)?)
@@ -599,8 +599,8 @@ fn save_turn(ctx: &CommandCtx<'_, '_>) -> Result<Value> {
             .map(|h| crate::blob::require_hash("thumb", h))
             .transpose()?;
         connection.execute(
-            "INSERT INTO message_attachment (thread_id, ordinal, position, form, label, entity_id, thumb)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO message_part (part, thread_id, ordinal, position, form, label, entity_id, thumb)
+             VALUES ('attachment', ?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             rusqlite::params![
                 thread_bytes,
                 user_ordinal,

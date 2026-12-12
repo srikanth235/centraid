@@ -3,7 +3,7 @@
 //!
 //! A word the code interprets is a `CHECK` in `contracts/migrations/001_baseline.sql`
 //! and an enum here, held equal by `tests/commitments.rs`; a word the member
-//! names is a `concept` row ([#1135](https://github.com/srikanth235/centraid/issues/1135)).
+//! names is a label in `grouping` ([#1135](https://github.com/srikanth235/centraid/issues/1135)).
 //! No app roster appears in either.
 
 use unicode_normalization::UnicodeNormalization;
@@ -13,9 +13,9 @@ use unicode_normalization::UnicodeNormalization;
 pub enum KindGroup {
     /// Its own table, named by [`KindSpec::name`].
     Own,
-    /// Hosted in `concept`.
+    /// Labels in `grouping`.
     Concept,
-    /// Hosted in `container`.
+    /// Collections in `grouping`.
     Container,
 }
 
@@ -44,9 +44,9 @@ impl KindSpec {
     #[must_use]
     pub const fn host_table(&self) -> &'static str {
         match self.group {
+            KindGroup::Own if matches!(self.kind, Kind::Workout | Kind::Touch) => "activity",
             KindGroup::Own => self.name,
-            KindGroup::Concept => "concept",
-            KindGroup::Container => "container",
+            KindGroup::Concept | KindGroup::Container => "grouping",
         }
     }
 }
@@ -181,7 +181,7 @@ pub const KIND_SPECS: [KindSpec; 25] = [
         true,
         true,
     ),
-    // Hosted in `concept`.
+    // Labels in `grouping`.
     spec(
         Kind::Tag,
         "tag",
@@ -227,7 +227,7 @@ pub const KIND_SPECS: [KindSpec; 25] = [
         false,
         false,
     ),
-    // Hosted in `container`.
+    // Collections in `grouping`.
     spec(
         Kind::Notebook,
         "notebook",
@@ -338,8 +338,8 @@ const fn const_str_eq(a: &str, b: &str) -> bool {
     true
 }
 
-const fn collect_host_tables() -> [&'static str; 16] {
-    let mut out = [""; 16];
+const fn collect_host_tables() -> [&'static str; 14] {
+    let mut out = [""; 14];
     let mut write = 0;
     let mut i = 0;
     while i < KIND_SPECS.len() {
@@ -359,12 +359,12 @@ const fn collect_host_tables() -> [&'static str; 16] {
         }
         i += 1;
     }
-    assert!(write == 16, "distinct host table count mismatch");
+    assert!(write == 14, "distinct host table count mismatch");
     out
 }
 
-/// The 16 distinct host tables across [`KIND_SPECS`], matching `history::shape::TABLES`'s `Role::Host` entries.
-pub const HOST_TABLES: [&str; 16] = collect_host_tables();
+/// The 14 distinct host tables across [`KIND_SPECS`], matching `history::shape::TABLES`'s `Role::Host` entries.
+pub const HOST_TABLES: [&str; 14] = collect_host_tables();
 
 impl Kind {
     /// Every kind, in the CHECK's order.
@@ -381,10 +381,10 @@ impl Kind {
     /// vault is founded with never count (see [`crate::first_item`]).
     pub const MEMBER_ITEMS: [Self; 20] = collect_kinds(KindFilter::MemberItem);
 
-    /// The kinds `concept` hosts: the `concept.kind` CHECK.
+    /// Label kinds from `concept_kind`.
     pub const CONCEPTS: [Self; 5] = collect_kinds(KindFilter::Concept);
 
-    /// The kinds `container` hosts: the `container.kind` CHECK.
+    /// Collection kinds from the `container_kind` vocabulary.
     pub const CONTAINERS: [Self; 6] = collect_kinds(KindFilter::Container);
 
     /// The kinds [`crate::index::text::text_of`] indexes directly in `search`.
@@ -428,8 +428,6 @@ impl Kind {
         matches!(self.spec().group, KindGroup::Container)
     }
 
-    /// The table whose row is this kind's own: the kind's name, or `concept`
-    /// or `container` for the kinds those two tables host.
     #[must_use]
     pub const fn host(self) -> &'static str {
         self.spec().host_table()
@@ -460,7 +458,6 @@ pub enum Rel {
     Tagged,
     About,
     Attached,
-    CapturedIn,
     With,
     Related,
     Depicts,
@@ -468,12 +465,11 @@ pub enum Rel {
 }
 
 impl Rel {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 8] = [
         Self::Contains,
         Self::Tagged,
         Self::About,
         Self::Attached,
-        Self::CapturedIn,
         Self::With,
         Self::Related,
         Self::Depicts,
@@ -487,7 +483,6 @@ impl Rel {
             Self::Tagged => "tagged",
             Self::About => "about",
             Self::Attached => "attached",
-            Self::CapturedIn => "captured_in",
             Self::With => "with",
             Self::Related => "related",
             Self::Depicts => "depicts",
@@ -509,7 +504,7 @@ impl Rel {
 }
 
 /// The id of a SEEDED concept: `<kind>:<key>`. A concept the member makes has a minted id and is
-/// found by `concept(kind, key)`, never by this.
+/// found by `grouping(kind, key)`, never by this.
 #[must_use]
 pub fn concept_id(kind: Kind, key: &str) -> String {
     format!("{}:{key}", kind.as_str())
@@ -535,7 +530,7 @@ pub const DEFAULT_CALENDAR_ID: &str = "calendar:default";
 /// A member's label as a key: NFKC, lowercased, whitespace collapsed.
 ///
 /// The one function. A tag named "Road  Trip" and one named "road trip" are
-/// the same tag, and `concept(kind, key)` is unique on this.
+/// the same tag, and `grouping(kind, key)` is unique on this.
 #[must_use]
 pub fn fold_label(label: &str) -> String {
     let folded: String = label.nfkc().collect::<String>().to_lowercase();
@@ -560,7 +555,7 @@ mod tests {
         for kind in Kind::ALL {
             assert_eq!(Kind::parse(kind.as_str()), Some(kind));
             assert!(!(kind.is_concept() && kind.is_container()));
-            assert!(["concept", "container", kind.as_str()].contains(&kind.host()));
+            assert!(["grouping", "activity", kind.as_str()].contains(&kind.host()));
         }
         for rel in Rel::ALL {
             assert_eq!(Rel::parse(rel.as_str()), Some(rel));
