@@ -554,7 +554,7 @@ struct RoomActionsBlock: View {
         HStack(spacing: 0) {
             ForEach(pills.actions, id: \.selectorID) { action in
                 Button { onTap(action.selectorID) } label: {
-                    CentraidIconView(iconKey: action.icon, tint: action.primary ? AppAccent.shell.fill : Surface.ink, size: 22)
+                    CentraidIconView(iconKey: action.icon, tint: action.primary ? tonalAccent.fill : Surface.ink, size: 22)
                         .frame(maxWidth: .infinity)
                         .frame(minHeight: CentraidGeometry.targetMinCoarse)
                         .contentShape(Rectangle())

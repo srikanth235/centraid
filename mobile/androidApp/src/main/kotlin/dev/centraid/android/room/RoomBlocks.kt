@@ -955,7 +955,7 @@ internal fun RoomActionsBlock(
                             .testTag(action.selector_id.ifEmpty { "key" }),
                         contentAlignment = Alignment.Center,
                     ) {
-                        CentraidIcon(iconKey = action.icon, tint = if (action.primary) appAccent("").fill else Surface.ink, size = 22.dp)
+                        CentraidIcon(iconKey = action.icon, tint = if (action.primary) appAccent().fill else Surface.ink, size = 22.dp)
                     }
                 }
             }

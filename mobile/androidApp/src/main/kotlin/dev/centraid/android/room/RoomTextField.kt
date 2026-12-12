@@ -219,7 +219,7 @@ internal fun RoomTextField(
         if (unit && field.label.isNotEmpty()) KitText(field.label, KitType.Row, Surface.ink)
         field.preview?.let { glyph ->
             if (inlineCapture) {
-                Box(Modifier.size(22.dp).border(1.5.dp, appAccent("").fill, CircleShape))
+                Box(Modifier.size(22.dp).border(1.5.dp, appAccent().fill, CircleShape))
             } else {
                 Box(
                     Modifier.size(KitGeometry.ROW_MIN).clip(shape).background(hueColor(glyph.hue_key)),
