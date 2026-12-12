@@ -1394,6 +1394,10 @@ impl AssistChatState {
                 turn.end = End::Failed;
                 return Some(Outcome::refuse(&words::photo_unreadable(EN)));
             }
+            R::Unparsable => {
+                turn.end = End::Answered;
+                turn.text = words::not_understood(EN);
+            }
             _ => turn.end = End::Failed,
         }
         Some(Outcome::default())

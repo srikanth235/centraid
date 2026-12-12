@@ -100,6 +100,7 @@ catalog! {
     plain copied = ("Copied", "Copied");
     plain edit = ("Edit", "Edit");
     plain try_again = ("Try again", "Try again");
+    plain not_understood = ("I didn’t understand that. Try asking another way.", "I didn’t understand that. Try asking another way.");
     plain did_not_finish = ("Didn’t finish.", "Didn’t finish.");
     plain failed_notice = ("Chat could not answer. Try again.", "Chat could not answer. Try again.");
     plain too_long = ("That is too long for Chat to read at once. Shorten it and try again.", "That is too long for Chat to read at once. Shorten it and try again.");

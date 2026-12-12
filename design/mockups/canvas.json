@@ -1457,6 +1457,22 @@
       "x": 3290,
       "y": 32000
     },
+    "ChatNotUnderstood.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "Chat · not understood",
+      "w": 390,
+      "x": 2820,
+      "y": 35300
+    },
+    "ChatNotUnderstoodDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "Chat · not understood · dark",
+      "w": 390,
+      "x": 2820,
+      "y": 35300
+    },
     "ChatRename.dc.html": {
       "h": 844,
       "page": "light",
@@ -7481,6 +7497,7 @@
     "RecoveryKeyPrompt.dc.html",
     "ChatFoundNothing.dc.html",
     "ChatFoundNothingDark.dc.html",
+    "ChatNotUnderstood.dc.html",
     "ChatTooLong.dc.html",
     "ChatSettings.dc.html",
     "ChatTitleMenu.dc.html",

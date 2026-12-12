@@ -588,16 +588,25 @@ fn a_proposed_reminder_is_added_by_a_tap_and_taken_back_by_undo() {
 }
 
 #[test]
-fn a_read_that_finds_nothing_and_a_refusal_each_say_so() {
+fn finding_nothing_not_understanding_and_failing_each_say_so() {
     let mut phone = phone(true);
     let _ = phone.open();
     let shown = phone.facts(wire::AssistNetwork::Wifi).expect("ready");
     let nothing = phone.ask(&shown, "When did I last see the plumber?");
     assert_eq!(answer(&nothing).text, "Nothing in your vault answers that.");
 
-    let refused = phone.ask(&nothing, "What is the weather?");
+    let unclear = phone.ask(&nothing, "What is the weather?");
+    let said = answer(&unclear);
+    assert_eq!(
+        said.text,
+        "I didn’t understand that. Try asking another way."
+    );
+    assert!(said.ended.is_none(), "nothing failed");
+    assert_eq!(labels(&said.actions), ["Copy", "Try again"]);
+
+    let refused = phone.ask(&unclear, "Please break the model");
     let refused = answer(&refused);
-    let ended = refused.ended.expect("the refusal says it did not finish");
+    let ended = refused.ended.expect("the failure says it did not finish");
     assert_eq!(ended.label, "Didn’t finish.");
     assert!(ended.failed);
     assert_eq!(ended.retry.expect("Try again").label, "Try again");
@@ -1115,8 +1124,8 @@ fn a_refused_edit_keeps_the_original_turn_and_the_next_send_in_its_chat() {
         original.instance,
         &action(&question.menu, "Edit").selector_id,
     ));
-    let refused = phone.edit_and_send(&editing_now, "What is the weather?");
-    let ended = answer(&refused).ended.expect("the refusal is said");
+    let refused = phone.edit_and_send(&editing_now, "Please break the model");
+    let ended = answer(&refused).ended.expect("the failure is said");
     assert!(ended.failed);
     assert_eq!(
         thread(refused.room.as_ref().unwrap()).messages[0].text,
