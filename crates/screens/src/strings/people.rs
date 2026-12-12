@@ -132,6 +132,7 @@ catalog! {
     plain field_met = ("How you met", "How you met");
     plain field_notes = ("Notes", "Notes");
     plain field_more = ("More details", "More details");
+    plain field_add_value = ("Add", "Add");
     plain field_cadence = ("Reach out", "Reach out");
     plain cadence_fortnight = ("Every 2 weeks", "Every 2 weeks");
     plain cadence_month = ("Every month", "Every month");

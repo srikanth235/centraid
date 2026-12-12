@@ -867,4 +867,4 @@ internal fun iconCards(lines: List<Int>, startsGroup: (Int) -> Boolean): List<Li
     }
 
 private fun isRowField(field: RoomField): Boolean =
-    field.choice?.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_MENU || field.toggle?.disclosure == true
+    field.choice?.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_MENU || field.toggle?.disclosure == true || field.text?.row == true

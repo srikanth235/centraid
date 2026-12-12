@@ -79,6 +79,7 @@ struct RoomFormBlock: View {
         switch field.input {
         case .choice(let choice)?: return choice.style == .menu
         case .toggle(let toggle)?: return toggle.disclosure
+        case .text(let text)?: return text.row
         default: return false
         }
     }

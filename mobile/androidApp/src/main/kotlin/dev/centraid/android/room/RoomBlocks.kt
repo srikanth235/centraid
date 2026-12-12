@@ -1621,6 +1621,10 @@ internal fun RoomProseBlock(
             .heightIn(min = if (prose.text.isEmpty()) 120.dp else 0.dp)
             .clickable(onClickLabel = KitWords.OPEN, role = Role.Button) { onTap(editSelector) }
     }
+    if (prose.quiet) {
+        KitText(prose.text, KitType.Row, Surface.meta, modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp).testTag(tag))
+        return
+    }
     if (prose.centred) {
         Text(
             prose.text,

@@ -2291,7 +2291,7 @@ impl RoomScreen for PersonDetail {
             }
         }
         if note_rows.is_empty() {
-            note_rows.push(blocks::prose(&words::no_notes(EN)));
+            note_rows.push(blocks::quiet(&words::no_notes(EN)));
         }
         let notes_block = notes_section.blocks(note_rows).into_block();
 
@@ -3386,34 +3386,35 @@ impl RoomScreen for PersonForm {
         fields
             .push(form::disclosure(&mut b.sel, "more", &words::field_more(EN), self.more).build());
         if self.more {
-            for name in TOP_FIELDS {
-                if !self.top.contains(name) {
-                    fields.push(text(b, name, top_label(name), MAX_META_CHARS));
+            let hint = words::field_add_value(EN);
+            let rows: [(&str, String, usize); 9] = [
+                ("org", top_label("org"), MAX_META_CHARS),
+                ("role", top_label("role"), MAX_META_CHARS),
+                ("department", words::field_department(EN), MAX_META_CHARS),
+                ("notes", words::field_notes(EN), MAX_PERSON_NOTES_CHARS),
+                ("nickname", top_label("nickname"), MAX_META_CHARS),
+                ("prefix", words::field_prefix(EN), MAX_META_CHARS),
+                ("middle", words::field_middle(EN), MAX_META_CHARS),
+                ("suffix", words::field_suffix(EN), MAX_META_CHARS),
+                ("met", top_label("met"), MAX_META_CHARS),
+            ];
+            for (name, label, max) in rows {
+                if self.top.contains(name) {
+                    continue;
                 }
+                let sheet = super::mention::take(b, name);
+                let kind = if name == "notes" {
+                    wire::RoomTextKind::Paragraph
+                } else {
+                    wire::RoomTextKind::Line
+                };
+                fields.push(
+                    form::text(&mut b.sel, &mut b.ui.fields, name, &label, kind, "", max)
+                        .mentions(sheet)
+                        .row(&hint)
+                        .build(),
+                );
             }
-            fields.push(text(b, "prefix", words::field_prefix(EN), MAX_META_CHARS));
-            fields.push(text(b, "middle", words::field_middle(EN), MAX_META_CHARS));
-            fields.push(text(b, "suffix", words::field_suffix(EN), MAX_META_CHARS));
-            fields.push(text(
-                b,
-                "department",
-                words::field_department(EN),
-                MAX_META_CHARS,
-            ));
-            let notes_sheet = super::mention::take(b, "notes");
-            fields.push(
-                form::text(
-                    &mut b.sel,
-                    &mut b.ui.fields,
-                    "notes",
-                    &words::field_notes(EN),
-                    wire::RoomTextKind::Paragraph,
-                    "",
-                    MAX_PERSON_NOTES_CHARS,
-                )
-                .mentions(notes_sheet)
-                .build(),
-            );
         }
 
         let mut contact_groups = Vec::new();

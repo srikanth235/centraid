@@ -889,6 +889,15 @@ pub fn prose(text: &str) -> wire::RoomBlock {
 }
 
 #[must_use]
+pub fn quiet(text: &str) -> wire::RoomBlock {
+    block(B::Prose(wire::RoomProse {
+        text: text.to_owned(),
+        quiet: true,
+        ..Default::default()
+    }))
+}
+
+#[must_use]
 pub fn footer(text: &str) -> wire::RoomBlock {
     block(B::Prose(wire::RoomProse {
         text: text.to_owned(),

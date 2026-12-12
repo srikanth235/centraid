@@ -78,6 +78,7 @@ pub fn text_with_selector(sel: &mut Sel, fields: &mut Fields, entry: TextEntry<'
             chips: Vec::new(),
             suggest: None,
             submit_selector_id: String::new(),
+            row: false,
         }),
     )
 }
@@ -337,6 +338,16 @@ impl Field {
         if let Some(I::Text(text)) = &mut self.0.input {
             text.suggest = sheet;
         }
+        self
+    }
+
+    /// A card row: the label leads and the value (or `hint`) follows on its line.
+    #[must_use]
+    pub fn row(mut self, hint: &str) -> Self {
+        if let Some(I::Text(text)) = &mut self.0.input {
+            text.row = true;
+        }
+        self.0.hint = hint.to_owned();
         self
     }
 

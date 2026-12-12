@@ -75,12 +75,12 @@ struct RoomTextField: View {
     }
 
     private var accessiblePrompt: Text {
-        Text(hint).foregroundColor(Surface.body)
+        Text(hint).foregroundColor(text.row ? Surface.meta : Surface.body)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: inCard ? 2 : 6) {
-            if !label.isEmpty {
+            if !label.isEmpty, !text.row {
                 Text(label)
                     .kitType(.meta)
                     .foregroundStyle(inCard ? Surface.meta : Surface.body)
@@ -106,7 +106,11 @@ struct RoomTextField: View {
                     CentraidIconView(iconKey: "Search", tint: Surface.meta, size: 18)
                         .accessibilityHidden(true)
                 }
+                if text.row {
+                    Text(label).kitType(.row).foregroundStyle(Surface.ink).fixedSize()
+                }
                 inputControl
+                    .multilineTextAlignment(text.row ? .trailing : .leading)
                     .accessibilityIdentifier(selectorID)
                     .accessibilityLabel(spokenLabel)
                     .focused($isFocused)
@@ -130,8 +134,8 @@ struct RoomTextField: View {
                 .fontWeight(inCard && prominent ? .bold : nil)
                 .foregroundStyle(Surface.ink)
                 .padding(.horizontal, inCard || bare ? 0 : 12)
-                .padding(.vertical, inCard || bare ? 2 : 10)
-                .frame(minHeight: inCard ? 0 : CentraidGeometry.targetMinCoarse, alignment: .leading)
+                .padding(.vertical, text.row ? 4 : inCard || bare ? 2 : 10)
+                .frame(minHeight: text.row ? CentraidGeometry.targetMinCoarse : inCard ? 0 : CentraidGeometry.targetMinCoarse, alignment: .leading)
                 .background {
                     if !inCard && !bare {
                         RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Surface.card)
@@ -228,7 +232,7 @@ struct RoomTextField: View {
         switch text.kind {
         case .paragraph:
             TextField("", text: $typed, prompt: accessiblePrompt, axis: .vertical)
-                .lineLimit(3...)
+                .lineLimit(text.row ? 1... : 3...)
         case .source:
             TextField("", text: $typed, prompt: accessiblePrompt, axis: .vertical)
                 .lineLimit(6...)

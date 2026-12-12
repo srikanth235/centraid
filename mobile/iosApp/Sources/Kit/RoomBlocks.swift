@@ -2069,7 +2069,14 @@ struct RoomProseBlock: View {
     @Environment(\.proseCard) private var card
 
     var body: some View {
-        if prose.centred {
+        if prose.quiet {
+            Text(prose.text)
+                .kitType(.row)
+                .foregroundStyle(Surface.meta)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, CentraidGeometry.pageMargin)
+                .padding(.vertical, 8)
+        } else if prose.centred {
             Text(prose.text)
                 .kitType(.meta)
                 .foregroundStyle(Surface.meta)

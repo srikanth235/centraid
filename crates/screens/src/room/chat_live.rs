@@ -1970,6 +1970,7 @@ fn draft(sel: &mut Sel, fields: &mut Fields) -> (String, wire::RoomText) {
         chips: Vec::new(),
         suggest: None,
         submit_selector_id: String::new(),
+        row: false,
     };
     (
         sel.on("composer/text", Handler::Field(DRAFT.to_owned())),
