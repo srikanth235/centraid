@@ -1884,6 +1884,10 @@ message RoomNoteEditor {
   uint32 missing_end = 18;
   // The note's tags after its title, with the inline field that adds one.
   RoomTags tags = 19;
+  // The keys of the keyboard toolbar (checklist, text style, mention, tag), in order. The shell
+  // draws them in the shared capsule, adds the key that hides the keyboard, and applies each to the
+  // caret itself (`.../checklist`, `.../style`, `.../mention`, `.../tag`).
+  repeated RoomAction toolbar = 20;
 }
 
 enum RoomChartMark {

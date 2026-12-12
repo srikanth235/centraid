@@ -957,39 +957,14 @@ internal fun RoomActionsBlock(
         return
     }
     if (pills.toolbar && pills.actions.isNotEmpty()) {
-        val focus = LocalFocusManager.current
-        KeyboardToolbar(modifier.testTag("block-actions")) {
-            pills.actions.forEach { action ->
-                Box(
-                    Modifier
-                        .size(KitGeometry.ROW_MIN)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(enabled = action.enabled) { onTap(action.selector_id) }
-                        .semantics {
-                            role = Role.Button
-                            contentDescription = action.label
-                            selected = action.primary
-                        }
-                        .testTag(action.selector_id.ifEmpty { "key" }),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CentraidIcon(iconKey = action.icon, tint = if (action.primary) appAccent().fill else Surface.ink, size = 18.dp)
-                }
-            }
-            Box(
-                Modifier
-                    .size(KitGeometry.ROW_MIN)
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { focus.clearFocus() }
-                    .semantics {
-                        role = Role.Button
-                        contentDescription = KitWords.NOTE_HIDE_KEYBOARD
-                    }
-                    .testTag("keyboard-hide"),
-                contentAlignment = Alignment.Center,
-            ) {
-                CentraidIcon(iconKey = "KeyboardHide", tint = Surface.ink, size = 18.dp)
-            }
+        KeyboardToolbar(pills.actions, modifier = modifier.testTag("block-actions")) { action ->
+            KeyboardKey(
+                iconKey = action.icon,
+                label = action.label,
+                tag = action.selector_id.ifEmpty { "key" },
+                selected = action.primary,
+                enabled = action.enabled,
+            ) { onTap(action.selector_id) }
         }
         return
     }

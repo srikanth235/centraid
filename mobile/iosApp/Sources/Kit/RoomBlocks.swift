@@ -548,34 +548,17 @@ struct RoomActionsBlock: View {
         .padding(.vertical, 8)
     }
 
-    /// THE SHARED KEYBOARD TOOLBAR (Notes' capsule) holding the add row's keys, a set one (`primary`)
-    /// in the accent, the words kept for VoiceOver, and the key that hides the keyboard.
+    /// THE SHARED KEYBOARD TOOLBAR holding the add row's keys, a set one (`primary`) in the accent.
     private var toolbar: some View {
-        KitKeyboardToolbar {
-            ForEach(Array(pills.actions.enumerated()), id: \.element.selectorID) { index, action in
-                if index > 0 { Spacer() }
-                Button { onTap(action.selectorID) } label: {
-                    CentraidIconView(iconKey: action.icon, tint: action.primary ? tonalAccent.fill : Surface.ink, size: 17)
-                        .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(!action.enabled)
-                .accessibilityLabel(action.label)
-                .accessibilityAddTraits(action.primary ? .isSelected : [])
-                .accessibilityIdentifier(action.selectorID)
-            }
-            Spacer()
-            Button {
-                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-            } label: {
-                CentraidIconView(iconKey: "ChevronDown", tint: Surface.ink, size: 17)
-                    .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(KitWords.NOTE_HIDE_KEYBOARD)
-            .accessibilityIdentifier("keyboard-hide")
+        KitKeyboardToolbar(actions: pills.actions) { action in
+            KitKeyboardKey(
+                iconKey: action.icon,
+                tint: action.primary ? tonalAccent.fill : Surface.ink,
+                label: action.label,
+                identifier: action.selectorID,
+                selected: action.primary,
+                enabled: action.enabled
+            ) { onTap(action.selectorID) }
         }
     }
 

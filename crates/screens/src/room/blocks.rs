@@ -1386,6 +1386,29 @@ pub fn photo_crop(crop: wire::RoomPhotoCrop) -> wire::RoomBlock {
     block(B::PhotoCrop(crop))
 }
 
+/// The keys every prose editor shows in the keyboard toolbar; the shell applies each at the caret.
+#[must_use]
+pub fn editor_toolbar(sel: &mut Sel) -> Vec<wire::RoomAction> {
+    use crate::strings::notes as words;
+    [
+        ("checklist", words::format_checklist(EN), "ListChecks"),
+        ("style", words::format_style(EN), "TextStyle"),
+        ("mention", words::format_mention(EN), "AtSign"),
+        ("tag", words::format_add_tag(EN), "Hash"),
+    ]
+    .into_iter()
+    .map(|(key, label, icon)| {
+        action(
+            sel,
+            &format!("editor/fmt/{key}"),
+            &label,
+            icon,
+            Handler::Tag(format!("fmt-{key}")),
+        )
+    })
+    .collect()
+}
+
 #[must_use]
 pub fn note_editor(editor: wire::RoomNoteEditor) -> wire::RoomBlock {
     block(B::NoteEditor(editor))

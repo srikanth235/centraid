@@ -113,6 +113,10 @@ public enum CentraidCatalog {
         "ArrowUp": [
             CentraidIconPath(d: "M12 19V5M6 11l6-6 6 6", filled: false, evenOdd: false),
         ],
+        "AtSign": [
+            CentraidIconPath(d: "M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0z", filled: false, evenOdd: false),
+            CentraidIconPath(d: "M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-3.92 7.94", filled: false, evenOdd: false),
+        ],
         "Backup": [
             CentraidIconPath(d: "M20 12a8 8 0 1 0-3 6.2", filled: false, evenOdd: false),
             CentraidIconPath(d: "M20 6v6h-6", filled: false, evenOdd: false),
@@ -622,6 +626,9 @@ public enum CentraidCatalog {
         "Tag": [
             CentraidIconPath(d: "M4 11 11 4h8v8l-7 7z", filled: false, evenOdd: false),
             CentraidIconPath(d: "M15.5 8.5h.01", filled: false, evenOdd: false),
+        ],
+        "TextStyle": [
+            CentraidIconPath(d: "M4 7V4h16v3M9 20h6M12 4v16", filled: false, evenOdd: false),
         ],
         "Todo": [
             CentraidIconPath(d: "M4 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z", filled: false, evenOdd: false),
