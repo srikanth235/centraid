@@ -2181,6 +2181,11 @@ impl RoomScreen for WorkoutsRoom {
                             &shared::organize(EN),
                             Handler::Open(super::organize::route(std::slice::from_ref(id))),
                         ));
+                        menu_items.push(super::organize::move_item(
+                            &mut b.sel,
+                            &format!("row/{id}/menu/move"),
+                            std::slice::from_ref(id),
+                        ));
                     }
                     if !selecting {
                         menu_items.push(blocks::menu_item(

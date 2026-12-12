@@ -10,9 +10,16 @@ struct RoomTagsBlock: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            chipRow
-            if tags.hasInput {
-                RoomTagInput(field: tags.input, closeSelectorID: tags.closeSelectorID, callbacks: callbacks)
+            if tags.hasInput, !tags.closeSelectorID.isEmpty, case .text(let text)? = tags.input.input {
+                chipRow(inline: tags.input, text: text)
+                if text.hasSuggest, KitSuggestionList.isOpen(text.suggest) {
+                    KitSuggestionList(suggest: text.suggest, onTap: onTap)
+                }
+            } else {
+                chipRow(inline: nil, text: nil)
+                if tags.hasInput {
+                    RoomTagInput(field: tags.input, closeSelectorID: tags.closeSelectorID, callbacks: callbacks)
+                }
             }
         }
         .accessibilityElement(children: .contain)
@@ -22,10 +29,13 @@ struct RoomTagsBlock: View {
         .padding(.vertical, 4)
     }
 
-    private var chipRow: some View {
+    private func chipRow(inline field: Centraid_Core_V1_RoomField?, text: Centraid_Core_V1_RoomText?) -> some View {
         KitWrapLayout(spacing: 8, lineSpacing: 8) {
             ForEach(Array(tags.chips.enumerated()), id: \.offset) { _, chip in
                 tagChip(chip)
+            }
+            if let field, let text {
+                RoomInlineTagField(field: field, text: text, closeSelectorID: tags.closeSelectorID, callbacks: callbacks)
             }
             if tags.hasAdd, !tags.add.label.isEmpty {
                 Button { onTap(tags.add.selectorID) } label: {
@@ -174,6 +184,37 @@ struct RoomNoticeBlock: View {
         .accessibilityIdentifier(notice.selectorID)
         .padding(.horizontal, CentraidGeometry.pageMargin)
         .padding(.vertical, 6)
+    }
+}
+
+/// The field in the chips' own row: bare, focused, closing when focus leaves; its suggestions drop under the row.
+private struct RoomInlineTagField: View {
+    let field: Centraid_Core_V1_RoomField
+    let text: Centraid_Core_V1_RoomText
+    let closeSelectorID: String
+    let callbacks: RoomCallbacks
+    @State private var armed = false
+
+    var body: some View {
+        RoomTextField(
+            selectorID: field.selectorID,
+            label: "",
+            hint: field.hint,
+            error: field.error,
+            focusedOnAppear: field.focused,
+            text: text,
+            onEdit: { nextSeq, value in callbacks.change(field.selectorID, nextSeq, .text(value)) },
+            bare: true,
+            onTap: callbacks.tap
+        )
+        .frame(width: 168)
+        .padding(.horizontal, 4)
+        .accessibilityIdentifier("tag-field-input")
+        .background(DismissOnTapOutside(armed: armed) { callbacks.tap(closeSelectorID) })
+        .task {
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            armed = true
+        }
     }
 }
 

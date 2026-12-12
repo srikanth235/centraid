@@ -51,6 +51,31 @@ pub fn route(ids: &[impl AsRef<str>]) -> String {
     )
 }
 
+/// The page that moves the selected items into a container.
+#[must_use]
+pub fn move_route(ids: &[impl AsRef<str>]) -> String {
+    format!(
+        "move-to/{}",
+        ids.iter()
+            .map(|id| id.as_ref())
+            .collect::<Vec<_>>()
+            .join(",")
+    )
+}
+
+/// The "Move to…" menu item for `ids`; a host adds it when its kind sits in a container.
+#[must_use]
+pub fn move_item(sel: &mut Sel, key: &str, ids: &[impl AsRef<str>]) -> wire::RoomMenuItem {
+    let mut item = blocks::menu_item(
+        sel,
+        key,
+        &shared::move_to_menu(EN),
+        Handler::Open(move_route(ids)),
+    );
+    item.icon = "Folder".to_owned();
+    item
+}
+
 fn parse_ids(path: &str) -> Option<Vec<String>> {
     let mut ids = Vec::new();
     let mut seen = BTreeSet::new();
@@ -112,7 +137,7 @@ pub fn tag_block(
     let mut chips: Vec<wire::RoomChip> = worn
         .iter()
         .map(|(tag, title)| {
-            let mut chip = blocks::chip(title, wire::RoomTone::Neutral);
+            let mut chip = blocks::chip(&format!("#{title}"), wire::RoomTone::Neutral);
             chip.remove_selector_id = b.sel.on(
                 format!("tag-field/{tag}/remove"),
                 Handler::Tag(format!("tag-field:remove:{title}")),
@@ -121,7 +146,7 @@ pub fn tag_block(
         })
         .collect();
     for (tag, title) in &partial {
-        let mut chip = blocks::chip(title, wire::RoomTone::Neutral);
+        let mut chip = blocks::chip(&format!("#{title}"), wire::RoomTone::Neutral);
         chip.selector_id = b.sel.on(
             format!("tag-field/{tag}/all"),
             Handler::Tag(format!("tag-field:add:{title}")),
@@ -230,27 +255,138 @@ pub fn tag_on(e: &mut Event<'_>, ids: &[String], tag: &str) -> Option<Outcome> {
 }
 
 pub fn registry() -> Registry {
-    Registry::new().with(Box::new(|key| {
-        let route = key.strip_prefix("organize/")?;
-        Some(Box::new(Organizer {
-            ids: parse_ids(route)?,
-            loaded: BTreeMap::new(),
-            next: BTreeMap::new(),
-            expanded: BTreeSet::new(),
+    Registry::new()
+        .with(Box::new(|key| {
+            let route = key.strip_prefix("organize/")?;
+            Some(Box::new(TagSheet {
+                ids: parse_ids(route)?,
+                touched: None,
+                what: String::new(),
+            }))
         }))
-    }))
+        .with(Box::new(|key| {
+            let route = key.strip_prefix("move-to/")?;
+            Some(Box::new(MoveTo {
+                ids: parse_ids(route)?,
+                loaded: BTreeMap::new(),
+                next: BTreeMap::new(),
+                expanded: BTreeSet::new(),
+            }))
+        }))
 }
 
-struct Organizer {
+struct MoveTo {
     ids: Vec<String>,
     loaded: BTreeMap<String, usize>,
     next: BTreeMap<String, String>,
     expanded: BTreeSet<String>,
 }
 
+struct TagSheet {
+    ids: Vec<String>,
+    touched: Option<bool>,
+    what: String,
+}
+
+impl RoomScreen for TagSheet {
+    fn key(&self) -> String {
+        route(&self.ids)
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let mut nouns = BTreeSet::new();
+        for id in &self.ids {
+            if let Ok(answer) = b.run(&entity::META_BY_ID, &Args::new().text("id", id))
+                && let Some(meta) = answer.rows.into_iter().next()
+            {
+                nouns.insert(meta.kind);
+            }
+        }
+        let n = u64::try_from(self.ids.len()).unwrap_or(u64::MAX);
+        let plural = match nouns.iter().next() {
+            Some(kind) if nouns.len() == 1 => centraid_domain::KINDS
+                .iter()
+                .find(|decl| decl.id == kind)
+                .map(|decl| if n == 1 { decl.noun } else { decl.plural }),
+            _ => None,
+        };
+        self.what = format!(
+            "{n} {}",
+            plural.unwrap_or(if n == 1 { "item" } else { "items" })
+        );
+        let title = crate::strings::fill(&shared::tag_sheet_title(EN), &[("what", &self.what)]);
+        let mut content = Vec::new();
+        match tag_block(b, &self.ids, true) {
+            Ok(block) => content.push(block),
+            Err(error) => {
+                return room(wire::RoomKind::Sheet, &self.key())
+                    .title(&title)
+                    .failed(&mut b.sel, &error, &shared::kit_retry(EN))
+                    .build();
+            }
+        }
+        let done = shared::kit_done(EN);
+        let save = form::explicit(
+            &mut b.sel,
+            form::Explicit {
+                save_label: &done,
+                cancel_label: "",
+                save_enabled: true,
+                dirty: false,
+                drafted: false,
+                save: Handler::Tag("tag-sheet:done".to_owned()),
+                cancel: Handler::Tag("tag-sheet:done".to_owned()),
+            },
+        );
+        content.push(form::form(
+            Vec::new(),
+            Vec::new(),
+            form::Save::Explicit(save),
+        ));
+        room(wire::RoomKind::Sheet, &self.key())
+            .title(&title)
+            .back_to(
+                &mut b.sel,
+                &shared::kit_done(EN),
+                Handler::Tag("tag-sheet:done".to_owned()),
+            )
+            .ready(content)
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+        if tag == "tag-sheet:done" {
+            let mut out = Outcome {
+                nav: super::screen::Nav::Pop,
+                ..Outcome::default()
+            };
+            if self.touched.is_some() {
+                let said = crate::strings::fill(&shared::tagged_what(EN), &[("what", &self.what)]);
+                out.status = Outcome::done(&said, true).status;
+            }
+            return out;
+        }
+        let Some(outcome) = tag_on(e, &self.ids, tag) else {
+            return Outcome::default();
+        };
+        if outcome
+            .status
+            .as_ref()
+            .is_some_and(|status| !status.refused)
+        {
+            self.touched = Some(true);
+        }
+        outcome
+    }
+
+    fn quiet_status(&self) -> bool {
+        true
+    }
+}
+
 const FIRST_SHOWN: usize = 2;
 
-impl Organizer {
+impl MoveTo {
     fn fold(
         &self,
         sel: &mut Sel,
@@ -274,9 +410,9 @@ impl Organizer {
     }
 }
 
-impl RoomScreen for Organizer {
+impl RoomScreen for MoveTo {
     fn key(&self) -> String {
-        route(&self.ids)
+        move_route(&self.ids)
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
@@ -286,7 +422,7 @@ impl RoomScreen for Organizer {
             let meta = match b.run(&entity::META_BY_ID, &Args::new().text("id", id)) {
                 Ok(answer) => answer.rows.into_iter().next(),
                 Err(error) => {
-                    return room(wire::RoomKind::Sheet, &self.key())
+                    return room(wire::RoomKind::PushedPage, &self.key())
                         .title(&shared::organize(EN))
                         .back_from(b, &shared::back(EN))
                         .failed(&mut b.sel, &error.0, &shared::kit_retry(EN))
@@ -294,7 +430,7 @@ impl RoomScreen for Organizer {
                 }
             };
             let Some(meta) = meta else {
-                return room(wire::RoomKind::Sheet, &self.key())
+                return room(wire::RoomKind::PushedPage, &self.key())
                     .title(&shared::organize(EN))
                     .back_from(b, &shared::back(EN))
                     .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
@@ -337,7 +473,7 @@ impl RoomScreen for Organizer {
                     let answer = match b.run(&entity::CONTAINERS_BY_KIND_PAGE, &args) {
                         Ok(answer) => answer,
                         Err(error) => {
-                            return room(wire::RoomKind::Sheet, &self.key())
+                            return room(wire::RoomKind::PushedPage, &self.key())
                                 .title(&shared::organize(EN))
                                 .back_from(b, &shared::back(EN))
                                 .failed(&mut b.sel, &error.0, &shared::kit_retry(EN))
@@ -422,43 +558,19 @@ impl RoomScreen for Organizer {
             }
         }
 
-        if kinds.iter().all(|kind| can_tag(kind)) {
-            match tag_block(b, &self.ids, true) {
-                Ok(block) => content.push(block),
-                Err(error) => {
-                    return room(wire::RoomKind::Sheet, &self.key())
-                        .title(&shared::organize(EN))
-                        .back_from(b, &shared::back(EN))
-                        .failed(&mut b.sel, &error, &shared::kit_retry(EN))
-                        .build();
-                }
-            }
-        }
-
         let title = if self.ids.len() == 1 {
-            shared::organize(EN)
+            shared::move_to_menu(EN)
         } else {
             shared::selected_count(EN, u64::try_from(self.ids.len()).unwrap_or(u64::MAX))
         };
-        content.push(
-            blocks::row(
-                &mut b.sel,
-                "organize/done",
-                &shared::kit_done(EN),
-                Handler::Back,
-            )
-            .into_block(),
-        );
-        room(wire::RoomKind::Sheet, &self.key())
+        room(wire::RoomKind::PushedPage, &self.key())
             .title(&title)
+            .back_from(b, &shared::back(EN))
             .ready(content)
             .build()
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        if let Some(outcome) = tag_on(e, &self.ids, tag) {
-            return outcome;
-        }
+    fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
         if let Some(section) = tag.strip_prefix("expand:") {
             self.expanded.insert(section.to_owned());
         }

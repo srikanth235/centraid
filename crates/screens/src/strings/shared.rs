@@ -19,7 +19,10 @@ catalog! {
     counted selected_count = ("1 selected", "{n} selected");
     plain selection_limit = ("Select no more than 500 items at once.", "Select no more than 500 items at once.");
     plain menu_select = ("Select", "Select");
-    plain organize = ("Move or tag", "Move or tag");
+    plain organize = ("Tag", "Tag");
+    plain move_to_menu = ("Move to…", "Move to…");
+    plain tag_sheet_title = ("Tag {what}", "Tag {what}");
+    plain tagged_what = ("Tagged {what}", "Tagged {what}");
     plain move_to = ("Move to", "Move to");
     plain move_to_top = ("Top level", "Top level");
     plain add_tag = ("Add a tag", "Add a tag");

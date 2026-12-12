@@ -1784,7 +1784,11 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
     {
         status.seq = next_status_seq();
     }
-    if let Some(status) = &entry.status {
+    if let Some(status) = entry
+        .status
+        .as_ref()
+        .filter(|status| status.refused || !entry.screen.quiet_status())
+    {
         room.status_line = Some(wire::RoomStatusLine {
             sentence: status.sentence.clone(),
             seq: status.seq,

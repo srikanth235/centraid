@@ -581,6 +581,7 @@ fn selection_actions(sel: &mut Sel, ids: &[String]) -> Vec<wire::RoomMenuItem> {
             &shared::organize(EN),
             Handler::Open(super::organize::route(ids)),
         ),
+        super::organize::move_item(sel, "selection/move", ids),
         blocks::menu_item(
             sel,
             "selection/star",

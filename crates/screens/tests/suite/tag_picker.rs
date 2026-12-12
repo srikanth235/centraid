@@ -3,7 +3,7 @@
 
 use serde_json::json;
 
-use super::promise_support::{command, last, open, phone, rendered, send, tap, text_change};
+use super::promise_support::{command, last, open, phone, push, rendered, send, tap, text_change};
 
 #[test]
 fn the_add_chip_opens_an_inline_field_whose_return_and_picks_tag_the_note_and_keep_it_open() {
@@ -36,7 +36,7 @@ fn the_add_chip_opens_an_inline_field_whose_return_and_picks_tag_the_note_and_ke
     let text = rendered(&shown);
     assert!(text.contains("#field/tag-field"), "{text}");
     assert!(
-        text.contains("candidate \"work\"") && !text.contains("candidate \"Café\""),
+        text.contains("candidate \"#work\"") && !text.contains("candidate \"#Café\""),
         "existing tags are suggested, worn ones are not: {text}"
     );
     assert!(!text.contains("Create “"), "{text}");
@@ -121,7 +121,7 @@ fn typing_a_hash_in_a_note_suggests_tags_and_a_pick_writes_the_hash_tag() {
     let shown = open(&handle, &format!("notes/note/{note}"));
     let shown = last(send(&handle, &shown, trigger("#", "cafe")));
     let text = rendered(&shown);
-    assert!(text.contains("\"Café\""), "{text}");
+    assert!(text.contains("\"#Café\""), "{text}");
     assert!(!text.contains("Create “"), "{text}");
 
     let shown = last(send(&handle, &shown, trigger("#", "ca f")));
@@ -322,11 +322,17 @@ fn bulk_tagging_is_a_sheet_whose_shared_tags_are_chips_and_a_partial_tag_adds_to
     };
     let one = make("One", "a #both #only-one");
     let two = make("Two", "b #both");
-    let shown = open(&handle, &format!("organize/{one},{two}"));
+    let _ = open(&handle, "notes");
+    let shown = push(&handle, &format!("organize/{one},{two}"));
     let text = rendered(&shown);
     assert!(text.starts_with("room sheet"), "{text}");
     assert!(text.contains("Done"), "{text}");
     assert!(text.contains("#field/tag-field"), "{text}");
+    assert!(text.contains("Tag 2 notes"), "{text}");
+    assert!(
+        !text.contains("Move to") && !text.contains("Top level"),
+        "{text}"
+    );
     let all = text
         .lines()
         .find(|line| line.contains("only-one\" key"))
@@ -338,6 +344,16 @@ fn bulk_tagging_is_a_sheet_whose_shared_tags_are_chips_and_a_partial_tag_adds_to
         .trim_start_matches("key#")
         .trim_end_matches(',')
         .to_owned();
-    let _ = send(&handle, &shown, tap(&selector));
+    let after = last(send(&handle, &shown, tap(&selector)));
+    assert!(
+        !rendered(&after).contains("status"),
+        "no status inside the sheet"
+    );
     assert!(body_of(&handle, &two).contains("#only-one"));
+    let closed = last(send(&handle, &after, tap("back")));
+    assert!(
+        rendered(&closed).contains("Tagged 2 notes") && rendered(&closed).contains("Undo"),
+        "{}",
+        rendered(&closed)
+    );
 }

@@ -601,6 +601,7 @@ fn task_selection_actions(sel: &mut Sel, ids: &[String], unstar: bool) -> Vec<wi
             &shared::organize(EN),
             Handler::Open(super::organize::route(ids)),
         ),
+        super::organize::move_item(sel, "selection/move", ids),
         blocks::menu_item(
             sel,
             "selection/star",

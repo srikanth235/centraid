@@ -96,8 +96,8 @@ pub fn tag_sheet(
             ),
             noun: String::new(),
             icon: "Tag".to_owned(),
-            app_key: "notes".to_owned(),
-            title,
+            app_key: String::new(),
+            title: format!("#{title}"),
         })
         .collect();
     if !wanted.is_empty() && !exact {

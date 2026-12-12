@@ -763,7 +763,8 @@ fn selection_actions(sel: &mut Sel, ids: &[String]) -> Vec<wire::RoomMenuItem> {
         &shared::organize(EN),
         Handler::Open(super::organize::route(ids)),
     );
-    organize.icon = "Folder".to_owned();
+    organize.icon = "Tag".to_owned();
+    let move_to = super::organize::move_item(sel, "selection/move", ids);
     let mut star = blocks::menu_item(
         sel,
         "selection/star",
@@ -774,7 +775,7 @@ fn selection_actions(sel: &mut Sel, ids: &[String]) -> Vec<wire::RoomMenuItem> {
         )),
     );
     star.icon = "Star".to_owned();
-    vec![organize, star, trash]
+    vec![organize, move_to, star, trash]
 }
 
 fn short_day(door: &dyn super::door::Door, iso: &str) -> String {
@@ -2963,12 +2964,6 @@ impl RoomScreen for TagsList {
                                 vec![
                                     blocks::menu_item(
                                         &mut b.sel,
-                                        &format!("tag/{id}/menu/open"),
-                                        &words::menu_open(EN),
-                                        Handler::Open(format!("notes/tag/{id}")),
-                                    ),
-                                    blocks::menu_item(
-                                        &mut b.sel,
                                         &format!("tag/{id}/menu/rename"),
                                         &words::menu_rename(EN),
                                         Handler::Open(format!("notes/tag/{id}/rename")),
@@ -2984,19 +2979,19 @@ impl RoomScreen for TagsList {
                             )],
                             &mut b.sel,
                         ),
-                        &["ArrowRight", "Pencil", "GitBranch", "Trash"],
+                        &["Pencil", "GitBranch", "Trash"],
                     );
                     blocks::row(
                         &mut b.sel,
                         &format!("tag/{id}"),
-                        &tag.title,
+                        &format!("#{}", tag.title),
                         Handler::Open(format!("notes/tag/{id}")),
                     )
                     .trailing(
                         &words::notes_count(EN, u64::try_from(tag.uses).unwrap_or(0)),
                         wire::RoomTone::Neutral,
                     )
-                    .mark(blocks::glyph_mark("Tag", "notes"))
+                    .mark(blocks::glyph_mark("Tag", ""))
                     .menu(menu)
                     .into_block()
                 })

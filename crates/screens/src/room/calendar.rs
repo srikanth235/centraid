@@ -3034,6 +3034,11 @@ impl RoomScreen for EventDetailRoom {
             &shared::organize(EN),
             Handler::Open(super::organize::route(std::slice::from_ref(&self.id))),
         ));
+        menu_items.push(super::organize::move_item(
+            &mut b.sel,
+            "menu/move",
+            std::slice::from_ref(&self.id),
+        ));
         let page_menu = blocks::menu(
             "event/menu",
             vec![blocks::menu_section("", menu_items)],

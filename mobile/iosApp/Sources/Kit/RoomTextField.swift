@@ -47,6 +47,7 @@ struct RoomTextField: View {
     var suffix: String = ""
     var preview: Centraid_Core_V1_RoomGlyph?
     var prominent = false
+    var bare = false
     let onTap: (String) -> Void
 
     @State private var typed = ""
@@ -128,16 +129,16 @@ struct RoomTextField: View {
                 .kitType(inCard && prominent ? .section : .row)
                 .fontWeight(inCard && prominent ? .bold : nil)
                 .foregroundStyle(Surface.ink)
-                .padding(.horizontal, inCard ? 0 : 12)
-                .padding(.vertical, inCard ? 2 : 10)
+                .padding(.horizontal, inCard || bare ? 0 : 12)
+                .padding(.vertical, inCard || bare ? 2 : 10)
                 .frame(minHeight: inCard ? 0 : CentraidGeometry.targetMinCoarse, alignment: .leading)
                 .background {
-                    if !inCard {
+                    if !inCard && !bare {
                         RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Surface.card)
                     }
                 }
                 .overlay {
-                    if !inCard {
+                    if !inCard && !bare {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .strokeBorder(
                                 error.isEmpty ? Surface.border : StateColor.red.text,
@@ -150,7 +151,7 @@ struct RoomTextField: View {
                 Text(suffix).kitType(.row).foregroundStyle(Surface.ink)
             }
             }
-            if text.hasSuggest, KitSuggestionList.isOpen(text.suggest) {
+            if !bare, text.hasSuggest, KitSuggestionList.isOpen(text.suggest) {
                 KitSuggestionList(suggest: text.suggest, onTap: onTap)
             }
             if !error.isEmpty {
