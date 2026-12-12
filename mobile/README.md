@@ -234,7 +234,7 @@ One generator (Rust, no formatter after it), N committed artifacts, one check th
 
 **iOS** (`iosApp/Sources`). `ShellModel.swift` opens `Core` over the app's data directory with the same fronting config, `ScreenStore` holds what it pushes, and the platform work above answers its effects.
 
-**Native shell verification** ([#1152](https://github.com/srikanth235/centraid/issues/1152)). `cargo xtask rules` runs `native-spells-no-screen-id`, `native-names-no-command`, `walker-platform-law` and `health-read-only`; `cargo xtask design --check` verifies shared tokens, icons and kit words; platform behavior and UI rendering are tested by the Kotlin JVM/Robolectric and XCTest/XCUITest suites.
+**Native shell verification** ([#1152](https://github.com/srikanth235/centraid/issues/1152)). `cargo xtask rules` runs `native-spells-no-screen-id`, `native-names-no-command`, `walker-platform-law`, `health-read-only`, `status-line-no-close-key`, `one-keyboard-toolbar`, `form-save-gate` and `skeleton-is-neutral`; `cargo xtask design --check` verifies shared tokens, icons and kit words; platform behavior and UI rendering are tested by the Kotlin JVM/Robolectric and XCTest/XCUITest suites.
 
 **A route can be a sheet** (`Route.sheet`, set by the Rust route builder: Money's target, Photos' picker). The shell never names the screen to know. iOS holds it in `ShellModel.sheet` beside `path`, presented from `CentraidApp` with `.sheet(item:)`, on the stack of the place the member is in; Android draws the entry under it and the screen composes its own `ModalBottomSheet` (`SheetPage`). The X, a swipe down and a finished screen all close it the same way, and Rust is told the pop.
 
