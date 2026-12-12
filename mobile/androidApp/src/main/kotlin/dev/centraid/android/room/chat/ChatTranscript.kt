@@ -6,16 +6,16 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.IntrinsicSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -45,16 +45,17 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import centraid.core.v1.RoomChatStarter
 import centraid.core.v1.RoomChatThread
-import dev.centraid.android.kit.appAccent
-import dev.centraid.android.kit.rememberLargestText
-import androidx.compose.ui.text.style.TextAlign
 import dev.centraid.android.kit.CentraidIcon
 import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.kit.Surface
+import dev.centraid.android.kit.appAccent
+import dev.centraid.android.kit.rememberLargestText
 import dev.centraid.android.kit.rememberReducedMotion
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -66,7 +67,7 @@ import kotlinx.coroutines.launch
  * Latest key offers the way down.
  */
 @Composable
-internal fun ChatTranscript(thread: RoomChatThread, env: ChatEnv, modifier: Modifier = Modifier) {
+internal fun ChatTranscript(thread: RoomChatThread, env: ChatEnv, modifier: Modifier = Modifier, latestLift: Dp = 0.dp) {
     val body = chatBody(thread)
     if (ChatBody.MESSAGES !in body) {
         ChatEmptyCanvas(thread, body, env, modifier)
@@ -120,7 +121,7 @@ internal fun ChatTranscript(thread: RoomChatThread, env: ChatEnv, modifier: Modi
         seenHeight = scroll.maxValue
         seenFirst = first
     }
-    val awayFromBottom by remember { derivedStateOf { scroll.maxValue - scroll.value > AT_BOTTOM_PX * 4 } }
+    val awayFromBottom by remember { derivedStateOf { tailTop + tailPx - (scroll.value + viewportPx) > AT_BOTTOM_PX * 4 } }
     val spacer = if (pinned) with(density) { (viewportPx - tailPx).coerceAtLeast(0).toDp() } else 0.dp
 
     Box(modifier.fillMaxSize().onSizeChanged { viewportPx = it.height }) {
@@ -144,7 +145,7 @@ internal fun ChatTranscript(thread: RoomChatThread, env: ChatEnv, modifier: Modi
             Box(
                 Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 4.dp)
+                    .padding(bottom = 4.dp + latestLift)
                     .size(CHAT_TARGET)
                     .clickable(role = Role.Button) { scope.launch { scroll.animateScrollTo(scroll.maxValue) } }
                     .semantics { contentDescription = thread.latest_label }

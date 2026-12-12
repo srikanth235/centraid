@@ -163,7 +163,6 @@ catalog! {
 
     plain checking_title = ("Checking this phone", "Checking this phone");
     plain checking_body = ("Looking at memory and free space for the model.", "Looking at memory and free space for the model.");
-    plain loading_title = ("Getting Chat ready", "Getting Chat ready");
     plain offer_title = ("One-time download", "One-time download");
     plain greeting_title = ("What would you like to know?", "What would you like to know?");
     plain greeting_line = ("Runs on this phone", "Runs on this phone");

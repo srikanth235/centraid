@@ -849,8 +849,22 @@ fn a_newer_manifest_than_the_working_model_draws_the_update_banner_over_a_chat_t
     let mut shown = phone
         .facts(wire::AssistNetwork::Wifi)
         .expect("the facts redraw the chat");
+    let loading = thread(shown.room.as_ref().expect("room"));
+    assert!(loading.setup.is_none(), "loading is not setup");
+    assert_eq!(
+        loading.composer.expect("a composer").placeholder,
+        "Getting Chat ready"
+    );
+    assert_eq!(
+        loading.greeting.expect("an empty chat greets").title,
+        "What would you like to know?"
+    );
+    assert!(loading.starters.iter().all(|s| s.selector_id.is_empty()));
     for _ in 0..50 {
-        if thread(shown.room.as_ref().expect("room")).setup.is_none() {
+        if thread(shown.room.as_ref().expect("room"))
+            .composer
+            .is_some_and(|c| c.enabled)
+        {
             break;
         }
         match phone.handle.next_event(Duration::from_secs(10)) {
@@ -867,7 +881,7 @@ fn a_newer_manifest_than_the_working_model_draws_the_update_banner_over_a_chat_t
         "the held model answers: {:?}",
         drawn.setup
     );
-    assert!(drawn.composer.is_some());
+    assert!(drawn.composer.is_some_and(|c| c.enabled));
     let banner = drawn.banner.expect("the update banner shows");
     assert_eq!(banner.title, "A newer model is ready");
     assert_eq!(banner.meta, "604 MB");

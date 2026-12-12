@@ -90,9 +90,8 @@ struct ChatComposerView: View {
 
     @ViewBuilder
     private var plusKey: some View {
-        let glyph = CentraidIconView(iconKey: "Plus", tint: Surface.ink, size: 20, strokeWidth: 2)
+        let glyph = CentraidIconView(iconKey: "Plus", tint: Surface.ink, size: 22, strokeWidth: 1.8)
             .frame(width: 40, height: 40)
-            .background(Surface.fill, in: Circle())
             .contentShape(Circle())
         switch plus.count {
         case 0:
@@ -127,7 +126,7 @@ struct ChatComposerView: View {
     @ViewBuilder
     private var trailingKey: some View {
         if onDictate != nil {
-            round(icon: "Mic", tint: Surface.ink, fill: .clear, label: words.dictate, id: "chat-dictate") { onDictate?() }
+            round(icon: "Mic", tint: Surface.ink, fill: .clear, label: words.dictate, id: "chat-dictate", size: 22, stroke: 1.8) { onDictate?() }
                 .disabled(!enabled)
         }
         switch key {
@@ -166,9 +165,9 @@ struct ChatComposerView: View {
         onSend()
     }
 
-    private func round(icon: String, tint: Color, fill: Color, label: String, id: String, action: @escaping () -> Void) -> some View {
+    private func round(icon: String, tint: Color, fill: Color, label: String, id: String, size: CGFloat = 18, stroke: CGFloat = 2, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            CentraidIconView(iconKey: icon, tint: tint, size: 18, strokeWidth: 2)
+            CentraidIconView(iconKey: icon, tint: tint, size: size, strokeWidth: stroke)
                 .frame(width: 40, height: 40)
                 .background(fill, in: Circle())
                 .contentShape(Circle())

@@ -29,7 +29,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -105,7 +104,7 @@ internal fun ChatComposerBar(
                     tag = "chat-plus",
                     tint = Surface.ink,
                     enabled = composer.enabled,
-                    fill = Surface.fill,
+                    glyph = 24.dp,
                 ) {
                     if (plus.size == 1) plusAct(plus.single(), composer, onTap, onVoice) else plusOpen = true
                 }
@@ -143,7 +142,7 @@ internal fun ChatComposerBar(
             )
         }
         if (micShown(composer)) {
-            ChatGlyphKey("Mic", composer.dictate_label, "chat-dictate", Surface.ink, enabled = composer.enabled && canDictate, glyph = 20.dp, onClick = onDictate)
+            ChatGlyphKey("Mic", composer.dictate_label, "chat-dictate", Surface.ink, enabled = composer.enabled && canDictate, glyph = 24.dp, onClick = onDictate)
         }
         when (key) {
             ComposerKey.STOP -> ChatGlyphKey("Stop", composer.stop_label, "chat-stop", shell.onFill, fill = shell.fill, glyph = 18.dp) {
@@ -155,7 +154,7 @@ internal fun ChatComposerBar(
                 tag = "chat-send",
                 tint = if (sendable) shell.onFill else Surface.meta,
                 enabled = sendable,
-                fill = if (sendable) shell.fill else Surface.fill,
+                fill = if (sendable) shell.fill else Surface.border,
                 glyph = 18.dp,
             ) { onTap(composer.send_selector_id) }
         }
@@ -234,7 +233,5 @@ internal fun ChatAttachments(composer: RoomChatComposer, onTap: (String) -> Unit
 @Composable
 internal fun Modifier.capsule(): Modifier = this
     .heightIn(min = 56.dp)
-    .shadow(6.dp, RoundedCornerShape(28.dp), clip = false)
-    .background(Surface.card, RoundedCornerShape(28.dp))
-    .border(1.dp, Surface.border, RoundedCornerShape(28.dp))
+    .background(Surface.fill, RoundedCornerShape(28.dp))
     .padding(4.dp)

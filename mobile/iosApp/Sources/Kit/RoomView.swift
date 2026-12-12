@@ -20,7 +20,17 @@ private struct RoomsCoveredKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+private struct ChatStatusKey: EnvironmentKey {
+    static let defaultValue: Centraid_Core_V1_RoomStatusLine? = nil
+}
+
 extension EnvironmentValues {
+    /// Chat's status line floats over the conversation, above the composer, so it never moves either.
+    var chatStatus: Centraid_Core_V1_RoomStatusLine? {
+        get { self[ChatStatusKey.self] }
+        set { self[ChatStatusKey.self] = newValue }
+    }
+
     /// Another place (Backup) is drawn over the rooms: their bars stand down.
     var roomsCovered: Bool {
         get { self[RoomsCoveredKey.self] }
@@ -114,6 +124,13 @@ struct RoomView: View {
     private var plainGround: Bool { room.kind == .systemPlace || room.kind == .chat || room.plainPage }
 
     @State private var keyboardUp = false
+
+    private var chatStatus: Centraid_Core_V1_RoomStatusLine? {
+        guard room.kind == .chat, room.hasStatusLine, !room.statusLine.sentence.isEmpty,
+              room.ready.blocks.contains(where: { if case .chatThread? = $0.kind { true } else { false } }) else { return nil }
+        return room.statusLine
+    }
+
     @Environment(\.roomsCovered) private var covered
 
     private var lockedUp: Bool { room.hasHeader && room.header.hasLockup }
@@ -334,6 +351,7 @@ struct RoomView: View {
         .modifier(CourtyardLanding(selector: room.hasHeader && room.header.hasLockup ? room.header.lockup.landedSelectorID : "", onTap: callbacks.tap))
         .background((plainGround ? Surface.plainPage : Surface.page).ignoresSafeArea())
         .overlay(alignment: .leading) { chatDrawerEdge }
+        .environment(\.chatStatus, chatStatus)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = room.kind == .chat }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
         .navigationTitle(largeRootTitleInContent || moreMenuPresented ? "" : room.header.title)
@@ -732,7 +750,7 @@ struct RoomView: View {
                     }
                 }
             }
-            if room.hasStatusLine, !room.statusLine.sentence.isEmpty {
+            if chatStatus == nil, room.hasStatusLine, !room.statusLine.sentence.isEmpty {
                 RoomStatusLineView(status: room.statusLine, onTap: callbacks.tap)
             }
             if room.hasSelection, room.selection.on {
@@ -1303,7 +1321,7 @@ struct RoomFilterButton: View {
     }
 }
 
-private struct RoomStatusLineView: View {
+struct RoomStatusLineView: View {
     let status: Centraid_Core_V1_RoomStatusLine
     let onTap: (String) -> Void
 

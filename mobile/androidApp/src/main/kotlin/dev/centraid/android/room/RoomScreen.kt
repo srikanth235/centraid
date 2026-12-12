@@ -1148,7 +1148,7 @@ internal fun RoomStatusLineSlot(
     AnimatedVisibility(visible = shown, exit = fadeOut()) {
     Box(modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER), contentAlignment = Alignment.Center) {
     Row(
-        Modifier.kitStatusPill().testTag("room-status-line"),
+        Modifier.kitStatusPill(acts = line.action_label.isNotEmpty() && line.action_selector_id.isNotEmpty()).testTag("room-status-line"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (line.icon.isNotEmpty()) {

@@ -23,11 +23,13 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -46,10 +48,12 @@ import centraid.core.v1.Room
 import centraid.core.v1.RoomChange
 import centraid.core.v1.RoomChatThread
 import centraid.core.v1.RoomHeader
+import centraid.core.v1.RoomKey
 import centraid.core.v1.RoomKeyRole
 import dev.centraid.android.kit.CentraidIcon
 import dev.centraid.android.kit.ChatDictation
 import dev.centraid.android.kit.FailureView
+import dev.centraid.android.kit.IconKey
 import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.kit.KitWords
 import dev.centraid.android.kit.RowSkeleton
@@ -58,8 +62,6 @@ import dev.centraid.android.kit.bandStrip
 import dev.centraid.android.kit.readableColumn
 import dev.centraid.android.room.RoomBandSlot
 import dev.centraid.android.room.RoomDropdownMenu
-import dev.centraid.android.kit.IconKey
-import centraid.core.v1.RoomKey
 import dev.centraid.android.room.RoomStatusLineSlot
 
 /**
@@ -94,6 +96,7 @@ internal fun RoomChatLayout(room: Room, onTap: (String) -> Unit, onChange: (Room
     val opener = room.header_?.keys?.firstOrNull { it.role == RoomKeyRole.ROOM_KEY_ROLE_LEADING }?.selector_id.orEmpty()
     Column(modifier.fillMaxSize().background(Surface.plainPage).testTag("room-chat")) {
         room.header_?.let { ChatHeader(it, onTap) }
+        var statusPx by remember { mutableIntStateOf(0) }
         Box(Modifier.weight(1f).fillMaxWidth().readableColumn()) {
             when {
                 room.loading != null -> RowSkeleton()
@@ -106,11 +109,13 @@ internal fun RoomChatLayout(room: Room, onTap: (String) -> Unit, onChange: (Room
                         retryLabel = failed.retry_label.ifEmpty { KitWords.RETRY },
                     )
                 }
-                thread != null -> ChatTranscript(thread, env)
+                thread != null -> ChatTranscript(thread, env, latestLift = if (room.status_line != null) with(LocalDensity.current) { statusPx.toDp() } else 0.dp)
+            }
+            room.status_line?.let { line ->
+                Box(Modifier.align(Alignment.BottomCenter).onSizeChanged { statusPx = it.height }) { RoomStatusLineSlot(line, onTap) }
             }
             if (opener.isNotEmpty()) ChatEdgeSwipe(Modifier.align(Alignment.CenterStart)) { onTap(opener) }
         }
-        room.status_line?.let { RoomStatusLineSlot(it, onTap) }
         thread?.let { ChatFoot(it, env, dictation) }
         if (!keyboardUp) {
             room.band?.let { band ->

@@ -659,8 +659,9 @@ impl AssistChatState {
         fields: &Fields,
         door: &dyn Door,
     ) -> (Option<wire::RoomChatGreeting>, Vec<wire::RoomChatStarter>) {
-        let setting_up = self.phase(door).is_some();
-        let greeting = if setting_up {
+        let phase = self.phase(door);
+        let inert = phase.is_some();
+        let greeting = if phase.is_some_and(|phase| phase != wire::RoomChatPhase::Loading) {
             wire::RoomChatGreeting {
                 title: words::setup_greeting_title(EN),
                 line: words::setup_greeting_line(EN),
@@ -685,7 +686,7 @@ impl AssistChatState {
                 title: starter.title,
                 meta: starter.meta,
                 app_key: starter.app,
-                selector_id: if setting_up {
+                selector_id: if inert {
                     String::new()
                 } else {
                     sel.on(
@@ -786,7 +787,8 @@ impl AssistChatState {
         }
     }
 
-    /// The lifecycle block, or `None` once the chat can answer.
+    /// The lifecycle block, or `None` once the model is on the phone: loading it, which every launch
+    /// does, is said by the composer alone.
     pub(super) fn setup(&self, sel: &mut Sel, door: &dyn Door) -> Option<wire::RoomChatSetup> {
         use wire::RoomChatPhase as P;
         let phase = self.phase(door)?;
@@ -812,13 +814,10 @@ impl AssistChatState {
             ..wire::RoomChatSetup::default()
         };
         match phase {
-            P::Unspecified => return None,
+            P::Unspecified | P::Loading => return None,
             P::Checking => {
                 setup.title = words::checking_title(EN);
                 setup.body = words::checking_body(EN);
-            }
-            P::Loading => {
-                setup.title = words::loading_title(EN);
             }
             P::Offer => {
                 setup.icon = "Smartphone".to_owned();

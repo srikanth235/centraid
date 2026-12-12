@@ -713,7 +713,7 @@ public fun StatusLine(status: String, modifier: Modifier = Modifier) {
         modifier
             .fillMaxWidth()
             .padding(horizontal = KitGeometry.GUTTER)
-            .kitStatusPill()
+            .kitStatusPill(acts = false)
             .testTag("room-status"),
     ) {
         KitText(status, KitType.Row, Surface.ink)
@@ -725,7 +725,7 @@ public fun StatusLine(status: String, modifier: Modifier = Modifier) {
  * words by the caller and centred above the band; state is a sentence in it, never a toast.
  */
 @Composable
-public fun Modifier.kitStatusPill(): Modifier {
+public fun Modifier.kitStatusPill(acts: Boolean = true): Modifier {
     // THE BOARDS DRAW THE LINE AS A PILL (StatusLine, FirstImports): fully round.
     // AT THE LARGEST TEXT IT IS A BANNER (#1202): a sentence of four lines in a fully round pill was an oval that
     // clipped its first and last letters; a rounded rectangle wraps it cleanly.
@@ -734,7 +734,7 @@ public fun Modifier.kitStatusPill(): Modifier {
     return padding(vertical = 4.dp)
         .heightIn(min = KitGeometry.ROW_MIN)
         .bandGround(shape)
-        .padding(start = 16.dp, end = if (largest) 16.dp else 6.dp, top = 10.dp, bottom = 10.dp)
+        .padding(start = 16.dp, end = if (largest || !acts) 16.dp else 6.dp, top = 10.dp, bottom = 10.dp)
 }
 
 /**
@@ -799,7 +799,7 @@ public fun StatusLine(
     Box(modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER), contentAlignment = Alignment.Center) {
     Row(
         Modifier
-            .kitStatusPill()
+            .kitStatusPill(acts = line.action_label.isNotEmpty() && onAct != null)
             .testTag("room-status-line")
             .statusDismissible(line.seq) { dismissed = true },
         verticalAlignment = Alignment.CenterVertically,

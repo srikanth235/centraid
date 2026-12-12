@@ -28,6 +28,7 @@ struct RoomChatThreadBlock: View {
     @State private var knownQuestion: String?
     @State private var padLastExchange = false
     @State private var selection: ChatSelection?
+    @Environment(\.chatStatus) private var status
     @Environment(\.scenePhase) private var phase
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -131,8 +132,11 @@ struct RoomChatThreadBlock: View {
                             ChatMessageView(message: message, env: environment).id(message.key)
                         }
                     }
+                    .background(GeometryReader { geometry in
+                        Color.clear.preference(key: ChatTextEndKey.self, value: geometry.frame(in: .named(Self.scrollSpace)).maxY)
+                    })
                     .frame(minHeight: padLastExchange ? max(0, viewportHeight - 32) : 0, alignment: .top)
-                    bottomMarker
+                    Color.clear.frame(height: 1).id(Self.bottomID)
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
@@ -145,7 +149,7 @@ struct RoomChatThreadBlock: View {
                     .onChange(of: geometry.size.height) { _, height in measured(height, geometry.safeAreaInsets.top) }
                     .onChange(of: geometry.safeAreaInsets.top) { _, top in measured(geometry.size.height, top) }
             })
-            .onPreferenceChange(ChatBottomEdgeKey.self) { edge in
+            .onPreferenceChange(ChatTextEndKey.self) { edge in
                 layout.edge = edge
                 refreshBottom()
             }
@@ -206,15 +210,6 @@ struct RoomChatThreadBlock: View {
         if near != atBottom { atBottom = near }
     }
 
-    private var bottomMarker: some View {
-        Color.clear
-            .frame(height: 1)
-            .id(Self.bottomID)
-            .background(GeometryReader { geometry in
-                Color.clear.preference(key: ChatBottomEdgeKey.self, value: geometry.frame(in: .named(Self.scrollSpace)).maxY)
-            })
-    }
-
     // MARK: foot
 
     @ViewBuilder
@@ -232,7 +227,11 @@ struct RoomChatThreadBlock: View {
         .padding(.bottom, 8)
         .background(Surface.plainPage.opacity(0.94).ignoresSafeArea(edges: .bottom))
         .overlay(alignment: .top) {
-            latestKey(toLatest).offset(y: -48)
+            VStack(spacing: 0) {
+                latestKey(toLatest)
+                if let status { RoomStatusLineView(status: status, onTap: onTap) }
+            }
+            .alignmentGuide(.top) { $0[.bottom] + 4 }
         }
     }
 
@@ -381,7 +380,8 @@ private final class ChatLayoutBox {
     var topAnchor: UnitPoint { UnitPoint(x: 0.5, y: viewport > 0 ? top / viewport : 0) }
 }
 
-private struct ChatBottomEdgeKey: PreferenceKey {
+/// Where the last message's own words end, without the room left under them for an answer.
+private struct ChatTextEndKey: PreferenceKey {
     static let defaultValue: CGFloat = .infinity
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = min(value, nextValue()) }
 }
