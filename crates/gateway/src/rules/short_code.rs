@@ -329,6 +329,11 @@ mod tests {
     }
 
     #[test]
+    fn a_code_is_good_for_no_longer_than_an_hour_because_its_forty_bits_can_be_guessed_offline() {
+        const { assert!(crate::rules::limits::SECRET_TTL_MS <= 3_600_000) };
+    }
+
+    #[test]
     fn debug_hides_short_code_bytes() {
         let code = ShortCode::generate([0xaa, 0xbb, 0xcc, 0xdd, 0xee]);
         let debug = format!("{code:?}");

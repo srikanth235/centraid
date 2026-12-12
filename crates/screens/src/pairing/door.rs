@@ -16,9 +16,12 @@ pub enum Refusal {
     /// `PEER_UNREACHABLE` and everything unrecognised: the gateway did not
     /// answer. The one refusal whose remedy, try again, is never harmful.
     Unreachable,
-    /// `INVALID_REQUEST`: not a pairing code, a version this build cannot read,
-    /// or expired.
+    /// `INVALID_REQUEST`: not a pairing code, or a version this build cannot read.
     NotACode,
+    /// `PAIRING_CODE_EXPIRED`: the code's hour ran out by the phone's clock.
+    Expired,
+    /// `PAIRING_CODE_NOT_FOUND`: no gateway answered to the code on Pkarr or the network.
+    NotFound,
     /// `UNAUTHORIZED`: the gateway answered and did not take the code (spent,
     /// or never minted).
     NotTaken,
@@ -117,6 +120,8 @@ fn refusal_of(done: &wire::OffThreadDone) -> Refusal {
     };
     match error.code() {
         wire::ErrorCode::InvalidRequest => Refusal::NotACode,
+        wire::ErrorCode::PairingCodeExpired => Refusal::Expired,
+        wire::ErrorCode::PairingCodeNotFound => Refusal::NotFound,
         wire::ErrorCode::Unauthorized => Refusal::NotTaken,
         wire::ErrorCode::VaultMoved => Refusal::Moved,
         _ => Refusal::Unreachable,

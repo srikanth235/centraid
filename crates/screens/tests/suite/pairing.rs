@@ -177,7 +177,7 @@ fn opening_asks_whether_the_vault_can_pair_a_keyed_one_waits_for_the_code_an_unk
     assert_eq!(ready.phase, Phase::Waiting as i32);
     assert_eq!(ready.command, "centraid-gateway pair");
     assert_eq!(ready.title, "Pair with your backup device");
-    assert_eq!(ready.scan_label, "Scan QR code");
+    assert_eq!(ready.scan_label, "Scan a QR code instead");
     assert_eq!(ready.payload_label, "Pairing code");
     assert_eq!(ready.secondary_label, "Cancel");
     assert!(!ready.primary_enabled);
@@ -281,16 +281,16 @@ fn scan_asks_the_shell_to_read_a_code_and_a_code_read_pairs_at_once() {
 #[test]
 fn a_photo_with_no_square_in_it_says_so_and_keeps_the_field_nothing_is_spent() {
     let (mut driver, id) = keyed();
-    typed(&mut driver, id, "half a code");
+    typed(&mut driver, id, "HA1F-AC0D");
     scanned(&mut driver, id, "");
     let unread = state(&driver, id);
     assert_eq!(unread.phase, Phase::Waiting as i32);
     assert_eq!(
         unread.notice,
-        "No readable QR code in that photo. Choose a sharper one, or type the pairing code."
+        "No readable QR code in that photo. Choose a sharper one, or type the code."
     );
-    assert_eq!(unread.payload, "half a code");
-    assert_eq!(unread.scan_label, "Scan QR code");
+    assert_eq!(unread.payload, "HA1F-AC0D");
+    assert_eq!(unread.scan_label, "Scan a QR code instead");
 
     // Typing again clears the sentence, as it clears every other one.
     typed(&mut driver, id, "half a code.");
@@ -326,7 +326,7 @@ fn the_code_is_trimmed_the_terminals_pair_label_is_dropped_and_nothing_else_is_j
     assert_eq!(failed.phase, Phase::Failed as i32);
     assert_eq!(
         failed.notice,
-        "That code didn’t work. Run “centraid-gateway pair” again for a new one."
+        "That isn’t a code from your backup device. Check it and type it again, or run “centraid-gateway pair” for a new one."
     );
 }
 
@@ -340,7 +340,10 @@ fn an_empty_box_is_answered_here_because_there_is_nothing_to_send() {
     primary(&mut driver, id);
     let step = state(&driver, id);
     assert_eq!(step.phase, Phase::Waiting as i32);
-    assert_eq!(step.notice, "Scan the QR code, or type the pairing code.");
+    assert_eq!(
+        step.notice,
+        "Type the 8-character code from your backup device."
+    );
 }
 
 #[test]
@@ -470,19 +473,27 @@ fn a_gateway_that_answered_and_refused_is_not_one_that_did_not_answer_each_refus
  {
     // #1047 E5: a spent or unknown pairing code is not "your gateway did not
     // answer", which would send a member to wake a gateway that is awake.
-    let again = "That code didn’t work. Run “centraid-gateway pair” again for a new one.";
+    let silent = "Your backup device didn’t answer. Check it is awake and on the same network as this phone, then try again.";
     for (code, sentence) in [
-        (wire::ErrorCode::Unauthorized, again),
-        (wire::ErrorCode::InvalidRequest, again),
         (
-            wire::ErrorCode::PeerUnreachable,
-            "No answer from your backup device. Check it’s awake and on the same network.",
+            wire::ErrorCode::Unauthorized,
+            "That code was already used or has run out. Run “centraid-gateway pair” for a new one.",
         ),
+        (
+            wire::ErrorCode::InvalidRequest,
+            "That isn’t a code from your backup device. Check it and type it again, or run “centraid-gateway pair” for a new one.",
+        ),
+        (
+            wire::ErrorCode::PairingCodeExpired,
+            "That code has expired. Run “centraid-gateway pair” for a new one.",
+        ),
+        (
+            wire::ErrorCode::PairingCodeNotFound,
+            "No backup device answered to that code. Check “centraid-gateway pair” is running and on the same network, then try again.",
+        ),
+        (wire::ErrorCode::PeerUnreachable, silent),
         // Anything this build does not name is read as silence.
-        (
-            wire::ErrorCode::Timeout,
-            "No answer from your backup device. Check it’s awake and on the same network.",
-        ),
+        (wire::ErrorCode::Timeout, silent),
         (
             wire::ErrorCode::VaultMoved,
             "This vault moved to your other phone. Restore it with your recovery key to pair here.",
@@ -510,7 +521,7 @@ fn a_gateway_that_answered_and_refused_is_not_one_that_did_not_answer_each_refus
     );
     assert_eq!(
         state(&driver, id).notice,
-        "No answer from your backup device. Check it’s awake and on the same network."
+        "Your backup device didn’t answer. Check it is awake and on the same network as this phone, then try again."
     );
 
     // THE MEMBER CAN PASTE A NEW CODE straight into the failed screen.
@@ -867,7 +878,7 @@ fn the_main_field_is_the_short_code_and_a_wrong_form_gets_a_plain_sentence() {
     assert_eq!(wrong.phase, Phase::Waiting as i32);
     assert_eq!(
         wrong.notice,
-        "A pairing code is 8 letters and numbers, like K7QM-4XPD. Check it and try again."
+        "That isn’t a pairing code. It is 8 letters and numbers, like K7QM-4XPD. Check it and type it again."
     );
     assert_eq!(wrong.payload, "K7QM");
 }
@@ -912,4 +923,33 @@ fn the_link_opens_the_text_field_and_a_text_that_is_not_pairing_text_says_so() {
     text_typed(&mut driver, id, r#"{"v":1}"#);
     primary(&mut driver, id);
     assert_eq!(state(&driver, id).phase, Phase::Pairing as i32);
+}
+
+#[test]
+fn the_code_field_formats_as_it_is_typed_and_forgives_case_and_look_alikes() {
+    let (mut driver, id) = keyed();
+    for (typed_text, shown) in [
+        ("k7qm", "K7QM"),
+        ("k7qm4", "K7QM-4"),
+        ("k7qm-4xpd", "K7QM-4XPD"),
+        ("k7qm 4xpd", "K7QM-4XPD"),
+        ("kolm1lxp", "K01M-11XP"),
+        ("K7QM-4XPD99", "K7QM-4XPD"),
+        ("k7qu", "K7Q"),
+    ] {
+        typed(&mut driver, id, typed_text);
+        assert_eq!(state(&driver, id).payload, shown, "{typed_text}");
+    }
+}
+
+#[test]
+fn the_code_is_the_first_thing_asked_and_the_qr_is_the_fallback() {
+    let (driver, id) = keyed();
+    let ready = state(&driver, id);
+    assert_eq!(ready.payload_label, "Pairing code");
+    assert_eq!(ready.scan_label, "Scan a QR code instead");
+    assert_eq!(
+        ready.body,
+        "Run “centraid-gateway pair” on your backup device, then type the 8-character code it shows."
+    );
 }

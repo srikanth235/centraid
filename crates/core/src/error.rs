@@ -49,6 +49,14 @@ pub enum CoreError {
     #[error("this file already holds vault {vault_id}; found into a fresh file")]
     VaultAlreadyHeld { vault_id: String },
 
+    /// A pairing code whose hour ran out, by the phone's clock.
+    #[error("that pairing code has expired; show a new one with `centraid-gateway pair`")]
+    PairingCodeExpired,
+
+    /// No gateway answered to a pairing code over Pkarr or the local network.
+    #[error("that pairing code was not found; check that `centraid-gateway pair` is running")]
+    PairingCodeNotFound,
+
     /// A thin seat could not reach its gateway.
     #[error("the gateway is unreachable: {reason}")]
     Unavailable { reason: String },
@@ -169,6 +177,8 @@ impl CoreError {
             Self::BackupUnreadable { .. } => ErrorCode::BackupUnreadable,
             Self::StaleCore { .. } => ErrorCode::VersionWindow,
             Self::Unavailable { .. } => ErrorCode::PeerUnreachable,
+            Self::PairingCodeExpired => ErrorCode::PairingCodeExpired,
+            Self::PairingCodeNotFound => ErrorCode::PairingCodeNotFound,
             Self::GatewayRefused { .. } => ErrorCode::Unauthorized,
             Self::VaultMoved { .. } => ErrorCode::VaultMoved,
             Self::Unpaired => ErrorCode::NoVault,
@@ -247,6 +257,12 @@ pub fn sentence_for_code(code: ErrorCode) -> &'static str {
         C::Cancelled => "Cancelled.",
         C::RebootstrapRequired => "This phone needs a fresh copy of the vault to catch up.",
         C::InvalidRequest => "That request wasn't valid.",
+        C::PairingCodeExpired => {
+            "That pairing code has expired. Run “centraid-gateway pair” for a new one."
+        }
+        C::PairingCodeNotFound => {
+            "No backup device answered to that code. Check it is running and on the same network."
+        }
         C::NoVault => "There is no vault here yet. Create one or restore from backup.",
         // The sentence says the true reason no part of the answer is shown: a
         // part would read as the whole (#1046, D-1020-D3-12).
@@ -356,6 +372,14 @@ mod tests {
     #[test]
     fn unpaired_carries_no_vault_and_rebootstrap_stays_rebootstrap() {
         assert_eq!(CoreError::Unpaired.code(), ErrorCode::NoVault);
+        assert_eq!(
+            CoreError::PairingCodeExpired.code(),
+            ErrorCode::PairingCodeExpired
+        );
+        assert_eq!(
+            CoreError::PairingCodeNotFound.code(),
+            ErrorCode::PairingCodeNotFound
+        );
         assert_eq!(
             CoreError::Vault(centraid_vault::VaultError::RebootstrapRequired {
                 reason: centraid_vault::RebootstrapReason::EpochMismatch,

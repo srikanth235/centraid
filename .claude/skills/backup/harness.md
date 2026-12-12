@@ -8,7 +8,7 @@ How to see a Backup screen state on a real phone, an emulator or a simulator whe
 cargo xtask backup-fake <condition> [options]
 ```
 
-It prints what `centraid-gateway pair` prints (the `pair` payload line, the `code XXXX-XXXX` short code, the QR) and then waits. Pair the phone the way a member does: Backup, Add backup device, scan the QR or type the short code (the harness advertises it over mDNS) or paste the `pair` line. Each condition starts when its trigger fires, and the harness prints a `condition ...` line when it does. Stop it with Ctrl-C; a run without `--data-dir` starts from a fresh scratch directory, so the code is new each time.
+It prints what `centraid-gateway pair` prints (the `XXXX-XXXX` short code first and large, the QR after it, the `pair` payload line) and then waits. Pair the phone the way a member does: Backup, Add backup device, type the short code (the harness advertises it over mDNS), or scan the QR if the code does not work, or paste the `pair` line. Each condition starts when its trigger fires, and the harness prints a `condition ...` line when it does. Stop it with Ctrl-C; a run without `--data-dir` starts from a fresh scratch directory, so the code is new each time.
 
 | Option | Meaning |
 | --- | --- |
@@ -56,11 +56,11 @@ The restore boards need a gateway that holds a real sealed backup for a recovery
 1. Seed the demo vault, `mobile/scripts/demo-vault.sh ios` (or `android`). Its recovery key is the public demo words: 23 times `abandon`, then `art`. The same run prints `CENTRAID_DEMO_SEED=<hex>`.
 2. Run `cargo xtask backup-fake healthy --data-dir /tmp/centraid-fake-held --port 8443` (add `--announce 10.0.2.2` on an Android emulator). Pair the app to it (Backup, Add backup device), tap Back up now, and make one more edit and back up again so the gateway holds two snapshots. Stop the harness with Ctrl-C.
 3. Run the restore condition over the same directory (`--data-dir /tmp/centraid-fake-held --port 8443`). Its data is the backup the phone just made; the condition only changes what the gateway does with it, so repeat from step 2 for a clean one (a condition that rots is permanent on that directory; copy it first to keep a clean one: `cp -R /tmp/centraid-fake-held /tmp/centraid-fake-held.clean`).
-4. Erase the app's data (`xcrun simctl uninstall booted <bundle id>` and reinstall, or `adb shell pm clear <package>`), open it: Welcome, "Restore backup", type the demo words, then scan the QR the harness printed or paste its `pair` line (type the short code on a simulator or phone on the same Wi-Fi).
+4. Erase the app's data (`xcrun simctl uninstall booted <bundle id>` and reinstall, or `adb shell pm clear <package>`), open it: Welcome, "Restore backup", type the demo words, then type the short code the harness printed (a simulator or phone on the same Wi-Fi), or scan its QR or paste its `pair` line.
 
 | Board | Run (over the directory from step 2) | The phone shows |
 | --- | --- | --- |
-| `RestoreNone` | `restore-none` | "No backup here will open", the device named with "Its newest backup won't open." and "Scan another QR code" |
+| `RestoreNone` | `restore-none` | "No backup here will open", the device named with "Its newest backup won't open." and "Type another code" |
 | `RestoreOlder` | `restore-older` | "Newest backup won't open", the device's older backup with its date, and "Restore <date>"; choosing it restores that snapshot |
 | `RestoreNewer` | `restore-newer --words "<the demo words>"` (or `--seed <hex>`) | "Update Centraid", "A newer Centraid made this backup. Update Centraid." |
 | `RestoreRecords` | `restore-records --delay-ms 4000` | after the words and the QR, "Restoring your vault" with the Records row counting bytes; each read waits 4 seconds, so it stays on screen. Type `continue` in the harness (or write it to `<data-dir>.command`) to let it finish |

@@ -119,6 +119,33 @@ fn code_of(typed: &str) -> Option<String> {
     }
 }
 
+/// THE CODE AS IT IS TYPED: upper case, `O` read as `0` and `I`/`L` as `1`, anything outside the
+/// Crockford alphabet dropped, at most 8 characters, a hyphen after the fourth. The core reads the
+/// same forgiveness (`ShortCode::parse`); this only keeps the field looking like `XXXX-XXXX`.
+fn code_shown(typed: &str) -> String {
+    let mut shown = String::with_capacity(9);
+    let mut count = 0;
+    for c in typed.chars().map(|c| c.to_ascii_uppercase()) {
+        let c = match c {
+            'O' => '0',
+            'I' | 'L' => '1',
+            other => other,
+        };
+        if !c.is_ascii_alphanumeric() || c == 'U' {
+            continue;
+        }
+        if count == 8 {
+            break;
+        }
+        if count == 4 {
+            shown.push('-');
+        }
+        shown.push(c);
+        count += 1;
+    }
+    shown
+}
+
 /// The full pairing text is a JSON object; a pasted one belongs in its own field.
 fn is_text(typed: &str) -> bool {
     ticket_of(typed).starts_with('{')
@@ -217,6 +244,8 @@ impl Laptop {
                     Refusal::Unreachable => words::unreachable(locale),
                     Refusal::NotACode => words::not_a_code(locale),
                     Refusal::NotTaken => words::not_taken(locale),
+                    Refusal::Expired => words::expired(locale),
+                    Refusal::NotFound => words::not_found(locale),
                     Refusal::Moved => words::moved(locale),
                 };
                 // A MOVED VAULT IS THE ONE REFUSAL NO SECOND ATTEMPT CHANGES:
@@ -290,7 +319,7 @@ impl Laptop {
             if !self.text_open {
                 self.text.clear();
             }
-            self.code = text;
+            self.code = code_shown(&text);
         }
     }
 

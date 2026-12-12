@@ -2163,7 +2163,7 @@ fn before_pairing_the_page_is_one_card_two_steps_and_a_footnote() {
     assert_eq!(card.steps[0].after, ".");
     assert_eq!(
         card.steps[1].before,
-        "Scan the QR code, or type the 8-character code."
+        "Type the 8-character code, or scan the QR code."
     );
     assert_eq!(card.steps[1].command, "");
     assert_eq!(card.foot, "The recovery key comes after the first backup.");
