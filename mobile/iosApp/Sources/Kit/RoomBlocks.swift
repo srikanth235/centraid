@@ -1621,7 +1621,7 @@ struct RoomChoiceBlock: View {
                             .foregroundStyle(Surface.meta)
                         CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 14)
                     }
-                    .padding(.horizontal, inCard ? 0 : (choice.hasMark ? 14 : 16))
+                    .padding(.horizontal, inCard ? 0 : (choice.hasMark ? 12 : 16))
                     .frame(minHeight: CentraidGeometry.targetMinCoarse)
                     .background(inCard ? Color.clear : Surface.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .padding(.horizontal, inCard ? 0 : 16)
