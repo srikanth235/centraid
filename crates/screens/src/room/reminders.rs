@@ -2848,9 +2848,7 @@ impl RoomScreen for TaskDetailRoom {
             .mark(blocks::glyph_mark("Flag", "raspberry"))
             .into_block(),
         );
-        if let Ok(block) =
-            super::organize::tag_block(b, std::slice::from_ref(&self.id), false)
-        {
+        if let Ok(block) = super::organize::tag_block(b, std::slice::from_ref(&self.id), false) {
             organise.push(block);
         }
         content.push(

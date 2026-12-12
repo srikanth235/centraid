@@ -1888,7 +1888,8 @@ impl RoomScreen for PhotoViewer {
             if !kept_in.is_empty() {
                 details_blocks.push(blocks::inline_facts(kept_in));
             }
-            if let Ok(block) = super::organize::tag_block(b, std::slice::from_ref(&self.id), false) {
+            if let Ok(block) = super::organize::tag_block(b, std::slice::from_ref(&self.id), false)
+            {
                 details_blocks.push(block);
             }
             if let Ok(att) = b.run(

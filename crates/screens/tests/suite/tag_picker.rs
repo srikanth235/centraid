@@ -28,7 +28,10 @@ fn the_add_chip_opens_an_inline_field_whose_return_and_picks_tag_the_note_and_ke
     let shown = open(&handle, &format!("notes/note/{note}"));
     let text = rendered(&shown);
     assert!(text.contains("Café"), "{text}");
-    assert!(!text.contains("#field/tag-field"), "closed until asked: {text}");
+    assert!(
+        !text.contains("#field/tag-field"),
+        "closed until asked: {text}"
+    );
     let shown = last(send(&handle, &shown, tap("tag-field/open")));
     let text = rendered(&shown);
     assert!(text.contains("#field/tag-field"), "{text}");
@@ -48,7 +51,10 @@ fn the_add_chip_opens_an_inline_field_whose_return_and_picks_tag_the_note_and_ke
     let shown = last(send(&handle, &shown, tap("tag-field/return")));
     let text = rendered(&shown);
     assert!(text.contains("#field/tag-field"), "stays open: {text}");
-    assert!(text.contains("Road-trip") || text.contains("Road trip"), "{text}");
+    assert!(
+        text.contains("Road-trip") || text.contains("Road trip"),
+        "{text}"
+    );
 
     let shown = last(send(&handle, &shown, tap("tag-field:add:work")));
     let _ = rendered(&shown);
@@ -67,7 +73,10 @@ fn the_add_chip_opens_an_inline_field_whose_return_and_picks_tag_the_note_and_ke
     let shown = open(&handle, &format!("organize/{note}"));
     let text = rendered(&shown);
     assert!(text.contains("#field/tag-field"), "{text}");
-    assert!(!text.contains("organize/tag/"), "no separate picker rows: {text}");
+    assert!(
+        !text.contains("organize/tag/"),
+        "no separate picker rows: {text}"
+    );
 }
 
 fn trigger(trigger: &str, query: &str) -> centraid_api_proto::core_v1::room_event::Kind {
