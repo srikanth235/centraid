@@ -327,6 +327,7 @@ fn merge(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         }
         _ => {}
     }
+    let repointed = links::repoint(connection, loser, winner)?;
     if kind == Kind::Tag {
         let loser_title = lookup_live(connection, loser)?
             .map_err(|sentence| crate::error::VaultError::Invariant { context: sentence })?
@@ -334,9 +335,8 @@ fn merge(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         let winner_title = lookup_live(connection, winner)?
             .map_err(|sentence| crate::error::VaultError::Invariant { context: sentence })?
             .title;
-        crate::commands::note::retag_notes(ctx, loser, &loser_title, Some(&winner_title))?;
+        crate::commands::note::retag_notes(ctx, winner, &loser_title, Some(&winner_title))?;
     }
-    let repointed = links::repoint(connection, loser, winner)?;
     let homed = repoint_homes(ctx, loser, winner)?;
     connection.execute(
         "UPDATE concept SET color = (SELECT color FROM concept WHERE id = ?1)

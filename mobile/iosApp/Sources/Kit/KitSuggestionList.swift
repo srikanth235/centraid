@@ -30,11 +30,14 @@ struct KitSuggestionList: View {
                 row(candidate)
             }
         }
-        ViewThatFits(in: .vertical) {
-            list
-            ScrollView(.vertical, showsIndicators: false) { list }
+        Group {
+            if CGFloat(suggest.candidates.count) * Self.rowHeight > Self.rowHeight * 3 + 24 {
+                ScrollView(.vertical, showsIndicators: false) { list }
+            } else {
+                list
+            }
         }
-        .frame(maxHeight: Self.rowHeight * 3 + 24)
+        .frame(height: height)
         .background(Surface.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Surface.border, lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))

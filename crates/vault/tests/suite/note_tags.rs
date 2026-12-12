@@ -90,5 +90,9 @@ fn renaming_merging_and_deleting_a_tag_change_the_words_that_say_it() {
     assert_eq!(tags_of(&w, &one), tags_of(&w, &two));
     w.ok("entity.purge", json!({ "id": &travel }));
     assert_eq!(body_of(&w, &one), "a b");
+    assert_eq!(
+        w.one::<i64>("SELECT COUNT(*) FROM concept WHERE kind = 'tag'", &[]),
+        0
+    );
     assert_eq!(body_of(&w, &two), "");
 }
