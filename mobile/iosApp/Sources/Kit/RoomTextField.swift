@@ -96,10 +96,18 @@ struct RoomTextField: View {
             }
             HStack(spacing: 8) {
             if let preview {
-                CentraidIconView(iconKey: preview.icon, tint: .white, size: 20)
-                    .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
-                    .background(KitHue.color(preview.hueKey, scheme: colorScheme) ?? accent.fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .accessibilityHidden(true)
+                if infoSelectorID.isEmpty {
+                    CentraidIconView(iconKey: preview.icon, tint: .white, size: 20)
+                        .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
+                        .background(KitHue.color(preview.hueKey, scheme: colorScheme) ?? accent.fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .accessibilityHidden(true)
+                } else {
+                    Circle()
+                        .strokeBorder(accent.fill, lineWidth: 1.5)
+                        .frame(width: 22, height: 22)
+                        .padding(.horizontal, 2)
+                        .accessibilityHidden(true)
+                }
             }
             HStack(spacing: 8) {
                 if text.kind == .search {

@@ -936,27 +936,27 @@ internal fun RoomActionsBlock(
         }
         return
     }
-    if (!pills.stacked && pills.actions.size > 3 && pills.actions.all { it.icon.isNotEmpty() }) {
-        // FIVE LABELLED PILLS DO NOT FIT ONE LINE: a bar of that many keys is a row of glyph keys, the words kept for TalkBack.
-        Row(pillModifier, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            pills.actions.forEach { action ->
-                val filled = action.primary && action.enabled
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .heightIn(min = KitGeometry.ROW_MIN)
-                        .clip(CircleShape)
-                        .background(if (filled) appAccent("").fill else Surface.card, CircleShape)
-                        .border(1.dp, Surface.border, CircleShape)
-                        .clickable(enabled = action.enabled) { onTap(action.selector_id) }
-                        .semantics {
-                            role = Role.Button
-                            contentDescription = action.label
-                        }
-                        .testTag(action.selector_id.ifEmpty { "pill" }),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CentraidIcon(iconKey = action.icon, tint = if (filled) appAccent("").onFill else Surface.ink, size = 20.dp)
+    if (pills.toolbar && pills.actions.isNotEmpty()) {
+        // ONE ICON TOOLBAR (the inline add row's, docked on the keyboard): the glyphs evenly spaced on one bar, a set one in the accent, the words kept for TalkBack.
+        Column(modifier.fillMaxWidth().testTag("block-actions")) {
+            RoomHairline(startIndent = 0.dp)
+            Row(Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 2.dp)) {
+                pills.actions.forEach { action ->
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .heightIn(min = KitGeometry.ROW_MIN)
+                            .clickable(enabled = action.enabled) { onTap(action.selector_id) }
+                            .semantics {
+                                role = Role.Button
+                                contentDescription = action.label
+                                selected = action.primary
+                            }
+                            .testTag(action.selector_id.ifEmpty { "key" }),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CentraidIcon(iconKey = action.icon, tint = if (action.primary) appAccent("").fill else Surface.ink, size = 22.dp)
+                    }
                 }
             }
         }
