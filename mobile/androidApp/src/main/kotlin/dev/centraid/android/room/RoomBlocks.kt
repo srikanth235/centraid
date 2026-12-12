@@ -175,7 +175,13 @@ internal fun RoomBlockView(
         block.choice != null -> RoomChoiceBlock(
             block.choice!!,
             onChange,
-            modifier.padding(horizontal = if (LocalBlockInCard.current) 14.dp else KitGeometry.GUTTER),
+            modifier.padding(
+                horizontal = when {
+                    LocalBlockInCard.current -> 14.dp
+                    block.choice!!.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_MENU -> 0.dp
+                    else -> KitGeometry.GUTTER
+                },
+            ),
         )
         block.figure != null -> RoomFigureBlock(block.figure!!, onTap, modifier)
         block.prose != null -> RoomProseBlock(block.prose!!, onTap, modifier)
