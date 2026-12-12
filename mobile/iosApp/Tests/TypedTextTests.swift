@@ -99,4 +99,18 @@ final class TypedTextTests: XCTestCase {
         XCTAssertFalse(t.edited(next: "loaded"))
         XCTAssertTrue(t.edited(next: "loaded!"))
     }
+
+    func testAFormattedAnswerIsAdoptedAndALateShorterEchoIsNot() {
+        let t = TypedText(initial: "")
+        XCTAssertTrue(t.edited(next: "k"))
+        XCTAssertTrue(t.edited(next: "k7"))
+        XCTAssertTrue(t.edited(next: "k7q"))
+        XCTAssertNil(t.answerFormatted(value: "K", shown: "k7q"))
+        XCTAssertNil(t.answerFormatted(value: "K7", shown: "k7q"))
+        XCTAssertEqual(t.answerFormatted(value: "K7Q", shown: "k7q"), "K7Q")
+        XCTAssertFalse(t.edited(next: "K7Q"))
+        XCTAssertTrue(t.edited(next: "K7QM4"))
+        XCTAssertEqual(t.answerFormatted(value: "K7QM-4", shown: "K7QM4"), "K7QM-4")
+        XCTAssertEqual(t.answerFormatted(value: "K01M-1", shown: "k0im1") , nil)
+    }
 }

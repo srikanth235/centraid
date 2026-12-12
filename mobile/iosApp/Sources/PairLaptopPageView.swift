@@ -106,7 +106,7 @@ struct PairLaptopPageView: View {
                         .centraidType("small")
                         .foregroundStyle(Theme.color("textSoft", scheme))
                         .accessibilityHidden(true)
-                    MachineTextField(value: state.payload, placeholder: state.payloadPlaceholder) { text in
+                    MachineTextField(value: state.payload, placeholder: state.payloadPlaceholder, reformats: true) { text in
                         send(PairLaptopEvents.make { $0.typed = .with { $0.text = text } })
                     }
                     .keyboardType(.asciiCapable)

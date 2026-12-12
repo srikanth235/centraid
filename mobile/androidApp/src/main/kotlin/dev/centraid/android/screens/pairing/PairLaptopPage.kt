@@ -120,11 +120,6 @@ internal fun PairLaptopPage(
                 Text(state.command, style = centraidType("mono"), color = Color.White)
             }
         }
-        if (state.scan_label.isNotEmpty()) {
-            OutlineButton(label = state.scan_label, testTag = "pair-scan", modifier = Modifier.fillMaxWidth()) {
-                onEvent(PairLaptopEvent(scan = PairLaptopEvent.ScanTapped()))
-            }
-        }
         if (state.payload_label.isNotEmpty()) {
             PairField(
                 label = state.payload_label,
@@ -150,6 +145,11 @@ internal fun PairLaptopPage(
                     style = centraidType("small").copy(fontWeight = FontWeight.Medium),
                     color = appAccent().text,
                 )
+            }
+        }
+        if (state.scan_label.isNotEmpty()) {
+            OutlineButton(label = state.scan_label, testTag = "pair-scan", modifier = Modifier.fillMaxWidth()) {
+                onEvent(PairLaptopEvent(scan = PairLaptopEvent.ScanTapped()))
             }
         }
         if (state.text_open && state.text_label.isNotEmpty()) {
@@ -298,7 +298,7 @@ private fun PairField(
     // A pairing field is opaque, including its whitespace. Keep the entire local
     // TextFieldValue (caret/composition too) for every echo, unlike recovery-phrase cells
     // whose spaces deliberately spread words. Only a genuinely new machine value replaces it.
-    echoes.answer(value, shown = text.value.text)?.let { adopted ->
+    (if (multiline) echoes.answer(value, shown = text.value.text) else echoes.answerFormatted(value, shown = text.value.text))?.let { adopted ->
         text.value = TextFieldValue(adopted, TextRange(adopted.length))
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

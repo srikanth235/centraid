@@ -97,4 +97,18 @@ class TypedTextTest {
         assertFalse(t.edited("loaded"))
         assertTrue(t.edited("loaded!"))
     }
+
+    @Test
+    fun `a formatted answer is adopted and a late shorter echo is not`() {
+        val t = TypedText("")
+        assertTrue(t.edited("k"))
+        assertTrue(t.edited("k7"))
+        assertTrue(t.edited("k7q"))
+        assertNull(t.answerFormatted("K", shown = "k7q"))
+        assertNull(t.answerFormatted("K7", shown = "k7q"))
+        assertEquals("K7Q", t.answerFormatted("K7Q", shown = "k7q"))
+        assertFalse(t.edited("K7Q"))
+        assertTrue(t.edited("K7QM4"))
+        assertEquals("K7QM-4", t.answerFormatted("K7QM-4", shown = "K7QM4"))
+    }
 }
