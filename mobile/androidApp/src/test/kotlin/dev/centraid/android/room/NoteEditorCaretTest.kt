@@ -26,6 +26,14 @@ class NoteEditorCaretTest {
     }
 
     @Test
+    fun aHashAndALetterIsATagTriggerAndAHeadingIsNot() {
+        assertEquals(DetectedNoteTrigger("#", "tra"), detectNoteTrigger("Plan #tra", 9))
+        assertEquals(DetectedNoteTrigger("#", ""), detectNoteTrigger("#", 1))
+        assertNull(detectNoteTrigger("# Heading", 9))
+        assertNull(detectNoteTrigger("item#3 and #1", 13))
+    }
+
+    @Test
     fun suffixDoesNotOverlapThePrefix() {
         assertEquals(3, caretAfterRemoteBody("aa", "aaa"))
         assertEquals(1, caretAfterRemoteBody("aaa", "a"))

@@ -150,8 +150,8 @@ struct RoomTextField: View {
                 Text(suffix).kitType(.row).foregroundStyle(Surface.ink)
             }
             }
-            if text.hasSuggest, (!text.suggest.candidates.isEmpty || !text.suggest.unavailable.isEmpty) {
-                mentionSheet(text.suggest)
+            if text.hasSuggest, KitSuggestionList.isOpen(text.suggest) {
+                KitSuggestionList(suggest: text.suggest, onTap: onTap)
             }
             if !error.isEmpty {
                 Text(error)
@@ -220,48 +220,6 @@ struct RoomTextField: View {
         guard typed != lastSent, typed != text.value else { return }
         lastSent = typed
         onEdit(sync.nextSeq(), typed)
-    }
-
-    private func mentionSheet(_ suggest: Centraid_Core_V1_RoomNoteMentionSuggest) -> some View {
-        VStack(spacing: 0) {
-            if !suggest.unavailable.isEmpty { Text(suggest.unavailable).kitType(.meta).foregroundStyle(Surface.meta).padding(12) }
-            ForEach(suggest.candidates, id: \.selectorID) { candidate in
-                let tint = AppAccent(candidate.appKey)
-                Button { onTap(candidate.selectorID) } label: {
-                    HStack(spacing: 12) {
-                        CentraidIconView(iconKey: candidate.icon, tint: tint.fill, size: 15)
-                            .frame(width: 30, height: 30)
-                            .background(
-                                tint.tint ?? tint.wash(dark: colorScheme == .dark),
-                                in: RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            )
-                        Text(candidate.title)
-                            .kitType(.row)
-                            .fontWeight(.medium)
-                            .foregroundStyle(Surface.ink)
-                            .lineLimit(1)
-                        Spacer(minLength: 0)
-                        if !candidate.noun.isEmpty {
-                            Text(candidate.noun)
-                                .kitType(.meta)
-                                .foregroundStyle(Surface.meta)
-                                .lineLimit(1)
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: CentraidGeometry.targetMinCoarse)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier(candidate.selectorID)
-            }
-        }
-        .background(Surface.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline)
-        )
-        .accessibilityElement(children: .contain)
     }
 
     @ViewBuilder
