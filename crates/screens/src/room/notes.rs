@@ -2713,7 +2713,7 @@ fn stored_title(b: &mut Build<'_>, id: &str) -> String {
         .unwrap_or_else(|| words::title(EN))
 }
 
-/// The note menu's Attachments: what is attached, and Add photo or Add file.
+/// The note menu's Attachments: what is attached, and the + menu.
 struct NoteAttachmentsSheet {
     id: String,
 }
@@ -2779,11 +2779,7 @@ impl RoomScreen for NoteAttachmentsSheet {
             }
         }
         let add_menu = super::attachments::add_menu(&mut b.sel);
-        let count = items.len() as u64;
-        let mut block = blocks::attachments(items, Some(add_menu));
-        if let Some(wire::room_block::Kind::Attachments(held)) = block.kind.as_mut() {
-            held.heading = shared::footer_attachments_count(EN, count);
-        }
+        let block = blocks::attachments(items, Some(add_menu));
         room(wire::RoomKind::Sheet, &self.key())
             .title(&title)
             .ready(vec![block])

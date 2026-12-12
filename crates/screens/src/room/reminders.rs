@@ -2910,7 +2910,7 @@ impl RoomScreen for TaskDetailRoom {
             );
         }
 
-        if !attachments.is_empty() {
+        {
             let rows: Vec<wire::RoomRow> = attachments
                 .iter()
                 .map(|att| {
@@ -2922,7 +2922,8 @@ impl RoomScreen for TaskDetailRoom {
                     )
                 })
                 .collect();
-            content.push(blocks::attachments(rows, None));
+            let add = super::attachments::add_menu(&mut b.sel);
+            content.push(blocks::attachments(rows, Some(add)));
         }
 
         if let Ok(connected) = super::link_picker::connected(b, &self.id) {
@@ -3073,6 +3074,9 @@ impl RoomScreen for TaskDetailRoom {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(outcome) = super::attachments::on(e, tag, input, &self.id) {
+            return outcome;
+        }
         if tag == "task:snooze" {
             return snooze_task(e, &self.id);
         }

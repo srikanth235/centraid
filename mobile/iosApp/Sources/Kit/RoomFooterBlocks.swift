@@ -4,67 +4,40 @@ struct RoomAttachmentsBlock: View {
     let attachments: Centraid_Core_V1_RoomAttachments
     let onTap: (String) -> Void
 
-    private var pills: [Centraid_Core_V1_RoomMenuItem] {
-        guard attachments.hasAdd, let first = attachments.add.sections.first else { return [] }
-        return first.items
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if !attachments.heading.isEmpty {
-                HStack {
-                    Text(attachments.heading)
-                        .kitType(.group)
-                        .foregroundStyle(Surface.meta)
-                        .accessibilityAddTraits(.isHeader)
-                    Spacer(minLength: 0)
+            HStack {
+                Text(attachments.heading)
+                    .kitType(.group)
+                    .foregroundStyle(Surface.meta)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                if attachments.hasAdd {
+                    RoomMenuKey(menu: attachments.add, onTap: onTap) {
+                        CentraidIconView(iconKey: "Plus", tint: Surface.ink, size: 20)
+                            .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(KitWords.ADD_ATTACHMENT)
+                    .accessibilityIdentifier(attachments.add.selectorID.isEmpty ? "attachments-add" : attachments.add.selectorID)
                 }
-                .padding(.horizontal, CentraidGeometry.pageMargin)
-                .padding(.top, 16)
-                .padding(.bottom, 2)
+            }
+            .padding(.horizontal, CentraidGeometry.pageMargin)
+            .padding(.top, 16)
+            .padding(.bottom, 2)
+            if attachments.items.isEmpty {
+                Text(attachments.empty)
+                    .kitType(.row)
+                    .foregroundStyle(Surface.meta)
+                    .padding(.horizontal, CentraidGeometry.pageMargin)
+                    .padding(.vertical, 8)
+            } else {
                 FooterCard(rows: attachments.items, onTap: onTap)
             }
             if !attachments.nextPageSelectorID.isEmpty {
                 ShowMoreFooter(visible: true) { onTap(attachments.nextPageSelectorID) }
             }
-            if !pills.isEmpty {
-                HStack(spacing: 8) {
-                    ForEach(Array(pills.enumerated()), id: \.offset) { _, item in
-                        FooterAddPill(item: item, onTap: onTap)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16)
-                .padding(.top, attachments.heading.isEmpty ? 16 : 10)
-            }
         }
-    }
-}
-
-private struct FooterAddPill: View {
-    let item: Centraid_Core_V1_RoomMenuItem
-    let onTap: (String) -> Void
-
-    var body: some View {
-        Button { onTap(item.selectorID) } label: {
-            HStack(spacing: 8) {
-                if !item.icon.isEmpty {
-                    CentraidIconView(iconKey: item.icon, tint: Surface.ink, size: 18)
-                }
-                Text(item.label)
-                    .kitType(.row)
-                    .kitStrong()
-                    .foregroundStyle(Surface.ink)
-            }
-            .padding(.horizontal, 16)
-            .frame(minHeight: CentraidGeometry.targetMinCoarse)
-            .background(Surface.card, in: KitPillShape())
-            .overlay(KitPillShape().strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline))
-            .contentShape(KitPillShape())
-        }
-        .buttonStyle(.plain)
-        .disabled(!item.enabled)
-        .accessibilityIdentifier(item.selectorID)
     }
 }
 

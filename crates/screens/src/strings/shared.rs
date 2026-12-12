@@ -233,10 +233,11 @@ catalog! {
     plain export_entry = ("Export", "Export");
     plain export_failed = ("Could not export", "Could not export");
     plain footer_attachments = ("Attachments", "Attachments");
-    counted footer_attachments_count = ("Attachments · 1", "Attachments · {n}");
+    plain attachments_none = ("No attachments", "No attachments");
     plain people_about = ("About", "About");
     plain people_in_photo = ("People in this photo", "People in this photo");
     plain people_add = ("Add person", "Add person");
+    plain people_about_menu = ("About a person…", "About a person…");
     plain people_none = ("No people yet.", "No people yet.");
     plain people_search = ("Search people", "Search people");
     plain link_picker_title = ("Link to", "Link to");
@@ -250,9 +251,9 @@ catalog! {
     plain with_confirm = ("Confirm", "Confirm");
     plain with_not_them = ("Not them", "Not them");
     plain footer_linked_to = ("Linked to", "Linked to");
-    plain footer_add_photo = ("Add photo", "Add photo");
-    plain footer_add_file = ("Add file", "Add file");
-    plain footer_scan = ("Scan", "Scan");
+    plain footer_add_photo = ("Photos", "Photos");
+    plain footer_add_file = ("Files", "Files");
+    plain footer_camera = ("Camera", "Camera");
     plain footer_photo = ("Photo", "Photo");
     plain footer_kind_size = ("{kind} · {size}", "{kind} · {size}");
     plain attachment_unavailable = ("The attachment could not be added. Try choosing it again.", "The attachment could not be added. Try choosing it again.");

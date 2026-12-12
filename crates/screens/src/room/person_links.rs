@@ -112,6 +112,15 @@ pub fn picker_route(tie: Tie, id: &str) -> String {
 }
 
 pub fn section(b: &mut Build<'_>, id: &str, tie: Tie) -> wire::RoomBlock {
+    section_of(b, id, tie, true).unwrap_or_else(|| blocks::section(&mut b.sel, "section/people-on", &tie.heading()).into_block())
+}
+
+/// The section only while someone is linked; the header menu sets or changes it.
+pub fn section_if_set(b: &mut Build<'_>, id: &str, tie: Tie) -> Option<wire::RoomBlock> {
+    section_of(b, id, tie, false)
+}
+
+fn section_of(b: &mut Build<'_>, id: &str, tie: Tie, with_add: bool) -> Option<wire::RoomBlock> {
     let people = b
         .run(
             &entity_reads::PEOPLE_ON,
@@ -141,19 +150,26 @@ pub fn section(b: &mut Build<'_>, id: &str, tie: Tie) -> wire::RoomBlock {
             .into_block()
         })
         .collect();
-    rows.push(
-        blocks::row(
-            &mut b.sel,
-            "person-link/add",
-            &shared::people_add(EN),
-            Handler::Open(picker_route(tie, id)),
-        )
-        .mark(blocks::glyph_mark("Plus", ""))
-        .into_block(),
-    );
-    blocks::section(&mut b.sel, "section/people-on", &tie.heading())
-        .blocks(rows)
-        .into_block()
+    if !with_add && rows.is_empty() {
+        return None;
+    }
+    if with_add {
+        rows.push(
+            blocks::row(
+                &mut b.sel,
+                "person-link/add",
+                &shared::people_add(EN),
+                Handler::Open(picker_route(tie, id)),
+            )
+            .mark(blocks::glyph_mark("Plus", ""))
+            .into_block(),
+        );
+    }
+    Some(
+        blocks::section(&mut b.sel, "section/people-on", &tie.heading())
+            .blocks(rows)
+            .into_block(),
+    )
 }
 
 /// The words of a bank line worth asking People about.

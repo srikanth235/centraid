@@ -2165,6 +2165,23 @@ impl DocDetail {
 }
 
 /// The document page's ••• menu, the same while its words are being edited.
+/// The items that link to a document and the ones that mention it are one "Mentioned in" list.
+fn mentioned_in(
+    linked: Option<wire::RoomBlock>,
+    mentioned: Option<wire::RoomBlock>,
+) -> Option<wire::RoomBlock> {
+    use wire::room_block::Kind;
+    let mut rows = Vec::new();
+    for block in [linked, mentioned].into_iter().flatten() {
+        match block.kind {
+            Some(Kind::Linked(held)) => rows.extend(held.items),
+            Some(Kind::MentionedIn(held)) => rows.extend(held.items),
+            _ => {}
+        }
+    }
+    (!rows.is_empty()).then(|| blocks::mentioned_in(&shared::footer_mentioned(EN), rows))
+}
+
 fn doc_menu(sel: &mut Sel, id: &str, starred: bool, missing: bool) -> wire::RoomMenu {
     let star_label = if starred {
         words::menu_unstar(EN)
@@ -2190,6 +2207,15 @@ fn doc_menu(sel: &mut Sel, id: &str, starred: bool, missing: bool) -> wire::Room
             "header/menu/download",
             &words::menu_download(EN),
             Handler::Tag("download".to_owned()),
+        ),
+        blocks::menu_item(
+            sel,
+            "header/menu/about",
+            &shared::people_about_menu(EN),
+            Handler::Open(super::person_links::picker_route(
+                super::person_links::Tie::About,
+                id,
+            )),
         ),
         blocks::menu_item(
             sel,
@@ -2396,20 +2422,20 @@ impl RoomScreen for DocDetail {
                     )
                 })
                 .collect();
-            content.push(blocks::attachments(items, None));
+            let add = super::attachments::add_menu(&mut b.sel);
+            content.push(blocks::attachments(items, Some(add)));
         }
 
         if let Ok(block) = super::organize::tag_block(b, std::slice::from_ref(&self.id), false) {
             content.push(block);
         }
-        content.push(super::person_links::section(
+        content.extend(super::person_links::section_if_set(
             b,
             &self.id,
             super::person_links::Tie::About,
         ));
         if let Ok(connected) = super::link_picker::connected(b, &self.id) {
-            content.extend(connected.linked);
-            content.extend(connected.mentioned);
+            content.extend(mentioned_in(connected.linked, connected.mentioned));
             content.extend(connected.unlinked);
             content.extend(connected.around);
         }
@@ -2525,6 +2551,9 @@ impl RoomScreen for DocDetail {
             return outcome;
         }
         if let Some(out) = super::export::handle(e, tag, input) {
+            return out;
+        }
+        if let Some(out) = super::attachments::on(e, tag, input, &self.id) {
             return out;
         }
         match tag {

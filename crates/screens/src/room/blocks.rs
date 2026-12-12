@@ -1264,18 +1264,17 @@ pub fn confirm(sel: &mut Sel, spec: Confirm<'_>) -> wire::RoomBlock {
 
 #[must_use]
 pub fn attachments(items: Vec<wire::RoomRow>, add: Option<wire::RoomMenu>) -> wire::RoomBlock {
-    let heading = if !items.is_empty() {
-        shared::footer_attachments_count(EN, items.len() as u64)
-    } else if add.is_some() {
-        shared::footer_attachments(EN)
+    let empty = if items.is_empty() {
+        shared::attachments_none(EN)
     } else {
         String::new()
     };
     block(B::Attachments(wire::RoomAttachments {
-        heading,
+        heading: shared::footer_attachments(EN),
         items,
         add,
         next_page_selector_id: String::new(),
+        empty,
     }))
 }
 

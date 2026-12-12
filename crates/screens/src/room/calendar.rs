@@ -3340,7 +3340,7 @@ impl RoomScreen for EventDetailRoom {
             );
         }
 
-        if !attachments.is_empty() {
+        {
             let rows: Vec<wire::RoomRow> = attachments
                 .iter()
                 .map(|att| {
@@ -3352,7 +3352,8 @@ impl RoomScreen for EventDetailRoom {
                     )
                 })
                 .collect();
-            content.push(blocks::attachments(rows, None));
+            let add = super::attachments::add_menu(&mut b.sel);
+            content.push(blocks::attachments(rows, Some(add)));
         }
 
         match super::link_picker::connected(b, &self.id) {
@@ -3543,6 +3544,9 @@ impl RoomScreen for EventDetailRoom {
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         if let Some(outcome) = super::organize::tag_on(e, std::slice::from_ref(&self.id), tag) {
+            return outcome;
+        }
+        if let Some(outcome) = super::attachments::on(e, tag, input, &self.id) {
             return outcome;
         }
         if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {

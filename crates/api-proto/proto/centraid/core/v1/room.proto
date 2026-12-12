@@ -1454,6 +1454,8 @@ message RoomAttachments {
   repeated RoomRow items = 2;
   RoomMenu add = 3;
   string next_page_selector_id = 4;
+  // The one quiet line when nothing is attached.
+  string empty = 5;
 }
 
 message RoomLinked {
