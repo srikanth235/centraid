@@ -348,12 +348,6 @@ impl Hero {
     }
 
     #[must_use]
-    pub fn menu(mut self, menu: wire::RoomMenu) -> Self {
-        self.0.menu = Some(menu);
-        self
-    }
-
-    #[must_use]
     pub fn block(self) -> wire::RoomBlock {
         block(B::Hero(self.0))
     }

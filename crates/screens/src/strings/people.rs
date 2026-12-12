@@ -79,7 +79,6 @@ catalog! {
     plain menu_unstar = ("Unstar", "Unstar");
     plain menu_share = ("Share", "Share");
     plain menu_merge = ("Merge", "Merge");
-    plain menu_here = ("Add here", "Add here");
     plain menu_select = ("Select", "Select");
     plain menu_rename = ("Rename", "Rename");
     plain menu_add_member = ("Add person", "Add person");

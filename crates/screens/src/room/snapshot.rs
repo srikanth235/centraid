@@ -699,9 +699,6 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             if let Some(primary) = &hero.primary {
                 action_of(out, depth + 1, "primary", primary);
             }
-            if let Some(menu) = &hero.menu {
-                menu_of(out, depth + 1, menu);
-            }
         }
         B::Section(section) => {
             out.line(

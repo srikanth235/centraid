@@ -439,25 +439,13 @@ struct RoomHeroBlock: View {
         }
     }
 
-    /// A person's page: the round initials in their own hue, large, on a wash of that hue that fades
-    /// into the page.
-    private var heroWash: Color? {
-        guard hero.hasMark, case .initials(let initials)? = hero.mark.kind, initials.round else { return nil }
-        return KitHue.color(initials.hueKey, scheme: scheme)
-    }
-
-    @Environment(\.colorScheme) private var scheme
-
     var body: some View {
         heroBody
-            .background(alignment: .top) {
-                if let hue = heroWash {
-                    LinearGradient(colors: [hue.opacity(0.16), Surface.page], startPoint: .top, endPoint: .bottom)
-                        .frame(height: 330)
-                        .padding(.top, -200)
-                        .ignoresSafeArea(edges: .horizontal)
-                }
-            }
+    }
+
+    private var heroRound: Bool {
+        guard hero.hasMark, case .initials(let initials)? = hero.mark.kind else { return false }
+        return initials.round
     }
 
     private var heroBody: some View {
@@ -466,7 +454,7 @@ struct RoomHeroBlock: View {
                 Text(hero.noun).kitType(.meta).foregroundStyle(accent.text)
             }
             if hero.hasMark {
-                RoomMarkView(mark: hero.mark, onTap: onTap, size: heroWash == nil ? 56 : 96)
+                RoomMarkView(mark: hero.mark, onTap: onTap, size: heroRound ? 96 : 56)
             }
             if hero.leading, !hero.chips.isEmpty {
                 chipRow
@@ -492,14 +480,6 @@ struct RoomHeroBlock: View {
                     }
                     .disabled(!hero.primary.enabled)
                     .accessibilityIdentifier(hero.primary.selectorID)
-                }
-                if hero.hasMenu, !hero.menu.sections.isEmpty {
-                    RoomMenuKey(menu: hero.menu, onTap: onTap) {
-                        CentraidIconView(iconKey: "MoreHoriz", tint: Surface.ink, size: 18)
-                            .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
-                            .background(Surface.fill, in: Circle())
-                    }
-                    .accessibilityIdentifier(hero.menu.selectorID)
                 }
             }
             .padding(.top, 4)

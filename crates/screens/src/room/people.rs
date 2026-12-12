@@ -1802,6 +1802,24 @@ impl RoomScreen for PersonDetail {
                     icon(
                         blocks::menu_item(
                             &mut b.sel,
+                            "here/catch_up",
+                            &words::here_catch_up(EN),
+                            Handler::Tag("catch_up".to_owned()),
+                        ),
+                        "Activity",
+                    ),
+                    icon(
+                        blocks::menu_item(
+                            &mut b.sel,
+                            "here/note",
+                            &words::here_note(EN),
+                            Handler::Tag("here_note".to_owned()),
+                        ),
+                        "FileText",
+                    ),
+                    icon(
+                        blocks::menu_item(
+                            &mut b.sel,
                             "menu/share",
                             &words::menu_share(EN),
                             Handler::Tag("share".to_owned()),
@@ -1835,7 +1853,7 @@ impl RoomScreen for PersonDetail {
             .as_deref()
             .filter(|s| !s.is_empty())
             .map_or_else(
-                || avatar(&person.title, &person.id),
+                || blocks::initials_mark(&initials(&person.title), "people", true),
                 |blob| blocks::thumb_mark(blob, &person.title, "people"),
             );
         let mut hero = blocks::hero(&person.title)
@@ -1901,28 +1919,6 @@ impl RoomScreen for PersonDetail {
                 wire::RoomTone::Neutral,
             ));
         }
-        let here_menu = blocks::menu(
-            "hero/here",
-            vec![blocks::menu_section(
-                &words::menu_here(EN),
-                vec![
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "here/catch_up",
-                        &words::here_catch_up(EN),
-                        Handler::Tag("catch_up".to_owned()),
-                    ),
-                    blocks::menu_item(
-                        &mut b.sel,
-                        "here/note",
-                        &words::here_note(EN),
-                        Handler::Tag("here_note".to_owned()),
-                    ),
-                ],
-            )],
-            &mut b.sel,
-        );
-        hero = hero.menu(here_menu);
 
         let mut blocks_out = vec![hero.block()];
 
@@ -2434,7 +2430,7 @@ impl RoomScreen for PersonDetail {
             .key(
                 &mut b.sel,
                 "key/edit",
-                wire::RoomKeyRole::Verb,
+                wire::RoomKeyRole::Word,
                 "",
                 &words::menu_edit(EN),
                 Handler::Open(format!("person/{}/edit", self.id)),

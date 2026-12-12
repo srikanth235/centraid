@@ -376,19 +376,15 @@ internal fun RoomHeroBlock(
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var menuOpen by remember { mutableStateOf(false) }
-    // A person's head stands on People's tint.
-    val ground = appAccent().tint?.takeIf { LocalAppAccentId.current.removePrefix("app.") == "people" && !hero.carded }
     Column(
         modifier
             .fillMaxWidth()
-            .background(ground ?: Color.Transparent)
             .padding(horizontal = KitGeometry.GUTTER, vertical = 12.dp)
             .testTag("block-hero"),
         horizontalAlignment = if (hero.leading || hero.carded) Alignment.Start else Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        hero.mark?.let { RoomMarkView(it, onTap, size = 72.dp) }
+        hero.mark?.let { RoomMarkView(it, onTap, size = if ((it.initials?.round) == true) 96.dp else 72.dp) }
         if (hero.carded && hero.noun.isNotEmpty()) KitText(hero.noun, KitType.Badge, appAccent().text)
         if (hero.leading && hero.chips.isNotEmpty()) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -414,40 +410,14 @@ internal fun RoomHeroBlock(
                 }
             }
         }
-        if (hero.primary != null || hero.menu != null) {
-            Row(
-                Modifier.padding(top = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                hero.primary?.let { primary ->
-                    KitPillButton(
-                        label = primary.label,
-                        enabled = primary.enabled,
-                        testTag = primary.selector_id.ifEmpty { "hero-primary" },
-                        onPress = { onTap(primary.selector_id) },
-                    )
-                }
-                hero.menu?.let { menu ->
-                    Box {
-                        IconKey(
-                            iconKey = "MoreHoriz",
-                            label = KitWords.BAND_MORE,
-                            testTag = menu.selector_id.ifEmpty { "hero-menu" },
-                            onPress = { menuOpen = true },
-                        )
-                        RoomDropdownMenu(
-                            menu = menu,
-                            expanded = menuOpen,
-                            onDismiss = { menuOpen = false },
-                            onTap = { id ->
-                                menuOpen = false
-                                onTap(id)
-                            },
-                        )
-                    }
-                }
-            }
+        hero.primary?.let { primary ->
+            KitPillButton(
+                label = primary.label,
+                enabled = primary.enabled,
+                testTag = primary.selector_id.ifEmpty { "hero-primary" },
+                onPress = { onTap(primary.selector_id) },
+                modifier = Modifier.padding(top = 8.dp),
+            )
         }
     }
 }

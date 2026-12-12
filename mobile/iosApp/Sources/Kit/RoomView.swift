@@ -1107,7 +1107,7 @@ struct RoomTrailingKeys: ToolbarContent {
     /// its own glass would be dark too and lose the key on a dark photo; the band's light plate, in the
     /// room's own scheme, reads on any photo.
     private func mediaKey(_ key: RoomTrailingKey) -> some View {
-        let word: Bool = if case .key(let item) = key, item.role == .verb { true } else { false }
+        let word: Bool = if case .key(let item) = key, item.role == .verb || item.role == .word { true } else { false }
         return face(key)
             .environment(\.colorScheme, roomScheme)
             .padding(.horizontal, word ? 8 : 0)
@@ -1118,7 +1118,7 @@ struct RoomTrailingKeys: ToolbarContent {
 
     private func toolbarInset(for key: RoomTrailingKey) -> CGFloat {
         guard #available(iOS 26, *) else { return 0 }
-        if case .key(let item) = key, item.role == .verb { return 0 }
+        if case .key(let item) = key, item.role == .verb || item.role == .word { return 0 }
         // The system adds four points per side to the glass outside the 44-point hit area.
         return -4
     }
@@ -1165,7 +1165,7 @@ struct RoomHeaderKeyView: View {
                 )
                 .disabled(!key.enabled)
             }
-        case .verb:
+        case .verb, .word:
             ToolbarVerb(label: key.label, identifier: key.selectorID) {
                 onTap(key.selectorID)
             }

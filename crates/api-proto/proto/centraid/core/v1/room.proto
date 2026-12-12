@@ -150,6 +150,8 @@ enum RoomKeyRole {
   ROOM_KEY_ROLE_TOOL = 2;
   ROOM_KEY_ROLE_MENU = 3;
   ROOM_KEY_ROLE_VERB = 4;
+  // A word on the header's glass plate, the same plate as the round keys (Edit).
+  ROOM_KEY_ROLE_WORD = 5;
 }
 
 message RoomKey {
@@ -868,7 +870,7 @@ message RoomHero {
   repeated string lines = 4;
   repeated RoomChip chips = 5;
   RoomAction primary = 6;
-  RoomMenu menu = 7;
+  reserved 7;
   // The head and the facts block after it are one card; `noun` is its eyebrow in the app's colour.
   bool carded = 9;
 }

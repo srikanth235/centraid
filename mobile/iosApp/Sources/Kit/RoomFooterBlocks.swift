@@ -108,8 +108,8 @@ struct RoomMentionedInBlock: View {
                     .padding(.top, 16)
                     .padding(.bottom, 6)
             }
-            ForEach(Array(mentioned.items.enumerated()), id: \.offset) { _, row in
-                RoomRowBlock(row: row, onTap: onTap)
+            if !mentioned.items.isEmpty {
+                FooterCard(rows: mentioned.items, onTap: onTap)
             }
             if !mentioned.nextPageSelectorID.isEmpty {
                 ShowMoreFooter(visible: true) { onTap(mentioned.nextPageSelectorID) }

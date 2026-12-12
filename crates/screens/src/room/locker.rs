@@ -1337,7 +1337,7 @@ impl RoomScreen for LockerDetailRoom {
             .key(
                 &mut b.sel,
                 "key/edit",
-                wire::RoomKeyRole::Verb,
+                wire::RoomKeyRole::Word,
                 "",
                 &words::item_menu_edit(EN),
                 Handler::Open(format!("locker/item/{}/edit", self.id)),

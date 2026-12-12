@@ -893,7 +893,7 @@ private fun RoomKeyButton(key: RoomKey, onTap: (String) -> Unit) {
     val ink = appAccent("")
     val overMedia = LocalOverMedia.current
     Box {
-        if (overMedia && key.role != RoomKeyRole.ROOM_KEY_ROLE_ADD) {
+        if (key.role == RoomKeyRole.ROOM_KEY_ROLE_WORD || (overMedia && key.role != RoomKeyRole.ROOM_KEY_ROLE_ADD)) {
             Box(
                 Modifier
                     .heightIn(min = KitGeometry.ROW_MIN)
@@ -909,7 +909,7 @@ private fun RoomKeyButton(key: RoomKey, onTap: (String) -> Unit) {
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                if (key.role == RoomKeyRole.ROOM_KEY_ROLE_VERB) {
+                if (key.role == RoomKeyRole.ROOM_KEY_ROLE_VERB || key.role == RoomKeyRole.ROOM_KEY_ROLE_WORD) {
                     KitText(key.label, KitType.Row, Surface.ink)
                 } else {
                     CentraidIcon(key.icon.ifEmpty { "MoreHoriz" }, tint = Surface.ink, size = 18.dp)
