@@ -323,7 +323,7 @@ fn merging_one_item_into_another_moves_its_edges_keeping_places_and_anchors_with
     assert_eq!(moved.mentions, 1);
     assert_eq!(
         w.one::<String>(
-            "SELECT to_id FROM resolved_mention WHERE source_id = ?1",
+            "SELECT x.target_id FROM mention m LEFT JOIN mention_match x USING (token_id) WHERE m.token_index IS NOT NULL AND m.source_id = ?1",
             &[&n1]
         ),
         into

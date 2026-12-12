@@ -1472,7 +1472,7 @@ mod keyset_tests {
                         &now,
                     )?;
                     tx.connection().execute(
-                        "INSERT INTO grouping (id, kind, key) VALUES (?1, 'tag', ?2)",
+                        "INSERT INTO grouping (is_label, id, kind, key) VALUES (1, ?1, 'tag', ?2)",
                         rusqlite::params![tag_bytes.as_slice(), format!("k{index}")],
                     )?;
                 }
@@ -1515,7 +1515,7 @@ mod keyset_tests {
                     let tag_bytes = crate::id::parse_id_bytes(&tag_id)?;
                     tx.insert_entity(&tag_id, crate::model::Kind::Tag, "t", &now)?;
                     tx.connection().execute(
-                        "INSERT INTO grouping (id, kind, key) VALUES (?1, 'tag', ?2)",
+                        "INSERT INTO grouping (is_label, id, kind, key) VALUES (1, ?1, 'tag', ?2)",
                         rusqlite::params![tag_bytes.as_slice(), &tag_id],
                     )?;
                 }

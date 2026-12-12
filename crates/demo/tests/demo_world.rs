@@ -40,6 +40,10 @@ fn count(vault: &Vault, table: &str) -> usize {
 fn the_world_has_what_its_boards_draw_and_opens(path: &Path) {
     let vault = Vault::open(path).expect("the seeded vault opens");
 
+    let touches = vault
+        .read(|connection| Ok(testdoor::touch_rows(connection)))
+        .expect("reads");
+    assert!(touches >= 10, "touch: {touches} rows, wanted 10");
     for (table, at_least) in [
         ("person", 20),
         ("event", 18),
@@ -51,7 +55,6 @@ fn the_world_has_what_its_boards_draw_and_opens(path: &Path) {
         ("account", 3),
         ("locker_item", 8),
         ("thread", 3),
-        ("touch", 10),
     ] {
         let found = count(&vault, table);
         assert!(

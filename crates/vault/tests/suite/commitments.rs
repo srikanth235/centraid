@@ -1105,11 +1105,6 @@ const TEXT: &[(&str, &str, Text)] = &[
     ),
     ("note_asset", "media_type", Text::Not("a MIME type")),
     (
-        "edge",
-        "rel",
-        Text::Not("a relation code validated by edge_shape"),
-    ),
-    (
         "mention",
         "slot",
         Text::Not("a field identifier for the source text"),

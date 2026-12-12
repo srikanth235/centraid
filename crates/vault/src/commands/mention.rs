@@ -546,7 +546,8 @@ fn unlink(ctx: &CommandCtx<'_, '_>, source_id: &str, source: &[u8], target: &[u8
     let connection = ctx.connection();
     let named: Vec<(String, i64)> = connection
         .prepare_cached(
-            "SELECT slot, ordinal FROM resolved_mention WHERE source_id = ?1 AND to_id = ?2",
+            "SELECT m.slot, m.token_index FROM mention m JOIN mention_match x USING (token_id)
+              WHERE m.source_id = ?1 AND x.target_id = ?2 AND m.token_index IS NOT NULL",
         )?
         .query_map(rusqlite::params![source, target], |row| {
             Ok((row.get(0)?, row.get(1)?))
@@ -1091,7 +1092,7 @@ mod year_three {
             .vault
             .read(|c| {
                 Ok(
-                    c.prepare("SELECT pin_id FROM resolved_mention WHERE source_id = ?1")?
+                    c.prepare("SELECT CASE WHEN x.binding IN (1, 2) THEN x.target_id END FROM mention m LEFT JOIN mention_match x USING (token_id) WHERE m.token_index IS NOT NULL AND m.source_id = ?1")?
                         .query_map([crate::id::parse_id_bytes(&big.notes[2])?], |r| r.get(0))?
                         .collect::<rusqlite::Result<_>>()?,
                 )
@@ -1124,10 +1125,11 @@ mod year_three {
             "SELECT original_start, description FROM occurrence
               WHERE series_id = ?1 AND description LIKE '%[[%'",
             "SELECT slot FROM mention WHERE source_id = ?1",
-            "SELECT wikilink, pin_id FROM resolved_mention
-              WHERE source_id = ?1 AND slot = ?2 AND pin_id IS NOT NULL",
+            "SELECT m.wikilink, x.target_id FROM mention m JOIN mention_match x USING (token_id)
+              WHERE m.source_id = ?1 AND m.slot = ?2 AND m.token_index IS NOT NULL AND x.binding IN (1, 2)",
             "DELETE FROM mention WHERE source_id = ?1 AND slot = ?2",
-            "SELECT slot, ordinal FROM resolved_mention WHERE source_id = ?1 AND to_id = ?2",
+            "SELECT m.slot, m.token_index FROM mention m JOIN mention_match x USING (token_id)
+              WHERE m.source_id = ?1 AND x.target_id = ?2 AND m.token_index IS NOT NULL",
             "SELECT 1 FROM entity e JOIN entity_kind k ON k.code = e.kind
               WHERE e.id = ?1 AND k.linkable = 1",
         ];

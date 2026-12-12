@@ -20,8 +20,8 @@ fn rows(w: &World, source: &str) -> Vec<(String, String, Option<String>, Option<
     w.vault()
         .read(|c| {
             Ok(c.prepare(
-                "SELECT slot, wikilink, to_id, pin_id FROM resolved_mention WHERE source_id = ?1
-                  ORDER BY slot, ordinal",
+                "SELECT slot, wikilink, x.target_id, CASE WHEN x.binding IN (1, 2) THEN x.target_id END FROM mention m LEFT JOIN mention_match x USING (token_id) WHERE m.token_index IS NOT NULL AND m.source_id = ?1
+                  ORDER BY slot, m.token_index",
             )?
             .query_map([common::bind_id(source)], |row| {
                 Ok((

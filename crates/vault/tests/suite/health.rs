@@ -447,7 +447,7 @@ fn a_reading_has_no_title_cannot_be_linked_or_tagged_or_found() {
     );
     assert_eq!(
         w.count_where(
-            "SELECT COUNT(*) FROM resolved_mention WHERE to_id = ?1",
+            "SELECT COUNT(*) FROM mention_match x JOIN mention m USING (token_id) WHERE x.target_id = ?1 AND m.token_index IS NOT NULL",
             &id
         ),
         0
@@ -764,10 +764,17 @@ fn a_health_pass_makes_workouts_and_readings_and_a_totals_batch_names_the_same_s
         &[
             weight("r:9", "2026-03-04T06:00:00Z", 1.0),
             json!({"external_id": "r:8", "fields": {"metric": "steps", "at": "2026-03-04T06:00:00Z", "value": 1}}),
+            json!({"external_id": "r:10", "fields": {"metric": "spo2_pct", "at": "2026-03-04T06:00:00Z", "value": 101}}),
+            json!({"external_id": "r:11", "fields": {"metric": "spo2_pct", "at": "2026-03-04T06:01:00Z", "value": 100}}),
         ],
         false,
     );
-    assert_eq!(bad["refused"], 1);
+    assert_eq!(bad["refused"], 2);
+    assert_eq!(bad["added"], 2);
+    assert_eq!(
+        w.one::<f64>("SELECT value FROM reading WHERE metric = 'spo2_pct'", &[]),
+        100.0
+    );
     // the totals come in as the same store's
     record(
         &w,

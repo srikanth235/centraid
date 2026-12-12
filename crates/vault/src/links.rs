@@ -84,13 +84,13 @@ pub fn add(connection: &Connection, x: &str, y: &str, now: &str) -> Result<bool>
     let x_bytes = crate::id::parse_id_bytes(x)?;
     let y_bytes = crate::id::parse_id_bytes(y)?;
     let a = connection.execute(
-        "INSERT INTO edge (from_id, rel, to_id, label_id, created_at)
-         VALUES (?1, 'linked', ?2, NULL, ?3) ON CONFLICT DO NOTHING",
+        "INSERT INTO edge (from_id, rel, to_id, created_at)
+         VALUES (?1, 'linked', ?2, ?3) ON CONFLICT DO NOTHING",
         rusqlite::params![x_bytes, y_bytes, now_ms],
     )?;
     let b = connection.execute(
-        "INSERT INTO edge (from_id, rel, to_id, label_id, created_at)
-         VALUES (?2, 'linked', ?1, NULL, ?3) ON CONFLICT DO NOTHING",
+        "INSERT INTO edge (from_id, rel, to_id, created_at)
+         VALUES (?2, 'linked', ?1, ?3) ON CONFLICT DO NOTHING",
         rusqlite::params![x_bytes, y_bytes, now_ms],
     )?;
     Ok(a > 0 || b > 0)
@@ -212,14 +212,14 @@ pub fn linked(connection: &Connection, id: &str) -> Result<Vec<Linked>> {
         ),
         (
             "SELECT e.id, e.kind, e.title, e.id = (SELECT self_id FROM vault)
-               FROM resolved_mention m JOIN entity e ON e.id = m.to_id
-              WHERE m.source_id = ?1 AND e.deleted_at IS NULL LIMIT ?2",
+               FROM mention m JOIN mention_match x USING (token_id) JOIN entity e ON e.id = x.target_id
+              WHERE m.source_id = ?1 AND m.token_index IS NOT NULL AND e.deleted_at IS NULL LIMIT ?2",
             true,
         ),
         (
             "SELECT e.id, e.kind, e.title, e.id = (SELECT self_id FROM vault)
-               FROM resolved_mention m JOIN entity e ON e.id = m.source_id
-              WHERE m.to_id = ?1 AND e.deleted_at IS NULL LIMIT ?2",
+               FROM mention_match x JOIN mention m USING (token_id) JOIN entity e ON e.id = m.source_id
+              WHERE x.target_id = ?1 AND m.token_index IS NOT NULL AND e.deleted_at IS NULL LIMIT ?2",
             true,
         ),
     ] {
@@ -312,27 +312,27 @@ pub fn repoint(connection: &Connection, from: &str, into: &str) -> Result<Repoin
     }
     // Links: paired `edge` rows with `rel = 'linked'`.
     let links = connection.execute(
-        "INSERT OR IGNORE INTO edge (from_id, rel, to_id, label_id, created_at)
-         SELECT ?2, 'linked', to_id, NULL, created_at FROM edge
+        "INSERT OR IGNORE INTO edge (from_id, rel, to_id, created_at)
+         SELECT ?2, 'linked', to_id, created_at FROM edge
           WHERE from_id = ?1 AND rel = 'linked' AND to_id <> ?2",
         [from_bytes, into_bytes],
     )?;
     connection.execute(
-        "INSERT OR IGNORE INTO edge (from_id, rel, to_id, label_id, created_at)
-         SELECT from_id, 'linked', ?2, NULL, created_at FROM edge
+        "INSERT OR IGNORE INTO edge (from_id, rel, to_id, created_at)
+         SELECT from_id, 'linked', ?2, created_at FROM edge
           WHERE to_id = ?1 AND rel = 'linked' AND from_id <> ?2",
         [from_bytes, into_bytes],
     )?;
     // Non-link edges: `from` as the start, as the end, as the label.
     let mut edges = 0;
     for sql in [
-        "INSERT OR IGNORE INTO edge (from_id, rel, to_id, label_id, position, anchor, created_at, from_filing)
-         SELECT ?2, rel, to_id, label_id, position, anchor, created_at, from_filing FROM edge
+        "INSERT OR IGNORE INTO edge (from_id, rel, to_id, label_key, position, anchor, created_at, from_filing)
+         SELECT ?2, rel, to_id, label_key, position, anchor, created_at, from_filing FROM edge
           WHERE from_id = ?1 AND rel <> 'linked' AND to_id <> ?2",
-        "INSERT OR IGNORE INTO edge (from_id, rel, to_id, label_id, position, anchor, created_at, from_filing)
-         SELECT from_id, rel, ?2, label_id, position, anchor, created_at, from_filing FROM edge
+        "INSERT OR IGNORE INTO edge (from_id, rel, to_id, label_key, position, anchor, created_at, from_filing)
+         SELECT from_id, rel, ?2, label_key, position, anchor, created_at, from_filing FROM edge
           WHERE to_id = ?1 AND rel <> 'linked' AND from_id <> ?2",
-        "INSERT OR IGNORE INTO edge (from_id, rel, to_id, label_id, position, anchor, created_at, from_filing)
+        "INSERT OR IGNORE INTO edge (from_id, rel, to_id, label_key, position, anchor, created_at, from_filing)
          SELECT from_id, rel, to_id, ?2, position, anchor, created_at, from_filing FROM edge
           WHERE label_id = ?1",
     ] {

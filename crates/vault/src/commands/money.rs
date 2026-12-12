@@ -1298,7 +1298,7 @@ fn add_category(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         None => ctx.insert_entity_under(Kind::Category, &title, parent)?,
     };
     connection.execute(
-        "INSERT INTO grouping (id, kind, key) VALUES (?1, 'category', ?2)",
+        "INSERT INTO grouping (is_label, id, kind, key) VALUES (1, ?1, 'category', ?2)",
         rusqlite::params![crate::id::parse_id_bytes(&id)?, key],
     )?;
     Ok(json!({ "id": id }))

@@ -69,7 +69,7 @@ pub(crate) fn ensure_concept(ctx: &CommandCtx<'_, '_>, kind: Kind, label: &str) 
     let id = ctx.insert_entity(kind, &title)?;
     let id_bytes = crate::id::parse_id_bytes(&id)?;
     ctx.connection().execute(
-        "INSERT INTO grouping (id, kind, key) VALUES (?1, ?2, ?3)",
+        "INSERT INTO grouping (is_label, id, kind, key) VALUES (1, ?1, ?2, ?3)",
         rusqlite::params![id_bytes, kind.as_str(), key.as_str()],
     )?;
     Ok(id)

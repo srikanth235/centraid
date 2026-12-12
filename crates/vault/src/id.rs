@@ -134,7 +134,7 @@ pub fn parse_opt_id_bytes(s: Option<&str>) -> Result<Option<[u8; 16]>> {
     s.map(parse_id_bytes).transpose()
 }
 
-/// Parse an `edge.label_id` string into `Vec<u8>`: empty string becomes 0-byte `x''`, non-empty
+/// Parse an `edge.label_key` string into `Vec<u8>`: empty string becomes 0-byte `x''`, non-empty
 /// becomes 16-byte binary ID.
 ///
 /// # Errors
@@ -165,7 +165,7 @@ pub fn format_id_bytes(bytes: &[u8]) -> Result<String> {
     Ok(format_uuid_raw(&arr))
 }
 
-/// Format an `edge.label_id` binary cell: 0 bytes becomes `""`, 16 bytes formats via
+/// Format an `edge.label_key` binary cell: 0 bytes becomes `""`, 16 bytes formats via
 /// [`format_id_bytes`].
 ///
 /// # Errors
@@ -330,10 +330,10 @@ pub fn is_id_column(table: &str, column: &str) -> bool {
     )
 }
 
-/// Whether `(table, column)` stores an `edge.label_id` (NULL or 16-byte ID).
+/// Whether `(table, column)` stores the nullable edge label or its primary key representation.
 #[must_use]
 pub fn is_label_id_column(table: &str, column: &str) -> bool {
-    matches!((table, column), ("edge", "label_id"))
+    matches!((table, column), ("edge", "label_id" | "label_key"))
 }
 
 #[cfg(test)]

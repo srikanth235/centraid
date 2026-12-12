@@ -126,7 +126,7 @@ pub(crate) fn install(connection: &Connection) -> Result<()> {
     connection.execute_batch(&format!(
         "CREATE TEMP TRIGGER IF NOT EXISTS centraid_index_edge_insert AFTER INSERT ON main.edge BEGIN {new} END;
          CREATE TEMP TRIGGER IF NOT EXISTS centraid_index_edge_delete AFTER DELETE ON main.edge BEGIN {old} END;
-         CREATE TEMP TRIGGER IF NOT EXISTS centraid_index_edge_update AFTER UPDATE OF from_id,to_id,rel,label_id ON main.edge
+         CREATE TEMP TRIGGER IF NOT EXISTS centraid_index_edge_update AFTER UPDATE OF from_id,to_id,rel,label_key ON main.edge
          BEGIN {old} {new} END;"
     ))?;
     Ok(())

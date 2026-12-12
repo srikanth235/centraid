@@ -342,7 +342,7 @@ fn a_chat_is_no_link_end_no_title_target_and_takes_no_tag() {
         .to_owned();
     assert_eq!(
         w.one::<i64>(
-            "SELECT count(*) FROM resolved_mention WHERE source_id = ?1 AND to_id IS NOT NULL",
+            "SELECT count(*) FROM mention m JOIN mention_match x USING (token_id) WHERE m.source_id = ?1 AND m.token_index IS NOT NULL",
             &[&note]
         ),
         0,

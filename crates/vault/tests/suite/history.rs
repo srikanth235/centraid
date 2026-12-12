@@ -602,8 +602,8 @@ fn a_hosts_snapshot_holds_its_title_home_kind_row_and_owned_children_only() {
     };
     let at = at_ms();
     w.sql(&format!(
-        "INSERT INTO edge (from_id, rel, to_id, label_id, created_at)
-         VALUES (X'{}', 'linked', X'{}', NULL, {at})",
+        "INSERT INTO edge (from_id, rel, to_id, created_at)
+         VALUES (X'{}', 'linked', X'{}', {at})",
         id_hex(a),
         id_hex(b)
     ));
@@ -652,7 +652,7 @@ fn setting_a_budget_writes_no_copy_of_the_categorys_other_budgets_or_rules() {
         Kind::Category,
         "Groceries",
         None,
-        "INSERT INTO grouping (id, kind, key) VALUES ('{id}', 'category', 'groceries')",
+        "INSERT INTO grouping (is_label, id, kind, key) VALUES (1, '{id}', 'category', 'groceries')",
     );
     let at = at_ms();
     let cat_hex = id_hex(&category);

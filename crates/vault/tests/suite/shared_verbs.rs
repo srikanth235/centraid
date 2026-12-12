@@ -156,7 +156,7 @@ impl World {
             }
             Kind::Task => "INSERT INTO task (id) VALUES (?1)",
             Kind::Workout => {
-                "INSERT INTO activity (kind, id, type_id, starts) VALUES ('workout', ?1, (SELECT id FROM entity WHERE kind = 'workout_kind' LIMIT 1), 0)"
+                "INSERT INTO activity (is_exercise, kind, id, type_id, starts) VALUES (1, 'workout', ?1, (SELECT id FROM entity WHERE kind = 'workout_kind' LIMIT 1), 0)"
             }
             Kind::Touch => {
                 "INSERT INTO activity (kind, id, type_id, starts) VALUES ('touch', ?1, (SELECT id FROM entity WHERE kind = 'touch_kind' LIMIT 1), 0)"
@@ -201,7 +201,7 @@ impl World {
             Kind::LockerItem => "INSERT INTO locker_item (id, type) VALUES (?1, 'login')",
             Kind::Tag | Kind::Category | Kind::WorkoutKind | Kind::TouchKind | Kind::Relation => {
                 connection.execute(
-                    "INSERT INTO grouping (id, kind, key) VALUES (?1, ?2, ?3)",
+                    "INSERT INTO grouping (is_label, id, kind, key) VALUES (1, ?1, ?2, ?3)",
                     rusqlite::params![
                         id,
                         kind.as_str(),
@@ -769,7 +769,7 @@ fn a_purge_refuses_only_the_owner_the_founded_calendar_and_a_kind_in_use() {
     w.commit(|tx| {
         tx.insert_entity(&workout, Kind::Workout, "Morning run", AT)?;
         tx.connection().execute(
-            "INSERT INTO activity (kind, id, type_id, starts) VALUES ('workout', ?1, ?2, ?3)",
+            "INSERT INTO activity (is_exercise, kind, id, type_id, starts) VALUES (1, 'workout', ?1, ?2, ?3)",
             rusqlite::params![
                 b(&workout),
                 b(run),

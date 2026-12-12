@@ -476,7 +476,7 @@ fn an_edge_joins_the_kinds_a_shape_names_and_wears_what_the_shape_allows() {
             &person,
             "related",
             &other,
-            ", label_id",
+            ", label_key",
             &format!(", {tag}"),
         ),
         "no edge of this relation",
@@ -485,7 +485,7 @@ fn an_edge_joins_the_kinds_a_shape_names_and_wears_what_the_shape_allows() {
         &person,
         "related",
         &other,
-        ", label_id",
+        ", label_key",
         &format!(", {relation}"),
     ));
     w.refuses_with(
@@ -493,11 +493,28 @@ fn an_edge_joins_the_kinds_a_shape_names_and_wears_what_the_shape_allows() {
             &note,
             "about",
             &other,
-            ", label_id",
+            ", label_key",
             &format!(", {relation}"),
         ),
         "no edge of this relation",
     );
+    w.refuses_with(
+        &format!("UPDATE edge SET label_key = x'' WHERE from_id = {person}"),
+        "never change",
+    );
+    // A nullable label cascades independently of both ends and unrelated edges.
+    w.takes(&format!("DELETE FROM entity WHERE id = {relation}"));
+    let db = rusqlite::Connection::open(w.scratch.vault.path()).unwrap();
+    let remaining: (i64, i64) = db
+        .query_row(
+            &format!(
+                "SELECT count(*), count(label_id) FROM edge WHERE from_id IN ({person}, {note})"
+            ),
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(remaining, (1, 0));
     // A place only where the relation is ordered, on insert and on update.
     w.refuses_with(
         &insert(&task, "about", &person, ", position", ", 1.0"),
@@ -628,9 +645,9 @@ fn the_edge_trigger_joins_exactly_the_pairs_edge_shape_says_over_every_pair_of_k
                         c.execute_batch("SAVEPOINT pair")?;
                         let done = c
                             .prepare_cached(
-                                "INSERT INTO edge (from_id, rel, to_id, label_id, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
+                                "INSERT INTO edge (from_id, rel, to_id, label_key, created_at) VALUES (?1, ?2, ?3, ?4, ?5)",
                             )?
-                            .execute(rusqlite::params![&fid[..], rel, &tid[..], (!label_slice.is_empty()).then_some(label_slice), AT]);
+                            .execute(rusqlite::params![&fid[..], rel, &tid[..], label_slice, AT]);
                         c.execute_batch("ROLLBACK TO pair; RELEASE pair")?;
                         assert_eq!(done.is_ok(), shape.is_some(), "{rel}: {fk} -> {tk}: {done:?}");
                         if done.is_ok() { took += 1 } else { refused += 1 }
@@ -654,13 +671,19 @@ fn a_colour_is_a_palette_key_and_only_a_tag_wears_one() {
     let cat = w.entity(15, "category", "c");
     let list = w.entity(16, "list", "l");
     w.refuses(&format!(
-        "INSERT INTO grouping (id, kind, key, color) VALUES ({tag}, 'tag', 't', 'var(--c-rose)')"
+        "INSERT INTO grouping (is_label, id, kind) VALUES (1, {tag}, 'tag')"
     ));
     w.refuses(&format!(
-        "INSERT INTO grouping (id, kind, key, color) VALUES ({cat}, 'category', 'c', 'blue')"
+        "INSERT INTO grouping (is_label, id, kind, key) VALUES (0, {list}, 'list', 't')"
+    ));
+    w.refuses(&format!(
+        "INSERT INTO grouping (is_label, id, kind, key, color) VALUES (1, {tag}, 'tag', 't', 'var(--c-rose)')"
+    ));
+    w.refuses(&format!(
+        "INSERT INTO grouping (is_label, id, kind, key, color) VALUES (1, {cat}, 'category', 'c', 'blue')"
     ));
     w.takes(&format!(
-        "INSERT INTO grouping (id, kind, key, color) VALUES ({tag}, 'tag', 't', 'blue')"
+        "INSERT INTO grouping (is_label, id, kind, key, color) VALUES (1, {tag}, 'tag', 't', 'blue')"
     ));
     w.refuses(&format!(
         "INSERT INTO grouping (id, kind, color) VALUES ({list}, 'list', 'chartreuse')"
@@ -1813,11 +1836,11 @@ fn a_touch_has_a_touch_kind_and_does_not_end_before_it_starts() {
     let w = World::new("rules_touch");
     let kind = w.entity(85, "touch_kind", "Call");
     w.takes(&format!(
-        "INSERT INTO grouping (id, kind, key) VALUES ({kind}, 'touch_kind', 'postcard')"
+        "INSERT INTO grouping (is_label, id, kind, key) VALUES (1, {kind}, 'touch_kind', 'postcard')"
     ));
     let tag = w.entity(86, "tag", "Tag");
     w.takes(&format!(
-        "INSERT INTO grouping (id, kind, key) VALUES ({tag}, 'tag', 'tag')"
+        "INSERT INTO grouping (is_label, id, kind, key) VALUES (1, {tag}, 'tag', 'tag')"
     ));
     let touch = |n: u64, type_id: &str, starts: i64, ends: &str| {
         let t = w.entity(n, "touch", "Call");
@@ -1827,6 +1850,8 @@ fn a_touch_has_a_touch_kind_and_does_not_end_before_it_starts() {
     };
     w.takes(&touch(87, &kind, AT, &LATER.to_string()));
     w.takes(&touch(88, &kind, AT, "NULL"));
+    w.refuses("UPDATE activity SET moving_s = 10 WHERE kind = 'touch'");
+    w.refuses("UPDATE activity SET is_exercise = 1 WHERE kind = 'touch'");
     w.refuses(&touch(89, &kind, AT, &EARLIER.to_string()));
     // A tag is not a touch kind; pre-1970 touch starts are allowed and offset_min stays bounded.
     w.refuses(&touch(90, &tag, AT, "NULL"));
@@ -2281,7 +2306,7 @@ fn a_workout_is_of_a_workout_kind_in_a_span_and_a_place_that_is_one() {
         let wid = id(n);
         format!(
             "INSERT INTO entity (id, kind, title, created_at, updated_at) VALUES ({wid}, 'workout', 'Run', {AT}, {AT});
-             INSERT INTO activity (kind, id, starts{columns}) VALUES ('workout', {wid}, {AT}{values});"
+             INSERT INTO activity (is_exercise, kind, id, starts{columns}) VALUES (1, 'workout', {wid}, {AT}{values});"
         )
     };
     let with = |n: u64, columns: &str, values: &str| {
@@ -2296,6 +2321,8 @@ fn a_workout_is_of_a_workout_kind_in_a_span_and_a_place_that_is_one() {
     w.refuses(&workout(134, ", type_id", &format!(", {person}")));
     w.refuses(&workout(135, ", type_id", &format!(", {note}")));
     w.takes(&with(136, "", ""));
+    // Even with no metrics, a workout belongs to the exercise vocabulary.
+    w.refuses("UPDATE activity SET is_exercise = 0 WHERE kind = 'workout'");
     // a span ends at or after its start; the figures are not negative or empty
     w.refuses_with(&with(137, ", ends", &format!(", {EARLIER}")), "CHECK");
     w.takes(&with(138, ", ends", &format!(", {AT}")));
@@ -2317,7 +2344,7 @@ fn a_workout_is_of_a_workout_kind_in_a_span_and_a_place_that_is_one() {
     // Pre-1970 workout starts are allowed (`offset_min` stays bounded to real timezones).
     w.takes(&format!(
         "INSERT INTO entity (id, kind, title, created_at, updated_at) VALUES ({}, 'workout', 'Old Run', {AT}, {AT});
-         INSERT INTO activity (kind, id, type_id, starts, offset_min) VALUES ('workout', {}, {run_kind}, -86400000, -300);",
+         INSERT INTO activity (is_exercise, kind, id, type_id, starts, offset_min) VALUES (1, 'workout', {}, {run_kind}, -86400000, -300);",
         id(145),
         id(145),
     ));
@@ -2784,6 +2811,13 @@ fn a_card_is_an_item_and_a_closed_code_and_a_purged_item_leaves_a_tombstone() {
         "INSERT INTO message_part (part, thread_id, ordinal, position) VALUES ('card', {chat}, 7, 0)"
     ));
     w.takes(&card(0, &note, "NULL"));
+    // Each list starts at zero. A second attachment at the same position is ambiguous.
+    let attachment = format!(
+        "INSERT INTO message_part (thread_id, ordinal, part, position, form)
+         VALUES ({chat}, 0, 'attachment', 0, 'document')"
+    );
+    w.takes(&attachment);
+    w.refuses(&attachment);
     w.takes(&card(1, &note, "'edit_secret'"));
     w.refuses(&card(1, &note, "'due'"));
     // The item is purged: the card stays, pointing at nothing.

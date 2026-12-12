@@ -122,19 +122,18 @@ fn shape(
     // A reading states the second figure exactly when its metric has one: a record that does not
     // say so is one the vault cannot keep.
     let second = fields.get("value2").is_some_and(|value| !value.is_null());
-    match metric_row(connection, &metric).map_err(|error| error.to_string())? {
-        None => return Err(format!("`{metric}` is not a figure Health keeps")),
-        Some(row) if row.cadence != "reading" => {
-            return Err(format!("`{metric}` is a daily total, not a reading"));
-        }
-        Some(row) if row.has_value2 != second => {
-            return Err(if row.has_value2 {
-                format!("a `{metric}` reading states both its figures")
-            } else {
-                format!("a `{metric}` reading has one figure")
-            });
-        }
-        Some(_) => {}
+    if second && !fields.get("value2").is_some_and(Json::is_number) {
+        return Err("a second figure must be a number".to_owned());
+    }
+    if let Some(reason) = metric_refusal(
+        connection,
+        &metric,
+        fields.get("value").and_then(Json::as_f64),
+        second,
+    )
+    .map_err(|error| error.to_string())?
+    {
+        return Err(reason);
     }
     // `null` and absent say the same thing of the second figure, context, offset, and sleep day.
     for name in ["value2", "context", "offset_min", "sleep_on"] {

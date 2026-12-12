@@ -650,6 +650,10 @@ fn add(
         .collect();
     if host == "activity" {
         columns.push(("kind", map.kind.as_str().to_owned().into()));
+        columns.push((
+            "is_exercise",
+            i64::from(map.kind == crate::model::Kind::Workout).into(),
+        ));
     }
     for (column, value) in (map.defaults)(ctx.connection(), origin)? {
         if !columns.iter().any(|(given, _)| *given == column) {

@@ -139,7 +139,7 @@ fn the_database_refuses_to_delete_what_a_row_still_points_at() {
                 .commit(|tx| {
                     tx.insert_entity(&workout, centraid_vault::model::Kind::Workout, "Run", at)?;
                     tx.connection().execute(
-                        "INSERT INTO activity (kind, id, type_id, starts) VALUES ('workout', ?1, ?2, ?3)",
+                        "INSERT INTO activity (is_exercise, kind, id, type_id, starts) VALUES (1, 'workout', ?1, ?2, ?3)",
                         rusqlite::params![workout_bytes.as_slice(), run_bytes.as_slice(), at_ms],
                     )?;
                     Ok(())

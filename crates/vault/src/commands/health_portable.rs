@@ -1144,8 +1144,8 @@ fn import_apple_xml(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
                 rusqlite::params![id_bytes, &label],
             )?;
             ctx.connection().execute(
-                "INSERT INTO activity (kind, id, type_id, starts, ends, offset_min, recorded_by, moving_s, distance_m, energy_kcal)
-                 VALUES ('workout', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                "INSERT INTO activity (is_exercise, kind, id, type_id, starts, ends, offset_min, recorded_by, moving_s, distance_m, energy_kcal)
+                 VALUES (1, 'workout', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 rusqlite::params![
                     id_bytes,
                     type_bytes,

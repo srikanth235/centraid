@@ -345,9 +345,9 @@ fn log(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         None => None,
     };
     connection.execute(
-        "INSERT INTO activity (kind, id, type_id, starts, ends, offset_min, place_id, recorded_by, moving_s,
+        "INSERT INTO activity (is_exercise, kind, id, type_id, starts, ends, offset_min, place_id, recorded_by, moving_s,
                               distance_m, energy_kcal, heart_bpm, climb_m, notes)
-         VALUES ('workout', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+         VALUES (1, 'workout', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         rusqlite::params![
             crate::id::parse_id_bytes(&id)?,
             kind_bytes,

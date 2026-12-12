@@ -39,7 +39,7 @@ fn an_item_is_linked_mentioned_tagged_attached_and_listed_on_a_persons_page_like
     // A `[[title]]` resolves to the item, and the page of the item lists the note that says it.
     assert_eq!(
         w.one::<String>(
-            "SELECT to_id FROM resolved_mention WHERE source_id = ?1",
+            "SELECT x.target_id FROM mention m LEFT JOIN mention_match x USING (token_id) WHERE m.token_index IS NOT NULL AND m.source_id = ?1",
             &[&note]
         ),
         item

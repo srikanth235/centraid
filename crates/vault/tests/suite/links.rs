@@ -285,7 +285,7 @@ fn a_purged_item_takes_its_links_with_it_and_its_mentions_wait_for_a_title_again
     assert_eq!(link_rows(&w), 0, "the link went by the purge");
     assert_eq!(
         w.one::<Option<String>>(
-            "SELECT to_id FROM resolved_mention WHERE source_id = ?1",
+            "SELECT x.target_id FROM mention m LEFT JOIN mention_match x USING (token_id) WHERE m.token_index IS NOT NULL AND m.source_id = ?1",
             &[&host]
         ),
         None,
