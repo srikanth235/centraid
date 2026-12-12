@@ -37,7 +37,10 @@ fn a_pass_reads_back_a_sample_and_finds_a_chunk_a_gateway_damaged() {
         .corrupt(&vault_id(), &chunk)
         .expect("a bit flips");
 
-    let gateway_id = state(phone.path()).gateways().expect("gateway")[0]
+    let gateway_id = state(phone.path())
+        .paired_gateway()
+        .expect("ledger")
+        .expect("paired gateway")
         .gateway_id
         .clone();
     state(phone.path())

@@ -66,7 +66,7 @@ pub(crate) fn moved_epoch(plane: &Plane) -> Result<Option<u64>> {
     if !plane.state_path().exists() {
         return Ok(None);
     }
-    Ok(crate::phone::moved(&plane.state()?)?.map(|(_, epoch)| epoch))
+    crate::phone::moved_epoch(&plane.state()?)
 }
 
 /// The refusal a frozen vault answers every write with.

@@ -360,9 +360,9 @@ fn a_saved_writer_grant_recovers_a_lost_pair_reply_without_moving_the_epoch() {
     assert_eq!(prepared.credentials_to_store.len(), 1);
     assert!(
         state(&dir.path().join("vault.db"))
-            .gateways()
+            .paired_gateway()
             .unwrap()
-            .is_empty()
+            .is_none()
     );
     let saved = prepared.credentials_to_store;
     let paired = request(&phone, saved.clone());

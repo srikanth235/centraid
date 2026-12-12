@@ -2,7 +2,7 @@
 
 **Personal software. Your data. Your devices.**
 
-Centraid is a personal, local-first **superapp**: one shell wrapping many first-party apps over one **vault** — a shared personal ontology where your people, money, documents and plans live once. In v0 that vault lives on your **phone**, which is its sole authority and sole writer, and a machine you control — your laptop, a VPS, a NAS — runs a **gateway** that holds an encrypted backup it cannot read. Recovery is 24 words. There is no account, no subscription and no Centraid-operated service ([#1029](https://github.com/srikanth235/centraid/issues/1029), [scope amendment 2026-09-21](https://github.com/srikanth235/centraid/issues/1029#issuecomment-5755559795), [#1080](https://github.com/srikanth235/centraid/issues/1080)).
+Centraid is a personal, local-first **superapp**: one shell wrapping many first-party apps over one **vault** — a shared personal ontology where your people, money, documents and plans live once. In v0 that vault lives on your **phone**, which is its sole authority and sole writer, and a machine you control — your laptop, a VPS, a NAS — runs a **gateway** that holds an encrypted backup it cannot read. Recovery requires your 24 words and access to the gateway backup. There is no account, no subscription and no Centraid-operated service ([#1029](https://github.com/srikanth235/centraid/issues/1029), [scope amendment 2026-09-21](https://github.com/srikanth235/centraid/issues/1029#issuecomment-5755559795), [#1080](https://github.com/srikanth235/centraid/issues/1080)).
 
 [Docs](https://centraid.dev/docs/) · [Agents map](AGENTS.md) · [Contributing](CONTRIBUTING.md)
 
@@ -21,8 +21,8 @@ Centraid is **solo-maintained**. Coding agents do much of the implementation; re
 
 - **First-party apps** — declarations for the first-party apps live in [`crates/domain`](crates/domain). An app holds no database of its own and reads and writes the vault through typed commands.
 - **The phone is the vault** — the Rust core on your phone holds `vault.db` and is its only writer. It works fully offline because there is nothing to be offline _from_.
-- **Backed up to hardware you own** — every gateway you pair holds a sealed copy of the vault and of every photograph, video and file in it, and can open none of it: no key, no plaintext, no schema. The phone reaches it over HTTPS straight to the machine, pinning the certificate the gateway's QR names; on an iPhone the system keeps uploading while Centraid is closed. Pair by scanning a QR the gateway prints.
-- **Recoverable from 24 words** — every key derives from one BIP39 phrase. A fresh install plus the phrase brings the vault back. There is no kit file, no password and no escrow.
+- **Backed up to hardware you own** — pair one gateway by scanning its QR code. The phone encrypts records and files before sending them over QUIC. Backups run while the app is open and when the operating system grants background time. After a force-quit, reopen Centraid to resume.
+- **Recoverable with 24 words** — the phrase derives your keys. A new phone also needs a reachable gateway holding the backup. Keep the recovery QR for a LAN-only gateway. Records restore first, then previews and originals follow.
 - **Nothing hosted** — no account, no subscription, no Centraid-operated service, no sharing plane. See the [scope amendment of 2026-09-21](https://github.com/srikanth235/centraid/issues/1029#issuecomment-5755559795).
 
 ## How it works (30 seconds)
@@ -38,7 +38,7 @@ Centraid is **solo-maintained**. Coding agents do much of the implementation; re
  │  blobs: the content store       identity: 24 words → every key               │
  └──────────────────────────────────────────────────────────────────────────────┘
         │  uploads sealed parts: it DIALS, and accepts nothing
-        │  HTTPS straight to the gateway, its certificate pinned at pairing
+        │  iroh QUIC, authenticated by the gateway identity pinned at pairing
         ▼
  ┌──────── centraid-gateway, on a machine you control (laptop, VPS, NAS) ───────┐
  │  a blind store: sealed parts under names it cannot invert, the head under a  │
@@ -84,7 +84,7 @@ The gateway is the `centraid-gateway` binary, on any machine you control; [deplo
 - **Service units:** `centraid-gateway install` writes a systemd user unit or a macOS LaunchAgent and never enables it (`--dry-run` writes nothing). No credential goes in any unit: the gateway is blind, and its data directory holds nothing that opens a vault.
 - **Docker:** run on the host's network and mount durable storage at the data directory — a bare run loses the gateway's identity with the container, and every paired phone then refuses its replacement. The phone dials the addresses the pairing QR lists, which a container's own network would not make reachable.
 
-**Nothing goes in front of it.** The phone opens HTTPS straight to the gateway and pins the certificate the gateway minted, so there is no reverse proxy, no TLS termination, no domain and no certificate authority; a port forward or a VPN is how a gateway away from home is reached.
+**Connecting to the gateway.** The phone authenticates the gateway by its paired identity. It prefers a direct connection and can use a relay. On the public relay, records and previews can transfer while originals wait for a direct path. Use `--relay off` for LAN-only operation.
 
 ## Build / check
 

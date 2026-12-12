@@ -63,7 +63,10 @@ fn a_piece_rotted_on_the_gateways_disk_is_found_by_the_read_back_and_sent_again(
     let sent_before = fake.gateway().cable().sent();
     let first = drain(&phone, at_home());
     assert_eq!(first.stopped, wire::DrainStop::Empty as i32, "{first:?}");
-    let id = state(phone.path()).gateways().expect("gateway")[0]
+    let id = state(phone.path())
+        .paired_gateway()
+        .expect("ledger")
+        .expect("paired gateway")
         .gateway_id
         .clone();
     state(phone.path())

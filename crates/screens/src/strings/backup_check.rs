@@ -30,6 +30,7 @@ catalog! {
 
     // NOT RUN IS NOT A PASS AND NOT A FAILURE.
     plain check_not_run = ("Not checked.", "Not checked.");
+    plain check_not_paired = ("It isn't paired with this phone.", "It isn't paired with this phone.");
     plain check_no_answer = ("It didn't answer.", "It didn't answer.");
     plain check_wifi = ("Waiting for Wi-Fi.", "Waiting for Wi-Fi.");
     plain check_space = ("This phone needs more free space.", "This phone needs more free space.");
