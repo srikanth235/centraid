@@ -738,7 +738,10 @@ impl Backup {
             backed_up,
             notes,
             undo_label,
-            attention: destination.pair_again,
+            attention: destination.pair_again
+                || destination
+                    .last_seen_ms
+                    .is_none_or(|at| self.now_ms() - at > line::STALE_MS),
             open: Some(routes::device(&destination.gateway_id)),
             standing_warns: states::standing_warns(destination),
             standing,

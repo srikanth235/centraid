@@ -327,6 +327,7 @@ fn not_on_this_phone(door: &dyn Door, id: &str, blob: &str) -> bool {
                 owner_type: "document".to_owned(),
                 owner_id: id.to_owned(),
                 picture: false,
+                tile: false,
             }],
         })),
     });
@@ -356,6 +357,7 @@ fn preview_doc(e: &mut Event<'_>, id: &str) -> Outcome {
                 owner_type: "document".to_owned(),
                 owner_id: id.to_owned(),
                 picture: false,
+                tile: false,
             }],
         })),
     });

@@ -636,7 +636,8 @@ final class RoomStore: ObservableObject {
         _ references: [String],
         instance: UInt64,
         accepts: @Sendable (String) -> Bool = RoomStore.drawsWhole,
-        picture: Bool = true
+        picture: Bool = true,
+        tile: Bool = false
     ) async -> [String: PhotoContentLocation] {
         let refs = Array(Set(references.filter(Self.isOpaquePhotoReference))).sorted()
         guard !refs.isEmpty else { return [:] }
@@ -654,6 +655,7 @@ final class RoomStore: ObservableObject {
                         $0.ownerType = "photo"
                         $0.ownerID = id
                         $0.picture = picture
+                        $0.tile = picture && tile
                     }
                 }
             }

@@ -253,6 +253,7 @@ struct PhotoGridCanvasView: View {
     @State private var sectionLayouts: [PhotoSectionLayout] = []
     @State private var contentPaths: [String: PhotoContentLocation] = [:]
     @State private var resolvedComing: Set<String> = []
+    @State private var resolvedInViewer = false
     @State private var pendingIndex: Int?
     @State private var topSectionID = ""
     @State private var pagedFor = ""
@@ -282,10 +283,15 @@ struct PhotoGridCanvasView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: contentLoadID) {
-            guard let resolve = callbacks.photoPaths else { return }
+            let inViewer = grid.hasViewer
+            guard let resolve = inViewer ? callbacks.photoPaths : callbacks.photoTilePaths ?? callbacks.photoPaths
+            else { return }
             let refs = Set(photoReferences.filter(RoomStore.isOpaquePhotoReference))
             let coming = comingReferences
-            let landed = resolvedComing.subtracting(coming)
+            // A tile's stand-in is the thumbnail and the viewer's the preview, so a stand-in resolved in one
+            // is asked for again in the other.
+            let landed = resolvedInViewer == inViewer ? resolvedComing.subtracting(coming) : resolvedComing
+            resolvedInViewer = inViewer
             resolvedComing = coming
             contentPaths = contentPaths.filter { refs.contains($0.key) && !landed.contains($0.key) }
             let unresolved = PhotoGridMath.unresolvedPhotoReferences(Array(refs), resolved: Set(contentPaths.keys))
@@ -316,7 +322,7 @@ struct PhotoGridCanvasView: View {
 
     private var contentLoadID: String {
         let coming = comingReferences.sorted().joined(separator: "|")
-        return "\(callbacks.photoScope)|\(photoReferences.sorted().joined(separator: "|"))|\(coming)"
+        return "\(callbacks.photoScope)|\(grid.hasViewer)|\(photoReferences.sorted().joined(separator: "|"))|\(coming)"
     }
 
     private func imageLocation(for reference: String) -> PhotoContentLocation? {
