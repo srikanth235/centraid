@@ -724,10 +724,26 @@ fn history_opens_at_the_newest_pair_and_pages_back_across_the_old_limit() {
         .as_ref()
         .unwrap()
         .selector_id;
-    let result = first(crate::room_support::change_text(
+    let partial = first(crate::room_support::change_text(
         &phone.handle,
         search.instance,
         field,
+        "question 0",
+    ));
+    let partial = thread(partial.room.as_ref().unwrap());
+    assert!(partial.messages.is_empty());
+    assert_eq!(partial.intro, "No matches so far.");
+    let more = partial.earlier.unwrap();
+    assert_eq!(more.label, "Search earlier messages");
+    let continued = first(tap(&phone.handle, search.instance, &more.selector_id));
+    let oldest = thread(continued.room.as_ref().unwrap());
+    assert_eq!(oldest.messages[0].text, "Question 0");
+    assert!(oldest.earlier.is_none());
+    let result = first(crate::room_support::change_text_seq(
+        &phone.handle,
+        search.instance,
+        field,
+        2,
         "question 17",
     ));
     let hit = thread(result.room.as_ref().unwrap());
@@ -867,6 +883,87 @@ fn edit_starts_a_new_chat_and_continues_only_the_edited_version() {
             vec!["Original wording"],
             vec!["Revised wording", "Follow up"]
         ]
+    );
+}
+
+#[test]
+fn a_refused_edit_keeps_the_original_turn_and_the_next_send_in_its_chat() {
+    let mut phone = phone(true);
+    let _ = phone.open();
+    let ready = phone.facts(wire::AssistNetwork::Wifi).unwrap();
+    let original = phone.ask(&ready, "First question");
+    let question = &thread(original.room.as_ref().unwrap()).messages[0];
+    let editing = crate::room_support::first(phone.tap(
+        original.instance,
+        &action(&question.actions, "Edit").selector_id,
+    ));
+    let refused = phone.ask(&editing, "What is the weather?");
+    assert!(!answer(&refused).notice.is_empty());
+    assert_eq!(
+        thread(refused.room.as_ref().unwrap()).messages[0].text,
+        "First question"
+    );
+    let _ = phone.ask(&refused, "Follow up");
+    let chats = phone.handle.with_vault(|v| Ok(v.chat_threads(2)?)).unwrap();
+    assert_eq!(chats.len(), 1);
+    let history = phone
+        .handle
+        .with_vault(|v| Ok(v.recent_chat_exchanges(&chats[0].thread_id, false)?))
+        .unwrap();
+    assert_eq!(history[0].0, "First question");
+    assert_eq!(history[1].0, "Follow up");
+}
+
+#[test]
+fn a_reopened_document_can_be_edited_and_retried_with_the_same_reference() {
+    use crate::room_support::{command, first, open};
+    use serde_json::json;
+    let phone = phone(true);
+    let _ = phone.open();
+    let _ = phone.facts(wire::AssistNetwork::Wifi);
+    phone
+        .handle
+        .open_own_bytes(phone._dir.path().join("vault.bytes"))
+        .unwrap();
+    let doc = "01900000-0000-7000-8000-000000000402";
+    command(
+        &phone.handle,
+        "document.create_text",
+        json!({"id":doc,"title":"Trip plan","body_text":"Kochi","media_type":"text/plain"}),
+        "trip",
+    );
+    let saved = command(
+        &phone.handle,
+        "thread.save_turn",
+        json!({"turn":{
+            "question":{"text":"Travel plans","attachments":[{"form":"document","entity_id":doc}]},
+            "answer":{"outcome":"answered","text":"First answer"}
+        }}),
+        "save-doc",
+    );
+    let id = saved["thread_id"].as_str().unwrap();
+    let page = open(&phone.handle, &format!("chat/{id}"), true);
+    let history = thread(page.room.as_ref().unwrap());
+    let edit = action(&history.messages[0].actions, "Edit");
+    let retry = action(&history.messages[1].actions, "Try again");
+    let editing = first(phone.tap(page.instance, &edit.selector_id));
+    let composer = thread(editing.room.as_ref().unwrap()).composer.unwrap();
+    assert_eq!(composer.attachments[0].label, "Trip plan");
+    let _ = phone.tap(page.instance, &composer.editing.unwrap().cancel_selector_id);
+    let mut retried = first(phone.tap(page.instance, &retry.selector_id));
+    phone.settle(&mut retried);
+    let chats = phone.handle.with_vault(|v| Ok(v.chat_threads(2)?)).unwrap();
+    let branch = chats
+        .iter()
+        .find(|t| t.thread_id != id)
+        .expect("retry created a branch");
+    let stored = phone
+        .handle
+        .with_vault(|v| Ok(v.chat_thread(&branch.thread_id)?.unwrap()))
+        .unwrap();
+    assert_eq!(
+        stored.messages[0].attachments[0].entity_id.as_deref(),
+        Some(doc)
     );
 }
 

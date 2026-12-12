@@ -9,6 +9,9 @@ catalog! {
     plain previous_match = ("Previous match", "Previous match");
     plain next_match = ("Next match", "Next match");
     plain match_position = ("Match {n} of {total}", "Match {n} of {total}");
+    plain partial_match_position = ("Match {n} of {total} so far", "Match {n} of {total} so far");
+    plain search_earlier = ("Search earlier messages", "Search earlier messages");
+    plain no_matches_yet = ("No matches so far.", "No matches so far.");
     plain search_loaded = ("Find in this chat", "Find in this chat");
     plain no_loaded = ("No matches in this chat.", "No matches in this chat.");
     plain copy_code = ("Copy code", "Copy code");

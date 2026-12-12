@@ -123,25 +123,6 @@ pub struct StoredThread {
     pub turn_context: Option<Vec<u8>>,
 }
 
-/// What a stored turn's attachment draws in the history's marker.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TurnAttachment {
-    /// `photo`, `document` or `image`.
-    pub form: String,
-    /// The label or live title, or `None` when the photograph or document is gone.
-    pub label: Option<String>,
-}
-
-/// One earlier answered turn that carried attachments, as the assistant's session wants it back.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StoredTurn {
-    /// The member's words.
-    pub question: String,
-    pub attachments: Vec<TurnAttachment>,
-    /// What the assistant said.
-    pub answer: String,
-}
-
 /// Where the bytes of a photograph are, for the chat to read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PhotoSource {
@@ -474,69 +455,6 @@ impl Vault {
             .ok()
             .flatten()
             .map(|path| path.to_string_lossy().into_owned()))
-    }
-
-    /// The last `turns` answered turns of a thread that carried attachments, oldest first, for a
-    /// reopened thread's session. A turn is rebuilt from the member's words, its attachments (a
-    /// photograph's or document's title read live, `None` when it is gone) and the answer's words:
-    /// the assistant keeps no other record of it.
-    ///
-    /// # Errors
-    /// [`crate::error::VaultError`] when the vault itself is unreadable.
-    pub fn chat_history(&self, thread_id: &str, turns: usize) -> Result<Vec<StoredTurn>> {
-        let Some(thread_id_bytes) = crate::id::try_parse_id_bytes(thread_id) else {
-            return Ok(Vec::new());
-        };
-        self.read(|connection| {
-            let mut statement = connection.prepare(
-                "SELECT u.ordinal, u.text, a.text
-                   FROM message a
-                   JOIN message u ON u.thread_id = a.thread_id AND u.ordinal = a.ordinal - 1
-                  WHERE a.thread_id = ?1 AND a.role = 'assistant' AND a.outcome = 'answered'
-                    AND a.text <> ''
-                    AND EXISTS (SELECT 1 FROM message_part m
-                                 WHERE m.part = 'attachment' AND m.thread_id = u.thread_id AND m.ordinal = u.ordinal)
-                  ORDER BY a.ordinal DESC LIMIT ?2",
-            )?;
-            let mut held = connection.prepare_cached(
-                "SELECT a.form, a.label, e.title
-                   FROM message_part a
-                   LEFT JOIN entity e ON e.id = a.entity_id AND e.deleted_at IS NULL
-                  WHERE a.part = 'attachment' AND a.thread_id = ?1 AND a.ordinal = ?2 ORDER BY a.position",
-            )?;
-            let found = statement
-                .query_map(
-                    rusqlite::params![thread_id_bytes, i64::try_from(turns).unwrap_or(i64::MAX)],
-                    |row| {
-                        Ok((
-                            row.get::<_, i64>(0)?,
-                            row.get::<_, String>(1)?,
-                            row.get::<_, String>(2)?,
-                        ))
-                    },
-                )?
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            let mut rows = Vec::with_capacity(found.len());
-            for (ordinal, question, answer) in found {
-                let attachments = held
-                    .query_map(rusqlite::params![thread_id_bytes, ordinal], |row| {
-                        let own: Option<String> = row.get(1)?;
-                        let title: Option<String> = row.get(2)?;
-                        Ok(TurnAttachment {
-                            form: row.get(0)?,
-                            label: own.or(title),
-                        })
-                    })?
-                    .collect::<std::result::Result<Vec<_>, _>>()?;
-                rows.push(StoredTurn {
-                    question,
-                    attachments,
-                    answer,
-                });
-            }
-            rows.reverse();
-            Ok(rows)
-        })
     }
 
     /// Locate a photograph's bytes for the chat: the `preview` derivative (a 2048-pixel JPEG, which

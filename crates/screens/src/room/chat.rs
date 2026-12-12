@@ -343,13 +343,13 @@ impl RoomScreen for ChatRootRoom {
     }
 }
 
-/// The conversation: stored `messages` first, then the live turns, the lifecycle while the model
-/// is not ready, and the composer once it is.
 // A cancelled question can stand alone. A page can also start mid-exchange.
 fn exchanges(messages: &[wire::RoomChatMessage]) -> impl Iterator<Item = &[wire::RoomChatMessage]> {
     messages.chunk_by(|_, next| !next.mine)
 }
 
+/// The conversation: stored `messages` first, then the live turns, the lifecycle while the model
+/// is not ready, and the composer once it is.
 fn thread_block(
     assist: &mut AssistChatState,
     b: &mut Build<'_>,
@@ -371,6 +371,7 @@ fn thread_block(
         assist.find_offset = 0;
     }
     let mut intro = String::new();
+    let mut more_to_search = false;
     if !assist.find_text.is_empty() {
         let hits: Vec<_> = exchanges(&messages)
             .filter(|pair| {
@@ -398,6 +399,7 @@ fn thread_block(
                     intro = shared::read_failed(EN);
                 }
             }
+            more_to_search = history.search.as_ref().is_some_and(|s| s.more);
         }
         let total = loaded + older_count;
         assist.find_offset = assist.find_offset.min(total.saturating_sub(1));
@@ -415,7 +417,11 @@ fn thread_block(
         if let Some(reply) = messages.last_mut() {
             if intro.is_empty() {
                 intro = fill(
-                    &words::match_position(EN),
+                    &if more_to_search {
+                        words::partial_match_position(EN)
+                    } else {
+                        words::match_position(EN)
+                    },
                     &[("n", &n.to_string()), ("total", &total.to_string())],
                 );
             }
@@ -438,7 +444,11 @@ fn thread_block(
                 ));
             }
         } else if intro.is_empty() {
-            intro = words::no_loaded(EN);
+            intro = if more_to_search {
+                words::no_matches_yet(EN)
+            } else {
+                words::no_loaded(EN)
+            };
         }
     }
     let setup = assist.setup(&mut b.sel, b.door);
@@ -457,15 +467,25 @@ fn thread_block(
             banner,
             searching: !assist.find_text.is_empty(),
             latest_label: words::latest(EN),
-            earlier: (earlier && assist.find_text.is_empty()).then(|| {
-                message_action(
+            earlier: if more_to_search {
+                Some(message_action(
                     &mut b.sel,
-                    "chat/earlier",
-                    &words::earlier(EN),
-                    "History",
-                    "chat:earlier".to_owned(),
-                )
-            }),
+                    "chat/search-earlier",
+                    &words::search_earlier(EN),
+                    "Search",
+                    "chat:search-earlier".to_owned(),
+                ))
+            } else {
+                (earlier && assist.find_text.is_empty()).then(|| {
+                    message_action(
+                        &mut b.sel,
+                        "chat/earlier",
+                        &words::earlier(EN),
+                        "History",
+                        "chat:earlier".to_owned(),
+                    )
+                })
+            },
         },
     )))
 }
@@ -865,8 +885,14 @@ struct ChatHistory {
     search: Option<OlderMatches>,
 }
 
+#[derive(Default)]
 struct OlderMatches {
     query: String,
+    before: i64,
+    end: i64,
+    hit: bool,
+    more: bool,
+    advance: bool,
     ranges: Vec<(i64, i64)>,
     selected: Vec<reads::MessageRow>,
 }
@@ -885,12 +911,25 @@ impl ChatHistory {
         };
         let args = |before| Args::new().text("thread_id", id).int("before", before);
         if self.search.as_ref().is_none_or(|s| s.query != query) {
-            let mut before = oldest.ordinal;
+            self.search = Some(OlderMatches {
+                query: query.into(),
+                before: oldest.ordinal,
+                end: oldest.ordinal,
+                more: true,
+                advance: true,
+                ..Default::default()
+            });
+        }
+        let search = self.search.as_mut().expect("search populated");
+        if search.advance && search.more {
+            // Commit one bounded batch at a time. Carry a split exchange across batches.
+            const PAGES_PER_SEARCH: usize = 3;
+            let (mut before, mut end, mut hit) = (search.before, search.end, search.hit);
             let mut ranges = Vec::new();
-            let mut end = before;
-            let mut hit = false;
-            loop {
+            let mut more = true;
+            for _ in 0..PAGES_PER_SEARCH {
                 let page = b.run(&reads::MESSAGES, &args(before))?;
+                more = page.next.is_some() && !page.rows.is_empty();
                 for row in page.rows {
                     hit |= row.outcome != "proposed" && row.text.to_lowercase().contains(query);
                     if row.role == "user" {
@@ -902,20 +941,20 @@ impl ChatHistory {
                     }
                     before = row.ordinal;
                 }
-                if page.next.is_none() {
+                if !more {
+                    if hit {
+                        ranges.push((before, end));
+                    }
                     break;
                 }
             }
-            if hit {
-                ranges.push((before, end));
-            }
-            self.search = Some(OlderMatches {
-                query: query.into(),
-                ranges,
-                selected: Vec::new(),
-            });
+            search.ranges.extend(ranges);
+            search.before = before;
+            search.end = end;
+            search.hit = hit;
+            search.more = more;
+            search.advance = false;
         }
-        let search = self.search.as_mut().expect("search populated");
         let count = search.ranges.len();
         let Some(&(start, end)) =
             selected.and_then(|i| search.ranges.get(i.min(count.saturating_sub(1))))
@@ -927,16 +966,12 @@ impl ChatHistory {
             .first()
             .is_none_or(|row| row.ordinal != start)
         {
-            let mut rows = Vec::new();
-            let mut cursor = end;
-            while cursor > start {
-                let page = b.run(&reads::MESSAGES, &args(cursor))?;
-                let Some(last) = page.rows.last() else {
-                    break;
-                };
-                cursor = last.ordinal;
-                rows.extend(page.rows.into_iter().take_while(|row| row.ordinal >= start));
-            }
+            let page = b.run(&reads::MESSAGES, &args(end))?;
+            let mut rows: Vec<_> = page
+                .rows
+                .into_iter()
+                .take_while(|row| row.ordinal >= start)
+                .collect();
             rows.reverse();
             search.selected = rows;
         }
@@ -1143,6 +1178,9 @@ impl RoomScreen for ThreadDetailRoom {
                 "photo" => wire::assist_attachment::Kind::VaultPhoto(wire::AssistVaultPhoto {
                     asset_id: id,
                 }),
+                "document" => {
+                    wire::assist_attachment::Kind::VaultDoc(wire::AssistVaultDoc { doc_id: id })
+                }
                 _ => {
                     can_replace = false;
                     continue;
@@ -1453,6 +1491,12 @@ impl RoomScreen for ThreadDetailRoom {
             }
             "chat:send" | "chat:retry:vault" => e.ui.close_search(),
             _ => {}
+        }
+        if tag == "chat:search-earlier" {
+            if let Some(search) = &mut self.history.search {
+                search.advance = true;
+            }
+            return Outcome::default();
         }
         if tag == "chat:earlier" {
             self.pages = self.pages.saturating_add(1);

@@ -976,29 +976,22 @@ fn a_thread_reopens_with_the_live_title_of_an_attached_photo_or_a_tombstone() {
             { "form": "image", "label": "receipt", "thumbnail_data_uri": PIXEL_A }] },
             "answer": { "outcome": "refused", "refusal": "model_failed" } } }),
     );
-    let history = w.vault().chat_history(&thread, 8).unwrap();
+    let history = w.vault().chat_thread(&thread).unwrap().unwrap().messages;
+    assert_eq!(history[0].text, "what is this?");
+    assert_eq!(history[1].text, "A river.");
+    assert_eq!(history[0].attachments[0].label, "Truckee river bend");
+    assert_eq!(history[0].attachments[1].label, "Tahoe packing list");
+    let recent = w.vault().recent_chat_exchanges(&thread, false).unwrap();
     assert_eq!(
-        history.len(),
-        1,
-        "only an answered turn that carried attachments"
-    );
-    assert_eq!(history[0].question, "what is this?");
-    assert_eq!(history[0].answer, "A river.");
-    let held: Vec<(&str, Option<&str>)> = history[0]
-        .attachments
-        .iter()
-        .map(|a| (a.form.as_str(), a.label.as_deref()))
-        .collect();
-    assert_eq!(
-        held,
+        recent,
         [
-            ("photo", Some("Truckee river bend")),
-            ("document", Some("Tahoe packing list"))
+            ("no attachment".to_owned(), "plain".to_owned()),
+            ("an image".to_owned(), "A receipt.".to_owned())
         ]
     );
     w.ok("entity.retitle", json!({ "id": photo, "title": "River" }));
-    let history = w.vault().chat_history(&thread, 8).unwrap();
-    assert_eq!(history[0].attachments[0].label.as_deref(), Some("River"));
+    let stored = w.vault().chat_thread(&thread).unwrap().unwrap();
+    assert_eq!(stored.messages[0].attachments[0].label, "River");
     // Purged, no column holds its title and the thread reopens with the tombstone.
     w.ok("entity.trash", json!({ "id": photo }));
     w.ok("entity.purge", json!({ "id": photo }));
@@ -1013,16 +1006,14 @@ fn a_thread_reopens_with_the_live_title_of_an_attached_photo_or_a_tombstone() {
             );
         }
     }
-    let history = w.vault().chat_history(&thread, 8).unwrap();
-    assert_eq!(history[0].attachments[0].label, None);
-    assert_eq!(
-        history[0].attachments[1].label.as_deref(),
-        Some("Tahoe packing list")
-    );
     let stored = w.vault().chat_thread(&thread).unwrap().unwrap();
     assert_eq!(
         stored.messages[0].attachments[0].label,
         centraid_vault::chat::DELETED_PHOTO
+    );
+    assert_eq!(
+        stored.messages[0].attachments[1].label,
+        "Tahoe packing list"
     );
     // Deleting the thread removes every row.
     w.ok("entity.trash", json!({ "id": thread }));

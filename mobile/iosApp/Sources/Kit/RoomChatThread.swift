@@ -19,10 +19,11 @@ private final class ChatReader: NSObject, AVSpeechSynthesizerDelegate {
         let wasReading = key == message.key
         stop()
         guard !wasReading else { completion?(false); return }
-        if completion != nil {
-            do {
-                try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
-            } catch { completion?(false); return }
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+        } catch {
+            completion?(false)
+            return
         }
         self.completion = completion
         let utterance = AVSpeechUtterance(string: message.text)

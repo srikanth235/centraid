@@ -62,6 +62,7 @@ struct Change {
 struct LiveTurn {
     turn_id: u64,
     saved_ordinal: Option<i64>,
+    retry_of: Option<Last>,
     question: String,
     attachments: Vec<wire::AssistAttachment>,
     text: String,
@@ -113,8 +114,6 @@ pub(super) struct AssistChatState {
     forks: Vec<String>,
     /// Stored messages an Edit or a Try again replaced: the live turn now stands for them.
     pub(super) hidden_vault: usize,
-    // An interrupted retry must still fork on the next send.
-    branch_pending: bool,
     pub(super) thread_id: Option<String>,
     pub(super) thread_title: Option<String>,
 }
@@ -192,6 +191,13 @@ pub(super) fn branch_action(sel: &mut Sel, key: &str, ordinal: i64) -> wire::Roo
             format!("chat:branch:{ordinal}"),
         ),
         "GitBranch",
+    )
+}
+
+fn is_document(attachment: &wire::AssistAttachment) -> bool {
+    matches!(
+        attachment.kind,
+        Some(wire::assist_attachment::Kind::VaultDoc(_))
     )
 }
 
@@ -811,7 +817,11 @@ impl AssistChatState {
                     .iter()
                     .map(|attachment| wire::RoomChatItem {
                         title: attachment.label.clone(),
-                        meta: words::image_attachment(EN),
+                        meta: if is_document(attachment) {
+                            crate::strings::shared::link_kind_document(EN)
+                        } else {
+                            words::image_attachment(EN)
+                        },
                         ..Default::default()
                     })
                     .collect(),
@@ -993,7 +1003,9 @@ impl AssistChatState {
             return None;
         }
         if let Some(K::Saved(saved)) = &event.kind {
-            self.branch_pending = false;
+            if let Some(target) = self.turn_mut(event.turn_id).and_then(|t| t.retry_of.take()) {
+                self.drop_last(&target);
+            }
             if self
                 .thread_id
                 .as_ref()
@@ -1300,13 +1312,26 @@ impl AssistChatState {
         thread: Option<&str>,
         question: String,
         attachments: Vec<wire::AssistAttachment>,
-        regenerate: bool,
+        retry: Option<Last>,
         origin: &super::ui::ChatOrigin,
     ) -> Outcome {
         let Some(session_id) = self.ensure_session(door, thread) else {
             return Outcome::refuse(&words::failed_notice(EN));
         };
-        self.branch_pending |= regenerate && self.thread_id.is_some();
+        // Keep the original exchange visible until a branch actually saves. A retry
+        // of an interrupted attempt inherits its target, an ordinary send never does.
+        let retry_of = match retry {
+            Some(Last::Live(id))
+                if self
+                    .live_turns
+                    .last()
+                    .is_some_and(|t| t.turn_id == id && t.saved_ordinal.is_none()) =>
+            {
+                self.live_turns.pop().and_then(|t| t.retry_of)
+            }
+            other => other,
+        };
+        let regenerate = retry_of.is_some() && self.thread_id.is_some();
         self.next_turn_id = self.next_turn_id.saturating_add(1);
         let turn_id = self.next_turn_id;
         for previous in &mut self.live_turns {
@@ -1326,11 +1351,14 @@ impl AssistChatState {
         self.live_turns.push(LiveTurn {
             turn_id,
             saved_ordinal: None,
+            retry_of,
             question: question.clone(),
             attachments: attachments.clone(),
             text: String::new(),
             activity: if attachments.is_empty() {
                 words::thinking(EN)
+            } else if attachments.iter().any(is_document) {
+                words::reading_document(EN)
             } else {
                 words::reading_photo(EN)
             },
@@ -1346,7 +1374,7 @@ impl AssistChatState {
                 session_id,
                 text: question,
                 tz: tz(door),
-                regenerate: self.branch_pending,
+                regenerate,
                 turn_id,
                 attachments,
                 detach: true,
@@ -1445,8 +1473,11 @@ impl AssistChatState {
             .and_then(|s| s.parse::<usize>().ok())
         {
             if index < self.picked.len() {
-                self.picked.remove(index);
-                if self.editing == Some(Last::Vault) && self.saved_image_missing {
+                let removed = self.picked.remove(index);
+                if self.editing == Some(Last::Vault)
+                    && self.saved_image_missing
+                    && !is_document(&removed)
+                {
                     self.needs_source = true;
                 }
             }
@@ -1560,7 +1591,7 @@ impl AssistChatState {
                     && !item.chat_image.is_empty()
                     && item.chat_image.len() <= 1024 * 1024
                 {
-                    self.picked.clear();
+                    self.picked.retain(is_document);
                     self.needs_source = false;
                     self.picked.push(wire::AssistAttachment {
                         label: item.name.clone(),
@@ -1618,28 +1649,8 @@ impl AssistChatState {
                 };
                 set_draft(&mut e.ui.fields, "");
                 let attachments = std::mem::take(&mut self.picked);
-                let regenerate = match self.editing.take() {
-                    Some(last) => {
-                        let saved = match last {
-                            Last::Vault => true,
-                            Last::Live(id) => self
-                                .live_turns
-                                .iter()
-                                .any(|t| t.turn_id == id && t.saved_ordinal.is_some()),
-                        };
-                        self.drop_last(&last);
-                        saved
-                    }
-                    None => false,
-                };
-                return Some(self.send(
-                    door,
-                    thread,
-                    text,
-                    attachments,
-                    regenerate,
-                    &e.ui.chat_origin,
-                ));
+                let retry = self.editing.take();
+                return Some(self.send(door, thread, text, attachments, retry, &e.ui.chat_origin));
             }
             _ => {}
         }
@@ -1708,13 +1719,13 @@ impl AssistChatState {
                         .filter(|(l, _)| *l == Last::Live(id))?
                 }
             };
-            let (regenerate, attachments) = match &last {
-                Last::Live(id) => {
-                    let turn = self.live_turns.iter().find(|t| t.turn_id == *id)?;
-                    // A refused or stopped turn never reached the session's history, so it is
-                    // asked again as it was; only an answered one is regenerated.
-                    (turn.saved_ordinal.is_some(), turn.attachments.clone())
-                }
+            let attachments = match &last {
+                Last::Live(id) => self
+                    .live_turns
+                    .iter()
+                    .find(|t| t.turn_id == *id)?
+                    .attachments
+                    .clone(),
                 Last::Vault if self.saved_image_missing => {
                     self.editing = Some(Last::Vault);
                     self.needs_source = true;
@@ -1722,22 +1733,16 @@ impl AssistChatState {
                     set_draft(&mut e.ui.fields, &question);
                     return Some(Outcome::default());
                 }
-                Last::Vault => (true, self.saved_attachments.clone()),
+                Last::Vault => self.saved_attachments.clone(),
             };
-            self.drop_last(&last);
-            let text = question.clone();
-            let outcome = self.send(
+            return Some(self.send(
                 door,
                 thread,
-                text,
+                question,
                 attachments,
-                regenerate,
+                Some(last),
                 &e.ui.chat_origin,
-            );
-            if let Some(turn) = self.live_turns.last_mut() {
-                turn.question = question;
-            }
-            return Some(outcome);
+            ));
         }
         if let Some(rest) = tag.strip_prefix("chat:confirm:") {
             return Some(self.settle(door, rest.parse().ok()?, true));
@@ -2270,6 +2275,7 @@ mod tests {
     use crate::room::ui::Ui;
 
     struct ProposalDoor {
+        sends: RefCell<Vec<bool>>,
         chip_taps: RefCell<Vec<wire::AssistChipTapRequest>>,
         next_pending: wire::AssistPending,
     }
@@ -2296,6 +2302,16 @@ mod tests {
                 return Err(Refused("unexpected request".to_owned()));
             };
             match &assist.kind {
+                Some(wire::assist_request::Kind::Send(send)) => {
+                    self.sends.borrow_mut().push(send.regenerate);
+                    Ok(wire::Response {
+                        kind: Some(wire::response::Kind::Assist(wire::AssistResponse {
+                            kind: Some(wire::assist_response::Kind::Sent(
+                                wire::AssistSent::default(),
+                            )),
+                        })),
+                    })
+                }
                 Some(wire::assist_request::Kind::ChipTap(tap)) => {
                     self.chip_taps.borrow_mut().push(tap.clone());
                     Ok(wire::Response {
@@ -2316,6 +2332,59 @@ mod tests {
                 _ => Err(Refused("unexpected assist request".to_owned())),
             }
         }
+    }
+
+    #[test]
+    fn an_interrupted_retry_only_branches_again_on_explicit_retry() {
+        let mut state = AssistChatState {
+            session_id: Some(7),
+            thread_id: Some("original".into()),
+            ..Default::default()
+        };
+        let door = ProposalDoor {
+            sends: RefCell::default(),
+            chip_taps: RefCell::default(),
+            next_pending: Default::default(),
+        };
+        let mut ui = Ui::default();
+        let mut e = Event {
+            ui: &mut ui,
+            door: &door,
+        };
+        for (id, tag, reason) in [
+            (1, "chat:retry:vault", wire::AssistRefusalReason::Cancelled),
+            (2, "chat:retry:1", wire::AssistRefusalReason::NoToolFits),
+        ] {
+            state
+                .handle_event(&mut e, Some("original"), Some("First"), tag, &Input::Tap)
+                .unwrap();
+            state
+                .on_assist(
+                    &mut e,
+                    &wire::AssistEvent {
+                        session_id: 7,
+                        turn_id: id,
+                        kind: Some(wire::assist_event::Kind::Failed(wire::AssistRefusal {
+                            reason: reason as i32,
+                            ..Default::default()
+                        })),
+                    },
+                )
+                .unwrap();
+            assert_eq!(state.hidden_vault, 0);
+        }
+        set_draft(&mut e.ui.fields, "New question");
+        state
+            .handle_event(
+                &mut e,
+                Some("original"),
+                Some("First"),
+                "chat:send",
+                &Input::Tap,
+            )
+            .unwrap();
+        assert_eq!(*door.sends.borrow(), [true, true, false]);
+        assert_eq!(state.live_turns.last().unwrap().question, "New question");
     }
 
     fn incomplete_pending() -> wire::AssistPending {
@@ -2370,6 +2439,7 @@ mod tests {
             live_turns: vec![LiveTurn {
                 turn_id: 1,
                 saved_ordinal: None,
+                retry_of: None,
                 question: "Today?".into(),
                 attachments: Vec::new(),
                 text: String::new(),
@@ -2383,6 +2453,7 @@ mod tests {
             ..Default::default()
         };
         let door = ProposalDoor {
+            sends: RefCell::default(),
             chip_taps: RefCell::default(),
             next_pending: Default::default(),
         };
@@ -2496,6 +2567,7 @@ mod tests {
             live_turns: vec![LiveTurn {
                 turn_id: 1,
                 saved_ordinal: None,
+                retry_of: None,
                 question: "Log $5 coffee".to_owned(),
                 attachments: Vec::new(),
                 text: String::new(),
@@ -2550,6 +2622,7 @@ mod tests {
             ..Default::default()
         };
         let door = ProposalDoor {
+            sends: RefCell::default(),
             chip_taps: RefCell::new(Vec::new()),
             next_pending: ready_pending,
         };
