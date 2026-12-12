@@ -16,7 +16,7 @@ catalog! {
     plain count_too_many = ("Your recovery key is 24 words. There are more than 24 here.", "Your recovery key is 24 words. There are more than 24 here.");
     plain different_words = ("This phone already has a different recovery key, and its vault uses that one.", "This phone already has a different recovery key, and its vault uses that one.");
     plain done = ("Done", "Done");
-    plain endpoint_prompt = ("Paste the pairing code your backup device prints with “centraid-gateway pair”.", "Paste the pairing code your backup device prints with “centraid-gateway pair”.");
+    plain endpoint_prompt = ("Type the 8-character code your backup device shows with “centraid-gateway pair”.", "Type the 8-character code your backup device shows with “centraid-gateway pair”.");
     plain failed_title = ("Your vault was not made", "Your vault was not made");
     plain keep_failed = ("Couldn’t keep your recovery key on this phone. Try again.", "Couldn’t keep your recovery key on this phone. Try again.");
     plain made_title = ("Your vault is ready", "Your vault is ready");
@@ -28,8 +28,8 @@ catalog! {
     plain own_key_filed_title = ("Recovery key for {name}", "Recovery key for {name}");
     plain own_option = ("Give this vault its own recovery key", "Give this vault its own recovery key");
     plain pair_photo = ("Choose a photo", "Choose a photo");
-    plain pair_photo_unread = ("No readable QR code in that photo. Choose a sharper one, or paste the pairing code.", "No readable QR code in that photo. Choose a sharper one, or paste the pairing code.");
-    plain pair_scan = ("Scan QR code", "Scan QR code");
+    plain pair_photo_unread = ("No readable QR code in that photo. Choose a sharper one, or type the code.", "No readable QR code in that photo. Choose a sharper one, or type the code.");
+    plain pair_scan = ("Scan a QR code instead", "Scan a QR code instead");
     plain rekeyed_body = ("Locker and backups open again for the vault made with this key.", "Locker and backups open again for the vault made with this key.");
     plain rekeyed_pair_body = ("The vault made with this key can pair with your backup device now.", "The vault made with this key can pair with your backup device now.");
     plain rekeyed_title = ("Recovery key restored", "Recovery key restored");
@@ -40,7 +40,7 @@ catalog! {
     plain rekey_pair_body = ("Type your recovery key’s 24 words, then pair with your backup device.", "Type your recovery key’s 24 words, then pair with your backup device.");
     plain rekey_primary = ("Use this key", "Use this key");
     plain rekey_title = ("Enter your recovery key", "Enter your recovery key");
-    plain restore_body = ("Type your recovery key and paste a pairing code from your backup device.", "Type your recovery key and paste a pairing code from your backup device.");
+    plain restore_body = ("Type your recovery key and the 8-character code from your backup device.", "Type your recovery key and the 8-character code from your backup device.");
     plain offer_title = ("Newest backup won’t open", "Newest backup won’t open");
     // A RESTORE THAT CANNOT PROVE IT HAS THE NEWEST BACKUP (#1191, E8): one backup device, or one
     // that listed another it could not reach. The phone claims only after the member says yes.
@@ -49,7 +49,7 @@ catalog! {
     plain ask_restore_action = ("Restore this one", "Restore this one");
     plain offer_body = ("{device} has one from {date} that does. It is {older}, so anything since is not in it. Another backup device may hold a newer one.", "{device} has one from {date} that does. It is {older}, so anything since is not in it. Another backup device may hold a newer one.");
     plain offer_action = ("Restore {date}", "Restore {date}");
-    plain offer_another = ("Scan another QR code", "Scan another QR code");
+    plain offer_another = ("Type another code", "Type another code");
     plain offer_opens = ("{date} opens.", "{date} opens.");
     plain offer_wont_open = ("{date} won’t open.", "{date} won’t open.");
     plain offer_under_a_day = ("less than a day older", "less than a day older");
@@ -70,7 +70,7 @@ catalog! {
     plain restore_not_taken = ("Your backup device refused the restore. Try again, and check it’s the one you paired.", "Your backup device refused the restore. Try again, and check it’s the one you paired.");
     plain restore_primary = ("Restore", "Restore");
     plain restore_title = ("Restore with your recovery key", "Restore with your recovery key");
-    plain restore_unreachable = ("Couldn’t reach your backup device. Check it is on and connected, or paste a new pairing code.", "Couldn’t reach your backup device. Check it is on and connected, or paste a new pairing code.");
+    plain restore_unreachable = ("Couldn’t reach your backup device. Check it is on and connected, or type a new code.", "Couldn’t reach your backup device. Check it is on and connected, or type a new code.");
     // THE RESTORE IS RUNNING: first the key is checked (RestoreWorking), then the records come back (RestoreRecords).
     plain restoring_body = ("Your recovery key is checked before anything on this phone changes.", "Your recovery key is checked before anything on this phone changes.");
     plain restoring_records_title = ("Restoring your vault", "Restoring your vault");

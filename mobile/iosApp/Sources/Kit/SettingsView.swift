@@ -151,23 +151,57 @@ private struct GroupHead: View {
     }
 }
 
-/// The kit's one segmented track: System · Light · Dark, or Phone's setting · Metric · Imperial.
+/// The kit's one choice control: a segmented track while it fits (three short words), else a row
+/// showing the current value over a kit menu.
 private struct SettingsSegmented: View {
     let choices: [Centraid_Core_V1_SettingsChoice]
     var identifier: String = "settings-appearance"
     let onPick: (String) -> Void
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var needsMenu: Bool {
+        choices.count > 3 || dynamicTypeSize >= Theme.reflowSize || choices.contains { $0.label.count > 12 }
+    }
+
     var body: some View {
-        KitSegmented(
-            options: choices.map { (key: $0.id, label: $0.label) },
-            selected: choices.first(where: { $0.selected })?.id ?? "",
-            identifier: identifier,
-            fills: true,
-            segmentID: { key, _ in key },
-            onSelect: onPick
-        )
-        .padding(4)
-        .kitCard()
+        if needsMenu {
+            Menu {
+                ForEach(choices, id: \.id) { choice in
+                    Button { onPick(choice.id) } label: {
+                        if choice.selected {
+                            Label(choice.label, systemImage: "checkmark")
+                        } else {
+                            Text(choice.label)
+                        }
+                    }
+                }
+            } label: {
+                HStack {
+                    Text(choices.first(where: { $0.selected })?.label ?? "")
+                        .kitType(.row)
+                        .foregroundStyle(Surface.ink)
+                    Spacer(minLength: 8)
+                    CentraidIconView(iconKey: "ChevronDown", tint: Surface.meta, size: 18)
+                }
+                .padding(.horizontal, 16)
+                .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
+                .kitCard()
+                .contentShape(Rectangle())
+            }
+            .accessibilityIdentifier(identifier)
+        } else {
+            KitSegmented(
+                options: choices.map { (key: $0.id, label: $0.label) },
+                selected: choices.first(where: { $0.selected })?.id ?? "",
+                identifier: identifier,
+                fills: true,
+                segmentID: { key, _ in key },
+                onSelect: onPick
+            )
+            .padding(4)
+            .kitCard()
+        }
     }
 }
 

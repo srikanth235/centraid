@@ -174,7 +174,7 @@ CREATE INDEX grouping_by_kind ON grouping(kind, id);
 CREATE INDEX grouping_collections ON grouping(collection_type) WHERE collection_type IS NOT NULL;
 
 -- index grouping_labels on grouping
-CREATE INDEX grouping_labels ON grouping(label_type, colored) WHERE label_type IS NOT NULL;
+CREATE INDEX grouping_labels ON grouping(label_type) WHERE label_type IS NOT NULL;
 
 -- index home_shape_by_home on home_shape
 CREATE INDEX home_shape_by_home ON home_shape(home_kind, kind);
@@ -522,9 +522,7 @@ CREATE TABLE checkpoint (
 
 -- table concept_kind on concept_kind
 CREATE TABLE concept_kind (
-  code        TEXT PRIMARY KEY REFERENCES entity_kind(code) ON DELETE NO ACTION,
-  takes_color INTEGER NOT NULL CHECK (takes_color IN (0,1)),
-  UNIQUE (code, takes_color)
+  code        TEXT PRIMARY KEY REFERENCES entity_kind(code) ON DELETE NO ACTION
 ) STRICT, WITHOUT ROWID;
 
 -- table contact_point on contact_point
@@ -727,15 +725,13 @@ CREATE TABLE grouping (
   collection_type  TEXT GENERATED ALWAYS AS (CASE WHEN is_label = 0 THEN kind END) VIRTUAL,
   kind_domain      TEXT GENERATED ALWAYS AS ('container_kind') VIRTUAL,
   color_domain     TEXT GENERATED ALWAYS AS ('palette') VIRTUAL,
-  colored          INTEGER GENERATED ALWAYS AS (CASE WHEN color IS NOT NULL THEN 1 END) VIRTUAL,
   UNIQUE (kind, key),
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
   FOREIGN KEY (label_type) REFERENCES concept_kind(code) ON DELETE NO ACTION,
-  FOREIGN KEY (label_type, colored) REFERENCES concept_kind(code, takes_color) ON DELETE NO ACTION,
   FOREIGN KEY (collection_type, kind_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
   FOREIGN KEY (color, color_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
   CHECK ((key IS NOT NULL) = is_label),
-  CHECK (is_label = 0 OR (icon IS NULL AND position = 0 AND cover_photo_id IS NULL)),
+  CHECK (is_label = 0 OR (color IS NULL AND icon IS NULL AND position = 0 AND cover_photo_id IS NULL)),
   CHECK (cover_photo_id IS NULL OR kind = 'album')
 ) STRICT;
 

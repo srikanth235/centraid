@@ -15,6 +15,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
@@ -42,26 +43,35 @@ internal object CourtyardRooms {
     const val COUNT: Int = 4
     const val ALL: Int = A or B or C or D
 
-    /** How one room draws: solid, a dashed outline in its colour, a dashed neutral outline, or the neutral fill. */
-    enum class Look { Lit, Coming, Outline, Neutral }
+    /** How one room draws: solid, half its colour over the neutral fill, a dashed outline in its colour, or the neutral fill. */
+    enum class Look { Lit, Half, Coming, Neutral }
 
-    fun look(lit: Int, coming: Int, outline: Boolean, room: Int): Look = when {
+    fun look(lit: Int, half: Int, coming: Int, room: Int): Look = when {
         lit and bit(room) != 0 -> Look.Lit
+        half and bit(room) != 0 -> Look.Half
         coming and bit(room) != 0 -> Look.Coming
-        outline -> Look.Outline
         else -> Look.Neutral
     }
 
-    fun look(mark: CourtyardMark, room: Int): Look = look(mark.lit, mark.coming, mark.outline, room)
+    fun look(mark: CourtyardMark, room: Int): Look = look(mark.lit, mark.half, mark.coming, room)
 
     fun bit(room: Int): Int = 1 shl room
 
     /** The indices, A to D, of the rooms a mask names. */
     fun rooms(mask: Int): List<Int> = (0 until COUNT).filter { mask and bit(it) != 0 }
 
-    /** The room a `bar` marker is: the first bit set in `lit`, else in `coming`, else `room`; -1 when none. */
+    /** The room a `bar` marker is: the first bit set in `lit`, `half` or `coming`, else `room`; -1 when none. */
     fun barRoom(mark: CourtyardMark): Int =
-        rooms(mark.lit).firstOrNull() ?: rooms(mark.coming).firstOrNull() ?: rooms(mark.room).firstOrNull() ?: -1
+        rooms(mark.lit).firstOrNull() ?: rooms(mark.half).firstOrNull() ?: rooms(mark.coming).firstOrNull()
+            ?: rooms(mark.room).firstOrNull() ?: -1
+
+    /** The part of room [room]'s rectangle a half-filled room colours: its first half, clockwise (A's left, B's top, C's right, D's bottom). */
+    fun halfOf(room: Int, origin: Offset, size: Size): Pair<Offset, Size> = when (room) {
+        0 -> origin to Size(size.width / 2f, size.height)
+        1 -> origin to Size(size.width, size.height / 2f)
+        2 -> Offset(origin.x + size.width / 2f, origin.y) to Size(size.width / 2f, size.height)
+        else -> Offset(origin.x, origin.y + size.height / 2f) to Size(size.width, size.height / 2f)
+    }
 
     /** The rooms lit in [after] that were not in [before]: the ones that just filled in. */
     fun newlyLit(before: Int, after: Int): Int = after and before.inv()
@@ -105,7 +115,7 @@ private fun roomColors(): List<Color> = listOf(
  * THE ONE DRAWING OF THE COURTYARD MARK (#1273). [paint] is asked per room in the draw phase, so an
  * animated value it reads redraws without recomposing; [turn] rotates the whole mark about its
  * centre (Home's pull-to-turn). Brand colours are the `centraid_brand_*` resources; the unlit rooms
- * are the surface fill and their dashed outline the surface border.
+ * are the surface fill.
  */
 @Composable
 internal fun CourtyardCanvas(
@@ -115,15 +125,14 @@ internal fun CourtyardCanvas(
     paint: (Int) -> RoomPaint,
 ) {
     val colors = roomColors()
-    val neutral = Surface.fill
-    val neutralLine = Surface.border
+    val neutral = unlitTrack()
     Canvas(modifier.size(size).clearAndSetSemantics {}) {
         val factor = this.size.minDimension / CourtyardGeometry.EXTENT
         rotate(turn(), pivot = center) {
             scale(factor, factor, pivot = Offset.Zero) {
                 translate(-CourtyardGeometry.ORIGIN, -CourtyardGeometry.ORIGIN) {
                     for (room in 0 until CourtyardRooms.COUNT) {
-                        drawRoom(room, paint(room), colors[room], neutral, neutralLine, factor)
+                        drawRoom(room, paint(room), colors[room], neutral, factor)
                     }
                 }
             }
@@ -136,7 +145,6 @@ private fun DrawScope.drawRoom(
     paint: RoomPaint,
     color: Color,
     neutral: Color,
-    neutralLine: Color,
     factor: Float,
 ) {
     val at = CourtyardGeometry.topLeft[room]
@@ -158,16 +166,26 @@ private fun DrawScope.drawRoom(
             }
             drawRoundRect(color.copy(alpha = paint.fill * paint.alpha), origin, size, radius)
         }
+        CourtyardRooms.Look.Half -> {
+            drawRoundRect(neutral.copy(alpha = paint.alpha), origin, size, radius)
+            val (at, part) = CourtyardRooms.halfOf(room, origin, size)
+            clipRect(at.x, at.y, at.x + part.width, at.y + part.height) {
+                drawRoundRect(color.copy(alpha = paint.alpha), origin, size, radius)
+            }
+        }
         CourtyardRooms.Look.Coming -> drawRoundRect(color.copy(alpha = paint.alpha), innerAt, inner, innerRadius, stroke)
-        CourtyardRooms.Look.Outline -> drawRoundRect(neutralLine.copy(alpha = paint.alpha), innerAt, inner, innerRadius, stroke)
         CourtyardRooms.Look.Neutral -> drawRoundRect(neutral.copy(alpha = paint.alpha), origin, size, radius)
     }
 }
 
+/** An unlit room is the fill on a card, as on iOS; on a tonal row, whose ground is the fill, it is the card. */
+@Composable
+private fun unlitTrack(): Color = if (LocalRowGround.current != null) Surface.card else Surface.fill
+
 /**
  * A ROOM-SHAPED MARKER, one room as a small vertical bar (a step's marker): solid in its colour when
- * lit, a dashed outline in its colour when it is the step in hand, a dashed neutral outline when it is
- * neither.
+ * lit, its lower half in colour when partly done, a dashed outline in its colour when it is the next
+ * step, the neutral fill otherwise.
  */
 @Composable
 internal fun CourtyardBar(mark: CourtyardMark, modifier: Modifier = Modifier) {
@@ -175,7 +193,7 @@ internal fun CourtyardBar(mark: CourtyardMark, modifier: Modifier = Modifier) {
     val colors = roomColors()
     val color = colors.getOrNull(room)
     val look = if (room >= 0) CourtyardRooms.look(mark, room) else CourtyardRooms.Look.Neutral
-    val neutralLine = Surface.border
+    val neutral = unlitTrack()
     Canvas(modifier.size(BAR_WIDTH, BAR_HEIGHT).clearAndSetSemantics {}) {
         val radius = CornerRadius(BAR_RADIUS.toPx(), BAR_RADIUS.toPx())
         val stroke = Stroke(
@@ -192,13 +210,11 @@ internal fun CourtyardBar(mark: CourtyardMark, modifier: Modifier = Modifier) {
                 radius,
                 stroke,
             )
-            else -> drawRoundRect(
-                neutralLine,
-                Offset(half, half),
-                Size(this.size.width - stroke.width, this.size.height - stroke.width),
-                radius,
-                stroke,
-            )
+            look == CourtyardRooms.Look.Half && color != null -> {
+                drawRoundRect(neutral, cornerRadius = radius)
+                clipRect(top = this.size.height / 2f) { drawRoundRect(color, cornerRadius = radius) }
+            }
+            else -> drawRoundRect(neutral, cornerRadius = radius)
         }
     }
 }
@@ -208,7 +224,7 @@ private val BAR_HEIGHT = 22.dp
 private val BAR_RADIUS = 4.dp
 
 /**
- * THE MARK RUST SENDS (`CourtyardMark`): the whole mark with rooms lit, coming, outlined or neutral,
+ * THE MARK RUST SENDS (`CourtyardMark`): the whole mark with rooms lit, half, coming or neutral,
  * or, with `bar`, one room as a marker. [fillIn] animates a room that becomes lit from a dashed
  * outline to solid, and [appear] does the same for the rooms already lit on first draw, once, in [CourtyardTiming.FILL_IN_MS]; a member who turned animations off sees the
  * plain change. A [description] is what the mark says to TalkBack; empty draws it silent.

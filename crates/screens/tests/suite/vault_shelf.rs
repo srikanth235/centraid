@@ -711,6 +711,10 @@ fn a_restored_vault_is_marked_welcomed_so_a_restore_never_ends_on_welcome() {
         flag.exists(),
         "the restored vault is shown Home, not Welcome"
     );
+    assert!(
+        flag.with_file_name("setup.restored").exists(),
+        "the courtyard reads a restored vault's Data room as done and skips Connect your apps"
+    );
 }
 
 #[test]

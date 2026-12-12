@@ -137,6 +137,10 @@ One command, one crate, nothing committed. Do not put it in a script — a profi
 | `native-names-no-command` | Native shells do not name vault commands. |
 | `walker-platform-law` | Platform walkers preserve source and permission boundaries. |
 | `health-read-only` | Health manifests/entitlements and HealthKit/Health Connect sources request read access only. |
+| `status-line-no-close-key` | Neither status message in the protocol, nor either shell's status line, carries a close key. |
+| `one-keyboard-toolbar` | The only keyboard toolbar is the kit's capsule (`KitKeyboardToolbar`, `KeyboardToolbar`); no `.keyboard` toolbar placement, input accessory or hand-built keyboard bar. |
+| `form-save-gate` | The explicit Save is built only in `room/form.rs`, so Save stays off until a field changes in every structured form. |
+| `skeleton-is-neutral` | The kit's loading placeholders fill with the neutral `skel` role and name no accent or hue. |
 | `no-host-clock-in-ddl` | DDL uses the vault clock. |
 | `every-database-has-an-id-and-a-ladder` | Each database has its own identity and migration ladder. |
 | `no-key-value-state-table` | State belongs in typed schema columns. |

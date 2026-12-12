@@ -1,10 +1,10 @@
 package dev.centraid.android.room
 
+import dev.centraid.android.kit.KitMenu
+import dev.centraid.android.kit.KitMenuItem
 import dev.centraid.android.kit.IconKey
 import dev.centraid.android.kit.bandGround
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -22,6 +23,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.drawWithContent
+import dev.centraid.android.theme.centraidColor
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.WindowInsets
@@ -60,6 +68,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -73,15 +82,17 @@ import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.RoomAutosave
 import centraid.core.v1.RoomAutosavePhase
 import centraid.core.v1.RoomCanvasEvent
+import centraid.core.v1.RoomChange
 import centraid.core.v1.RoomChip
 import centraid.core.v1.RoomNoteEdited
+import centraid.core.v1.RoomAction
 import centraid.core.v1.RoomNoteEditor
+import centraid.core.v1.RoomTags
 import centraid.core.v1.RoomNoteMentionCandidate
 import centraid.core.v1.RoomNoteMentionSuggest
 import centraid.core.v1.RoomNoteTriggered
@@ -156,6 +167,16 @@ internal fun detectNoteTrigger(body: String, cursor: Int): DetectedNoteTrigger? 
         }
     }
 
+    val hashIdx = line.lastIndexOf('#')
+    if (hashIdx >= 0 && (hashIdx == 0 || line[hashIdx - 1].isWhitespace() || line[hashIdx - 1] == '(' || line[hashIdx - 1] == ',')) {
+        val after = line.substring(hashIdx + 1)
+        if (after.length <= 60 && after.all { it.isLetterOrDigit() || it == '_' || it == '-' || it == '/' } &&
+            (after.isEmpty() || after[0].isLetter() || after[0] == '_')
+        ) {
+            return DetectedNoteTrigger(trigger = "#", query = after)
+        }
+    }
+
     val atIdx = line.lastIndexOf('@')
     if (atIdx >= 0 && (atIdx == 0 || line[atIdx - 1].isWhitespace())) {
         val after = line.substring(atIdx + 1)
@@ -183,6 +204,7 @@ internal fun caretAfterRemoteBody(oldBody: String, newBody: String): Int {
 internal fun NoteEditorCanvas(
     editor: RoomNoteEditor,
     onTap: (String) -> Unit,
+    onChange: (RoomChange) -> Unit,
     onCanvas: (RoomCanvasEvent) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -279,19 +301,26 @@ internal fun NoteEditorCanvas(
     val notesAccent = appAccent("notes")
     val inkColor = Surface.ink
     val metaColor = Surface.meta
-    val accentText = notesAccent.text
-    val accentTint = notesAccent.tint ?: notesAccent.wash(false)
+    val mention = appAccent("people")
+    val accentText = mention.text
+    val accentTint = mention.tint ?: mention.wash(centraidDark())
     val surfaceFill = Surface.fill
 
-    val markdownTransformation = remember(inkColor, metaColor, accentText, accentTint, surfaceFill) {
+    val caretRange = bodyValue.selection.min..bodyValue.selection.max
+    val markdownTransformation = remember(inkColor, metaColor, accentText, accentTint, surfaceFill, caretRange) {
         MarkdownHighlightTransformation(
             ink = inkColor,
             meta = metaColor,
             accentText = accentText,
             accentTint = accentTint,
             codeBg = surfaceFill,
+            caret = caretRange,
         )
     }
+    val bodyMarkup = remember(bodyValue.text, caretRange) { NoteMarkup(bodyValue.text, caretRange) }
+    val checkRing = centraidColor("lineStrong")
+    val checkFill = notesAccent.fill
+    val checkTick = centraidColor("onAccent")
 
     Column(
         modifier
@@ -322,7 +351,7 @@ internal fun NoteEditorCanvas(
                                 .semantics { heading() },
                         )
                     }
-                    NoteEditorTags(editor.chips, onTap)
+                    NoteEditorTags(editor.tags, onTap, onChange)
                     if (editor.rich.isNotEmpty()) RoomRichText(editor.rich, onTap)
                     else KitText(editor.body, KitType.Row, Surface.ink)
                 } else {
@@ -349,7 +378,7 @@ internal fun NoteEditorCanvas(
                         }
                     }
 
-                    NoteEditorTags(editor.chips, onTap)
+                    NoteEditorTags(editor.tags, onTap, onChange)
                     if (!bodyEditing && bodyValue.text.isNotEmpty() && editor.rich.isNotEmpty() && bodyValue.text == editor.body) {
                         Box(Modifier.fillMaxWidth().clickable { bodyEditing = true }.testTag("$selectorId-rendered")) {
                             RoomRichText(editor.rich, onTap)
@@ -363,6 +392,13 @@ internal fun NoteEditorCanvas(
                         Box(Modifier.fillMaxWidth().then(paper).heightIn(min = 140.dp).bringIntoViewRequester(caretReveal)) {
                             if (bodyValue.text.isEmpty()) {
                                 KitText(KitWords.NOTE_EDITOR_BODY_HINT, KitType.Row, Surface.meta)
+                            }
+                            val openSuggest = editor.suggest
+                            if (!editor.read_only && openSuggest != null && suggestionListOpen(openSuggest)) {
+                                val cursor = bodyLayout?.let { layout ->
+                                    layout.getCursorRect(bodyValue.selection.end.coerceIn(0, layout.layoutInput.text.length))
+                                }
+                                NoteSuggestionAtCaret(openSuggest, cursor, onTap)
                             }
                             BasicTextField(
                                 value = bodyValue,
@@ -381,6 +417,19 @@ internal fun NoteEditorCanvas(
                                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .noteCheckBoxes(
+                                        markup = bodyMarkup,
+                                        layout = { bodyLayout },
+                                        ring = checkRing,
+                                        fill = checkFill,
+                                        tick = checkTick,
+                                        onToggle = { check ->
+                                            val flipped = StringBuilder(bodyValue.text)
+                                            flipped.setCharAt(check.from + 3, if (check.checked) ' ' else 'x')
+                                            bodyValue = bodyValue.copy(text = flipped.toString())
+                                            emitEdit(titleValue.text, bodyValue.text)
+                                        },
+                                    )
                                     .focusRequester(bodyFocus)
                                     .onFocusChanged {
                                         if (it.isFocused) bodyHadFocus = true
@@ -413,13 +462,8 @@ internal fun NoteEditorCanvas(
             }
         }
 
-        val suggest = editor.suggest
-        val mentionOpen = !editor.read_only && suggest != null && (suggest.candidates.isNotEmpty() || suggest.unavailable.isNotEmpty())
-        if (suggest != null && mentionOpen) {
-            Spacer(Modifier.height(noteMentionListHeight(maxOf(suggest.candidates.size, if (suggest.unavailable.isEmpty()) 0 else 1))))
-            NoteMentionDock(suggest = suggest, onTap = onTap)
-        }
-        if (!editor.read_only && editor.missing_label.isNotEmpty()) {
+        val mentionOpen = !editor.read_only && suggestionListOpen(editor.suggest)
+        if (noteMissingShown(editor, bodyValue.selection.start, mentionOpen)) {
             Row(
                 Modifier.fillMaxWidth().background(Surface.card).padding(horizontal = KitGeometry.GUTTER, vertical = 6.dp).testTag("$selectorId-missing"),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -432,10 +476,9 @@ internal fun NoteEditorCanvas(
             }
         }
         if (!editor.read_only) {
-            val addTag = editor.chips.firstOrNull { it.selector_id.isNotEmpty() }?.selector_id
             NoteFormattingBar(
                 selectorId = selectorId,
-                onAddTag = addTag?.let { { onTap(it) } },
+                actions = editor.toolbar,
                 onAction = { action ->
                     val next = applyMarkdownAction(bodyValue, action)
                     bodyValue = next
@@ -489,87 +532,49 @@ private fun NoteAutosaveStrip(
     }
 }
 
-private val NoteMentionRowHeight = 48.dp
-
-private fun noteMentionListHeight(count: Int): Dp =
-    minOf(NoteMentionRowHeight * count, NoteMentionRowHeight * 3 + 24.dp)
+/** The missing-link bar stands only while the caret is inside that link and no suggestion list is up. */
+internal fun noteMissingShown(editor: RoomNoteEditor, caret: Int, mentionOpen: Boolean): Boolean =
+    !editor.read_only && !mentionOpen && editor.missing_label.isNotEmpty() &&
+        caret >= editor.missing_start && caret <= editor.missing_end && editor.missing_end > editor.missing_start
 
 @Composable
-private fun NoteMentionDock(
+private fun NoteSuggestionAtCaret(
     suggest: RoomNoteMentionSuggest,
+    caret: androidx.compose.ui.geometry.Rect?,
     onTap: (String) -> Unit,
 ) {
     val density = LocalDensity.current
     val bottomInset = maxOf(WindowInsets.ime.getBottom(density), WindowInsets.navigationBars.getBottom(density))
-    // The popup's own `windowSize` may or may not already exclude the keyboard; the root view never does.
     val root = LocalView.current.rootView
     val barHeight = with(density) { KitGeometry.ROW_MIN.roundToPx() }
-    val position = remember(bottomInset, barHeight, root) {
+    val gap = with(density) { 6.dp.roundToPx() }
+    val listHeight = with(density) {
+        minOf(SuggestionRowHeight * maxOf(suggest.candidates.size, 1), SuggestionRowHeight * 3 + 24.dp).roundToPx()
+    }
+    val position = remember(bottomInset, barHeight, root, caret, listHeight) {
         object : PopupPositionProvider {
             override fun calculatePosition(
                 anchorBounds: IntRect,
                 windowSize: IntSize,
                 layoutDirection: LayoutDirection,
                 popupContentSize: IntSize,
-            ): IntOffset = IntOffset(0, root.height - bottomInset - barHeight - popupContentSize.height)
-        }
-    }
-    Popup(popupPositionProvider = position, properties = PopupProperties(focusable = false)) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = KitGeometry.GUTTER, vertical = 6.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(Surface.card)
-                .testTag("note-suggest-strip"),
-        ) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .height(noteMentionListHeight(maxOf(suggest.candidates.size, if (suggest.unavailable.isEmpty()) 0 else 1)))
-                    .verticalScroll(rememberScrollState()),
-            ) {
-                if (suggest.unavailable.isNotEmpty()) KitText(suggest.unavailable, KitType.Meta, Surface.meta, Modifier.padding(12.dp))
-                suggest.candidates.forEachIndexed { idx, candidate ->
-                    MentionCandidateRow(candidate, "note-suggest-$idx", KitGeometry.GUTTER, onTap)
-                }
+            ): IntOffset {
+                val top = anchorBounds.top + (caret?.top ?: 0f).toInt()
+                val bottom = anchorBounds.top + (caret?.bottom ?: 0f).toInt()
+                val room = root.height - bottomInset - barHeight
+                val height = maxOf(popupContentSize.height, listHeight)
+                val y = if (bottom + gap + height <= room) bottom + gap else maxOf(top - gap - height, 0)
+                return IntOffset(0, y)
             }
         }
     }
-}
-
-@Composable
-internal fun MentionCandidateRow(
-    candidate: RoomNoteMentionCandidate,
-    fallbackTag: String,
-    gutter: Dp,
-    onTap: (String) -> Unit,
-) {
-    val accent = appAccent(candidate.app_key)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = NoteMentionRowHeight)
-            .clickable(enabled = candidate.selector_id.isNotEmpty()) { onTap(candidate.selector_id) }
-            .padding(horizontal = gutter)
-            .testTag(candidate.selector_id.ifEmpty { fallbackTag })
-            .semantics(mergeDescendants = true) { role = Role.Button },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Box(
-            Modifier
-                .size(30.dp)
-                .clip(RoundedCornerShape(11.dp))
-                .background(accent.tint ?: accent.wash(centraidDark())),
-            contentAlignment = Alignment.Center,
-        ) {
-            CentraidIcon(candidate.icon, tint = accent.fill, size = 15.dp)
-        }
-        KitText(candidate.title, KitType.Row, Surface.ink, Modifier.weight(1f), maxLines = 1)
-        if (candidate.noun.isNotEmpty()) {
-            KitText(candidate.noun, KitType.Meta, Surface.meta, maxLines = 1)
-        }
+    Popup(popupPositionProvider = position, properties = PopupProperties(focusable = false)) {
+        KitSuggestionList(
+            suggest = suggest,
+            tagPrefix = "note-suggest",
+            onTap = onTap,
+            modifier = Modifier.padding(horizontal = KitGeometry.GUTTER),
+        )
     }
 }
 
@@ -582,30 +587,22 @@ private enum class MarkdownFormatAction(val key: String, val label: String) {
     CODE("code", KitWords.NOTE_FORMAT_CODE),
     WIKI_LINK("wiki", KitWords.NOTE_FORMAT_LINK),
     MENTION("mention", KitWords.NOTE_FORMAT_MENTION),
+    TAG("tag", KitWords.NOTE_ADD_TAG),
 }
 
 @Composable
 private fun NoteFormattingBar(
     selectorId: String,
+    actions: List<RoomAction>,
     onAction: (MarkdownFormatAction) -> Unit,
-    onAddTag: (() -> Unit)?,
 ) {
     var styles by remember { mutableStateOf(false) }
-    val focus = LocalFocusManager.current
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)
-            .testTag("$selectorId-toolbar"),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().bandGround(RoundedCornerShape(28.dp))
-                .heightIn(min = 56.dp).padding(horizontal = 10.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            FormatIconKey("ListChecks", MarkdownFormatAction.CHECKLIST, "$selectorId-fmt-checklist", onAction)
+    KeyboardToolbar(actions, "$selectorId-fmt-hide", Modifier.testTag("$selectorId-toolbar")) { action ->
+        val kind = action.selector_id.substringAfterLast('/')
+        if (kind == "style") {
             Box {
-                IconKeyText("Aa", KitWords.NOTE_FORMAT_STYLE, "$selectorId-fmt-style") { styles = true }
-                DropdownMenu(expanded = styles, onDismissRequest = { styles = false }) {
+                KeyboardKey(action.icon, action.label, "$selectorId-fmt-style") { styles = true }
+                KitMenu(expanded = styles, onDismissRequest = { styles = false }) {
                     listOf(
                         MarkdownFormatAction.HEADING,
                         MarkdownFormatAction.BULLET,
@@ -613,92 +610,72 @@ private fun NoteFormattingBar(
                         MarkdownFormatAction.ITALIC,
                         MarkdownFormatAction.CODE,
                         MarkdownFormatAction.WIKI_LINK,
-                    ).forEach { action ->
-                        DropdownMenuItem(
-                            text = { KitText(action.label, KitType.Row, Surface.ink) },
+                    ).forEach { item ->
+                        KitMenuItem(
+                            text = { KitText(item.label, KitType.Row, Surface.ink) },
                             onClick = {
                                 styles = false
-                                onAction(action)
+                                onAction(item)
                             },
-                            modifier = Modifier.testTag("$selectorId-fmt-${action.key}"),
+                            modifier = Modifier.testTag("$selectorId-fmt-${item.key}"),
                         )
                     }
                 }
             }
-            FormatTextKey("@", MarkdownFormatAction.MENTION, "$selectorId-fmt-mention", onAction)
-            if (onAddTag != null) IconKey("Hash", KitWords.NOTE_ADD_TAG, "$selectorId-fmt-tag", bordered = false, onPress = onAddTag)
-            IconKey("KeyboardHide", KitWords.NOTE_HIDE_KEYBOARD, "$selectorId-fmt-hide", bordered = false) { focus.clearFocus() }
+        } else {
+            MarkdownFormatAction.entries.firstOrNull { it.key == kind }?.let { format ->
+                KeyboardKey(action.icon, action.label, "$selectorId-fmt-$kind") { onAction(format) }
+            }
         }
     }
 }
 
+/** THE KEYBOARD TOOLBAR every app shares (Notes and Docs' formatting keys, Reminders' add-row keys): one glass capsule of 44 dp icon keys just above the keyboard, ending with the key that hides it. The screen chooses the actions. */
 @Composable
-private fun IconKeyText(symbol: String, label: String, tag: String, onPress: () -> Unit) {
-    Box(
-        Modifier
-            .size(KitGeometry.ROW_MIN)
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(role = Role.Button, onClick = onPress)
-            .testTag(tag)
-            .semantics { contentDescription = label },
-        contentAlignment = Alignment.Center,
-    ) {
-        KitText(symbol, KitType.Row, Surface.ink)
-    }
-}
-
-@Composable
-private fun FormatTextKey(
-    symbol: String,
-    action: MarkdownFormatAction,
-    tag: String,
-    onAction: (MarkdownFormatAction) -> Unit,
-    bold: Boolean = false,
-    italic: Boolean = false,
+internal fun KeyboardToolbar(
+    actions: List<RoomAction>,
+    hideTag: String = "keyboard-hide",
+    modifier: Modifier = Modifier,
+    key: @Composable (RoomAction) -> Unit,
 ) {
-    Box(
-        Modifier
-            .size(KitGeometry.ROW_MIN)
-            .clip(RoundedCornerShape(8.dp))
-            .clickable { onAction(action) }
-            .testTag(tag)
-            .semantics {
-                role = Role.Button
-                contentDescription = action.label
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = symbol,
-            style = kitTextStyle(KitType.Row).copy(
-                fontWeight = if (bold) FontWeight.Bold else FontWeight.SemiBold,
-                fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
-            ),
-            color = Surface.ink,
-        )
+    val focus = LocalFocusManager.current
+    Column(modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().bandGround(RoundedCornerShape(28.dp))
+                .heightIn(min = 56.dp).padding(horizontal = 10.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            actions.forEach { key(it) }
+            KeyboardKey("KeyboardHide", KitWords.NOTE_HIDE_KEYBOARD, hideTag) { focus.clearFocus() }
+        }
     }
 }
 
+/** One key of the keyboard toolbar: an 18 dp glyph in a 44 dp target, in the accent when `selected`. */
 @Composable
-private fun FormatIconKey(
+internal fun KeyboardKey(
     iconKey: String,
-    action: MarkdownFormatAction,
+    label: String,
     tag: String,
-    onAction: (MarkdownFormatAction) -> Unit,
+    selected: Boolean = false,
+    enabled: Boolean = true,
+    onPress: () -> Unit,
 ) {
     Box(
         Modifier
             .size(KitGeometry.ROW_MIN)
             .clip(RoundedCornerShape(8.dp))
-            .clickable { onAction(action) }
+            .clickable(enabled = enabled, onClick = onPress)
             .testTag(tag)
             .semantics {
                 role = Role.Button
-                contentDescription = action.label
+                contentDescription = label
+                this.selected = selected
             },
         contentAlignment = Alignment.Center,
     ) {
-        CentraidIcon(iconKey = iconKey, tint = Surface.ink, size = 18.dp)
+        CentraidIcon(iconKey = iconKey, tint = if (selected) appAccent().fill else Surface.ink, size = 18.dp)
     }
 }
 
@@ -721,8 +698,8 @@ private fun applyMarkdownAction(current: TextFieldValue, action: MarkdownFormatA
             val cursor = start + inserted.length
             TextFieldValue(updated, TextRange(cursor))
         }
-        MarkdownFormatAction.MENTION -> {
-            val inserted = "@$selected"
+        MarkdownFormatAction.MENTION, MarkdownFormatAction.TAG -> {
+            val inserted = (if (action == MarkdownFormatAction.TAG) "#" else "@") + selected
             val updated = text.substring(0, start) + inserted + text.substring(end)
             val cursor = start + inserted.length
             TextFieldValue(updated, TextRange(cursor))
@@ -760,13 +737,8 @@ private fun NoteEditorContext(chips: List<RoomChip>) {
 }
 
 @Composable
-private fun NoteEditorTags(chips: List<RoomChip>, onTap: (String) -> Unit) {
-    val tags = chips.filter { it.selector_id.isNotEmpty() || it.remove_selector_id.isNotEmpty() }
-    if (tags.isNotEmpty()) {
-        FlowRow(Modifier.testTag("note-editor-tags"), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            tags.forEach { TagChip(it, onTap) }
-        }
-    }
+private fun NoteEditorTags(tags: RoomTags?, onTap: (String) -> Unit, onChange: (RoomChange) -> Unit) {
+    if (tags != null) RoomTagsBlock(tags, onTap, onChange, Modifier.testTag("note-editor-tags"), inset = false)
 }
 
 private class MarkdownHighlightTransformation(
@@ -775,9 +747,10 @@ private class MarkdownHighlightTransformation(
     private val accentText: Color,
     private val accentTint: Color,
     private val codeBg: Color,
+    private val caret: IntRange,
 ) : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
-        val markup = NoteMarkup(text.text)
+        val markup = NoteMarkup(text.text, caret)
         val raw = text.text
         fun AnnotatedString.Builder.span(style: SpanStyle, from: Int, until: Int) =
             addStyle(style, markup.originalToTransformed(from), markup.originalToTransformed(until))
@@ -789,7 +762,7 @@ private class MarkdownHighlightTransformation(
                 if (line.startsWith("# ")) {
                     span(SpanStyle(fontWeight = FontWeight.Bold, color = ink), lineStart, lineEnd)
                 } else if (line.startsWith("- [x] ") || line.startsWith("- [X] ")) {
-                    span(SpanStyle(color = meta, textDecoration = TextDecoration.LineThrough), lineStart + 6, lineEnd)
+                    span(SpanStyle(color = meta), lineStart + 6, lineEnd)
                 }
                 lineStart = lineEnd + 1
             }
@@ -799,8 +772,6 @@ private class MarkdownHighlightTransformation(
     }
 }
 
-private val WIKI_LINK_REGEX = Regex("\\[\\[[^\\]]+\\]\\]")
-private val MENTION_REGEX = Regex("(?<=^|\\s)@[\\p{L}\\p{N}_.-]+")
 private val BOLD_REGEX = Regex("\\*\\*[^*]+\\*\\*")
 private val CODE_REGEX = Regex("`[^`]+`")
 
@@ -811,11 +782,8 @@ private fun AnnotatedString.Builder.applyMarkdownSpans(
     codeBg: Color,
     place: (SpanStyle, Int, Int) -> Unit = { style, from, until -> addStyle(style, from, until) },
 ) {
-    WIKI_LINK_REGEX.findAll(raw).forEach { match ->
-        place(SpanStyle(color = accentText, background = accentTint, fontWeight = FontWeight.SemiBold), match.range.first, match.range.last + 1)
-    }
-    MENTION_REGEX.findAll(raw).forEach { match ->
-        place(SpanStyle(color = accentText, fontWeight = FontWeight.SemiBold), match.range.first, match.range.last + 1)
+    mentionSpans(raw).forEach { range ->
+        place(mentionStyle(accentText, accentTint), range.first, range.last + 1)
     }
     BOLD_REGEX.findAll(raw).forEach { match ->
         place(SpanStyle(fontWeight = FontWeight.Bold), match.range.first, match.range.last + 1)
@@ -823,4 +791,62 @@ private fun AnnotatedString.Builder.applyMarkdownSpans(
     CODE_REGEX.findAll(raw).forEach { match ->
         place(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg), match.range.first, match.range.last + 1)
     }
+}
+
+private val NOTE_CHECK_SIZE = 20.dp
+
+/** The round box of each checklist line, drawn over the slot its mark leaves; a tap on it flips the mark. */
+private fun Modifier.noteCheckBoxes(
+    markup: NoteMarkup,
+    layout: () -> TextLayoutResult?,
+    ring: Color,
+    fill: Color,
+    tick: Color,
+    onToggle: (NoteCheck) -> Unit,
+): Modifier = composed {
+    val size = with(androidx.compose.ui.platform.LocalDensity.current) { NOTE_CHECK_SIZE.toPx() }
+    fun boxes(): List<Pair<NoteCheck, androidx.compose.ui.geometry.Rect>> {
+        val result = layout() ?: return emptyList()
+        return markup.checks.mapNotNull { check ->
+            val at = markup.originalToTransformed(check.from)
+            if (at >= result.layoutInput.text.length) return@mapNotNull null
+            val line = result.getBoundingBox(at)
+            check to androidx.compose.ui.geometry.Rect(
+                androidx.compose.ui.geometry.Offset(line.left, line.center.y - size / 2f),
+                androidx.compose.ui.geometry.Size(size, size),
+            )
+        }
+    }
+    this
+        .drawWithContent {
+            drawContent()
+            boxes().forEach { (check, box) ->
+                val center = box.center
+                if (check.checked) {
+                    drawCircle(fill, size / 2f, center)
+                    val tickPath = androidx.compose.ui.graphics.Path().apply {
+                        moveTo(center.x - size * 0.22f, center.y)
+                        lineTo(center.x - size * 0.06f, center.y + size * 0.16f)
+                        lineTo(center.x + size * 0.24f, center.y - size * 0.16f)
+                    }
+                    drawPath(tickPath, tick, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2f * density, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                } else {
+                    drawCircle(ring, size / 2f - 0.75f * density, center, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5f * density))
+                }
+            }
+        }
+        .pointerInput(markup) {
+            awaitEachGesture {
+                val down = awaitFirstDown(pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                val hit = boxes().firstOrNull { (_, box) -> box.inflate(size / 2f).contains(down.position) }?.first
+                if (hit != null) {
+                    down.consume()
+                    val up = waitForUpOrCancellation(pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                    if (up != null) {
+                        up.consume()
+                        onToggle(hit)
+                    }
+                }
+            }
+        }
 }

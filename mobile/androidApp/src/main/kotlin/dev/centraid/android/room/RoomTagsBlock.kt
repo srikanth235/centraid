@@ -17,6 +17,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,6 +39,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import centraid.core.v1.RoomChange
 import centraid.core.v1.RoomChip
 import centraid.core.v1.RoomNotice
 import centraid.core.v1.RoomTags
@@ -52,13 +58,48 @@ import dev.centraid.design.CentraidGeometry
 /** An item's tags as chips, then a dashed "Add a tag" chip, wrapping onto as many lines as they need. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun RoomTagsBlock(tags: RoomTags, onTap: (String) -> Unit, modifier: Modifier = Modifier) {
-    FlowRow(
+internal fun RoomTagsBlock(
+    tags: RoomTags,
+    onTap: (String) -> Unit,
+    onChange: (RoomChange) -> Unit,
+    modifier: Modifier = Modifier,
+    inset: Boolean = true,
+) {
+    Column(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp)
+            .padding(horizontal = if (inset) KitGeometry.GUTTER else 0.dp, vertical = 4.dp)
             .semantics { contentDescription = tags.a11y_label }
             .testTag(tags.selector_id.ifEmpty { "block-tags" }),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        TagChipRow(tags, onTap)
+        val input = tags.input
+        if (input != null) {
+            var hadFocus by remember { mutableStateOf(false) }
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { state ->
+                        if (state.hasFocus) {
+                            hadFocus = true
+                        } else if (hadFocus && tags.close_selector_id.isNotEmpty()) {
+                            hadFocus = false
+                            onTap(tags.close_selector_id)
+                        }
+                    }
+                    .testTag("tag-field-input"),
+            ) {
+                RoomFieldView(input, onTap, onChange)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TagChipRow(tags: RoomTags, onTap: (String) -> Unit) {
+    FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {

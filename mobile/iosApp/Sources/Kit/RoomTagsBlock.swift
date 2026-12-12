@@ -3,12 +3,39 @@ import SwiftUI
 /// An item's tags as chips, then a dashed "Add a tag" chip, wrapping onto as many lines as they need.
 struct RoomTagsBlock: View {
     let tags: Centraid_Core_V1_RoomTags
-    let onTap: (String) -> Void
+    let callbacks: RoomCallbacks
+    var inset = true
+
+    private var onTap: (String) -> Void { callbacks.tap }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if tags.hasInput, !tags.closeSelectorID.isEmpty, case .text(let text)? = tags.input.input {
+                chipRow(inline: tags.input, text: text)
+                if text.hasSuggest, KitSuggestionList.isOpen(text.suggest) {
+                    KitSuggestionList(suggest: text.suggest, onTap: onTap)
+                }
+            } else {
+                chipRow(inline: nil, text: nil)
+                if tags.hasInput {
+                    RoomTagInput(field: tags.input, closeSelectorID: tags.closeSelectorID, callbacks: callbacks)
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(tags.a11YLabel)
+        .accessibilityIdentifier(tags.selectorID)
+        .padding(.horizontal, inset ? CentraidGeometry.pageMargin : 0)
+        .padding(.vertical, 4)
+    }
+
+    private func chipRow(inline field: Centraid_Core_V1_RoomField?, text: Centraid_Core_V1_RoomText?) -> some View {
         KitWrapLayout(spacing: 8, lineSpacing: 8) {
             ForEach(Array(tags.chips.enumerated()), id: \.offset) { _, chip in
                 tagChip(chip)
+            }
+            if let field, let text {
+                RoomInlineTagField(field: field, text: text, closeSelectorID: tags.closeSelectorID, callbacks: callbacks)
             }
             if tags.hasAdd, !tags.add.label.isEmpty {
                 Button { onTap(tags.add.selectorID) } label: {
@@ -31,11 +58,6 @@ struct RoomTagsBlock: View {
                 .accessibilityIdentifier(tags.add.selectorID)
             }
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(tags.a11YLabel)
-        .accessibilityIdentifier(tags.selectorID)
-        .padding(.horizontal, CentraidGeometry.pageMargin)
-        .padding(.vertical, 4)
     }
 
     private func tagChip(_ chip: Centraid_Core_V1_RoomChip) -> some View {
@@ -162,5 +184,105 @@ struct RoomNoticeBlock: View {
         .accessibilityIdentifier(notice.selectorID)
         .padding(.horizontal, CentraidGeometry.pageMargin)
         .padding(.vertical, 6)
+    }
+}
+
+/// The field in the chips' own row: bare, focused, closing when focus leaves; its suggestions drop under the row.
+private struct RoomInlineTagField: View {
+    let field: Centraid_Core_V1_RoomField
+    let text: Centraid_Core_V1_RoomText
+    let closeSelectorID: String
+    let callbacks: RoomCallbacks
+    @State private var armed = false
+
+    var body: some View {
+        RoomTextField(
+            selectorID: field.selectorID,
+            label: "",
+            hint: field.hint,
+            error: field.error,
+            focusedOnAppear: field.focused,
+            text: text,
+            onEdit: { nextSeq, value in callbacks.change(field.selectorID, nextSeq, .text(value)) },
+            bare: true,
+            onTap: callbacks.tap
+        )
+        .frame(width: 168)
+        .padding(.horizontal, 4)
+        .accessibilityIdentifier("tag-field-input")
+        .background(DismissOnTapOutside(armed: armed) { callbacks.tap(closeSelectorID) })
+        .task {
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            armed = true
+        }
+    }
+}
+
+/// The field that stands where the add chip was: focused, its suggestion list under it, closing when focus leaves.
+private struct RoomTagInput: View {
+    let field: Centraid_Core_V1_RoomField
+    let closeSelectorID: String
+    let callbacks: RoomCallbacks
+    @State private var armed = false
+
+    var body: some View {
+        RoomFieldView(field: field, callbacks: callbacks)
+            .padding(.horizontal, -CentraidGeometry.pageMargin)
+            .accessibilityIdentifier("tag-field-input")
+            .background(DismissOnTapOutside(armed: armed && !closeSelectorID.isEmpty) {
+                callbacks.tap(closeSelectorID)
+            })
+            .task {
+                try? await Task.sleep(nanoseconds: 600_000_000)
+                armed = true
+            }
+    }
+}
+
+private struct DismissOnTapOutside: UIViewRepresentable {
+    let armed: Bool
+    let onClose: () -> Void
+
+    func makeUIView(context: Context) -> UIView { UIView() }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        context.coordinator.onClose = onClose
+        context.coordinator.armed = armed
+        context.coordinator.attach(to: view)
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var onClose: () -> Void = {}
+        var armed = false
+        private weak var window: UIWindow?
+        private weak var host: UIView?
+        private var recognizer: UITapGestureRecognizer?
+
+        func attach(to view: UIView) {
+            host = view
+            guard recognizer == nil, let window = view.window else { return }
+            let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+            tap.cancelsTouchesInView = false
+            tap.delegate = self
+            window.addGestureRecognizer(tap)
+            self.window = window
+            recognizer = tap
+        }
+
+        @objc private func tapped() { if armed { onClose() } }
+
+        func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard armed, let host else { return false }
+            return !host.convert(host.bounds, to: nil).contains(touch.location(in: nil))
+        }
+
+        func gestureRecognizer(
+            _ gesture: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+        ) -> Bool { true }
+
+        deinit { if let recognizer { window?.removeGestureRecognizer(recognizer) } }
     }
 }

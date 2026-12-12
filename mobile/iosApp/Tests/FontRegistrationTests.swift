@@ -149,8 +149,9 @@ final class FontRegistrationTests: XCTestCase {
     func testTheRampStillNamesTwoWeights() {
         for theme in [CentraidTokens.light, CentraidTokens.dark] {
             for (role, style) in theme.type {
+                let rungs = style.family == "code" ? [400, 500, 600] : [400, 600]
                 XCTAssertTrue(
-                    [400, 600].contains(style.weight),
+                    rungs.contains(style.weight),
                     "\(theme.scheme)/\(role): weight \(style.weight) is not a rung "
                         + "the design contract names"
                 )

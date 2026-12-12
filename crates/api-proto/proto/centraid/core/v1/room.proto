@@ -115,10 +115,7 @@ message RoomCrumb {
 // WHERE THIS VAULT STANDS, said under its name on Home. The words, the tone and the one verb are
 // finished here; the shell draws the mark, the dot and the verb in its own metrics.
 message RoomLockup {
-  // The vault's one-letter mark, upper-cased.
-  string initial = 1;
-  // The mark's colour: a party wheel key ("rose"). Empty draws the neutral card.
-  string hue_key = 2;
+  reserved 1, 2;
   // "Backed up 10 min ago", "Not backed up yet". Empty draws no line.
   string status = 3;
   // NEUTRAL is backed up or catching up, SEAM waits on the member, WARNING is urgent.
@@ -128,9 +125,15 @@ message RoomLockup {
   // Where a tap on the line goes (Backup). Empty when there is no line.
   string status_selector_id = 6;
   // Set once, the first time the vault's backup reads as acknowledged: the shell fills room B of the
-  // courtyard mark on screen (the setup card's), plays one success haptic, then sends this selector. The
-  // core never sets it again. Empty otherwise.
+  // lockup's courtyard mark, plays one success haptic, then sends this selector. The core never sets it
+  // again. Empty otherwise.
   string landed_selector_id = 7;
+  // The courtyard mark drawn as the lockup's mark: each room lit, half-filled, dashed (the next step) or
+  // unlit. A tap sends `courtyard_selector_id`, which opens the "Your courtyard" sheet.
+  CourtyardMark courtyard = 8;
+  // Said for the mark ("Your courtyard: Apps partly connected, Backups done, …").
+  string courtyard_label = 9;
+  string courtyard_selector_id = 10;
 }
 
 message RoomBack {
@@ -147,6 +150,8 @@ enum RoomKeyRole {
   ROOM_KEY_ROLE_TOOL = 2;
   ROOM_KEY_ROLE_MENU = 3;
   ROOM_KEY_ROLE_VERB = 4;
+  // A word on the header's glass plate, the same plate as the round keys (Edit).
+  ROOM_KEY_ROLE_WORD = 5;
 }
 
 message RoomKey {
@@ -320,6 +325,11 @@ message RoomTags {
   repeated RoomChip chips = 2;
   RoomAction add = 3;
   string a11y_label = 4;
+  // The field that stands where the dashed add chip was while the member is adding a tag: the chips
+  // stay, the field follows them with its suggestion list, Return or a pick adds and keeps it open.
+  RoomField input = 5;
+  // Tapped when the open field loses focus.
+  string close_selector_id = 6;
 }
 
 // CHAT'S CONVERSATION (`PartChatThread.dc.html`), a dedicated view: the member's words in ink
@@ -587,6 +597,9 @@ message RoomActions {
   bool stacked = 2;
   // Round glyph buttons with the label beneath, in a row; the action marked `primary` is filled.
   bool round = 3;
+  // One icon toolbar: the glyphs evenly spaced on one bar, a set one (`primary`) in the accent, the
+  // words kept for a screen reader.
+  bool toolbar = 4;
 }
 
 message RoomAction {
@@ -643,6 +656,8 @@ message RoomMenuItem {
   bool chevron = 9;
   // A figure at the row's end, before the chevron (Attachments: 2).
   string value = 10;
+  // The funnel menu's Filter item: a tap opens `RoomFilterMenu.filters` and sends nothing.
+  bool opens_filters = 11;
 }
 
 message RoomFilterMenu {
@@ -651,8 +666,11 @@ message RoomFilterMenu {
   string clear_selector_id = 3;
   // The active filters as one chip under the title; its remove clears them. Absent when not filtering.
   RoomChip chip = 60;
-  // The key's icon; empty draws the funnel (Photos' sort and filter key is the three lines).
-  string icon = 4;
+  reserved 4;
+  reserved "icon";
+  // The filters, drawn as an option sheet titled `filters.title` and opened from the menu's item marked
+  // `opens_filters`, or by the funnel itself when `menu` has no sections. Absent when the page has none.
+  RoomMenu filters = 5;
 }
 
 message RoomGlyph {
@@ -671,38 +689,27 @@ message RoomGlyph {
 message CourtyardMark {
   // Rooms drawn solid in their colour: bit 0 = A, bit 1 = B, bit 2 = C, bit 3 = D.
   uint32 lit = 1;
-  // Rooms drawn as a dashed outline in their colour: the step in hand.
+  // Rooms drawn as a dashed outline in their colour: the next step.
   uint32 coming = 2;
-  // Rooms in neither mask draw the neutral fill; with `outline` they draw a dashed neutral outline.
-  bool outline = 3;
+  reserved 3;
   // One room as a small vertical bar (a step's marker), not the whole mark. The room is the one bit set
-  // in `lit` or `coming`; with neither set it is the neutral dashed bar.
+  // in `lit`, `half` or `coming`; with none set it is the neutral bar.
   bool bar = 4;
-  // The room a `bar` is, when neither mask names it (bit as in `lit`).
+  // The room a `bar` is, when no mask names it (bit as in `lit`).
   uint32 room = 5;
+  // Rooms drawn half-filled: the neutral fill with the room's colour over its first half, clockwise
+  // (A's left, B's top, C's right, D's bottom). Rooms in no mask draw the neutral fill.
+  uint32 half = 6;
 }
 
-// Home's setup card: the mark fills one room per step, then the card settles closed once.
+// Home's day-one card: the courtyard mark and the next step ("Next: Connect your apps · 1 of 4"). Drawn
+// only while day one lasts; a tap sends `selector_id`, which opens the "Your courtyard" sheet.
 message RoomSetup {
   string title = 1;
   string body = 2;
   CourtyardMark mark = 3;
-  // Said for the mark ("Two of four rooms ready").
-  string mark_label = 4;
-  repeated RoomSetupStep steps = 5;
-  // Set once all four steps are done: the shell plays the card's settle (the rooms pulse once, the card
-  // folds away, 600 ms at most), then sends this selector. The core then never draws the card again.
-  string settle_selector_id = 6;
-}
-
-message RoomSetupStep {
-  CourtyardMark room = 1;
-  string title = 2;
-  // What the step holds once done ("Calendar, Photos, People"); empty while undone.
-  string detail = 3;
-  bool done = 4;
-  // A pill while undone ("Download", "Import"); absent when done or when the step has none.
-  RoomAction action = 5;
+  reserved 4, 5, 6;
+  string selector_id = 7;
 }
 
 message RoomThumb {
@@ -844,6 +851,8 @@ message RoomRow {
   // The title is drawn in the monospace face (a rule's match text).
   bool title_mono = 85;
   bool informational = 86;
+  // The row adds something to the list it closes (My lists' "Add list"): title and mark in the app's colour.
+  bool add = 87;
 }
 
 message RoomSection {
@@ -890,7 +899,7 @@ message RoomHero {
   repeated string lines = 4;
   repeated RoomChip chips = 5;
   RoomAction primary = 6;
-  RoomMenu menu = 7;
+  reserved 7;
   // The head and the facts block after it are one card; `noun` is its eyebrow in the app's colour.
   bool carded = 9;
 }
@@ -958,6 +967,8 @@ message RoomChoice {
   RoomChoiceStyle style = 3;
   bool multiple = 4;
   repeated RoomOption options = 5;
+  // A tile leading a menu choice drawn as a row of its own (Settings' Lock Locker).
+  RoomMark mark = 6;
 }
 
 enum RoomTextKind {
@@ -986,6 +997,8 @@ message RoomText {
   RoomNoteMentionSuggest suggest = 7;
   // Return taps this and keeps the keyboard up (Reminders' inline row: Return adds it and opens the next).
   string submit_selector_id = 8;
+  // Drawn as a row of the card it sits in: the label leads, the value follows on the same line.
+  bool row = 9;
 }
 
 message RoomMoney {
@@ -1020,6 +1033,8 @@ message RoomMoment {
 
 message RoomToggle {
   bool on = 1;
+  // Drawn as a row with a chevron that expands the fields after it, not as a switch.
+  bool disclosure = 2;
 }
 
 message RoomItemPick {
@@ -1082,6 +1097,8 @@ message RoomFieldGroup {
   string selector_id = 1;
   repeated RoomField fields = 2;
   string remove_selector_id = 3;
+  // The fields stand side by side in one row: the first at its own width, the last filling.
+  bool row = 4;
 }
 
 message RoomRepeat {
@@ -1129,6 +1146,8 @@ message RoomForm {
     RoomAutosave autosave = 3;
     RoomExplicitSave explicit = 4;
   }
+  // The first `lead` fields stand before the repeats, the rest after them; 0 puts every field first.
+  uint32 lead = 5;
 }
 
 message RoomFigure {
@@ -1197,6 +1216,8 @@ message RoomProse {
   string edit_selector_id = 6;
   // A footer count, centred under its list.
   bool centred = 7;
+  // An empty section's line: the row type in the meta colour, as an attachments list's "No attachments".
+  bool quiet = 8;
 }
 
 enum RoomRichLineKind {
@@ -1476,6 +1497,8 @@ message RoomAttachments {
   repeated RoomRow items = 2;
   RoomMenu add = 3;
   string next_page_selector_id = 4;
+  // The one quiet line when nothing is attached.
+  string empty = 5;
 }
 
 message RoomLinked {
@@ -1523,14 +1546,13 @@ message RoomOrigin {
 }
 
 // A GRID OF CATEGORY TILES: white cards two to a row, each with its icon in a list colour, count and
-// name, then an optional full-width bar (Reminders' smart lists and Completed; Locker's categories).
+// name (Reminders' smart lists; Locker's categories).
 // The colour is never an app's or a state's. Rust states the words, counts and hue keys; the shell
 // draws the tiles.
 message RoomCategoryGrid {
-  reserved 20;
-  reserved "card";
+  reserved 2, 20;
+  reserved "bar", "card";
   repeated RoomCategoryTile tiles = 1;
-  RoomCategoryTile bar = 2;
 }
 
 message RoomCategoryTile {
@@ -1541,8 +1563,8 @@ message RoomCategoryTile {
   // Icon and colour key ("blue", "raspberry", "graphite", "mustard").
   RoomGlyph glyph = 4;
   string a11y_label = 5;
-  // The bar's trailing word ("Logbook").
-  string trailing = 6;
+  reserved 6;
+  reserved "trailing";
 }
 
 enum RoomCalendarView {
@@ -1889,7 +1911,7 @@ message RoomNoteEditor {
   repeated RoomRichLine rich = 11;
   // The words alone, with no title line (a text document, whose name is its file's).
   bool body_only = 12;
-  // Context chips precede the title; actionable tag chips follow it.
+  // Context chips precede the title.
   repeated RoomChip chips = 13;
   // A star leads the line under the title.
   bool starred = 14;
@@ -1897,6 +1919,16 @@ message RoomNoteEditor {
   // called Packing list"), with the one key that makes it.
   string missing_label = 15;
   RoomAction missing_action = 16;
+  // The link's span in the body, in UTF-16 units with the end after its "]]": the bar shows only
+  // while the caret is inside it and no suggestion list is up.
+  uint32 missing_start = 17;
+  uint32 missing_end = 18;
+  // The note's tags after its title, with the inline field that adds one.
+  RoomTags tags = 19;
+  // The keys of the keyboard toolbar (checklist, text style, mention, tag), in order. The shell
+  // draws them in the shared capsule, adds the key that hides the keyboard, and applies each to the
+  // caret itself (`.../checklist`, `.../style`, `.../mention`, `.../tag`).
+  repeated RoomAction toolbar = 20;
 }
 
 enum RoomChartMark {

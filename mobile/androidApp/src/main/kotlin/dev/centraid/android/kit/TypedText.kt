@@ -62,4 +62,32 @@ class TypedText(initial: String) {
         last = value
         return value
     }
+
+    /**
+     * A field whose machine formats what is typed (a pairing code's capitals and hyphen): the text the
+     * field adopts, or `null`. An answer that is the typed text formatted is adopted; one that is an
+     * earlier, shorter state of it is a late echo and is kept out, so fast typing never loses a character.
+     */
+    fun answerFormatted(value: String, shown: String): String? {
+        val said = squashed(value)
+        val typed = squashed(shown)
+        if (said == typed) {
+            if (value == shown) return null
+            heard = value
+            last = value
+            return value
+        }
+        if (typed.startsWith(said)) return null
+        return answer(value, shown)
+    }
+
+    private fun squashed(text: String): String =
+        text.lowercase().mapNotNull { c ->
+            when (c) {
+                '-', ' ' -> null
+                'o' -> '0'
+                'i', 'l' -> '1'
+                else -> c
+            }
+        }.joinToString("")
 }

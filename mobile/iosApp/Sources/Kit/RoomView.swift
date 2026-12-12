@@ -100,11 +100,6 @@ struct RoomView: View {
 
     private var lockedUp: Bool { room.hasHeader && room.header.hasLockup }
 
-    private var hasSetupCard: Bool {
-        guard case .ready(let ready)? = room.state else { return false }
-        return ready.blocks.contains { if case .setup? = $0.kind { true } else { false } }
-    }
-
     /// A pushed page draws its title large at the top of its content, under the round back key, and
     /// scrolls it away with the content; a hero first (a person, a workout) is the title itself.
     private var titleInContent: Bool { room.kind == .pushedPage && room.hasHeader && !ownsChrome && !compactBar }
@@ -239,6 +234,7 @@ struct RoomView: View {
                 store.sendCanvas(instance: shown.instance, event: event)
             },
             photoPaths: { refs in await store.photoContentPaths(refs, instance: shown.instance) },
+            photoTilePaths: { refs in await store.photoContentPaths(refs, instance: shown.instance, tile: true) },
             videoPath: { ref in await store.photoVideoPath(ref, instance: shown.instance) },
             documentFile: { hash in await store.documentFile(hash) },
             photoScope: "\(store.photoContentScope.uuidString):\(shown.instance)"
@@ -306,10 +302,6 @@ struct RoomView: View {
             }
             roomBodyContent(readable: readable, search: searchResults)
                 .ignoresSafeArea(.container, edges: photoLibrary ? .bottom : [])
-            if !photoLibrary {
-                roomBottomChrome
-                    .readableColumn()
-                }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .overlay(alignment: .top) {
@@ -321,12 +313,12 @@ struct RoomView: View {
             }
         }
         .environment(\.proseCard, room.kind == .home)
-        .modifier(CourtyardLanding(selector: room.hasHeader && room.header.hasLockup ? room.header.lockup.landedSelectorID : "", hasCard: hasSetupCard, onTap: callbacks.tap))
+        .modifier(CourtyardLanding(selector: room.hasHeader && room.header.hasLockup ? room.header.lockup.landedSelectorID : "", onTap: callbacks.tap))
         .background((room.kind == .systemPlace || room.plainPage ? Surface.plainPage : Surface.page).ignoresSafeArea())
         .navigationTitle(largeRootTitleInContent || moreMenuPresented ? "" : room.header.title)
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
-        .toolbarBackground(photoLibrary ? .hidden : (largeLeadingTitle && !room.header.hasBack ? .visible : .automatic), for: .navigationBar)
+        .toolbarBackground(photoLibrary ? .hidden : .automatic, for: .navigationBar)
         .toolbarBackground(room.kind == .systemPlace || room.plainPage ? Surface.plainPage : Surface.page, for: .navigationBar)
         .toolbarColorScheme(photoLibrary ? .dark : nil, for: .navigationBar)
         .toolbar {
@@ -342,11 +334,11 @@ struct RoomView: View {
                 Color.clear.frame(height: 0).background(Surface.page.ignoresSafeArea(edges: .top))
             }
         }
+        // THE CONTENT SCROLLS UNDER THE BAND (#1284): the chrome is an inset, so a list ends a band's height
+        // above the foot and shows through the clear gaps around the band's glass, never a page-coloured strip.
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if photoLibrary {
-                roomBottomChrome
-                    .readableColumn()
-            }
+            roomBottomChrome
+                .readableColumn()
         }
         .accessibilityHidden(moreMenuPresented)
         .sheet(isPresented: $moreMenuPresented) {
@@ -554,14 +546,15 @@ struct RoomView: View {
         RoomTrailingKeys(
             keys: trailingKeys,
             onTap: callbacks.tap,
-            accessibilityHidden: moreMenuPresented
+            accessibilityHidden: moreMenuPresented,
+            roomScheme: scheme
         )
     }
 
     private var trailingKeys: [RoomTrailingKey] {
         if selecting {
             var keys: [RoomTrailingKey] = []
-            if room.selection.hasMore, !room.selection.iconBar {
+            if room.selection.hasMore {
                 keys.append(.key(Centraid_Core_V1_RoomKey.with {
                     $0.selectorID = room.selection.more.selectorID
                     $0.role = .menu
@@ -679,7 +672,9 @@ struct RoomView: View {
                         RoomBlockView(block: block, callbacks: callbacks)
                             .padding(.bottom, ruled ? 6 : 0)
                             .background {
-                                Surface.page.ignoresSafeArea(edges: .bottom)
+                                if !section.blocks.contains(where: { $0.actions.toolbar }) {
+                                    Surface.page.ignoresSafeArea(edges: .bottom)
+                                }
                             }
                             .overlay(alignment: .top) {
                                 if ruled { KitHairline(inset: 0) }
@@ -1071,6 +1066,7 @@ struct RoomTrailingKeys: ToolbarContent {
     let keys: [RoomTrailingKey]
     let onTap: (String) -> Void
     var accessibilityHidden = false
+    var roomScheme: ColorScheme = .light
     @Environment(\.overMedia) private var overMedia
 
     var body: some ToolbarContent {
@@ -1086,23 +1082,46 @@ struct RoomTrailingKeys: ToolbarContent {
     @ToolbarContentBuilder
     private func slot(_ index: Int) -> some ToolbarContent {
         if keys.indices.contains(index) {
-            ToolbarItem(placement: .primaryAction) {
-                Group {
-                    switch keys[index] {
-                    case .filter(let filter): RoomFilterButton(filter: filter, onTap: onTap)
-                    case .key(let key): RoomHeaderKeyView(key: key, onTap: onTap)
-                    }
+            if overMedia, #available(iOS 26, *) {
+                ToolbarItem(placement: .primaryAction) { mediaKey(keys[index]) }
+                    .sharedBackgroundVisibility(.hidden)
+            } else if overMedia {
+                ToolbarItem(placement: .primaryAction) { mediaKey(keys[index]) }
+            } else {
+                ToolbarItem(placement: .primaryAction) {
+                    face(keys[index])
+                        .padding(.horizontal, toolbarInset(for: keys[index]))
                 }
-                .mediaToolbarKey(overMedia)
-                .accessibilityHidden(accessibilityHidden)
-                .padding(.horizontal, toolbarInset(for: keys[index]))
             }
         }
     }
 
+    private func face(_ key: RoomTrailingKey) -> some View {
+        Group {
+            switch key {
+            case .filter(let filter): RoomFilterButton(filter: filter, onTap: onTap)
+            case .key(let key): RoomHeaderKeyView(key: key, onTap: onTap)
+            }
+        }
+        .accessibilityHidden(accessibilityHidden)
+    }
+
+    /// A KEY OVER A PHOTOGRAPH WEARS THE BAND'S PLATE (#1284): the bar is dark over the photo scrim, so
+    /// its own glass would be dark too and lose the key on a dark photo; the band's light plate, in the
+    /// room's own scheme, reads on any photo.
+    private func mediaKey(_ key: RoomTrailingKey) -> some View {
+        let word: Bool = if case .key(let item) = key, item.role == .verb || item.role == .word { true } else { false }
+        return face(key)
+            .environment(\.colorScheme, roomScheme)
+            .padding(.horizontal, word ? 8 : 0)
+            .frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
+            .bandGround(Capsule(), interactive: true)
+            .environment(\.colorScheme, roomScheme)
+    }
+
     private func toolbarInset(for key: RoomTrailingKey) -> CGFloat {
         guard #available(iOS 26, *) else { return 0 }
-        if case .key(let item) = key, item.role == .verb { return 0 }
+        if case .key(let item) = key, item.role == .verb || item.role == .word { return 0 }
         // The system adds four points per side to the glass outside the 44-point hit area.
         return -4
     }
@@ -1149,7 +1168,7 @@ struct RoomHeaderKeyView: View {
                 )
                 .disabled(!key.enabled)
             }
-        case .verb:
+        case .verb, .word:
             ToolbarVerb(label: key.label, identifier: key.selectorID) {
                 onTap(key.selectorID)
             }
@@ -1171,45 +1190,66 @@ struct RoomFilterButton: View {
     let onTap: (String) -> Void
 
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.overMedia) private var overMedia
+    @State private var menuOpen = false
+    @State private var sheetOpen = false
+    @State private var sheetAfterMenu = false
+
+    private var opensSheetItself: Bool { filter.hasFilters && filter.menu.sections.isEmpty }
 
     var body: some View {
-        Menu {
-            if filter.filtering, !filter.clearSelectorID_p.isEmpty {
-                Section {
-                    Button(KitWords.DISMISS) { onTap(filter.clearSelectorID_p) }
-                        .accessibilityIdentifier(filter.clearSelectorID_p)
-                }
-            }
-            if filter.hasMenu {
-                RoomMenuContent(menu: filter.menu, onTap: onTap)
-            }
+        Button {
+            if opensSheetItself { sheetOpen = true } else { menuOpen = true }
         } label: {
             CentraidIconView(
-                iconKey: filter.icon.isEmpty ? "Filter" : filter.icon,
-                tint: overMedia ? Color.white : Theme.color("text", scheme),
-                size: 18,
-                solid: filter.filtering
+                iconKey: "SortFilter",
+                tint: filter.filtering ? Theme.color("bg", scheme) : Theme.color("text", scheme),
+                size: 18
             )
+            .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
+            .background(Circle().fill(filter.filtering ? Theme.color("text", scheme) : Color.clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // ANCHORED UNDER ITS KEY (#1284): the system menu grew out of the key over the title in the
+        // same row; a popover with its arrow on top always opens below the bar.
+        .popover(isPresented: $menuOpen, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+            KitMenuList(menu: filter.menu) { item in
+                if item.opensFilters {
+                    sheetAfterMenu = true
+                    menuOpen = false
+                } else {
+                    menuOpen = false
+                    onTap(item.selectorID)
+                }
+            }
+            .presentationCompactAdaptation(.popover)
+        }
+        .onChange(of: menuOpen) { _, open in
+            if !open, sheetAfterMenu {
+                sheetAfterMenu = false
+                sheetOpen = true
+            }
+        }
+        .sheet(isPresented: $sheetOpen) {
+            OptionSheet(title: filter.filters.title) {
+                RoomMenuBlock(menu: filter.filters) { selector in
+                    if selector == filter.clearSelectorID_p { sheetOpen = false }
+                    onTap(selector)
+                }
+            }
+            .accessibilityIdentifier(filter.filters.selectorID)
         }
         .accessibilityIdentifier(filter.hasMenu ? filter.menu.selectorID : "room-filter-menu")
         .accessibilityLabel(filterAccessibilityLabel)
         .headerKeyTarget()
     }
 
-    /// The menu's section headings are core-authored and describe the choices
-    /// this control opens (for example, the calendar's view selector).
+    /// The headings Rust wrote for the menu and the sheet ("Filter, Sort"); the kit's word when there are none.
     var filterAccessibilityLabel: String {
-        let headings = filter.menu.sections
-            .map(\.heading)
-            .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        if !headings.isEmpty {
-            return headings.joined(separator: ", ")
-        }
-        return filter.menu.sections
-            .flatMap(\.items)
-            .first(where: { !$0.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })?
-            .label ?? KitWords.SELECT
+        let headings = (filter.hasFilters ? [filter.filters.title] : [])
+            + filter.menu.sections.map(\.heading)
+        let named = headings.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        return named.isEmpty ? KitWords.FILTER : named.joined(separator: ", ")
     }
 }
 
@@ -1346,10 +1386,10 @@ private struct RoomSelectionBar: View {
                 size: 20
             )
             .frame(width: 48, height: 48)
-            .bandGround(Circle(), solid: "bgElev")
         }
         .buttonStyle(.plain)
         .disabled(!action.enabled)
+        .bandGround(Circle(), solid: "bgElev")
         .accessibilityLabel(action.label)
         .accessibilityIdentifier(action.selectorID)
     }
@@ -1358,21 +1398,15 @@ private struct RoomSelectionBar: View {
     private var iconBar: some View {
         HStack {
             if let first = selection.actions.first { circle(first) }
-            Spacer(minLength: 8)
             Text(selection.label)
                 .kitType(.meta)
                 .kitStrong()
                 .foregroundStyle(Surface.ink)
                 .lineLimit(1)
-            Spacer(minLength: 8)
-            if selection.hasMore {
-                RoomMenuKey(menu: selection.more, onTap: onTap) {
-                    ToolbarIconFace(iconKey: "MoreHoriz")
-                }
-                .accessibilityLabel(KitWords.BAND_MORE)
-                .accessibilityIdentifier(selection.more.selectorID)
-                .headerKeyTarget()
-            }
+                .padding(.horizontal, 18)
+                .frame(minHeight: 48)
+                .bandGround(Capsule(), solid: "bgElev")
+                .frame(maxWidth: .infinity)
             if selection.actions.count > 1, let last = selection.actions.last { circle(last) }
         }
         .padding(.horizontal, BandMetrics.inset)
@@ -1464,14 +1498,10 @@ private struct RoomBandBar: View {
         }
     }
 
-    /// SCROLLED AWAY FROM THE NEWEST, THE BAND IS THE TAB KEY AND THE ZOOM SWITCH ALONE (the board's), so
-    /// "Months" has the width it needs; the keys come back at the foot.
-    private var zoomOnly: Bool { collapsed && zoom != nil }
-
     private var appBand: some View {
         BandGlassGroup(spacing: BandMetrics.groupSpacing) {
             HStack(spacing: BandMetrics.plateGap) {
-                if !band.homeSelectorID.isEmpty, !zoomOnly {
+                if !band.homeSelectorID.isEmpty {
                     BandKey(
                         iconKey: "Home",
                         spoken: KitWords.BAND_HOME,
@@ -1479,33 +1509,25 @@ private struct RoomBandBar: View {
                         action: { onTap(band.homeSelectorID) }
                     )
                 }
-                if collapsed, let current = band.tabs.first(where: { $0.selected }) ?? band.tabs.first {
-                    BandKey(
-                        iconKey: current.icon,
-                        spoken: current.label,
-                        identifier: current.selectorID,
-                        action: { onTap(current.selectorID) }
+                if collapsed, let zoom {
+                    KitSegmented(
+                        options: [
+                            (key: Centraid_Core_V1_RoomPhotoZoom.years, label: KitWords.PHOTO_YEARS),
+                            (key: Centraid_Core_V1_RoomPhotoZoom.months, label: KitWords.PHOTO_MONTHS),
+                            (key: Centraid_Core_V1_RoomPhotoZoom.all, label: KitWords.PHOTO_ALL),
+                        ],
+                        selected: zoom,
+                        identifier: "photo-grid-zoom",
+                        segmentID: { zoom, _ in
+                            switch zoom {
+                            case .years: return "years"
+                            case .months: return "months"
+                            case .all, .unspecified, .UNRECOGNIZED: return "all"
+                            }
+                        },
+                        onSelect: onZoom
                     )
-                    if let zoom {
-                        KitSegmented(
-                            options: [
-                                (key: Centraid_Core_V1_RoomPhotoZoom.years, label: KitWords.PHOTO_YEARS),
-                                (key: Centraid_Core_V1_RoomPhotoZoom.months, label: KitWords.PHOTO_MONTHS),
-                                (key: Centraid_Core_V1_RoomPhotoZoom.all, label: KitWords.PHOTO_ALL),
-                            ],
-                            selected: zoom,
-                            identifier: "photo-grid-zoom",
-                            segmentID: { zoom, _ in
-                                switch zoom {
-                                case .years: return "years"
-                                case .months: return "months"
-                                case .all, .unspecified, .UNRECOGNIZED: return "all"
-                                }
-                            },
-                            onSelect: onZoom
-                        )
-                        .frame(maxWidth: .infinity)
-                    }
+                    .frame(maxWidth: .infinity)
                 } else if !band.tabs.isEmpty || band.hasMore || !band.moreSelectorID.isEmpty {
                     HStack(spacing: BandMetrics.groupGutter) {
                         ForEach(folded ? band.tabs.filter(\.selected) : band.tabs, id: \.selectorID) { tab in
@@ -1531,7 +1553,7 @@ private struct RoomBandBar: View {
                     .frame(maxWidth: .infinity)
                     .bandGround(Capsule(), solid: "bgElev")
                 }
-                if !band.searchSelectorID.isEmpty, !zoomOnly {
+                if !band.searchSelectorID.isEmpty {
                     BandKey(
                         iconKey: "Search",
                         spoken: KitWords.SEARCH,
@@ -1812,32 +1834,6 @@ private struct RoomActionBarView: View {
     }
 }
 
-private struct PhotoStatusGround: UIViewRepresentable {
-    final class Ground: UIView {
-        private let strip = UIView()
-
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            guard let window else { return }
-            if strip.superview == nil {
-                strip.backgroundColor = UIColor(Surface.page)
-                addSubview(strip)
-            }
-            let edge = convert(CGPoint(x: 0, y: window.safeAreaInsets.top), from: window).y
-            strip.frame = CGRect(x: 0, y: 0, width: bounds.width, height: min(bounds.height, max(0, edge)))
-        }
-
-        override func safeAreaInsetsDidChange() {
-            super.safeAreaInsetsDidChange()
-            setNeedsLayout()
-        }
-    }
-
-    func makeUIView(context: Context) -> Ground { Ground() }
-    func updateUIView(_ view: Ground, context: Context) { view.setNeedsLayout() }
-}
-
-
 struct PhotoHeaderScrim: View {
     let subtitle: String
 
@@ -1848,7 +1844,6 @@ struct PhotoHeaderScrim: View {
                 VStack(spacing: 0) {
                     Surface.tile.opacity(0.7)
                         .frame(height: headerHeight + geometry.size.height)
-                        .overlay { PhotoStatusGround() }
                     LinearGradient(
                         colors: [Surface.tile.opacity(0.7), .clear],
                         startPoint: .top,

@@ -220,6 +220,14 @@ pub struct StagedDerivative {
     pub variant_of: String,
 }
 
+/// How large a surface draws a picture, which decides the derivative that stands in for an absent
+/// original: a tile takes the thumbnail, anything larger the preview.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PictureSize {
+    Full,
+    Tile,
+}
+
 /// Where one blob's bytes are, and how its reader reads them.
 ///
 /// At most one of [`Self::path`] and [`Self::os_ref`] is set: the bytes are in
@@ -733,20 +741,22 @@ impl Vault {
     /// may embed them. An id that is neither is a state, not a fault: "this item
     /// is not here".
     pub fn content_location(&self, id: &str) -> Result<BlobLocation> {
-        self.locate_item(id, false)
+        self.locate_item(id, None)
     }
 
     /// [`Self::content_location`] for a surface that draws a picture: when a
     /// photograph's own bytes are not on this device (a restore brings its
-    /// derivatives back before its original), its preview, poster or thumbnail
-    /// is answered in their place and named by [`BlobLocation::stand_in`]. A
-    /// reader that hands the bytes on (an export, a share) asks
-    /// [`Self::content_location`], which never answers a stand-in.
-    pub fn picture_location(&self, id: &str) -> Result<BlobLocation> {
-        self.locate_item(id, true)
+    /// derivatives back before its original), a derivative is answered in their
+    /// place and named by [`BlobLocation::stand_in`]: for a [`PictureSize::Full`]
+    /// its preview, else its poster, else its thumbnail; for a
+    /// [`PictureSize::Tile`] its thumbnail first. A reader that hands the bytes
+    /// on (an export, a share) asks [`Self::content_location`], which never
+    /// answers a stand-in.
+    pub fn picture_location(&self, id: &str, size: PictureSize) -> Result<BlobLocation> {
+        self.locate_item(id, Some(size))
     }
 
-    fn locate_item(&self, id: &str, picture: bool) -> Result<BlobLocation> {
+    fn locate_item(&self, id: &str, picture: Option<PictureSize>) -> Result<BlobLocation> {
         type Found = (
             Vec<u8>,
             String,
@@ -781,7 +791,9 @@ impl Vault {
                          JOIN derivative d ON d.blob = p.blob
                          JOIN blob b ON b.hash = d.out
                         WHERE ?3 AND p.id = ?1 AND d.variant IN ('preview', 'poster', 'thumb')
-                        ORDER BY CASE d.variant WHEN 'preview' THEN 0 WHEN 'poster' THEN 1 ELSE 2 END
+                        ORDER BY CASE d.variant
+                                   WHEN CASE WHEN ?4 THEN 'thumb' ELSE 'preview' END THEN 0
+                                   WHEN 'preview' THEN 1 WHEN 'poster' THEN 2 ELSE 3 END
                         LIMIT 1
                      )
                      SELECT f.hash, f.media_type, (SELECT size FROM blob WHERE hash = f.hash),
@@ -790,7 +802,8 @@ impl Vault {
                     rusqlite::params![
                         id_bytes,
                         hash_bytes.as_ref().map(<[u8; 32]>::as_slice),
-                        picture
+                        picture.is_some(),
+                        picture == Some(PictureSize::Tile)
                     ],
                     |row| {
                         Ok((

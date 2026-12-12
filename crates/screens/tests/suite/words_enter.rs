@@ -111,8 +111,8 @@ fn a_running_restore_lists_the_key_records_previews_and_photos_with_the_records_
         shown
             .courtyard
             .as_ref()
-            .map(|mark| (mark.lit, mark.coming, mark.outline)),
-        Some((1, 2, true)),
+            .map(|mark| (mark.lit, mark.coming, mark.half)),
+        Some((1, 2, 0)),
         "the recovery key is in, the records are coming back"
     );
     assert!(shown.progress.is_empty(), "the list says it from here");
@@ -357,7 +357,11 @@ fn the_grid_opens_empty_and_secure_with_the_pairing_codes_field_only_for_a_resto
     assert!(state.cells.iter().all(|c| c.mark == Mark::Empty as i32));
     assert_eq!(state.cells[4].prompt, "Word 5");
     assert_eq!(state.title, "Restore with your recovery key");
-    assert!(state.endpoint_label.starts_with("Paste the pairing code"));
+    assert!(
+        state
+            .endpoint_label
+            .starts_with("Type the 8-character code")
+    );
     assert_eq!(state.endpoint_placeholder, "Pairing code");
     assert!(!state.primary_enabled);
 
@@ -373,13 +377,13 @@ fn the_pairing_code_is_scanned_as_well_as_pasted_wherever_its_field_is_drawn() {
     let mut with_camera = open(routes::restore());
     with_camera.send_enter(K::Capability(wire::WordsScanCapability { camera: true }));
     let state = with_camera.enter();
-    assert_eq!(state.scan_label, "Scan QR code");
+    assert_eq!(state.scan_label, "Scan a QR code instead");
     assert!(state.scan_camera);
     assert_eq!(state.photo_label, "Choose a photo");
 
     // NO CAMERA: the same control opens the photo picker.
     let no_camera = open(routes::restore());
-    assert_eq!(no_camera.enter().scan_label, "Scan QR code");
+    assert_eq!(no_camera.enter().scan_label, "Scan a QR code instead");
     assert!(!no_camera.enter().scan_camera);
     assert_eq!(no_camera.enter().photo_label, "");
 
@@ -470,7 +474,7 @@ fn a_restore_waits_for_its_gateways_pairing_code_valid_words_alone_leave_the_con
         phone
             .enter()
             .endpoint_label
-            .starts_with("Paste the pairing code")
+            .starts_with("Type the 8-character code")
     );
     assert!(!phone.enter().primary_enabled);
     // A STRAY TAP ASKS NOTHING.
@@ -548,7 +552,7 @@ fn an_unreachable_gateway_or_an_empty_one_keeps_the_words_on_screen_with_the_sen
     let cases = [
         (
             restore_refused(wire::ErrorCode::PeerUnreachable),
-            "Couldn’t reach your backup device. Check it is on and connected, or paste a new pairing code.",
+            "Couldn’t reach your backup device. Check it is on and connected, or type a new code.",
         ),
         (
             restore_answer(&[], &[]),
@@ -608,7 +612,7 @@ fn an_older_backup_is_offered_and_taken_only_on_a_yes() {
         state.primary_label
     );
     assert!(state.primary_enabled);
-    assert_eq!(state.another_label, "Scan another QR code");
+    assert_eq!(state.another_label, "Type another code");
     assert_eq!(state.offer_rows.len(), 2);
     assert!(!state.offer_rows[0].opens && state.offer_rows[1].opens);
     assert_eq!(state.offer_rows[0].title, "Office Mac");
@@ -693,7 +697,11 @@ fn re_keying_done_says_the_words_are_back_and_nothing_to_key_offers_the_restore_
     );
     assert_eq!(state.primary_label, "Restore my vault");
     // THE OFFERED RESTORE DRAWS THE CODE'S FIELD AND WAITS FOR IT (#1080 A23).
-    assert!(state.endpoint_label.starts_with("Paste the pairing code"));
+    assert!(
+        state
+            .endpoint_label
+            .starts_with("Type the 8-character code")
+    );
     assert!(!state.primary_enabled);
     assert_eq!(state.cells[0].typed, "abandon");
     code(&mut none, CODE);
@@ -735,7 +743,7 @@ fn a_re_key_explains_itself_in_its_doors_words_pairings_lockers_and_a_restores_o
         ))
         .enter()
         .body,
-        "Type your recovery key and paste a pairing code from your backup device."
+        "Type your recovery key and the 8-character code from your backup device."
     );
     // THE DOOR IS KEPT THROUGH DONE: pairing's done points back at the gateway.
     let mut done = filled(routes::rekey_for_pairing(), None);
@@ -765,7 +773,11 @@ fn a_restore_opened_while_the_keychain_holds_a_seed_opens_without_the_grid() {
     let state = phone.enter();
     assert!(state.cells.is_empty() && !state.secure);
     assert_eq!(state.title, "Restore your vault");
-    assert!(state.endpoint_label.starts_with("Paste the pairing code"));
+    assert!(
+        state
+            .endpoint_label
+            .starts_with("Type the 8-character code")
+    );
     // NO CODE, NO RESTORE (#1080 A23).
     assert!(!state.primary_enabled);
     // With none held, it opens the grid.
@@ -909,7 +921,7 @@ fn a_restore_that_cannot_go_on_says_why_on_a_screen_of_its_own() {
             "No backup here will open",
             "This version of Centraid can’t open this backup. Another backup device may hold one that opens.",
             "Its newest backup won’t open.",
-            "Scan another QR code",
+            "Type another code",
         ),
         (
             restore_refused(wire::ErrorCode::BackupFromNewerBuild),
@@ -923,7 +935,7 @@ fn a_restore_that_cannot_go_on_says_why_on_a_screen_of_its_own() {
             "No backup here will open",
             "Your old phone has stopped, but this phone couldn’t finish restoring. Restore again to finish.",
             "Nothing was changed on this phone.",
-            "Scan another QR code",
+            "Type another code",
         ),
     ];
     for (done, title, body, detail, another) in cases {

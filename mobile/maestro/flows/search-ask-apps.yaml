@@ -11,7 +11,10 @@
 appId: dev.centraid.Centraid
 name: search-ask-apps
 ---
-- launchApp
+- evalScript: ${output.run = 'maestro-' + Date.now()}
+- launchApp:
+    arguments:
+      centraidUiTestRun: ${output.run}
 - tapOn:
     id: "band[-/]search"
 - tapOn:
@@ -31,7 +34,9 @@ name: search-ask-apps
 - assertNotVisible:
     id: "search/input/.*"
 # --- Locker: never ----------------------------------------------------------
-- launchApp
+- launchApp:
+    arguments:
+      centraidUiTestRun: ${output.run}
 - scrollUntilVisible:
     element:
       id: "tile/locker"

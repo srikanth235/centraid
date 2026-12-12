@@ -5,19 +5,39 @@ import androidx.compose.ui.text.input.OffsetMapping
 /** A run of the source drawn as something else: `[from, until)` shows as [shown]. */
 private class Swap(val from: Int, val until: Int, val shown: String)
 
+/** A checklist line whose `- [ ] ` is drawn as a round box: where it starts in the source, and whether it is done. */
+internal class NoteCheck(val from: Int, val checked: Boolean)
+
+/** The width the box takes in front of the line's words. */
+internal const val NOTE_CHECK_SLOT = "\u2003\u2003"
+
 private val CHECKLIST_MARK = Regex("(?m)^- \\[([ xX])] ")
-private val WIKI_BRACKETS = Regex("\\[\\[([^\\]\n]+)]]")
+private val HEADING_MARK = Regex("(?m)^#{1,3} ")
+private val WIKI = Regex("\\[\\[[^\\]\n]+]]")
+private val BOLD = Regex("\\*\\*[^*\n]+\\*\\*")
+private val CODE = Regex("`[^`\n]+`")
 
 /**
- * A note's markup as the editor shows it: a checklist mark is a round box and a link's brackets are
- * gone. The source is untouched; the mapping keeps the caret on the character it stands on.
+ * A note's markup as the editor shows it: a checklist mark is a round box, and every other mark
+ * (a link's brackets, a heading's `#`, bold's stars, code's ticks) is gone, until the caret is inside
+ * that token and its source shows to be edited. The source is untouched; the mapping keeps the caret
+ * on the character it stands on.
  */
-internal class NoteMarkup(val raw: String) : OffsetMapping {
+internal class NoteMarkup(val raw: String, private val caret: IntRange = -1..-1) : OffsetMapping {
+    private fun reaches(from: Int, until: Int) = caret.first <= until && caret.last >= from
+
+    private fun marks(token: Regex, width: Int) = token.findAll(raw).filter { !reaches(it.range.first, it.range.last + 1) }.flatMap {
+        sequenceOf(Swap(it.range.first, it.range.first + width, ""), Swap(it.range.last + 1 - width, it.range.last + 1, ""))
+    }
+
+    private val checklist = CHECKLIST_MARK.findAll(raw).filter { !(caret.first > it.range.first && caret.last < it.range.last + 1) }.toList()
+
+    val checks: List<NoteCheck> = checklist.map { NoteCheck(it.range.first, it.groupValues[1] != " ") }
+
     private val swaps: List<Swap> = (
-        CHECKLIST_MARK.findAll(raw).map { Swap(it.range.first, it.range.last + 1, if (it.groupValues[1] == " ") "○ " else "◉ ") } +
-            WIKI_BRACKETS.findAll(raw).flatMap {
-                sequenceOf(Swap(it.range.first, it.range.first + 2, ""), Swap(it.range.last - 1, it.range.last + 1, ""))
-            }
+        checklist.map { Swap(it.range.first, it.range.last + 1, NOTE_CHECK_SLOT) } +
+            HEADING_MARK.findAll(raw).filter { !reaches(it.range.first, it.range.last + 1) }.map { Swap(it.range.first, it.range.last + 1, "") } +
+            marks(WIKI, 2) + marks(BOLD, 2) + marks(CODE, 1)
         ).sortedBy { it.from }.toList()
 
     val shown: String = buildString {

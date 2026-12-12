@@ -173,16 +173,21 @@ pub fn add_menu(sel: &mut Sel) -> wire::RoomMenu {
         )
     };
     let photo = item(sel, "photo", shared::footer_add_photo(EN), "Image");
+    let camera = item(sel, "scan", shared::footer_camera(EN), "Camera");
     let file = item(sel, "file", shared::footer_add_file(EN), "Paperclip");
-    let scan = item(sel, "scan", shared::footer_scan(EN), "Camera");
     blocks::menu(
         "attach/add",
-        vec![
-            blocks::menu_section("", vec![photo, file]),
-            blocks::menu_section("", vec![scan]),
-        ],
+        vec![blocks::menu_section("", vec![photo, camera, file])],
         sel,
     )
+}
+
+/// A detail page's attachment tags: the + menu's three picks and the picker's answer.
+pub fn on(e: &mut Event<'_>, tag: &str, input: &Input, home: &str) -> Option<Outcome> {
+    if let Some(outcome) = handle(e, tag, input) {
+        return Some(outcome);
+    }
+    tag.strip_prefix("attach:").map(|kind| ask(kind, home))
 }
 
 fn valid_hash(hash: &str) -> bool {
@@ -247,15 +252,32 @@ mod tests {
     }
 
     #[test]
-    fn the_add_menu_leads_with_add_photo_and_add_file() {
+    fn the_add_menu_is_photos_camera_files_with_their_icons() {
         let menu = add_menu(&mut Sel::new());
-        let first: Vec<&str> = menu.sections[0]
+        assert_eq!(menu.sections.len(), 1);
+        let picks: Vec<(&str, &str)> = menu.sections[0]
             .items
             .iter()
-            .map(|item| item.label.as_str())
+            .map(|item| (item.label.as_str(), item.icon.as_str()))
             .collect();
-        assert_eq!(first, ["Add photo", "Add file"]);
-        assert_eq!(menu.sections[1].items[0].label, "Scan");
+        assert_eq!(
+            picks,
+            [
+                ("Photos", "Image"),
+                ("Camera", "Camera"),
+                ("Files", "Paperclip")
+            ]
+        );
+    }
+
+    #[test]
+    fn an_attachments_block_always_has_its_heading_and_says_none_when_empty() {
+        let empty = super::super::blocks::attachments(Vec::new(), None);
+        let Some(wire::room_block::Kind::Attachments(held)) = empty.kind else {
+            panic!("not attachments");
+        };
+        assert_eq!(held.heading, "Attachments");
+        assert_eq!(held.empty, "No attachments");
     }
 
     #[test]

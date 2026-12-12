@@ -254,6 +254,11 @@ impl Fields {
         self.by_name.get(name).map(TextField::value)
     }
 
+    /// Forgets the mentions picked in field `name`.
+    pub fn clear_pins(&mut self, name: &str) {
+        self.pins.remove(name);
+    }
+
     /// The values of `names`, `""` for one not asked for yet: what an editor compares with what
     /// it loaded to know whether the member changed anything.
     #[must_use]

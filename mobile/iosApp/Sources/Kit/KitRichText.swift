@@ -89,7 +89,6 @@ struct KitRichText: View {
             words(line)
                 .kitType(.row)
                 .foregroundStyle(line.done ? Surface.meta : Surface.ink)
-                .strikethrough(line.done, color: Surface.meta)
                 .accessibilityHidden(true)
         }
         .padding(.vertical, 6)

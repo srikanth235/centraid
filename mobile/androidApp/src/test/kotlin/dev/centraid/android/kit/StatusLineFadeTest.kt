@@ -13,4 +13,12 @@ class StatusLineFadeTest {
         assertFalse(statusLineFades(StatusKind.STATUS_KIND_UNSPECIFIED, screenReaderOn = false))
         assertFalse(statusLineFades(StatusKind.STATUS_KIND_UNSPECIFIED, screenReaderOn = true))
     }
+
+    @Test
+    fun aSwipeDownOrSidewaysDismissesAndANudgeOrAnUpwardDragDoesNot() {
+        assertTrue(statusLineSwipeDismisses(0f, 40f))
+        assertTrue(statusLineSwipeDismisses(-70f, 4f))
+        assertFalse(statusLineSwipeDismisses(10f, 12f))
+        assertFalse(statusLineSwipeDismisses(0f, -60f))
+    }
 }

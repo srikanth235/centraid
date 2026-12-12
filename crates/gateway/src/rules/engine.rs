@@ -267,7 +267,7 @@ impl<S: State> Gateway<S> {
         Ok(crate::rules::wire::CatalogView { version, agrees })
     }
 
-    /// The operator's `pair` verb: admit one new vault, once, for a day. At
+    /// The operator's `pair` verb: admit one new vault, once, for an hour. At
     /// most [`MAX_LIVE_SECRETS`] are live; minting one more drops the oldest.
     ///
     /// # Errors

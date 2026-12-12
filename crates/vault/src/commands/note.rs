@@ -43,7 +43,8 @@ use crate::commands::mention::{NAMED_BY, wikilinks};
 use rusqlite::OptionalExtension;
 
 use crate::commands::entity::{self, STALE_GUARD, home_refusal, lookup_live, with_rev};
-use crate::commands::tag::{ensure_concept, next_color, set_tagged};
+use crate::commands::inline_tag;
+use crate::commands::tag::set_tagged;
 use crate::commands::{
     CommandCondition, CommandCtx, CommandDefinition, Idempotency, arrival, deserialize_patch,
 };
@@ -289,6 +290,7 @@ pub fn found(ctx: &CommandCtx<'_, '_>, new: &Founding<'_>) -> Result<String> {
         ],
     )?;
     crate::commands::mention::stage_item_pins(ctx, &id, Kind::Note)?;
+    sync_tags(ctx, &id, new.body)?;
     Ok(id)
 }
 
@@ -325,7 +327,7 @@ fn create(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
 
 /// Set a note's words: the one path an edit takes.
 /// Returns whether the words changed.
-fn set_body(ctx: &CommandCtx<'_, '_>, id: &str, body: &str) -> Result<bool> {
+pub(crate) fn set_body(ctx: &CommandCtx<'_, '_>, id: &str, body: &str) -> Result<bool> {
     let id_bytes = crate::id::parse_id_bytes(id)?;
     let changed = ctx.connection().execute(
         "UPDATE note SET body = ?2 WHERE id = ?1 AND body <> ?2",
@@ -333,8 +335,91 @@ fn set_body(ctx: &CommandCtx<'_, '_>, id: &str, body: &str) -> Result<bool> {
     )?;
     if changed > 0 {
         sync_sort_title(ctx.connection(), id)?;
+        sync_tags(ctx, id, body)?;
     }
     Ok(changed > 0)
+}
+
+/// A note's tags are the `#tags` in its text: the `tagged` edges are made equal to them, a new
+/// word minted. A tag the text stops saying that nothing else wears
+/// goes with it, so a word typed letter by letter leaves no stubs behind.
+pub(crate) fn sync_tags(ctx: &CommandCtx<'_, '_>, id: &str, body: &str) -> Result<()> {
+    let wanted: Vec<(String, String)> = inline_tag::labels(body)
+        .into_iter()
+        .map(|label| (crate::model::fold_label(&label), label))
+        .collect();
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    let held: Vec<(String, String)> = ctx
+        .connection()
+        .prepare_cached(
+            "SELECT c.id, c.key FROM edge t JOIN grouping c ON c.id = t.to_id AND c.kind = 'tag'
+              WHERE t.from_id = ?1 AND t.rel = 'tagged'",
+        )?
+        .query_map([id_bytes], |row| {
+            Ok((crate::id::get_id(row, 0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    for (concept, key) in &held {
+        if !wanted.iter().any(|(wanted_key, _)| wanted_key == key) {
+            set_tagged(ctx, id, concept, false)?;
+            crate::commands::tag::prune_unworn(ctx, concept)?;
+        }
+    }
+    for (key, label) in &wanted {
+        if !held.iter().any(|(_, held_key)| held_key == key) {
+            let concept = crate::commands::tag::ensure_tag(ctx, label)?;
+            set_tagged(ctx, id, &concept, true)?;
+        }
+    }
+    Ok(())
+}
+
+/// The note `id`'s text follows a tag put on it or taken off it by hand (`tag.add`, `tag.remove`).
+pub(crate) fn follow_tag(ctx: &CommandCtx<'_, '_>, id: &str, label: &str, on: bool) -> Result<()> {
+    let id_bytes = crate::id::parse_id_bytes(id)?;
+    let body: Option<String> = ctx
+        .connection()
+        .query_row("SELECT body FROM note WHERE id = ?1", [id_bytes], |row| {
+            row.get(0)
+        })
+        .optional()?;
+    let Some(body) = body else { return Ok(()) };
+    let next = if on {
+        inline_tag::with_tag(&body, label)
+    } else {
+        inline_tag::retag(&body, label, None)
+    };
+    if set_body(ctx, id, &next)? {
+        ctx.touch(id)?;
+    }
+    Ok(())
+}
+
+/// Every note wearing tag `tag` has its `#label` written as `to` (or taken out when `to` is `None`):
+/// the words a rename, a merge or a delete of the tag changes in the notes that say it.
+pub(crate) fn retag_notes(
+    ctx: &CommandCtx<'_, '_>,
+    tag: &str,
+    label: &str,
+    to: Option<&str>,
+) -> Result<()> {
+    let tag_bytes = crate::id::parse_id_bytes(tag)?;
+    let notes: Vec<(String, String)> = ctx
+        .connection()
+        .prepare_cached(
+            "SELECT n.id, n.body FROM edge t JOIN note n ON n.id = t.from_id
+              WHERE t.to_id = ?1 AND t.rel = 'tagged'",
+        )?
+        .query_map([tag_bytes], |row| {
+            Ok((crate::id::get_id(row, 0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, body) in notes {
+        if set_body(ctx, &id, &inline_tag::retag(&body, label, to))? {
+            ctx.touch(&id)?;
+        }
+    }
+    Ok(())
 }
 
 /// A real saved change turns a teaching note into the member's content. No-op edits preserve its
@@ -1048,11 +1133,14 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
                 .query_row("SELECT date(?1) IS ?1", [day], |row| row.get(0))
                 .unwrap_or(false)
         });
+        let body = note.tags.iter().fold(note.body.clone(), |body, tag| {
+            inline_tag::with_tag(&body, tag)
+        });
         let id = found(
             ctx,
             &Founding {
                 title: &note.title,
-                body: &note.body,
+                body: &body,
                 notebook: notebook.as_deref(),
                 journal_on: day,
                 mood: day.and(note.mood.as_deref().map(str::trim)),
@@ -1061,22 +1149,6 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
                 ..Founding::default()
             },
         )?;
-        for tag in &note.tags {
-            let known: i64 = ctx.connection().query_row(
-                "SELECT COUNT(*) FROM grouping WHERE kind = ?1 AND key = ?2",
-                [Kind::Tag.as_str(), &crate::model::fold_label(tag)],
-                |row| row.get(0),
-            )?;
-            let concept = ensure_concept(ctx, Kind::Tag, tag)?;
-            if known == 0 {
-                let concept_bytes = crate::id::parse_id_bytes(&concept)?;
-                ctx.connection().execute(
-                    "UPDATE grouping SET color = ?2 WHERE id = ?1",
-                    rusqlite::params![concept_bytes, next_color(ctx)?],
-                )?;
-            }
-            set_tagged(ctx, &id, &concept, true)?;
-        }
         let mut attached = key
             .as_ref()
             .and_then(|key| assets.remove(key))

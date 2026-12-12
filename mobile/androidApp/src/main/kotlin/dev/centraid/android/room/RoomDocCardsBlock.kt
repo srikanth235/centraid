@@ -53,9 +53,9 @@ internal fun RoomDocCardsBlock(cards: RoomDocCards, onTap: (String) -> Unit, mod
     Column(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)
+            .padding(horizontal = if (LocalBlockInSection.current) 0.dp else KitGeometry.GUTTER, vertical = 8.dp)
             .testTag("block-doc-cards"),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         cards.cards.chunked(columns).forEach { line ->
@@ -78,14 +78,12 @@ private fun DocCard(card: RoomDocCard, onTap: (String) -> Unit, modifier: Modifi
     val menu = card.menu
     Column(
         modifier
-            .clip(shape).background(Surface.fill)
             .combinedClickable(
                 onClick = { onTap(card.selector_id) },
                 onLongClick = if (menu != null) ({ menuOpen = true }) else null,
             )
             .semantics { contentDescription = card.a11y_label }
-            .testTag(card.selector_id)
-            .padding(8.dp),
+            .testTag(card.selector_id),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Box(
@@ -134,6 +132,8 @@ private fun DocCard(card: RoomDocCard, onTap: (String) -> Unit, modifier: Modifi
             card.meta,
             style = kitTextStyle(KitType.Meta),
             color = Surface.meta,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
         if (menu != null) {
             RoomDropdownMenu(menu, expanded = menuOpen, onDismiss = { menuOpen = false }, onTap = { menuOpen = false; onTap(it) })

@@ -93,6 +93,34 @@ class PhotoGridLazyTest {
     }
 
     @Test
+    fun gridTilesAskForTheirThumbnailAndNeverThePreview() {
+        val tiles = (0 until 6).map { RoomPhotoTile(selector_id = "photo/$it", thumb = RoomThumb(ref = "p$it")) }
+        val tileRequests = mutableListOf<String>()
+        val pictureRequests = mutableListOf<String>()
+        val resolver = RoomPhotoContentResolver(
+            "room-scope",
+            tileResolver = { refs -> tileRequests.addAll(refs); emptyMap() },
+        ) { refs -> pictureRequests.addAll(refs); emptyMap() }
+        rule.setContent {
+            CompositionLocalProvider(LocalRoomPhotoContentResolver provides resolver) {
+                CentraidTheme(dark = false) {
+                    PhotoGridCanvas(
+                        grid = RoomPhotoGrid(sections = listOf(RoomPhotoSection(tiles = tiles))),
+                        onTap = {},
+                        onChange = {},
+                        onCanvas = {},
+                    )
+                }
+            }
+        }
+
+        rule.runOnIdle {
+            assertEquals((0 until 6).map { "p$it" }, tileRequests)
+            assertEquals(emptyList<String>(), pictureRequests)
+        }
+    }
+
+    @Test
     fun thumbnailsLookOnlyOneRowPastTheViewport() {
         assertEquals(IntRange.EMPTY, thumbnailRows(null, null, 10_000))
         assertEquals(0..5, thumbnailRows(0, 4, 10_000))

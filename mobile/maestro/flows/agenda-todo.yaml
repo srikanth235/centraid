@@ -1,7 +1,10 @@
 appId: dev.centraid.Centraid
 name: agenda-todo
 ---
-- launchApp
+- evalScript: ${output.run = 'maestro-' + Date.now()}
+- launchApp:
+    arguments:
+      centraidUiTestRun: ${output.run}
 - scrollUntilVisible:
     element:
       id: "tile/reminders"

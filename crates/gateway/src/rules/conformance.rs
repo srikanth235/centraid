@@ -1481,7 +1481,7 @@ async fn dead_secret<T: Target>(target: &mut T) -> Outcome {
     refused(
         pair_secret(target, &identity(1), secret).await,
         Code::Unauthorized,
-        "a secret a day old",
+        "a secret an hour old",
     )?;
     refused(
         pair_secret(target, &identity(1), Secret::from_bytes([0x77; 16])).await,

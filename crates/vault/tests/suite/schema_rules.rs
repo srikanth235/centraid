@@ -665,10 +665,9 @@ fn the_edge_trigger_joins_exactly_the_pairs_edge_shape_says_over_every_pair_of_k
 // ---------------------------------------------------------------------------------------------
 
 #[test]
-fn a_colour_is_a_palette_key_and_only_a_tag_wears_one() {
+fn a_collection_colour_is_a_palette_key_and_a_label_wears_none() {
     let w = World::new("rules_colours");
     let tag = w.entity(14, "tag", "t");
-    let cat = w.entity(15, "category", "c");
     let list = w.entity(16, "list", "l");
     w.refuses(&format!(
         "INSERT INTO grouping (is_label, id, kind) VALUES (1, {tag}, 'tag')"
@@ -677,13 +676,10 @@ fn a_colour_is_a_palette_key_and_only_a_tag_wears_one() {
         "INSERT INTO grouping (is_label, id, kind, key) VALUES (0, {list}, 'list', 't')"
     ));
     w.refuses(&format!(
-        "INSERT INTO grouping (is_label, id, kind, key, color) VALUES (1, {tag}, 'tag', 't', 'var(--c-rose)')"
-    ));
-    w.refuses(&format!(
-        "INSERT INTO grouping (is_label, id, kind, key, color) VALUES (1, {cat}, 'category', 'c', 'blue')"
+        "INSERT INTO grouping (is_label, id, kind, key, color) VALUES (1, {tag}, 'tag', 't', 'blue')"
     ));
     w.takes(&format!(
-        "INSERT INTO grouping (is_label, id, kind, key, color) VALUES (1, {tag}, 'tag', 't', 'blue')"
+        "INSERT INTO grouping (is_label, id, kind, key) VALUES (1, {tag}, 'tag', 't')"
     ));
     w.refuses(&format!(
         "INSERT INTO grouping (id, kind, color) VALUES ({list}, 'list', 'chartreuse')"

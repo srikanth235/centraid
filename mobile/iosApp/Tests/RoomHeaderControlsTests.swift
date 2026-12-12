@@ -59,6 +59,16 @@ final class RoomHeaderControlsTests: XCTestCase {
         assertTarget(size(button), "Room filter button")
     }
 
+    func testAFunnelWithOnlyFiltersIsNamedByItsSheet() {
+        let filter = Centraid_Core_V1_RoomFilterMenu.with { filter in
+            filter.menu = Centraid_Core_V1_RoomMenu.with { $0.selectorID = "photos-filter-menu" }
+            filter.filters = Centraid_Core_V1_RoomMenu.with { $0.title = "Filter"; $0.sheet = true }
+        }
+        let button = RoomFilterButton(filter: filter, onTap: { _ in })
+        XCTAssertEqual(button.filterAccessibilityLabel, "Filter")
+        assertTarget(size(button), "Room filter button")
+    }
+
     func testRoomBandMorePrefersItsMenuToItsAnchor() {
         let band = Centraid_Core_V1_RoomBand.with { band in
             band.moreSelectorID = "band/more"

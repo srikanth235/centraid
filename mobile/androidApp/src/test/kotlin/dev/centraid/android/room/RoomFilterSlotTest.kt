@@ -1,0 +1,75 @@
+package dev.centraid.android.room
+
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
+import centraid.core.v1.RoomFilterMenu
+import centraid.core.v1.RoomMenu
+import centraid.core.v1.RoomMenuItem
+import centraid.core.v1.RoomMenuSection
+import dev.centraid.android.theme.CentraidTheme
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** THE FUNNEL (#1284): a short kit menu, and the filters in their own sheet. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(qualifiers = "w411dp-h891dp-xhdpi", sdk = [34])
+class RoomFilterSlotTest {
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+
+    private val sheet = RoomMenu(
+        selector_id = "filter/sheet",
+        title = "Filter",
+        sheet = true,
+        sections = listOf(
+            RoomMenuSection(
+                heading = "Show",
+                items = listOf(RoomMenuItem(selector_id = "filter/starred", label = "Starred", enabled = true)),
+            ),
+        ),
+    )
+
+    private fun item(id: String, label: String, checked: Boolean = false, opens: Boolean = false) =
+        RoomMenuItem(selector_id = id, label = label, enabled = true, checked = checked, opens_filters = opens)
+
+    @Test
+    fun theMenuRowsAreKitRowsAndFilterOpensTheSheet() {
+        val tapped = mutableListOf<String>()
+        val filter = RoomFilterMenu(
+            menu = RoomMenu(
+                selector_id = "notes-filter-menu",
+                sections = listOf(
+                    RoomMenuSection(items = listOf(item("filter/select", "Select"))),
+                    RoomMenuSection(items = listOf(item("filter/open", "Filter", opens = true))),
+                    RoomMenuSection(heading = "Sort", items = listOf(item("sort/updated", "Recently updated", checked = true))),
+                ),
+            ),
+            filters = sheet,
+        )
+        rule.setContent { CentraidTheme(dark = false) { RoomFilterSlot(filter, onTap = { tapped += it }) } }
+
+        rule.onNodeWithTag("notes-filter-menu").performClick()
+        rule.onNodeWithTag("filter/select").assertHeightIsAtLeast(48.dp)
+        rule.onNodeWithTag("filter/open").performClick()
+        rule.onNodeWithTag("filter/starred").assertExists().performClick()
+        rule.runOnIdle { assertEquals(listOf("filter/starred"), tapped) }
+    }
+
+    @Test
+    fun aFunnelWithOnlyFiltersOpensTheSheetItself() {
+        val filter = RoomFilterMenu(menu = RoomMenu(selector_id = "photos-filter-menu"), filters = sheet)
+        rule.setContent { CentraidTheme(dark = false) { RoomFilterSlot(filter, onTap = {}) } }
+
+        rule.onNodeWithTag("photos-filter-menu").performClick()
+        rule.onNodeWithTag("filter/starred").assertExists()
+    }
+}

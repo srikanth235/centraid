@@ -287,8 +287,9 @@ fn header_of(out: &mut Out, header: &wire::RoomHeader) {
             2,
             "lockup",
             &[
-                ("", q(&lockup.initial)),
-                ("hue", q(&lockup.hue_key)),
+                ("courtyard", courtyard_of(lockup.courtyard.as_ref())),
+                ("said", q(&lockup.courtyard_label)),
+                ("open", sel(&lockup.courtyard_selector_id)),
                 ("status", q(&lockup.status)),
                 ("tone", tone),
                 ("verb", q(&lockup.status_verb)),
@@ -328,6 +329,9 @@ fn header_of(out: &mut Out, header: &wire::RoomHeader) {
         );
         if let Some(menu) = &filter.menu {
             menu_of(out, 3, menu);
+        }
+        if let Some(filters) = &filter.filters {
+            menu_of(out, 3, filters);
         }
     }
 }
@@ -390,6 +394,7 @@ fn menu_item_of(out: &mut Out, depth: usize, item: &wire::RoomMenuItem) {
             ("checked", flag(item.checked)),
             ("disabled", flag(!item.enabled && item.submenu.is_empty())),
             ("chevron", flag(item.chevron)),
+            ("opens_filters", flag(item.opens_filters)),
             ("", sel(&item.selector_id)),
         ],
     );
@@ -430,17 +435,17 @@ fn courtyard_of(mark: Option<&wire::CourtyardMark>) -> String {
     if mark.lit != 0 {
         parts.push(format!("lit:{}", rooms_of(mark.lit)));
     }
+    if mark.half != 0 {
+        parts.push(format!("half:{}", rooms_of(mark.half)));
+    }
     if mark.coming != 0 {
         parts.push(format!("coming:{}", rooms_of(mark.coming)));
     }
     if mark.bar {
         parts.push(format!(
             "bar:{}",
-            rooms_of(mark.room | mark.lit | mark.coming)
+            rooms_of(mark.room | mark.lit | mark.half | mark.coming)
         ));
-    }
-    if mark.outline {
-        parts.push("outline".to_owned());
     }
     if parts.is_empty() {
         "neutral".to_owned()
@@ -460,6 +465,9 @@ fn chips_of(chips: &[wire::RoomChip]) -> String {
             }
             if !chip.remove_selector_id.is_empty() {
                 let _ = write!(text, " x{}", sel(&chip.remove_selector_id));
+            }
+            if !chip.selector_id.is_empty() {
+                let _ = write!(text, " key{}", sel(&chip.selector_id));
             }
             text
         })
@@ -669,25 +677,9 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                     ("", q(&setup.title)),
                     ("body", q(&setup.body)),
                     ("mark", courtyard_of(setup.mark.as_ref())),
-                    ("label", q(&setup.mark_label)),
-                    ("settle", sel(&setup.settle_selector_id)),
+                    ("", sel(&setup.selector_id)),
                 ],
             );
-            for step in &setup.steps {
-                out.line(
-                    depth + 1,
-                    "step",
-                    &[
-                        ("", q(&step.title)),
-                        ("room", courtyard_of(step.room.as_ref())),
-                        ("detail", q(&step.detail)),
-                        ("done", set(step.done)),
-                    ],
-                );
-                if let Some(action) = &step.action {
-                    action_of(out, depth + 2, "action", action);
-                }
-            }
         }
         B::Hero(hero) => {
             out.line(
@@ -706,9 +698,6 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             }
             if let Some(primary) = &hero.primary {
                 action_of(out, depth + 1, "primary", primary);
-            }
-            if let Some(menu) = &hero.menu {
-                menu_of(out, depth + 1, menu);
             }
         }
         B::Section(section) => {
@@ -991,22 +980,16 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                 ],
             );
         }
-        B::Tags(tags) => {
+        B::Tags(tags) => tags_of(out, depth, tags),
+        B::Actions(pills) => {
             out.line(
                 depth,
-                "tags",
+                "actions",
                 &[
-                    ("", sel(&tags.selector_id)),
-                    ("", chips_of(&tags.chips)),
-                    ("a11y", q(&tags.a11y_label)),
+                    ("stacked", set(pills.stacked)),
+                    ("toolbar", set(pills.toolbar)),
                 ],
             );
-            if let Some(add) = &tags.add {
-                action_of(out, depth + 1, "add", add);
-            }
-        }
-        B::Actions(pills) => {
-            out.line(depth, "actions", &[("stacked", set(pills.stacked))]);
             for action in &pills.actions {
                 action_of(out, depth + 1, "pill", action);
             }
@@ -1418,7 +1401,7 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
         }
         B::CategoryGrid(smart) => {
             out.line(depth, "category_grid", &[]);
-            for list in smart.tiles.iter().chain(smart.bar.as_ref()) {
+            for list in smart.tiles.iter() {
                 let glyph = list.glyph.clone().unwrap_or_default();
                 out.line(
                     depth + 1,
@@ -1428,7 +1411,6 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
                         ("count", q(&list.count_label)),
                         ("sym", q(&glyph.symbol())),
                         ("hue", q(&glyph.hue_key)),
-                        ("trailing", q(&list.trailing)),
                         ("say", q(&list.a11y_label)),
                         ("", sel(&list.selector_id)),
                     ],
@@ -1559,6 +1541,9 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             }
             if let Some(suggest) = &editor.suggest {
                 suggest_of(out, depth + 1, suggest);
+            }
+            if let Some(tags) = &editor.tags {
+                tags_of(out, depth + 1, tags);
             }
             for asset in &editor.assets {
                 media_of(out, depth + 1, asset);
@@ -1751,6 +1736,25 @@ fn rich_of(out: &mut Out, depth: usize, lines: &[wire::RoomRichLine]) {
                 ],
             );
         }
+    }
+}
+
+fn tags_of(out: &mut Out, depth: usize, tags: &wire::RoomTags) {
+    out.line(
+        depth,
+        "tags",
+        &[
+            ("", sel(&tags.selector_id)),
+            ("", chips_of(&tags.chips)),
+            ("a11y", q(&tags.a11y_label)),
+            ("close", sel(&tags.close_selector_id)),
+        ],
+    );
+    if let Some(add) = &tags.add {
+        action_of(out, depth + 1, "add", add);
+    }
+    if let Some(input) = &tags.input {
+        field_of(out, depth + 1, input);
     }
 }
 

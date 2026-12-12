@@ -26,6 +26,19 @@ enum CourtyardRoom: Int, CaseIterable {
         }
     }
 
+    /// A top or bottom room is wide; its half runs along its width.
+    var isWide: Bool { self == .apps || self == .chat }
+
+    /// Where a half-filled room's colour sits: its first half, clockwise.
+    var halfAlignment: Alignment {
+        switch self {
+        case .apps: .leading
+        case .backups: .top
+        case .chat: .trailing
+        case .data: .bottom
+        }
+    }
+
     /// The direction a room slides in from, in grid units.
     var entry: CGSize {
         switch self {
@@ -44,52 +57,51 @@ enum CourtyardRoom: Int, CaseIterable {
 
 enum CourtyardRoomState: Equatable {
     case lit
+    case half
     case coming
     case unlit
-    case outlined
 }
 
 /// A `CourtyardMark` off the wire, with the rules for reading it in one place.
 struct CourtyardFace: Equatable {
     var lit: UInt32 = 0
+    var half: UInt32 = 0
     var coming: UInt32 = 0
-    var outline = false
     var bar = false
     var room: UInt32 = 0
 
     static let whole = CourtyardFace(lit: 0b1111)
 
-    init(lit: UInt32 = 0, coming: UInt32 = 0, outline: Bool = false, bar: Bool = false, room: UInt32 = 0) {
+    init(lit: UInt32 = 0, half: UInt32 = 0, coming: UInt32 = 0, bar: Bool = false, room: UInt32 = 0) {
         self.lit = lit
+        self.half = half
         self.coming = coming
-        self.outline = outline
         self.bar = bar
         self.room = room
     }
 
     init(_ wire: Centraid_Core_V1_CourtyardMark) {
-        self.init(lit: wire.lit, coming: wire.coming, outline: wire.outline, bar: wire.bar, room: wire.room)
+        self.init(lit: wire.lit, half: wire.half, coming: wire.coming, bar: wire.bar, room: wire.room)
     }
 
     func state(of room: CourtyardRoom) -> CourtyardRoomState {
         if lit & room.bit != 0 { return .lit }
+        if half & room.bit != 0 { return .half }
         if coming & room.bit != 0 { return .coming }
-        return outline ? .outlined : .unlit
+        return .unlit
     }
 
-    /// The room a bar marker is: the one named by `lit`, else `coming`, else `room`; nil is the neutral bar.
+    /// The room a bar marker is: the one named by `lit`, `half` or `coming`, else `room`; nil is the neutral bar.
     var barRoom: CourtyardRoom? {
-        for mask in [lit, coming, room] {
+        for mask in [lit, half, coming, room] {
             if let first = CourtyardRoom.rooms(in: mask).first { return first }
         }
         return nil
     }
 
     var barState: CourtyardRoomState {
-        guard let barRoom else { return .outlined }
-        if lit & barRoom.bit != 0 { return .lit }
-        if coming & barRoom.bit != 0 { return .coming }
-        return .outlined
+        guard let barRoom else { return .unlit }
+        return state(of: barRoom)
     }
 
     /// The rooms newly lit going from `old` to this face.
@@ -105,9 +117,6 @@ enum CourtyardTiming {
     static let launchStagger: Double = 0.06
     static let handoff: Double = 0.45
     static let fill: Double = 0.45
-    static let collapse: Double = 0.3
-    static let settlePulse: Double = 0.12
-    static let settleBeat: Double = 0.03
     static let doors: Double = 0.4
     static let loaderCycle: Double = 0.6
     static let breathCycle: Double = 0.6
@@ -119,12 +128,10 @@ enum CourtyardTiming {
 
     static var launchTotal: Double { launchRoom + launchStagger * Double(CourtyardRoom.allCases.count - 1) }
 
-    static var settleTotal: Double { settlePulse * 2 + settleBeat + collapse }
-
     static var riseTotal: Double { rise + riseStagger * Double(welcomeRows - 1) }
 
     static var all: [Double] {
-        [launchTotal, handoff, fill, settleTotal, doors, loaderCycle, breathCycle, snapBack, riseTotal]
+        [launchTotal, handoff, fill, doors, loaderCycle, breathCycle, snapBack, riseTotal]
     }
 }
 

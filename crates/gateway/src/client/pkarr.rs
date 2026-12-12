@@ -22,7 +22,7 @@ use crate::rules::discovery::{
     decode_base64url, encode_base64url, open_discovery_slot, seal_discovery_slot, slot_sign_seed,
 };
 use crate::rules::payload::PairPayload;
-use crate::rules::short_code::{ShortCode, ShortCodeError};
+use crate::rules::short_code::{ShortCode, ShortCodeError, hour_of};
 
 const SHORT_CODE_RECORD_NAME: &str = "_centraid-pair";
 const DISCOVERY_RECORD_NAME: &str = "_centraid-discovery";
@@ -213,6 +213,24 @@ pub fn parse_signed_packet_bytes(bytes: &[u8]) -> Result<SignedPacket, PkarrErro
         .map_err(|error| PkarrError::Packet(error.to_string()))
 }
 
+/// The UTC hour number now, by the system clock: what a code issued now is salted with.
+#[must_use]
+pub fn current_hour() -> u64 {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
+        });
+    hour_of(now)
+}
+
+/// The hours a phone tries, newest first: a code issued late in an hour is read early in the next.
+#[must_use]
+pub fn hours_to_try() -> [u64; 2] {
+    let now = current_hour();
+    [now, now.saturating_sub(1)]
+}
+
 /// Publish an encrypted [`PairPayload`] to Pkarr under `code`'s deterministic
 /// rendezvous keypair.
 ///
@@ -224,8 +242,23 @@ pub async fn publish_short_code(
     payload: &PairPayload,
     pkarr: &PkarrClient,
 ) -> Result<(), PkarrError> {
-    let sealed = code.seal_pair_payload(payload);
-    let seed = code.rendezvous_sign_seed();
+    publish_short_code_for_hour(code, payload, pkarr, current_hour()).await
+}
+
+/// [`publish_short_code`] salted with an explicit hour: a code issued in the hour before the phone
+/// reads it.
+///
+/// # Errors
+///
+/// [`PkarrError`] if packet construction or publishing fails.
+pub async fn publish_short_code_for_hour(
+    code: &ShortCode,
+    payload: &PairPayload,
+    pkarr: &PkarrClient,
+    hour: u64,
+) -> Result<(), PkarrError> {
+    let sealed = code.seal_pair_payload(payload, hour);
+    let seed = code.rendezvous_sign_seed(hour);
     let packet = build_txt_packet(&seed, SHORT_CODE_RECORD_NAME, &sealed, SHORT_CODE_TTL_SECS)?;
     pkarr
         .publish(&packet)
@@ -244,18 +277,25 @@ pub async fn resolve_short_code(
     code: &ShortCode,
     pkarr: &PkarrClient,
 ) -> Result<PairPayload, PkarrError> {
-    let keypair = Keypair::from_secret_key(&code.rendezvous_sign_seed());
-    let packet = match pkarr
-        .resolve(&keypair.public_key(), ResolvePolicy::NetworkOnly)
-        .await
-    {
-        Ok(packet) => packet,
-        Err(ResolveError::NotFound) => return Err(PkarrError::NotFound),
-        Err(error) => return Err(PkarrError::Resolve(error.to_string())),
-    };
-    let sealed = extract_txt_bytes(&packet, SHORT_CODE_RECORD_NAME)
-        .ok_or(ShortCodeError::MalformedEnvelope)?;
-    Ok(code.open_pair_payload(&sealed)?)
+    let mut last = PkarrError::NotFound;
+    for hour in hours_to_try() {
+        let keypair = Keypair::from_secret_key(&code.rendezvous_sign_seed(hour));
+        let packet = match pkarr
+            .resolve(&keypair.public_key(), ResolvePolicy::NetworkOnly)
+            .await
+        {
+            Ok(packet) => packet,
+            Err(ResolveError::NotFound) => continue,
+            Err(error) => {
+                last = PkarrError::Resolve(error.to_string());
+                continue;
+            }
+        };
+        let sealed = extract_txt_bytes(&packet, SHORT_CODE_RECORD_NAME)
+            .ok_or(ShortCodeError::MalformedEnvelope)?;
+        return Ok(code.open_pair_payload(&sealed, hour)?);
+    }
+    Err(last)
 }
 
 /// LAN fallback for `--relay off`: browse `_centraid-pair._udp.local.` for a
@@ -273,7 +313,7 @@ pub fn resolve_short_code_mdns(
     let receiver = daemon
         .browse(PAIR_MDNS_TYPE)
         .map_err(|error| PkarrError::Mdns(error.to_string()))?;
-    let target_pk = hex::encode(code.rendezvous_public_key());
+    let targets = hours_to_try().map(|hour| (hour, hex::encode(code.rendezvous_public_key(hour))));
     let deadline = std::time::Instant::now() + timeout;
     let mut found = None;
     while let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now()) {
@@ -283,9 +323,12 @@ pub fn resolve_short_code_mdns(
         match receiver.recv_timeout(remaining) {
             Ok(mdns_sd::ServiceEvent::ServiceResolved(info)) => {
                 let props = info.get_properties();
-                if props.get_property_val_str("pk") != Some(target_pk.as_str()) {
+                let Some((hour, _)) = targets
+                    .iter()
+                    .find(|(_, key)| props.get_property_val_str("pk") == Some(key.as_str()))
+                else {
                     continue;
-                }
+                };
                 let mut hex_data = String::new();
                 for idx in 0..32 {
                     let key = format!("d{idx}");
@@ -295,7 +338,7 @@ pub fn resolve_short_code_mdns(
                     }
                 }
                 if let Ok(sealed) = hex::decode(hex_data) {
-                    found = Some(code.open_pair_payload(&sealed)?);
+                    found = Some(code.open_pair_payload(&sealed, *hour)?);
                     break;
                 }
             }
@@ -463,16 +506,16 @@ mod tests {
             exp_ms: 1_800_000_000_000,
             label: Some("Home NAS".to_owned()),
         };
-        let sealed = code.seal_pair_payload(&payload);
+        let sealed = code.seal_pair_payload(&payload, 7);
         let packet = build_txt_packet(
-            &code.rendezvous_sign_seed(),
+            &code.rendezvous_sign_seed(7),
             SHORT_CODE_RECORD_NAME,
             &sealed,
             SHORT_CODE_TTL_SECS,
         )
         .expect("builds packet");
         let extracted = extract_txt_bytes(&packet, SHORT_CODE_RECORD_NAME).expect("extracts TXT");
-        assert_eq!(code.open_pair_payload(&extracted), Ok(payload));
+        assert_eq!(code.open_pair_payload(&extracted, 7), Ok(payload));
 
         let k_backup = [0x44; 32];
         let slot = DiscoverySlot {

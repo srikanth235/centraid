@@ -1,9 +1,10 @@
-//! Reminders' smart lists (`AndroidReminders.dc.html`, `Today.dc.html`): the four tiles and the
-//! Completed bar on the root, and Today's groups (main's `reminders/buckets.rs`).
+//! Reminders' smart lists (`AndroidReminders.dc.html`, `Today.dc.html`): the four tiles on the
+//! root, the Completed row under My Lists, and Today's groups (main's `reminders/buckets.rs`).
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::reminders::SmartCounts;
 
+use super::blocks;
 use super::selector::{Handler, Sel};
 use crate::strings::{Locale, fill, reminders as words};
 
@@ -58,7 +59,6 @@ fn tile(
             mark: None,
         }),
         a11y_label,
-        trailing: String::new(),
     }
 }
 
@@ -88,16 +88,27 @@ pub fn smart_lists(sel: &mut Sel, locale: Locale, counts: SmartCounts) -> wire::
             ("Star", "mustard"),
         ),
     ];
-    let mut completed = tile(sel, locale, "completed", None, ("Check", "graphite"));
-    completed.trailing = words::logbook(locale);
     wire::RoomBlock {
         kind: Some(wire::room_block::Kind::CategoryGrid(
-            wire::RoomCategoryGrid {
-                tiles: lists,
-                bar: Some(completed),
-            },
+            wire::RoomCategoryGrid { tiles: lists },
         )),
     }
+}
+
+#[must_use]
+pub fn completed_row(sel: &mut Sel, locale: Locale) -> wire::RoomBlock {
+    let row = blocks::row(
+        sel,
+        "smart/completed",
+        &label(locale, "completed"),
+        Handler::Open(format!("{SMART_PREFIX}completed")),
+    )
+    .mark(blocks::round_glyph_mark("Check", "graphite"))
+    .chevron()
+    .into_block();
+    blocks::section(sel, "section/completed", "")
+        .block(row)
+        .into_block()
 }
 
 /// Which of Today's groups a task due today falls in: its clock time cut at 12:00 and 18:00, or the
@@ -155,7 +166,7 @@ mod tests {
         let Some(wire::room_block::Kind::CategoryGrid(grid)) = block.kind else {
             panic!("the smart lists are a category grid");
         };
-        for tile in grid.tiles.iter().chain(grid.bar.as_ref()) {
+        for tile in grid.tiles.iter() {
             let hue = tile
                 .glyph
                 .as_ref()

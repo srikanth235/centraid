@@ -1,0 +1,71 @@
+//! Editing a person is a structured form: Cancel and Save, Save off until something changed,
+//! nothing written before Save, and one "Discard changes?" sheet when closed with changes.
+
+use centraid_domain::apps::entity as entity_reads;
+use centraid_domain::read::Args;
+use serde_json::json;
+
+use super::promise_support::{command, last, open, phone, read, rendered, send, tap, text_change};
+
+#[test]
+fn editing_a_person_saves_only_on_save_and_asks_before_discarding() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "person-edit");
+    let id = command(
+        &handle,
+        "person.add",
+        json!({ "title": "Priya Nair" }),
+        "add-priya",
+    )["id"]
+        .as_str()
+        .expect("the new person's id")
+        .to_owned();
+    let head = || {
+        read(
+            &handle,
+            &entity_reads::REVISION_HEAD,
+            &Args::new().text("id", &id),
+        )[0]
+        .seq
+    };
+    let before = head();
+
+    let form = open(&handle, &format!("person/{id}/edit"));
+    let text = rendered(&form);
+    assert!(
+        text.contains("explicit save=\"Save\"") && text.contains("cancel=\"Cancel\""),
+        "{text}"
+    );
+    assert!(text.contains("save_disabled"), "{text}");
+    assert!(!text.contains("\"Done\""), "{text}");
+
+    let changed = last(send(
+        &handle,
+        &form,
+        text_change("field/name", 1, "Priya Nair-Rao"),
+    ));
+    let text = rendered(&changed);
+    assert!(
+        !text.contains("save_disabled") && text.contains("dirty"),
+        "{text}"
+    );
+    assert_eq!(head(), before, "typing writes nothing before Save");
+
+    let sheet = last(send(&handle, &changed, tap("form/cancel")));
+    assert!(
+        rendered(&sheet).contains("Discard changes?"),
+        "{}",
+        rendered(&sheet)
+    );
+    send(&handle, &sheet, tap("confirm/yes"));
+    assert_eq!(head(), before, "a discarded edit writes nothing");
+
+    let form = open(&handle, &format!("person/{id}/edit"));
+    let changed = last(send(
+        &handle,
+        &form,
+        text_change("field/name", 1, "Priya Nair-Rao"),
+    ));
+    send(&handle, &changed, tap("form/save"));
+    assert!(head() > before, "Save writes the edit");
+}

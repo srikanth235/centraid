@@ -1,4 +1,4 @@
-//! "Lock Locker when I leave" (Immediately, or After 1 minute) and a relock that fails. A state
+//! "Lock Locker" (Immediately, or After 1 minute) and a relock that fails. A state
 //! test over an injected clock, with the Door standing in for Core's session.
 
 use std::sync::Mutex;

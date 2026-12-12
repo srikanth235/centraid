@@ -840,7 +840,7 @@ internal fun WordsPage(
 }
 
 @Composable
-internal fun WordsHead(title: String, lead: String, centered: Boolean = false) {
+internal fun WordsHead(title: String, lead: String, centered: Boolean = false, hero: Boolean = false) {
     val align = if (centered) TextAlign.Center else TextAlign.Start
     Column(
         Modifier.fillMaxWidth(),
@@ -850,7 +850,7 @@ internal fun WordsHead(title: String, lead: String, centered: Boolean = false) {
         if (title.isNotEmpty()) {
             Text(
                 title,
-                style = kitTextStyle(KitType.Title),
+                style = kitTextStyle(if (hero) KitType.Hero else KitType.Title),
                 color = Surface.ink,
                 textAlign = align,
                 modifier = Modifier.testTag("words-title").semantics { heading() },

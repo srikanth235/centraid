@@ -216,8 +216,44 @@ final class ShellModel: ObservableObject {
     /// member's data, and the one directory iOS promises not to evict is this one.
     /// The DIRECTORY is the roster (one directory per vault), and Rust reads it.
     static var vaultDirectory: String {
-        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].path
+        #if DEBUG
+        if let roster = uiTestRoster { return roster }
+        #endif
+        return FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].path
     }
+
+    #if DEBUG
+    /// A UI TEST'S OWN COPY OF THE VAULTS, IN A DEBUG BUILD ONLY.
+    ///
+    /// A UI test that types into an app must never leave rows in the member's vault. When the launch
+    /// names a run (`CENTRAID_UI_TEST_RUN` in the environment, or a Maestro flow's `centraidUiTestRun`
+    /// argument), the run's first launch clones the vaults into
+    /// a scratch roster, its relaunches reuse that copy, and the copies of earlier runs are removed.
+    private static let uiTestRoster: String? = {
+        let process = ProcessInfo.processInfo
+        let argument = process.arguments.firstIndex { $0 == "centraidUiTestRun" || $0 == "-centraidUiTestRun" }
+            .flatMap { process.arguments.indices.contains($0 + 1) ? process.arguments[$0 + 1] : nil }
+        guard let run = process.environment["CENTRAID_UI_TEST_RUN"] ?? argument, !run.isEmpty,
+              !run.contains("/"), !run.hasPrefix(".") else { return nil }
+        let files = FileManager.default
+        let runs = files.temporaryDirectory.appendingPathComponent("centraid-ui-test-runs", isDirectory: true)
+        let roster = runs.appendingPathComponent(run, isDirectory: true)
+        if files.fileExists(atPath: roster.path) { return roster.path }
+        for stale in (try? files.contentsOfDirectory(at: runs, includingPropertiesForKeys: nil)) ?? [] {
+            try? files.removeItem(at: stale)
+        }
+        do {
+            try files.createDirectory(at: roster, withIntermediateDirectories: true)
+            let documents = files.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            for item in try files.contentsOfDirectory(at: documents, includingPropertiesForKeys: nil) {
+                try files.copyItem(at: item, to: roster.appendingPathComponent(item.lastPathComponent))
+            }
+        } catch {
+            NSLog("centraid: the UI test's copy of the vaults failed: %@", String(describing: error))
+        }
+        return roster.path
+    }()
+    #endif
 
     /// THE DEMO VAULT'S SEED, HANDED TO A DEBUG BUILD AT LAUNCH (#1047 W2).
     ///

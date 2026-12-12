@@ -31,7 +31,6 @@ catalog! {
     plain sort_title = ("Title", "Title");
 
     plain section_starred = ("Starred", "Starred");
-    plain section_notes = ("Notes", "Notes");
     plain section_notebooks = ("Notebooks", "Notebooks");
     plain section_entries = ("Journal", "Journal");
     plain section_tags = ("Tags", "Tags");
@@ -48,7 +47,7 @@ catalog! {
     plain empty_journal_title = ("No journal entries yet", "No journal entries yet");
     plain empty_journal_body = ("A mood and a few lines about your day.", "A mood and a few lines about your day.");
     plain empty_tags_title = ("No tags yet", "No tags yet");
-    plain empty_tags_body = ("Open a note and choose Tags in its … menu, or select notes and choose Move or tag.", "Open a note and choose Tags in its … menu, or select notes and choose Move or tag.");
+    plain empty_tags_body = ("Open a note and choose Tags in its … menu, or select notes and choose Tag.", "Open a note and choose Tags in its … menu, or select notes and choose Tag.");
     plain empty_tags_action = ("Select notes to tag", "Select notes to tag");
     plain empty_tag_notes_title = ("No notes with this tag", "No notes with this tag");
     plain empty_tag_notes_body = ("Tag a note to see it here.", "Tag a note to see it here.");
@@ -90,7 +89,7 @@ catalog! {
     plain menu_star = ("Star", "Star");
     plain menu_unstar = ("Unstar", "Unstar");
     plain menu_rename = ("Rename", "Rename");
-    plain menu_merge = ("Merge", "Merge");
+    plain menu_merge = ("Merge into…", "Merge into…");
     plain menu_share = ("Share", "Share");
     plain menu_select = ("Select", "Select");
     plain menu_versions = ("History", "History");
@@ -166,15 +165,14 @@ catalog! {
     plain trash_notebook_empty_body = ("“{title}” moves to trash.", "“{title}” moves to trash.");
     plain trash_notebook_confirm = ("Move to trash", "Move to trash");
 
-    plain delete_tag_title = ("Delete tag?", "Delete tag?");
-    plain delete_tag_body = ("“{title}” comes off every note that has it. The notes stay. This cannot be undone.", "“{title}” comes off every note that has it. The notes stay. This cannot be undone.");
 
     plain merge_tag_title = ("Merge tag", "Merge tag");
     plain merge_pick_heading = ("Merge “{title}” into", "Merge “{title}” into");
     plain merge_empty_title = ("No other tags", "No other tags");
     plain merge_empty_body = ("Add another tag before merging.", "Add another tag before merging.");
     plain merge_confirm_title = ("Merge tags?", "Merge tags?");
-    plain merge_confirm_body = ("Everything tagged “{from}” moves to “{into}”, and “{from}” is erased. This cannot be undone.", "Everything tagged “{from}” moves to “{into}”, and “{from}” is erased. This cannot be undone.");
+    plain merge_confirm_body = ("#{into} already exists. Merge {notes} into #{into}?", "#{into} already exists. Merge {notes} into #{into}?");
+    plain tag_too_widely_worn = ("Too many things wear this tag to delete it at once.", "Too many things wear this tag to delete it at once.");
     plain merge_confirm_action = ("Merge tags", "Merge tags");
 
 }

@@ -109,9 +109,10 @@ message StatusLine {
   uint64 seq = 5;
 }
 
-// What a status line is, said by Rust so a view judges nothing. A done-line (an outcome with Undo)
-// fades a few seconds after it appears; any other line (a refusal, a failure, progress, or an outcome
-// with no Undo) stays until the member deals with it or leaves the page. UNSPECIFIED is the second.
+// What a status line is, said by Rust so a view judges nothing. A done-line (any confirmation, with
+// or without Undo) fades a few seconds after it appears; any other line (a refusal or a failure)
+// stays until the member swipes it away, acts on it or leaves the page. UNSPECIFIED is the second.
+// Every line, of either kind, is dismissed by a swipe.
 enum StatusKind {
   STATUS_KIND_UNSPECIFIED = 0;
   STATUS_KIND_DONE = 1;

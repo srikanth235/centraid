@@ -12,9 +12,9 @@ catalog! {
     plain settings_launcher_mono = ("Mono", "Mono");
     plain settings_launcher_note = ("The icon on your Home Screen. Your phone tells you when it changes.", "The icon on your Home Screen. Your phone tells you when it changes.");
     plain settings_launcher_refused = ("Couldn't save your app icon. Try again.", "Couldn't save your app icon. Try again.");
-    plain settings_appearance_note = ("System follows your phone. Text follows your phone's text size.", "System follows your phone. Text follows your phone's text size.");
+    plain settings_appearance_note = ("System follows your phone.", "System follows your phone.");
     plain settings_units = ("Units", "Units");
-    plain settings_units_phone = ("Phone's setting", "Phone's setting");
+    plain settings_units_phone = ("System", "System");
     plain settings_notifications = ("Notifications", "Notifications");
     plain settings_details = ("Show details on the lock screen", "Show details on the lock screen");
     plain settings_details_on = ("On", "On");
@@ -29,17 +29,21 @@ catalog! {
     plain settings_details_sample_event = ("Design review", "Design review");
     plain settings_details_sample_event_when = ("Today at 14:00 · Studio B", "Today at 14:00 · Studio B");
     plain settings_details_refused = ("Couldn't save that. Try again.", "Couldn't save that. Try again.");
-    plain settings_locker_lock = ("Lock Locker when I leave", "Lock Locker when I leave");
+    plain settings_locker = ("Locker", "Locker");
+    plain settings_locker_lock = ("Lock Locker", "Lock Locker");
     plain settings_locker_lock_now = ("Immediately", "Immediately");
     plain settings_locker_lock_minute = ("After 1 minute", "After 1 minute");
-    plain settings_locker_lock_note = ("Revealed values hide at once. Locker also locks after 5 idle minutes.", "Revealed values hide at once. Locker also locks after 5 idle minutes.");
+    plain settings_locker_lock_note = (
+        "Locker locks when you leave it, and after 5 minutes without use. Revealed values hide when it locks.",
+        "Locker locks when you leave it, and after 5 minutes without use. Revealed values hide when it locks."
+    );
     plain settings_locker_lock_refused = ("Couldn't save your Locker setting. Try again.", "Couldn't save your Locker setting. Try again.");
     plain settings_units_refused = ("Couldn't save your units. Try again.", "Couldn't save your units. Try again.");
     plain settings_rule_refused = ("Couldn't save your download settings. Try again.", "Couldn't save your download settings. Try again.");
     plain settings_appearance_refused = ("Couldn't save your appearance. Try again.", "Couldn't save your appearance. Try again.");
     plain settings_units_metric = ("Metric", "Metric");
     plain settings_units_imperial = ("Imperial", "Imperial");
-    plain settings_units_note = ("Distances, weights and temperatures. Phone's setting follows your region.", "Distances, weights and temperatures. Phone's setting follows your region.");
+    plain settings_units_note = ("Distances, weights and temperatures. System follows your region.", "Distances, weights and temperatures. System follows your region.");
     plain settings_download_settings = ("Download settings", "Download settings");
     plain settings_downloads = ("Downloads", "Downloads");
     plain settings_downloads_note = (

@@ -43,9 +43,6 @@ struct Laptop {
     phase: Phase,
     /// The pairing-code field: the 8-character short code.
     code: String,
-    /// The full pairing text, from its own field or a scan.
-    text: String,
-    text_open: bool,
     /// What the last attempt sent, kept so a grant round trip repeats it.
     source: Option<Source>,
     answer: Option<Answer>,
@@ -71,8 +68,6 @@ impl Default for Laptop {
         Self {
             phase: Phase::Unspecified,
             code: String::new(),
-            text: String::new(),
-            text_open: false,
             source: None,
             answer: None,
             secrets: VaultSecrets::default(),
@@ -119,9 +114,37 @@ fn code_of(typed: &str) -> Option<String> {
     }
 }
 
-/// The full pairing text is a JSON object; a pasted one belongs in its own field.
+/// THE CODE AS IT IS TYPED: upper case, `O` read as `0` and `I`/`L` as `1`, anything outside the
+/// Crockford alphabet dropped, at most 8 characters, a hyphen after the fourth. The core reads the
+/// same forgiveness (`ShortCode::parse`); this only keeps the field looking like `XXXX-XXXX`.
+fn code_shown(typed: &str) -> String {
+    let mut shown = String::with_capacity(9);
+    let mut count = 0;
+    for c in typed.chars().map(|c| c.to_ascii_uppercase()) {
+        let c = match c {
+            'O' => '0',
+            'I' | 'L' => '1',
+            other => other,
+        };
+        if !c.is_ascii_alphanumeric() || c == 'U' {
+            continue;
+        }
+        if count == 8 {
+            break;
+        }
+        if count == 4 {
+            shown.push('-');
+        }
+        shown.push(c);
+        count += 1;
+    }
+    shown
+}
+
+/// The full pairing text is a JSON object; a pasted one is paired at once.
 fn is_text(typed: &str) -> bool {
-    ticket_of(typed).starts_with('{')
+    let text = ticket_of(typed);
+    text.starts_with('{') && text.ends_with('}')
 }
 
 /// Whether the foreground vault can pair.
@@ -169,15 +192,7 @@ impl Laptop {
 
     fn pair(&mut self, ctx: &Ctx) {
         let locale = ctx.locale();
-        let text = ticket_of(&self.text);
-        let source = if !text.is_empty() {
-            if !text.starts_with('{') {
-                self.phase = Phase::Waiting;
-                self.notice = words::text_malformed(locale);
-                return;
-            }
-            Source::Text(text)
-        } else if self.code.trim().is_empty() {
+        let source = if self.code.trim().is_empty() {
             self.phase = Phase::Waiting;
             self.notice = words::empty(locale);
             return;
@@ -217,6 +232,8 @@ impl Laptop {
                     Refusal::Unreachable => words::unreachable(locale),
                     Refusal::NotACode => words::not_a_code(locale),
                     Refusal::NotTaken => words::not_taken(locale),
+                    Refusal::Expired => words::expired(locale),
+                    Refusal::NotFound => words::not_found(locale),
                     Refusal::Moved => words::moved(locale),
                 };
                 // A MOVED VAULT IS THE ONE REFUSAL NO SECOND ATTEMPT CHANGES:
@@ -224,6 +241,14 @@ impl Laptop {
                 // a fresh code, is answered the same way. The screen says so
                 // and offers nothing to retry.
                 self.barred = because == Refusal::Moved;
+                // A CODE THAT CANNOT WORK AGAIN IS CLEARED, so the field is ready for the new one;
+                // a code with a typo, or a gateway that was asleep, keeps what was typed.
+                if matches!(
+                    because,
+                    Refusal::Expired | Refusal::NotFound | Refusal::NotTaken
+                ) {
+                    self.code.clear();
+                }
                 Vec::new()
             }
             // A PAIRING WITH NOTHING TO COMPARE IS NOT ONE A MEMBER CAN CHECK,
@@ -237,7 +262,6 @@ impl Laptop {
                 } else {
                     self.phase = Phase::Paired;
                     self.code.clear();
-                    self.text.clear();
                     self.source = None;
                     // THE TOKEN IS KEPT IN THE DEVICE STORE (E12): the core holds it in memory only,
                     // so a process that dies after this would otherwise ask to pair again.
@@ -276,29 +300,19 @@ impl Laptop {
         }
     }
 
-    fn typed(&mut self, text: String) {
+    fn typed(&mut self, ctx: &Ctx, text: String) {
         if !self.waiting() {
             return;
         }
         self.phase = Phase::Waiting;
         self.notice.clear();
+        // A PASTED PAIRING TEXT IS A DELIBERATE ACT, like a scan: it pairs at once and never shows
+        // in the code field.
         if is_text(&text) {
-            self.text = text;
-            self.text_open = true;
             self.code.clear();
+            self.send(ctx, Source::Text(ticket_of(&text)));
         } else {
-            if !self.text_open {
-                self.text.clear();
-            }
-            self.code = text;
-        }
-    }
-
-    fn text_typed(&mut self, text: String) {
-        if self.waiting() {
-            self.phase = Phase::Waiting;
-            self.notice.clear();
-            self.text = text;
+            self.code = code_shown(&text);
         }
     }
 
@@ -312,9 +326,7 @@ impl Laptop {
             self.phase = Phase::Waiting;
             self.notice = words::photo_unread(ctx.locale());
         } else {
-            // A SCAN IS A DELIBERATE ACT: it pairs at once.
-            self.text = text;
-            self.send(ctx, Source::Text(ticket_of(&self.text)));
+            self.send(ctx, Source::Text(ticket_of(&text)));
         }
     }
 }
@@ -341,9 +353,7 @@ impl Screen for Laptop {
         match event.kind {
             Some(E::Appeared(_)) => self.assess(ctx),
             Some(E::PairLaptop(event)) => match event.kind {
-                Some(P::Typed(typed)) => self.typed(typed.text),
-                Some(P::TextTyped(typed)) => self.text_typed(typed.text),
-                Some(P::TextOpened(_)) if self.waiting() => self.text_open = true,
+                Some(P::Typed(typed)) => self.typed(ctx, typed.text),
                 // `ScanTapped` is an intent: the shell reads a code, and the
                 // machine moves only on what comes back.
                 Some(P::Scan(_)) if self.waiting() => {
@@ -425,7 +435,6 @@ impl Laptop {
         let phase = self.phase;
         let title = match phase {
             Phase::Paired => words::paired_title(locale),
-            Phase::Failed => words::failed_title(locale),
             // "Your words come first" only where words ARE the way out (the
             // re-key door); no vault keeps the screen's own title over its one
             // sentence.
@@ -446,12 +455,11 @@ impl Laptop {
         };
         let entering = matches!(phase, Phase::Waiting | Phase::Failed) && !barred;
         let primary = match phase {
-            Phase::Waiting => words::primary(locale),
+            Phase::Waiting | Phase::Failed if !barred => words::primary(locale),
             // THE ACTION THAT CAN SUCCEED, OR NONE (#1080 receipt, "for the
             // owner"): Try again under a refusal no retry changes is a key that
             // does nothing, so a barred refusal closes instead.
             Phase::Failed if barred => shared::kit_done(locale),
-            Phase::Failed => shared::kit_retry(locale),
             Phase::Paired | Phase::NeedsWords => shared::kit_done(locale),
             _ => String::new(),
         };
@@ -471,6 +479,12 @@ impl Laptop {
             phase: phase as i32,
             title,
             body,
+            after_command: if entering {
+                words::ask_after(locale)
+            } else {
+                String::new()
+            },
+            code_slots: if entering { 8 } else { 0 },
             payload: if entering {
                 self.code.clone()
             } else {
@@ -483,22 +497,6 @@ impl Laptop {
             },
             payload_placeholder: if entering {
                 words::code_example(locale)
-            } else {
-                String::new()
-            },
-            text: if entering && self.text_open {
-                self.text.clone()
-            } else {
-                String::new()
-            },
-            text_label: if entering && self.text_open {
-                words::text_label(locale)
-            } else {
-                String::new()
-            },
-            text_open: entering && self.text_open,
-            text_link_label: if entering && !self.text_open {
-                words::text_link(locale)
             } else {
                 String::new()
             },
@@ -519,7 +517,7 @@ impl Laptop {
             },
             notice: self.notice.clone(),
             primary_enabled: if entering {
-                !ticket_of(&self.text).is_empty() || !self.code.trim().is_empty()
+                code_of(&self.code).is_some()
             } else {
                 !primary.is_empty()
             },

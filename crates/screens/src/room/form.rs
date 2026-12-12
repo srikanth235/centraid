@@ -78,6 +78,7 @@ pub fn text_with_selector(sel: &mut Sel, fields: &mut Fields, entry: TextEntry<'
             chips: Vec::new(),
             suggest: None,
             submit_selector_id: String::new(),
+            row: false,
         }),
     )
 }
@@ -131,7 +132,28 @@ pub fn moment(sel: &mut Sel, name: &str, label: &str, mut moment: wire::RoomMome
 }
 
 pub fn toggle(sel: &mut Sel, name: &str, label: &str, on: bool) -> Field {
-    field(sel, name, label, I::Toggle(wire::RoomToggle { on }))
+    field(
+        sel,
+        name,
+        label,
+        I::Toggle(wire::RoomToggle {
+            on,
+            disclosure: false,
+        }),
+    )
+}
+
+/// A row with a chevron that opens (`on`) the fields after it in place.
+pub fn disclosure(sel: &mut Sel, name: &str, label: &str, on: bool) -> Field {
+    field(
+        sel,
+        name,
+        label,
+        I::Toggle(wire::RoomToggle {
+            on,
+            disclosure: true,
+        }),
+    )
 }
 
 pub fn choice(
@@ -155,6 +177,7 @@ pub fn choice(
             style: style as i32,
             multiple: false,
             options,
+            mark: None,
         }),
     )
 }
@@ -319,6 +342,16 @@ impl Field {
         self
     }
 
+    /// A card row: the label leads and the value (or `hint`) follows on its line.
+    #[must_use]
+    pub fn row(mut self, hint: &str) -> Self {
+        if let Some(I::Text(text)) = &mut self.0.input {
+            text.row = true;
+        }
+        self.0.hint = hint.to_owned();
+        self
+    }
+
     #[must_use]
     pub fn chip(mut self, chip: wire::RoomChip) -> Self {
         if let Some(I::Text(text)) = &mut self.0.input {
@@ -359,6 +392,20 @@ pub fn group(
         selector_id: sel.anchor(id),
         fields,
         remove_selector_id: sel.on(format!("{id}/remove"), remove),
+        row: false,
+    }
+}
+
+/// A group whose fields stand side by side in one row (a label menu, then its value).
+pub fn row_group(
+    id: &str,
+    fields: Vec<wire::RoomField>,
+    remove: Handler,
+    sel: &mut Sel,
+) -> wire::RoomFieldGroup {
+    wire::RoomFieldGroup {
+        row: true,
+        ..group(id, fields, remove, sel)
     }
 }
 
@@ -378,7 +425,7 @@ pub fn repeat(
             sel,
             &format!("{id}/add"),
             add_label,
-            "plus",
+            "Plus",
             add,
         )),
     }
@@ -421,8 +468,20 @@ pub struct Explicit<'a> {
     pub drafted: bool,
 }
 
-/// Cancel and Save.
+/// Cancel and Save. Save stays off until a field has changed (`dirty`), in every structured form.
 pub fn explicit(sel: &mut Sel, spec: Explicit<'_>) -> wire::RoomExplicitSave {
+    let save_enabled = spec.save_enabled && spec.dirty;
+    done(
+        sel,
+        Explicit {
+            save_enabled,
+            ..spec
+        },
+    )
+}
+
+/// A sheet's Done: on whenever the sheet says so, changed or not.
+pub fn done(sel: &mut Sel, spec: Explicit<'_>) -> wire::RoomExplicitSave {
     wire::RoomExplicitSave {
         save_label: spec.save_label.to_owned(),
         save_selector_id: sel.on("form/save", spec.save),
@@ -483,5 +542,41 @@ pub fn form(
             Save::Autosave(save) => Some(wire::room_form::Save::Autosave(save)),
             Save::Explicit(save) => Some(wire::room_form::Save::Explicit(save)),
         },
+        lead: 0,
     }))
+}
+
+/// `form` with its first `lead` fields before the repeats.
+#[must_use]
+pub fn lead(mut form: wire::RoomBlock, lead: usize) -> wire::RoomBlock {
+    if let Some(wire::room_block::Kind::Form(held)) = form.kind.as_mut() {
+        held.lead = u32::try_from(lead).unwrap_or(u32::MAX);
+    }
+    form
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(save_enabled: bool, dirty: bool) -> Explicit<'static> {
+        Explicit {
+            save_label: "Save",
+            save: Handler::Back,
+            cancel_label: "Cancel",
+            cancel: Handler::Back,
+            save_enabled,
+            dirty,
+            drafted: false,
+        }
+    }
+
+    #[test]
+    fn save_stays_off_until_a_field_changes_in_every_structured_form() {
+        let mut sel = Sel::new();
+        assert!(!explicit(&mut sel, spec(true, false)).save_enabled);
+        assert!(explicit(&mut sel, spec(true, true)).save_enabled);
+        assert!(!explicit(&mut sel, spec(false, true)).save_enabled);
+        assert!(done(&mut sel, spec(true, false)).save_enabled);
+    }
 }

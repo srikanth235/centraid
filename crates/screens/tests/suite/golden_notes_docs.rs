@@ -91,6 +91,15 @@ fn notes_journey_typed_words_survive_leaving_and_stale_saves_are_refused() {
         rendered(&list).contains("First line"),
         "the typed words are listed after leaving"
     );
+    let listed = rendered(&list);
+    assert!(
+        listed.contains("section #section/notes\n") || listed.contains("section #section/notes "),
+        "the notes follow in a section: {listed}"
+    );
+    assert!(
+        !listed.contains("section #section/notes \"Notes\""),
+        "the notes list never repeats the page title as a heading: {listed}"
+    );
     let reopened = rendered(&open(&handle, &key));
     assert!(
         reopened.contains("First line"),

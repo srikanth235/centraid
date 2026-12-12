@@ -44,6 +44,9 @@ message ContentRef {
   // their place and `ContentUrl.stand_in` names it. Unset for a caller that hands the bytes on (an
   // export, a share), which is never answered a stand-in.
   bool picture = 4;
+  // With `picture`: the picture is drawn small (a grid tile), so the thumbnail stands in first,
+  // then the preview, then the poster.
+  bool tile = 5;
 }
 
 message ContentUrlRequest {
@@ -82,7 +85,7 @@ message ContentUrl {
   // `CONTENT_SOURCE_OS_LIBRARY`.
   string os_ref = 21;
   // Empty when the answer is the item's own bytes; the derivative's variant (`preview`, `poster`,
-  // `thumb`) when a picture stands in for them (`ContentRef.picture`). A shell caches a stand-in as
+  // `thumb`) when a picture stands in for them (`ContentRef.picture`, `ContentRef.tile`). A shell caches a stand-in as
   // provisional and asks again, so the original replaces it once it lands.
   string stand_in = 22;
 }

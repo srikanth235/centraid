@@ -164,15 +164,6 @@ fn a_photo_form_is_the_photo_form_lookup() {
     );
 }
 
-#[test]
-fn a_label_colour_is_a_palette_key() {
-    let scratch = common::Scratch::empty("lookups_palette").expect("a vault");
-    let palette = words(&scratch, "SELECT code FROM vocab WHERE domain = 'palette'");
-    for color in centraid_vault::commands::tag::LABEL_COLORS {
-        assert!(palette.contains(color), "{color} is not a palette key");
-    }
-}
-
 // ---------------------------------------------------------------------------------------------
 // K1: a vault is founded with its index file
 // ---------------------------------------------------------------------------------------------
@@ -343,8 +334,8 @@ fn refused_by_the_foreign_key(scratch: &common::Scratch, sql: &str) {
 fn a_vocabulary_column_refuses_an_unknown_code_and_a_code_of_another_domain() {
     let scratch = common::Scratch::empty("lookups_vocab_fk").expect("a vault");
     for sql in [
-        "UPDATE grouping SET color = 'zebra'",
-        "UPDATE grouping SET color = 'notebook'",
+        "UPDATE grouping SET color = 'zebra' WHERE is_label = 0",
+        "UPDATE grouping SET color = 'notebook' WHERE is_label = 0",
     ] {
         refused_by_the_foreign_key(&scratch, sql);
     }

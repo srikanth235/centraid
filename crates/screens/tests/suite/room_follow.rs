@@ -1010,3 +1010,49 @@ fn a_followed_store_with_nothing_yet_opens_its_app_from_home() {
         "the tile opens Health"
     );
 }
+
+#[test]
+fn reminders_overview_ends_with_a_completed_row_and_says_logbook_nowhere() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    shell.open("reminders");
+    let text = shell.rendered();
+    assert!(!text.contains("Logbook"), "{text}");
+    assert!(!text.contains("trailing="), "{text}");
+    let lines: Vec<&str> = text.lines().collect();
+    let completed = lines
+        .iter()
+        .position(|line| line.contains("#smart/completed"))
+        .unwrap_or_else(|| panic!("no Completed row:\n{text}"));
+    assert!(lines[completed].trim_start().starts_with("row "), "{text}");
+    let after = lines[completed + 1..]
+        .iter()
+        .take_while(|line| line.starts_with("    "))
+        .count();
+    assert_eq!(after, 0, "Completed is the last block:\n{text}");
+    assert!(!text.contains("tile \"Completed\""), "{text}");
+}
+
+#[test]
+fn settings_gives_the_app_icon_its_own_section_and_locker_an_apple_style_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path());
+    let mut shell = Shell::new(&handle);
+    shell.open("settings");
+    let text = shell.rendered();
+    assert!(
+        text.contains("section #section/locker \"Locker\""),
+        "{text}"
+    );
+    assert!(text.contains("choice menu \"Lock Locker\""), "{text}");
+    assert!(
+        text.contains("Locker locks when you leave it, and after 5 minutes without use. Revealed values hide when it locks."),
+        "{text}"
+    );
+    assert!(
+        text.contains("prose \"System follows your phone.\""),
+        "{text}"
+    );
+    assert!(!text.contains("Text follows"), "{text}");
+}

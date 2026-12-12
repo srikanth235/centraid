@@ -417,6 +417,14 @@
       "x": 1410,
       "y": 30680
     },
+    "AppFrame.dc.html": {
+      "h": 1100,
+      "page": "rules",
+      "title": "App frame",
+      "w": 390,
+      "x": 3840,
+      "y": 0
+    },
     "AroundThis.dc.html": {
       "h": 844,
       "page": "light",
@@ -1649,6 +1657,22 @@
       "x": 2560,
       "y": 0
     },
+    "ConnectApps.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "1 · Connect your apps (onboarding)",
+      "w": 390,
+      "x": 0,
+      "y": 80000
+    },
+    "ConnectAppsDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "1 · Connect your apps (onboarding) · dark",
+      "w": 390,
+      "x": 0,
+      "y": 80000
+    },
     "Courtyard.dc.html": {
       "h": 1500,
       "page": "icon",
@@ -1664,6 +1688,22 @@
       "w": 1200,
       "x": 0,
       "y": 0
+    },
+    "CourtyardSheet.dc.html": {
+      "h": 1240,
+      "page": "light",
+      "title": "2 · Your courtyard (from the Home mark)",
+      "w": 390,
+      "x": 470,
+      "y": 80000
+    },
+    "CourtyardSheetDark.dc.html": {
+      "h": 1240,
+      "page": "dark",
+      "title": "2 · Your courtyard (from the Home mark) · dark",
+      "w": 390,
+      "x": 470,
+      "y": 80000
     },
     "CradlePalettes.dc.html": {
       "h": 980,
@@ -2023,6 +2063,22 @@
       "title": "2 · Filter and sort menu · dark",
       "w": 390,
       "x": 470,
+      "y": 17400
+    },
+    "FilterSheet.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "2 · Filter sheet",
+      "w": 390,
+      "x": 3760,
+      "y": 17400
+    },
+    "FilterSheetDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "2 · Filter sheet · dark",
+      "w": 390,
+      "x": 3760,
       "y": 17400
     },
     "FirstHome.dc.html": {
@@ -3548,7 +3604,7 @@
     "NoteMentionDocked.dc.html": {
       "h": 844,
       "page": "light",
-      "title": "2 · Mention, option A, docked list",
+      "title": "2 · A note, the @ list at the caret",
       "w": 390,
       "x": 5170,
       "y": 15080
@@ -3556,7 +3612,7 @@
     "NoteMentionDockedDark.dc.html": {
       "h": 844,
       "page": "dark",
-      "title": "2 · Mention, option A, docked list · dark",
+      "title": "2 · A note, the @ list at the caret · dark",
       "w": 390,
       "x": 5170,
       "y": 15080
@@ -3576,6 +3632,38 @@
       "w": 390,
       "x": 3760,
       "y": 29520
+    },
+    "NoteTagField.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "2 · A note, the inline tag field",
+      "w": 390,
+      "x": 6020,
+      "y": 15080
+    },
+    "NoteTagFieldDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "2 · A note, the inline tag field · dark",
+      "w": 390,
+      "x": 6020,
+      "y": 15080
+    },
+    "NoteTagSuggest.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "2 · A note, the # list at the caret",
+      "w": 390,
+      "x": 5600,
+      "y": 15080
+    },
+    "NoteTagSuggestDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "2 · A note, the # list at the caret · dark",
+      "w": 390,
+      "x": 5600,
+      "y": 15080
     },
     "NoteVersion.dc.html": {
       "h": 844,
@@ -3769,26 +3857,10 @@
       "x": 1880,
       "y": 11600
     },
-    "NotesTagDelete.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "4 · Delete tag, its confirm",
-      "w": 390,
-      "x": 4230,
-      "y": 11600
-    },
-    "NotesTagDeleteDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "4 · Delete tag, its confirm · dark",
-      "w": 390,
-      "x": 4230,
-      "y": 11600
-    },
     "NotesTagMenu.dc.html": {
       "h": 844,
       "page": "light",
-      "title": "4 · A tag, its menu with Delete tag",
+      "title": "4 · A tag, its menu: Rename, Merge, Delete tag at once",
       "w": 390,
       "x": 3760,
       "y": 11600
@@ -3796,9 +3868,41 @@
     "NotesTagMenuDark.dc.html": {
       "h": 844,
       "page": "dark",
-      "title": "4 · A tag, its menu with Delete tag · dark",
+      "title": "4 · A tag, its menu: Rename, Merge, Delete tag at once · dark",
       "w": 390,
       "x": 3760,
+      "y": 11600
+    },
+    "NotesTagMerge.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "4 · Rename onto an existing tag offers the merge",
+      "w": 390,
+      "x": 4230,
+      "y": 11600
+    },
+    "NotesTagMergeDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "4 · Rename onto an existing tag offers the merge · dark",
+      "w": 390,
+      "x": 4230,
+      "y": 11600
+    },
+    "NotesTags.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "4 · Tags with note counts, a row's menu",
+      "w": 390,
+      "x": 3290,
+      "y": 11600
+    },
+    "NotesTagsDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "4 · Tags with note counts, a row's menu · dark",
+      "w": 390,
+      "x": 3290,
       "y": 11600
     },
     "NotesTagsEmpty.dc.html": {
@@ -3884,7 +3988,7 @@
     "OrganizePicker.dc.html": {
       "h": 844,
       "page": "light",
-      "title": "2 · Move or tag selected items",
+      "title": "2 · Bulk tag, a half sheet with the inline field",
       "w": 390,
       "x": 1410,
       "y": 3480
@@ -3892,7 +3996,7 @@
     "OrganizePickerDark.dc.html": {
       "h": 844,
       "page": "dark",
-      "title": "2 · Move or tag selected items · dark",
+      "title": "2 · Bulk tag, a half sheet with the inline field · dark",
       "w": 390,
       "x": 1410,
       "y": 3480
@@ -3913,6 +4017,22 @@
       "x": 470,
       "y": 2320
     },
+    "PairDeviceFailed.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "2d · Pair, and the code did not work",
+      "w": 390,
+      "x": 3760,
+      "y": 2320
+    },
+    "PairDeviceFailedDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "2d · Pair, and the code did not work · dark",
+      "w": 390,
+      "x": 3760,
+      "y": 2320
+    },
     "PairDevicePaired.dc.html": {
       "h": 844,
       "page": "light",
@@ -3929,20 +4049,20 @@
       "x": 940,
       "y": 2320
     },
-    "PairDeviceText.dc.html": {
+    "PairDeviceScan.dc.html": {
       "h": 844,
       "page": "light",
-      "title": "2b · Pair with the full pairing text",
+      "title": "2c · Pair by scanning a QR code instead",
       "w": 390,
-      "x": 1880,
+      "x": 2820,
       "y": 2320
     },
-    "PairDeviceTextDark.dc.html": {
+    "PairDeviceScanDark.dc.html": {
       "h": 844,
       "page": "dark",
-      "title": "2b · Pair with the full pairing text · dark",
+      "title": "2c · Pair by scanning a QR code instead · dark",
       "w": 390,
-      "x": 1880,
+      "x": 2820,
       "y": 2320
     },
     "PartAttachments.dc.html": {
@@ -4170,7 +4290,7 @@
       "y": 960
     },
     "PartFilter.dc.html": {
-      "h": 800,
+      "h": 1200,
       "page": "parts",
       "title": "Part · Filter",
       "w": 390,
@@ -4178,7 +4298,7 @@
       "y": 2008
     },
     "PartFilterDark.dc.html": {
-      "h": 800,
+      "h": 1200,
       "page": "dark",
       "title": "Part · Filter · dark",
       "w": 390,
@@ -6928,6 +7048,7 @@
   "order": [
     "DesignRules.dc.html",
     "Decisions.dc.html",
+    "AppFrame.dc.html",
     "CodeMap.dc.html",
     "CradlePalettes.dc.html",
     "QuartersIcon.dc.html",
@@ -6937,6 +7058,8 @@
     "LaunchScreen.dc.html",
     "Welcome.dc.html",
     "HomeWidgets.dc.html",
+    "ConnectApps.dc.html",
+    "CourtyardSheet.dc.html",
     "BackupSettings.dc.html",
     "Chat.dc.html",
     "RecoveryKey.dc.html",
@@ -6950,7 +7073,8 @@
     "BackupKeyMove.dc.html",
     "BackupDevice.dc.html",
     "PairDevice.dc.html",
-    "PairDeviceText.dc.html",
+    "PairDeviceScan.dc.html",
+    "PairDeviceFailed.dc.html",
     "PairDevicePaired.dc.html",
     "BackupRunning.dc.html",
     "Calendar.dc.html",
@@ -7016,13 +7140,16 @@
     "NoteEditor.dc.html",
     "NoteMention.dc.html",
     "NoteMentionDocked.dc.html",
+    "NoteTagSuggest.dc.html",
+    "NoteTagField.dc.html",
     "NotesSearch.dc.html",
     "NotesSelection.dc.html",
     "NotesNotebooks.dc.html",
     "NotebookMenu.dc.html",
     "NotesTagsEmpty.dc.html",
+    "NotesTags.dc.html",
     "NotesTagMenu.dc.html",
-    "NotesTagDelete.dc.html",
+    "NotesTagMerge.dc.html",
     "UnlinkedMentions.dc.html",
     "PhotosLibrary.dc.html",
     "PhotoViewer.dc.html",
@@ -7046,6 +7173,7 @@
     "LockerExport.dc.html",
     "Search.dc.html",
     "FilterMenu.dc.html",
+    "FilterSheet.dc.html",
     "MoreMenu.dc.html",
     "Trash.dc.html",
     "LockScreen.dc.html",

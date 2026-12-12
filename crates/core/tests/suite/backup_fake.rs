@@ -217,6 +217,94 @@ fn a_gateway_put_back_to_an_earlier_copy_reads_as_rolled_back_until_it_takes_upl
     assert!(!row(&status(&phone)));
 }
 
+/// A gateway its operator froze (`centraid-gateway vault <id8> freeze`) refuses every write as
+/// `FROZEN`: the device reads as paused by whoever runs it, never as refusing the backup (#1273).
+#[test]
+fn a_gateway_its_operator_froze_reads_as_paused_and_not_as_refusing() {
+    use centraid_gateway::server::operator::{self, Verb};
+    let _guard = backup_memory_lock();
+    let runtime = runtime();
+    let data = tempfile::tempdir().expect("a directory");
+    let first = fake(&runtime, data.path(), Condition::Healthy);
+    let addr = first.gateway().addr;
+    let dir = tempfile::tempdir().expect("a directory");
+    let phone = phone(dir.path());
+    let id = pair_with(&phone, &first.mint_pairing().0.to_json())
+        .destination
+        .expect("a destination")
+        .gateway_id;
+    note(&phone, "Tides 0");
+    runtime.block_on(first.shutdown());
+    {
+        let clock: centraid_gateway::server::Clock = std::sync::Arc::new(|| {
+            i64::try_from(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .expect("after the epoch")
+                    .as_millis(),
+            )
+            .expect("fits")
+        });
+        let shared = centraid_gateway::server::Shared::open(data.path(), clock).expect("opens");
+        let pairings = shared
+            .rules(|gateway| gateway.pairings())
+            .expect("pairings");
+        let vault = pairings.first().expect("the phone's vault").vault.vault;
+        operator::run(&shared, &vault, Verb::Freeze, false).expect("freezes");
+    }
+    let mut options = Options::new(Condition::Healthy);
+    options.bind = addr;
+    let second = runtime
+        .block_on(Fake::start(data.path(), options, None))
+        .expect("starts again");
+
+    note(&phone, "Tides 1");
+    let row = status(&phone)
+        .destinations
+        .into_iter()
+        .find(|row| row.gateway_id == id)
+        .expect("the device");
+    assert_eq!(
+        row.reach_state,
+        wire::DestinationReach::Frozen as i32,
+        "{row:?}"
+    );
+    assert_ne!(row.reach, wire::WaitReason::RefusedOther as i32, "{row:?}");
+    runtime.block_on(second.shutdown());
+}
+
+/// A gateway that stopped answering keeps the time it last answered: a pass that finds it silent
+/// does not make it "Reached just now" (#1273).
+#[test]
+fn a_gateway_that_stops_answering_keeps_the_time_it_last_answered() {
+    let _guard = backup_memory_lock();
+    let runtime = runtime();
+    let data = tempfile::tempdir().expect("a directory");
+    let healthy = fake(&runtime, data.path(), Condition::Healthy);
+    let dir = tempfile::tempdir().expect("a directory");
+    let phone = phone(dir.path());
+    let id = pair_with(&phone, &healthy.mint_pairing().0.to_json())
+        .destination
+        .expect("a destination")
+        .gateway_id;
+    note(&phone, "Tides 0");
+    let seen = |phone: &centraid_core::Handle| {
+        status(phone)
+            .destinations
+            .into_iter()
+            .find(|row| row.gateway_id == id)
+            .expect("the device")
+            .last_seen_ms
+    };
+    let answered = seen(&phone);
+    assert!(answered > 0);
+    runtime.block_on(healthy.shutdown());
+    std::thread::sleep(std::time::Duration::from_millis(5));
+
+    note(&phone, "Tides 1");
+    assert_eq!(seen(&phone), answered);
+}
+
 /// `cargo xtask backup-fake restore-newer --words ...`: the newest root says a newer schema than
 /// this build writes, so the restore refuses with "from a newer build" and changes nothing.
 #[test]

@@ -204,6 +204,7 @@ impl PhotoEditor {
                     owner_type: "photo".to_owned(),
                     owner_id: photo.id.clone(),
                     picture: false,
+                    tile: false,
                 }],
             })),
         });
