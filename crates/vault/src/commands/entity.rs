@@ -935,6 +935,9 @@ pub(crate) fn purge_one(
             continue;
         };
         if !expanded {
+            if found.kind == Kind::Tag {
+                crate::commands::note::retag_notes(ctx, &current, &found.title, None)?;
+            }
             let children = purge_children(connection, &current, &found, None)?;
             stack.push((current, true));
             for child in children.into_iter().rev() {
@@ -1123,6 +1126,15 @@ fn pre_retitle(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     {
         return Ok(Some(sentence));
     }
+    if found.kind == Kind::Tag
+        && let Some(other) =
+            crate::commands::tag::find_concept(ctx.connection(), Kind::Tag, &title)?
+        && other != found.id
+    {
+        return Ok(Some(format!(
+            "there is already a tag called “{title}”: merge the two instead"
+        )));
+    }
     Ok(None)
 }
 
@@ -1142,6 +1154,14 @@ struct ByIdInput {
 /// Returns whether the title changed.
 pub(crate) fn rename(ctx: &CommandCtx<'_, '_>, id: &str, title: &str) -> Result<bool> {
     let id_bytes = crate::id::parse_id_bytes(id)?;
+    let was: Option<String> = ctx
+        .connection()
+        .query_row(
+            "SELECT title FROM entity WHERE id = ?1 AND kind = 'tag'",
+            [id_bytes],
+            |row| row.get(0),
+        )
+        .optional()?;
     let changed = ctx.connection().execute(
         "UPDATE entity SET title = ?2 WHERE id = ?1 AND title <> ?2",
         rusqlite::params![id_bytes, title],
@@ -1158,6 +1178,13 @@ pub(crate) fn rename(ctx: &CommandCtx<'_, '_>, id: &str, title: &str) -> Result<
         }
         if kind.as_deref() == Some(Kind::Note.as_str()) {
             crate::commands::note::sync_sort_title(ctx.connection(), id)?;
+        }
+        if let Some(was) = was {
+            ctx.connection().execute(
+                "UPDATE concept SET key = ?2 WHERE id = ?1",
+                rusqlite::params![id_bytes, crate::model::fold_label(title)],
+            )?;
+            crate::commands::note::retag_notes(ctx, id, &was, Some(title))?;
         }
         crate::commands::mention::pin_on_rename(ctx, id)?;
         crate::commands::mention::resolve_waiting(ctx, id)?;

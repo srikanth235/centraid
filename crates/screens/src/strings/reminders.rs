@@ -192,7 +192,6 @@ catalog! {
     plain row_time = ("Time", "Time");
     plain row_early = ("Early reminder", "Early reminder");
     plain row_star = ("Star", "Star");
-    plain row_tags = ("Tags", "Tags");
     plain date_overdue = ("{date} · overdue", "{date} · overdue");
     plain field_color = ("Color", "Color");
     plain field_icon = ("Icon", "Icon");

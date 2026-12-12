@@ -8,11 +8,12 @@ use centraid_domain::read::Args;
 use serde_json::json;
 
 use super::blocks;
-use super::form::{self, Explicit, Save};
+use super::form;
 use super::frame::room;
-use super::screen::{Build, Event, Input, Nav, Outcome, Registry, RoomScreen};
+use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::selector::{Act, Handler, Sel};
 use crate::strings::{Locale, shared};
+use centraid_vault::model::fold_label;
 
 const EN: Locale = Locale::En;
 const MAX_IDS: usize = centraid_domain::action::MAX_TARGETS;
@@ -50,6 +51,31 @@ pub fn route(ids: &[impl AsRef<str>]) -> String {
     )
 }
 
+/// The page that moves the selected items into a container.
+#[must_use]
+pub fn move_route(ids: &[impl AsRef<str>]) -> String {
+    format!(
+        "move-to/{}",
+        ids.iter()
+            .map(|id| id.as_ref())
+            .collect::<Vec<_>>()
+            .join(",")
+    )
+}
+
+/// The "Move to…" menu item for `ids`; a host adds it when its kind sits in a container.
+#[must_use]
+pub fn move_item(sel: &mut Sel, key: &str, ids: &[impl AsRef<str>]) -> wire::RoomMenuItem {
+    let mut item = blocks::menu_item(
+        sel,
+        key,
+        &shared::move_to_menu(EN),
+        Handler::Open(move_route(ids)),
+    );
+    item.icon = "Folder".to_owned();
+    item
+}
+
 fn parse_ids(path: &str) -> Option<Vec<String>> {
     let mut ids = Vec::new();
     let mut seen = BTreeSet::new();
@@ -72,33 +98,295 @@ fn parse_ids(path: &str) -> Option<Vec<String>> {
     (!ids.is_empty()).then_some(ids)
 }
 
-pub fn registry() -> Registry {
-    Registry::new().with(Box::new(|key| {
-        let route = key.strip_prefix("organize/")?;
-        if let Some(ids) = route.strip_suffix("/tag/new") {
-            return Some(Box::new(TagForm {
-                ids: parse_ids(ids)?,
-            }));
+const TAG_FIELD: &str = "tag-field";
+const TAG_OPEN: &str = "tag-open";
+const TAG_PICK: &str = "tag-field:add:";
+
+/// The tags `ids` all wear as chips, then either the dashed add chip or, while the member is adding,
+/// the inline field with its suggestion list. `always_open` keeps the field up (a page that exists
+/// to organise); otherwise the add chip opens it and a blur closes it.
+pub fn tag_block(
+    b: &mut Build<'_>,
+    ids: &[String],
+    always_open: bool,
+) -> Result<wire::RoomBlock, String> {
+    let mut worn: Option<Vec<(String, String)>> = None;
+    let mut some: Vec<(String, String)> = Vec::new();
+    for id in ids {
+        let rows = b
+            .run(&notes::NOTE_TAGS, &Args::new().text("id", id))
+            .map_err(|error| error.0)?
+            .rows;
+        let mine: Vec<(String, String)> = rows.into_iter().map(|tag| (tag.id, tag.title)).collect();
+        for tag in &mine {
+            if !some.contains(tag) {
+                some.push(tag.clone());
+            }
         }
-        Some(Box::new(Organizer {
-            ids: parse_ids(route)?,
-            loaded: BTreeMap::new(),
-            next: BTreeMap::new(),
-            expanded: BTreeSet::new(),
-        }))
-    }))
+        worn = Some(match worn {
+            None => mine,
+            Some(kept) => kept
+                .into_iter()
+                .filter(|(tag, _)| mine.iter().any(|(other, _)| other == tag))
+                .collect(),
+        });
+    }
+    let worn = worn.unwrap_or_default();
+    let partial: Vec<(String, String)> =
+        some.into_iter().filter(|tag| !worn.contains(tag)).collect();
+    let mut chips: Vec<wire::RoomChip> = worn
+        .iter()
+        .map(|(tag, title)| {
+            let mut chip = blocks::chip(&format!("#{title}"), wire::RoomTone::Neutral);
+            chip.remove_selector_id = b.sel.on(
+                format!("tag-field/{tag}/remove"),
+                Handler::Tag(format!("tag-field:remove:{title}")),
+            );
+            chip
+        })
+        .collect();
+    for (tag, title) in &partial {
+        let mut chip = blocks::chip(&format!("#{title}"), wire::RoomTone::Neutral);
+        chip.selector_id = b.sel.on(
+            format!("tag-field/{tag}/all"),
+            Handler::Tag(format!("tag-field:add:{title}")),
+        );
+        chips.push(chip);
+    }
+    let open = always_open || b.ui.fields.value(TAG_OPEN) == Some("1");
+    if !open {
+        let add = blocks::action(
+            &mut b.sel,
+            "tag-field/open",
+            &shared::add_tag(EN),
+            "Plus",
+            Handler::Tag("tag-field:open".to_owned()),
+        );
+        return Ok(blocks::tags(
+            &mut b.sel,
+            "tag-field",
+            chips,
+            Some(add),
+            &shared::add_tag(EN),
+        ));
+    }
+    let typed = typed_label(b.ui.fields.value(TAG_FIELD));
+    let skip: Vec<String> = worn.iter().map(|(_, title)| fold_label(title)).collect();
+    let sheet = super::mention::tag_sheet(b, typed, TAG_PICK, &skip);
+    let mut field = form::text(
+        &mut b.sel,
+        &mut b.ui.fields,
+        TAG_FIELD,
+        "",
+        wire::RoomTextKind::Line,
+        "",
+        120,
+    )
+    .hint(&shared::find_or_create_tag(EN))
+    .on_return(
+        &mut b.sel,
+        "tag-field/return",
+        Handler::Tag("tag-field:return".to_owned()),
+    )
+    .mentions(Some(sheet));
+    if !always_open {
+        field = field.focused();
+    }
+    let close = b.sel.on(
+        "tag-field/close",
+        Handler::Tag("tag-field:close".to_owned()),
+    );
+    Ok(blocks::tags_open(
+        &mut b.sel,
+        "tag-field",
+        chips,
+        field.build(),
+        if always_open { "" } else { &close },
+        &shared::add_tag(EN),
+    ))
 }
 
-struct Organizer {
+fn typed_label(value: Option<&str>) -> String {
+    value
+        .unwrap_or_default()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The inline tag field's own events: open, close, Return, a picked suggestion.
+pub fn tag_on(e: &mut Event<'_>, ids: &[String], tag: &str) -> Option<Outcome> {
+    let rest = tag.strip_prefix("tag-field:")?;
+    let label = match rest {
+        "open" => {
+            e.ui.fields.reset(TAG_OPEN, "1");
+            e.ui.fields.reset(TAG_FIELD, "");
+            return Some(Outcome::default());
+        }
+        "close" => {
+            e.ui.fields.reset(TAG_OPEN, "0");
+            return Some(Outcome::default());
+        }
+        "return" => typed_label(e.ui.fields.value(TAG_FIELD)),
+        other => {
+            if let Some(label) = other.strip_prefix("remove:") {
+                let act = Act::new("tag.remove", json!({ "ids": ids, "label": label }));
+                return Some(match e.door.act(&act) {
+                    Ok(done) => Outcome::done(&shared::tag_removed(EN), done.undo),
+                    Err(refused) => Outcome::refuse(&refused.0),
+                });
+            }
+            other.strip_prefix("add:")?.to_owned()
+        }
+    };
+    if label.is_empty() {
+        return Some(Outcome::default());
+    }
+    let act = Act::new("tag.add", json!({ "ids": ids, "label": label }));
+    Some(match e.door.act(&act) {
+        Ok(done) => {
+            if let Some(field) = e.ui.fields.get_mut(TAG_FIELD) {
+                field.set("");
+            }
+            Outcome::done(&done.sentence, done.undo)
+        }
+        Err(refused) => Outcome::refuse(&refused.0),
+    })
+}
+
+pub fn registry() -> Registry {
+    Registry::new()
+        .with(Box::new(|key| {
+            let route = key.strip_prefix("organize/")?;
+            Some(Box::new(TagSheet {
+                ids: parse_ids(route)?,
+                touched: None,
+                what: String::new(),
+            }))
+        }))
+        .with(Box::new(|key| {
+            let route = key.strip_prefix("move-to/")?;
+            Some(Box::new(MoveTo {
+                ids: parse_ids(route)?,
+                loaded: BTreeMap::new(),
+                next: BTreeMap::new(),
+                expanded: BTreeSet::new(),
+            }))
+        }))
+}
+
+struct MoveTo {
     ids: Vec<String>,
     loaded: BTreeMap<String, usize>,
     next: BTreeMap<String, String>,
     expanded: BTreeSet<String>,
 }
 
+struct TagSheet {
+    ids: Vec<String>,
+    touched: Option<bool>,
+    what: String,
+}
+
+impl RoomScreen for TagSheet {
+    fn key(&self) -> String {
+        route(&self.ids)
+    }
+
+    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        let mut nouns = BTreeSet::new();
+        for id in &self.ids {
+            if let Ok(answer) = b.run(&entity::META_BY_ID, &Args::new().text("id", id))
+                && let Some(meta) = answer.rows.into_iter().next()
+            {
+                nouns.insert(meta.kind);
+            }
+        }
+        let n = u64::try_from(self.ids.len()).unwrap_or(u64::MAX);
+        let plural = match nouns.iter().next() {
+            Some(kind) if nouns.len() == 1 => centraid_domain::KINDS
+                .iter()
+                .find(|decl| decl.id == kind)
+                .map(|decl| if n == 1 { decl.noun } else { decl.plural }),
+            _ => None,
+        };
+        self.what = format!(
+            "{n} {}",
+            plural.unwrap_or(if n == 1 { "item" } else { "items" })
+        );
+        let title = crate::strings::fill(&shared::tag_sheet_title(EN), &[("what", &self.what)]);
+        let mut content = Vec::new();
+        match tag_block(b, &self.ids, true) {
+            Ok(block) => content.push(block),
+            Err(error) => {
+                return room(wire::RoomKind::Sheet, &self.key())
+                    .title(&title)
+                    .failed(&mut b.sel, &error, &shared::kit_retry(EN))
+                    .build();
+            }
+        }
+        let done = shared::kit_done(EN);
+        let save = form::explicit(
+            &mut b.sel,
+            form::Explicit {
+                save_label: &done,
+                cancel_label: "",
+                save_enabled: true,
+                dirty: false,
+                drafted: false,
+                save: Handler::Tag("tag-sheet:done".to_owned()),
+                cancel: Handler::Tag("tag-sheet:done".to_owned()),
+            },
+        );
+        content.push(form::form(
+            Vec::new(),
+            Vec::new(),
+            form::Save::Explicit(save),
+        ));
+        room(wire::RoomKind::Sheet, &self.key())
+            .title(&title)
+            .back_to(
+                &mut b.sel,
+                &shared::kit_done(EN),
+                Handler::Tag("tag-sheet:done".to_owned()),
+            )
+            .ready(content)
+            .build()
+    }
+
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+        if tag == "tag-sheet:done" {
+            let mut out = Outcome {
+                nav: super::screen::Nav::Pop,
+                ..Outcome::default()
+            };
+            if self.touched.is_some() {
+                let said = crate::strings::fill(&shared::tagged_what(EN), &[("what", &self.what)]);
+                out.status = Outcome::done(&said, true).status;
+            }
+            return out;
+        }
+        let Some(outcome) = tag_on(e, &self.ids, tag) else {
+            return Outcome::default();
+        };
+        if outcome
+            .status
+            .as_ref()
+            .is_some_and(|status| !status.refused)
+        {
+            self.touched = Some(true);
+        }
+        outcome
+    }
+
+    fn quiet_status(&self) -> bool {
+        true
+    }
+}
+
 const FIRST_SHOWN: usize = 2;
 
-impl Organizer {
+impl MoveTo {
     fn fold(
         &self,
         sel: &mut Sel,
@@ -122,9 +410,9 @@ impl Organizer {
     }
 }
 
-impl RoomScreen for Organizer {
+impl RoomScreen for MoveTo {
     fn key(&self) -> String {
-        route(&self.ids)
+        move_route(&self.ids)
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
@@ -270,86 +558,8 @@ impl RoomScreen for Organizer {
             }
         }
 
-        if kinds.iter().all(|kind| can_tag(kind)) {
-            let mut args = Args::new();
-            let page_count = self.loaded.get("tags").copied().unwrap_or(1);
-            let mut cursor = None;
-            let mut tags = Vec::new();
-            for _ in 0..page_count {
-                if let Some(after) = cursor.clone() {
-                    args = Args::new().after(after);
-                }
-                let answer = match b.run(&notes::TAGS_PAGE, &args) {
-                    Ok(answer) => answer,
-                    Err(error) => {
-                        return room(wire::RoomKind::PushedPage, &self.key())
-                            .title(&shared::organize(EN))
-                            .back_from(b, &shared::back(EN))
-                            .failed(&mut b.sel, &error.0, &shared::kit_retry(EN))
-                            .build();
-                    }
-                };
-                cursor = answer.next;
-                tags.extend(answer.rows);
-                if cursor.is_none() {
-                    break;
-                }
-            }
-            if let Some(cursor) = cursor {
-                self.next.insert("tags".to_owned(), cursor);
-            }
-            let tag_rows: Vec<wire::RoomBlock> = tags
-                .into_iter()
-                .map(|tag| {
-                    let row = blocks::row(
-                        &mut b.sel,
-                        &format!("organize/tag/{}", tag.id),
-                        &tag.title,
-                        Handler::Act(Act::new(
-                            "tag.add",
-                            json!({ "ids": &self.ids, "label": tag.title }),
-                        )),
-                    );
-                    match tag.color.as_deref().filter(|color| !color.is_empty()) {
-                        Some(color) => row.mark(blocks::dot_mark(color)),
-                        None => row,
-                    }
-                    .chevron()
-                    .into_block()
-                })
-                .collect();
-            let mut tag_rows = self.fold(&mut b.sel, "tags", tag_rows);
-            if self.next.contains_key("tags") {
-                tag_rows.push(
-                    blocks::row(
-                        &mut b.sel,
-                        "organize/more/tags",
-                        &shared::kit_show_more(EN),
-                        Handler::Tag("more:tags".to_owned()),
-                    )
-                    .into_block(),
-                );
-            }
-            tag_rows.push(
-                blocks::row(
-                    &mut b.sel,
-                    "organize/tag/new",
-                    &shared::new_tag(EN),
-                    Handler::Open(format!("organize/{}/tag/new", self.ids.join(","))),
-                )
-                .mark(blocks::glyph_mark("Plus", ""))
-                .into_block(),
-            );
-            content.push(
-                blocks::section(&mut b.sel, "organize/tags", &shared::add_tag(EN))
-                    .style(wire::RoomSectionStyle::Eyebrow)
-                    .blocks(tag_rows)
-                    .into_block(),
-            );
-        }
-
         let title = if self.ids.len() == 1 {
-            shared::organize(EN)
+            shared::move_to_menu(EN)
         } else {
             shared::selected_count(EN, u64::try_from(self.ids.len()).unwrap_or(u64::MAX))
         };
@@ -371,72 +581,6 @@ impl RoomScreen for Organizer {
             *page_count = page_count.saturating_add(1);
         }
         Outcome::default()
-    }
-}
-
-struct TagForm {
-    ids: Vec<String>,
-}
-
-impl RoomScreen for TagForm {
-    fn key(&self) -> String {
-        format!("organize/{}/tag/new", self.ids.join(","))
-    }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let label = form::text(
-            &mut b.sel,
-            &mut b.ui.fields,
-            "label",
-            &shared::tag_name(EN),
-            wire::RoomTextKind::Line,
-            "",
-            120,
-        )
-        .focused()
-        .build();
-        let save = form::explicit(
-            &mut b.sel,
-            Explicit {
-                save_label: &shared::kit_save(EN),
-                save: Handler::Tag("organize:tag-save".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-                save_enabled: true,
-                dirty: false,
-                drafted: false,
-            },
-        );
-        room(wire::RoomKind::Editor, &self.key())
-            .title(&shared::new_tag_title(EN))
-            .back_from(b, &shared::organize(EN))
-            .ready(vec![form::form(
-                vec![label],
-                Vec::new(),
-                Save::Explicit(save),
-            )])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        if tag != "organize:tag-save" {
-            return Outcome::default();
-        }
-        let label = e.ui.fields.value("label").unwrap_or_default().trim();
-        if label.is_empty() {
-            return Outcome::refuse(&shared::write_refused(EN));
-        }
-        match e.door.act(&Act::new(
-            "tag.add",
-            json!({ "ids": &self.ids, "label": label }),
-        )) {
-            Ok(done) => {
-                let mut outcome = Outcome::done(&done.sentence, done.undo);
-                outcome.nav = Nav::Pop;
-                outcome
-            }
-            Err(refused) => Outcome::refuse(&refused.0),
-        }
     }
 }
 

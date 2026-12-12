@@ -330,6 +330,11 @@ pub trait RoomScreen: Send {
     /// Force sensitive screens to their closed state after a lifecycle relock failure.
     fn force_locked_wall(&mut self) {}
 
+    /// A sheet whose successes are said on the page it closes onto, never inside the sheet.
+    fn quiet_status(&self) -> bool {
+        false
+    }
+
     /// Drop transient, non-persisted values before this room is covered or left.
     fn clear_ephemeral(&mut self) {}
 

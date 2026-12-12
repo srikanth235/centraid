@@ -143,7 +143,14 @@ pub struct TagRow {
     pub id: String,
     pub title: String,
     pub key: String,
-    pub color: Option<String>,
+    /// The live items that wear it (read by the tag lists only; 0 elsewhere).
+    pub uses: i64,
+}
+
+/// An item wearing a tag, of any kind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WearerRow {
+    pub id: String,
 }
 
 impl TagRow {
@@ -152,7 +159,7 @@ impl TagRow {
             id: id(row, "id")?,
             title: row.get("title")?,
             key: row.get("key")?,
-            color: row.get("color")?,
+            uses: row.get("uses")?,
         })
     }
 }
@@ -384,12 +391,14 @@ pub const TAGS: Read<TagRow> = read(
     ReadDecl {
         name: "notes.tags",
         shape: Shape::BoundedChild,
-        sql: "SELECT c.id, e.title, c.key, c.color \
+        sql: "SELECT c.id, e.title, c.key, \
+                     (SELECT COUNT(*) FROM edge x JOIN entity w ON w.id = x.from_id \
+                       WHERE x.to_id = c.id AND x.rel = 'tagged' AND w.deleted_at IS NULL) AS uses \
               FROM concept c JOIN entity e ON e.id = c.id \
               WHERE c.kind = 'tag' AND e.deleted_at IS NULL \
               ORDER BY c.key ASC LIMIT 201",
         params: &[],
-        reads: &["concept", "entity"],
+        reads: &["concept", "entity", "edge"],
         across: &[],
         bound: 200,
         cursor: &[],
@@ -402,7 +411,7 @@ pub const TAGS_PAGE: Read<TagRow> = read(
     ReadDecl {
         name: "notes.tags_page",
         shape: Shape::PagedList,
-        sql: "SELECT c.id, e.title, c.key, c.color \
+        sql: "SELECT c.id, e.title, c.key, 0 AS uses \
               FROM concept c JOIN entity e ON e.id = c.id \
               WHERE c.kind = 'tag' AND e.deleted_at IS NULL \
                 AND (c.key, c.id) > (:after_key, :after_id) \
@@ -420,7 +429,7 @@ pub const TAG_BY_ID: Read<TagRow> = read(
     ReadDecl {
         name: "notes.tag_by_id",
         shape: Shape::ByKey,
-        sql: "SELECT concept.id, entity.title, concept.key, concept.color \
+        sql: "SELECT concept.id, entity.title, concept.key, 0 AS uses \
               FROM concept JOIN entity ON entity.id = concept.id \
               WHERE concept.id = :id AND concept.kind = 'tag' AND entity.deleted_at IS NULL",
         params: &[param("id", ParamTy::Id)],
@@ -430,6 +439,24 @@ pub const TAG_BY_ID: Read<TagRow> = read(
         cursor: &[],
     },
     TagRow::of,
+);
+
+/// Every live item wearing a tag, whatever its kind: what deleting the tag takes it off.
+pub const TAG_WEARERS: Read<WearerRow> = read(
+    ReadDecl {
+        name: "notes.tag_wearers",
+        shape: Shape::BoundedChild,
+        sql: "SELECT e.id \
+              FROM edge x JOIN entity e ON e.id = x.from_id \
+              WHERE x.to_id = :tag AND x.rel = 'tagged' AND e.deleted_at IS NULL \
+              ORDER BY x.from_id ASC LIMIT 201",
+        params: &[param("tag", ParamTy::Id)],
+        reads: &["edge", "entity"],
+        across: &[],
+        bound: 200,
+        cursor: &[],
+    },
+    |row| Ok(WearerRow { id: id(row, "id")? }),
 );
 
 pub const BY_TAG: Read<NoteRow> = read(
@@ -456,7 +483,7 @@ pub const NOTE_TAGS: Read<TagRow> = read(
     ReadDecl {
         name: "notes.note_tags",
         shape: Shape::BoundedChild,
-        sql: "SELECT c.id, e.title, c.key, c.color \
+        sql: "SELECT c.id, e.title, c.key, 0 AS uses \
               FROM edge x JOIN concept c ON c.id = x.to_id JOIN entity e ON e.id = c.id \
               WHERE x.from_id = :id AND x.rel = 'tagged' AND c.kind = 'tag' AND e.deleted_at IS NULL \
               ORDER BY x.to_id ASC LIMIT 51",
@@ -547,6 +574,7 @@ pub const READS: &[ReadDecl] = &[
     TAGS.decl,
     TAGS_PAGE.decl,
     TAG_BY_ID.decl,
+    TAG_WEARERS.decl,
     BY_TAG.decl,
     NOTE_TAGS.decl,
     ABOUT.decl,

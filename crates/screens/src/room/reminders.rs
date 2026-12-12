@@ -601,6 +601,7 @@ fn task_selection_actions(sel: &mut Sel, ids: &[String], unstar: bool) -> Vec<wi
             &shared::organize(EN),
             Handler::Open(super::organize::route(ids)),
         ),
+        super::organize::move_item(sel, "selection/move", ids),
         blocks::menu_item(
             sel,
             "selection/star",
@@ -1854,6 +1855,9 @@ impl RoomScreen for TaskListDetail {
             return move_task(e, &self.order, id, before);
         }
         let id = self.id.clone();
+        if let Some(outcome) = super::organize::tag_on(e, std::slice::from_ref(&id), tag) {
+            return outcome;
+        }
         if let Some(outcome) = capture_on(&mut self.capturing, e, tag, input, Landing::Under(&id)) {
             return outcome;
         }
@@ -2845,26 +2849,9 @@ impl RoomScreen for TaskDetailRoom {
             .mark(blocks::glyph_mark("Flag", "raspberry"))
             .into_block(),
         );
-        let tags: Vec<String> = b
-            .run(&reads::TASK_MARKS, &Args::new().text("id", &self.id))
-            .map(|a| a.rows)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|mark| mark.kind == "tag")
-            .map(|mark| format!("#{}", mark.title))
-            .collect();
-        organise.push(
-            blocks::row(
-                &mut b.sel,
-                "organise/tags",
-                &words::row_tags(EN),
-                Handler::Open(super::organize::route(std::slice::from_ref(&self.id))),
-            )
-            .trailing(&tags.join(" "), wire::RoomTone::Neutral)
-            .chevron()
-            .mark(blocks::glyph_mark("Hash", "slate"))
-            .into_block(),
-        );
+        if let Ok(block) = super::organize::tag_block(b, std::slice::from_ref(&self.id), false) {
+            organise.push(block);
+        }
         content.push(
             blocks::section(
                 &mut b.sel,

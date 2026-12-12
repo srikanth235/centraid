@@ -44,6 +44,7 @@ mod runtime_navigation;
 mod search_rows;
 mod settings_export;
 mod shell_settings;
+mod tag_picker;
 mod vault_fetch_original;
 mod vault_home;
 mod vault_restore_pairing;

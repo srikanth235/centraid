@@ -19,14 +19,17 @@ catalog! {
     counted selected_count = ("1 selected", "{n} selected");
     plain selection_limit = ("Select no more than 500 items at once.", "Select no more than 500 items at once.");
     plain menu_select = ("Select", "Select");
-    plain organize = ("Move or tag", "Move or tag");
+    plain organize = ("Tag", "Tag");
+    plain move_to_menu = ("Move to…", "Move to…");
+    plain tag_sheet_title = ("Tag {what}", "Tag {what}");
+    plain tagged_what = ("Tagged {what}", "Tagged {what}");
     plain move_to = ("Move to", "Move to");
     plain move_to_top = ("Top level", "Top level");
     plain add_tag = ("Add a tag", "Add a tag");
+    plain tag_removed = ("Tag removed", "Tag removed");
     plain kit_add_attachment = ("Add attachment", "Add attachment");
-    plain new_tag = ("Create a tag…", "Create a tag…");
-    plain new_tag_title = ("New tag", "New tag");
-    plain tag_name = ("Tag name", "Tag name");
+    plain create_tag = ("Create “{name}”", "Create “{name}”");
+    plain find_or_create_tag = ("Find or create a tag", "Find or create a tag");
 
     // How fetching one original back ended (`SharedCopy.FETCH_*`).
     plain fetch_unreachable = ("Can't reach your backup device. Try again later.", "Can't reach your backup device. Try again later.");

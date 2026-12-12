@@ -1195,6 +1195,11 @@ impl RoomScreen for ActivityRoom {
                     &shared::organize(EN),
                     Handler::Open(super::organize::route(&picked)),
                 ));
+                actions.push(super::organize::move_item(
+                    &mut b.sel,
+                    "selection/move",
+                    &picked,
+                ));
             }
             let mut trash_item = blocks::menu_item(
                 &mut b.sel,

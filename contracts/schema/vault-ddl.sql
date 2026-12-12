@@ -31,9 +31,6 @@ CREATE UNIQUE INDEX blob_by_size ON blob(size, hash);
 -- index budget_by_month on budget
 CREATE INDEX budget_by_month ON budget(month, category_id, currency);
 
--- index concept_by_color on concept
-CREATE INDEX concept_by_color ON concept(color) WHERE color IS NOT NULL;
-
 -- index contact_point_by_person on contact_point
 CREATE INDEX contact_point_by_person ON contact_point(person_id, kind, normalized, id);
 
@@ -498,20 +495,13 @@ CREATE TABLE concept (
   id      BLOB PRIMARY KEY CHECK (length(id) = 16),
   kind    TEXT NOT NULL REFERENCES concept_kind(code) ON DELETE NO ACTION,
   key     TEXT NOT NULL,
-  color   TEXT,
-  color_domain TEXT GENERATED ALWAYS AS ('palette') VIRTUAL,
-  colored INTEGER GENERATED ALWAYS AS (CASE WHEN color IS NOT NULL THEN 1 END) VIRTUAL,
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
-  FOREIGN KEY (kind, colored) REFERENCES concept_kind(code, takes_color) ON DELETE NO ACTION,
-  UNIQUE (kind, key),
-  FOREIGN KEY (color, color_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION
+  UNIQUE (kind, key)
 ) STRICT;
 
 -- table concept_kind on concept_kind
 CREATE TABLE concept_kind (
-  code        TEXT PRIMARY KEY REFERENCES entity_kind(code) ON DELETE NO ACTION,
-  takes_color INTEGER NOT NULL CHECK (takes_color IN (0,1)),
-  UNIQUE (code, takes_color)
+  code        TEXT PRIMARY KEY REFERENCES entity_kind(code) ON DELETE NO ACTION
 ) STRICT, WITHOUT ROWID;
 
 -- table contact_point on contact_point

@@ -78,6 +78,7 @@ mod migration_spike;
 mod money;
 mod note_import_counts;
 mod note_portable;
+mod note_tags;
 mod notes;
 mod occurrence_undo;
 mod one_hash;

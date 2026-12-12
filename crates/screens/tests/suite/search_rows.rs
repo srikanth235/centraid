@@ -196,3 +196,25 @@ fn a_chat_search_lists_the_chats_as_the_list_does_and_a_miss_says_so() {
     assert!(missed.contains("Ask about “tax”"), "{missed}");
     assert!(!missed.contains("row #search/hit"), "{missed}");
 }
+
+#[test]
+fn searching_a_hash_tag_finds_the_notes_with_that_tag_and_a_heading_is_not_one() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "note-tag-search");
+    made(
+        &handle,
+        "note.create",
+        json!({ "title": "Packing", "body": "Passports and chargers\n\n#lisbon", "format": "plain" }),
+    );
+    made(
+        &handle,
+        "note.create",
+        json!({ "title": "Heading only", "body": "# Lisbon\nnothing else", "format": "plain" }),
+    );
+    let text = searched(&handle, "notes", "#lisbon");
+    assert!(
+        row_of(&text, "Packing").contains("snippet=\"Tagged lisbon\""),
+        "{text}"
+    );
+    assert!(!text.contains("Heading only"), "{text}");
+}

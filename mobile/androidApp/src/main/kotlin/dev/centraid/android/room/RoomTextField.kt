@@ -71,6 +71,7 @@ import dev.centraid.android.kit.KitType
 import dev.centraid.android.kit.StateColor
 import dev.centraid.android.kit.Surface
 import dev.centraid.android.kit.appAccent
+import dev.centraid.android.theme.centraidDark
 import dev.centraid.android.kit.kitTextStyle
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -278,7 +279,7 @@ internal fun RoomTextField(
                     }
                 },
                 singleLine = !multiline,
-                visualTransformation = if (text.suggest == null) VisualTransformation.None else mentionTint(appAccent().text),
+                visualTransformation = if (text.suggest == null) VisualTransformation.None else mentionTint(appAccent("people").text, appAccent("people").tint ?: appAccent("people").wash(centraidDark())),
                 textStyle = kitTextStyle(textRung).copy(color = Surface.ink),
                 cursorBrush = SolidColor(Surface.ink),
                 keyboardOptions = keyboardOptions,
@@ -334,25 +335,15 @@ internal fun RoomTextField(
             }
         }
         val suggest = text.suggest
-        if (suggest != null && (suggest.candidates.isNotEmpty() || suggest.unavailable.isNotEmpty())) {
+        if (suggest != null && suggestionListOpen(suggest)) {
             val reveal = remember { BringIntoViewRequester() }
             LaunchedEffect(suggest.candidates.size) { reveal.bringIntoView() }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .bringIntoViewRequester(reveal)
-                    .clip(shape)
-                    .background(Surface.card)
-                    .border(KitGeometry.HAIRLINE, Surface.border, shape)
-                    // About three rows, so it stays clear of the keyboard.
-                    .heightIn(max = 180.dp)
-                    .verticalScroll(rememberScrollState()),
-            ) {
-                if (suggest.unavailable.isNotEmpty()) KitText(suggest.unavailable, KitType.Meta, Surface.meta, Modifier.padding(12.dp))
-                suggest.candidates.forEachIndexed { idx, candidate ->
-                    MentionCandidateRow(candidate, "${field.selector_id}-suggest-$idx", 12.dp, onTap)
-                }
-            }
+            KitSuggestionList(
+                suggest = suggest,
+                tagPrefix = "${field.selector_id}-suggest",
+                onTap = onTap,
+                modifier = Modifier.bringIntoViewRequester(reveal),
+            )
         }
         if (field.note.isNotEmpty() && fieldValue.text.isNotEmpty()) {
             KitText(
@@ -375,12 +366,11 @@ internal fun RoomTextField(
     }
 }
 
-/** The "@Li" being typed, in the app's colour. */
-private fun mentionTint(ink: androidx.compose.ui.graphics.Color) = VisualTransformation { typed ->
-    val at = typed.text.lastIndexOf('@')
+/** Mentions and `#tags` in the text, in the one chip style the note editor wears. */
+private fun mentionTint(ink: androidx.compose.ui.graphics.Color, tint: androidx.compose.ui.graphics.Color) = VisualTransformation { typed ->
     val styled = androidx.compose.ui.text.buildAnnotatedString {
         append(typed)
-        if (at >= 0) addStyle(androidx.compose.ui.text.SpanStyle(color = ink), at, typed.length)
+        mentionSpans(typed.text).forEach { addStyle(mentionStyle(ink, tint), it.first, it.last + 1) }
     }
     TransformedText(styled, OffsetMapping.Identity)
 }

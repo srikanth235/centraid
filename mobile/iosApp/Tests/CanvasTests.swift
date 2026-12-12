@@ -405,6 +405,22 @@ final class CanvasTests: XCTestCase {
             NoteTriggerDetector.Match(trigger: "@", query: "Pri")
         )
         XCTAssertNil(NoteTriggerDetector.detect(in: "Ask @Pri\n", cursor: 3))
+        XCTAssertEqual(
+            NoteTriggerDetector.detect(in: "Plan #tra"),
+            NoteTriggerDetector.Match(trigger: "#", query: "tra")
+        )
+        XCTAssertEqual(
+            NoteTriggerDetector.detect(in: "#"),
+            NoteTriggerDetector.Match(trigger: "#", query: "")
+        )
+        XCTAssertNil(NoteTriggerDetector.detect(in: "# Heading"))
+        XCTAssertNil(NoteTriggerDetector.detect(in: "item#3 and #1"))
+    }
+
+    func testMentionsAndHashTagsShareOneSpanReading() {
+        let text = "Ask [[Lia Moreno]] and @Tomás about #road-trip, not # Heading or a#b"
+        let found = NoteMentionSpans.ranges(in: text).map { (text as NSString).substring(with: $0) }
+        XCTAssertEqual(Set(found), ["[[Lia Moreno]]", "@Tomás", "#road-trip"])
     }
 
     func testNoteMarkdownFormatActions() {
@@ -417,6 +433,8 @@ final class CanvasTests: XCTestCase {
         XCTAssertEqual(NoteMarkdownFormat.apply(.wikilink, to: "See "), "See [[link]]")
         XCTAssertEqual(NoteMarkdownFormat.apply(.mention, to: "Ask"), "Ask @")
         XCTAssertEqual(NoteMarkdownFormat.apply(.mention, to: "Ask "), "Ask @")
+        XCTAssertEqual(NoteMarkdownFormat.apply(.tag, to: "Pack"), "Pack #")
+        XCTAssertEqual(NoteMarkdownFormat.apply(.tag, to: "Pack "), "Pack #")
     }
 
     func testNoteMarkdownFormatWrapsSelectionAtCaretAndFormatsSelectedLines() {

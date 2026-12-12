@@ -42,6 +42,20 @@ struct NoteEditorSync: Equatable, Sendable {
     }
 }
 
+/// Where a mention (`[[Title]]`, `@name`) or a `#tag` stands in a note: one chip style for all.
+enum NoteMentionSpans {
+    private static let patterns: [NSRegularExpression] = [
+        #"\[\[[^\]]+\]\]"#,
+        #"(?<=^|\s)@[\p{L}\p{N}_.-]+"#,
+        #"(?<=^|[\s(,])#[\p{L}_][\p{L}\p{N}_/-]*"#,
+    ].compactMap { try? NSRegularExpression(pattern: $0, options: [.anchorsMatchLines]) }
+
+    static func ranges(in text: String) -> [NSRange] {
+        let whole = NSRange(location: 0, length: (text as NSString).length)
+        return patterns.flatMap { $0.matches(in: text, range: whole).map(\.range) }
+    }
+}
+
 enum NoteTriggerDetector {
     struct Match: Equatable, Sendable {
         let trigger: String
@@ -64,6 +78,17 @@ enum NoteTriggerDetector {
             let after = line[openRange.upperBound...]
             if !after.contains("]") && !after.contains("[") && after.count <= 64 {
                 return Match(trigger: "[[", query: String(after))
+            }
+        }
+
+        if let hashIndex = line.lastIndex(of: "#") {
+            let atBoundary = hashIndex == line.startIndex
+                || line[line.index(before: hashIndex)].isWhitespace
+                || "(,".contains(line[line.index(before: hashIndex)])
+            let after = line[line.index(after: hashIndex)...]
+            if atBoundary, after.count <= 60, after.allSatisfy({ $0.isLetter || $0.isNumber || "_-/".contains($0) }),
+               after.first.map({ $0.isLetter || $0 == "_" }) ?? true {
+                return Match(trigger: "#", query: String(after))
             }
         }
 
@@ -98,6 +123,7 @@ enum NoteMarkdownFormat {
         case code
         case wikilink
         case mention
+        case tag
 
         var id: String { rawValue }
     }
@@ -124,9 +150,10 @@ enum NoteMarkdownFormat {
         case .italic: return wrap("*", around: source, selection: selectedRange, placeholder: "text")
         case .code: return wrap("`", around: source, selection: selectedRange, placeholder: "code")
         case .wikilink: return wrap("[[", around: source, selection: selectedRange, placeholder: "link", suffix: "]]" )
-        case .mention:
+        case .mention, .tag:
+            let mark = action == .tag ? "#" : "@"
             let before = source.substring(to: location).last
-            let insertion = before.map { $0.isWhitespace ? "@" : " @" } ?? "@"
+            let insertion = before.map { $0.isWhitespace ? mark : " " + mark } ?? mark
             let next = source.replacingCharacters(in: NSRange(location: location, length: 0), with: insertion)
             let insertedLength = (insertion as NSString).length
             return Edit(text: next, selection: NSRange(location: location + insertedLength, length: 0))
@@ -191,8 +218,7 @@ struct NoteBodyTextEditor: UIViewRepresentable {
     @Binding var selection: NSRange
     @Binding var isFocused: Bool
     let accessibilityID: String
-    var dockedListOpen = false
-    var mention: NSRange?
+    @Binding var caret: CGRect?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -224,10 +250,7 @@ struct NoteBodyTextEditor: UIViewRepresentable {
         if isFocused && !view.isFirstResponder { view.becomeFirstResponder() }
         if !isFocused && view.isFirstResponder { view.resignFirstResponder() }
         applyMention(to: view)
-        if context.coordinator.dockedListOpen != dockedListOpen {
-            context.coordinator.dockedListOpen = dockedListOpen
-            Coordinator.revealCaret(in: view)
-        }
+        context.coordinator.publishCaret(view)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
@@ -243,13 +266,16 @@ struct NoteBodyTextEditor: UIViewRepresentable {
         let mentionInk = UIColor(AppAccent("people").text)
         storage.beginEditing()
         storage.addAttribute(.foregroundColor, value: ink, range: whole)
-        if let mention, NSMaxRange(mention) <= storage.length {
-            storage.addAttribute(.foregroundColor, value: mentionInk, range: mention)
-            if let face = centraidTypeFaces["sans"]?[600], let font = UIFont(name: face, size: view.font?.pointSize ?? CentraidScale.rowSize) {
-                storage.addAttribute(.font, value: font, range: mention)
-            }
-        } else if let font = view.font {
+        if let font = view.font {
             storage.addAttribute(.font, value: font, range: whole)
+        }
+        let mentionTint = AppAccent("people").tint.map { UIColor($0) }
+        for range in NoteMentionSpans.ranges(in: storage.string) where NSMaxRange(range) <= storage.length {
+            storage.addAttribute(.foregroundColor, value: mentionInk, range: range)
+            if let mentionTint { storage.addAttribute(.backgroundColor, value: mentionTint, range: range) }
+            if let face = centraidTypeFaces["sans"]?[600], let font = UIFont(name: face, size: view.font?.pointSize ?? CentraidScale.rowSize) {
+                storage.addAttribute(.font, value: font, range: range)
+            }
         }
         storage.endEditing()
         view.typingAttributes[.foregroundColor] = ink
@@ -266,7 +292,7 @@ struct NoteBodyTextEditor: UIViewRepresentable {
 
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: NoteBodyTextEditor
-        var dockedListOpen = false
+        private var scrollObservation: NSKeyValueObservation?
 
         init(_ parent: NoteBodyTextEditor) { self.parent = parent }
 
@@ -287,15 +313,40 @@ struct NoteBodyTextEditor: UIViewRepresentable {
             parent.text = textView.text ?? ""
             parent.selection = textView.selectedRange
             Self.revealCaret(in: textView)
+            publishCaret(textView)
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {
             parent.selection = textView.selectedRange
             Self.revealCaret(in: textView)
+            publishCaret(textView)
         }
 
-        func textViewDidBeginEditing(_ textView: UITextView) { parent.isFocused = true }
+        func textViewDidBeginEditing(_ textView: UITextView) {
+            parent.isFocused = true
+            observeScroll(of: textView)
+            publishCaret(textView)
+        }
+
         func textViewDidEndEditing(_ textView: UITextView) { parent.isFocused = false }
+
+        func publishCaret(_ textView: UITextView) {
+            guard textView.window != nil, let end = textView.selectedTextRange?.end else { return }
+            let rect = textView.convert(textView.caretRect(for: end), to: nil)
+            guard parent.caret != rect else { return }
+            DispatchQueue.main.async { [weak self] in self?.parent.caret = rect }
+        }
+
+        private func observeScroll(of textView: UITextView) {
+            guard scrollObservation == nil else { return }
+            var ancestor = textView.superview
+            while let candidate = ancestor, !(candidate is UIScrollView) { ancestor = candidate.superview }
+            guard let scrollView = ancestor as? UIScrollView else { return }
+            scrollObservation = scrollView.observe(\.contentOffset, options: []) { [weak self, weak textView] _, _ in
+                guard let self, let textView else { return }
+                self.publishCaret(textView)
+            }
+        }
     }
 }
 
@@ -303,6 +354,7 @@ struct NoteEditorCanvasView: View {
     let editor: Centraid_Core_V1_RoomNoteEditor
     let onTap: (String) -> Void
     let onCanvas: (Centraid_Core_V1_RoomCanvasEvent) -> Void
+    let callbacks: RoomCallbacks?
 
     private enum Field: Hashable {
         case title
@@ -316,6 +368,7 @@ struct NoteEditorCanvasView: View {
     @State private var lastEmittedBody: String
     @State private var sync = NoteEditorSync()
     @State private var lastTrigger: NoteTriggerDetector.Match?
+    @State private var caretRect: CGRect?
     @FocusState private var focusedField: Field?
     @State private var bodyEditing = false
     @Environment(\.colorScheme) private var colorScheme
@@ -323,27 +376,40 @@ struct NoteEditorCanvasView: View {
     init(
         editor: Centraid_Core_V1_RoomNoteEditor,
         onTap: @escaping (String) -> Void,
-        onCanvas: @escaping (Centraid_Core_V1_RoomCanvasEvent) -> Void
+        onCanvas: @escaping (Centraid_Core_V1_RoomCanvasEvent) -> Void,
+        callbacks: RoomCallbacks? = nil
     ) {
         self.editor = editor
         self.onTap = onTap
         self.onCanvas = onCanvas
+        self.callbacks = callbacks
         _localTitle = State(initialValue: editor.title)
         _localBody = State(initialValue: editor.body)
         _lastEmittedTitle = State(initialValue: editor.title)
         _lastEmittedBody = State(initialValue: editor.body)
     }
 
-    private var mentionRange: NSRange? {
-        guard let match = NoteTriggerDetector.detect(in: localBody, cursor: bodySelection.location),
-              match.trigger == "@" else { return nil }
-        let length = 1 + (match.query as NSString).length
-        let location = bodySelection.location - length
-        return location >= 0 ? NSRange(location: location, length: length) : nil
-    }
-
     private var mentionListOpen: Bool {
         editor.hasSuggest && (!editor.suggest.candidates.isEmpty || !editor.suggest.unavailable.isEmpty)
+    }
+
+    private static let formattingBarHeight: CGFloat = 56
+
+    @ViewBuilder
+    private var suggestionOverlay: some View {
+        if mentionListOpen, let caret = caretRect {
+            GeometryReader { geo in
+                let frame = geo.frame(in: .global)
+                let list = KitSuggestionList(suggest: editor.suggest, onTap: onTap)
+                let below = caret.maxY - frame.minY + 6
+                let room = geo.size.height - Self.formattingBarHeight
+                let y = below + list.height <= room ? below : max(caret.minY - frame.minY - 6 - list.height, 0)
+                list
+                    .padding(.horizontal, CentraidGeometry.pageMargin)
+                    .readableColumn()
+                    .offset(y: y)
+            }
+        }
     }
 
     private var missingShown: Bool {
@@ -395,15 +461,12 @@ struct NoteEditorCanvasView: View {
                     if missingShown {
                         missingBar
                     }
-                    if mentionListOpen {
-                        suggestionSheet(editor.suggest)
-                    } else {
-                        formattingBar
-                    }
+                    formattingBar
                 }
                 .readableColumn()
             }
         }
+        .overlay(alignment: .topLeading) { suggestionOverlay }
         .modifier(OptionalIdentifier(identifier: editor.selectorID))
         .onAppear {
             if editor.focused && !editor.readOnly {
@@ -460,23 +523,13 @@ struct NoteEditorCanvasView: View {
         .padding(.horizontal, CentraidGeometry.pageMargin)
     }
 
-    private var contextChips: [Centraid_Core_V1_RoomChip] {
-        editor.chips.filter { $0.selectorID.isEmpty && $0.removeSelectorID.isEmpty }
-    }
-
-    private var tagChips: [Centraid_Core_V1_RoomChip] {
-        editor.chips.filter { !$0.selectorID.isEmpty || !$0.removeSelectorID.isEmpty }
-    }
+    private var contextChips: [Centraid_Core_V1_RoomChip] { editor.chips }
 
     @ViewBuilder
     private var tagChipsView: some View {
-        if !tagChips.isEmpty {
-            KitWrapLayout(spacing: 8, lineSpacing: 8) {
-                ForEach(Array(tagChips.enumerated()), id: \.offset) { _, chip in
-                    RoomTagChip(chip: chip, onTap: onTap)
-                }
-            }
-            .accessibilityIdentifier("note-editor-tags")
+        if editor.hasTags, let callbacks {
+            RoomTagsBlock(tags: editor.tags, callbacks: callbacks, inset: false)
+                .accessibilityIdentifier("note-editor-tags")
         }
     }
 
@@ -511,8 +564,7 @@ struct NoteEditorCanvasView: View {
                     selection: $bodySelection,
                     isFocused: $bodyEditing,
                     accessibilityID: "\(editor.selectorID)-body",
-                    dockedListOpen: mentionListOpen,
-                    mention: mentionRange
+                    caret: $caretRect
                 )
                     .frame(maxWidth: .infinity, minHeight: 220, alignment: .topLeading)
                     .accessibilityLabel(editor.bodyOnly ? KitWords.DOC_EDITOR_BODY : KitWords.NOTE_EDITOR_BODY)
@@ -543,55 +595,6 @@ struct NoteEditorCanvasView: View {
             }
             .padding(.horizontal, CentraidGeometry.pageMargin)
         }
-    }
-
-    private func suggestionSheet(_ suggest: Centraid_Core_V1_RoomNoteMentionSuggest) -> some View {
-        let rowHeight: CGFloat = 48
-        let list = VStack(spacing: 0) {
-            if !suggest.unavailable.isEmpty { Text(suggest.unavailable).kitType(.meta).foregroundStyle(Surface.meta).padding(12) }
-            ForEach(suggest.candidates, id: \.selectorID) { candidate in
-                let accent = AppAccent(candidate.appKey)
-                Button { onTap(candidate.selectorID) } label: {
-                    HStack(spacing: 12) {
-                        CentraidIconView(iconKey: candidate.icon, tint: accent.fill, size: 15)
-                            .frame(width: 30, height: 30)
-                            .background(
-                                accent.tint ?? accent.wash(dark: colorScheme == .dark),
-                                in: RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            )
-                        Text(candidate.title)
-                            .kitType(.row)
-                            .fontWeight(.medium)
-                            .foregroundStyle(Surface.ink)
-                            .lineLimit(1)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        if !candidate.noun.isEmpty {
-                            Text(candidate.noun)
-                                .kitType(.meta)
-                                .foregroundStyle(Surface.meta)
-                                .lineLimit(1)
-                        }
-                    }
-                    .padding(.horizontal, CentraidGeometry.pageMargin)
-                    .frame(minHeight: rowHeight)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier(candidate.selectorID)
-            }
-        }
-        return ViewThatFits(in: .vertical) {
-            list
-            ScrollView(.vertical, showsIndicators: false) { list }
-        }
-        .frame(maxHeight: rowHeight * 3 + 24)
-        .background(Surface.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Surface.border, lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .shadow(color: .black.opacity(0.10), radius: 12, y: 3)
-        .padding(.horizontal, CentraidGeometry.pageMargin)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(KitWords.NOTE_FORMAT_MENTION)
     }
 
     private var missingBar: some View {
@@ -645,10 +648,8 @@ struct NoteEditorCanvasView: View {
                 applyFormat(.mention)
             }
             Spacer()
-            if let tag = editor.chips.first(where: { !$0.selectorID.isEmpty }) {
-                textKey("#", KitWords.NOTE_ADD_TAG, "note-format-tag") { onTap(tag.selectorID) }
-                Spacer()
-            }
+            textKey("#", KitWords.NOTE_ADD_TAG, "note-format-tag") { applyFormat(.tag) }
+            Spacer()
             barKey("ChevronDown", KitWords.NOTE_HIDE_KEYBOARD, "note-format-hide") {
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             }

@@ -581,6 +581,7 @@ fn selection_actions(sel: &mut Sel, ids: &[String]) -> Vec<wire::RoomMenuItem> {
             &shared::organize(EN),
             Handler::Open(super::organize::route(ids)),
         ),
+        super::organize::move_item(sel, "selection/move", ids),
         blocks::menu_item(
             sel,
             "selection/star",
@@ -2146,6 +2147,7 @@ impl DocDetail {
             missing_action: None,
             missing_start: 0,
             missing_end: 0,
+            tags: None,
         });
         Some(
             room(wire::RoomKind::Editor, &format!("{}/editing", self.key()))
@@ -2397,6 +2399,9 @@ impl RoomScreen for DocDetail {
             content.push(blocks::attachments(items, None));
         }
 
+        if let Ok(block) = super::organize::tag_block(b, std::slice::from_ref(&self.id), false) {
+            content.push(block);
+        }
         content.push(super::person_links::section(
             b,
             &self.id,
@@ -2510,6 +2515,9 @@ impl RoomScreen for DocDetail {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(outcome) = super::organize::tag_on(e, std::slice::from_ref(&self.id), tag) {
+            return outcome;
+        }
         if let Some(outcome) = self.on_editor(e, tag, input) {
             return outcome;
         }

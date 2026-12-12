@@ -553,7 +553,6 @@ pub struct CategoryRow {
     pub id: String,
     pub title: String,
     pub parent_id: Option<String>,
-    pub color: Option<String>,
 }
 
 impl CategoryRow {
@@ -562,7 +561,6 @@ impl CategoryRow {
             id: id(row, "id")?,
             title: row.get("title")?,
             parent_id: opt_id(row, "parent_id")?,
-            color: row.get("color")?,
         })
     }
 }
@@ -1458,7 +1456,7 @@ pub const CATEGORIES: Read<CategoryRow> = read(
     ReadDecl {
         name: "money.categories",
         shape: Shape::PagedList,
-        sql: "SELECT e.id AS id, e.title AS title, e.parent_id AS parent_id, c.color AS color \
+        sql: "SELECT e.id AS id, e.title AS title, e.parent_id AS parent_id \
               FROM entity e INDEXED BY entity_by_title \
               LEFT JOIN concept c ON c.id = e.id \
               WHERE e.kind = 'category' AND e.deleted_at IS NULL \
@@ -1477,7 +1475,7 @@ pub const CATEGORY_BY_ID: Read<CategoryRow> = read(
     ReadDecl {
         name: "money.category_by_id",
         shape: Shape::ByKey,
-        sql: "SELECT entity.id AS id, entity.title AS title, entity.parent_id AS parent_id, concept.color AS color \
+        sql: "SELECT entity.id AS id, entity.title AS title, entity.parent_id AS parent_id \
               FROM entity JOIN concept ON concept.id = entity.id \
               WHERE entity.id = :id AND entity.kind = 'category' AND entity.deleted_at IS NULL",
         params: BY_ID_PARAM,
