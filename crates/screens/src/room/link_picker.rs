@@ -206,7 +206,7 @@ fn around(b: &mut Build<'_>, id: &str) -> Result<Option<wire::RoomBlock>, String
                 &target.title,
                 Handler::Open(super::home::route_for_entity(&target.kind, &target.id)),
             )
-            .meta(&kind_word(&target.kind))
+            .trailing(&kind_word(&target.kind), wire::RoomTone::Neutral)
             .build(),
         );
     }

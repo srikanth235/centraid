@@ -412,7 +412,8 @@ async fn run(
             tracing::warn!(%error, "could not publish short pairing code to Pkarr");
         }
         if !no_mdns && let Some(host) = addrs::host_name() {
-            let sealed = code.seal_pair_payload(&payload);
+            let sealed =
+                code.seal_pair_payload(&payload, centraid_gateway::client::pkarr::current_hour());
             short_code_mdns =
                 Advertisement::start_short_code(&code, &sealed, &host, bound.port()).ok();
         }

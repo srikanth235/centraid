@@ -348,12 +348,6 @@ impl Hero {
     }
 
     #[must_use]
-    pub fn menu(mut self, menu: wire::RoomMenu) -> Self {
-        self.0.menu = Some(menu);
-        self
-    }
-
-    #[must_use]
     pub fn block(self) -> wire::RoomBlock {
         block(B::Hero(self.0))
     }
@@ -520,7 +514,10 @@ impl Row {
     /// A switch at the trailing edge; flipping it is the row's tap.
     #[must_use]
     pub fn toggle(mut self, on: bool) -> Self {
-        self.0.toggle = Some(wire::RoomToggle { on });
+        self.0.toggle = Some(wire::RoomToggle {
+            on,
+            disclosure: false,
+        });
         self
     }
 
@@ -609,7 +606,10 @@ impl Row {
 
     #[must_use]
     pub fn toggle_key(mut self, sel: &mut Sel, id: &str, on: bool, handler: Handler) -> Self {
-        self.0.toggle = Some(wire::RoomToggle { on });
+        self.0.toggle = Some(wire::RoomToggle {
+            on,
+            disclosure: false,
+        });
         self.0.toggle_selector_id = sel.on(id, handler);
         self
     }
@@ -655,6 +655,13 @@ impl Row {
     #[must_use]
     pub fn destructive(mut self) -> Self {
         self.0.destructive = true;
+        self
+    }
+
+    /// The row adds to the list it closes: its title and mark are drawn in the app's colour.
+    #[must_use]
+    pub fn add(mut self) -> Self {
+        self.0.add = true;
         self
     }
 
@@ -835,6 +842,7 @@ pub fn choice(
         style: style as i32,
         multiple,
         options,
+        mark: None,
     }
 }
 
@@ -884,6 +892,15 @@ pub fn prose(text: &str) -> wire::RoomBlock {
         text: text.to_owned(),
         spans: Vec::new(),
         rich: Vec::new(),
+        ..Default::default()
+    }))
+}
+
+#[must_use]
+pub fn quiet(text: &str) -> wire::RoomBlock {
+    block(B::Prose(wire::RoomProse {
+        text: text.to_owned(),
+        quiet: true,
         ..Default::default()
     }))
 }
@@ -1067,6 +1084,17 @@ pub fn compact_tiles(tiles: Vec<wire::RoomTile>) -> wire::RoomBlock {
     }))
 }
 
+/// Glyph keys on one bar, evenly spaced (the inline add row's, docked on the keyboard).
+#[must_use]
+pub fn toolbar(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
+    block(B::Actions(wire::RoomActions {
+        actions,
+        stacked: false,
+        round: false,
+        toolbar: true,
+    }))
+}
+
 /// Round glyph buttons with the label beneath; the `primary` one is filled.
 #[must_use]
 pub fn round_actions(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
@@ -1074,6 +1102,7 @@ pub fn round_actions(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
         actions,
         stacked: false,
         round: true,
+        toolbar: false,
     }))
 }
 
@@ -1114,6 +1143,28 @@ pub fn tags(
         chips,
         add,
         a11y_label: a11y_label.to_owned(),
+        input: None,
+        close_selector_id: String::new(),
+    }))
+}
+
+/// An item's tags with the inline field open where the add chip was.
+#[must_use]
+pub fn tags_open(
+    sel: &mut Sel,
+    id: &str,
+    chips: Vec<wire::RoomChip>,
+    input: wire::RoomField,
+    close_selector_id: &str,
+    a11y_label: &str,
+) -> wire::RoomBlock {
+    block(B::Tags(wire::RoomTags {
+        selector_id: sel.anchor(id),
+        chips,
+        add: None,
+        a11y_label: a11y_label.to_owned(),
+        input: Some(Box::new(input)),
+        close_selector_id: close_selector_id.to_owned(),
     }))
 }
 
@@ -1124,6 +1175,7 @@ pub fn action_pills(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
         actions,
         stacked: false,
         round: false,
+        toolbar: false,
     }))
 }
 
@@ -1134,6 +1186,7 @@ pub fn action_stack(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
         actions,
         stacked: true,
         round: false,
+        toolbar: false,
     }))
 }
 
@@ -1242,18 +1295,17 @@ pub fn confirm(sel: &mut Sel, spec: Confirm<'_>) -> wire::RoomBlock {
 
 #[must_use]
 pub fn attachments(items: Vec<wire::RoomRow>, add: Option<wire::RoomMenu>) -> wire::RoomBlock {
-    let heading = if !items.is_empty() {
-        shared::footer_attachments_count(EN, items.len() as u64)
-    } else if add.is_some() {
-        shared::footer_attachments(EN)
+    let empty = if items.is_empty() {
+        shared::attachments_none(EN)
     } else {
         String::new()
     };
     block(B::Attachments(wire::RoomAttachments {
-        heading,
+        heading: shared::footer_attachments(EN),
         items,
         add,
         next_page_selector_id: String::new(),
+        empty,
     }))
 }
 
@@ -1348,6 +1400,29 @@ pub fn photo_grid(grid: wire::RoomPhotoGrid) -> wire::RoomBlock {
 #[must_use]
 pub fn photo_crop(crop: wire::RoomPhotoCrop) -> wire::RoomBlock {
     block(B::PhotoCrop(crop))
+}
+
+/// The keys every prose editor shows in the keyboard toolbar; the shell applies each at the caret.
+#[must_use]
+pub fn editor_toolbar(sel: &mut Sel) -> Vec<wire::RoomAction> {
+    use crate::strings::notes as words;
+    [
+        ("checklist", words::format_checklist(EN), "ListChecks"),
+        ("style", words::format_style(EN), "TextStyle"),
+        ("mention", words::format_mention(EN), "AtSign"),
+        ("tag", words::format_add_tag(EN), "Hash"),
+    ]
+    .into_iter()
+    .map(|(key, label, icon)| {
+        action(
+            sel,
+            &format!("editor/fmt/{key}"),
+            &label,
+            icon,
+            Handler::Tag(format!("fmt-{key}")),
+        )
+    })
+    .collect()
 }
 
 #[must_use]

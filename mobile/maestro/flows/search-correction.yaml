@@ -8,7 +8,10 @@
 appId: dev.centraid.Centraid
 name: search-correction
 ---
-- launchApp
+- evalScript: ${output.run = 'maestro-' + Date.now()}
+- launchApp:
+    arguments:
+      centraidUiTestRun: ${output.run}
 - tapOn:
     id: "band[-/]search"
 - tapOn:

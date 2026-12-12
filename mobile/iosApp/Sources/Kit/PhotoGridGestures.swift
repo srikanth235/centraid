@@ -217,7 +217,7 @@ struct PhotoStrip: View {
             if !item.current { onPage(item.index) }
         } label: {
             ZStack {
-                CanvasHue.color(for: item.thumb.hueKey, scheme: scheme, accent: accent)
+                Surface.fill
                 if let location {
                     ContentImage(path: location.path, assetIdentifier: location.assetIdentifier, targetEdge: side)
                 }

@@ -18,8 +18,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -210,9 +208,9 @@ public fun KitSwipeRow(
                 ),
         ) {
             content()
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, modifier = Modifier.menuTestIds(), containerColor = Surface.card) {
+            KitMenu(expanded = menu, onDismissRequest = { menu = false }, modifier = Modifier.menuTestIds(), containerColor = Surface.card) {
                 actions.forEach { action ->
-                    DropdownMenuItem(
+                    KitMenuItem(
                         text = {
                             Text(
                                 action.label,

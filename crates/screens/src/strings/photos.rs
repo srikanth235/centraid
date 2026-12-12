@@ -129,7 +129,6 @@ catalog! {
     plain place_remove = ("Remove", "Remove");
     plain place_copy_exact = ("Copy exact location", "Copy exact location");
     plain place_copied = ("Exact location copied", "Exact location copied");
-    plain tag_add = ("Add a tag", "Add a tag");
     plain fact_dimensions = ("Dimensions", "Dimensions");
     plain fact_size = ("Size", "Size");
     plain fact_place = ("Place", "Place");

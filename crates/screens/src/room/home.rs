@@ -131,13 +131,10 @@ impl Home {
         &mut self,
         b: &mut Build<'_>,
         live_counts: Option<&BTreeMap<String, usize>>,
-        setup: Option<&setup::State>,
+        card: Option<wire::RoomBlock>,
     ) -> Vec<wire::RoomBlock> {
         let has = |kind: &str| first::holds_count(live_counts, kind);
-        let mut out = Vec::new();
-        if let Some(state) = setup {
-            out.push(setup::block(b, state));
-        }
+        let mut out: Vec<wire::RoomBlock> = card.into_iter().collect();
         let board = vec![
             self.calendar_widget(b, has("event")),
             self.reminders_widget(b, has("task")),
@@ -872,8 +869,12 @@ impl RoomScreen for Home {
         } else {
             first::counts(b)
         };
-        if !b.ui.search_open() && !first::welcomed(b.door) && first::day_one(live_counts.as_ref()) {
+        let day_one = first::day_one(live_counts.as_ref());
+        if !b.ui.search_open() && !first::welcomed(b.door) && day_one {
             return first::welcome(b);
+        }
+        if !b.ui.search_open() && setup::owes_connect(b.door, day_one) {
+            return setup::connect(b);
         }
         let vault_title = b
             .run(&entity_reads::VAULT_INFO, &Args::new())
@@ -883,27 +884,21 @@ impl RoomScreen for Home {
             .filter(|n| !n.trim().is_empty())
             .unwrap_or_else(|| words::home_title(EN));
 
-        let setup_state = (!b.ui.search_open()).then(|| setup::read(b));
+        let setup_state = (!b.ui.search_open()).then(|| setup::read(b, live_counts.as_ref()));
         let landed_selector_id = setup_state
             .as_ref()
             .map(|state| setup::landed_selector(b, state))
             .unwrap_or_default();
-        let card = setup_state.filter(|_| !setup::closed(b));
+        let card = setup_state
+            .as_ref()
+            .filter(|_| day_one)
+            .and_then(|state| setup::card(b, state));
         let (status, status_tone, status_verb) = if b.ui.search_open() {
             (String::new(), wire::RoomTone::Neutral, String::new())
         } else {
             self.backup_status(b)
         };
-        let lockup = wire::RoomLockup {
-            initial: vault_title
-                .chars()
-                .next()
-                .map(|letter| letter.to_uppercase().collect())
-                .unwrap_or_default(),
-            hue_key: Some(b.door.vault_id())
-                .filter(|id| !id.is_empty())
-                .map(|id| centraid_design::identity_hue_key(&id).to_owned())
-                .unwrap_or_default(),
+        let mut lockup = wire::RoomLockup {
             status_selector_id: if status.is_empty() {
                 String::new()
             } else {
@@ -914,7 +909,11 @@ impl RoomScreen for Home {
             status_tone: status_tone as i32,
             status_verb,
             landed_selector_id,
+            ..wire::RoomLockup::default()
         };
+        if let Some(state) = &setup_state {
+            setup::lockup(b, state, &mut lockup);
+        }
 
         let tabs = vec![
             frame::tab(
@@ -998,7 +997,7 @@ impl RoomScreen for Home {
         } else if b.ui.search_open() {
             Vec::new()
         } else {
-            self.widgets(b, live_counts.as_ref(), card.as_ref())
+            self.widgets(b, live_counts.as_ref(), card)
         };
 
         let builder = if b.ui.search_open() {
@@ -1035,10 +1034,7 @@ impl RoomScreen for Home {
             "tab:tab/backup" | "tab/backup" | OPEN_BACKUP => shell::open_backup(),
             "tab:tab/chat" | "tab/chat" => Outcome::push(CHAT),
             first::START | first::RESTORE => first::welcome_on(e.door, tag).unwrap_or_default(),
-            setup::SETTLED_TAG => {
-                setup::settle(e.door);
-                Outcome::default()
-            }
+            setup::CONNECTED_TAG => setup::connected(e.door),
             setup::LANDED_TAG => {
                 setup::land(e.door);
                 Outcome::default()

@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Docs filter sheet (dark)</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit}
+</style>
+</helmet>
+<div data-theme="dark" style="width: 390px; height: 844px; box-sizing: border-box; position: relative; overflow: hidden; background: var(--surface-page); font-family: Geist, system-ui, sans-serif; color: var(--text-ink);">
+  <div style="display: flex; align-items: flex-start; justify-content: space-between; padding: 56px 20px 8px;">
+    <h1 style="margin: 4px 0 0; flex: 1; min-width: 0; font-size: 34px; font-weight: 600; letter-spacing: -0.5px;">Docs</h1>
+    <div style="display: flex; gap: 8px;">
+      <button aria-label="Filter and sort, on" style="width: 44px; height: 44px; border-radius: 22px; border: none; background: var(--text-ink); display: flex; align-items: center; justify-content: center;">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--bg)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M7 12h10M10 17h4"></path></svg>
+      </button>
+      <button aria-label="Add to Docs" style="width: 44px; height: 44px; border-radius: 22px; border: none; background: var(--accent); display: flex; align-items: center; justify-content: center;">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--on-fill)" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>
+      </button>
+    </div>
+  </div>
+  
+
+
+  <div style="margin: 0 16px; background: var(--surface-card); border-radius: 16px;">
+    <div style="display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-bottom: 1px solid var(--surface-line);">
+      <span style="width: 30px; height: 30px; border-radius: 8px; background: var(--tint-lagoon); display: flex; align-items: center; justify-content: center;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--app-docs)" stroke-width="2.2" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"></path></svg></span>
+      <div style="flex-grow: 1;"><div style="font-size: 16px;">Lisbon flights</div><div style="font-size: 13px; color: var(--text-meta);">Yesterday · 340 KB</div></div>
+    </div>
+    <div style="display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-bottom: 1px solid var(--surface-line);">
+      <span style="width: 30px; height: 30px; border-radius: 8px; background: var(--tint-lagoon); display: flex; align-items: center; justify-content: center;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--app-docs)" stroke-width="2.2" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"></path></svg></span>
+      <div style="flex-grow: 1;"><div style="font-size: 16px;">Rent receipt Oct</div><div style="font-size: 13px; color: var(--text-meta);">1 Nov · 1.4 MB</div></div>
+    </div>
+    <div style="display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-bottom: 1px solid var(--surface-line);">
+      <span style="width: 30px; height: 30px; border-radius: 8px; background: var(--tint-lagoon); display: flex; align-items: center; justify-content: center;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--app-docs)" stroke-width="2.2" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"></path></svg></span>
+      <div style="flex-grow: 1;"><div style="font-size: 16px;">Passport scan</div><div style="font-size: 13px; color: var(--text-meta);">28 Oct · 2.1 MB</div></div>
+    </div>
+    <div style="display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-bottom: 1px solid var(--surface-line);">
+      <span style="width: 30px; height: 30px; border-radius: 8px; background: var(--tint-lagoon); display: flex; align-items: center; justify-content: center;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--app-docs)" stroke-width="2.2" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"></path></svg></span>
+      <div style="flex-grow: 1;"><div style="font-size: 16px;">Lease, Ana Díaz</div><div style="font-size: 13px; color: var(--text-meta);">2 Sep · 860 KB</div></div>
+    </div>
+    <div style="display: flex; align-items: center; gap: 12px; padding: 11px 14px;">
+      <span style="width: 30px; height: 30px; border-radius: 8px; background: var(--tint-lagoon); display: flex; align-items: center; justify-content: center;"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--app-docs)" stroke-width="2.2" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"></path></svg></span>
+      <div style="flex-grow: 1;"><div style="font-size: 16px;">Tax return 2025</div><div style="font-size: 13px; color: var(--text-meta);">14 Aug · 3.8 MB</div></div>
+    </div>
+  </div>
+
+  <div style="position: absolute; left: 16px; right: 16px; bottom: 24px; display: flex; align-items: center; gap: 8px;">
+    <button aria-label="Home" style="width: 56px; height: 56px; flex-shrink: 0; border-radius: 28px; border: 1px solid var(--glass-bar); background: var(--glass-bar); box-shadow: 0 6px 20px var(--shadow-card); display: flex; align-items: center; justify-content: center;">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-7 9 7v9h-6v-6H9v6H3z"></path></svg>
+    </button>
+    <div style="flex-grow: 1; height: 56px; border-radius: 28px; border: 1px solid var(--glass-bar); background: var(--glass-bar); box-shadow: 0 6px 20px var(--shadow-card); display: flex; align-items: center; justify-content: space-around; font-size: 11px;">
+      <span style="display: flex; flex-direction: column; align-items: center; gap: 2px; color: var(--text-ink); font-weight: 600;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"></path></svg>All</span>
+      <span style="display: flex; flex-direction: column; align-items: center; gap: 2px; color: var(--text-meta);"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h6l2 2h10v11H3z"></path></svg>Folders</span>
+      <span style="display: flex; flex-direction: column; align-items: center; gap: 2px; color: var(--text-meta);"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"></path></svg>Starred</span>
+      <span style="display: flex; flex-direction: column; align-items: center; gap: 2px; color: var(--text-meta);"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"></circle><circle cx="12" cy="12" r="1.6"></circle><circle cx="19" cy="12" r="1.6"></circle></svg>More</span>
+    </div>
+    <button aria-label="Search titles and contents" style="width: 56px; height: 56px; flex-shrink: 0; border-radius: 28px; border: 1px solid var(--glass-bar); background: var(--glass-bar); box-shadow: 0 6px 20px var(--shadow-card); display: flex; align-items: center; justify-content: center;">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg>
+    </button>
+  </div>
+
+  <div aria-hidden="true" style="position: absolute; inset: 0; background: var(--scrim-soft);"></div>
+
+  <!-- part:Filter variant="sheet" t0="Filter" t1="Clear filters" t2="Type" t3="Any type" t4="PDFs" t5="Images" t6="Text" t7="Modified" t8="Any time" t9="Past week" t10="Past month" t11="Tags" t12="Any tag" t13="Travel" -->
+  <div role="dialog" aria-label="Filter" style="position: absolute; left: 0; right: 0; bottom: 0; border-radius: 28px 28px 0 0; background: var(--surface-sheet); box-shadow: 0 -6px 20px var(--shadow-card); padding: 8px 18px 28px; font-size: 16px;">
+    <div aria-hidden="true" style="width: 36px; height: 5px; border-radius: 3px; background: var(--stroke-soft); margin: 0 auto 12px;"></div>
+    <div data-slot="t0" style="font-size: 20px; font-weight: 600; padding: 4px 0 8px;">Filter</div>
+    <div data-slot="t1" role="button" style="display: flex; align-items: center; height: 44px; color: var(--text-ink); border-bottom: 1px solid var(--surface-line);">Clear filters</div>
+    <div data-slot="t2" style="font-size: 13px; color: var(--text-meta); padding: 14px 0 2px;">Type</div>
+    <div role="radiogroup">
+      <div role="menuitemradio" aria-checked="false" style="display: flex; align-items: center; gap: 12px; height: 44px; border-bottom: 1px solid var(--surface-line);"><span aria-hidden="true" style="width: 16px; flex-shrink: 0;"></span><span data-slot="t3">Any type</span></div>
+      <div role="menuitemradio" aria-checked="true" style="display: flex; align-items: center; gap: 12px; height: 44px; border-bottom: 1px solid var(--surface-line);"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink: 0;"><path d="M5 12l5 5 9-10"></path></svg><span data-slot="t4">PDFs</span></div>
+      <div role="menuitemradio" aria-checked="false" style="display: flex; align-items: center; gap: 12px; height: 44px; border-bottom: 1px solid var(--surface-line);"><span aria-hidden="true" style="width: 16px; flex-shrink: 0;"></span><span data-slot="t5">Images</span></div>
+      <div role="menuitemradio" aria-checked="false" style="display: flex; align-items: center; gap: 12px; height: 44px; border-bottom: 1px solid var(--surface-line);"><span aria-hidden="true" style="width: 16px; flex-shrink: 0;"></span><span data-slot="t6">Text</span></div>
+    </div>
+    <div data-slot="t7" style="font-size: 13px; color: var(--text-meta); padding: 14px 0 2px;">Modified</div>
+    <div role="radiogroup">
+      <div role="menuitemradio" aria-checked="true" style="display: flex; align-items: center; gap: 12px; height: 44px; border-bottom: 1px solid var(--surface-line);"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink: 0;"><path d="M5 12l5 5 9-10"></path></svg><span data-slot="t8">Any time</span></div>
+      <div role="menuitemradio" aria-checked="false" style="display: flex; align-items: center; gap: 12px; height: 44px; border-bottom: 1px solid var(--surface-line);"><span aria-hidden="true" style="width: 16px; flex-shrink: 0;"></span><span data-slot="t9">Past week</span></div>
+      <div role="menuitemradio" aria-checked="false" style="display: flex; align-items: center; gap: 12px; height: 44px; border-bottom: 1px solid var(--surface-line);"><span aria-hidden="true" style="width: 16px; flex-shrink: 0;"></span><span data-slot="t10">Past month</span></div>
+    </div>
+    <div data-slot="t11" style="font-size: 13px; color: var(--text-meta); padding: 14px 0 2px;">Tags</div>
+    <div role="radiogroup">
+      <div role="menuitemradio" aria-checked="true" style="display: flex; align-items: center; gap: 12px; height: 44px; border-bottom: 1px solid var(--surface-line);"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink: 0;"><path d="M5 12l5 5 9-10"></path></svg><span data-slot="t12">Any tag</span></div>
+      <div role="menuitemradio" aria-checked="false" style="display: flex; align-items: center; gap: 12px; height: 44px; border-bottom: 1px solid var(--surface-line);"><span aria-hidden="true" style="width: 16px; flex-shrink: 0;"></span><span data-slot="t13">Travel</span></div>
+    </div>
+  </div>
+  <!-- /part -->
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

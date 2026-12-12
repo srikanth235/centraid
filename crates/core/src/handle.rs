@@ -1472,7 +1472,7 @@ impl HandleState {
     /// Close the handle.
     ///
     /// Unblocks every thread parked in [`Self::next_event`] with
-    /// [`CoreError::Closed`], then releases. Idempotent: closing twice is not
+    /// [`CoreError::Closed`], then closes the vault file (waiting for a batch in flight). Idempotent: closing twice is not
     /// an error, because a shell tearing down does not want to track whether
     /// somebody else already did.
     pub fn close(&self) {
@@ -1491,14 +1491,24 @@ impl HandleState {
         if let Some(vaults) = self.vaults.get() {
             vaults.close_all();
         }
+        // THE FILE IS RELEASED HERE, NOT WHEN THE LAST CLONE HAPPENS TO DROP. A background pass
+        // (`tidy_in_background`) holds the state for one batch; if it were the last holder, the
+        // vault's closing writes (statistics, a checkpoint) would land on its thread after `close`
+        // returned, into a file the caller may already have replaced or be inspecting.
+        drop(
+            self.vault
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take(),
+        );
     }
 
     /// CLOSE THE FILE ITSELF, so what is on disk is the whole vault.
     ///
-    /// [`Self::close`] releases the waiters and leaves the connection to the
-    /// process's teardown, which is right for a shell: the file is reopened on
-    /// the next launch and SQLite's `-wal` is part of the vault, not a
-    /// leftover. It is WRONG for a process whose artifact is the file — a
+    /// [`Self::close`] releases the waiters and drops the connection, which is
+    /// right for a shell: the file is reopened on the next launch and SQLite's
+    /// `-wal` is part of the vault, not a leftover, and a drop swallows what a
+    /// checkpoint refuses. It is WRONG for a process whose artifact is the file — a
     /// fixture writer, a seeder — because a `-wal` that is never checkpointed
     /// holds every row the run wrote, and a copy of the `.db` alone is an
     /// EMPTY vault that opens without an error and draws nothing.
@@ -5177,6 +5187,7 @@ mod tests {
             owner_type: "photo".to_owned(),
             owner_id: output["id"].as_str().expect("a photograph id").to_owned(),
             picture: false,
+            tile: false,
         };
         let locate = || {
             let Some(wire::response::Kind::ContentUrls(urls)) = scratch

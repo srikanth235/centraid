@@ -2660,7 +2660,7 @@ impl RoomScreen for TrashCalendarConfirm {
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
         if tag == "confirm:trash" {
-            let act = Act::new("entity.trash", json!({ "ids": [self.id] }));
+            let act = Act::new("entity.trash", json!({ "ids": [self.id] })).then_back();
             return match e.door.act(&act) {
                 Ok(done) => Outcome {
                     nav: super::screen::Nav::Pop,
@@ -3044,6 +3044,11 @@ impl RoomScreen for EventDetailRoom {
             &shared::organize(EN),
             Handler::Open(super::organize::route(std::slice::from_ref(&self.id))),
         ));
+        menu_items.push(super::organize::move_item(
+            &mut b.sel,
+            "menu/move",
+            std::slice::from_ref(&self.id),
+        ));
         let page_menu = blocks::menu(
             "event/menu",
             vec![blocks::menu_section("", menu_items)],
@@ -3184,6 +3189,9 @@ impl RoomScreen for EventDetailRoom {
         }
 
         let mut content = vec![hero.block(), blocks::facts(facts)];
+        if let Ok(block) = super::organize::tag_block(b, std::slice::from_ref(&self.id), false) {
+            content.push(block);
+        }
 
         if let Some(desc) = event.description.as_deref().filter(|s| !s.is_empty()) {
             content.push(
@@ -3342,7 +3350,7 @@ impl RoomScreen for EventDetailRoom {
             );
         }
 
-        if !attachments.is_empty() {
+        {
             let rows: Vec<wire::RoomRow> = attachments
                 .iter()
                 .map(|att| {
@@ -3354,7 +3362,8 @@ impl RoomScreen for EventDetailRoom {
                     )
                 })
                 .collect();
-            content.push(blocks::attachments(rows, None));
+            let add = super::attachments::add_menu(&mut b.sel);
+            content.push(blocks::attachments(rows, Some(add)));
         }
 
         match super::link_picker::connected(b, &self.id) {
@@ -3544,6 +3553,12 @@ impl RoomScreen for EventDetailRoom {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(outcome) = super::organize::tag_on(e, std::slice::from_ref(&self.id), tag) {
+            return outcome;
+        }
+        if let Some(outcome) = super::attachments::on(e, tag, input, &self.id) {
+            return outcome;
+        }
         if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
             return outcome;
         }
@@ -3588,7 +3603,7 @@ impl RoomScreen for EventDetailRoom {
             return outcome;
         }
         if tag == "event:trash" {
-            let act = Act::new("entity.trash", json!({ "ids": [self.id] }));
+            let act = Act::new("entity.trash", json!({ "ids": [self.id] })).then_back();
             return match e.door.act(&act) {
                 Ok(done) => Outcome {
                     nav: super::screen::Nav::Pop,
@@ -4519,7 +4534,7 @@ impl RepeatSheet {
             }
             _ => {}
         }
-        let save = form::explicit(
+        let save = form::done(
             &mut b.sel,
             Explicit {
                 save_label: &words::custom_repeat_done(EN),

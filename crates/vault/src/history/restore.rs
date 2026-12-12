@@ -221,6 +221,22 @@ fn restore_state(
         }
     }
     if writer.changed {
+        if let (Some(body), Some(was)) = (
+            wanted.pointer("/note/body").and_then(Json::as_str),
+            now.pointer("/note/body").and_then(Json::as_str),
+        ) && body != was
+        {
+            let starter = connection.query_row(
+                "SELECT teaching_starter FROM note WHERE id = ?1",
+                [crate::id::parse_id_bytes(id)?],
+                |row| row.get::<_, i64>(0),
+            )?;
+            crate::commands::note::sync_tags(ctx, id, body)?;
+            connection.execute(
+                "UPDATE note SET teaching_starter = ?2 WHERE id = ?1",
+                rusqlite::params![crate::id::parse_id_bytes(id)?, starter],
+            )?;
+        }
         ctx.touch(id)?;
     }
     Ok(Restored {

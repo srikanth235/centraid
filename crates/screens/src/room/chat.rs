@@ -80,6 +80,7 @@ pub fn registry() -> Registry {
                 return Some(Box::new(ThreadRenameForm {
                     id: id.to_owned(),
                     loaded: false,
+                    original: String::new(),
                 }));
             }
             if let Some(thread_id) = key.strip_prefix("chat/")
@@ -1653,6 +1654,7 @@ fn message_action(
 struct ThreadRenameForm {
     id: String,
     loaded: bool,
+    original: String,
 }
 
 impl RoomScreen for ThreadRenameForm {
@@ -1665,6 +1667,7 @@ impl RoomScreen for ThreadRenameForm {
             if let Ok(ans) = b.run(&reads::THREAD_BY_ID, &Args::new().text("id", &self.id))
                 && let Some(thread) = ans.rows.into_iter().next()
             {
+                self.original = thread.title.clone();
                 b.ui.fields.reset("title", thread.title);
             }
             self.loaded = true;
@@ -1680,6 +1683,7 @@ impl RoomScreen for ThreadRenameForm {
         )
         .focused()
         .build();
+        let dirty = b.ui.fields.value("title").unwrap_or("") != self.original;
         let save = form::explicit(
             &mut b.sel,
             Explicit {
@@ -1688,7 +1692,7 @@ impl RoomScreen for ThreadRenameForm {
                 cancel_label: &shared::kit_cancel(EN),
                 cancel: Handler::Back,
                 save_enabled: true,
-                dirty: true,
+                dirty,
                 drafted: false,
             },
         );
@@ -1834,11 +1838,16 @@ impl RoomScreen for ConceptsRoom {
 struct ConceptRenameForm {
     id: String,
     loaded: bool,
+    original: String,
 }
 
 impl ConceptRenameForm {
     fn new(id: String) -> Self {
-        Self { id, loaded: false }
+        Self {
+            id,
+            loaded: false,
+            original: String::new(),
+        }
     }
 }
 
@@ -1853,6 +1862,7 @@ impl RoomScreen for ConceptRenameForm {
                 && let Some(meta) = ans.rows.into_iter().next()
             {
                 b.ui.fields.get_or("name", &meta.title);
+                self.original = meta.title;
             }
             self.loaded = true;
         }
@@ -1867,6 +1877,7 @@ impl RoomScreen for ConceptRenameForm {
         )
         .focused()
         .build();
+        let dirty = b.ui.fields.value("name").unwrap_or("") != self.original;
         let save = form::explicit(
             &mut b.sel,
             Explicit {
@@ -1875,7 +1886,7 @@ impl RoomScreen for ConceptRenameForm {
                 cancel_label: &shared::kit_cancel(EN),
                 cancel: Handler::Back,
                 save_enabled: true,
-                dirty: true,
+                dirty,
                 drafted: false,
             },
         );

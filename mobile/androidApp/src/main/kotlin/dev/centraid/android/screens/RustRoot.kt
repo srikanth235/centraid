@@ -161,7 +161,7 @@ internal class RustRoot {
         }
     }
 
-    /** The photo library, whose grid runs under the status bar. */
+    /** The photo library, whose grid runs under the status and navigation bars. */
     @Composable
     fun underStatusBar(): Boolean {
         val roomClient = rooms ?: return false
@@ -286,6 +286,7 @@ internal class RustRoot {
                 resolve = { refs -> roomClient.resolvePhotoPaths(photoScopeKey, refs) },
                 documentFile = roomClient::documentFile,
                 coversResolver = { refs -> roomClient.resolvePhotoPaths(photoScopeKey, refs, supersedes = false) },
+                tileResolver = { refs -> roomClient.resolvePhotoPaths(photoScopeKey, refs, tile = true) },
                 resolveVideo = { ref ->
                     roomClient.resolvePhotoPaths(
                         photoScopeKey,

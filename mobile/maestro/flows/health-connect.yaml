@@ -11,7 +11,10 @@
 appId: dev.centraid.Centraid
 name: health-connect
 ---
-- launchApp
+- evalScript: ${output.run = 'maestro-' + Date.now()}
+- launchApp:
+    arguments:
+      centraidUiTestRun: ${output.run}
 - assertVisible:
     id: "block-widgets"
 - scrollUntilVisible:

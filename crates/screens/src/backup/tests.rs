@@ -2161,7 +2161,10 @@ fn before_pairing_the_page_is_one_card_two_steps_and_a_footnote() {
     assert_eq!(card.steps[0].before, "On a computer you own, run ");
     assert_eq!(card.steps[0].command, "centraid-gateway pair");
     assert_eq!(card.steps[0].after, ".");
-    assert_eq!(card.steps[1].before, "Scan the QR code it shows.");
+    assert_eq!(
+        card.steps[1].before,
+        "Type the 8-character code, or scan the QR code."
+    );
     assert_eq!(card.steps[1].command, "");
     assert_eq!(card.foot, "The recovery key comes after the first backup.");
     // The card's action is the page's pairing route.
@@ -2207,6 +2210,22 @@ fn the_page_names_where_the_backup_stands_in_one_condition() {
     assert_eq!(seen(NOW - STALE_MS), C::UpToDate);
     assert_eq!(seen(NOW - STALE_MS - 1), C::NotReached);
     assert_eq!(seen(0), C::NotReached);
+}
+
+#[test]
+fn a_device_row_says_when_it_was_reached_in_amber_only_once_it_is_stale() {
+    let row_seen = |at: i64| {
+        let mut device = home_laptop();
+        device.last_seen_ms = at;
+        Page::open(status(vec![device])).data().destinations[0].attention
+    };
+    assert!(
+        !row_seen(NOW - 2 * DAY),
+        "two days is the boards' grey \"Reached 2 days ago\""
+    );
+    assert!(!row_seen(NOW - STALE_MS));
+    assert!(row_seen(NOW - STALE_MS - 1));
+    assert!(row_seen(0));
 }
 
 #[test]

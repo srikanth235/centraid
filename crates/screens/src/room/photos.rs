@@ -188,7 +188,6 @@ fn strip_items(position: &Position) -> Vec<wire::RoomPhotoStripItem> {
                         ("count", &position.count.to_string()),
                     ],
                 ),
-                hue_key: "photos".to_owned(),
                 ..Default::default()
             }),
             index: u32::try_from(*at).unwrap_or(u32::MAX),
@@ -811,7 +810,6 @@ fn build_photo_sections(
             thumb: Some(wire::RoomThumb {
                 r#ref: tile.id.clone(),
                 alt: label.clone(),
-                hue_key: "photos".to_owned(),
                 ..Default::default()
             }),
             duration_label: format_duration(tile.duration_s),
@@ -874,7 +872,6 @@ fn detail_tile(
         thumb: Some(wire::RoomThumb {
             r#ref: photo.id.clone(),
             alt: label.clone(),
-            hue_key: "photos".to_owned(),
             ..Default::default()
         }),
         duration_label: format_duration(photo.duration_s),
@@ -1365,7 +1362,7 @@ impl RoomScreen for LibraryPage {
                     &mut b.sel,
                     "filters/clear",
                     &shared::kit_clear_filters(EN),
-                    "Filter",
+                    "SortFilter",
                     Handler::FilterClear,
                 );
                 clear_filters.quiet = true;
@@ -1472,8 +1469,7 @@ impl RoomScreen for LibraryPage {
             frame
                 .title(&words::title(EN))
                 .subtitle(&count_line)
-                .filter(&mut b.sel, filter_menu, b.ui)
-                .filter_icon("Menu")
+                .filter(&mut b.sel, filter_menu, Vec::new(), b.ui)
                 .key(
                     &mut b.sel,
                     "header/select",
@@ -1884,36 +1880,9 @@ impl RoomScreen for PhotoViewer {
             if !kept_in.is_empty() {
                 details_blocks.push(blocks::inline_facts(kept_in));
             }
-            if let Ok(labels) = b.run(
-                &centraid_domain::apps::notes::NOTE_TAGS,
-                &Args::new().text("id", &self.id),
-            ) {
-                let organize =
-                    Handler::Open(super::organize::route(std::slice::from_ref(&self.id)));
-                let titles: Vec<&str> = labels.rows.iter().map(|tag| tag.title.as_str()).collect();
-                let chips = titles
-                    .iter()
-                    .map(|title| blocks::chip(title, wire::RoomTone::Neutral))
-                    .collect();
-                let add = blocks::action(
-                    &mut b.sel,
-                    "fact/labels/add",
-                    &words::tag_add(EN),
-                    "Plus",
-                    organize,
-                );
-                let spoken = if titles.is_empty() {
-                    words::fact_tags(EN)
-                } else {
-                    format!("{}: {}", words::fact_tags(EN), titles.join(" · "))
-                };
-                details_blocks.push(blocks::tags(
-                    &mut b.sel,
-                    "fact/labels",
-                    chips,
-                    Some(add),
-                    &spoken,
-                ));
+            if let Ok(block) = super::organize::tag_block(b, std::slice::from_ref(&self.id), false)
+            {
+                details_blocks.push(block);
             }
             if let Ok(att) = b.run(
                 &entity_reads::ATTACHMENTS,
@@ -2046,7 +2015,6 @@ impl RoomScreen for PhotoViewer {
             wire::RoomThumb {
                 r#ref: photo.id.clone(),
                 alt: photo.title.clone(),
-                hue_key: "photos".to_owned(),
                 ..Default::default()
             },
             Handler::Tag("details:toggle".to_owned()),
@@ -2203,6 +2171,9 @@ impl RoomScreen for PhotoViewer {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(outcome) = super::organize::tag_on(e, std::slice::from_ref(&self.id), tag) {
+            return outcome;
+        }
         if tag == "photo:page"
             && let Input::Canvas(wire::room_canvas_event::Kind::PhotoPage(page)) = input
         {
@@ -2435,7 +2406,6 @@ impl RoomScreen for SlideshowStage {
             wire::RoomThumb {
                 r#ref: photo.id.clone(),
                 alt: photo.title.clone(),
-                hue_key: "photos".to_owned(),
                 ..Default::default()
             },
             Handler::Back,
@@ -2882,7 +2852,6 @@ impl RoomScreen for AddPhotosToAlbum {
                     thumb: Some(wire::RoomThumb {
                         r#ref: photo.id.clone(),
                         alt: label,
-                        hue_key: "photos".to_owned(),
                         ..Default::default()
                     }),
                     duration_label: format_duration(photo.duration_s),
@@ -3112,7 +3081,7 @@ impl RoomScreen for TrashAlbumConfirm {
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
         if tag == "confirm" {
-            let act = Act::new("entity.trash", json!({ "ids": [&self.id] }));
+            let act = Act::new("entity.trash", json!({ "ids": [&self.id] })).then_back();
             return match e.door.act(&act) {
                 Ok(done) => {
                     let mut out = Outcome::done(&done.sentence, done.undo);
@@ -3286,7 +3255,6 @@ fn shelf(
         cover: cover.map(|reference| wire::RoomThumb {
             r#ref: reference.to_owned(),
             alt: title.to_owned(),
-            hue_key: "photos".to_owned(),
             ..Default::default()
         }),
         glyph: Some(mark),
@@ -3906,6 +3874,7 @@ impl RoomScreen for NewPlaceForm {
 struct RenamePlaceForm {
     id: String,
     initialized: bool,
+    original: String,
     error: Option<String>,
 }
 
@@ -3914,6 +3883,7 @@ impl RenamePlaceForm {
         Self {
             id,
             initialized: false,
+            original: String::new(),
             error: None,
         }
     }
@@ -3931,6 +3901,7 @@ impl RoomScreen for RenamePlaceForm {
                 && let Some(place) = answer.rows.into_iter().next()
             {
                 b.ui.fields.get_or("name", &place.title);
+                self.original = place.title;
             }
         }
         let mut field = form::text(
@@ -3956,7 +3927,7 @@ impl RoomScreen for RenamePlaceForm {
                 save_label: &save_label,
                 cancel_label: &cancel_label,
                 save_enabled: !name_val.trim().is_empty(),
-                dirty: true,
+                dirty: name_val != self.original,
                 drafted: false,
                 save: Handler::Tag("save".to_owned()),
                 cancel: Handler::Back,

@@ -7,18 +7,18 @@ room pushed_page key="settings"
         option "System" id="system" selected
         option "Light" id="light"
         option "Dark" id="dark"
-      prose "System follows your phone. Text follows your phone's text size."
+      prose "System follows your phone."
     section #section/units "Units" style=eyebrow
       choice segmented #choice/units
-        option "Phone's setting" id="phone" selected
+        option "System" id="phone" selected
         option "Metric" id="metric"
         option "Imperial" id="imperial"
-      prose "Distances, weights and temperatures. Phone's setting follows your region."
-    section #section/locker "Lock Locker when I leave" style=eyebrow
-      choice segmented #choice/locker-lock
+      prose "Distances, weights and temperatures. System follows your region."
+    section #section/locker "Locker" style=eyebrow
+      choice menu "Lock Locker" #choice/locker-lock
         option "Immediately" id="now" selected
         option "After 1 minute" id="minute"
-      prose "Revealed values hide at once. Locker also locks after 5 idle minutes."
+      prose "Locker locks when you leave it, and after 5 minutes without use. Revealed values hide when it locks."
     section #section/notifications "Notifications" style=eyebrow
       row #row/details "Show details on the lock screen" trailing="On" mark=glyph:Bell chevron
     section #section/backup "Backup" style=eyebrow

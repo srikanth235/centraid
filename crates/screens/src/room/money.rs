@@ -1199,9 +1199,10 @@ impl RoomScreen for ActivityRoom {
             (None, None) => None,
         };
 
+        let (filter_menu, filters) = super::frame::split_filters(filter_menu, usize::MAX);
         let mut frame = room(wire::RoomKind::AppPlace, MONEY)
             .title(&words::title(EN))
-            .filter(&mut b.sel, filter_menu, b.ui)
+            .filter(&mut b.sel, filter_menu, filters, b.ui)
             .key(
                 &mut b.sel,
                 "key/add",
@@ -1234,6 +1235,11 @@ impl RoomScreen for ActivityRoom {
                     &shared::organize(EN),
                     Handler::Open(super::organize::route(&picked)),
                 ));
+                actions.push(super::organize::move_item(
+                    &mut b.sel,
+                    "selection/move",
+                    &picked,
+                ));
             }
             let mut trash_item = blocks::menu_item(
                 &mut b.sel,
@@ -1265,7 +1271,7 @@ impl RoomScreen for ActivityRoom {
                     &mut b.sel,
                     "filters/clear",
                     &shared::kit_clear_filters(EN),
-                    "Filter",
+                    "SortFilter",
                     Handler::Tag("filters:clear".to_owned()),
                 );
                 clear.quiet = true;
@@ -1691,9 +1697,10 @@ impl RoomScreen for SpendingRoom {
             )],
             &mut b.sel,
         );
+        let (menu, filters) = super::frame::split_filters(menu, usize::MAX);
         let mut frame = room(wire::RoomKind::AppPlace, SPENDING)
             .title(&words::spending_title(EN))
-            .filter(&mut b.sel, menu, b.ui)
+            .filter(&mut b.sel, menu, filters, b.ui)
             .band(money_band(&mut b.sel, SPENDING));
         if let Some(chosen) = accounts.iter().find(|acc| acc.id == account) {
             frame = frame.scope(
@@ -2720,14 +2727,11 @@ impl RoomScreen for TxnDetailRoom {
         if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
             return outcome;
         }
-        if let Some(outcome) = super::attachments::handle(e, tag, input) {
-            return outcome;
-        }
         if let Some(outcome) = super::export::handle(e, tag, input) {
             return outcome;
         }
-        if let Some(kind) = tag.strip_prefix("attach:") {
-            return super::attachments::ask(kind, &self.id);
+        if let Some(outcome) = super::attachments::on(e, tag, input, &self.id) {
+            return outcome;
         }
         if tag == "share" {
             let reader = match e.door.reader() {

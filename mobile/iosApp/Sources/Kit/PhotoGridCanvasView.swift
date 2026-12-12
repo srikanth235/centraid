@@ -6,7 +6,6 @@ struct PhotoSquareItem: Equatable, Sendable, Identifiable {
     let id: String
     let tile: Centraid_Core_V1_RoomPhotoTile
     let side: CGFloat
-    let fallbackIndex: Int
 }
 
 struct PhotoSquareRow: Equatable, Sendable, Identifiable {
@@ -122,8 +121,7 @@ enum PhotoGridMath {
                 return PhotoSquareItem(
                     id: tile.selectorID.isEmpty ? "tile-\(sectionIndex)-\(index)" : tile.selectorID,
                     tile: tile,
-                    side: side,
-                    fallbackIndex: index
+                    side: side
                 )
             }
             return PhotoSquareRow(id: "row-\(sectionIndex)-\(start / columns)", items: items)
@@ -159,8 +157,7 @@ enum PhotoGridMath {
                 PhotoSquareItem(
                     id: flat[index].tile.selectorID.isEmpty ? "tile-\(index)" : flat[index].tile.selectorID,
                     tile: flat[index].tile,
-                    side: side,
-                    fallbackIndex: index
+                    side: side
                 )
             }
             return PhotoSectionLayout(
@@ -253,6 +250,7 @@ struct PhotoGridCanvasView: View {
     @State private var sectionLayouts: [PhotoSectionLayout] = []
     @State private var contentPaths: [String: PhotoContentLocation] = [:]
     @State private var resolvedComing: Set<String> = []
+    @State private var resolvedInViewer = false
     @State private var pendingIndex: Int?
     @State private var topSectionID = ""
     @State private var pagedFor = ""
@@ -282,10 +280,15 @@ struct PhotoGridCanvasView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .task(id: contentLoadID) {
-            guard let resolve = callbacks.photoPaths else { return }
+            let inViewer = grid.hasViewer
+            guard let resolve = inViewer ? callbacks.photoPaths : callbacks.photoTilePaths ?? callbacks.photoPaths
+            else { return }
             let refs = Set(photoReferences.filter(RoomStore.isOpaquePhotoReference))
             let coming = comingReferences
-            let landed = resolvedComing.subtracting(coming)
+            // A tile's stand-in is the thumbnail and the viewer's the preview, so a stand-in resolved in one
+            // is asked for again in the other.
+            let landed = resolvedInViewer == inViewer ? resolvedComing.subtracting(coming) : resolvedComing
+            resolvedInViewer = inViewer
             resolvedComing = coming
             contentPaths = contentPaths.filter { refs.contains($0.key) && !landed.contains($0.key) }
             let unresolved = PhotoGridMath.unresolvedPhotoReferences(Array(refs), resolved: Set(contentPaths.keys))
@@ -316,7 +319,7 @@ struct PhotoGridCanvasView: View {
 
     private var contentLoadID: String {
         let coming = comingReferences.sorted().joined(separator: "|")
-        return "\(callbacks.photoScope)|\(photoReferences.sorted().joined(separator: "|"))|\(coming)"
+        return "\(callbacks.photoScope)|\(grid.hasViewer)|\(photoReferences.sorted().joined(separator: "|"))|\(coming)"
     }
 
     private func imageLocation(for reference: String) -> PhotoContentLocation? {
@@ -416,7 +419,7 @@ struct PhotoGridCanvasView: View {
                                 )
                             })
                     }
-                    .padding(.bottom, 72)
+                    .padding(.bottom, grid.library ? 0 : 72)
                     .coordinateSpace(name: PhotoGridMath.contentSpace)
                     .onPreferenceChange(PhotoTileFrameKey.self) { tileFrames = $0 }
                 }
@@ -440,7 +443,7 @@ struct PhotoGridCanvasView: View {
                 )
                 .scrollDisabled(run != nil)
                 .simultaneousGesture(runGesture, including: grid.selecting ? .all : .subviews)
-                .softBottomScrollEdge()
+                .modifier(PhotoFootEdge(library: grid.library))
 
                 if grid.library, grid.hasScrubber, !grid.selecting {
                     PhotoScrollIndicator(
@@ -477,6 +480,7 @@ struct PhotoGridCanvasView: View {
                 updateLayout(width: containerWidth > 0 ? containerWidth : geo.size.width)
             }
         }
+        .ignoresSafeArea(edges: grid.library ? .bottom : [])
     }
 
     private func followScroll(tops: [String: CGFloat], viewport: CGFloat) {
@@ -621,6 +625,7 @@ private struct PhotoTileView: View {
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appAccent) private var accent
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var tile: Centraid_Core_V1_RoomPhotoTile { item.tile }
 
@@ -631,7 +636,7 @@ private struct PhotoTileView: View {
             }
         } label: {
             ZStack {
-                placeholderFill
+                Surface.fill
                 if let imageLocation {
                     ContentImage(
                         path: imageLocation.path,
@@ -639,8 +644,10 @@ private struct PhotoTileView: View {
                         targetEdge: item.side
                     )
                         .frame(width: item.side, height: item.side)
+                        .transition(.opacity)
                 }
             }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: imageLocation != nil)
             .frame(width: item.side, height: item.side)
             .clipped()
             .overlay { if tile.existing { Surface.page.opacity(0.55) } }
@@ -698,18 +705,6 @@ private struct PhotoTileView: View {
         .accessibilityLabel(spokenLabel)
         .accessibilityAddTraits(tile.selected ? [.isButton, .isSelected] : [.isButton])
         .modifier(OptionalIdentifier(identifier: tile.selectorID))
-    }
-
-    private var placeholderFill: Color {
-        if tile.hasThumb, !tile.thumb.hueKey.isEmpty {
-            return CanvasHue.color(
-                for: tile.thumb.hueKey,
-                fallbackIndex: item.fallbackIndex,
-                scheme: scheme,
-                accent: accent
-            )
-        }
-        return Surface.fill
     }
 
     private var spokenLabel: String {
@@ -859,7 +854,6 @@ private struct PhotoViewerView: View {
         let imageLocation = contentPaths[ref] ?? PhotoGridCanvasView.localFilePath(ref).map {
             PhotoContentLocation(path: $0, assetIdentifier: nil)
         }
-        let hueKey = viewer.hasCurrent && viewer.current.hasThumb ? viewer.current.thumb.hueKey : ""
         let alt = viewer.hasCurrent && viewer.current.hasThumb ? viewer.current.thumb.alt : ""
         let position = viewer.count > 0
             ? KitWords.photoCounter(index: "\(viewer.index + 1)", count: "\(viewer.count)")
@@ -867,11 +861,7 @@ private struct PhotoViewerView: View {
 
         return ZStack {
             ZStack {
-                if !hueKey.isEmpty {
-                    CanvasHue.color(for: hueKey, scheme: scheme, accent: accent)
-                } else {
-                    Surface.fill
-                }
+                Surface.fill
                 if let video {
                     PhotoVideoSurface(player: video.player)
                 } else if let imageLocation {
@@ -1178,6 +1168,20 @@ private struct PhotoLibraryScroll: ViewModifier {
             content.defaultScrollAnchor(.bottom, for: .initialOffset)
         } else {
             content.defaultScrollAnchor(.bottom)
+        }
+    }
+}
+
+/// THE LIBRARY RUNS TO THE FOOT (#1284): the soft edge would lay the page's colour under the band as a
+/// strip across the photographs, so the Library keeps none and the other grids keep the soft fade.
+private struct PhotoFootEdge: ViewModifier {
+    let library: Bool
+
+    func body(content: Content) -> some View {
+        if library {
+            content.clearBottomScrollEdge()
+        } else {
+            content.softBottomScrollEdge()
         }
     }
 }

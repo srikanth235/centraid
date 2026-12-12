@@ -32,7 +32,6 @@ fn tile(
             filled: false,
             mark: None,
         }),
-        trailing: String::new(),
     }
 }
 
@@ -86,6 +85,6 @@ pub fn grid(sel: &mut Sel, locale: Locale, counts: LockerCounts, trash: &str) ->
         ),
     ];
     super::blocks::block(wire::room_block::Kind::CategoryGrid(
-        wire::RoomCategoryGrid { tiles, bar: None },
+        wire::RoomCategoryGrid { tiles },
     ))
 }

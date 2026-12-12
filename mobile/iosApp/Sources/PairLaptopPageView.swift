@@ -4,7 +4,7 @@ import SwiftUI
 //
 // **THIS VIEW DECIDES NOTHING.** The phase, every sentence, whether the primary
 // is enabled and the safety number to compare arrive in the state. What is the
-// view's is what only a platform can do: the paste field's keystrokes. Scan is
+// view's is what only a platform can do: the code field's keystrokes. Scan is
 // an intent Rust turns into the `ScanCode` effect (`PairScan.swift`); the code
 // it reads comes back to Rust, which pairs at once. The code is spent on first
 // use and expires, so the screen is not shielded and pasting is allowed.
@@ -18,8 +18,7 @@ enum PairLaptopEvents {
     }
 }
 
-/// `Centraid_Core_V1_PairLaptopState`: the scan control, the pairing-code field and the
-/// full-text field behind its link while WAITING or FAILED, a spinner while PAIRING, the safety number to
+/// `Centraid_Core_V1_PairLaptopState`: the pairing-code field and the scan link while WAITING or FAILED, a spinner while PAIRING, the safety number to
 /// compare once PAIRED, and the door to the words while NEEDS_WORDS.
 struct PairLaptopPageView: View {
     let state: Centraid_Core_V1_PairLaptopState
@@ -27,8 +26,6 @@ struct PairLaptopPageView: View {
     let onDone: () -> Void
 
     @Environment(\.colorScheme) private var scheme
-    @ScaledMetric(relativeTo: .title) private var badge: CGFloat = 64
-
     /// The safety number's groups in rows of the given width; every group on one line, whole.
     private func groupRows(_ rows: [[String]]) -> some View {
         VStack(spacing: 8) {
@@ -47,8 +44,8 @@ struct PairLaptopPageView: View {
     }
 
     var body: some View {
-        // THE LOOK (PairDevice, PairDevicePaired): the words pages' frame, a round X to leave, a tinted
-        // badge over a centred title, and the answers pinned at the foot, a tonal scan over the ink.
+        // THE LOOK (PairDevice, PairDevicePaired): the words pages' frame, a round X to leave, a left-aligned
+        // head, the command, the code as the hero field, and the answers pinned at the foot, the ink over a quiet scan link.
         WordsFrame(
             closeLabel: state.secondaryLabel,
             closeIdentifier: "pair-secondary",
@@ -56,22 +53,20 @@ struct PairLaptopPageView: View {
             identifier: "pair-laptop",
             dismissesKeyboard: true
         ) {
-            VStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 12) {
                 if state.hasJoined {
                     PairJoinedGraphic(joined: state.joined, device: state.joinedDevice)
                 } else {
                     CentraidIconView(
                         iconKey: state.safetyGroups.isEmpty ? "Monitor" : "Check",
                         tint: AppAccent.shell.text,
-                        size: (badge * 28 / 64).rounded()
+                        size: 28
                     )
-                    .frame(width: badge, height: badge)
-                    .background(AppAccent.shell.wash(dark: scheme == .dark), in: RoundedRectangle(cornerRadius: Theme.radius("lg", scheme), style: .continuous))
                     .accessibilityHidden(true)
                 }
-                WordsHead(title: state.title, lead: state.body, centered: true)
+                WordsHead(title: state.title, lead: state.body, hero: true)
             }
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 12)
 
             // THE COMMAND TO RUN, drawn as the terminal line it is (PairDevice).
@@ -100,67 +95,17 @@ struct PairLaptopPageView: View {
                 .accessibilityIdentifier("pair-command")
             }
 
-            if !state.payloadLabel.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(state.payloadLabel)
-                        .centraidType("small")
-                        .foregroundStyle(Theme.color("textSoft", scheme))
-                        .accessibilityHidden(true)
-                    MachineTextField(value: state.payload, placeholder: state.payloadPlaceholder) { text in
-                        send(PairLaptopEvents.make { $0.typed = .with { $0.text = text } })
-                    }
-                    .keyboardType(.asciiCapable)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.characters)
-                    .centraidType("mono")
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: 48)
-                    .background(
-                        RoundedRectangle(cornerRadius: Theme.radius("md", scheme))
-                            .fill(Surface.card)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: Theme.radius("md", scheme))
-                            .strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline)
-                    )
-                    .accessibilityLabel(state.payloadLabel)
-                    .accessibilityIdentifier("pair-payload")
-                    .id(state.textOpen ? "pair-payload" : WordsFocusTarget.id)
-                    if !state.textLinkLabel.isEmpty {
-                        KitLink(label: state.textLinkLabel, tint: AppAccent.shell.text, identifier: "pair-text-link") {
-                            send(PairLaptopEvents.make { $0.textOpened = .init() })
-                        }
-                        .padding(.horizontal, 4)
-                    }
-                }
+            if !state.afterCommand.isEmpty {
+                Text(state.afterCommand)
+                    .kitType(.row)
+                    .foregroundStyle(Surface.body)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("pair-after-command")
             }
 
-            if state.textOpen {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(state.textLabel)
-                        .centraidType("small")
-                        .foregroundStyle(Theme.color("textSoft", scheme))
-                        .accessibilityHidden(true)
-                    // THE WHOLE TEXT: it has no word breaks, so it wraps anywhere and scrolls past five lines.
-                    MachineTextEditor(value: state.text, minHeight: 76) { text in
-                        send(PairLaptopEvents.make { $0.textTyped = .with { $0.text = text } })
-                    }
-                    .keyboardType(.asciiCapable)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .centraidType("mono")
-                    .padding(12)
-                    .background(
-                        RoundedRectangle(cornerRadius: Theme.radius("md", scheme))
-                            .fill(Surface.card)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: Theme.radius("md", scheme))
-                            .strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline)
-                    )
-                    .accessibilityLabel(state.textLabel)
-                    .accessibilityIdentifier("pair-text")
-                    .wordsFocusTarget()
+            if state.codeSlots > 0 {
+                PairCodeField(value: state.payload, slots: Int(state.codeSlots), label: state.payloadLabel) { text in
+                    send(PairLaptopEvents.make { $0.typed = .with { $0.text = text } })
                 }
             }
 
@@ -213,20 +158,21 @@ struct PairLaptopPageView: View {
                     .accessibilityIdentifier("pair-progress")
             }
         } footer: {
+            if !state.primaryLabel.isEmpty {
+                KitInkButton(label: state.primaryLabel) { send(PairLaptopEvents.make { $0.primary = .init() }) }
+                    .disabled(!state.primaryEnabled)
+                    .accessibilityIdentifier("pair-primary")
+            }
             if !state.scanLabel.isEmpty {
-                WordsTonalButton(label: state.scanLabel, iconKey: "Maximize", identifier: "pair-scan") {
+                KitLink(label: state.scanLabel, tint: AppAccent.shell.text, identifier: "pair-scan") {
                     send(PairLaptopEvents.make { $0.scan = .init() })
                 }
+                .frame(maxWidth: .infinity)
             }
             if !state.wordsLabel.isEmpty {
                 WordsTonalButton(label: state.wordsLabel, identifier: "pair-words") {
                     send(PairLaptopEvents.make { $0.words = .init() })
                 }
-            }
-            if !state.primaryLabel.isEmpty {
-                KitInkButton(label: state.primaryLabel) { send(PairLaptopEvents.make { $0.primary = .init() }) }
-                    .disabled(!state.primaryEnabled)
-                    .accessibilityIdentifier("pair-primary")
             }
         }
         .onChange(of: state.finished) { _, done in if done { onDone() } }
@@ -276,6 +222,63 @@ private struct PairJoinedGraphic: View {
         .accessibilityIdentifier("pair-joined")
         .onAppear {
             withAnimation(.easeOut(duration: CourtyardTiming.fill)) { joinedUp = true }
+        }
+    }
+}
+
+/// THE CODE, THE HERO OF THE PAGE: `slots` cells in two groups with a dash between, drawn over one
+/// invisible field that holds the keystrokes. Rust formats what is typed and what is pasted.
+private struct PairCodeField: View {
+    let value: String
+    let slots: Int
+    let label: String
+    let onEdit: (String) -> Void
+
+    @Environment(\.colorScheme) private var scheme
+
+    private var symbols: [String] {
+        value.filter { $0 != "-" }.map(String.init)
+    }
+
+    private func cell(_ index: Int) -> some View {
+        let next = index == min(symbols.count, slots - 1)
+        return Text(index < symbols.count ? symbols[index] : "")
+            .centraidType("pairCode")
+            .foregroundStyle(Surface.ink)
+            .frame(maxWidth: .infinity, minHeight: 56)
+            .background(RoundedRectangle(cornerRadius: Theme.radius("md", scheme)).fill(Surface.card))
+            .overlay(
+                RoundedRectangle(cornerRadius: Theme.radius("md", scheme))
+                    .strokeBorder(next ? Surface.ink : Surface.border, lineWidth: next ? 2 : CentraidGeometry.hairline)
+            )
+    }
+
+    var body: some View {
+        ZStack {
+            HStack(spacing: 6) {
+                ForEach(0 ..< slots, id: \.self) { index in
+                    if index > 0, index % 4 == 0 {
+                        Text("\u{2013}")
+                            .centraidType("pairCode")
+                            .foregroundStyle(Surface.meta)
+                    }
+                    cell(index)
+                }
+            }
+            .accessibilityHidden(true)
+            MachineTextField(value: value, reformats: true, autofocus: true, onEdit: onEdit)
+                .keyboardType(.asciiCapable)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.characters)
+                .textContentType(.none)
+                .frame(maxWidth: .infinity, minHeight: 56)
+                .contentShape(Rectangle())
+                .foregroundStyle(Color.clear)
+                .tint(Color.clear)
+                .opacity(0.011)
+                .accessibilityLabel(label)
+                .accessibilityIdentifier("pair-payload")
+                .wordsFocusTarget()
         }
     }
 }

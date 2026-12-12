@@ -75,7 +75,12 @@ async fn a_phone_pairs_from_the_text_of_a_v3_qr_and_short_code() {
 
     // Pair a second vault via short code envelope.
     let (code, sealed_payload) = gateway.short_code_payload();
-    let opened = code.open_pair_payload(&sealed_payload).expect("opens");
+    let opened = code
+        .open_pair_payload(
+            &sealed_payload,
+            centraid_gateway::client::pkarr::current_hour(),
+        )
+        .expect("opens");
     let second_key = ed25519_dalek::SigningKey::from_bytes(&[6; 32]);
     let second_paired = pair_secret(
         &Client::from_payload(&opened),

@@ -6,7 +6,10 @@
 appId: dev.centraid.Centraid
 name: search-chat
 ---
-- launchApp
+- evalScript: ${output.run = 'maestro-' + Date.now()}
+- launchApp:
+    arguments:
+      centraidUiTestRun: ${output.run}
 - tapOn:
     id: "tab/chat"
 - assertVisible:

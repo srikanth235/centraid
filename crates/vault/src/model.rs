@@ -527,13 +527,19 @@ pub fn is_minted_id(id: &str) -> bool {
 /// The id of the calendar every vault is founded with.
 pub const DEFAULT_CALENDAR_ID: &str = "calendar:default";
 
-/// A member's label as a key: NFKC, lowercased, whitespace collapsed.
+/// A member's label as a key: NFKC, accents dropped, lowercased, whitespace collapsed.
 ///
-/// The one function. A tag named "Road  Trip" and one named "road trip" are
+/// The one function. A tag named "Road  Trip" and one named "road trip", "Café" and "cafe", are
 /// the same tag, and `grouping(kind, key)` is unique on this.
 #[must_use]
 pub fn fold_label(label: &str) -> String {
-    let folded: String = label.nfkc().collect::<String>().to_lowercase();
+    let folded: String = label
+        .nfkd()
+        .filter(|c| !unicode_normalization::char::is_combining_mark(*c))
+        .nfkc()
+        .collect::<String>()
+        .to_lowercase()
+        .replace(['-', '_'], " ");
     folded.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -548,6 +554,8 @@ mod tests {
         // NFKC: a full-width letter and a ligature fold to their plain forms.
         assert_eq!(fold_label("ＡＢＣ"), "abc");
         assert_eq!(fold_label("ﬁle"), "file");
+        assert_eq!(fold_label("Café"), fold_label("cafe"));
+        assert_eq!(fold_label("Zoë  RESUMÉ"), "zoe resume");
     }
 
     #[test]

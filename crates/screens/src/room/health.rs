@@ -2186,6 +2186,11 @@ impl RoomScreen for WorkoutsRoom {
                             &shared::organize(EN),
                             Handler::Open(super::organize::route(std::slice::from_ref(id))),
                         ));
+                        menu_items.push(super::organize::move_item(
+                            &mut b.sel,
+                            &format!("row/{id}/menu/move"),
+                            std::slice::from_ref(id),
+                        ));
                     }
                     if !selecting {
                         menu_items.push(blocks::menu_item(
@@ -2274,7 +2279,7 @@ impl RoomScreen for WorkoutsRoom {
             frame
         } else {
             let menu = blocks::menu("filter/menu", Vec::new(), &mut b.sel);
-            frame.filter_select(&mut b.sel, menu, b.ui)
+            frame.filter_select(&mut b.sel, menu, Vec::new(), b.ui)
         };
         frame
             .band(health_band(b, WORKOUTS))
@@ -2671,14 +2676,11 @@ impl RoomScreen for WorkoutDetailRoom {
         if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
             return outcome;
         }
-        if let Some(outcome) = super::attachments::handle(e, tag, input) {
-            return outcome;
-        }
         if let Some(outcome) = super::export::handle(e, tag, input) {
             return outcome;
         }
-        if let Some(kind) = tag.strip_prefix("attach:") {
-            return super::attachments::ask(kind, &self.id);
+        if let Some(outcome) = super::attachments::on(e, tag, input, &self.id) {
+            return outcome;
         }
         match tag {
             "share" => self.share(e),
@@ -3972,11 +3974,16 @@ impl RoomScreen for WorkoutKindsRoom {
 struct WorkoutKindRenameForm {
     id: String,
     loaded: bool,
+    original: String,
 }
 
 impl WorkoutKindRenameForm {
     fn new(id: String) -> Self {
-        Self { id, loaded: false }
+        Self {
+            id,
+            loaded: false,
+            original: String::new(),
+        }
     }
 }
 
@@ -3991,6 +3998,7 @@ impl RoomScreen for WorkoutKindRenameForm {
                 && let Some(meta) = ans.rows.into_iter().next()
             {
                 b.ui.fields.get_or("name", &meta.title);
+                self.original = meta.title;
             }
             self.loaded = true;
         }
@@ -4005,6 +4013,7 @@ impl RoomScreen for WorkoutKindRenameForm {
         )
         .focused()
         .build();
+        let dirty = b.ui.fields.value("name").unwrap_or("") != self.original;
         let save = form::explicit(
             &mut b.sel,
             Explicit {
@@ -4013,7 +4022,7 @@ impl RoomScreen for WorkoutKindRenameForm {
                 cancel_label: &shared::kit_cancel(EN),
                 cancel: Handler::Back,
                 save_enabled: true,
-                dirty: true,
+                dirty,
                 drafted: false,
             },
         );

@@ -35,14 +35,11 @@ import dev.centraid.android.kit.KitType
 import dev.centraid.android.kit.KitWords
 import dev.centraid.android.kit.Surface
 import dev.centraid.android.kit.kitCard
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import dev.centraid.android.kit.IconKey
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun RoomAttachmentsBlock(
     block: RoomAttachments,
@@ -55,15 +52,13 @@ internal fun RoomAttachmentsBlock(
             Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (block.heading.isNotEmpty()) {
-                KitText(
-                    block.heading,
-                    KitType.Group,
-                    Surface.meta,
-                    Modifier.weight(1f).semantics { heading() },
-                )
-            }
-            block.add?.takeIf { block.heading.isNotEmpty() }?.let { addMenu ->
+            KitText(
+                block.heading,
+                KitType.Group,
+                Surface.meta,
+                Modifier.weight(1f).semantics { heading() },
+            )
+            block.add?.let { addMenu ->
                 Box {
                     IconKey("Plus", KitWords.ADD_ATTACHMENT, addMenu.selector_id.ifEmpty { "attachments-add" }, bordered = false) {
                         menuOpen = true
@@ -80,7 +75,9 @@ internal fun RoomAttachmentsBlock(
                 }
             }
         }
-        if (block.items.isNotEmpty()) {
+        if (block.items.isEmpty()) {
+            KitText(block.empty, KitType.Row, Surface.meta, Modifier.padding(vertical = 8.dp))
+        } else {
             Column(Modifier.fillMaxWidth().kitCard()) {
                 block.items.forEachIndexed { index, row ->
                     RoomRowBlock(
@@ -97,28 +94,6 @@ internal fun RoomAttachmentsBlock(
                 onClick = { onTap(block.next_page_selector_id) },
                 modifier = Modifier.testTag(block.next_page_selector_id),
             )
-        }
-        val pills = block.add?.sections?.firstOrNull()?.items.orEmpty()
-        if (pills.isNotEmpty()) {
-            FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                pills.forEach { item ->
-                    Row(
-                        Modifier
-                            .heightIn(min = KitGeometry.ROW_MIN)
-                            .clip(RoundedCornerShape(percent = 50))
-                            .background(Surface.card)
-                            .clickable(enabled = item.enabled) { onTap(item.selector_id) }
-                            .padding(horizontal = 16.dp)
-                            .testTag(item.selector_id)
-                            .semantics { role = Role.Button },
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        CentraidIcon(iconKey = item.icon.ifEmpty { "Plus" }, tint = Surface.ink, size = 16.dp)
-                        KitText(item.label, KitType.Row, Surface.ink)
-                    }
-                }
-            }
         }
     }
 }

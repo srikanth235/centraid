@@ -1471,6 +1471,46 @@ fn short_code_pairing_resolves_sealed_envelope_and_backs_up() {
 }
 
 #[test]
+fn a_code_issued_in_the_previous_hour_still_pairs() {
+    use centraid_gateway::client::pkarr::{
+        current_hour, pkarr_client_with_relays, publish_short_code_for_hour,
+    };
+    use centraid_gateway::rules::short_code::ShortCode;
+
+    let pkarr_relay = LocalPkarrRelay::spawn();
+    let home = gateway();
+    let payload = home.spawned.pair_payload();
+    let code = ShortCode::generate([0x21, 0x43, 0x65, 0x87, 0xA9]);
+    let pkarr = pkarr_client_with_relays(&[&pkarr_relay.url]).expect("pkarr client");
+    home.runtime
+        .block_on(publish_short_code_for_hour(
+            &code,
+            &payload,
+            &pkarr,
+            current_hour() - 1,
+        ))
+        .expect("publishes short code");
+    let dir = tempfile::tempdir().expect("a directory");
+    let phone = phone_with(dir.path(), |config| {
+        config.with_pkarr_relays(vec![pkarr_relay.url.clone()])
+    });
+    let wire::response::Kind::PairPhone(paired) = ask(
+        &phone,
+        wire::request::Kind::PairPhone(wire::PairRequest {
+            credentials: None,
+            payload: String::new(),
+            short_code: code.format(),
+        }),
+    ) else {
+        panic!("a pairing answers");
+    };
+    assert_eq!(
+        paired.destination.expect("a destination").gateway_id,
+        home.spawned.gateway_id.hex()
+    );
+}
+
+#[test]
 fn twenty_four_words_only_discovery_restores_full_vault_in_r3_order() {
     use centraid_core::{Core, CoreConfig};
 

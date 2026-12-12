@@ -99,6 +99,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .boxed(".centraid.core.v1.RoomBlock.kind.chat_thread")
         .boxed(".centraid.core.v1.RoomBlock.kind.row")
         .boxed(".centraid.core.v1.RoomBlock.kind.photo_grid")
+        .boxed(".centraid.core.v1.RoomTags.input")
+        .boxed(".centraid.core.v1.RoomNoteEditor.tags")
         .boxed(".centraid.core.v1.RoomBlock.kind.row")
         .boxed(".centraid.core.v1.SettingsState.content.data")
         .boxed(".centraid.core.v1.BackupHomeState.body.data")

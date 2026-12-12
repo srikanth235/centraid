@@ -8,7 +8,10 @@
 appId: dev.centraid
 name: chat-android
 ---
-- launchApp
+- evalScript: ${output.run = 'maestro-' + Date.now()}
+- launchApp:
+    arguments:
+      centraidUiTestRun: ${output.run}
 - assertVisible:
     id: "tab/chat"
 - tapOn:

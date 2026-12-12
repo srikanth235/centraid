@@ -15,87 +15,32 @@ body{margin:0}
 button{font:inherit;color:inherit}
 </style>
 </helmet>
-<div style="width: 390px; box-sizing: border-box; position: relative; background: var(--surface-page); font-family: Geist, system-ui, sans-serif; color: var(--text-ink); padding: 56px 0 0;">
+<div style="width: 390px; box-sizing: border-box; position: relative; background: var(--surface-page); font-family: Geist, system-ui, sans-serif; color: var(--text-ink); padding: 56px 0 24px;">
   <div style="padding: 0 16px 4px; font-size: 20px; font-weight: 600;">Setup</div>
-  <div style="padding: 0 16px 14px; font-size: 13px; color: var(--text-meta); line-height: 1.4;">Home's one card, "Finish your courtyard". Its mark fills one room per step: A apps connected, B backed up, C assistant downloaded, D data imported. A step shows what it holds, or its one verb. The label is the mark's own, never a second backup line. With all four in, the card settles closed once and never returns.</div>
-  <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">DAY ZERO</div>
+  <div style="padding: 0 16px 14px; font-size: 13px; color: var(--text-meta); line-height: 1.4;">Home's day-one card. It is drawn only while day one lasts and names only the next step, in A, C, D order: never backup, whose one seat is the line under the vault name. A tap opens Your courtyard. Once the vault holds content the card is gone.</div>
+  <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">DAY ONE, NOTHING SET UP</div>
   <div>
-    <!-- variant:day-zero -->
-    <div style="margin: 0 20px 10px; background: var(--surface-card); border: 1px solid var(--surface-border); border-radius: 22px; padding: 20px 16px 8px;">
-      <div style="display: flex; gap: 16px; align-items: center;">
-        <svg style="flex: none;" width="84" height="84" viewBox="14 14 92 92" role="img" aria-label="0 of 4 rooms ready"><rect x="19" y="19" width="52" height="22" rx="7" fill="none" stroke="var(--brand-teal)" stroke-width="2" stroke-dasharray="4 4"></rect><rect x="79" y="19" width="22" height="52" rx="7" fill="none" stroke="var(--surface-border)" stroke-width="2" stroke-dasharray="4 4"></rect><rect x="49" y="79" width="52" height="22" rx="7" fill="none" stroke="var(--surface-border)" stroke-width="2" stroke-dasharray="4 4"></rect><rect x="19" y="49" width="22" height="52" rx="7" fill="none" stroke="var(--surface-border)" stroke-width="2" stroke-dasharray="4 4"></rect></svg>
-        <div><div data-slot="t0" style="font-size: 20px; font-weight: 600; line-height: 25px;">Finish your courtyard</div><div data-slot="t1" style="font-size: 14px; line-height: 19px; color: var(--text-body); margin-top: 4px;">Each room you set up fills in the mark.</div><div data-slot="t2" style="font-size: 13px; line-height: 18px; color: var(--text-meta); margin-top: 6px;">0 of 4 rooms ready</div></div>
-      </div>
-      <div style="margin-top: 14px; display: flex; flex-direction: column;">
-      <div style="display: flex; align-items: center; gap: 12px; padding: 8px 0;">
-        <span style="width: 10px; height: 22px; border-radius: 4px; flex-shrink: 0; border: 2px dashed var(--brand-teal); box-sizing: border-box;"></span><span data-slot="t3" style="flex: 1; font-size: 16px;">Apps connected</span>
-      </div>
-      <div style="display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--surface-line);">
-        <span style="width: 10px; height: 22px; border-radius: 4px; flex-shrink: 0; border: 2px dashed var(--surface-border); box-sizing: border-box;"></span><span data-slot="t5" style="flex: 1; font-size: 16px;">Backed up</span>
-      </div>
-      <div style="display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--surface-line);">
-        <span style="width: 10px; height: 22px; border-radius: 4px; flex-shrink: 0; border: 2px dashed var(--surface-border); box-sizing: border-box;"></span><span data-slot="t7" style="flex: 1; font-size: 16px;">Chat assistant</span><button data-slot="t8" style="height: 36px; padding: 0 16px; border-radius: 18px; border: 1px solid var(--surface-border); background: var(--surface-card); color: var(--text-ink); font-size: 14px; font-weight: 600;">Download</button>
-      </div>
-      <div style="display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--surface-line);">
-        <span style="width: 10px; height: 22px; border-radius: 4px; flex-shrink: 0; border: 2px dashed var(--surface-border); box-sizing: border-box;"></span><span data-slot="t9" style="flex: 1; font-size: 16px;">Your data</span><button data-slot="t10" style="height: 36px; padding: 0 16px; border-radius: 18px; border: 1px solid var(--surface-border); background: var(--surface-card); color: var(--text-ink); font-size: 14px; font-weight: 600;">Import</button>
-      </div>
-      </div>
-    </div>
+    <!-- variant:day-one -->
+    <a href="CourtyardSheet.dc.html" style="text-decoration: none; color: inherit; margin: 0 20px 10px; background: var(--surface-card); border: 1px solid var(--surface-border); border-radius: 22px; padding: 14px 16px; display: flex; gap: 14px; align-items: center;">
+      <svg style="flex: none;" width="48" height="48" viewBox="14 14 92 92" role="img" aria-label="Apps is next"><rect x="19" y="19" width="52" height="22" rx="7" fill="none" stroke="var(--brand-teal)" stroke-width="2" stroke-dasharray="4 4"></rect><rect x="78" y="18" width="24" height="54" rx="8" fill="var(--surface-fill)"></rect><rect x="48" y="78" width="54" height="24" rx="8" fill="var(--surface-fill)"></rect><rect x="18" y="48" width="24" height="54" rx="8" fill="var(--surface-fill)"></rect></svg>
+      <div style="flex: 1;"><div data-slot="t0" style="font-size: 17px; font-weight: 600; line-height: 22px;">Your courtyard</div><div data-slot="t1" style="font-size: 14px; line-height: 19px; color: var(--text-body); margin-top: 2px;">Next: Connect your apps · 1 of 4</div></div>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-meta)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg>
+    </a>
     <!-- /variant -->
   </div>
-  <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">TWO ROOMS IN, THE ASSISTANT NEXT</div>
+  <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">DAY ONE, APPS CONNECTED</div>
   <div>
-    <!-- variant:two-ready -->
-    <div style="margin: 0 20px 10px; background: var(--surface-card); border: 1px solid var(--surface-border); border-radius: 22px; padding: 20px 16px 8px;">
-      <div style="display: flex; gap: 16px; align-items: center;">
-        <svg style="flex: none;" width="84" height="84" viewBox="14 14 92 92" role="img" aria-label="2 of 4 rooms ready"><rect x="18" y="18" width="54" height="24" rx="8" fill="var(--brand-teal)"></rect><rect x="78" y="18" width="24" height="54" rx="8" fill="var(--brand-violet)"></rect><rect x="49" y="79" width="52" height="22" rx="7" fill="none" stroke="var(--brand-gold)" stroke-width="2" stroke-dasharray="4 4"></rect><rect x="19" y="49" width="22" height="52" rx="7" fill="none" stroke="var(--surface-border)" stroke-width="2" stroke-dasharray="4 4"></rect></svg>
-        <div><div data-slot="t0" style="font-size: 20px; font-weight: 600; line-height: 25px;">Finish your courtyard</div><div data-slot="t1" style="font-size: 14px; line-height: 19px; color: var(--text-body); margin-top: 4px;">Each room you set up fills in the mark.</div><div data-slot="t2" style="font-size: 13px; line-height: 18px; color: var(--text-meta); margin-top: 6px;">2 of 4 rooms ready</div></div>
-      </div>
-      <div style="margin-top: 14px; display: flex; flex-direction: column;">
-      <div style="display: flex; align-items: center; gap: 12px; padding: 11px 0;">
-        <span style="width: 10px; height: 22px; border-radius: 4px; flex-shrink: 0; background: var(--brand-teal);"></span><span data-slot="t3" style="flex: 1; font-size: 16px;">Apps connected</span><span data-slot="t4" style="font-size: 14px; color: var(--text-meta);">Calendar, Photos, People</span>
-      </div>
-      <div style="display: flex; align-items: center; gap: 12px; padding: 11px 0; border-top: 1px solid var(--surface-line);">
-        <span style="width: 10px; height: 22px; border-radius: 4px; flex-shrink: 0; background: var(--brand-violet);"></span><span data-slot="t5" style="flex: 1; font-size: 16px;">Backed up</span><span data-slot="t6" style="font-size: 14px; color: var(--text-meta);">Study Mac</span>
-      </div>
-      <div style="display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--surface-line);">
-        <span style="width: 10px; height: 22px; border-radius: 4px; flex-shrink: 0; border: 2px dashed var(--brand-gold); box-sizing: border-box;"></span><span data-slot="t7" style="flex: 1; font-size: 16px;">Chat assistant</span><button data-slot="t8" style="height: 36px; padding: 0 16px; border-radius: 18px; border: 0; background: var(--accent); color: var(--on-accent); font-size: 14px; font-weight: 600;">Download</button>
-      </div>
-      <div style="display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--surface-line);">
-        <span style="width: 10px; height: 22px; border-radius: 4px; flex-shrink: 0; border: 2px dashed var(--surface-border); box-sizing: border-box;"></span><span data-slot="t9" style="flex: 1; font-size: 16px;">Your data</span><button data-slot="t10" style="height: 36px; padding: 0 16px; border-radius: 18px; border: 1px solid var(--surface-border); background: var(--surface-card); color: var(--text-ink); font-size: 14px; font-weight: 600;">Import</button>
-      </div>
-      </div>
-    </div>
-    <!-- /variant -->
-  </div>
-  <div style="padding: 10px 16px 6px; font-size: 12px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">ALL FOUR IN, BEFORE IT SETTLES</div>
-  <div style="padding-bottom: 24px;">
-    <!-- variant:complete -->
-    <div style="margin: 0 20px 10px; background: var(--surface-card); border: 1px solid var(--surface-border); border-radius: 22px; padding: 20px 16px 8px;">
-      <div style="display: flex; gap: 16px; align-items: center;">
-        <svg style="flex: none;" width="84" height="84" viewBox="14 14 92 92" role="img" aria-label="4 of 4 rooms ready"><rect x="18" y="18" width="54" height="24" rx="8" fill="var(--brand-teal)"></rect><rect x="78" y="18" width="24" height="54" rx="8" fill="var(--brand-violet)"></rect><rect x="48" y="78" width="54" height="24" rx="8" fill="var(--brand-gold)"></rect><rect x="18" y="48" width="24" height="54" rx="8" fill="var(--brand-rose)"></rect></svg>
-        <div><div data-slot="t0" style="font-size: 20px; font-weight: 600; line-height: 25px;">Your courtyard is complete</div><div data-slot="t1" style="font-size: 14px; line-height: 19px; color: var(--text-body); margin-top: 4px;">All four rooms are in.</div><div data-slot="t2" style="font-size: 13px; line-height: 18px; color: var(--text-meta); margin-top: 6px;">4 of 4 rooms ready</div></div>
-      </div>
-      <div style="margin-top: 14px; display: flex; flex-direction: column;">
-      <div style="display: flex; align-items: center; gap: 12px; padding: 11px 0;">
-        <span style="width: 10px; height: 22px; border-radius: 4px; flex-shrink: 0; background: var(--brand-teal);"></span><span data-slot="t3" style="flex: 1; font-size: 16px;">Apps connected</span><span data-slot="t4" style="font-size: 14px; color: var(--text-meta);">Calendar, Photos, People</span>
-      </div>
-      <div style="display: flex; align-items: center; gap: 12px; padding: 11px 0; border-top: 1px solid var(--surface-line);">
-        <span style="width: 10px; height: 22px; border-radius: 4px; flex-shrink: 0; background: var(--brand-violet);"></span><span data-slot="t5" style="flex: 1; font-size: 16px;">Backed up</span><span data-slot="t6" style="font-size: 14px; color: var(--text-meta);">Study Mac</span>
-      </div>
-      <div style="display: flex; align-items: center; gap: 12px; padding: 11px 0; border-top: 1px solid var(--surface-line);">
-        <span style="width: 10px; height: 22px; border-radius: 4px; flex-shrink: 0; background: var(--brand-gold);"></span><span data-slot="t7" style="flex: 1; font-size: 16px;">Chat assistant</span><span data-slot="t8" style="font-size: 14px; color: var(--text-meta);">On this phone</span>
-      </div>
-      <div style="display: flex; align-items: center; gap: 12px; padding: 11px 0; border-top: 1px solid var(--surface-line);">
-        <span style="width: 10px; height: 22px; border-radius: 4px; flex-shrink: 0; background: var(--brand-rose);"></span><span data-slot="t9" style="flex: 1; font-size: 16px;">Your data</span><span data-slot="t10" style="font-size: 14px; color: var(--text-meta);">Imported</span>
-      </div>
-      </div>
-    </div>
+    <!-- variant:day-one-next -->
+    <a href="CourtyardSheet.dc.html" style="text-decoration: none; color: inherit; margin: 0 20px 10px; background: var(--surface-card); border: 1px solid var(--surface-border); border-radius: 22px; padding: 14px 16px; display: flex; gap: 14px; align-items: center;">
+      <svg style="flex: none;" width="48" height="48" viewBox="14 14 92 92" role="img" aria-label="Apps done, Chat is next"><rect x="18" y="18" width="54" height="24" rx="8" fill="var(--brand-teal)"></rect><rect x="78" y="18" width="24" height="54" rx="8" fill="var(--surface-fill)"></rect><rect x="49" y="79" width="52" height="22" rx="7" fill="none" stroke="var(--brand-gold)" stroke-width="2" stroke-dasharray="4 4"></rect><rect x="18" y="48" width="24" height="54" rx="8" fill="var(--surface-fill)"></rect></svg>
+      <div style="flex: 1;"><div data-slot="t0" style="font-size: 17px; font-weight: 600; line-height: 22px;">Your courtyard</div><div data-slot="t1" style="font-size: 14px; line-height: 19px; color: var(--text-body); margin-top: 2px;">Next: Download the assistant · 2 of 4</div></div>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-meta)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg>
+    </a>
     <!-- /variant -->
   </div>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":1000}}'>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":420}}'>
 class Component extends DCLogic {
 renderVals() { return {}; }
 }

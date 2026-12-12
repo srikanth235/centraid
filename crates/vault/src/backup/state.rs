@@ -550,7 +550,11 @@ impl DeviceState {
         now_ms: u64,
     ) -> Result<()> {
         self.connection.execute(
-            "UPDATE gateway SET reach = ?2, moved_epoch = ?3, reach_ms = ?4 WHERE gateway_id = ?1",
+            // A GATEWAY THAT DID NOT ANSWER WAS NOT REACHED: `reach_ms` stays the last time one did, which
+            // the phone shows as "Reached 5 days ago" and the stale notice counts from (#1273).
+            "UPDATE gateway SET reach = ?2, moved_epoch = ?3,
+                    reach_ms = CASE WHEN ?2 = 'unreachable' THEN reach_ms ELSE ?4 END
+              WHERE gateway_id = ?1",
             params![
                 gateway_id,
                 reach.as_str(),

@@ -61,6 +61,7 @@ pub mod follow;
 pub mod health_portable;
 pub mod history;
 pub mod ical;
+pub mod inline_tag;
 pub mod locker;
 pub mod locker_portable;
 pub mod measurement;

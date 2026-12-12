@@ -57,7 +57,7 @@ Every difference here counts against "follow Apple" (`rulings/home.md:5`).
 | --- | --- | --- | --- | --- | --- |
 | Home header | No title; glass keys trailing: search, add list, "Edit" | Large "Reminders" title, funnel, ink + | `behaviour.md:12`, `:36` | rule | P1 |
 | Smart tiles | Filled in the list colour, count top right: Today, Scheduled, All, Completed (Flagged when used) | White cards with a coloured icon: Today, Scheduled, All, Starred, and a grey "Completed · Logbook" bar | `behaviour.md:169` (white tile), `:55` and `rulings/home.md:5` (Starred, no Flagged) | yes | P2 |
-| Add list | Toolbar key | "Add List" row at the end of My Lists | code | no | P2 |
+| Add list | Toolbar key | "Add list" row at the end of My lists | code | no | P2 |
 | New reminder | Floating + at the foot in the list colour; adds an inline row, Return adds the next; (i) for details | Ink + opens a full-screen "New reminder" form (All day, Due, Repeat, Notes, List, More details). Inbox also has a "New reminder" field and an "Add reminder" button at the top | `behaviour.md:14` (structured form), `:53` | rule | P0 |
 | List pages disagree | One layout for every list | Inbox: + key, field at the top. Work: funnel and "…", field at the foot, "1 completed · Show" | code (`reminders.rs` list builders) | no | P1 |
 | List title colour | Large title in the list's colour | Large title in ink | `behaviour.md:171` allows list colours on big titles; not used | no | P2 |

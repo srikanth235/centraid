@@ -1300,78 +1300,9 @@ fn a_one_time_arrival_stamps_both_its_columns_and_makes_no_origin_or_source() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn a_new_label_wears_the_palette_colour_fewest_labels_wear_and_a_recolour_sticks() {
-    let w = World::new();
-    let note = w.note("Trip", None);
-    let colour = |key: &str| {
-        w.one::<Option<String>>("SELECT color FROM grouping WHERE key = ?1", &[key])
-            .expect("a label always has a colour")
-    };
-    // The first eight labels take the eight hues, in palette order: no colour repeats early.
-    let labels = ["a", "b", "c", "d", "e", "f", "g", "h"];
-    for label in labels {
-        w.ok("tag.add", json!({"id": &note, "label": label}));
-    }
-    let seen: Vec<String> = labels.iter().map(|label| colour(label)).collect();
-    assert_eq!(
-        seen,
-        [
-            "blue",
-            "mustard",
-            "violet",
-            "petrol",
-            "indigo",
-            "graphite",
-            "raspberry",
-            "orchid"
-        ]
-    );
-    // The ninth starts the palette again, and a repeated tagging keeps the colour.
-    w.ok("tag.add", json!({"id": &note, "label": "i"}));
-    assert_eq!(colour("i"), "blue");
-    w.ok("tag.add", json!({"id": &note, "label": "A"}));
-    assert_eq!(colour("a"), "blue");
-    // A colour asked for wins on a NEW label and never recolours a known one.
-    w.ok(
-        "tag.add",
-        json!({"id": &note, "label": "j", "color": "orchid"}),
-    );
-    assert_eq!(colour("j"), "orchid");
-    w.ok(
-        "tag.add",
-        json!({"id": &note, "label": "j", "color": "violet"}),
-    );
-    assert_eq!(colour("j"), "orchid");
-    // The recolour is its own command, by the label's words.
-    let done = w.ok("tag.color", json!({"label": "  J ", "color": "violet"}));
-    assert_eq!(done["changed"], true);
-    assert_eq!(colour("j"), "violet");
-    assert_eq!(
-        w.ok("tag.color", json!({"label": "j", "color": "violet"}))["changed"],
-        false
-    );
-    assert!(
-        w.refused("tag.color", json!({"label": "nope", "color": "blue"}))
-            .contains("no such label")
-    );
-    // Only the palette's keys are colours.
-    let outcome = w.run("tag.color", json!({"label": "j", "color": "#FF0000"}));
-    assert_ne!(outcome.status, CommandStatus::Executed);
-    // Only a concept kind that takes a colour wears one: a category, by the lookup row.
-    assert_eq!(
-        w.one::<i64>(
-            "SELECT COUNT(*) FROM grouping c JOIN concept_kind k ON k.code = c.kind
-              WHERE c.color IS NOT NULL AND k.takes_color = 0",
-            &[]
-        ),
-        0
-    );
-}
-
-#[test]
 fn a_tag_is_minted_by_its_folded_label_and_a_tagging_changes_nothing_on_the_entity() {
     let w = World::new();
-    let note = w.note("Trip", None);
+    let note = w.event(centraid_vault::model::DEFAULT_CALENDAR_ID);
     let first = w.ok("tag.add", json!({"id": &note, "label": "Road  Trip"}));
     let tag = first["tag"].as_str().expect("a tag").to_owned();
     assert!(
@@ -1396,7 +1327,7 @@ fn a_tag_is_minted_by_its_folded_label_and_a_tagging_changes_nothing_on_the_enti
         w.one::<String>("SELECT title FROM entity WHERE id = ?1", &[&tag]),
         "Road Trip"
     );
-    assert_eq!(w.stamp(&note), AT, "a tag is not a change to the note");
+    assert_eq!(w.stamp(&note), AT, "a tag is not a change to the event");
     assert_eq!(
         w.ok("tag.remove", json!({"id": &note, "label": "ROAD TRIP"}))["removed"],
         true
@@ -1515,7 +1446,6 @@ fn the_vault_is_renamed_by_its_own_command_and_never_to_nothing() {
 fn the_flags_the_arrivals_and_the_colours_are_what_the_founded_file_holds() {
     use centraid_vault::commands::container::{LIST_COLORS, PHONE_CALENDAR_COLORS};
     use centraid_vault::commands::flag::Flag;
-    use centraid_vault::commands::tag::LABEL_COLORS;
     use std::collections::BTreeSet;
 
     let w = World::new();
@@ -1555,11 +1485,7 @@ fn the_flags_the_arrivals_and_the_colours_are_what_the_founded_file_holds() {
     assert_eq!(offered, via);
     // Every colour a command offers or reads is a key of the palette.
     let palette = words("SELECT code FROM vocab WHERE domain = 'palette'");
-    for color in LIST_COLORS
-        .iter()
-        .chain(&PHONE_CALENDAR_COLORS)
-        .chain(&LABEL_COLORS)
-    {
+    for color in LIST_COLORS.iter().chain(&PHONE_CALENDAR_COLORS) {
         assert!(palette.contains(*color), "{color} is not a palette key");
     }
     // The kinds of container and concept are the rows of their lookups, with the Rust enum.

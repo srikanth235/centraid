@@ -75,18 +75,27 @@ async fn short_code_and_discovery_envelopes_round_trip_with_real_gateway_payload
     let gateway = spawn(dir.path()).await.expect("spawned");
 
     let (code, sealed) = gateway.short_code_payload();
+    let hour = centraid_gateway::client::pkarr::current_hour();
     let formatted = code.format();
     let parsed =
         ShortCode::parse(&formatted.to_lowercase().replace('-', " ")).expect("forgiving parse");
     let opened = parsed
-        .open_pair_payload(&sealed)
+        .open_pair_payload(&sealed, hour)
         .expect("opens sealed pair payload");
     assert_eq!(opened.gw, gateway.endpoint_id);
     assert_eq!(opened.addrs, vec![gateway.addr.to_string()]);
 
-    let packet = build_txt_packet(&code.rendezvous_sign_seed(), "_centraid-pair", &sealed, 300)
-        .expect("signs Pkarr packet");
-    assert_eq!(packet.public_key().to_bytes(), code.rendezvous_public_key());
+    let packet = build_txt_packet(
+        &code.rendezvous_sign_seed(hour),
+        "_centraid-pair",
+        &sealed,
+        300,
+    )
+    .expect("signs Pkarr packet");
+    assert_eq!(
+        packet.public_key().to_bytes(),
+        code.rendezvous_public_key(hour)
+    );
 
     // 24-words-only CD2 discovery slot round-trip.
     let k_backup = [0x9a; 32];

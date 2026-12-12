@@ -93,6 +93,7 @@ import dev.centraid.android.kit.KitType
 import dev.centraid.android.kit.KitWords
 import dev.centraid.android.kit.StageKey
 import dev.centraid.android.kit.Surface
+import dev.centraid.android.kit.motionEnter
 import dev.centraid.android.kit.appAccent
 import dev.centraid.android.kit.StateColor
 import dev.centraid.android.kit.bandGround
@@ -118,9 +119,13 @@ internal data class RoomPhotoContentResolver(
     /** A strip's covers: resolved beside the grid's thumbs and another strip's, none cancelling the others; null uses [resolve]. */
     val coversResolver: (suspend (List<String>) -> Map<String, String>)? = null,
     val documentFile: suspend (String) -> String? = { null },
+    /** The grid's tiles: a restore's stand-in is the thumbnail, not the preview; null uses [resolve]. */
+    val tileResolver: (suspend (List<String>) -> Map<String, String>)? = null,
     val resolve: suspend (List<String>) -> Map<String, String>,
 ) {
     suspend fun resolveCovers(refs: List<String>): Map<String, String> = (coversResolver ?: resolve)(refs)
+
+    suspend fun resolveTiles(refs: List<String>): Map<String, String> = (tileResolver ?: resolve)(refs)
 }
 
 internal val LocalRoomPhotoContentResolver = staticCompositionLocalOf {
@@ -219,9 +224,13 @@ internal fun PhotoGridCanvas(
     val coming = remember(grid.sections, viewer) { comingRefs(grid) }
     var resolvedPaths by remember(resolver.scopeKey) { mutableStateOf<Map<String, String>>(emptyMap()) }
     var resolvedComing by remember(resolver.scopeKey) { mutableStateOf<Set<String>>(emptySet()) }
-    LaunchedEffect(resolver.scopeKey, refs, coming) {
+    var resolvedInViewer by remember(resolver.scopeKey) { mutableStateOf(viewer != null) }
+    LaunchedEffect(resolver.scopeKey, refs, coming, viewer != null) {
         val wanted = refs.toHashSet()
-        val landed = resolvedComing - coming
+        // A tile's stand-in is the thumbnail and the viewer's the preview, so a stand-in resolved in one
+        // is asked for again in the other.
+        val landed = if (resolvedInViewer != (viewer != null)) resolvedComing else resolvedComing - coming
+        resolvedInViewer = viewer != null
         resolvedPaths.filterKeys { it !in wanted || it in landed }.values.distinct().forEach { path ->
             clearContentImageCachePath(resolver.scopeKey, path)
         }
@@ -353,7 +362,7 @@ internal fun PhotoGridCanvas(
                     if (resolver.scopeKey.isEmpty()) return@collect
                     val missing = visibleRefs.filterNot(resolvedPaths::containsKey)
                     if (missing.isNotEmpty()) {
-                        val resolved = resolver.resolve(missing)
+                        val resolved = resolver.resolveTiles(missing)
                         resolvedPaths = resolvedPaths + resolved.filterKeys { it in missing }
                     }
                 }
@@ -557,6 +566,7 @@ private sealed class PhotoGridLayoutItem(val key: String) {
 @Composable
 internal fun PhotoZoomBar(
     zoom: RoomPhotoZoom,
+    inset: Dp = KitGeometry.GUTTER,
     onSelect: (RoomPhotoZoom) -> Unit,
 ) {
     val selectedKey = when (zoom) {
@@ -567,7 +577,7 @@ internal fun PhotoZoomBar(
     Box(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp)
+            .padding(horizontal = inset, vertical = 4.dp)
             .testTag("photo-zoom-bar"),
     ) {
         KitSegmented(
@@ -598,7 +608,6 @@ private fun PhotoTileCell(
     selecting: Boolean = false,
 ) {
     val accent = appAccent("photos")
-    val tint = resolveCanvasHueColor(tile.thumb?.hue_key.orEmpty(), Surface.fill)
     val ref = tile.thumb?.ref.orEmpty()
     val imagePath = remember(ref, resolvedPath) {
         ref.takeIf { it.isNotEmpty() && java.io.File(it).isAbsolute } ?: resolvedPath
@@ -608,7 +617,7 @@ private fun PhotoTileCell(
 
     Box(
         modifier
-            .background(tint.copy(alpha = 0.28f))
+            .background(Surface.fill)
             .clickable(enabled = tile.selector_id.isNotEmpty() && !tile.existing) { onTap(tile.selector_id) }
             .testTag(tile.selector_id.ifEmpty { "photo-tile" })
             .semantics(mergeDescendants = true) {
@@ -619,14 +628,17 @@ private fun PhotoTileCell(
         contentAlignment = Alignment.Center,
     ) {
         if (imagePath != null) {
-            ContentImage(imagePath, maxDimension = PHOTO_TILE_MAX_DIMENSION)
+            androidx.compose.animation.AnimatedVisibility(
+                visibleState = remember { androidx.compose.animation.core.MutableTransitionState(false).apply { targetState = true } },
+                enter = motionEnter(androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(150))),
+            ) { ContentImage(imagePath, maxDimension = PHOTO_TILE_MAX_DIMENSION) }
         } else {
             val icon = when (tile.kind) {
                 RoomPhotoTileKind.ROOM_PHOTO_TILE_KIND_VIDEO -> "Play"
                 RoomPhotoTileKind.ROOM_PHOTO_TILE_KIND_SCAN -> "FileText"
                 else -> "Image"
             }
-            CentraidIcon(iconKey = icon, tint = tint, size = 24.dp)
+            CentraidIcon(iconKey = icon, tint = Surface.meta, size = 24.dp)
         }
 
         if (tile.kind == RoomPhotoTileKind.ROOM_PHOTO_TILE_KIND_VIDEO && tile.duration_label.isNotEmpty()) {

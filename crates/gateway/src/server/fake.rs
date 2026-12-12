@@ -394,7 +394,7 @@ impl Fake {
     ) -> Result<Advertisement, mdns_sd::Error> {
         Advertisement::start_short_code(
             code,
-            &code.seal_pair_payload(payload),
+            &code.seal_pair_payload(payload, crate::client::pkarr::current_hour()),
             host,
             self.spawned.addr.port(),
         )

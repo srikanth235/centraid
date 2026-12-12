@@ -54,8 +54,9 @@ pub const LIST_LIMIT: usize = 1_000;
 /// deleted everything — has a week before anything is unrecoverable.
 pub const GRACE_MS: i64 = 7 * DAY_MS;
 
-/// HOW LONG A PAIRING SECRET IS GOOD FOR: 24 hours, and one use.
-pub const SECRET_TTL_MS: i64 = DAY_MS;
+/// HOW LONG A PAIRING SECRET IS GOOD FOR: one hour, and one use. The 8-character code that
+/// carries it has 40 bits, so the window is what bounds an offline guess at it.
+pub const SECRET_TTL_MS: i64 = 3_600_000;
 
 /// How long a read-only restore token stays valid before the sweep expires it:
 /// 24 hours, so an aborted restore never leaves a permanent read token behind.

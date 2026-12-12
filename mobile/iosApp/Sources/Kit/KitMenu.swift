@@ -1,0 +1,75 @@
+import SwiftUI
+
+/// THE FUNNEL'S MENU, drawn by the kit inside a popover anchored under its key (`FilterMenu.dc.html`,
+/// `PartFilter`): the sections Rust finished, rows 44 tall, a check column only in a section that holds a
+/// choice, and the Filter item's chevron with the filters that are on under its word.
+struct KitMenuList: View {
+    let menu: Centraid_Core_V1_RoomMenu
+    let onTap: (Centraid_Core_V1_RoomMenuItem) -> Void
+
+    static let width: CGFloat = 262
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(menu.sections.enumerated()), id: \.offset) { index, section in
+                    if index > 0 {
+                        Rectangle().fill(Surface.line).frame(height: 6).accessibilityHidden(true)
+                    }
+                    let choice = section.items.contains(where: \.checked)
+                    if !section.heading.isEmpty {
+                        Text(section.heading)
+                            .kitType(.meta)
+                            .foregroundStyle(Surface.meta)
+                            .padding(.leading, choice ? 40 : 16)
+                            .padding(.top, 8)
+                            .padding(.bottom, 2)
+                            .accessibilityAddTraits(.isHeader)
+                    }
+                    ForEach(section.items, id: \.selectorID) { item in
+                        row(item, choice: choice)
+                    }
+                }
+            }
+            .padding(.vertical, 4)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(width: Self.width)
+        .frame(maxHeight: 520)
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityIdentifier(menu.selectorID)
+    }
+
+    private func row(_ item: Centraid_Core_V1_RoomMenuItem, choice: Bool) -> some View {
+        let ink = !item.enabled ? Surface.meta : (item.destructive ? StateColor.red.text : Surface.ink)
+        return Button { onTap(item) } label: {
+            HStack(spacing: 10) {
+                if choice {
+                    CentraidIconView(iconKey: "Check", tint: Surface.ink, size: 16)
+                        .opacity(item.checked ? 1 : 0)
+                        .frame(width: 16)
+                        .accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(item.label).kitType(.row).foregroundStyle(ink)
+                    if !item.secondary.isEmpty {
+                        Text(item.secondary).kitType(.meta).foregroundStyle(Surface.meta)
+                    }
+                }
+                Spacer(minLength: 0)
+                if item.chevron {
+                    CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 14)
+                        .accessibilityHidden(true)
+                }
+            }
+            .padding(.horizontal, choice ? 14 : 16)
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(KitRowPress())
+        .disabled(!item.enabled)
+        .accessibilityAddTraits(item.checked ? .isSelected : [])
+        .accessibilityIdentifier(item.selectorID.isEmpty ? "kit-menu-row" : item.selectorID)
+    }
+}

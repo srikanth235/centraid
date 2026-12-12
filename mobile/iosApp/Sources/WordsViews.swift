@@ -771,6 +771,8 @@ struct WordsHead: View {
     /// A badge page (PairDevice, PairDevicePaired) centres its title over the badge; the lead stays
     /// flush left under it.
     var centered = false
+    /// The hero rung, flush left: a page whose title is long and whose field must stay above the keys.
+    var hero = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -778,7 +780,7 @@ struct WordsHead: View {
                 // A BADGE PAGE'S TITLE IS THE HERO RUNG (PairDevice, PairDevicePaired): under its badge the
                 // page title's size broke "Pair with your backup device" into three lines.
                 Text(title)
-                    .kitType(centered ? .hero : .title)
+                    .kitType(centered || hero ? .hero : .title)
                     .foregroundStyle(Surface.ink)
                     .fixedSize(horizontal: false, vertical: true)
                     .multilineTextAlignment(centered ? .center : .leading)

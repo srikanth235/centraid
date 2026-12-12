@@ -178,19 +178,47 @@ fn stop_of(stops: &[Stop]) -> Option<wire::DrainStop> {
 }
 
 fn flush_stop(error: CoreError) -> Result<Stop> {
+    use centraid_vault::backup::store::Refusal;
     match error {
         CoreError::Unavailable { .. } => Ok(Stop::Unreachable),
-        CoreError::GatewayRefused { reason }
-            if reason == centraid_vault::backup::store::Refusal::DiskFull.code() =>
-        {
+        CoreError::GatewayRefused { reason } if reason == Refusal::DiskFull.code() => {
             Ok(Stop::Full)
         }
+        CoreError::GatewayRefused { reason } if reason == Refusal::Frozen.code() => {
+            Ok(Stop::Frozen)
+        }
+        CoreError::GatewayRefused { reason } if reason == Refusal::Busy.code() => Ok(Stop::Busy),
         CoreError::GatewayRefused { reason } => Ok(Stop::Refused(reason)),
         other => Err(other),
     }
 }
 
+fn stop_of_refusal(refusal: &centraid_vault::backup::store::Refusal) -> Stop {
+    use centraid_vault::backup::store::Refusal;
+    match refusal {
+        Refusal::DiskFull => Stop::Full,
+        Refusal::Frozen => Stop::Frozen,
+        Refusal::Busy => Stop::Busy,
+        other => Stop::Refused(other.code().to_owned()),
+    }
+}
+
 fn note_refusal(state: &DeviceState, gateway: &str, stop: Option<&Stop>) -> Result<()> {
+    // A GATEWAY ITS OPERATOR FROZE, OR ONE TOO BUSY, REFUSES A WRITE: that is how it stands, not a
+    // refusal of what was sent (#1273). Its row says "Paused", never "Refusing the backup".
+    let paused = match stop {
+        Some(Stop::Frozen) => Some(centraid_vault::backup::state::Reach::Frozen),
+        Some(Stop::Busy) => Some(centraid_vault::backup::state::Reach::Busy),
+        _ => None,
+    };
+    if let Some(reach) = paused {
+        state
+            .set_reach(gateway, reach, None, super::now_ms())
+            .map_err(plane_error)?;
+        return state
+            .update_gateway_notes(gateway, |notes| notes.refusal_code = None)
+            .map_err(plane_error);
+    }
     let refusal = match stop {
         Some(Stop::Full) => Some(wire::WaitReason::Refused),
         Some(Stop::Refused(code)) if code == "TOO_LARGE" => Some(wire::WaitReason::TooLarge),
@@ -484,11 +512,7 @@ fn flush_records_force(
     if let Err(PlaneError::Store(centraid_vault::backup::store::StoreError::Refused(refusal))) =
         &taken
     {
-        let stop = if *refusal == centraid_vault::backup::store::Refusal::DiskFull {
-            Stop::Full
-        } else {
-            Stop::Refused(refusal.code().to_owned())
-        };
+        let stop = stop_of_refusal(refusal);
         note_refusal(state, store.gateway_id(), Some(&stop))?;
     }
     if let Err(PlaneError::Store(centraid_vault::backup::store::StoreError::Moved { epoch })) =
@@ -537,6 +561,12 @@ fn flush_records_force(
                     .code()
                     .to_owned(),
                 Stop::Refused(code) => code.clone(),
+                Stop::Frozen => centraid_vault::backup::store::Refusal::Frozen
+                    .code()
+                    .to_owned(),
+                Stop::Busy => centraid_vault::backup::store::Refusal::Busy
+                    .code()
+                    .to_owned(),
                 other => format!("{other:?}"),
             },
         });

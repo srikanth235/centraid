@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Your courtyard (dark)</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;family=Geist+Mono:wght@500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font:inherit;color:inherit}
+</style>
+</helmet>
+<div data-theme="dark" style="width: 390px; height: 1240px; box-sizing: border-box; position: relative; overflow: hidden; background: var(--scrim); font-family: Geist, system-ui, sans-serif; color: var(--text-ink);">
+  <div style="position: absolute; left: 0; right: 0; top: 54px; bottom: 0; background: var(--surface-sheet); border-radius: 22px 22px 0 0; padding: 8px 20px 24px;">
+    <div style="width: 36px; height: 5px; border-radius: 3px; background: var(--surface-border); margin: 0 auto 12px;"></div>
+    <div style="display: flex; align-items: center; gap: 14px;">
+      <svg style="flex: none;" width="56" height="56" viewBox="14 14 92 92" role="img" aria-label="Apps partly connected, backed up, Chat is next, Data not now"><rect x="18" y="18" width="54" height="24" rx="8" fill="var(--surface-fill)"></rect><svg x="18" y="18" width="27" height="24" viewBox="18 18 27 24" overflow="hidden"><rect x="18" y="18" width="54" height="24" rx="8" fill="var(--brand-teal)"></rect></svg><rect x="78" y="18" width="24" height="54" rx="8" fill="var(--brand-violet)"></rect><rect x="49" y="79" width="52" height="22" rx="7" fill="none" stroke="var(--brand-gold)" stroke-width="2" stroke-dasharray="4 4"></rect><rect x="18" y="48" width="24" height="54" rx="8" fill="var(--surface-fill)"></rect></svg>
+      <div style="flex: 1; font-size: 22px; font-weight: 700;">Your courtyard</div>
+      <a href="HomeWidgetsDark.dc.html" aria-label="Close" style="width: 32px; height: 32px; border-radius: 16px; background: var(--surface-fill); display: flex; align-items: center; justify-content: center;"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--text-ink)" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></a>
+    </div>
+    <div style="display: flex; align-items: baseline; padding: 18px 4px 6px;"><span style="flex: 1; font-size: 13px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">APPS</span><button style="border: none; background: none; padding: 0; font-size: 14px; font-weight: 600; color: var(--text-meta);">Not now</button></div>
+    <div style="background: var(--surface-card); border-radius: 18px; overflow: hidden;">
+      <div style="display: flex; align-items: center; gap: 12px; padding: 12px 14px;"><span style="width: 10px; height: 22px; border-radius: 4px; flex-shrink: 0; box-sizing: border-box; background: linear-gradient(to top, var(--brand-teal) 50%, var(--surface-fill) 50%);"></span><div style="flex: 1;"><div style="font-size: 16px; font-weight: 600;">Partly connected</div><div style="font-size: 13px; color: var(--text-meta); margin-top: 2px;">2 of 5 connected</div></div></div>
+      <div style="display: flex; align-items: center; gap: 12px; padding: 10px 14px 10px 36px; border-top: 1px solid var(--surface-line);"><span style="flex: 1; font-size: 15px;">Calendar</span><span style="font-size: 13px; color: var(--text-meta);">Connected</span></div>
+      <div style="display: flex; align-items: center; gap: 12px; padding: 10px 14px 10px 36px; border-top: 1px solid var(--surface-line);"><span style="flex: 1; font-size: 15px;">Photos</span><span style="font-size: 13px; color: var(--text-meta);">Connected</span></div>
+      <div style="display: flex; align-items: center; gap: 12px; padding: 10px 14px 10px 36px; border-top: 1px solid var(--surface-line);"><span style="flex: 1; font-size: 15px;">People</span><span style="font-size: 13px; color: var(--text-meta);">Off</span><button style="height: 32px; padding: 0 14px; border-radius: 16px; border: 1px solid var(--surface-border); background: var(--surface-card); color: var(--text-ink); font-size: 14px; font-weight: 600;">Connect</button></div>
+      <div style="display: flex; align-items: center; gap: 12px; padding: 10px 14px 10px 36px; border-top: 1px solid var(--surface-line);"><span style="flex: 1; font-size: 15px;">Reminders</span><span style="font-size: 13px; color: var(--text-meta);">Off</span><button style="height: 32px; padding: 0 14px; border-radius: 16px; border: 1px solid var(--surface-border); background: var(--surface-card); color: var(--text-ink); font-size: 14px; font-weight: 600;">Connect</button></div>
+      <div style="display: flex; align-items: center; gap: 12px; padding: 10px 14px 10px 36px; border-top: 1px solid var(--surface-line);"><span style="flex: 1; font-size: 15px;">Health</span><span style="font-size: 13px; color: var(--text-meta);">Partly</span><button style="height: 32px; padding: 0 14px; border-radius: 16px; border: 1px solid var(--surface-border); background: var(--surface-card); color: var(--text-ink); font-size: 14px; font-weight: 600;">Open Settings</button></div>
+    </div>
+    <div style="display: flex; align-items: baseline; padding: 18px 4px 6px;"><span style="flex: 1; font-size: 13px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">BACKUPS</span></div>
+    <div style="background: var(--surface-card); border-radius: 18px; overflow: hidden;">
+      <div style="display: flex; align-items: center; gap: 12px; padding: 12px 14px;"><span style="width: 10px; height: 22px; border-radius: 4px; flex-shrink: 0; box-sizing: border-box; background: var(--brand-violet);"></span><div style="flex: 1;"><div style="font-size: 16px; font-weight: 600;">Backed up</div><div style="font-size: 13px; color: var(--text-meta); margin-top: 2px;">Study Mac · Backed up 10 min ago</div></div></div>
+    </div>
+    <div style="display: flex; align-items: baseline; padding: 18px 4px 6px;"><span style="flex: 1; font-size: 13px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">CHAT</span><button style="border: none; background: none; padding: 0; font-size: 14px; font-weight: 600; color: var(--text-meta);">Not now</button></div>
+    <div style="background: var(--surface-card); border-radius: 18px; overflow: hidden;">
+      <div style="display: flex; align-items: center; gap: 12px; padding: 12px 14px;"><span style="width: 10px; height: 22px; border-radius: 4px; flex-shrink: 0; box-sizing: border-box; border: 2px dashed var(--brand-gold);"></span><div style="flex: 1;"><div style="font-size: 16px; font-weight: 600;">Not downloaded</div><div style="font-size: 13px; color: var(--text-meta); margin-top: 2px;">Ask about your vault, on this phone.</div></div><button style="height: 32px; padding: 0 14px; border-radius: 16px; border: none; background: var(--accent); color: var(--on-accent); font-size: 14px; font-weight: 600;">Download</button></div>
+    </div>
+    <div style="display: flex; align-items: baseline; padding: 18px 4px 6px;"><span style="flex: 1; font-size: 13px; font-weight: 600; color: var(--text-meta); letter-spacing: 0.4px;">DATA</span><button style="border: none; background: none; padding: 0; font-size: 14px; font-weight: 600; color: var(--text-meta);">Set up</button></div>
+    <div style="background: var(--surface-card); border-radius: 18px; overflow: hidden;">
+      <div style="display: flex; align-items: center; gap: 12px; padding: 12px 14px;"><span style="width: 10px; height: 22px; border-radius: 4px; flex-shrink: 0; box-sizing: border-box; background: var(--surface-fill);"></span><div style="flex: 1;"><div style="font-size: 16px; font-weight: 600;">Not now</div><div style="font-size: 13px; color: var(--text-meta); margin-top: 2px;">Bring in what other apps hold, from a file.</div></div></div>
+      <div style="display: flex; align-items: center; gap: 12px; padding: 10px 14px 10px 36px; border-top: 1px solid var(--surface-line);"><span style="flex: 1; font-size: 15px;">Import a statement</span><span style="font-size: 13px; color: var(--text-meta);"></span></div>
+      <div style="display: flex; align-items: center; gap: 12px; padding: 10px 14px 10px 36px; border-top: 1px solid var(--surface-line);"><span style="flex: 1; font-size: 15px;">Import a calendar file</span><span style="font-size: 13px; color: var(--text-meta);"></span></div>
+      <div style="display: flex; align-items: center; gap: 12px; padding: 10px 14px 10px 36px; border-top: 1px solid var(--surface-line);"><span style="flex: 1; font-size: 15px;">Import contacts</span><span style="font-size: 13px; color: var(--text-meta);"></span></div>
+      <div style="display: flex; align-items: center; gap: 12px; padding: 10px 14px 10px 36px; border-top: 1px solid var(--surface-line);"><span style="flex: 1; font-size: 15px;">Import notes</span><span style="font-size: 13px; color: var(--text-meta);"></span></div>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":1240}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

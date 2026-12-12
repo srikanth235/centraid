@@ -32,6 +32,7 @@ image = { version = "0.25.10", default-features = false, features = [
   "webp",
 ] }
 blake3 = "1.8"
+argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
 unicode-normalization = "0.1"
 jsonschema = "0.30"
 proptest = "1"

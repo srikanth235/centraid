@@ -216,7 +216,8 @@ internal class RoomClient internal constructor(
 
     /**
      * Resolve photo owner refs to existing, explicitly embeddable Store image paths. A [picture] lookup
-     * takes the photo's preview while its original is not on this phone (a restore in progress).
+     * takes the photo's preview while its original is not on this phone (a restore in progress), and
+     * a [tile] lookup its thumbnail.
      */
     suspend fun resolvePhotoPaths(
         scopeKey: String,
@@ -224,6 +225,7 @@ internal class RoomClient internal constructor(
         accepts: (String) -> Boolean = ::drawsWhole,
         supersedes: Boolean = true,
         picture: Boolean = true,
+        tile: Boolean = false,
     ): Map<String, String> {
         val revision = synchronized(photoResolutionLock) {
             val state = activePhotoResolutionScopes[scopeKey] ?: return emptyMap()
@@ -240,7 +242,7 @@ internal class RoomClient internal constructor(
                         request = Request(
                             content_urls = ContentUrlRequest(
                                 refs = batch.map { ref ->
-                                    ContentRef(content_id = ref, owner_type = "photo", owner_id = ref, picture = picture)
+                                    ContentRef(content_id = ref, owner_type = "photo", owner_id = ref, picture = picture, tile = picture && tile)
                                 },
                             ),
                         ),

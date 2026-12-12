@@ -133,13 +133,25 @@ pub fn token_id(hash: &TokenHash) -> String {
 /// How many hex characters of a token's hash name it to an operator.
 pub const TOKEN_ID_HEX: usize = 12;
 
-/// What `pair` prints when a short code was also minted: the payload, the
-/// short code `XXXX-XXXX`, its QR and when it stops working.
+/// What `pair` prints: the code first and large, which is the way to pair, then the QR for when
+/// the code does not work, the pairing text it stands for, and when it stops working.
 #[must_use]
 pub fn payload_lines(payload: &PairPayload, code: &ShortCode) -> Vec<String> {
     let text = payload.to_json();
-    let mut lines = vec![format!("pair      {text}")];
-    lines.push(format!("code      {}", code.format()));
+    let spaced: String = code
+        .format()
+        .chars()
+        .map(|c| c.to_string())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let width = spaced.chars().count() + 6;
+    let rule = "─".repeat(width);
+    let mut lines = vec![
+        format!("┌{rule}┐"),
+        format!("│   {spaced}   │"),
+        format!("└{rule}┘"),
+        "Type this code on your phone. If it does not work, scan the QR code below.".to_owned(),
+    ];
     if let Some(label) = &payload.label {
         lines.push(format!("name      {label}"));
     }
@@ -147,6 +159,7 @@ pub fn payload_lines(payload: &PairPayload, code: &ShortCode) -> Vec<String> {
         Ok(rendered) => lines.push(rendered),
         Err(error) => lines.push(format!("(no QR: {error}; paste the `pair` line instead)")),
     }
+    lines.push(format!("pair      {text}"));
     lines.push(format!(
         "Good for one phone, once, until {}. The phone authenticates the gateway's EndpointId directly.",
         utc(payload.exp_ms)
@@ -162,6 +175,44 @@ mod tests {
         ed25519_dalek::SigningKey::from_bytes(&[seed; 32])
             .verifying_key()
             .to_bytes()
+    }
+
+    #[test]
+    fn the_code_prints_first_and_large_and_the_qr_after_it_with_one_line_saying_which_to_use() {
+        use crate::rules::ids::{GatewayId, Secret};
+        use crate::rules::payload::PAYLOAD_VERSION;
+        let payload = PairPayload {
+            relay_custom: None,
+            v: PAYLOAD_VERSION,
+            gw: GatewayId::from_bytes([0x42; 32]),
+            relay: None,
+            addrs: vec!["192.168.1.10:8443".to_owned()],
+            secret: Secret::from_bytes([0x77; 16]),
+            exp_ms: 1_800_000_000_000,
+            label: Some("Home Box".to_owned()),
+        };
+        let code = ShortCode::generate([0x01, 0x23, 0x45, 0x67, 0x89]);
+        let lines = payload_lines(&payload, &code);
+        let spaced = code
+            .format()
+            .chars()
+            .map(|c| c.to_string())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(lines[1].contains(&spaced), "{lines:?}");
+        let use_line = lines
+            .iter()
+            .position(|line| line.starts_with("Type this code on your phone"))
+            .expect("one line says which to use");
+        let qr_at = lines
+            .iter()
+            .position(|line| line.contains('█') || line.contains('▀') || line.contains('▄'))
+            .expect("the QR is printed");
+        assert!(
+            lines[1..3].len() == 2 && use_line == 3 && qr_at > use_line,
+            "{lines:?}"
+        );
+        assert!(lines.iter().any(|line| line.starts_with("pair      {")));
     }
 
     #[test]

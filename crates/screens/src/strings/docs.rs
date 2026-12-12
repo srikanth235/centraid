@@ -29,9 +29,9 @@ catalog! {
     plain add_text_doc = ("New text document", "New text document");
     plain add_folder = ("New folder", "New folder");
 
-    plain filter_type = ("Type · {value}", "Type · {value}");
-    plain filter_modified = ("Modified · {value}", "Modified · {value}");
-    plain filter_tag = ("Tags · {value}", "Tags · {value}");
+    plain filter_type = ("Type", "Type");
+    plain filter_modified = ("Modified", "Modified");
+    plain filter_tag = ("Tags", "Tags");
     plain type_any = ("Any type", "Any type");
     plain type_pdf = ("PDFs", "PDFs");
     plain type_image = ("Images", "Images");

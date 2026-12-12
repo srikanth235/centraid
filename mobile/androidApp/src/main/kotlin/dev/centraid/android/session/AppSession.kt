@@ -216,6 +216,10 @@ internal object AppSession {
      * the screen stays on its ground). [devSeedHex] is a debug build's demo seed, read only by the
      * open that actually happens.
      */
+    /** A debug build's UI test run ([UiTestShelf]), set before the first open. */
+    @Volatile
+    var uiTestRun: String? = null
+
     suspend fun acquire(context: Context, devSeedHex: String? = null): Open? = withContext(serial) {
         lock.withLock {
             val open = state.value ?: open(context.applicationContext, devSeedHex)?.also { state.value = it }
@@ -302,8 +306,9 @@ internal object AppSession {
     private suspend fun open(context: Context, devSeedHex: String?): Open? {
         val restoring = restoreDamagedNext
         restoreDamagedNext = false
+        val shelf = uiTestRun?.let { UiTestShelf.of(context.filesDir, context.cacheDir, it) } ?: context.filesDir
         val configuration = CoreConfiguration.shelf(
-            context.filesDir.absolutePath,
+            shelf.absolutePath,
             devSeedHex,
             restoreDamaged = restoring,
         )

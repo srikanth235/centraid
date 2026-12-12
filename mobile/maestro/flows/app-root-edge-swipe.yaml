@@ -6,7 +6,10 @@
 appId: dev.centraid.Centraid
 name: app-root-edge-swipe
 ---
-- launchApp
+- evalScript: ${output.run = 'maestro-' + Date.now()}
+- launchApp:
+    arguments:
+      centraidUiTestRun: ${output.run}
 - tapOn:
     id: "tile/calendar"
 - assertVisible:

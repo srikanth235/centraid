@@ -365,7 +365,7 @@ mod tests {
     #[test]
     fn compiled_manifest_renders_full_static_catalog_and_delta() {
         let catalog = compiled_manifest();
-        assert_eq!(catalog.actions.len(), 85);
+        assert_eq!(catalog.actions.len(), 84);
         assert_eq!(catalog.reads.len(), 17);
         assert_eq!(catalog.guides.len(), 8);
         assert!(catalog.read("locker_item").is_none());

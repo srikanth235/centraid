@@ -16,18 +16,19 @@ class CourtyardTest {
     }
 
     @Test
-    fun aRoomIsLitComingOutlinedOrNeutralInThatOrder() {
-        val mark = CourtyardMark(lit = CourtyardRooms.A, coming = CourtyardRooms.B or CourtyardRooms.A, outline = true)
+    fun aRoomIsLitHalfComingOrNeutralInThatOrder() {
+        val mark = CourtyardMark(lit = CourtyardRooms.A, half = CourtyardRooms.C or CourtyardRooms.A, coming = CourtyardRooms.B or CourtyardRooms.A)
         assertEquals(CourtyardRooms.Look.Lit, CourtyardRooms.look(mark, 0))
         assertEquals(CourtyardRooms.Look.Coming, CourtyardRooms.look(mark, 1))
-        assertEquals(CourtyardRooms.Look.Outline, CourtyardRooms.look(mark, 2))
-        assertEquals(CourtyardRooms.Look.Neutral, CourtyardRooms.look(mark.copy(outline = false), 3))
+        assertEquals(CourtyardRooms.Look.Half, CourtyardRooms.look(mark, 2))
+        assertEquals(CourtyardRooms.Look.Neutral, CourtyardRooms.look(mark, 3))
     }
 
     @Test
     fun aBarIsTheOneRoomLitElseComingElseTheNamedOne() {
         assertEquals(2, CourtyardRooms.barRoom(CourtyardMark(bar = true, lit = CourtyardRooms.C)))
         assertEquals(3, CourtyardRooms.barRoom(CourtyardMark(bar = true, coming = CourtyardRooms.D)))
+        assertEquals(0, CourtyardRooms.barRoom(CourtyardMark(bar = true, half = CourtyardRooms.A)))
         assertEquals(1, CourtyardRooms.barRoom(CourtyardMark(bar = true, room = CourtyardRooms.B)))
         assertEquals(-1, CourtyardRooms.barRoom(CourtyardMark(bar = true)))
     }

@@ -4,7 +4,7 @@
 //! | Section | What it holds |
 //! |---|---|
 //! | Appearance | System, Light or Dark: one choice, kept in the Keychain under the key Home reads |
-//! | Units | Phone's setting, Metric or Imperial: one switch for every app, kept on the phone ([`quantity::set_op`]); Phone's setting (nothing stored) follows the region |
+//! | Units | System, Metric or Imperial: one switch for every app, kept on the phone ([`quantity::set_op`]); System (nothing stored) follows the region |
 //! | Backup | the one honest line ([`crate::backup::line`]) and the Backup page behind it; "Export everything", every app but Locker as one archive ([`super::export`]) |
 //! | Recovery key | where the key is ([`crate::backup::key`]) and the page that shows it |
 //! | About | the version |
@@ -217,7 +217,7 @@ impl Settings {
         self.appearance = Some(chosen);
     }
 
-    /// The units row: the STORED choice, or Phone's setting when none is stored (the effective
+    /// The units row: the STORED choice, or System when none is stored (the effective
     /// reading every screen's `Ctx::units` makes follows the region then).
     fn units(&self, locale: crate::strings::Locale) -> wire::SettingsUnits {
         let shown = quantity::stored(&self.secrets);
@@ -490,7 +490,7 @@ impl Screen for Settings {
                     Some(S::UnitsPicked(picked)) => {
                         // ONE SWITCH, written to the phone's device store; the answer is folded in
                         // (`write_kept`) and only then do the other screens draw again.
-                        // Phone's setting stores nothing, so the region decides again.
+                        // System stores nothing, so the region decides again.
                         let chosen = if picked.id == PHONE_UNITS {
                             None
                         } else if let Some(chosen) = UnitsPref::of_stored(&picked.id) {

@@ -1199,8 +1199,7 @@ impl RoomScreen for LockerDetailRoom {
         if let Ok(atts) = b.run(
             &entity_reads::ATTACHMENTS,
             &Args::new().text("id", &self.id),
-        ) && !atts.rows.is_empty()
-        {
+        ) {
             let rows = atts
                 .rows
                 .iter()
@@ -1213,7 +1212,8 @@ impl RoomScreen for LockerDetailRoom {
                     )
                 })
                 .collect();
-            blocks_out.push(blocks::attachments(rows, None));
+            let add = super::attachments::add_menu(&mut b.sel);
+            blocks_out.push(blocks::attachments(rows, Some(add)));
         }
 
         if let Ok(connected) = super::link_picker::connected(b, &self.id) {
@@ -1337,7 +1337,7 @@ impl RoomScreen for LockerDetailRoom {
             .key(
                 &mut b.sel,
                 "key/edit",
-                wire::RoomKeyRole::Verb,
+                wire::RoomKeyRole::Word,
                 "",
                 &words::item_menu_edit(EN),
                 Handler::Open(format!("locker/item/{}/edit", self.id)),
@@ -1348,6 +1348,9 @@ impl RoomScreen for LockerDetailRoom {
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
+            return outcome;
+        }
+        if let Some(outcome) = super::attachments::on(e, tag, input, &self.id) {
             return outcome;
         }
         if let Some((kind, id)) = tag

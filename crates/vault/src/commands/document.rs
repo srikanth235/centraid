@@ -922,16 +922,7 @@ fn tags_items(value: &Json) -> BTreeMap<String, Json> {
 
 fn set_tag(ctx: &CommandCtx<'_, '_>, id: &str, label: &str, on: bool) -> Result<bool> {
     if on {
-        let known = tag::find_concept(ctx.connection(), Kind::Tag, label)?.is_some();
-        let tag_id = tag::ensure_concept(ctx, Kind::Tag, label)?;
-        if !known {
-            let color = tag::next_color(ctx)?;
-            let tag_bytes = crate::id::parse_id_bytes(&tag_id)?;
-            ctx.connection().execute(
-                "UPDATE grouping SET color = ?2 WHERE id = ?1",
-                rusqlite::params![tag_bytes, color],
-            )?;
-        }
+        let tag_id = tag::ensure_tag(ctx, label)?;
         tag::set_tagged(ctx, id, &tag_id, true)
     } else {
         match tag::find_concept(ctx.connection(), Kind::Tag, label)? {

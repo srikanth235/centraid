@@ -133,7 +133,7 @@ pub(super) fn apply(tag: &str, view: &mut View) -> bool {
 }
 
 /// The funnel: Show (Starred only, Completed), then Sort.
-pub(super) fn funnel(sel: &mut Sel, view: View) -> wire::RoomMenu {
+pub(super) fn funnel(sel: &mut Sel, view: View, every_list: bool) -> wire::RoomMenu {
     let mut starred = blocks::menu_item(
         sel,
         "reminders-filter-show-starred",
@@ -163,11 +163,16 @@ pub(super) fn funnel(sel: &mut Sel, view: View) -> wire::RoomMenu {
             item
         })
         .collect();
+    let (show_heading, sort_heading) = if every_list {
+        (words::filter_show_every(EN), words::filter_sort_every(EN))
+    } else {
+        (words::filter_show(EN), words::filter_sort(EN))
+    };
     let mut menu = blocks::menu(
         "reminders-filter-menu",
         vec![
-            blocks::menu_section(&words::filter_show(EN), show),
-            blocks::menu_section(&words::filter_sort(EN), sorts),
+            blocks::menu_section(&show_heading, show),
+            blocks::menu_section(&sort_heading, sorts),
         ],
         sel,
     );

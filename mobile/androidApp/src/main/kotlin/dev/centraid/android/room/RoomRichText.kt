@@ -153,7 +153,7 @@ private fun RichWords(line: RoomRichLine, onTap: (String) -> Unit, modifier: Mod
                     fontFamily = if (span.kind == RoomRichSpanKind.ROOM_RICH_SPAN_KIND_CODE) FontFamily.Monospace else null,
                     fontWeight = if (span.bold || heading) FontWeight.SemiBold else null,
                     fontStyle = if (span.italic) FontStyle.Italic else null,
-                    textDecoration = if (line.done || span.kind == RoomRichSpanKind.ROOM_RICH_SPAN_KIND_REMOVED) TextDecoration.LineThrough else null,
+                    textDecoration = if (span.kind == RoomRichSpanKind.ROOM_RICH_SPAN_KIND_REMOVED) TextDecoration.LineThrough else null,
                 )) { append(span.text) }
             }
         }

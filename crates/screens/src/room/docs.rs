@@ -327,6 +327,7 @@ fn not_on_this_phone(door: &dyn Door, id: &str, blob: &str) -> bool {
                 owner_type: "document".to_owned(),
                 owner_id: id.to_owned(),
                 picture: false,
+                tile: false,
             }],
         })),
     });
@@ -356,6 +357,7 @@ fn preview_doc(e: &mut Event<'_>, id: &str) -> Outcome {
                 owner_type: "document".to_owned(),
                 owner_id: id.to_owned(),
                 picture: false,
+                tile: false,
             }],
         })),
     });
@@ -494,7 +496,6 @@ fn build_doc_row(
 }
 
 fn build_doc_card(
-    door: &dyn Door,
     sel: &mut Sel,
     doc: &reads::DocRow,
     selecting: bool,
@@ -507,12 +508,10 @@ fn build_doc_card(
     } else {
         Handler::Open(format!("docs/doc/{id}"))
     };
+    let badge = badge(&doc.media_type, &doc.title);
     let meta = fill(
         &shared::footer_kind_size(EN),
-        &[
-            ("kind", &when(door, &doc.at)),
-            ("size", &format_bytes(doc.size)),
-        ],
+        &[("kind", &badge), ("size", &format_bytes(doc.size))],
     );
     let kind = super::doc_kind::kind_of(&doc.media_type, &doc.title);
     let mark = kind_icon(kind);
@@ -521,7 +520,7 @@ fn build_doc_card(
         title: doc.title.clone(),
         a11y_label: format!("{}, {meta}", doc.title),
         meta,
-        badge: badge(&doc.media_type, &doc.title),
+        badge,
         glyph: Some(blocks::glyph(mark, "docs")),
         selected,
         menu: (!selecting).then(|| doc_row_menu(sel, prefix, doc)),
@@ -581,6 +580,7 @@ fn selection_actions(sel: &mut Sel, ids: &[String]) -> Vec<wire::RoomMenuItem> {
             &shared::organize(EN),
             Handler::Open(super::organize::route(ids)),
         ),
+        super::organize::move_item(sel, "selection/move", ids),
         blocks::menu_item(
             sel,
             "selection/star",
@@ -636,19 +636,6 @@ impl Filters {
     }
 }
 
-/// The shell keys menu rows by id: without one, three submenus draw as the first.
-fn group(
-    sel: &mut Sel,
-    id: &str,
-    label: &str,
-    items: Vec<wire::RoomMenuItem>,
-) -> wire::RoomMenuItem {
-    wire::RoomMenuItem {
-        selector_id: sel.anchor(id),
-        ..blocks::submenu(label, items)
-    }
-}
-
 fn choice(sel: &mut Sel, id: &str, label: &str, on: bool) -> wire::RoomMenuItem {
     let mut item = blocks::menu_item(sel, id, label, Handler::Tag(format!("pick:{id}")));
     item.checked = on;
@@ -678,7 +665,7 @@ impl Default for DocsList {
 }
 
 impl DocsList {
-    fn filter_menu(&self, b: &mut Build<'_>) -> wire::RoomMenu {
+    fn filter_menu(&self, b: &mut Build<'_>) -> (wire::RoomMenu, Vec<wire::RoomMenuSection>) {
         let type_on = TYPE_FILTERS
             .iter()
             .map(|(id, _)| *id)
@@ -711,7 +698,6 @@ impl DocsList {
             .labels
             .iter()
             .find(|(id, _)| b.ui.is_filtered(&format!("{LABEL_FILTER}{id}")));
-        let label_name = label_on.map_or_else(|| words::tag_any(EN), |(_, title)| title.clone());
         let mut labels = vec![choice(
             &mut b.sel,
             "label/any",
@@ -748,43 +734,20 @@ impl DocsList {
             item
         })
         .collect();
-        blocks::menu(
+        let menu = blocks::menu(
             "docs-filter-menu",
             vec![
-                blocks::menu_section(
-                    "",
-                    vec![
-                        group(
-                            &mut b.sel,
-                            "filter/type",
-                            &fill(
-                                &words::filter_type(EN),
-                                &[("value", &type_label(type_on.unwrap_or("")))],
-                            ),
-                            types,
-                        ),
-                        group(
-                            &mut b.sel,
-                            "filter/modified",
-                            &fill(
-                                &words::filter_modified(EN),
-                                &[("value", &modified_label(modified_on.unwrap_or("")))],
-                            ),
-                            modified,
-                        ),
-                        group(
-                            &mut b.sel,
-                            "filter/label",
-                            &fill(&words::filter_tag(EN), &[("value", &label_name)]),
-                            labels,
-                        ),
-                    ],
-                ),
                 blocks::menu_section(&words::filter_section_sort(EN), sorts),
                 blocks::menu_section(&words::filter_section_view(EN), views),
             ],
             &mut b.sel,
-        )
+        );
+        let filters = vec![
+            blocks::menu_section(&words::filter_type(EN), types),
+            blocks::menu_section(&words::filter_modified(EN), modified),
+            blocks::menu_section(&words::filter_tag(EN), labels),
+        ];
+        (menu, filters)
     }
 
     fn pick(&self, e: &mut Event<'_>, id: &str) {
@@ -922,7 +885,7 @@ impl RoomScreen for DocsList {
                     .iter()
                     .map(|row| {
                         let on = b.ui.is_picked(&row.id);
-                        build_doc_card(b.door, &mut b.sel, row, selecting, on)
+                        build_doc_card(&mut b.sel, row, selecting, on)
                     })
                     .collect();
                 vec![blocks::doc_cards(cards)]
@@ -944,7 +907,7 @@ impl RoomScreen for DocsList {
             } else {
                 String::new()
             })
-            .filter_select(&mut b.sel, filter_menu, b.ui);
+            .filter_select(&mut b.sel, filter_menu.0, filter_menu.1, b.ui);
         add_key(place, &mut b.sel, ADD_SHEET.to_owned())
             .band(band)
             .search(&mut b.sel, b.ui, &words::search_placeholder(EN))
@@ -1767,7 +1730,7 @@ impl RoomScreen for TrashFolderConfirm {
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
         if tag == "confirm" {
-            let act = Act::new("entity.trash", json!({ "ids": [&self.id] }));
+            let act = Act::new("entity.trash", json!({ "ids": [&self.id] })).then_back();
             return match e.door.act(&act) {
                 Ok(done) => {
                     let mut out = Outcome::done(&done.sentence, done.undo);
@@ -2164,7 +2127,9 @@ impl DocDetail {
             _ => shared::autosave_saved(EN),
         };
         let editor_sel = blocks::canvas(&mut b.sel, "editor", "editor");
+        let toolbar = blocks::editor_toolbar(&mut b.sel);
         let editor = blocks::note_editor(wire::RoomNoteEditor {
+            toolbar,
             selector_id: editor_sel,
             title: String::new(),
             body,
@@ -2181,6 +2146,9 @@ impl DocDetail {
             starred: false,
             missing_label: String::new(),
             missing_action: None,
+            missing_start: 0,
+            missing_end: 0,
+            tags: None,
         });
         Some(
             room(wire::RoomKind::Editor, &format!("{}/editing", self.key()))
@@ -2198,6 +2166,23 @@ impl DocDetail {
 }
 
 /// The document page's ••• menu, the same while its words are being edited.
+/// The items that link to a document and the ones that mention it are one "Mentioned in" list.
+fn mentioned_in(
+    linked: Option<wire::RoomBlock>,
+    mentioned: Option<wire::RoomBlock>,
+) -> Option<wire::RoomBlock> {
+    use wire::room_block::Kind;
+    let mut rows = Vec::new();
+    for block in [linked, mentioned].into_iter().flatten() {
+        match block.kind {
+            Some(Kind::Linked(held)) => rows.extend(held.items),
+            Some(Kind::MentionedIn(held)) => rows.extend(held.items),
+            _ => {}
+        }
+    }
+    (!rows.is_empty()).then(|| blocks::mentioned_in(&shared::footer_mentioned(EN), rows))
+}
+
 fn doc_menu(sel: &mut Sel, id: &str, starred: bool, missing: bool) -> wire::RoomMenu {
     let star_label = if starred {
         words::menu_unstar(EN)
@@ -2223,6 +2208,15 @@ fn doc_menu(sel: &mut Sel, id: &str, starred: bool, missing: bool) -> wire::Room
             "header/menu/download",
             &words::menu_download(EN),
             Handler::Tag("download".to_owned()),
+        ),
+        blocks::menu_item(
+            sel,
+            "header/menu/about",
+            &shared::people_about_menu(EN),
+            Handler::Open(super::person_links::picker_route(
+                super::person_links::Tie::About,
+                id,
+            )),
         ),
         blocks::menu_item(
             sel,
@@ -2429,17 +2423,20 @@ impl RoomScreen for DocDetail {
                     )
                 })
                 .collect();
-            content.push(blocks::attachments(items, None));
+            let add = super::attachments::add_menu(&mut b.sel);
+            content.push(blocks::attachments(items, Some(add)));
         }
 
-        content.push(super::person_links::section(
+        if let Ok(block) = super::organize::tag_block(b, std::slice::from_ref(&self.id), false) {
+            content.push(block);
+        }
+        content.extend(super::person_links::section_if_set(
             b,
             &self.id,
             super::person_links::Tie::About,
         ));
         if let Ok(connected) = super::link_picker::connected(b, &self.id) {
-            content.extend(connected.linked);
-            content.extend(connected.mentioned);
+            content.extend(mentioned_in(connected.linked, connected.mentioned));
             content.extend(connected.unlinked);
             content.extend(connected.around);
         }
@@ -2545,6 +2542,9 @@ impl RoomScreen for DocDetail {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(outcome) = super::organize::tag_on(e, std::slice::from_ref(&self.id), tag) {
+            return outcome;
+        }
         if let Some(outcome) = self.on_editor(e, tag, input) {
             return outcome;
         }
@@ -2552,6 +2552,9 @@ impl RoomScreen for DocDetail {
             return outcome;
         }
         if let Some(out) = super::export::handle(e, tag, input) {
+            return out;
+        }
+        if let Some(out) = super::attachments::on(e, tag, input, &self.id) {
             return out;
         }
         match tag {
@@ -2589,7 +2592,7 @@ impl RoomScreen for DocDetail {
                 _ => Outcome::default(),
             },
             "trash" => {
-                let act = Act::new("entity.trash", json!({ "ids": [&self.id] }));
+                let act = Act::new("entity.trash", json!({ "ids": [&self.id] })).then_back();
                 match e.door.act(&act) {
                     Ok(done) => {
                         let mut out = Outcome::done(&done.sentence, done.undo);

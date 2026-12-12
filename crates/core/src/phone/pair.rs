@@ -166,10 +166,7 @@ fn resolve_code(
     if let Ok(Some(payload)) = resolve_short_code_mdns(code, SHORT_CODE_MDNS_TIMEOUT) {
         return Ok(payload);
     }
-    Err(CoreError::Unavailable {
-        reason: "that pairing code was not found; check that `centraid-gateway pair` is running"
-            .to_owned(),
-    })
+    Err(CoreError::PairingCodeNotFound)
 }
 
 /// Resolve either a JSON v3 QR payload or an 8-character short pairing code
@@ -200,10 +197,7 @@ pub(crate) fn resolve_payload(
         parse(trimmed_payload)?
     };
     if check_expiry && payload.is_expired(i64::try_from(now_ms()).unwrap_or(i64::MAX)) {
-        return Err(CoreError::InvalidRequest {
-            detail: "that pairing code has expired; show a new one with `centraid-gateway pair`"
-                .to_owned(),
-        });
+        return Err(CoreError::PairingCodeExpired);
     }
     Ok(payload)
 }

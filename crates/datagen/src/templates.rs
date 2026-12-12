@@ -60,7 +60,7 @@ mod tests {
         let catalog = compiled_manifest();
         let b = bank();
 
-        assert_eq!(catalog.actions.len(), 85);
+        assert_eq!(catalog.actions.len(), 84);
         assert_eq!(catalog.reads.len(), 17);
         assert_eq!(catalog.guides.len(), 8);
 

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tags with note counts and a row menu (dark)</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="./tokens.css">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>body{margin:0}button{font:inherit;color:inherit}</style>
+</helmet>
+<div data-theme="dark" style="width:390px;height:844px;box-sizing:border-box;position:relative;overflow:hidden;background:var(--surface-page);font-family:Geist,system-ui,sans-serif;color:var(--text-ink);">
+  <div style="padding:56px 20px 4px;"><h1 style="margin:8px 0 0;font-size:34px;font-weight:600;letter-spacing:-.5px;">Tags</h1><p style="margin:2px 0 14px;font-size:13px;color:var(--text-meta);">3 tags</p></div>
+  <div style="margin:0 16px;background:var(--surface-card);border-radius:16px;overflow:hidden;"><div style="display:flex;align-items:center;gap:12px;min-height:56px;padding:6px 14px;border-bottom:1px solid var(--surface-line);"><span aria-hidden="true" style="width:32px;height:32px;border-radius:10px;background:var(--surface-fill);display:inline-flex;align-items:center;justify-content:center;color:var(--text-meta);font-size:15px;">#</span><span style="flex:1;font-size:16px;">#packing</span><span style="font-size:13px;color:var(--text-meta);">1 note</span></div><div style="display:flex;align-items:center;gap:12px;min-height:56px;padding:6px 14px;border-bottom:1px solid var(--surface-line);"><span aria-hidden="true" style="width:32px;height:32px;border-radius:10px;background:var(--surface-fill);display:inline-flex;align-items:center;justify-content:center;color:var(--text-meta);font-size:15px;">#</span><span style="flex:1;font-size:16px;">#travel</span><span style="font-size:13px;color:var(--text-meta);">3 notes</span></div><div style="display:flex;align-items:center;gap:12px;min-height:56px;padding:6px 14px;"><span aria-hidden="true" style="width:32px;height:32px;border-radius:10px;background:var(--surface-fill);display:inline-flex;align-items:center;justify-content:center;color:var(--text-meta);font-size:15px;">#</span><span style="flex:1;font-size:16px;">#work</span><span style="font-size:13px;color:var(--text-meta);">5 notes</span></div></div>
+  <div aria-hidden="true" style="position:absolute;inset:0;background:var(--scrim-soft);"></div>
+  <div role="menu" style="position:absolute;top:196px;right:20px;width:236px;background:var(--surface-card);border-radius:16px;box-shadow:0 10px 30px var(--shadow-card);overflow:hidden;"><div role="menuitem" style="display:flex;align-items:center;min-height:46px;padding:0 16px;border-bottom:1px solid var(--surface-line);font-size:16px;">Rename</div><div role="menuitem" style="display:flex;align-items:center;min-height:46px;padding:0 16px;border-bottom:1px solid var(--surface-line);font-size:16px;">Merge into…</div><div role="menuitem" style="display:flex;align-items:center;min-height:46px;padding:0 16px;font-size:16px;color:var(--state-red);">Delete tag</div></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>class Component extends DCLogic { renderVals(){return{};} }</script>
+</body>
+</html>

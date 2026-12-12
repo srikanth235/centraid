@@ -13,7 +13,20 @@ struct RoomFormBlock: View {
             : AnyLayout(HStackLayout(alignment: .center, spacing: 12))
     }
 
+    /// THE INLINE ADD ROW: a row of the list, its note line under the title, no form around it.
+    private var isCaptureRow: Bool { form.fields.first?.infoSelectorID.isEmpty == false }
+
     var body: some View {
+        if isCaptureRow {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(form.fields.enumerated()), id: \.offset) { index, _ in line(index) }
+            }
+        } else {
+            formBody
+        }
+    }
+
+    private var formBody: some View {
         VStack(alignment: .leading, spacing: 14) {
             if form.fields.contains(where: \.hasIcon) {
                 ForEach(Array(Self.iconCards(form.fields).enumerated()), id: \.offset) { _, card in
@@ -28,20 +41,38 @@ struct RoomFormBlock: View {
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.horizontal, 12)
-                            .padding(.vertical, 10)
-                            if at < card.count - 1 { KitHairline().padding(.leading, dynamicTypeSize >= Theme.reflowSize ? 12 : 56) }
+                            .padding(.vertical, form.fields[index].hasIcon ? 10 : 2)
+                            if at < card.count - 1 { KitHairline().padding(.leading, dynamicTypeSize >= Theme.reflowSize || !form.fields[card[at + 1]].hasIcon ? 12 : 56) }
                         }
                     }
                     .kitCard()
                     .padding(.horizontal, CentraidGeometry.pageMargin)
                 }
             } else {
-                ForEach(Array(form.fields.enumerated()), id: \.offset) { index, field in
+                ForEach(Array(form.fields.prefix(leadCount).enumerated()), id: \.offset) { index, field in
                     if !field.inlineWithPrevious || index == 0 { line(index) }
                 }
             }
             ForEach(Array(form.repeats.enumerated()), id: \.offset) { _, rep in
                 RoomRepeatView(repeatGroup: rep, callbacks: callbacks)
+            }
+            if form.lead > 0 {
+                let rows = Array(form.fields.indices.dropFirst(leadCount).prefix { Self.isRow(form.fields[$0]) })
+                if !rows.isEmpty {
+                    VStack(spacing: 0) {
+                        ForEach(Array(rows.enumerated()), id: \.offset) { at, index in
+                            line(index)
+                                .environment(\.roomCardField, true)
+                                .padding(.horizontal, 16)
+                            if at < rows.count - 1 { KitHairline(inset: 16) }
+                        }
+                    }
+                    .kitCard()
+                    .padding(.horizontal, CentraidGeometry.pageMargin)
+                }
+                ForEach(Array(form.fields.indices.dropFirst(leadCount + rows.count)), id: \.self) { index in
+                    if !form.fields[index].inlineWithPrevious { line(index) }
+                }
             }
             switch form.save {
             case .autosave(let autosave)?:
@@ -56,6 +87,17 @@ struct RoomFormBlock: View {
         }
         .padding(.vertical, 8)
     }
+
+    private static func isRow(_ field: Centraid_Core_V1_RoomField) -> Bool {
+        switch field.input {
+        case .choice(let choice)?: return choice.style == .menu
+        case .toggle(let toggle)?: return toggle.disclosure
+        case .text(let text)?: return text.row
+        default: return false
+        }
+    }
+
+    private var leadCount: Int { form.lead == 0 ? form.fields.count : min(Int(form.lead), form.fields.count) }
 
     private func line(_ index: Int) -> some View {
         RoomFieldView(field: form.fields[index], callbacks: callbacks)
@@ -115,7 +157,9 @@ struct RoomFieldView: View {
     @State private var seq: UInt64 = 0
     @Environment(\.roomCardField) private var inCard
 
-    private var margin: CGFloat { inCard ? 0 : CentraidGeometry.pageMargin }
+    private var captureRow: Bool { !field.infoSelectorID.isEmpty }
+    private var captureNote: Bool { field.selectorID == "field/capture_notes" }
+    private var margin: CGFloat { captureRow || captureNote ? 14 : inCard ? 0 : CentraidGeometry.pageMargin }
 
     /// A switch or a choice has no placeholder to carry its hint, so it is a line under it.
     @ViewBuilder
@@ -203,9 +247,12 @@ struct RoomFieldView: View {
                     suffix: field.suffix,
                     preview: field.hasPreview ? field.preview : nil,
                     prominent: field.required,
+                    bare: captureRow || captureNote,
+                    quiet: captureNote,
                     onTap: callbacks.tap
                 )
-                .padding(.horizontal, margin)
+                .padding(.leading, captureNote ? 14 + 44 + 12 : margin)
+                .padding(.trailing, margin)
 
             case .money(let money)?:
                 RoomMoneyField(
@@ -235,6 +282,26 @@ struct RoomFieldView: View {
             case .choice(let choice)?:
                 RoomChoiceBlock(choice: choice, callbacks: callbacks)
                 fieldHint
+
+            case .toggle(let toggle)? where toggle.disclosure:
+                Button {
+                    seq &+= 1
+                    callbacks.change(field.selectorID, seq, .flag(!toggle.on))
+                } label: {
+                    HStack {
+                        Text(field.label)
+                            .kitType(.row)
+                            .foregroundStyle(Surface.ink)
+                        Spacer(minLength: 8)
+                        CentraidIconView(iconKey: toggle.on ? "ChevronUp" : "ChevronDown", tint: Surface.meta, size: 14)
+                    }
+                    .padding(.horizontal, margin)
+                    .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityIdentifier(field.selectorID)
 
             case .toggle(let toggle)?:
                 Toggle(
@@ -680,6 +747,8 @@ private struct RoomRepeatView: View {
     let repeatGroup: Centraid_Core_V1_RoomRepeat
     let callbacks: RoomCallbacks
 
+    @Environment(\.appAccent) private var accent
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if !repeatGroup.label.isEmpty {
@@ -690,7 +759,14 @@ private struct RoomRepeatView: View {
             }
             ForEach(Array(repeatGroup.rows.enumerated()), id: \.offset) { _, group in
                 VStack(alignment: .leading, spacing: 8) {
-                    ForEach(Array(group.fields.enumerated()), id: \.offset) { _, field in
+                    if group.row, group.fields.count >= 2 {
+                        HStack(alignment: .center, spacing: 8) {
+                            RoomFieldView(field: group.fields[0], callbacks: callbacks)
+                                .fixedSize(horizontal: true, vertical: false)
+                            RoomFieldView(field: group.fields[1], callbacks: callbacks)
+                        }
+                    }
+                    ForEach(Array(group.fields.enumerated()).dropFirst(group.row ? 2 : 0), id: \.offset) { _, field in
                         RoomFieldView(field: field, callbacks: callbacks)
                     }
                     if !group.removeSelectorID.isEmpty {
@@ -709,12 +785,22 @@ private struct RoomRepeatView: View {
                 .modifier(OptionalIdentifier(identifier: group.selectorID))
             }
             if repeatGroup.hasAdd, !repeatGroup.add.label.isEmpty {
-                KitOutlineButton(label: repeatGroup.add.label, iconKey: repeatGroup.add.icon) {
-                    callbacks.tap(repeatGroup.add.selectorID)
+                Button { callbacks.tap(repeatGroup.add.selectorID) } label: {
+                    HStack(spacing: 8) {
+                        CentraidIconView(iconKey: repeatGroup.add.icon, tint: accent.text, size: 18)
+                        Text(repeatGroup.add.label)
+                            .kitType(.row)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(accent.text)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
+                    .padding(.horizontal, CentraidGeometry.pageMargin)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(.isButton)
                 .disabled(!repeatGroup.add.enabled)
                 .accessibilityIdentifier(repeatGroup.add.selectorID)
-                .padding(.horizontal, CentraidGeometry.pageMargin)
             }
         }
         .modifier(OptionalIdentifier(identifier: repeatGroup.selectorID))

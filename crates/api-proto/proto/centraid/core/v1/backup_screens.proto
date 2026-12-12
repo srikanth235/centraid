@@ -143,7 +143,8 @@ message BackupDestinationRow {
   // "Undo": set only while this phone has deletes held there that it may undo. Pressing it sends
   // `UndoHeld` for this row; the row's notes then lose the held sentence.
   string undo_label = 9;
-  // This device waits on the member (it no longer knows this phone): the row's standing is amber.
+  // This device waits on the member: it no longer knows this phone, or it has not been reached for
+  // longer than three days (the line's own stale span). Its `backed_up` and `detail` are amber.
   bool attention = 10;
   // The device's own page: the row is a key with a chevron that pushes it (Forget lives there).
   Route open = 11;

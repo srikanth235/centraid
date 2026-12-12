@@ -608,19 +608,6 @@ pub const ACTIONS: &[ActionDecl] = &[
         "add",
         "tag.add",
         &[
-            opt(
-                "color",
-                Ty::OneOf(&[
-                    "blue",
-                    "mustard",
-                    "violet",
-                    "petrol",
-                    "indigo",
-                    "graphite",
-                    "raspberry",
-                    "orchid",
-                ]),
-            ),
             opt("id", Ty::Text),
             opt("ids", Ty::List),
             req("label", Ty::Text),
@@ -672,28 +659,6 @@ pub const ACTIONS: &[ActionDecl] = &[
         ],
     )
     .names(&[("label", &["label"])]),
-    act(
-        "tag",
-        "color",
-        "tag.color",
-        &[
-            req(
-                "color",
-                Ty::OneOf(&[
-                    "blue",
-                    "mustard",
-                    "violet",
-                    "petrol",
-                    "indigo",
-                    "graphite",
-                    "raspberry",
-                    "orchid",
-                ]),
-            ),
-            req("label", Ty::Text),
-        ],
-    )
-    .say_q("edit", &["document"], "label_color"),
     act(
         "edge",
         "add",

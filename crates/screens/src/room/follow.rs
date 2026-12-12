@@ -694,6 +694,15 @@ fn resource(system: &str) -> Resource {
     }
 }
 
+pub(super) fn store_name(door: &dyn Door, system: &str) -> String {
+    store(door, system)
+}
+
+#[must_use]
+pub(super) fn store_route(system: &str) -> String {
+    format!("{STORE}{system}")
+}
+
 fn store(door: &dyn Door, system: &str) -> String {
     match system {
         "contacts" => words::store_contacts(EN),

@@ -2,6 +2,8 @@ package dev.centraid.android
 
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.WindowInsets
@@ -154,6 +156,7 @@ public class MainActivity : FragmentActivity() {
         }
         if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             intent?.getStringExtra(DEBUG_FACTS_EXTRA)?.let { dev.centraid.android.kit.ChatDeviceFacts.debugText = it }
+            intent?.getStringExtra(UI_TEST_RUN_EXTRA)?.let { AppSession.uiTestRun = it }
         }
         setContent {
             // THE MEMBER'S APPEARANCE (R-CHROME-7) is Rust's: Home's header key flips it.
@@ -205,7 +208,7 @@ public class MainActivity : FragmentActivity() {
                         .background(if (onStage) centraidColor("stage") else Surface.page)
                         .windowInsetsPadding(
                             if (underStatusBar) {
-                                WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)
+                                WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal).union(WindowInsets.ime)
                             } else {
                                 WindowInsets.safeDrawing
                             },
@@ -255,6 +258,7 @@ public class MainActivity : FragmentActivity() {
     private companion object {
         /** The launch extra a debug build reads its demo seed from. */
         const val DEV_SEED_EXTRA: String = "dev.centraid.DEV_SEED"
+        const val UI_TEST_RUN_EXTRA: String = "centraidUiTestRun"
 
         /** The launch extra a debug build reads the chat's device facts from (`ChatDeviceFacts.debugText`). */
         const val DEBUG_FACTS_EXTRA: String = "dev.centraid.DEBUG_FACTS"

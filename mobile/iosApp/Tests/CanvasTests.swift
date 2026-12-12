@@ -370,6 +370,16 @@ final class CanvasTests: XCTestCase {
         XCTAssertEqual(middle, ("Ask [[Lia]]" as NSString).length)
     }
 
+    func testMissingLinkBarShowsOnlyOnTheLinkWithNoSuggestions() {
+        let start = ("Plan: " as NSString).length
+        let end = ("Plan: [[Old plan]]" as NSString).length
+        XCTAssertTrue(NoteMissingLink.shown(start: start, end: end, caret: start + 3, mentionOpen: false))
+        XCTAssertTrue(NoteMissingLink.shown(start: start, end: end, caret: end, mentionOpen: false))
+        XCTAssertFalse(NoteMissingLink.shown(start: start, end: end, caret: end + 4, mentionOpen: false))
+        XCTAssertFalse(NoteMissingLink.shown(start: start, end: end, caret: start + 3, mentionOpen: true))
+        XCTAssertFalse(NoteMissingLink.shown(start: 0, end: 0, caret: 0, mentionOpen: false))
+    }
+
     func testNoteTriggerDetector() {
         XCTAssertEqual(
             NoteTriggerDetector.detect(in: "See [[Lisbon"),
@@ -395,6 +405,38 @@ final class CanvasTests: XCTestCase {
             NoteTriggerDetector.Match(trigger: "@", query: "Pri")
         )
         XCTAssertNil(NoteTriggerDetector.detect(in: "Ask @Pri\n", cursor: 3))
+        XCTAssertEqual(
+            NoteTriggerDetector.detect(in: "Plan #tra"),
+            NoteTriggerDetector.Match(trigger: "#", query: "tra")
+        )
+        XCTAssertEqual(
+            NoteTriggerDetector.detect(in: "#"),
+            NoteTriggerDetector.Match(trigger: "#", query: "")
+        )
+        XCTAssertNil(NoteTriggerDetector.detect(in: "# Heading"))
+        XCTAssertNil(NoteTriggerDetector.detect(in: "item#3 and #1"))
+    }
+
+    func testMentionsAndHashTagsShareOneSpanReading() {
+        let text = "Ask [[Lia Moreno]] and @Tomás about #road-trip, not # Heading or a#b"
+        let found = NoteMentionSpans.ranges(in: text).map { (text as NSString).substring(with: $0) }
+        XCTAssertEqual(Set(found), ["[[Lia Moreno]]", "@Tomás", "#road-trip"])
+    }
+
+    func testMarkupHidesUntilTheCaretIsInsideTheToken() {
+        let text = "# Plan\n- [x] Milk\nSee [[Packing list]]"
+        let ns = text as NSString
+        let away = NoteMarkup.plan(for: text, caret: NSRange(location: ns.length, length: 0))
+        XCTAssertEqual(away.checks.map(\.checked), [true])
+        XCTAssertEqual(away.hidden.map { ns.substring(with: $0) }, ["# ", "- [x] "])
+        let inLink = ns.range(of: "Packing").location
+        let inside = NoteMarkup.plan(for: text, caret: NSRange(location: inLink, length: 0))
+        XCTAssertFalse(inside.hidden.contains { ns.substring(with: $0) == "[[" })
+        XCTAssertTrue(away.hidden.isEmpty == false)
+        let atMark = NoteMarkup.plan(for: text, caret: NSRange(location: ns.range(of: "- [x]").location + 2, length: 0))
+        XCTAssertTrue(atMark.checks.isEmpty)
+        XCTAssertEqual(NoteMarkup.toggled("- [ ] a", prefixAt: 0), "- [x] a")
+        XCTAssertEqual(NoteMarkup.toggled("- [x] a", prefixAt: 0), "- [ ] a")
     }
 
     func testNoteMarkdownFormatActions() {
@@ -407,6 +449,8 @@ final class CanvasTests: XCTestCase {
         XCTAssertEqual(NoteMarkdownFormat.apply(.wikilink, to: "See "), "See [[link]]")
         XCTAssertEqual(NoteMarkdownFormat.apply(.mention, to: "Ask"), "Ask @")
         XCTAssertEqual(NoteMarkdownFormat.apply(.mention, to: "Ask "), "Ask @")
+        XCTAssertEqual(NoteMarkdownFormat.apply(.tag, to: "Pack"), "Pack #")
+        XCTAssertEqual(NoteMarkdownFormat.apply(.tag, to: "Pack "), "Pack #")
     }
 
     func testNoteMarkdownFormatWrapsSelectionAtCaretAndFormatsSelectedLines() {

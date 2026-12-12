@@ -245,7 +245,7 @@ struct KitSegmented<Key: Hashable>: View {
             }
         }
         // A FILLING TRACK TAKES THE HEIGHT OF ITS TALLEST SEGMENT (#1202, S13): a label too long for its
-        // third ("Phone's setting" on an iPhone SE) wraps whole onto a second line, and the others stand
+        // third (a long label on an iPhone SE) wraps whole onto a second line, and the others stand
         // as tall as it, so the lit one is never a short card beside a tall one.
         .fixedSize(horizontal: false, vertical: fills && !stacked)
         .padding(3)
@@ -419,17 +419,12 @@ struct ToolbarVerb: View {
     let action: () -> Void
 
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.overMedia) private var overMedia
 
     var body: some View {
         Button(action: action) {
-            if overMedia {
-                Text(label).foregroundStyle(Color.white)
-            } else {
-                Text(label)
-            }
+            Text(label)
         }
-            .tint(overMedia ? Surface.tile : Theme.color("text", scheme))
+            .tint(Theme.color("text", scheme))
             .accessibilityIdentifier(identifier)
     }
 }
@@ -453,19 +448,6 @@ struct ToolbarIcon: View {
 }
 
 extension View {
-    @ViewBuilder
-    func mediaToolbarKey(_ overMedia: Bool) -> some View {
-        if overMedia {
-            self
-                .menuStyle(.button)
-                .buttonStyle(.borderedProminent)
-                .buttonBorderShape(.capsule)
-                .tint(Surface.tile)
-                .foregroundStyle(Color.white)
-        } else {
-            self
-        }
-    }
 
     /// A HEADER KEY IS A 44 PT TARGET (#1202, S13): the bar's keys laid out 36 to 42 pt (the funnel, the
     /// filled key, the "…" menus), and the frame is what is measured. Applied to the key itself, outside
@@ -481,10 +463,9 @@ struct ToolbarIconFace: View {
     let iconKey: String
 
     @Environment(\.colorScheme) private var scheme
-    @Environment(\.overMedia) private var overMedia
 
     var body: some View {
-        CentraidIconView(iconKey: iconKey, tint: overMedia ? Color.white : Theme.color("text", scheme), size: 18)
+        CentraidIconView(iconKey: iconKey, tint: Theme.color("text", scheme), size: 18)
     }
 }
 
@@ -644,5 +625,69 @@ struct WrapLayout: Layout {
             }
             y += tall + spacing
         }
+    }
+}
+
+// MARK: - Keyboard toolbar
+
+/// THE KEYBOARD TOOLBAR every app shares (Notes and Docs' formatting keys, Reminders' add-row keys):
+/// one floating capsule of 44 pt icon keys just above the keyboard, or above the home indicator
+/// without one. The screen chooses the actions; the capsule ends with the key that hides the keyboard.
+struct KitKeyboardToolbar<Key: View>: View {
+    let actions: [Centraid_Core_V1_RoomAction]
+    var hideIdentifier = "keyboard-hide"
+    @ViewBuilder var key: (Centraid_Core_V1_RoomAction) -> Key
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(actions.enumerated()), id: \.offset) { index, action in
+                if index > 0 { Spacer() }
+                key(action)
+            }
+            if !actions.isEmpty { Spacer() }
+            KitKeyboardKey(iconKey: "ChevronDown", tint: Surface.ink, label: KitWords.NOTE_HIDE_KEYBOARD, identifier: hideIdentifier) {
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 2)
+        .background(Surface.card, in: Capsule())
+        .overlay(Capsule().strokeBorder(Surface.border, lineWidth: 1))
+        .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
+        .padding(.horizontal, CentraidGeometry.pageMargin)
+        .padding(.vertical, 6)
+    }
+}
+
+/// One key of the keyboard toolbar: a 17 pt glyph in a 44 pt target.
+struct KitKeyboardKey: View {
+    let iconKey: String
+    var tint: Color = Surface.ink
+    let label: String
+    let identifier: String
+    var selected = false
+    var enabled = true
+    let press: () -> Void
+
+    var body: some View {
+        Button(action: press) {
+            KitKeyboardGlyph(iconKey: iconKey, tint: tint)
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+struct KitKeyboardGlyph: View {
+    let iconKey: String
+    var tint: Color = Surface.ink
+
+    var body: some View {
+        CentraidIconView(iconKey: iconKey, tint: tint, size: 17)
+            .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
+            .contentShape(Rectangle())
     }
 }

@@ -14,6 +14,10 @@ pub fn all(root: &Path) -> Vec<RuleReport> {
         native_names_no_command(root),
         walker_platform_law(root),
         health_read_only(root),
+        status_line_no_close_key(root),
+        one_keyboard_toolbar(root),
+        form_save_gate(root),
+        skeleton_is_neutral(root),
     ]
 }
 
@@ -599,6 +603,254 @@ pub fn health_read_only(root: &Path) -> RuleReport {
         }
     }
 
+    RuleReport::applied(NAME, scanned, findings)
+}
+
+// ---------------------------------------------------------------------------
+// The #1284 round's rulings that a scan can hold
+// ---------------------------------------------------------------------------
+
+/// The body of the proto `message <name> { … }`, if there is one.
+fn proto_message<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+    let head = format!("message {name} {{");
+    let start = text.find(&head)? + head.len();
+    let end = text[start..].find("\n}")? + start;
+    Some(&text[start..end])
+}
+
+/// `status-line-no-close-key` — no status line has a ✕ (design behaviour, "Status line"): neither
+/// status message carries a close or dismiss field, and neither shell's status line draws a close
+/// glyph. A line goes by a swipe and the accessibility "Dismiss" action, which no field is needed for.
+pub fn status_line_no_close_key(root: &Path) -> RuleReport {
+    const NAME: &str = "status-line-no-close-key";
+    let mut scanned = 0;
+    let mut findings = Vec::new();
+    for (file, message) in [
+        ("kit_screens.proto", "StatusLine"),
+        ("room.proto", "RoomStatusLine"),
+    ] {
+        let path = root
+            .join("crates/api-proto/proto/centraid/core/v1")
+            .join(file);
+        let text = read(&path);
+        let Some(body) = proto_message(&text, message) else {
+            continue;
+        };
+        scanned += 1;
+        for line in body.lines() {
+            let lower = line.to_ascii_lowercase();
+            if ["close", "dismiss", "cancel", "clear"]
+                .iter()
+                .any(|word| lower.contains(word))
+                && !line.trim_start().starts_with("//")
+            {
+                findings.push(format!(
+                    "{file}: `{message}` carries `{}`; a status line has no close key",
+                    line.trim()
+                ));
+            }
+        }
+    }
+    let swift = root.join("mobile/iosApp/Sources/Kit/StatusLineView.swift");
+    if swift.is_file() {
+        scanned += 1;
+        let code = without_line_comments(&read(&swift));
+        for glyph in ["xmark", "\"Close\"", "\"close\""] {
+            if code.contains(glyph) {
+                findings.push(format!(
+                    "mobile/iosApp/Sources/Kit/StatusLineView.swift: draws `{glyph}`; a status line has no close key"
+                ));
+            }
+        }
+    }
+    let rooms = root.join("mobile/androidApp/src/main/kotlin/dev/centraid/android/kit/Rooms.kt");
+    if rooms.is_file() {
+        scanned += 1;
+        let code = without_line_comments(&read(&rooms));
+        for at in calls(&code, "fun StatusLine(") {
+            let body = &code[at..code[at..].find("\n}\n").map_or(code.len(), |end| at + end)];
+            for glyph in [
+                "Icons.Filled.Close",
+                "Icons.Default.Close",
+                "Close",
+                "\"close\"",
+            ] {
+                if body.contains(glyph) {
+                    findings.push(format!(
+                        "mobile/androidApp/.../kit/Rooms.kt: `StatusLine` draws `{glyph}`; a status line has no close key"
+                    ));
+                }
+            }
+        }
+    }
+    if scanned == 0 {
+        return RuleReport::pending(NAME, "no status line sources");
+    }
+    RuleReport::applied(NAME, scanned, findings)
+}
+
+/// `one-keyboard-toolbar` — the toolbar above the keyboard is the kit's one glass capsule
+/// (`KitKeyboardToolbar` on iOS, `KeyboardToolbar` on Compose), and a screen chooses its actions.
+/// No other keyboard accessory: no `.keyboard` toolbar placement, input accessory, `UIToolbar` or
+/// hand-built keyboard bar in Swift, and no second keyboard or IME bar composable in Kotlin.
+pub fn one_keyboard_toolbar(root: &Path) -> RuleReport {
+    const NAME: &str = "one-keyboard-toolbar";
+    const SWIFT_HOME: &str = "mobile/iosApp/Sources/Kit/Controls.swift";
+    const KOTLIN_HOME: &str =
+        "mobile/androidApp/src/main/kotlin/dev/centraid/android/room/NoteEditorCanvas.kt";
+    let swift = swift_sources(root);
+    let compose = compose_sources(root);
+    if swift.is_empty() && compose.is_empty() {
+        return RuleReport::pending(NAME, "no native shell sources");
+    }
+    let mut findings = Vec::new();
+    for file in &swift {
+        let rel = relative(root, file);
+        let code = without_line_comments(&read(file));
+        for forbidden in [
+            "placement: .keyboard",
+            "inputAccessoryView",
+            "inputAccessory",
+            "UIToolbar",
+        ] {
+            if code.contains(forbidden) {
+                findings.push(format!(
+                    "{rel}: `{forbidden}` is a second keyboard toolbar; use `KitKeyboardToolbar`"
+                ));
+            }
+        }
+        if rel != SWIFT_HOME {
+            for (number, line) in code.lines().enumerate() {
+                let trimmed = line.trim_start();
+                if ["struct ", "final class ", "class "]
+                    .iter()
+                    .any(|keyword| trimmed.starts_with(keyword))
+                    && trimmed.contains("Keyboard")
+                    && ["Toolbar", "Bar", "Accessory"]
+                        .iter()
+                        .any(|word| trimmed.contains(word))
+                {
+                    findings.push(format!(
+                        "{rel}:{}: declares a keyboard bar of its own; use `KitKeyboardToolbar`",
+                        number + 1
+                    ));
+                }
+            }
+        }
+    }
+    for file in &compose {
+        let rel = relative(root, file);
+        if rel == KOTLIN_HOME {
+            continue;
+        }
+        let code = without_line_comments(&read(file));
+        for (number, line) in code.lines().enumerate() {
+            let trimmed = line.trim_start();
+            let Some(name) = trimmed
+                .find("fun ")
+                .map(|at| &trimmed[at + 4..])
+                .and_then(|rest| rest.split('(').next())
+            else {
+                continue;
+            };
+            let lower = name.to_ascii_lowercase();
+            if (lower.contains("keyboard") || lower.contains("ime"))
+                && ["toolbar", "bar", "accessory"]
+                    .iter()
+                    .any(|word| lower.contains(word))
+            {
+                findings.push(format!(
+                    "{rel}:{}: `{name}` is a keyboard bar of its own; use `KeyboardToolbar`",
+                    number + 1
+                ));
+            }
+        }
+    }
+    RuleReport::applied(NAME, swift.len() + compose.len(), findings)
+}
+
+/// `form-save-gate` — Save is off until a field changes, in every structured form. The gate lives in
+/// `room/form.rs` (`explicit` ANDs `dirty`), so a screen cannot build its own explicit Save: the
+/// wire `RoomExplicitSave` is constructed in that one file and nowhere else in the screens crate.
+pub fn form_save_gate(root: &Path) -> RuleReport {
+    const NAME: &str = "form-save-gate";
+    const HOME: &str = "crates/screens/src/room/form.rs";
+    let sources = files(root, "crates/screens/src", &["rs"]);
+    if sources.is_empty() {
+        return RuleReport::pending(NAME, "no screens sources");
+    }
+    let mut findings = Vec::new();
+    for file in &sources {
+        let rel = relative(root, file);
+        if rel == HOME || rel.ends_with("/snapshot.rs") {
+            continue;
+        }
+        let code = without_line_comments(&read(file));
+        for (number, line) in code.lines().enumerate() {
+            if line.contains("RoomExplicitSave {") {
+                findings.push(format!(
+                    "{rel}:{}: builds `RoomExplicitSave` by hand; go through `form::explicit` (Save off until dirty) or `form::done`",
+                    number + 1
+                ));
+            }
+        }
+    }
+    RuleReport::applied(NAME, sources.len(), findings)
+}
+
+/// `skeleton-is-neutral` — a loading placeholder is the neutral `skel` surface fill and wears no
+/// accent or hue: the kit's `RowSkeleton` and its bars (Swift and Compose) name the `skel` role
+/// and none of accent, tint, hue or an app colour.
+pub fn skeleton_is_neutral(root: &Path) -> RuleReport {
+    const NAME: &str = "skeleton-is-neutral";
+    let sources = [
+        (
+            "mobile/iosApp/Sources/Kit/ReadStates.swift",
+            vec!["struct RowSkeleton"],
+        ),
+        (
+            "mobile/androidApp/src/main/kotlin/dev/centraid/android/kit/ReadState.kt",
+            vec!["fun RowSkeleton(", "fun SkeletonBar("],
+        ),
+    ];
+    let mut scanned = 0;
+    let mut findings = Vec::new();
+    for (file, heads) in sources {
+        let path = root.join(file);
+        if !path.is_file() {
+            continue;
+        }
+        scanned += 1;
+        let code = without_line_comments(&read(&path));
+        let mut skel = false;
+        for head in heads {
+            let Some(at) = code.find(head) else {
+                findings.push(format!(
+                    "{file}: `{head}` is gone; the rule cannot see the placeholder"
+                ));
+                continue;
+            };
+            let body = &code[at..code[at..].find("\n}\n").map_or(code.len(), |end| at + end)];
+            skel |= body.contains("\"skel\"");
+            for word in [
+                "accent", "Accent", "tint", "Tint", "hue", "Hue", "appColor", "ink",
+            ] {
+                if body.contains(word) {
+                    findings.push(format!(
+                        "{file}: `{head}` names `{word}`; a placeholder wears no accent or hue"
+                    ));
+                }
+            }
+        }
+        if !skel {
+            findings.push(format!(
+                "{file}: the placeholder does not fill with the neutral `skel` role"
+            ));
+        }
+    }
+    if scanned == 0 {
+        return RuleReport::pending(NAME, "no read-state sources");
+    }
     RuleReport::applied(NAME, scanned, findings)
 }
 

@@ -63,6 +63,7 @@ import centraid.core.v1.RoomChange
 import centraid.core.v1.RoomField
 import centraid.core.v1.RoomText
 import centraid.core.v1.RoomTextKind
+import androidx.compose.ui.text.style.TextAlign
 import dev.centraid.android.kit.CentraidIcon
 import dev.centraid.android.kit.KitChip
 import dev.centraid.android.kit.KitGeometry
@@ -71,6 +72,7 @@ import dev.centraid.android.kit.KitType
 import dev.centraid.android.kit.StateColor
 import dev.centraid.android.kit.Surface
 import dev.centraid.android.kit.appAccent
+import dev.centraid.android.theme.centraidDark
 import dev.centraid.android.kit.kitTextStyle
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -158,7 +160,8 @@ internal fun RoomTextField(
     val inlineCapture = field.preview != null && field.info_selector_id.isNotEmpty()
     val plain = LocalFlatFields.current
     val keyboard = LocalSoftwareKeyboardController.current
-    val textRung = if (plain && field.selector_id == "field/title") KitType.Section else KitType.Row
+    val quietNote = field.selector_id == "field/capture_notes"
+    val textRung = if (plain && field.selector_id == "field/title") KitType.Section else if (quietNote) KitType.Meta else KitType.Row
     val keyboardOptions = when (text.kind) {
         RoomTextKind.ROOM_TEXT_KIND_EMAIL -> KeyboardOptions(
             keyboardType = KeyboardType.Email,
@@ -208,17 +211,18 @@ internal fun RoomTextField(
     ) {
         // A unit field reads along one line: "Every [2] weeks".
         val unit = field.suffix.isNotEmpty()
-        if (field.label.isNotEmpty() && !unit) {
+        val rowMode = text.row
+        if (field.label.isNotEmpty() && !unit && !rowMode) {
             KitText(field.label, KitType.Meta, Surface.meta)
         }
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (inlineCapture) 12.dp else 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (inlineCapture) 28.dp else 8.dp),
         ) {
-        if (unit && field.label.isNotEmpty()) KitText(field.label, KitType.Row, Surface.ink)
+        if ((unit || rowMode) && field.label.isNotEmpty()) KitText(field.label, KitType.Row, Surface.ink)
         field.preview?.let { glyph ->
             if (inlineCapture) {
-                Box(Modifier.size(22.dp).border(1.5.dp, Surface.border, CircleShape))
+                Box(Modifier.size(22.dp).border(1.5.dp, appAccent().fill, CircleShape))
             } else {
                 Box(
                     Modifier.size(KitGeometry.ROW_MIN).clip(shape).background(hueColor(glyph.hue_key)),
@@ -231,16 +235,22 @@ internal fun RoomTextField(
                 .then(if (unit) Modifier.width(88.dp) else Modifier.weight(1f))
                 .heightIn(
                     min = when {
+                        rowMode -> KitGeometry.ROW_MIN
                         plain && field.label.isNotEmpty() -> 32.dp
+                        quietNote -> 0.dp
                         multiline -> 96.dp
                         else -> KitGeometry.ROW_MIN
                     },
                 )
                 .then(
-                    if ((inlineCapture || plain) && field.error.isEmpty()) Modifier
+                    if ((inlineCapture || plain || rowMode) && field.error.isEmpty()) Modifier
                     else Modifier.clip(shape).background(Surface.card).border(KitGeometry.HAIRLINE, borderColor, shape).padding(horizontal = 12.dp, vertical = 10.dp),
                 ),
-            contentAlignment = if (inlineCapture) Alignment.CenterStart else Alignment.TopStart,
+            contentAlignment = when {
+                rowMode -> Alignment.CenterEnd
+                inlineCapture -> Alignment.CenterStart
+                else -> Alignment.TopStart
+            },
         ) {
             val inset = if (search) 26.dp else 0.dp
             if (search) {
@@ -278,8 +288,8 @@ internal fun RoomTextField(
                     }
                 },
                 singleLine = !multiline,
-                visualTransformation = if (text.suggest == null) VisualTransformation.None else mentionTint(appAccent().text),
-                textStyle = kitTextStyle(textRung).copy(color = Surface.ink),
+                visualTransformation = if (text.suggest == null) VisualTransformation.None else mentionTint(appAccent("people").text, appAccent("people").tint ?: appAccent("people").wash(centraidDark())),
+                textStyle = kitTextStyle(textRung).copy(color = if (quietNote) Surface.meta else Surface.ink, textAlign = if (rowMode) TextAlign.End else TextAlign.Unspecified),
                 cursorBrush = SolidColor(Surface.ink),
                 keyboardOptions = keyboardOptions,
                 keyboardActions = KeyboardActions(
@@ -334,25 +344,15 @@ internal fun RoomTextField(
             }
         }
         val suggest = text.suggest
-        if (suggest != null && (suggest.candidates.isNotEmpty() || suggest.unavailable.isNotEmpty())) {
+        if (suggest != null && suggestionListOpen(suggest)) {
             val reveal = remember { BringIntoViewRequester() }
             LaunchedEffect(suggest.candidates.size) { reveal.bringIntoView() }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .bringIntoViewRequester(reveal)
-                    .clip(shape)
-                    .background(Surface.card)
-                    .border(KitGeometry.HAIRLINE, Surface.border, shape)
-                    // About three rows, so it stays clear of the keyboard.
-                    .heightIn(max = 180.dp)
-                    .verticalScroll(rememberScrollState()),
-            ) {
-                if (suggest.unavailable.isNotEmpty()) KitText(suggest.unavailable, KitType.Meta, Surface.meta, Modifier.padding(12.dp))
-                suggest.candidates.forEachIndexed { idx, candidate ->
-                    MentionCandidateRow(candidate, "${field.selector_id}-suggest-$idx", 12.dp, onTap)
-                }
-            }
+            KitSuggestionList(
+                suggest = suggest,
+                tagPrefix = "${field.selector_id}-suggest",
+                onTap = onTap,
+                modifier = Modifier.bringIntoViewRequester(reveal),
+            )
         }
         if (field.note.isNotEmpty() && fieldValue.text.isNotEmpty()) {
             KitText(
@@ -360,7 +360,7 @@ internal fun RoomTextField(
                 KitType.Meta,
                 Surface.meta,
                 Modifier
-                    .then(if (inlineCapture) Modifier.padding(start = 34.dp) else Modifier)
+                    .then(if (inlineCapture) Modifier.padding(start = 50.dp) else Modifier)
                     .testTag("${field.selector_id}-note"),
             )
         }
@@ -375,12 +375,11 @@ internal fun RoomTextField(
     }
 }
 
-/** The "@Li" being typed, in the app's colour. */
-private fun mentionTint(ink: androidx.compose.ui.graphics.Color) = VisualTransformation { typed ->
-    val at = typed.text.lastIndexOf('@')
+/** Mentions and `#tags` in the text, in the one chip style the note editor wears. */
+private fun mentionTint(ink: androidx.compose.ui.graphics.Color, tint: androidx.compose.ui.graphics.Color) = VisualTransformation { typed ->
     val styled = androidx.compose.ui.text.buildAnnotatedString {
         append(typed)
-        if (at >= 0) addStyle(androidx.compose.ui.text.SpanStyle(color = ink), at, typed.length)
+        mentionSpans(typed.text).forEach { addStyle(mentionStyle(ink, tint), it.first, it.last + 1) }
     }
     TransformedText(styled, OffsetMapping.Identity)
 }
