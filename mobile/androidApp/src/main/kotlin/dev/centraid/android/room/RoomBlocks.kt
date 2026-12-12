@@ -43,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -505,7 +506,10 @@ internal fun RoomSectionBlock(
     Column(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = KitGeometry.GUTTER, vertical = if (noteList) 0.dp else 6.dp)
+            .padding(
+                horizontal = KitGeometry.GUTTER,
+                vertical = if (noteList) 0.dp else 6.dp,
+            )
             .then(
                 if (!noteList && section.style == RoomSectionStyle.ROOM_SECTION_STYLE_TITLE && section.heading.isNotEmpty())
                     Modifier.padding(top = 12.dp) else Modifier,
@@ -580,15 +584,31 @@ internal fun RoomSectionBlock(
                 }
             }
         }
-        val allRows = section.blocks.isNotEmpty() && section.blocks.all { it.row != null }
+        // THE INLINE ADD ROW is the list's last row, drawn in the list's own card.
+        val addRow = section.blocks.lastOrNull()?.form?.takeIf { it.fields.firstOrNull()?.info_selector_id == "capture/info" }
+        val listed = if (addRow != null) section.blocks.dropLast(1) else section.blocks
+        val allRows = section.blocks.isNotEmpty() && listed.all { it.row != null }
         if (allRows) {
-            val rows = section.blocks.mapNotNull { it.row }
+            val rows = listed.mapNotNull { it.row }
             val inboxRows = section.selector_id == "section/inbox"
-            ReorderRows(rows, onChange, rowSpacing = if (inboxRows) 0.dp else GROUP_GAP) { index, lift ->
-                if (inboxRows) {
-                    RoomRowBlock(row = rows[index], onTap = onTap, hairline = index < rows.lastIndex, lift = lift)
-                } else GroupedRow(first = index == 0, last = index == rows.lastIndex) {
-                    RoomRowBlock(row = rows[index], onTap = onTap, hairline = false, lift = lift)
+            Column(Modifier.fillMaxWidth()) {
+                ReorderRows(rows, onChange, rowSpacing = if (inboxRows) 0.dp else GROUP_GAP) { index, lift ->
+                    if (inboxRows) {
+                        RoomRowBlock(row = rows[index], onTap = onTap, hairline = index < rows.lastIndex || addRow != null, lift = lift)
+                    } else GroupedRow(first = index == 0, last = index == rows.lastIndex && addRow == null) {
+                        RoomRowBlock(row = rows[index], onTap = onTap, hairline = false, lift = lift)
+                    }
+                }
+                if (addRow != null) {
+                    val form = @Composable {
+                        RoomFormBlock(form = addRow, onTap = onTap, onChange = onChange, bringIntoViewBottomInset = bringIntoViewBottomInset)
+                    }
+                    if (inboxRows || rows.isEmpty()) {
+                        Box(Modifier.fillMaxWidth().background(Surface.card)) { form() }
+                    } else {
+                        Spacer(Modifier.height(GROUP_GAP))
+                        GroupedRow(first = false, last = true) { form() }
+                    }
                 }
             }
         } else {
@@ -913,29 +933,15 @@ internal fun RoomActionsBlock(
         }
         return
     }
-    if (!pills.stacked && pills.actions.size > 3 && pills.actions.all { it.icon.isNotEmpty() }) {
-        // FIVE LABELLED PILLS DO NOT FIT ONE LINE: a bar of that many keys is a row of glyph keys, the words kept for TalkBack.
-        Row(pillModifier, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            pills.actions.forEach { action ->
-                val filled = action.primary && action.enabled
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .heightIn(min = KitGeometry.ROW_MIN)
-                        .clip(CircleShape)
-                        .background(if (filled) appAccent("").fill else Surface.card, CircleShape)
-                        .border(1.dp, Surface.border, CircleShape)
-                        .clickable(enabled = action.enabled) { onTap(action.selector_id) }
-                        .semantics {
-                            role = Role.Button
-                            contentDescription = action.label
-                        }
-                        .testTag(action.selector_id.ifEmpty { "pill" }),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CentraidIcon(iconKey = action.icon, tint = if (filled) appAccent("").onFill else Surface.ink, size = 20.dp)
-                }
-            }
+    if (pills.toolbar && pills.actions.isNotEmpty()) {
+        KeyboardToolbar(pills.actions, modifier = modifier.testTag("block-actions")) { action ->
+            KeyboardKey(
+                iconKey = action.icon,
+                label = action.label,
+                tag = action.selector_id.ifEmpty { "key" },
+                selected = action.primary,
+                enabled = action.enabled,
+            ) { onTap(action.selector_id) }
         }
         return
     }

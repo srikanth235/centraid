@@ -573,6 +573,9 @@ message RoomActions {
   bool stacked = 2;
   // Round glyph buttons with the label beneath, in a row; the action marked `primary` is filled.
   bool round = 3;
+  // One icon toolbar: the glyphs evenly spaced on one bar, a set one (`primary`) in the accent, the
+  // words kept for a screen reader.
+  bool toolbar = 4;
 }
 
 message RoomAction {
@@ -1895,6 +1898,10 @@ message RoomNoteEditor {
   uint32 missing_end = 18;
   // The note's tags after its title, with the inline field that adds one.
   RoomTags tags = 19;
+  // The keys of the keyboard toolbar (checklist, text style, mention, tag), in order. The shell
+  // draws them in the shared capsule, adds the key that hides the keyboard, and applies each to the
+  // caret itself (`.../checklist`, `.../style`, `.../mention`, `.../tag`).
+  repeated RoomAction toolbar = 20;
 }
 
 enum RoomChartMark {

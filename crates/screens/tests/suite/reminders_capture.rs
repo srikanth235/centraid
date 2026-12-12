@@ -1,12 +1,17 @@
-//! The Reminders quick-add row against board ListQuickStaged: the bar of keys floats above the
-//! keyboard, the typed date is worded as a due row is, and a staged photo reads "1 photo".
+//! The Reminders quick-add row against boards RemindersInboxQuickAdd and AndroidRemindersQuickAdd: the
+//! toolbar floats above the keyboard, each key sets its value on the row being added and shows it in
+//! the preview, and the typed date is worded as a due row is.
 
 use centraid_api_proto::core_v1 as wire;
 
 use serde_json::json;
 
+use centraid_domain::apps::notes::NOTE_TAGS;
+use centraid_domain::apps::reminders::{self as reads, TaskSummary};
+use centraid_domain::read::Args;
+
 use crate::promise_support::{
-    command, last, open, phone, push, rendered, send, send_all, stage_bytes, tap, text_change,
+    command, last, open, phone, push, read, rendered, send, tap, text_change,
 };
 
 const ROOM: &str = "reminders/inbox/new";
@@ -43,13 +48,11 @@ fn the_bar_of_keys_is_a_top_level_pinned_section_and_not_part_of_the_row() {
     let pinned: Vec<&&wire::RoomSection> = sections.iter().filter(|s| s.pinned).collect();
     assert_eq!(pinned.len(), 1, "one pinned section on the page");
     assert!(pinned[0].selector_id.ends_with("capture-keys"));
-    let row = sections
-        .iter()
-        .find(|s| s.selector_id.ends_with("section/capture"))
-        .expect("the capture row");
     assert!(
-        row.blocks.iter().all(|block| section(block).is_none()),
-        "no section nested in the row, where a shell would not pin it"
+        sections
+            .iter()
+            .all(|s| s.blocks.iter().all(|block| section(block).is_none())),
+        "no section nested in another, where a shell would not pin it"
     );
 }
 
@@ -102,41 +105,199 @@ fn a_date_typed_into_the_title_is_worded_like_a_due_row_and_lights_the_date_key(
     );
 }
 
+fn keys(shown: &wire::RoomShown) -> Vec<String> {
+    let pinned = blocks(shown)
+        .iter()
+        .filter_map(section)
+        .find(|s| s.pinned)
+        .expect("the pinned section");
+    pinned
+        .blocks
+        .iter()
+        .filter_map(|block| match &block.kind {
+            Some(wire::room_block::Kind::Actions(actions)) if actions.toolbar => {
+                Some(actions.actions.iter().map(|a| a.label.clone()).collect())
+            }
+            _ => None,
+        })
+        .next()
+        .expect("the toolbar")
+}
+
+fn tapped(handle: &centraid_core::Handle, shown: &wire::RoomShown, id: &str) -> wire::RoomShown {
+    last(send(handle, shown, tap(id)))
+}
+
+fn added(handle: &centraid_core::Handle, shown: &wire::RoomShown) -> wire::RoomShown {
+    last(send(handle, shown, tap("capture/return")))
+}
+
+fn task(handle: &centraid_core::Handle, title: &str) -> TaskSummary {
+    read(handle, &reads::INBOX, &Args::new())
+        .into_iter()
+        .find(|row| row.title == title)
+        .expect("the added reminder")
+}
+
 #[test]
-fn a_staged_photo_reads_one_photo_not_its_file_name() {
+fn the_toolbar_is_five_icons_and_has_no_details_key() {
     let dir = tempfile::tempdir().expect("dir");
-    let handle = phone(dir.path(), "capture-photo");
+    let handle = phone(dir.path(), "capture-bar");
     let shown = open(&handle, ROOM);
-    let asked = send(&handle, &shown, tap("capture/key/photo"));
-    let effect_id = asked
-        .effects
-        .first()
-        .expect("the picker is asked for")
-        .effect_id;
-    let staged = stage_bytes(&handle, "image/png", b"not really a png");
-    let picked = wire::ShellPicked {
-        items: vec![wire::ShellPickedItem {
-            name: "IMG_0042.png".to_owned(),
-            media_type: "image/png".to_owned(),
-            size: staged.byte_size,
-            stage_handle: Some(staged),
-            ..Default::default()
-        }],
-    };
-    let shown = last(send_all(
-        &handle,
-        shown.instance,
-        wire::room_event::Kind::EffectResult(wire::ShellEffectResult {
-            effect_id,
-            outcome: Some(wire::shell_effect_result::Outcome::Picked(picked)),
-        }),
-    ));
+    assert_eq!(keys(&shown), ["Date", "Remind", "List", "Star", "Tag"]);
     let page = rendered(&shown);
-    assert!(!page.contains("IMG_0042"), "{page}");
-    assert!(page.contains("\"1 photo\""), "{page}");
-    assert!(page.contains("\"Photo\""), "{page}");
+    assert!(!page.contains("pill \"Details\""), "{page}");
     assert!(
-        page.contains("pill \"Photo\" sym=\"Image\" primary"),
+        !page.contains("pill \"Link\"") && !page.contains("pill \"Photo\""),
         "{page}"
+    );
+    let shown = typed(&handle, &shown, 1, "Call the plumber");
+    let shown = last(send(&handle, &shown, tap("capture/info")));
+    let id = task(&handle, "Call the plumber").id;
+    assert!(
+        rendered(&shown).contains(&format!("reminders/task/{id}")),
+        "the (i) adds the row and opens its details: {}",
+        rendered(&shown)
+    );
+}
+
+#[test]
+fn a_day_a_time_and_a_star_are_shown_in_the_preview_and_put_on_the_reminder() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "capture-set");
+    let shown = open(&handle, ROOM);
+    let shown = typed(&handle, &shown, 1, "Call the plumber");
+    let shown = tapped(&handle, &shown, "capture/key/date");
+    let shown = tapped(&handle, &shown, "capture/key/due:tomorrow");
+    let shown = tapped(&handle, &shown, "capture/key/remind");
+    let shown = tapped(&handle, &shown, "capture/key/remind:09:00");
+    let shown = tapped(&handle, &shown, "capture/key/star");
+    let page = rendered(&shown);
+    assert!(
+        page.contains("Tomorrow · Remind at 09:00 · Starred"),
+        "{page}"
+    );
+    assert!(
+        page.contains("pill \"Remind\" sym=\"Bell\" primary"),
+        "{page}"
+    );
+    let shown = added(&handle, &shown);
+    let page = rendered(&shown);
+    assert!(
+        !page.contains("Remind at"),
+        "the next row starts empty: {page}"
+    );
+    let row = task(&handle, "Call the plumber");
+    assert!(
+        row.due
+            .as_deref()
+            .is_some_and(|due| due.ends_with("T09:00")),
+        "{row:?}"
+    );
+    assert!(row.starred_at.is_some(), "{row:?}");
+}
+
+#[test]
+fn a_set_key_is_tapped_again_to_clear_it() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "capture-clear");
+    let shown = open(&handle, ROOM);
+    let shown = typed(&handle, &shown, 1, "Call the plumber");
+    let shown = tapped(&handle, &shown, "capture/key/star");
+    assert!(rendered(&shown).contains("note=\"Starred\""));
+    let shown = tapped(&handle, &shown, "capture/key/star");
+    assert!(!rendered(&shown).contains("Starred"));
+    let shown = tapped(&handle, &shown, "capture/key/date");
+    let shown = tapped(&handle, &shown, "capture/key/due:today");
+    let shown = tapped(&handle, &shown, "capture/key/date");
+    let shown = tapped(&handle, &shown, "capture/key/due:today");
+    assert!(!rendered(&shown).contains("note="), "{}", rendered(&shown));
+}
+
+#[test]
+fn the_list_key_files_the_reminder_in_the_chosen_list() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "capture-list");
+    let list = command(
+        &handle,
+        "container.create",
+        json!({ "kind": "task_list", "title": "Errands" }),
+        "l",
+    )["id"]
+        .as_str()
+        .expect("an id")
+        .to_owned();
+    let shown = open(&handle, ROOM);
+    let shown = typed(&handle, &shown, 1, "Buy stamps");
+    let shown = tapped(&handle, &shown, "capture/key/list");
+    let shown = tapped(&handle, &shown, &format!("capture/list/{list}"));
+    assert!(
+        rendered(&shown).contains("In Errands"),
+        "{}",
+        rendered(&shown)
+    );
+    let _ = added(&handle, &shown);
+    let rows = read(
+        &handle,
+        &reads::IN_LIST,
+        &Args::new().text("list_id", &list),
+    );
+    assert!(rows.iter().any(|row| row.title == "Buy stamps"));
+}
+
+#[test]
+fn the_hash_key_types_a_hash_and_opens_the_tag_list_and_a_typed_tag_is_put_on_the_reminder() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "capture-hash");
+    let shown = open(&handle, ROOM);
+    let shown = typed(&handle, &shown, 1, "Buy stamps");
+    let shown = tapped(&handle, &shown, "capture/key/hash");
+    let page = rendered(&shown);
+    assert!(page.contains("Buy stamps #"), "{page}");
+    assert!(
+        page.contains("trigger"),
+        "the suggestion list is open: {page}"
+    );
+    let shown = typed(&handle, &shown, 2, "Buy stamps #errands");
+    let _ = added(&handle, &shown);
+    let row = task(&handle, "Buy stamps");
+    let tags = read(&handle, &NOTE_TAGS, &Args::new().text("id", &row.id));
+    assert!(tags.iter().any(|tag| tag.title == "errands"));
+}
+
+#[test]
+fn the_note_line_is_a_faint_add_note_under_the_title_and_the_row_joins_the_list_card() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "capture-note");
+    let _ = command(&handle, "task.add", json!({ "title": "Pay rent" }), "pay");
+    let shown = open(&handle, ROOM);
+    let page = rendered(&shown);
+    assert!(
+        page.contains("field/capture_notes") && page.contains("hint=\"Add note\""),
+        "{page}"
+    );
+    let list = blocks(&shown)
+        .iter()
+        .filter_map(section)
+        .find(|s| s.selector_id.ends_with("section/inbox"))
+        .expect("the list card");
+    assert!(
+        list.blocks
+            .last()
+            .is_some_and(|block| matches!(block.kind, Some(wire::room_block::Kind::Form(_)))),
+        "the row being added is the card's last row"
+    );
+}
+
+#[test]
+fn an_at_typed_in_the_title_opens_the_mention_list_in_the_add_row() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "capture-at");
+    let shown = open(&handle, ROOM);
+    let shown = typed(&handle, &shown, 1, "Call @pl");
+    assert!(
+        rendered(&shown).contains("trigger=\"@\""),
+        "{}",
+        rendered(&shown)
     );
 }

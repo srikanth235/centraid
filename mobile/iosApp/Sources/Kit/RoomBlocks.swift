@@ -515,8 +515,6 @@ struct RoomActionsBlock: View {
     let pills: Centraid_Core_V1_RoomActions
     let onTap: (String) -> Void
 
-    /// FIVE LABELLED PILLS DO NOT FIT ONE LINE: a bar of that many keys is a row of glyph keys, the
-    /// words kept for VoiceOver.
     private var asRound: Bool { pills.round && !pills.actions.isEmpty }
     @Environment(\.appAccent) private var tonalAccent
     @Environment(\.colorScheme) private var scheme
@@ -550,36 +548,24 @@ struct RoomActionsBlock: View {
         .padding(.vertical, 8)
     }
 
-    private var asToolbar: Bool {
-        !pills.stacked && pills.actions.count > 3 && pills.actions.allSatisfy { !$0.icon.isEmpty }
-    }
-
-    @ViewBuilder
+    /// THE SHARED KEYBOARD TOOLBAR holding the add row's keys, a set one (`primary`) in the accent.
     private var toolbar: some View {
-        HStack(spacing: 10) {
-            ForEach(pills.actions, id: \.selectorID) { action in
-                Button { onTap(action.selectorID) } label: {
-                    CentraidIconView(iconKey: action.icon, tint: action.primary ? AppAccent.shell.onFill : Surface.ink, size: 20)
-                        .frame(maxWidth: .infinity)
-                        .frame(minHeight: CentraidGeometry.targetMinCoarse)
-                        .background(action.primary ? AppAccent.shell.fill : Surface.card, in: Capsule())
-                        .overlay(Capsule().strokeBorder(Surface.border, lineWidth: 1))
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .disabled(!action.enabled)
-                .accessibilityLabel(action.label)
-                .accessibilityIdentifier(action.selectorID)
-            }
+        KitKeyboardToolbar(actions: pills.actions) { action in
+            KitKeyboardKey(
+                iconKey: action.icon,
+                tint: action.primary ? tonalAccent.fill : Surface.ink,
+                label: action.label,
+                identifier: action.selectorID,
+                selected: action.primary,
+                enabled: action.enabled
+            ) { onTap(action.selectorID) }
         }
-        .padding(.horizontal, CentraidGeometry.pageMargin)
-        .padding(.vertical, 8)
     }
 
     var body: some View {
         if asRound {
             roundBody
-        } else if asToolbar {
+        } else if pills.toolbar && !pills.actions.isEmpty {
             toolbar
         } else {
             pillsBody
@@ -706,6 +692,7 @@ struct RoomSectionBlock: View {
     private var allRows: Bool {
         !section.blocks.isEmpty && section.blocks.allSatisfy {
             if case .row? = $0.kind { return true }
+            if case .form(let form)? = $0.kind { return form.fields.first?.infoSelectorID.isEmpty == false }
             return false
         }
     }
@@ -1051,7 +1038,7 @@ struct RoomRowBlock: View {
                     Text(titleRuns)
                         .kitType(.row)
                         .modifier(RoomFactFace(mono: row.titleMono))
-                        .foregroundStyle(row.destructive ? StateColor.red.text : Surface.ink)
+                        .foregroundStyle(row.destructive ? StateColor.red.text : row.dimmed ? Surface.meta : Surface.ink)
                         .kitLineLimit(row.boxHue.isEmpty ? 2 : nil, wide: 6)
                         .modifier(OptionalIdentifier(identifier: peopleIdentifier("row-name")))
                         .alignFirstLineCenter()

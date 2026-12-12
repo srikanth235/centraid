@@ -671,7 +671,9 @@ struct RoomView: View {
                         RoomBlockView(block: block, callbacks: callbacks)
                             .padding(.bottom, ruled ? 6 : 0)
                             .background {
-                                Surface.page.ignoresSafeArea(edges: .bottom)
+                                if !section.blocks.contains(where: { $0.actions.toolbar }) {
+                                    Surface.page.ignoresSafeArea(edges: .bottom)
+                                }
                             }
                             .overlay(alignment: .top) {
                                 if ruled { KitHairline(inset: 0) }

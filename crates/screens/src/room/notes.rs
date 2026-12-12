@@ -2300,7 +2300,9 @@ impl RoomScreen for NoteEditor {
             None => (String::new(), None, (0, 0)),
         };
         let editor_sel = blocks::canvas(&mut b.sel, "editor", "editor");
+        let toolbar = blocks::editor_toolbar(&mut b.sel);
         let editor_block = blocks::note_editor(wire::RoomNoteEditor {
+            toolbar,
             selector_id: editor_sel,
             title: self.title.clone(),
             body: self.body.clone(),

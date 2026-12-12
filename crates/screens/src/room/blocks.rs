@@ -1076,6 +1076,17 @@ pub fn compact_tiles(tiles: Vec<wire::RoomTile>) -> wire::RoomBlock {
     }))
 }
 
+/// Glyph keys on one bar, evenly spaced (the inline add row's, docked on the keyboard).
+#[must_use]
+pub fn toolbar(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
+    block(B::Actions(wire::RoomActions {
+        actions,
+        stacked: false,
+        round: false,
+        toolbar: true,
+    }))
+}
+
 /// Round glyph buttons with the label beneath; the `primary` one is filled.
 #[must_use]
 pub fn round_actions(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
@@ -1083,6 +1094,7 @@ pub fn round_actions(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
         actions,
         stacked: false,
         round: true,
+        toolbar: false,
     }))
 }
 
@@ -1155,6 +1167,7 @@ pub fn action_pills(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
         actions,
         stacked: false,
         round: false,
+        toolbar: false,
     }))
 }
 
@@ -1165,6 +1178,7 @@ pub fn action_stack(actions: Vec<wire::RoomAction>) -> wire::RoomBlock {
         actions,
         stacked: true,
         round: false,
+        toolbar: false,
     }))
 }
 
@@ -1378,6 +1392,29 @@ pub fn photo_grid(grid: wire::RoomPhotoGrid) -> wire::RoomBlock {
 #[must_use]
 pub fn photo_crop(crop: wire::RoomPhotoCrop) -> wire::RoomBlock {
     block(B::PhotoCrop(crop))
+}
+
+/// The keys every prose editor shows in the keyboard toolbar; the shell applies each at the caret.
+#[must_use]
+pub fn editor_toolbar(sel: &mut Sel) -> Vec<wire::RoomAction> {
+    use crate::strings::notes as words;
+    [
+        ("checklist", words::format_checklist(EN), "ListChecks"),
+        ("style", words::format_style(EN), "TextStyle"),
+        ("mention", words::format_mention(EN), "AtSign"),
+        ("tag", words::format_add_tag(EN), "Hash"),
+    ]
+    .into_iter()
+    .map(|(key, label, icon)| {
+        action(
+            sel,
+            &format!("editor/fmt/{key}"),
+            &label,
+            icon,
+            Handler::Tag(format!("fmt-{key}")),
+        )
+    })
+    .collect()
 }
 
 #[must_use]

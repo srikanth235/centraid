@@ -2128,7 +2128,9 @@ impl DocDetail {
             _ => shared::autosave_saved(EN),
         };
         let editor_sel = blocks::canvas(&mut b.sel, "editor", "editor");
+        let toolbar = blocks::editor_toolbar(&mut b.sel);
         let editor = blocks::note_editor(wire::RoomNoteEditor {
+            toolbar,
             selector_id: editor_sel,
             title: String::new(),
             body,

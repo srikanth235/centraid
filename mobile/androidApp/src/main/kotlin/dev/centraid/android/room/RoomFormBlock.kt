@@ -116,7 +116,7 @@ internal fun RoomFormBlock(
     Column(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = if (capture) 12.dp else KitGeometry.GUTTER)
+            .padding(horizontal = if (capture) 11.dp else KitGeometry.GUTTER)
             .testTag("block-form"),
         verticalArrangement = Arrangement.spacedBy(if (capture) 0.dp else 12.dp),
     ) {
@@ -132,7 +132,7 @@ internal fun RoomFormBlock(
                     field = field,
                     onTap = onTap,
                     onChange = onChange,
-                    modifier = if (isNotes) Modifier.padding(start = 34.dp).onSizeChanged { notesHeight = it.height } else Modifier,
+                    modifier = if (isNotes) Modifier.padding(start = 50.dp, bottom = 8.dp).onSizeChanged { notesHeight = it.height } else Modifier,
                     bringIntoViewBottomInset = bringIntoViewBottomInset + if (capture && index == 0) notesInset + 8.dp else 0.dp,
                 )
             }
