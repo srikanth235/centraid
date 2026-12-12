@@ -1409,11 +1409,7 @@ fn capture_row(b: &mut Build<'_>, home: &str) -> [wire::RoomBlock; 2] {
     }
     let mut fields = vec![field.build()];
     fields.extend(staged::fields(b));
-    let row = form::form(
-        fields,
-        Vec::new(),
-        Save::Autosave(form::autosave(wire::RoomAutosavePhase::Clean, "")),
-    );
+    let row = form::form(fields, Vec::new(), Save::None);
     [row, staged::keys(b, read.is_some(), home)]
 }
 

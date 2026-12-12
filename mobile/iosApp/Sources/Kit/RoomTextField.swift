@@ -138,7 +138,7 @@ struct RoomTextField: View {
                 .foregroundStyle(quiet ? Surface.meta : Surface.ink)
                 .padding(.horizontal, inCard || bare ? 0 : 12)
                 .padding(.vertical, inCard || bare ? 2 : 10)
-                .frame(minHeight: inCard ? 0 : CentraidGeometry.targetMinCoarse, alignment: .leading)
+                .frame(minHeight: inCard || quiet ? 0 : CentraidGeometry.targetMinCoarse, alignment: .leading)
                 .background {
                     if !inCard && !bare {
                         RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Surface.card)
@@ -236,7 +236,7 @@ struct RoomTextField: View {
         switch text.kind {
         case .paragraph:
             TextField("", text: $typed, prompt: accessiblePrompt, axis: .vertical)
-                .lineLimit(3...)
+                .lineLimit(quiet ? 1... : 3...)
         case .source:
             TextField("", text: $typed, prompt: accessiblePrompt, axis: .vertical)
                 .lineLimit(6...)

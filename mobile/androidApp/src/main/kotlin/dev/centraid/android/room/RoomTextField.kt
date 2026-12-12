@@ -234,6 +234,7 @@ internal fun RoomTextField(
                 .heightIn(
                     min = when {
                         plain && field.label.isNotEmpty() -> 32.dp
+                        quietNote -> 0.dp
                         multiline -> 96.dp
                         else -> KitGeometry.ROW_MIN
                     },
