@@ -9,6 +9,7 @@ import Speech
 @Observable
 final class ChatDictation {
     private(set) var listening = false
+    private(set) var startedAt: Date?
     private(set) var transcript = ""
     /// 0 to 1, the microphone's level for the bars.
     private(set) var level: Float = 0
@@ -50,6 +51,7 @@ final class ChatDictation {
         request = nil
         task = nil
         listening = false
+        startedAt = nil
         level = 0
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
@@ -89,6 +91,7 @@ final class ChatDictation {
         self.engine = engine
         self.request = request
         transcript = ""
+        startedAt = Date()
         listening = true
         if let onFinal {
             silence = Task { @MainActor [weak self] in

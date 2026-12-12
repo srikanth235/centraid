@@ -1,6 +1,5 @@
-# Chat is present as a saved conversation, while Send is unavailable until the assistant is ready.
-# The flow checks the real empty composer state and opens the demo vault's seeded conversation;
-# it never pretends a message can be sent.
+# Chat is the Chat tab's root: a new chat with its composer, the list of chats drawn over it from the
+# leading edge, a saved chat opened from that list and Chat settings. It never sends a turn, so it needs no model.
 #
 # THE DEMO VAULT (`mobile/scripts/demo-vault.sh`), as `home.yaml`.
 appId: dev.centraid.Centraid
@@ -10,35 +9,36 @@ name: chat
 - launchApp:
     arguments:
       centraidUiTestRun: ${output.run}
-- assertVisible:
-    id: "tab/chat"
 - tapOn:
     id: "tab/chat"
 - assertVisible:
-    id: "room-chat"
+    id: "chat-greeting"
+- assertVisible:
+    id: "chat-field"
 - assertVisible:
     id: "key/threads"
 - assertVisible:
-    id: "section/threads"
+    id: "key/new"
 - assertVisible:
-    id: "thread/43268b44-6247-7599-853a-b80cfff7a81f"
-- assertNotVisible:
-    id: "field/composer"
-- assertNotVisible:
-    id: "form/save"
+    id: "tab/home"
 - tapOn:
     id: "key/threads"
 - assertVisible:
-    id: "room-chat/threads"
+    id: "threads/new"
 - assertVisible:
-    id: "thread/43268b44-6247-7599-853a-b80cfff7a81f"
+    id: "threads/settings"
 - tapOn:
     id: "thread/43268b44-6247-7599-853a-b80cfff7a81f"
 - assertVisible:
-    id: "msg/0"
-- assertNotVisible:
-    id: "field/composer"
-# The band's Home place returns the springboard.
+    id: "chat-title"
+- assertVisible:
+    id: "chat-field"
+- tapOn:
+    id: "key/threads"
+- tapOn:
+    id: "threads/settings"
+- assertVisible:
+    id: "settings/delete-all"
 - tapOn:
     id: "tab/home"
 - assertVisible:

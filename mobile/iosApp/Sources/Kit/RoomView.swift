@@ -16,6 +16,18 @@ private extension Centraid_Core_V1_Room {
     }
 }
 
+private struct RoomsCoveredKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// Another place (Backup) is drawn over the rooms: their bars stand down.
+    var roomsCovered: Bool {
+        get { self[RoomsCoveredKey.self] }
+        set { self[RoomsCoveredKey.self] = newValue }
+    }
+}
+
 struct RoomHostView: View {
     @ObservedObject var store: RoomStore
 
@@ -59,6 +71,7 @@ struct RoomHostView: View {
                     .id(shown.instance)
             }
         }
+        .overlay { ChatDrawerHost(store: store) }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let sentence = store.hostStatusSentence, !sentence.isEmpty {
                 StatusLineView(
@@ -98,6 +111,11 @@ struct RoomView: View {
 
     private var room: Centraid_Core_V1_Room { shown.room }
 
+    private var plainGround: Bool { room.kind == .systemPlace || room.kind == .chat || room.plainPage }
+
+    @State private var keyboardUp = false
+    @Environment(\.roomsCovered) private var covered
+
     private var lockedUp: Bool { room.hasHeader && room.header.hasLockup }
 
     /// A pushed page draws its title large at the top of its content, under the round back key, and
@@ -109,12 +127,8 @@ struct RoomView: View {
             && !room.header.title.isEmpty && bandTypeSize >= Theme.reflowSize
     }
 
-    /// A CHAT PAGE IS NOT A DOCUMENT PAGE: the board's bar is a round back key, the title small and centred,
-    /// and the history key at the other edge, as an editor's is, with the conversation under it.
-    private var compactBar: Bool {
-        guard room.kind == .pushedPage else { return false }
-        return room.key == "chat" || (room.key.hasPrefix("chat/") && !room.key.hasPrefix("chat/threads") && !room.key.hasPrefix("chat/concepts"))
-    }
+    /// CHAT'S SETTINGS PAGE draws the board's bar: a round back key, the title small and centred.
+    private var compactBar: Bool { room.kind == .pushedPage && room.key.hasPrefix("chat/") }
 
     private var heroFirst: Bool {
         guard case .ready(let ready)? = room.state, case .hero? = ready.blocks.first?.kind else { return false }
@@ -284,6 +298,10 @@ struct RoomView: View {
             standardRoom(largeLeadingTitle: true, readable: true)
         case .pushedPage:
             standardRoom(largeLeadingTitle: false, readable: true)
+        case .chat:
+            standardRoom(largeLeadingTitle: false, readable: false)
+        case .drawer:
+            drawerRoom
         case .systemPlace, .unspecified, .UNRECOGNIZED:
             standardRoom(largeLeadingTitle: !room.header.hasBack, readable: true)
         }
@@ -314,19 +332,22 @@ struct RoomView: View {
         }
         .environment(\.proseCard, room.kind == .home)
         .modifier(CourtyardLanding(selector: room.hasHeader && room.header.hasLockup ? room.header.lockup.landedSelectorID : "", onTap: callbacks.tap))
-        .background((room.kind == .systemPlace || room.plainPage ? Surface.plainPage : Surface.page).ignoresSafeArea())
+        .background((plainGround ? Surface.plainPage : Surface.page).ignoresSafeArea())
+        .overlay(alignment: .leading) { chatDrawerEdge }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = room.kind == .chat }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
         .navigationTitle(largeRootTitleInContent || moreMenuPresented ? "" : room.header.title)
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
         .toolbarBackground(photoLibrary ? .hidden : .automatic, for: .navigationBar)
-        .toolbarBackground(room.kind == .systemPlace || room.plainPage ? Surface.plainPage : Surface.page, for: .navigationBar)
+        .toolbarBackground(plainGround ? Surface.plainPage : Surface.page, for: .navigationBar)
         .toolbarColorScheme(photoLibrary ? .dark : nil, for: .navigationBar)
         .toolbar {
             if !moreMenuPresented && !lockedUp && !ownsChrome {
                 roomToolbar(largeLeadingTitle: largeLeadingTitle)
             }
         }
-        .toolbar(moreMenuPresented || lockedUp || ownsChrome ? .hidden : .automatic, for: .navigationBar)
+        .toolbar(covered || moreMenuPresented || lockedUp || ownsChrome || (room.kind == .chat && store.drawer != nil) ? .hidden : .automatic, for: .navigationBar)
         .safeAreaInset(edge: .top, spacing: 0) {
             // Home has no bar, and its lockup scrolls away: the page's colour stands under the
             // status bar so the widgets never run beneath the clock.
@@ -362,6 +383,30 @@ struct RoomView: View {
                     }
                 }
             }
+        }
+    }
+
+    /// A swipe in from the leading edge of the chat opens the list of chats, as its header key does.
+    @ViewBuilder
+    private var chatDrawerEdge: some View {
+        if room.kind == .chat, let key = room.header.keys.first(where: { $0.role == .leading }) {
+            Color.clear
+                .frame(width: 16)
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 24).onEnded { drag in
+                        if drag.translation.width > 60, abs(drag.translation.height) < 80 { callbacks.tap(key.selectorID) }
+                    }
+                )
+                .accessibilityHidden(true)
+        }
+    }
+
+    /// Chat's list of chats: search, New chat, the sections of chats and the foot, drawn in the panel
+    /// the host slides over the chat.
+    private var drawerRoom: some View {
+        ChatDrawerPanel(room: room, callbacks: callbacks, searching: searchResults != nil) {
+            roomBodyContent(readable: false, search: searchResults)
         }
     }
 
@@ -519,6 +564,9 @@ struct RoomView: View {
     @ToolbarContentBuilder
     private func roomLeadingItems(largeLeadingTitle: Bool) -> some ToolbarContent {
         let header = room.header
+        if room.kind == .chat {
+            ChatHeaderItems(header: header, onTap: callbacks.tap, hidden: moreMenuPresented)
+        }
         if header.hasBack {
             RoomBackItem(back: header.back, round: titleInContent || room.kind == .editor, iconOnly: compactBar, onTap: callbacks.tap)
         }
@@ -575,7 +623,9 @@ struct RoomView: View {
         }
         var keys: [RoomTrailingKey] = []
         if room.hasHeader, room.header.hasFilter { keys.append(.filter(room.header.filter)) }
-        if room.hasHeader { keys += room.header.keys.map(RoomTrailingKey.key) }
+        if room.hasHeader {
+            keys += room.header.keys.filter { room.kind != .chat || $0.role != .leading }.map(RoomTrailingKey.key)
+        }
         if room.hasSearch, !room.search.open, !room.hasBand, !room.search.selectorID.isEmpty {
             keys.append(.key(Centraid_Core_V1_RoomKey.with {
                 $0.selectorID = room.search.selectorID
@@ -694,7 +744,7 @@ struct RoomView: View {
             } else if room.hasSearch, room.search.open {
                 RoomSearchBar(search: room.search, callbacks: callbacks)
                     .id(room.search.selectorID)
-            } else if room.hasBand {
+            } else if ChatBand.shown(hasBand: room.hasBand, isChat: room.kind == .chat, keyboardUp: keyboardUp) {
                 RoomBandBar(
                     band: room.band,
                     collapsed: photoScroll.away && photoZoom != nil,
@@ -1173,7 +1223,7 @@ struct RoomHeaderKeyView: View {
                 onTap(key.selectorID)
             }
             .disabled(!key.enabled)
-        case .tool, .unspecified, .UNRECOGNIZED:
+        case .tool, .leading, .unspecified, .UNRECOGNIZED:
             ToolbarIcon(
                 iconKey: key.icon,
                 label: key.label,

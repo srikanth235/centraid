@@ -104,6 +104,8 @@ final class RoomStore: ObservableObject {
     /// drawn and the confirm is a sheet over it, not the room's body.
     @Published private(set) var overlays: [UInt64: Centraid_Core_V1_RoomShown] = [:]
     @Published private(set) var stage: Centraid_Core_V1_RoomShown?
+    /// CHAT'S LIST OF CHATS, drawn over the Chat room from the leading edge; the room under it stays.
+    @Published private(set) var drawer: Centraid_Core_V1_RoomShown?
     @Published private(set) var lastTransition: Centraid_Core_V1_RoomTransition = .unspecified
     @Published private(set) var errorSentence: String? {
         didSet {
@@ -142,6 +144,8 @@ final class RoomStore: ObservableObject {
     /// A chat room arrived that this store had not shown: the facts it decides its phase from are
     /// pushed again, since one sent before a vault was open may not have been kept.
     var onChatRoomShown: (() -> Void)?
+    /// A chat room replaced the Chat tab's root: the shell selects the tab.
+    var onChatOpened: (() -> Void)?
     private var chatRoomsShown: Set<UInt64> = []
     var onOpenScreenRoute: ((Centraid_Core_V1_Route) -> Void)?
 
@@ -548,6 +552,7 @@ final class RoomStore: ObservableObject {
     private func displayedRoom(_ instance: UInt64, tab: String) -> Centraid_Core_V1_RoomShown? {
         if let open = sheet, open.instance == instance { return open }
         if let open = stage, open.instance == instance { return open }
+        if let open = drawer, open.instance == instance { return open }
         return stacks[tab]?.last(where: { $0.instance == instance })
     }
 
@@ -569,6 +574,12 @@ final class RoomStore: ObservableObject {
         guard let openSheet = sheet else { return }
         closeInCore(openSheet)
         sheet = nil
+    }
+
+    func dismissDrawer() {
+        guard let open = drawer else { return }
+        closeInCore(open)
+        drawer = nil
     }
 
     func dismissStage() {
@@ -3911,6 +3922,8 @@ final class RoomStore: ObservableObject {
                 sheet = value
             } else if stage?.instance == shown.instance {
                 stage = value
+            } else if drawer?.instance == shown.instance {
+                drawer = value
             } else if var stack = stacks[tab],
                       stack.contains(where: { $0.instance == shown.instance }) || Int(shown.depth) <= stack.count + 1 {
                 let depth = max(Int(shown.depth), 1)
@@ -3923,8 +3936,11 @@ final class RoomStore: ObservableObject {
                 sheet = shown
             } else if shown.room.kind == .stage {
                 stage = shown
+            } else if shown.room.kind == .drawer {
+                drawer = shown
             } else {
                 sheet = nil
+                drawer = nil
                 var stack = stacks[tab] ?? []
                 if let idx = stack.lastIndex(where: { $0.instance == shown.instance }) {
                     stack[idx] = shown
@@ -3942,6 +3958,14 @@ final class RoomStore: ObservableObject {
             activeTab = tab
             stage = shown
 
+        case .pop where shown.room.kind == .drawer:
+            activeTab = tab
+            drawer = shown
+            if var stack = stacks[tab], stack.count > max(Int(shown.depth) - 1, 1) {
+                stack = Array(stack.prefix(max(Int(shown.depth) - 1, 1)))
+                stacks[tab] = stack
+            }
+
         case .pop:
             activeTab = tab
             if sheet != nil {
@@ -3949,6 +3973,9 @@ final class RoomStore: ObservableObject {
             }
             if stage != nil {
                 stage = nil
+            }
+            if drawer != nil {
+                drawer = nil
             }
             var stack = stacks[tab] ?? []
             let targetDepth = max(Int(shown.depth), 1)
@@ -3966,7 +3993,9 @@ final class RoomStore: ObservableObject {
             activeTab = tab
             sheet = nil
             stage = nil
+            drawer = nil
             stacks[tab] = [shown]
+            if shown.room.kind == .chat { onChatOpened?() }
         }
     }
 

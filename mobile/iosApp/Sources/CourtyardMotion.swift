@@ -119,8 +119,6 @@ enum CourtyardTiming {
     static let fill: Double = 0.45
     static let doors: Double = 0.4
     static let loaderCycle: Double = 0.6
-    static let breathCycle: Double = 0.6
-    static let breathStagger: Double = 0.1
     static let snapBack: Double = 0.3
     static let rise: Double = 0.3
     static let riseStagger: Double = 0.08
@@ -131,7 +129,7 @@ enum CourtyardTiming {
     static var riseTotal: Double { rise + riseStagger * Double(welcomeRows - 1) }
 
     static var all: [Double] {
-        [launchTotal, handoff, fill, doors, loaderCycle, breathCycle, snapBack, riseTotal]
+        [launchTotal, handoff, fill, doors, loaderCycle, snapBack, riseTotal]
     }
 }
 
@@ -204,15 +202,6 @@ enum CourtyardChoreography {
         case .data: away = CGSize(width: -out, height: out)
         }
         return CourtyardPose(offset: away)
-    }
-
-    /// Breathing, in order: each room's swell peaks a step after the one before.
-    static func breath(room: CourtyardRoom, at t: Double) -> CourtyardPose {
-        let cycle = CourtyardTiming.breathCycle * 2
-        let shifted = t - CourtyardTiming.breathStagger * Double(room.rawValue)
-        let phase = (shifted.truncatingRemainder(dividingBy: cycle) + cycle).truncatingRemainder(dividingBy: cycle) / cycle
-        let swell = (1 - cos(phase * 2 * .pi)) / 2
-        return CourtyardPose(opacity: 0.55 + 0.45 * swell, scale: 0.94 + 0.06 * swell)
     }
 
     /// Pull to turn: the lockup mark follows the pull up to a quarter turn.

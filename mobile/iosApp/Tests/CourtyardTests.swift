@@ -110,26 +110,6 @@ final class CourtyardMotionTests: XCTestCase {
         }
     }
 
-    func testTheRoomsBreatheInOrderAndStayInRange() {
-        var peaks: [Double] = []
-        for room in CourtyardRoom.allCases {
-            var best = 0.0
-            var bestTime = 0.0
-            for tick in 0..<240 {
-                let t = Double(tick) * 0.005
-                let pose = CourtyardChoreography.breath(room: room, at: t)
-                XCTAssertTrue((0.55...1.0).contains(pose.opacity))
-                XCTAssertTrue((0.94...1.0).contains(pose.scale))
-                if pose.opacity > best {
-                    best = pose.opacity
-                    bestTime = t
-                }
-            }
-            peaks.append(bestTime)
-        }
-        XCTAssertEqual(peaks, peaks.sorted())
-    }
-
     func testPullingTurnsTheMarkUpToAQuarter() {
         XCTAssertEqual(CourtyardChoreography.pullAngle(pull: -20), 0)
         XCTAssertEqual(CourtyardChoreography.pullAngle(pull: 60), 45, accuracy: 0.0001)

@@ -1,0 +1,114 @@
+import Foundation
+
+/// WHICH PART OF A CHAT IS DRAWN FOR WHICH STATE: the views draw what these lists say, in this order,
+/// so a test can read the decision without drawing anything.
+enum ChatMessagePart: Hashable {
+    case question
+    case editField
+    case versions
+    case work
+    case answer
+    case change
+    case sources
+    case replyChips
+    case ended
+    case actions
+}
+
+enum ChatMessageParts {
+    static func of(_ message: Centraid_Core_V1_RoomChatMessage) -> [ChatMessagePart] {
+        if message.mine {
+            var parts: [ChatMessagePart] = [message.hasEdit ? .editField : .question]
+            if message.hasVersions { parts.append(.versions) }
+            return parts
+        }
+        var parts: [ChatMessagePart] = []
+        if message.hasWork { parts.append(.work) }
+        if !message.text.isEmpty || !message.parts.isEmpty { parts.append(.answer) }
+        if message.hasChange, ChatChangeDraw.of(message.change) != .nothing { parts.append(.change) }
+        if !message.items.isEmpty { parts.append(.sources) }
+        if !message.replyChips.isEmpty { parts.append(.replyChips) }
+        if message.hasEnded { parts.append(.ended) }
+        if !message.actions.isEmpty, !message.streaming { parts.append(.actions) }
+        return parts
+    }
+}
+
+enum ChatChangeDraw: Equatable {
+    case card
+    case receipts
+    case nothing
+
+    static func of(_ change: Centraid_Core_V1_RoomChatChange) -> ChatChangeDraw {
+        switch change.state {
+        case .proposed, .needsInput:
+            return .card
+        case .done, .undone, .notDone:
+            return change.steps.contains { !$0.receipt.isEmpty } ? .receipts : .nothing
+        case .dismissed, .unspecified, .UNRECOGNIZED:
+            return .nothing
+        }
+    }
+}
+
+enum ChatMenuEntry: Equatable {
+    case core(String)
+    case selectText
+    case readAloud
+    case share
+}
+
+enum ChatMenu {
+    /// Copy, Select text, Read aloud, then Edit or Try again, then Share. Rust's `menu` is Copy first, then
+    /// Edit or Try again; the shell inserts what only it can do, when Rust gave the words for it.
+    static func entries(_ message: Centraid_Core_V1_RoomChatMessage) -> [ChatMenuEntry] {
+        let core = message.menu.map { ChatMenuEntry.core($0.selectorID) }
+        var entries: [ChatMenuEntry] = []
+        if let copy = core.first { entries.append(copy) }
+        if !message.selectTextLabel.isEmpty, !message.text.isEmpty { entries.append(.selectText) }
+        if !message.readAloudLabel.isEmpty, !message.text.isEmpty { entries.append(.readAloud) }
+        entries += core.dropFirst()
+        if !message.shareLabel.isEmpty, !message.text.isEmpty { entries.append(.share) }
+        return entries
+    }
+}
+
+enum ChatSendKey: Equatable {
+    case faint
+    case ready
+    case stop
+
+    static func of(streaming: Bool, draftIsEmpty: Bool, hasAttachment: Bool, enabled: Bool) -> ChatSendKey {
+        if streaming { return .stop }
+        return enabled && (!draftIsEmpty || hasAttachment) ? .ready : .faint
+    }
+}
+
+enum ChatBand {
+    /// The shell band stands under the composer and gives way to the keyboard.
+    static func shown(hasBand: Bool, isChat: Bool, keyboardUp: Bool) -> Bool {
+        hasBand && !(isChat && keyboardUp)
+    }
+}
+
+enum ChatPlusItem: Equatable {
+    case photo
+    case voice
+
+    static func items(attachSelectorID: String, voiceAvailable: Bool) -> [ChatPlusItem] {
+        var items: [ChatPlusItem] = []
+        if !attachSelectorID.isEmpty { items.append(.photo) }
+        if voiceAvailable { items.append(.voice) }
+        return items
+    }
+}
+
+enum ChatThreadScroll {
+    /// A new question lands at the top of the viewport and holds there; an answer growing follows the
+    /// bottom only for a reader who went there.
+    static func followsBottom(atBottom: Bool, held: Bool, streaming: Bool) -> Bool { atBottom && !held && streaming }
+
+    static func lastQuestionKey(_ messages: [Centraid_Core_V1_RoomChatMessage]) -> String? {
+        messages.last(where: \.mine)?.key
+    }
+}
