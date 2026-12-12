@@ -237,11 +237,6 @@ impl RoomScreen for Settings {
             &locker_lock_options,
             &locker_lock,
         );
-        let locker_lock_heading = if choice_needs_menu(&locker_lock_options) {
-            String::new()
-        } else {
-            locker_lock_title
-        };
         let details_value = if details == "off" {
             settings_words::settings_details_off(EN)
         } else {
@@ -331,13 +326,17 @@ impl RoomScreen for Settings {
             .block(units_block)
             .block(blocks::prose(&settings_words::settings_units_note(EN)))
             .into_block(),
-            blocks::section(&mut b.sel, "section/locker", &locker_lock_heading)
-                .style(wire::RoomSectionStyle::Eyebrow)
-                .block(locker_lock_block)
-                .block(blocks::prose(&settings_words::settings_locker_lock_note(
-                    EN,
-                )))
-                .into_block(),
+            blocks::section(
+                &mut b.sel,
+                "section/locker",
+                &settings_words::settings_locker(EN),
+            )
+            .style(wire::RoomSectionStyle::Eyebrow)
+            .block(locker_lock_block)
+            .block(blocks::prose(&settings_words::settings_locker_lock_note(
+                EN,
+            )))
+            .into_block(),
             blocks::section(
                 &mut b.sel,
                 "section/notifications",

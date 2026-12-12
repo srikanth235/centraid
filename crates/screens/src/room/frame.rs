@@ -339,7 +339,7 @@ impl Frame {
             },
             refused,
             seq: 0,
-            kind: if refused || undo_label.is_empty() {
+            kind: if refused {
                 wire::StatusKind::Unspecified.into()
             } else {
                 wire::StatusKind::Done.into()
@@ -530,9 +530,9 @@ mod status_kind_tests {
     }
 
     #[test]
-    fn a_done_line_with_undo_is_done_and_every_other_line_stays() {
+    fn a_confirmation_fades_with_or_without_undo_and_a_refusal_stays() {
         assert_eq!(kind("Note pinned", "Undo", false), wire::StatusKind::Done);
-        assert_eq!(kind("Saved", "", false), wire::StatusKind::Unspecified);
+        assert_eq!(kind("Saved", "", false), wire::StatusKind::Done);
         assert_eq!(kind("Not allowed", "", true), wire::StatusKind::Unspecified);
         assert_eq!(
             kind("Not allowed", "Undo", true),

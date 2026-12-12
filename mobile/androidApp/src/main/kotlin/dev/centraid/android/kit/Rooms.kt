@@ -763,7 +763,25 @@ internal fun rememberStatusLineShown(sentence: String, action: String, kind: Sta
     return shown
 }
 
-/** A done line goes on a swipe down or sideways (dp); an upward drag or a nudge does not. */
+/** Any status line goes on a swipe down or sideways, and for a screen reader on a "Dismiss" action. */
+@Composable
+internal fun Modifier.statusDismissible(key: Any?, onDismiss: () -> Unit): Modifier {
+    val density = LocalDensity.current
+    return pointerInput(key) {
+        var dx = 0f
+        var dy = 0f
+        detectDragGestures(
+            onDragStart = { dx = 0f; dy = 0f },
+            onDragEnd = { if (statusLineSwipeDismisses(dx / density.density, dy / density.density)) onDismiss() },
+        ) { change, amount ->
+            change.consume()
+            dx += amount.x
+            dy += amount.y
+        }
+    }.semantics { customActions = listOf(CustomAccessibilityAction(KitWords.DISMISS) { onDismiss(); true }) }
+}
+
+/** The swipe that dismisses a status line, in dp: down or sideways; an upward drag or a nudge does not. */
 public fun statusLineSwipeDismisses(dxDp: Float, dyDp: Float): Boolean =
     dyDp >= 28f || kotlin.math.abs(dxDp) >= 56f
 
@@ -777,32 +795,13 @@ public fun StatusLine(
     if (line == null || line.sentence.isEmpty()) return
     val shown = rememberStatusLineShown(line.sentence, line.action_label, line.kind, line.seq)
     var dismissed by remember(line.sentence, line.action_label, line.kind, line.seq) { mutableStateOf(false) }
-    val done = line.kind == StatusKind.STATUS_KIND_DONE
-    val density = LocalDensity.current
     AnimatedVisibility(visible = shown && !dismissed, exit = fadeOut()) {
     Box(modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER), contentAlignment = Alignment.Center) {
     Row(
         Modifier
             .kitStatusPill()
             .testTag("room-status-line")
-            .then(
-                if (!done) Modifier else Modifier
-                    .pointerInput(line.seq) {
-                        var dx = 0f
-                        var dy = 0f
-                        detectDragGestures(
-                            onDragStart = { dx = 0f; dy = 0f },
-                            onDragEnd = {
-                                if (statusLineSwipeDismisses(dx / density.density, dy / density.density)) dismissed = true
-                            },
-                        ) { change, amount ->
-                            change.consume()
-                            dx += amount.x
-                            dy += amount.y
-                        }
-                    }
-                    .semantics { customActions = listOf(CustomAccessibilityAction(KitWords.DISMISS) { dismissed = true; true }) },
-            ),
+            .statusDismissible(line.seq) { dismissed = true },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         KitText(
@@ -845,8 +844,7 @@ internal fun UndoPill(label: String, onClick: () -> Unit, tag: String) {
 /**
  * THE STATUS LINE WITH A BAR: one clause, a DETERMINATE bar under it while
  * work with a known size runs ([permille], null for none — never a spinner),
- * at most one text verb ([actionLabel]) and a close key ([closeLabel]) that
- * puts the line away. A refusal is `net` ink. Every word is the caller's
+ * and at most one text verb ([actionLabel]). A swipe ([onDismiss]) hides it. A refusal is `net` ink. Every word is the caller's
  * state's; drawn only when there is a sentence.
  */
 @Composable
@@ -857,13 +855,12 @@ public fun ProgressStatusLine(
     refused: Boolean = false,
     actionLabel: String = "",
     onAct: () -> Unit = {},
-    closeLabel: String = "",
-    onClose: () -> Unit = {},
+    onDismiss: () -> Unit = {},
     testTag: String = "room-progress-line",
     leadingIcon: String = "",
 ) {
     if (sentence.isEmpty()) return
-    Column(modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER).kitStatusPill().testTag(testTag)) {
+    Column(modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER).kitStatusPill().statusDismissible(sentence, onDismiss).testTag(testTag)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             // A mark before the sentence (FirstImports draws a green check once the work is done).
             if (leadingIcon.isNotEmpty()) {
@@ -889,25 +886,6 @@ public fun ProgressStatusLine(
                         .testTag("$testTag-act")
                         .semantics { role = Role.Button },
                 )
-            }
-            if (closeLabel.isNotEmpty()) {
-                // THE CLOSE KEY IS A FILLED CIRCLE ON THE BOARDS (FirstImports).
-                Box(
-                    Modifier
-                        .size(KitGeometry.ROW_MIN)
-                        .clip(CircleShape)
-                        .clickable(onClick = onClose)
-                        .testTag("$testTag-close")
-                        .clearAndSetSemantics {
-                            contentDescription = closeLabel
-                            role = Role.Button
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(Modifier.size(36.dp).clip(CircleShape).background(Surface.fill), contentAlignment = Alignment.Center) {
-                        CentraidIcon(iconKey = "X", tint = Surface.meta, size = 12.dp)
-                    }
-                }
             }
         }
         if (permille != null) {

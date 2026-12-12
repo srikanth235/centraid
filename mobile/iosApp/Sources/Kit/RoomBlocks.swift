@@ -54,7 +54,15 @@ struct RoomBlockView: View {
         case .form(let form)?:
             RoomFormBlock(form: form, callbacks: callbacks)
         case .choice(let choice)?:
-            RoomChoiceBlock(choice: choice, callbacks: callbacks)
+            if choice.style == .menu {
+                RoomChoiceBlock(choice: choice, callbacks: callbacks)
+                    .environment(\.roomCardField, true)
+                    .padding(.horizontal, 16)
+                    .kitCard()
+                    .padding(.horizontal, CentraidGeometry.pageMargin)
+            } else {
+                RoomChoiceBlock(choice: choice, callbacks: callbacks)
+            }
         case .figure(let figure)?:
             RoomFigureBlock(figure: figure, onTap: callbacks.tap)
         case .prose(let prose)?:

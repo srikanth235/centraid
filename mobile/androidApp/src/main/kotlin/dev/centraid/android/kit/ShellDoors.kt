@@ -29,18 +29,16 @@ public val LocalShellLine: ProvidableCompositionLocal<(@Composable () -> Unit)?>
  * channel … docked to the bottom of the frame … no floating overlay, no
  * auto-dismiss"): an import's progress and outcome, above the band, on Home
  * and on every app. One fragment, at most one action ([actionLabel], "Open
- * People"), and a close key once the work is done ([closeLabel] empty while it
- * runs). It never clears on a timer: the close key, the action or the member's
- * next move puts it away.
+ * People"). It has no close key: a swipe ([onDismiss]) hides it while the work
+ * goes on, and the finished outcome then shows as a fading confirmation.
  */
 @Composable
 public fun ShellBanner(
     sentence: String,
     actionLabel: String,
-    closeLabel: String,
     tag: String,
     onAct: () -> Unit,
-    onClose: () -> Unit,
+    onDismiss: () -> Unit,
     leadingIcon: String = "",
     accentApp: String = "",
 ) {
@@ -58,8 +56,7 @@ public fun ShellBanner(
                 sentence = sentence,
                 actionLabel = actionLabel,
                 onAct = onAct,
-                closeLabel = closeLabel,
-                onClose = onClose,
+                onDismiss = onDismiss,
                 testTag = "$tag-line",
                 leadingIcon = leadingIcon,
             )

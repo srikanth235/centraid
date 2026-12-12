@@ -3,7 +3,7 @@ import SwiftUI
 enum StatusLineDismiss {
     static let pull: CGFloat = 28
 
-    /// A done line goes on a swipe down or sideways; an upward drag or a nudge does not.
+    /// Any status line goes on a swipe down or sideways; an upward drag or a nudge does not.
     static func dismisses(_ translation: CGSize) -> Bool {
         translation.height >= pull || abs(translation.width) >= pull * 2
     }
@@ -132,8 +132,8 @@ struct StatusLineView: View {
             .frame(maxWidth: .infinity)
             .padding(.horizontal, CentraidGeometry.pageMargin)
             .transition(.opacity)
-            .gesture(status.kind == .done ? swipe : nil)
-            .accessibilityAction(named: Text(KitWords.DISMISS)) { if status.kind == .done { dismiss() } }
+            .gesture(swipe)
+            .accessibilityAction(named: Text(KitWords.DISMISS)) { dismiss() }
         }
     }
 }

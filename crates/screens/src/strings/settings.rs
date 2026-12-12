@@ -29,6 +29,7 @@ catalog! {
     plain settings_details_sample_event = ("Design review", "Design review");
     plain settings_details_sample_event_when = ("Today at 14:00 · Studio B", "Today at 14:00 · Studio B");
     plain settings_details_refused = ("Couldn't save that. Try again.", "Couldn't save that. Try again.");
+    plain settings_locker = ("Locker", "Locker");
     plain settings_locker_lock = ("Lock Locker when I leave", "Lock Locker when I leave");
     plain settings_locker_lock_now = ("Immediately", "Immediately");
     plain settings_locker_lock_minute = ("After 1 minute", "After 1 minute");
