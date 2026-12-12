@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// A grid of category tiles (`PartCategoryGrid.dc.html`): white card tiles two to a row, each with its
-/// icon, count and name, then the optional bar.
+/// icon, count and name.
 struct RoomCategoryGridBlock: View {
     let smart: Centraid_Core_V1_RoomCategoryGrid
     let onTap: (String) -> Void
@@ -20,9 +20,6 @@ struct RoomCategoryGridBlock: View {
                 ForEach(Array(smart.tiles.enumerated()), id: \.offset) { _, list in
                     cardTile(list)
                 }
-            }
-            if smart.hasBar {
-                bar(smart.bar)
             }
         }
         .padding(.horizontal, CentraidGeometry.pageMargin)
@@ -97,43 +94,5 @@ struct RoomCategoryGridBlock: View {
             .monospacedDigit()
             .foregroundStyle(Surface.ink)
             .dynamicTypeSize(...Theme.reflowSize)
-    }
-
-    private func bar(_ list: Centraid_Core_V1_RoomCategoryTile) -> some View {
-        let stacked = dynamicTypeSize >= Theme.reflowSize
-        let words = VStack(alignment: .leading, spacing: 2) {
-            Text(list.label)
-                .kitType(.row)
-                .kitStrong()
-                .foregroundStyle(.white)
-                .fixedSize(horizontal: false, vertical: true)
-            if stacked, !list.trailing.isEmpty {
-                trailingText(list)
-            }
-        }
-        return Button { onTap(list.selectorID) } label: {
-            HStack(spacing: 12) {
-                CentraidIconView(iconKey: list.glyph.icon, tint: .white, size: 20)
-                words
-                if !stacked {
-                    Spacer(minLength: 8)
-                    trailingText(list)
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, stacked ? 12 : 0)
-            .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
-            .background(fill(list), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(list.a11YLabel.isEmpty ? list.label : list.a11YLabel)
-        .accessibilityIdentifier(list.selectorID)
-    }
-
-    private func trailingText(_ list: Centraid_Core_V1_RoomCategoryTile) -> some View {
-        Text(list.trailing)
-            .kitType(.meta)
-            .foregroundStyle(.white)
-            .fixedSize(horizontal: false, vertical: true)
     }
 }

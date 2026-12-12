@@ -1188,8 +1188,7 @@ impl RoomScreen for NotesList {
                     .collect();
                 content.push(
                     blocks::section(&mut b.sel, "section/starred", &words::section_starred(EN))
-                        .icon("Star")
-                        .style(wire::RoomSectionStyle::Title)
+                        .style(wire::RoomSectionStyle::Eyebrow)
                         .blocks(blocks_starred)
                         .into_block(),
                 );
@@ -1206,9 +1205,7 @@ impl RoomScreen for NotesList {
                     })
                     .collect();
                 let mut sec =
-                    blocks::section(&mut b.sel, "section/notes", &words::section_notes(EN))
-                        .style(wire::RoomSectionStyle::Title)
-                        .blocks(blocks_regular);
+                    blocks::section(&mut b.sel, "section/notes", "").blocks(blocks_regular);
                 if answer.next.is_some() {
                     sec = sec.next_page(&mut b.sel, "section/notes/more");
                 }
@@ -1487,9 +1484,7 @@ impl RoomScreen for NotebookDetail {
                     build_note_row(b.door, &mut b.sel, "note", row, &notebooks, false, false)
                 })
                 .collect();
-            let mut sec = blocks::section(&mut b.sel, "section/notes", &words::section_notes(EN))
-                .style(wire::RoomSectionStyle::Title)
-                .blocks(rows);
+            let mut sec = blocks::section(&mut b.sel, "section/notes", "").blocks(rows);
             if answer.next.is_some() {
                 sec = sec.next_page(&mut b.sel, "section/notes/more");
             }
@@ -3064,9 +3059,7 @@ impl RoomScreen for TagDetail {
                     build_note_row(b.door, &mut b.sel, "note", row, &notebooks, false, false)
                 })
                 .collect();
-            let mut sec = blocks::section(&mut b.sel, "section/notes", &words::section_notes(EN))
-                .style(wire::RoomSectionStyle::Title)
-                .blocks(rows);
+            let mut sec = blocks::section(&mut b.sel, "section/notes", "").blocks(rows);
             if notes.next.is_some() {
                 sec = sec.next_page(&mut b.sel, "section/notes/more");
             }

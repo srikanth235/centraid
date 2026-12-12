@@ -68,6 +68,7 @@ fn seeded_keys(handle: &centraid_core::Handle) -> Vec<String> {
         "health",
         "calendar",
         "reminders",
+        "notes",
         "photos",
         "reminders/smart/today",
     ]

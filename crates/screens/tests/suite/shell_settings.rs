@@ -115,10 +115,7 @@ fn nothing_stored_is_the_system_appearance_and_the_three_choices_are_in_order() 
         .collect();
     assert_eq!(labels, ["System", "Light", "Dark"]);
     assert_eq!(selected(&data), ["system"]);
-    assert_eq!(
-        appearance.note,
-        "System follows your phone. Text follows your phone's text size."
-    );
+    assert_eq!(appearance.note, "System follows your phone.");
 }
 
 #[test]

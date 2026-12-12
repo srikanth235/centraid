@@ -423,6 +423,22 @@ final class CanvasTests: XCTestCase {
         XCTAssertEqual(Set(found), ["[[Lia Moreno]]", "@Tomás", "#road-trip"])
     }
 
+    func testMarkupHidesUntilTheCaretIsInsideTheToken() {
+        let text = "# Plan\n- [x] Milk\nSee [[Packing list]]"
+        let ns = text as NSString
+        let away = NoteMarkup.plan(for: text, caret: NSRange(location: ns.length, length: 0))
+        XCTAssertEqual(away.checks.map(\.checked), [true])
+        XCTAssertEqual(away.hidden.map { ns.substring(with: $0) }, ["# ", "- [x] "])
+        let inLink = ns.range(of: "Packing").location
+        let inside = NoteMarkup.plan(for: text, caret: NSRange(location: inLink, length: 0))
+        XCTAssertFalse(inside.hidden.contains { ns.substring(with: $0) == "[[" })
+        XCTAssertTrue(away.hidden.isEmpty == false)
+        let atMark = NoteMarkup.plan(for: text, caret: NSRange(location: ns.range(of: "- [x]").location + 2, length: 0))
+        XCTAssertTrue(atMark.checks.isEmpty)
+        XCTAssertEqual(NoteMarkup.toggled("- [ ] a", prefixAt: 0), "- [x] a")
+        XCTAssertEqual(NoteMarkup.toggled("- [x] a", prefixAt: 0), "- [ ] a")
+    }
+
     func testNoteMarkdownFormatActions() {
         XCTAssertEqual(NoteMarkdownFormat.apply(.heading, to: ""), "# ")
         XCTAssertEqual(NoteMarkdownFormat.apply(.checklist, to: "Intro"), "- [ ] Intro")

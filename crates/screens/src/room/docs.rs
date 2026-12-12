@@ -494,7 +494,6 @@ fn build_doc_row(
 }
 
 fn build_doc_card(
-    door: &dyn Door,
     sel: &mut Sel,
     doc: &reads::DocRow,
     selecting: bool,
@@ -507,12 +506,10 @@ fn build_doc_card(
     } else {
         Handler::Open(format!("docs/doc/{id}"))
     };
+    let badge = badge(&doc.media_type, &doc.title);
     let meta = fill(
         &shared::footer_kind_size(EN),
-        &[
-            ("kind", &when(door, &doc.at)),
-            ("size", &format_bytes(doc.size)),
-        ],
+        &[("kind", &badge), ("size", &format_bytes(doc.size))],
     );
     let kind = super::doc_kind::kind_of(&doc.media_type, &doc.title);
     let mark = kind_icon(kind);
@@ -521,7 +518,7 @@ fn build_doc_card(
         title: doc.title.clone(),
         a11y_label: format!("{}, {meta}", doc.title),
         meta,
-        badge: badge(&doc.media_type, &doc.title),
+        badge,
         glyph: Some(blocks::glyph(mark, "docs")),
         selected,
         menu: (!selecting).then(|| doc_row_menu(sel, prefix, doc)),
@@ -886,7 +883,7 @@ impl RoomScreen for DocsList {
                     .iter()
                     .map(|row| {
                         let on = b.ui.is_picked(&row.id);
-                        build_doc_card(b.door, &mut b.sel, row, selecting, on)
+                        build_doc_card(&mut b.sel, row, selecting, on)
                     })
                     .collect();
                 vec![blocks::doc_cards(cards)]

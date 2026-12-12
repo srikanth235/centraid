@@ -6,7 +6,6 @@ struct PhotoSquareItem: Equatable, Sendable, Identifiable {
     let id: String
     let tile: Centraid_Core_V1_RoomPhotoTile
     let side: CGFloat
-    let fallbackIndex: Int
 }
 
 struct PhotoSquareRow: Equatable, Sendable, Identifiable {
@@ -122,8 +121,7 @@ enum PhotoGridMath {
                 return PhotoSquareItem(
                     id: tile.selectorID.isEmpty ? "tile-\(sectionIndex)-\(index)" : tile.selectorID,
                     tile: tile,
-                    side: side,
-                    fallbackIndex: index
+                    side: side
                 )
             }
             return PhotoSquareRow(id: "row-\(sectionIndex)-\(start / columns)", items: items)
@@ -159,8 +157,7 @@ enum PhotoGridMath {
                 PhotoSquareItem(
                     id: flat[index].tile.selectorID.isEmpty ? "tile-\(index)" : flat[index].tile.selectorID,
                     tile: flat[index].tile,
-                    side: side,
-                    fallbackIndex: index
+                    side: side
                 )
             }
             return PhotoSectionLayout(
@@ -622,6 +619,7 @@ private struct PhotoTileView: View {
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appAccent) private var accent
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var tile: Centraid_Core_V1_RoomPhotoTile { item.tile }
 
@@ -632,7 +630,7 @@ private struct PhotoTileView: View {
             }
         } label: {
             ZStack {
-                placeholderFill
+                Surface.fill
                 if let imageLocation {
                     ContentImage(
                         path: imageLocation.path,
@@ -640,8 +638,10 @@ private struct PhotoTileView: View {
                         targetEdge: item.side
                     )
                         .frame(width: item.side, height: item.side)
+                        .transition(.opacity)
                 }
             }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: imageLocation != nil)
             .frame(width: item.side, height: item.side)
             .clipped()
             .overlay { if tile.existing { Surface.page.opacity(0.55) } }
@@ -699,18 +699,6 @@ private struct PhotoTileView: View {
         .accessibilityLabel(spokenLabel)
         .accessibilityAddTraits(tile.selected ? [.isButton, .isSelected] : [.isButton])
         .modifier(OptionalIdentifier(identifier: tile.selectorID))
-    }
-
-    private var placeholderFill: Color {
-        if tile.hasThumb, !tile.thumb.hueKey.isEmpty {
-            return CanvasHue.color(
-                for: tile.thumb.hueKey,
-                fallbackIndex: item.fallbackIndex,
-                scheme: scheme,
-                accent: accent
-            )
-        }
-        return Surface.fill
     }
 
     private var spokenLabel: String {
@@ -860,7 +848,6 @@ private struct PhotoViewerView: View {
         let imageLocation = contentPaths[ref] ?? PhotoGridCanvasView.localFilePath(ref).map {
             PhotoContentLocation(path: $0, assetIdentifier: nil)
         }
-        let hueKey = viewer.hasCurrent && viewer.current.hasThumb ? viewer.current.thumb.hueKey : ""
         let alt = viewer.hasCurrent && viewer.current.hasThumb ? viewer.current.thumb.alt : ""
         let position = viewer.count > 0
             ? KitWords.photoCounter(index: "\(viewer.index + 1)", count: "\(viewer.count)")
@@ -868,11 +855,7 @@ private struct PhotoViewerView: View {
 
         return ZStack {
             ZStack {
-                if !hueKey.isEmpty {
-                    CanvasHue.color(for: hueKey, scheme: scheme, accent: accent)
-                } else {
-                    Surface.fill
-                }
+                Surface.fill
                 if let video {
                     PhotoVideoSurface(player: video.player)
                 } else if let imageLocation {

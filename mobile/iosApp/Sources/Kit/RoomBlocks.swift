@@ -755,6 +755,9 @@ struct RoomSectionBlock: View {
 
     private var plainBody: some View {
         VStack(alignment: .leading, spacing: 0) {
+            if !showsHeading, ["section/notes", "section/completed"].contains(section.selectorID) {
+                Color.clear.frame(height: 16)
+            }
             if showsHeading || !section.countLabel.isEmpty || section.hasTrailing {
                 // AT THE LARGEST TEXT THE HEADING AND WHAT SITS BESIDE IT STACK, the heading's words are not
                 // squeezed into a column beside "against your own typical".
@@ -1038,7 +1041,7 @@ struct RoomRowBlock: View {
                     Text(titleRuns)
                         .kitType(.row)
                         .modifier(RoomFactFace(mono: row.titleMono))
-                        .foregroundStyle(row.destructive ? StateColor.red.text : row.dimmed ? Surface.meta : Surface.ink)
+                        .foregroundStyle(row.destructive ? StateColor.red.text : row.add ? accent.text : row.dimmed ? Surface.meta : Surface.ink)
                         .kitLineLimit(row.boxHue.isEmpty ? 2 : nil, wide: 6)
                         .modifier(OptionalIdentifier(identifier: peopleIdentifier("row-name")))
                         .alignFirstLineCenter()
@@ -1605,7 +1608,10 @@ struct RoomChoiceBlock: View {
                         }
                     }
                 } label: {
-                    HStack {
+                    HStack(spacing: choice.hasMark ? 12 : 8) {
+                        if choice.hasMark {
+                            RoomMarkView(mark: choice.mark, onTap: { _ in }, size: 32)
+                        }
                         Text(choice.label)
                             .kitType(.row)
                             .foregroundStyle(Surface.ink)
@@ -1615,8 +1621,10 @@ struct RoomChoiceBlock: View {
                             .foregroundStyle(Surface.meta)
                         CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 14)
                     }
-                    .padding(.horizontal, margin)
+                    .padding(.horizontal, inCard ? 0 : (choice.hasMark ? 12 : 16))
                     .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                    .background(inCard ? Color.clear : Surface.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .padding(.horizontal, inCard ? 0 : 16)
                     .contentShape(Rectangle())
                 }
                 .accessibilityIdentifier(choice.selectorID)
@@ -2642,13 +2650,13 @@ struct RoomDocCardsBlock: View {
                 count: dynamicTypeSize >= Theme.reflowSize ? 1 : 3
             ),
             alignment: .leading,
-            spacing: 16
+            spacing: 12
         ) {
             ForEach(Array(cards.cards.enumerated()), id: \.offset) { _, card in
                 RoomDocCardView(card: card, callbacks: callbacks)
             }
         }
-        .padding(.horizontal, CentraidGeometry.pageMargin)
+        .padding(.horizontal, 16)
         .padding(.vertical, 8)
     }
 }
@@ -2677,10 +2685,8 @@ private struct RoomDocCardView: View {
                                 path: thumbLocation.path,
                                 assetIdentifier: thumbLocation.assetIdentifier,
                                 targetEdge: 240,
-                                fit: true
+                                fit: false
                             )
-                            .padding(10)
-                            .background(Surface.card)
                         } else {
                             CentraidIconView(
                                 iconKey: card.glyph.icon,
@@ -2720,14 +2726,17 @@ private struct RoomDocCardView: View {
                     }
                     .frame(maxWidth: typeSize >= Theme.reflowSize ? 120 : .infinity)
                 Text(card.title)
-                    .kitType(.row)
+                    .kitType(.meta)
+                    .kitStrong()
                     .foregroundStyle(Surface.ink)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(2)
+                    .truncationMode(.tail)
                     .accessibilityIdentifier("docs-tile-text/title/\(card.selectorID)")
                 Text(card.meta)
                     .kitType(.meta)
                     .foregroundStyle(Surface.meta)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                     .accessibilityIdentifier("docs-tile-text/meta/\(card.selectorID)")
             }
             .multilineTextAlignment(typeSize >= Theme.reflowSize ? .center : .leading)

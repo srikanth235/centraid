@@ -23,10 +23,10 @@ room app_place key="reminders"
       tile "Scheduled" count="0" sym="Clock" hue="violet" say="Scheduled, 0" #smart/scheduled
       tile "All" count="0" sym="Inbox" hue="graphite" say="All, 0" #smart/all
       tile "Starred" count="0" sym="Star" hue="mustard" say="Starred, 0" #smart/starred
-      tile "Completed" sym="Check" hue="graphite" trailing="Logbook" say="Completed" #smart/completed
     empty glyph="Check" body="Add the first thing you must not forget. Tap + to write one."
-    section #section/my-lists "My lists"
+    section #section/my-lists "My lists" style=eyebrow
       row #list/inbox "Inbox" trailing="0" mark=glyph:Inbox
-      actions
-        pill "Add list" sym="Plus" destructive=false disabled=false #lists/add
+      row #lists/add "Add list" mark=glyph:Plus
+    section #section/completed
+      row #smart/completed "Completed" mark=glyph:Check chevron
   search placeholder="Search Reminders" #search

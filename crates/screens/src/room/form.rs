@@ -177,6 +177,7 @@ pub fn choice(
             style: style as i32,
             multiple: false,
             options,
+            mark: None,
         }),
     )
 }

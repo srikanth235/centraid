@@ -800,11 +800,11 @@ private fun RoomRepeatView(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                CentraidIcon(action.icon.ifEmpty { "Plus" }, tint = appAccent("").text, size = 18.dp)
+                CentraidIcon(action.icon.ifEmpty { "Plus" }, tint = appAccent().text, size = 18.dp)
                 Text(
                     action.label,
                     style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
-                    color = appAccent("").text,
+                    color = appAccent().text,
                 )
             }
         }

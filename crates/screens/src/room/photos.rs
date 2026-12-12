@@ -188,7 +188,6 @@ fn strip_items(position: &Position) -> Vec<wire::RoomPhotoStripItem> {
                         ("count", &position.count.to_string()),
                     ],
                 ),
-                hue_key: "photos".to_owned(),
                 ..Default::default()
             }),
             index: u32::try_from(*at).unwrap_or(u32::MAX),
@@ -811,7 +810,6 @@ fn build_photo_sections(
             thumb: Some(wire::RoomThumb {
                 r#ref: tile.id.clone(),
                 alt: label.clone(),
-                hue_key: "photos".to_owned(),
                 ..Default::default()
             }),
             duration_label: format_duration(tile.duration_s),
@@ -874,7 +872,6 @@ fn detail_tile(
         thumb: Some(wire::RoomThumb {
             r#ref: photo.id.clone(),
             alt: label.clone(),
-            hue_key: "photos".to_owned(),
             ..Default::default()
         }),
         duration_label: format_duration(photo.duration_s),
@@ -2018,7 +2015,6 @@ impl RoomScreen for PhotoViewer {
             wire::RoomThumb {
                 r#ref: photo.id.clone(),
                 alt: photo.title.clone(),
-                hue_key: "photos".to_owned(),
                 ..Default::default()
             },
             Handler::Tag("details:toggle".to_owned()),
@@ -2410,7 +2406,6 @@ impl RoomScreen for SlideshowStage {
             wire::RoomThumb {
                 r#ref: photo.id.clone(),
                 alt: photo.title.clone(),
-                hue_key: "photos".to_owned(),
                 ..Default::default()
             },
             Handler::Back,
@@ -2857,7 +2852,6 @@ impl RoomScreen for AddPhotosToAlbum {
                     thumb: Some(wire::RoomThumb {
                         r#ref: photo.id.clone(),
                         alt: label,
-                        hue_key: "photos".to_owned(),
                         ..Default::default()
                     }),
                     duration_label: format_duration(photo.duration_s),
@@ -3261,7 +3255,6 @@ fn shelf(
         cover: cover.map(|reference| wire::RoomThumb {
             r#ref: reference.to_owned(),
             alt: title.to_owned(),
-            hue_key: "photos".to_owned(),
             ..Default::default()
         }),
         glyph: Some(mark),

@@ -125,7 +125,7 @@ internal fun CourtyardCanvas(
     paint: (Int) -> RoomPaint,
 ) {
     val colors = roomColors()
-    val neutral = Surface.fill
+    val neutral = unlitTrack()
     Canvas(modifier.size(size).clearAndSetSemantics {}) {
         val factor = this.size.minDimension / CourtyardGeometry.EXTENT
         rotate(turn(), pivot = center) {
@@ -178,6 +178,10 @@ private fun DrawScope.drawRoom(
     }
 }
 
+/** An unlit room is the fill on a card, as on iOS; on a tonal row, whose ground is the fill, it is the card. */
+@Composable
+private fun unlitTrack(): Color = if (LocalRowGround.current != null) Surface.card else Surface.fill
+
 /**
  * A ROOM-SHAPED MARKER, one room as a small vertical bar (a step's marker): solid in its colour when
  * lit, its lower half in colour when partly done, a dashed outline in its colour when it is the next
@@ -189,7 +193,7 @@ internal fun CourtyardBar(mark: CourtyardMark, modifier: Modifier = Modifier) {
     val colors = roomColors()
     val color = colors.getOrNull(room)
     val look = if (room >= 0) CourtyardRooms.look(mark, room) else CourtyardRooms.Look.Neutral
-    val neutral = Surface.fill
+    val neutral = unlitTrack()
     Canvas(modifier.size(BAR_WIDTH, BAR_HEIGHT).clearAndSetSemantics {}) {
         val radius = CornerRadius(BAR_RADIUS.toPx(), BAR_RADIUS.toPx())
         val stroke = Stroke(

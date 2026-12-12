@@ -789,25 +789,30 @@ impl RoomScreen for RemindersRoot {
             .trailing(&counts.inbox.to_string(), wire::RoomTone::Neutral)
             .into_block(),
         );
+        if holds || !lists.is_empty() || counts.inbox > 0 {
+            list_rows.push(
+                blocks::row(
+                    &mut b.sel,
+                    "lists/add",
+                    &words::add_list_row(EN),
+                    Handler::Open(NEW_LIST.to_owned()),
+                )
+                .mark(blocks::round_glyph_mark("Plus", "app.reminders"))
+                .add()
+                .into_block(),
+            );
+        }
         let mut list_section =
             blocks::section(&mut b.sel, "section/my-lists", &words::section_my_lists(EN))
+                .style(wire::RoomSectionStyle::Eyebrow)
                 .blocks(list_rows);
         if lists_more {
             list_section = list_section.next_page(&mut b.sel, "lists/more");
         }
-        let mut add_list = blocks::action(
-            &mut b.sel,
-            "lists/add",
-            &words::add_list_row(EN),
-            "Plus",
-            Handler::Open(NEW_LIST.to_owned()),
-        );
-        add_list.link = true;
-        let add_list = blocks::action_pills(vec![add_list]);
         if holds || !lists.is_empty() || counts.inbox > 0 {
             content.push(list_section.into_block());
-            content.push(add_list);
         }
+        content.push(super::reminders_smart::completed_row(&mut b.sel, EN));
 
         let every = view::load(b.door, view::EVERY_LIST, false);
         let funnel = view::funnel(&mut b.sel, every, true);

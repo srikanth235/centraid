@@ -93,6 +93,7 @@ import dev.centraid.android.kit.KitType
 import dev.centraid.android.kit.KitWords
 import dev.centraid.android.kit.StageKey
 import dev.centraid.android.kit.Surface
+import dev.centraid.android.kit.motionEnter
 import dev.centraid.android.kit.appAccent
 import dev.centraid.android.kit.StateColor
 import dev.centraid.android.kit.bandGround
@@ -599,7 +600,6 @@ private fun PhotoTileCell(
     selecting: Boolean = false,
 ) {
     val accent = appAccent("photos")
-    val tint = resolveCanvasHueColor(tile.thumb?.hue_key.orEmpty(), Surface.fill)
     val ref = tile.thumb?.ref.orEmpty()
     val imagePath = remember(ref, resolvedPath) {
         ref.takeIf { it.isNotEmpty() && java.io.File(it).isAbsolute } ?: resolvedPath
@@ -609,7 +609,7 @@ private fun PhotoTileCell(
 
     Box(
         modifier
-            .background(tint.copy(alpha = 0.28f))
+            .background(Surface.fill)
             .clickable(enabled = tile.selector_id.isNotEmpty() && !tile.existing) { onTap(tile.selector_id) }
             .testTag(tile.selector_id.ifEmpty { "photo-tile" })
             .semantics(mergeDescendants = true) {
@@ -620,14 +620,17 @@ private fun PhotoTileCell(
         contentAlignment = Alignment.Center,
     ) {
         if (imagePath != null) {
-            ContentImage(imagePath, maxDimension = PHOTO_TILE_MAX_DIMENSION)
+            androidx.compose.animation.AnimatedVisibility(
+                visibleState = remember { androidx.compose.animation.core.MutableTransitionState(false).apply { targetState = true } },
+                enter = motionEnter(androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(150))),
+            ) { ContentImage(imagePath, maxDimension = PHOTO_TILE_MAX_DIMENSION) }
         } else {
             val icon = when (tile.kind) {
                 RoomPhotoTileKind.ROOM_PHOTO_TILE_KIND_VIDEO -> "Play"
                 RoomPhotoTileKind.ROOM_PHOTO_TILE_KIND_SCAN -> "FileText"
                 else -> "Image"
             }
-            CentraidIcon(iconKey = icon, tint = tint, size = 24.dp)
+            CentraidIcon(iconKey = icon, tint = Surface.meta, size = 24.dp)
         }
 
         if (tile.kind == RoomPhotoTileKind.ROOM_PHOTO_TILE_KIND_VIDEO && tile.duration_label.isNotEmpty()) {

@@ -37,7 +37,7 @@ import dev.centraid.android.kit.KitType
 import dev.centraid.android.kit.appAccent
 import dev.centraid.android.kit.rememberLargestText
 
-/** A grid of category tiles (`PartCategoryGrid.dc.html`): white card tiles two to a row, then the optional bar. */
+/** A grid of category tiles (`PartCategoryGrid.dc.html`): white card tiles two to a row. */
 @Composable
 internal fun RoomCategoryGridBlock(
     smart: RoomCategoryGrid,
@@ -60,7 +60,6 @@ internal fun RoomCategoryGridBlock(
                 repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
-        smart.bar?.let { CompletedBar(it, onTap) }
     }
 }
 
@@ -118,25 +117,5 @@ private fun CardTile(list: RoomCategoryTile, onTap: (String) -> Unit, modifier: 
             Text(list.count_label, color = Surface.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         }
         Text(list.label, color = Surface.ink, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-    }
-}
-
-@Composable
-private fun CompletedBar(list: RoomCategoryTile, onTap: (String) -> Unit) {
-    val stacked = rememberLargestText()
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = if (stacked) 52.dp else 64.dp)
-            .clip(RoundedCornerShape(28.dp))
-            .background(smartFill(list))
-            .smartTarget(list, onTap)
-            .padding(horizontal = 18.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        CentraidIcon(list.glyph?.icon.orEmpty(), tint = Color.White, size = 22.dp)
-        KitText(list.label, if (stacked) KitType.Row else KitType.Section, Color.White, Modifier.weight(1f))
-        if (!stacked) KitText(list.trailing, KitType.Meta, Color.White.copy(alpha = 0.85f), maxLines = 1)
     }
 }
