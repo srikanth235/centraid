@@ -3,11 +3,11 @@ import XCTest
 @testable import CentraidApp
 
 final class CourtyardFaceTests: XCTestCase {
-    private func wire(lit: UInt32 = 0, coming: UInt32 = 0, outline: Bool = false, bar: Bool = false, room: UInt32 = 0) -> Centraid_Core_V1_CourtyardMark {
+    private func wire(lit: UInt32 = 0, half: UInt32 = 0, coming: UInt32 = 0, bar: Bool = false, room: UInt32 = 0) -> Centraid_Core_V1_CourtyardMark {
         var mark = Centraid_Core_V1_CourtyardMark()
         mark.lit = lit
+        mark.half = half
         mark.coming = coming
-        mark.outline = outline
         mark.bar = bar
         mark.room = room
         return mark
@@ -23,12 +23,12 @@ final class CourtyardFaceTests: XCTestCase {
         XCTAssertEqual(CourtyardRoom.allCases.map(\.bit), [1, 2, 4, 8])
     }
 
-    func testAMarkReadsLitThenComingThenTheNeutralRest() {
-        let face = CourtyardFace(wire(lit: 0b0011, coming: 0b0100, outline: true))
+    func testAMarkReadsLitThenHalfThenComingThenTheNeutralRest() {
+        let face = CourtyardFace(wire(lit: 0b0011, half: 0b1000, coming: 0b0100))
         XCTAssertEqual(face.state(of: .apps), .lit)
         XCTAssertEqual(face.state(of: .backups), .lit)
         XCTAssertEqual(face.state(of: .chat), .coming)
-        XCTAssertEqual(face.state(of: .data), .outlined)
+        XCTAssertEqual(face.state(of: .data), .half)
         XCTAssertEqual(CourtyardFace(wire(lit: 0b0001)).state(of: .data), .unlit)
     }
 
@@ -42,9 +42,9 @@ final class CourtyardFaceTests: XCTestCase {
         XCTAssertEqual(CourtyardFace(wire(coming: 0b0100, bar: true, room: 0b0100)).barState, .coming)
         let next = CourtyardFace(wire(bar: true, room: 0b1000))
         XCTAssertEqual(next.barRoom, .data)
-        XCTAssertEqual(next.barState, .outlined)
+        XCTAssertEqual(next.barState, .unlit)
         XCTAssertNil(CourtyardFace(wire(bar: true)).barRoom)
-        XCTAssertEqual(CourtyardFace(wire(bar: true)).barState, .outlined)
+        XCTAssertEqual(CourtyardFace(wire(bar: true)).barState, .unlit)
     }
 
     func testTheRoomsAFaceGainedAreTheOnesNewlyLit() {

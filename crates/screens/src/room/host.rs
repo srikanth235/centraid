@@ -582,7 +582,7 @@ impl Door for CtxDoor<'_> {
             .filter(|ids| ids.len() == 1)
             .and_then(|ids| ids[0].as_str())
             .map(str::to_owned);
-        let trashed_title = (decl.verb == "trash")
+        let trashed_title = (decl.verb == "trash" && act.back)
             .then(|| {
                 only_id.as_deref().and_then(|id| {
                     super::health::name_of(self, id).or_else(|| live_title(self.ctx, id))
@@ -954,7 +954,7 @@ impl Door for CtxDoor<'_> {
             ),
             "restore" => named(
                 crate::strings::shared::trash_restored(Locale::En),
-                only_id.as_deref().and_then(|id| {
+                only_id.as_deref().filter(|_| act.back).and_then(|id| {
                     super::health::name_of(self, id).or_else(|| live_title(self.ctx, id))
                 }),
                 words::act_restored(Locale::En),

@@ -125,32 +125,29 @@ pub(super) fn tone_of(tone: i32) -> wire::RoomTone {
     }
 }
 
+const CHOICE_WORD_MAX: usize = 12;
+const CHOICE_SEGMENTS_MAX: usize = 3;
+
+fn choice_needs_menu(options: &[(&str, String)]) -> bool {
+    options.len() > CHOICE_SEGMENTS_MAX
+        || options
+            .iter()
+            .any(|(_, text)| text.chars().count() > CHOICE_WORD_MAX)
+}
+
 fn choice_row(
     b: &mut Build<'_>,
     id: &str,
-    options: &[(&str, String)],
-    selected: &str,
-) -> wire::RoomBlock {
-    choice_row_as(
-        b,
-        id,
-        "",
-        wire::RoomChoiceStyle::Segmented,
-        None,
-        options,
-        selected,
-    )
-}
-
-fn choice_row_as(
-    b: &mut Build<'_>,
-    id: &str,
     label: &str,
-    style: wire::RoomChoiceStyle,
     mark: Option<wire::RoomMark>,
     options: &[(&str, String)],
     selected: &str,
 ) -> wire::RoomBlock {
+    let (label, style) = if mark.is_some() || choice_needs_menu(options) {
+        (label, wire::RoomChoiceStyle::Menu)
+    } else {
+        ("", wire::RoomChoiceStyle::Segmented)
+    };
     let options = options
         .iter()
         .map(|(value, text)| blocks::option(value, text, *value == selected))
@@ -185,6 +182,8 @@ impl RoomScreen for Settings {
         let appearance_block = choice_row(
             b,
             "appearance",
+            &settings_words::settings_appearance(EN),
+            None,
             &[
                 ("system", settings_words::settings_appearance_system(EN)),
                 ("light", settings_words::settings_appearance_light(EN)),
@@ -229,6 +228,8 @@ impl RoomScreen for Settings {
         let units_block = choice_row(
             b,
             "units",
+            &settings_words::settings_units(EN),
+            None,
             &[
                 ("phone", settings_words::settings_units_phone(EN)),
                 ("metric", settings_words::settings_units_metric(EN)),
@@ -236,16 +237,17 @@ impl RoomScreen for Settings {
             ],
             &units,
         );
-        let locker_lock_block = choice_row_as(
+        let locker_lock_options = [
+            ("now", settings_words::settings_locker_lock_now(EN)),
+            ("minute", settings_words::settings_locker_lock_minute(EN)),
+        ];
+        let locker_lock_title = settings_words::settings_locker_lock(EN);
+        let locker_lock_block = choice_row(
             b,
             "locker-lock",
-            &settings_words::settings_locker_lock(EN),
-            wire::RoomChoiceStyle::Menu,
+            &locker_lock_title,
             Some(blocks::glyph_mark("Lock", "app.locker")),
-            &[
-                ("now", settings_words::settings_locker_lock_now(EN)),
-                ("minute", settings_words::settings_locker_lock_minute(EN)),
-            ],
+            &locker_lock_options,
             &locker_lock,
         );
         let details_value = if details == "off" {
@@ -675,5 +677,24 @@ impl RoomScreen for RecoveryKeyConfirm {
             return outcome;
         }
         Outcome::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::choice_needs_menu;
+
+    fn options(texts: &[&str]) -> Vec<(&'static str, String)> {
+        texts.iter().map(|text| ("v", (*text).to_owned())).collect()
+    }
+
+    #[test]
+    fn a_choice_is_a_menu_when_it_has_over_three_options_or_a_long_label() {
+        assert!(!choice_needs_menu(&options(&["System", "Light", "Dark"])));
+        assert!(choice_needs_menu(&options(&["A", "B", "C", "D"])));
+        assert!(choice_needs_menu(&options(&[
+            "Immediately",
+            "After 1 minute"
+        ])));
     }
 }

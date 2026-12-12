@@ -25,7 +25,7 @@ const TODAY_VIEW: &str = view::TODAY;
 const EN: Locale = Locale::En;
 const MAX_TEXT: usize = 300;
 const MAX_NOTES: usize = 4_000;
-const QUICK: &str = "quick";
+pub(super) const QUICK: &str = "quick";
 
 pub(super) fn task_due_day(
     due: Option<&str>,
@@ -1168,7 +1168,9 @@ impl RoomScreen for SmartListPage {
             page = page.filter_select(&mut b.sel, only, Vec::new(), b.ui);
         }
         if self.capturing {
-            content.extend(capture_row(b));
+            let [row, keys] = capture_row(b, "");
+            place_capture(b, &mut content, row);
+            content.push(keys);
         }
         if self.landing().is_some() {
             page = capture_key(page, &mut b.sel, self.capturing);
@@ -1178,7 +1180,7 @@ impl RoomScreen for SmartListPage {
             .build()
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
         if let Some(id) = tag.strip_prefix("task:snooze:") {
             return snooze_task(e, id);
         }
@@ -1186,7 +1188,7 @@ impl RoomScreen for SmartListPage {
             return Outcome::default();
         }
         if let Some(landing) = self.landing()
-            && let Some(outcome) = capture_on(&mut self.capturing, e, tag, input, landing)
+            && let Some(outcome) = capture_on(&mut self.capturing, e, tag, landing)
         {
             return outcome;
         }
@@ -1282,7 +1284,9 @@ impl RoomScreen for InboxList {
             content.push(section.into_block());
         }
         if self.capturing {
-            content.extend(capture_row(b));
+            let [row, keys] = capture_row(b, "");
+            place_capture(b, &mut content, row);
+            content.push(keys);
         }
         let selection = task_selection_actions(&mut b.sel, &picked, unstar);
         let selected_count = shared::selected_count(EN, picked.len() as u64);
@@ -1299,11 +1303,11 @@ impl RoomScreen for InboxList {
             .build()
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
         if let Some(id) = tag.strip_prefix("task:snooze:") {
             return snooze_task(e, id);
         }
-        if let Some(outcome) = capture_on(&mut self.capturing, e, tag, input, Landing::Inbox) {
+        if let Some(outcome) = capture_on(&mut self.capturing, e, tag, Landing::Inbox) {
             return outcome;
         }
         if tag.starts_with("next:") {
@@ -1350,9 +1354,15 @@ enum Landing<'a> {
 
 /// The row + opens at the end of a list (owner, 2026-12-04): Return adds it and opens the next,
 /// (i) opens it in full, and a trailing "tomorrow" or date is previewed before it is added.
-fn capture_row(b: &mut Build<'_>) -> [wire::RoomBlock; 2] {
+/// `home` is the list the row files into ("" for the Inbox and the smart lists).
+fn capture_row(b: &mut Build<'_>, home: &str) -> [wire::RoomBlock; 2] {
     let today = b.door.today();
     let tomorrow = b.door.shift_day(&today, 1);
+    b.ui.fields.takes_mentions(QUICK);
+    let typed = b.ui.fields.value(QUICK).unwrap_or("").to_owned();
+    let hash = staged::hash_query(&typed)
+        .map(|query| super::mention::tag_sheet(b, query, staged::HASH_PICK, &[]));
+    let sheet = super::mention::field_sheet(b, QUICK).or(hash);
     let mut field = form::text(
         &mut b.sel,
         &mut b.ui.fields,
@@ -1365,6 +1375,7 @@ fn capture_row(b: &mut Build<'_>) -> [wire::RoomBlock; 2] {
     .hint(&words::add_task(EN))
     .preview(blocks::glyph("CheckCircle", "slate"))
     .focused()
+    .mentions(sheet)
     .on_return(
         &mut b.sel,
         "capture/return",
@@ -1376,37 +1387,56 @@ fn capture_row(b: &mut Build<'_>) -> [wire::RoomBlock; 2] {
         &words::capture_details(EN),
         Handler::Tag(CAPTURE_INFO.to_owned()),
     );
-    let typed = b.ui.fields.value(QUICK).unwrap_or("").to_owned();
-    if let Some((clean, _, iso)) = extract_typed_date(&typed, &today, &tomorrow) {
+    let (title, _) = staged::split_tags(&typed);
+    let read = extract_typed_date(&title, &today, &tomorrow);
+    let understood_line = read.as_ref().map(|(clean, _, iso)| {
         let day = civil::relative_day(EN, &iso[..10], &today);
-        field = field.note(&match iso.get(11..) {
+        match iso.get(11..) {
             Some(time) => fill(
                 &words::quick_add_understood(EN),
                 &[
                     ("when", &format!("{day}, {time}")),
                     (
                         "typed",
-                        typed.trim().strip_prefix(&clean).unwrap_or("").trim(),
+                        title
+                            .trim()
+                            .strip_prefix(clean.as_str())
+                            .unwrap_or("")
+                            .trim(),
                     ),
                 ],
             ),
             None => fill(&words::quick_add_preview(EN), &[("date", &day)]),
-        });
+        }
+    });
+    if let Some(line) = staged::preview(b, understood_line) {
+        field = field.note(&line);
     }
-    let understood = extract_typed_date(&typed, &today, &tomorrow).is_some();
     let mut fields = vec![field.build()];
     fields.extend(staged::fields(b));
-    let row = form::form(
-        fields,
-        Vec::new(),
-        Save::Autosave(form::autosave(wire::RoomAutosavePhase::Clean, "")),
+    let row = form::form(fields, Vec::new(), Save::None);
+    [row, staged::keys(b, read.is_some(), home)]
+}
+
+/// The row joins the list's own card as its last row when the page ends in one; else it stands in a
+/// card of its own.
+fn place_capture(b: &mut Build<'_>, content: &mut Vec<wire::RoomBlock>, row: wire::RoomBlock) {
+    use wire::room_block::Kind;
+    if let Some(Kind::Section(section)) = content.last_mut().and_then(|block| block.kind.as_mut())
+        && !section.blocks.is_empty()
+        && section
+            .blocks
+            .iter()
+            .all(|block| matches!(block.kind, Some(Kind::Row(_))))
+    {
+        section.blocks.push(row);
+        return;
+    }
+    content.push(
+        blocks::section(&mut b.sel, "section/capture", "")
+            .block(row)
+            .into_block(),
     );
-    let matches = staged::matches(b);
-    let capture = blocks::section(&mut b.sel, "section/capture", "")
-        .block(row)
-        .blocks_after(matches)
-        .into_block();
-    [capture, staged::keys(b, understood)]
 }
 
 /// The header's + while no row is open, and Done while one is.
@@ -1437,11 +1467,13 @@ fn capture_on(
     open: &mut bool,
     e: &mut Event<'_>,
     tag: &str,
-    input: &Input,
     landing: Landing<'_>,
 ) -> Option<Outcome> {
-    if let Some(outcome) = staged::on(e, tag, input) {
+    if let Some(outcome) = staged::on(e, tag).or_else(|| staged::pick_hash(e, tag)) {
         return Some(outcome);
+    }
+    if super::mention::pick(&mut e.ui.fields, QUICK, tag).is_some() {
+        return Some(Outcome::default());
     }
     let added = |e: &mut Event<'_>| match capture_add(e, landing) {
         Ok(Some((id, undo))) => (
@@ -1486,7 +1518,9 @@ fn capture_on(
 
 /// Adds what the row holds where `landing` says; `None` when it is empty.
 fn capture_add(e: &mut Event<'_>, landing: Landing<'_>) -> Result<Option<(String, bool)>, String> {
-    let typed = e.ui.fields.value(QUICK).unwrap_or("").trim().to_owned();
+    let raw = e.ui.fields.value(QUICK).unwrap_or("").to_owned();
+    let (typed, tags) = staged::split_tags(&raw);
+    let typed = typed.replace("[[", "").replace("]]", "");
     if typed.is_empty() {
         return Ok(None);
     }
@@ -1495,13 +1529,14 @@ fn capture_add(e: &mut Event<'_>, landing: Landing<'_>) -> Result<Option<(String
     let mut input = json!({ "title": typed });
     if let Some((clean, _, iso)) = extract_typed_date(&typed, &today, &tomorrow) {
         input = json!({ "title": clean, "due": iso });
-    } else if matches!(landing, Landing::Today) {
-        input["due"] = json!(today);
     }
     if let Landing::Under(parent) = landing {
         input["parent_id"] = json!(parent);
     }
     staged::into_add(e, &mut input);
+    if matches!(landing, Landing::Today) && input.get("due").is_none() {
+        input["due"] = json!(today);
+    }
     if input.get("due").is_some() {
         e.door.want_alerts();
     }
@@ -1524,11 +1559,12 @@ fn capture_add(e: &mut Event<'_>, landing: Landing<'_>) -> Result<Option<(String
         undo = starred.undo;
     }
     if !id.is_empty() {
-        staged::after_add(e, &id)?;
+        staged::after_add(e, &id, &tags)?;
     }
     if let Some(field) = e.ui.fields.get_mut(QUICK) {
         field.set("");
     }
+    e.ui.fields.clear_pins(QUICK);
     Ok(Some((id, undo)))
 }
 
@@ -1713,7 +1749,9 @@ impl RoomScreen for TaskListDetail {
             );
         }
         if self.capturing {
-            content.extend(capture_row(b));
+            let [row, keys] = capture_row(b, &self.id);
+            place_capture(b, &mut content, row);
+            content.push(keys);
         } else {
             content.push(
                 blocks::row(
@@ -1863,7 +1901,7 @@ impl RoomScreen for TaskListDetail {
         if let Some(outcome) = super::organize::tag_on(e, std::slice::from_ref(&id), tag) {
             return outcome;
         }
-        if let Some(outcome) = capture_on(&mut self.capturing, e, tag, input, Landing::Under(&id)) {
+        if let Some(outcome) = capture_on(&mut self.capturing, e, tag, Landing::Under(&id)) {
             return outcome;
         }
         match tag {
@@ -2019,7 +2057,11 @@ impl RoomScreen for NewSectionForm {
                 cancel_label: &shared::kit_cancel(EN),
                 cancel: Handler::Back,
                 save_enabled: true,
-                dirty: false,
+                dirty: b
+                    .ui
+                    .fields
+                    .value("title")
+                    .is_some_and(|text| !text.trim().is_empty()),
                 drafted: false,
             },
         );
@@ -2468,7 +2510,7 @@ impl RoomScreen for TrashListConfirm {
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
         if tag == "confirm:trash" {
-            let act = Act::new("entity.trash", json!({ "ids": [self.id] }));
+            let act = Act::new("entity.trash", json!({ "ids": [self.id] })).then_back();
             return match e.door.act(&act) {
                 Ok(done) => Outcome {
                     nav: super::screen::Nav::Pop,
@@ -2874,7 +2916,7 @@ impl RoomScreen for TaskDetailRoom {
                 .collect();
             let mut pinned = None;
             if self.capturing {
-                let [row, keys] = capture_row(b);
+                let [row, keys] = capture_row(b, &self.id);
                 sub_blocks.push(row);
                 pinned = Some(keys);
             }
@@ -2915,7 +2957,7 @@ impl RoomScreen for TaskDetailRoom {
             );
         }
 
-        if !attachments.is_empty() {
+        {
             let rows: Vec<wire::RoomRow> = attachments
                 .iter()
                 .map(|att| {
@@ -2927,7 +2969,8 @@ impl RoomScreen for TaskDetailRoom {
                     )
                 })
                 .collect();
-            content.push(blocks::attachments(rows, None));
+            let add = super::attachments::add_menu(&mut b.sel);
+            content.push(blocks::attachments(rows, Some(add)));
         }
 
         if let Ok(connected) = super::link_picker::connected(b, &self.id) {
@@ -3078,18 +3121,21 @@ impl RoomScreen for TaskDetailRoom {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
+        if let Some(outcome) = super::attachments::on(e, tag, input, &self.id) {
+            return outcome;
+        }
         if tag == "task:snooze" {
             return snooze_task(e, &self.id);
         }
         let id = self.id.clone();
-        if let Some(outcome) = capture_on(&mut self.capturing, e, tag, input, Landing::Under(&id)) {
+        if let Some(outcome) = capture_on(&mut self.capturing, e, tag, Landing::Under(&id)) {
             return outcome;
         }
         if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
             return outcome;
         }
         if tag == "task:trash" {
-            let act = Act::new("entity.trash", json!({ "ids": [self.id] }));
+            let act = Act::new("entity.trash", json!({ "ids": [self.id] })).then_back();
             return match e.door.act(&act) {
                 Ok(done) => Outcome {
                     nav: super::screen::Nav::Pop,
@@ -3983,13 +4029,14 @@ impl TaskForm {
 }
 
 impl TaskForm {
-    fn more_page(&mut self, b: &mut Build<'_>) -> wire::Room {
+    fn more_fields(&self, b: &mut Build<'_>) -> Vec<wire::RoomField> {
+        let hint = words::field_add_value(EN);
         let mut fields = vec![
             form::choice(
                 &mut b.sel,
                 "priority",
                 &words::field_priority(EN),
-                wire::RoomChoiceStyle::Segmented,
+                wire::RoomChoiceStyle::Menu,
                 vec![
                     blocks::option("0", &words::priority_none(EN), self.priority == "0"),
                     blocks::option("7", &words::priority_low(EN), self.priority == "7"),
@@ -3999,73 +4046,53 @@ impl TaskForm {
             )
             .build(),
         ];
-        fields.push(
-            form::text(
-                &mut b.sel,
-                &mut b.ui.fields,
+        let rows = [
+            (
                 "url",
-                &words::field_url(EN),
+                words::field_url(EN),
                 wire::RoomTextKind::Url,
-                "",
                 MAX_TEXT,
-            )
-            .build(),
-        );
-        let mut loc_name_field = form::text(
-            &mut b.sel,
-            &mut b.ui.fields,
-            "location_name",
-            &words::field_location_name(EN),
-            wire::RoomTextKind::Line,
-            "",
-            MAX_TEXT,
-        );
-        if let Some(err) = &self.location_error {
-            loc_name_field = loc_name_field.error(err);
-        }
-        fields.push(loc_name_field.build());
-        fields.push(
-            form::text(
-                &mut b.sel,
-                &mut b.ui.fields,
+            ),
+            (
+                "location_name",
+                words::field_location_name(EN),
+                wire::RoomTextKind::Line,
+                MAX_TEXT,
+            ),
+            (
                 "location_lat",
-                &words::field_location_lat(EN),
+                words::field_location_lat(EN),
                 wire::RoomTextKind::Line,
-                "",
                 32,
-            )
-            .build(),
-        );
-        fields.push(
-            form::text(
-                &mut b.sel,
-                &mut b.ui.fields,
+            ),
+            (
                 "location_lon",
-                &words::field_location_lon(EN),
+                words::field_location_lon(EN),
                 wire::RoomTextKind::Line,
-                "",
                 32,
-            )
-            .build(),
-        );
-        fields.push(
-            form::text(
-                &mut b.sel,
-                &mut b.ui.fields,
+            ),
+            (
                 "location_radius_m",
-                &words::field_location_radius(EN),
+                words::field_location_radius(EN),
                 wire::RoomTextKind::Line,
-                "",
                 32,
-            )
-            .build(),
-        );
+            ),
+        ];
+        for (name, label, kind, max) in rows {
+            let mut field = form::text(&mut b.sel, &mut b.ui.fields, name, &label, kind, "", max);
+            if name == "location_name"
+                && let Some(err) = &self.location_error
+            {
+                field = field.error(err);
+            }
+            fields.push(field.row(&hint).build());
+        }
         fields.push(
             form::choice(
                 &mut b.sel,
                 "location_proximity",
                 &words::field_location_proximity(EN),
-                wire::RoomChoiceStyle::Segmented,
+                wire::RoomChoiceStyle::Menu,
                 vec![
                     blocks::option(
                         "",
@@ -4086,43 +4113,7 @@ impl TaskForm {
             )
             .build(),
         );
-        let dirty = self.is_dirty(&b.ui.fields);
-        let save_label = shared::kit_save(EN);
-        let save_spec = form::explicit(
-            &mut b.sel,
-            Explicit {
-                save_label: &save_label,
-                save: Handler::Tag("form:save".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Tag("form:cancel".to_owned()),
-                save_enabled: true,
-                dirty,
-                drafted: false,
-            },
-        );
-        form::iconed(
-            &mut fields,
-            "graphite",
-            &[
-                ("priority", "Flag"),
-                ("url", "Link"),
-                ("location_name", "MapPin"),
-            ],
-            &["priority", "url", "location_name"],
-        );
-        room(wire::RoomKind::Editor, &self.key())
-            .title(&words::field_more(EN))
-            .back_to(
-                &mut b.sel,
-                &words::edit_task(EN),
-                Handler::Tag("more:close".to_owned()),
-            )
-            .ready(vec![form::form(
-                fields,
-                Vec::new(),
-                Save::Explicit(save_spec),
-            )])
-            .build()
+        fields
     }
 }
 
@@ -4159,10 +4150,6 @@ impl RoomScreen for TaskForm {
             }
             self.loaded_values = self.values(&b.ui.fields);
             self.loaded = true;
-        }
-
-        if self.more {
-            return self.more_page(b);
         }
 
         let lists = if self.is_subtask {
@@ -4278,16 +4265,11 @@ impl RoomScreen for TaskForm {
         if !self.is_subtask {
             fields.push(self.list_field(b, &lists));
         }
-        fields.push(
-            form::item_pick(
-                &mut b.sel,
-                "more",
-                &words::field_more(EN),
-                &words::field_more_hint(EN),
-                "",
-            )
-            .build(),
-        );
+        fields
+            .push(form::disclosure(&mut b.sel, "more", &words::field_more(EN), self.more).build());
+        if self.more {
+            fields.extend(self.more_fields(b));
+        }
 
         let dirty = self.is_dirty(&b.ui.fields);
         let save_label = if self.preview_confirm {
@@ -4445,11 +4427,9 @@ impl RoomScreen for TaskForm {
                 Outcome::default()
             }
             "more" => {
-                self.more = true;
-                Outcome::default()
-            }
-            "more:close" => {
-                self.more = false;
+                if let Input::Flag(on) = input {
+                    self.more = *on;
+                }
                 Outcome::default()
             }
             "parent_id" | "priority" | "repeat" | "alert" | "alert2" | "location_proximity" => {

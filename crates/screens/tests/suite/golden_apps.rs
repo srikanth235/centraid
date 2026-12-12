@@ -272,10 +272,9 @@ fn golden_home_and_all_nine_apps_render_ready_and_roundtrip_items() {
         .blocks
         .iter()
         .find_map(|block| match block.kind.as_ref() {
-            Some(wire::room_block::Kind::Hero(hero)) => hero
-                .primary
-                .as_ref()
-                .map(|action| action.selector_id.clone()),
+            Some(wire::room_block::Kind::Actions(row)) if row.round => {
+                row.actions.last().map(|action| action.selector_id.clone())
+            }
             _ => None,
         })
         .expect("Log a touch opens its kind picker");
@@ -443,4 +442,145 @@ fn golden_home_and_all_nine_apps_render_ready_and_roundtrip_items() {
         home_txt.contains("Calendar") && home_txt.contains("Locker"),
         "expected Calendar and Locker widgets on populated home: {home_txt}"
     );
+}
+
+fn selector_ending(room: &wire::Room, suffix: &str) -> String {
+    let text = format!("{room:?}");
+    let at = text
+        .find(suffix)
+        .unwrap_or_else(|| panic!("no selector ending {suffix}"));
+    let start = text[..at].rfind('"').expect("a quote") + 1;
+    text[start..at + suffix.len()].to_owned()
+}
+
+#[test]
+fn an_undo_line_names_the_item_only_when_the_act_left_its_page() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "wording");
+    let note_id = cmd(
+        &handle,
+        "note.create",
+        json!({ "title": "Questions for the bank", "body": "", "format": "plain" }),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let other_id = cmd(
+        &handle,
+        "note.create",
+        json!({ "title": "Second", "body": "", "format": "plain" }),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let tap = |instance: u64, selector_id: String| {
+        room_call(
+            &handle,
+            wire::room_request::Kind::Send(wire::RoomSend {
+                instance,
+                event: Some(wire::RoomEvent {
+                    kind: Some(wire::room_event::Kind::Tap(wire::RoomTap { selector_id })),
+                }),
+            }),
+        )
+    };
+    let list = open_root(&handle, "notes");
+    let from_list = selector_ending(
+        list.room.as_ref().expect("room"),
+        &format!("{other_id}/menu/trash"),
+    );
+    let said = tap(list.instance, from_list);
+    let line = said
+        .shown
+        .iter()
+        .filter_map(|shown| shown.room.as_ref()?.status_line.as_ref())
+        .next_back()
+        .expect("a status line");
+    assert_eq!(line.sentence, "Moved to trash");
+
+    let detail = open_detail(&handle, &format!("notes/note/{note_id}"), "notes");
+    let from_detail = selector_ending(detail.room.as_ref().expect("room"), "header/menu/trash");
+    let said = tap(detail.instance, from_detail);
+    let line = said
+        .shown
+        .iter()
+        .filter_map(|shown| shown.room.as_ref()?.status_line.as_ref())
+        .next_back()
+        .expect("a status line");
+    assert_eq!(line.sentence, "Questions for the bank moved to trash");
+}
+
+fn form_of(shown: &wire::RoomShown) -> wire::RoomForm {
+    let room = shown.room.as_ref().expect("room");
+    let wire::room::State::Ready(ready) = room.state.as_ref().expect("ready") else {
+        panic!("not ready");
+    };
+    ready
+        .blocks
+        .iter()
+        .find_map(|block| match block.kind.as_ref() {
+            Some(wire::room_block::Kind::Form(form)) => Some(form.clone()),
+            _ => None,
+        })
+        .expect("a form")
+}
+
+#[test]
+fn the_edit_person_form_is_name_values_add_rows_then_reach_out_and_more_details() {
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "person-form");
+    let person_id = cmd(
+        &handle,
+        "person.add",
+        json!({ "title": "Ada Lovelace", "role": "Mathematician" }),
+    )["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let shown = open_detail(&handle, &format!("person/{person_id}/edit"), "people");
+    let form = form_of(&shown);
+    let labels: Vec<&str> = form.fields.iter().map(|f| f.label.as_str()).collect();
+    assert_eq!(
+        labels,
+        ["Name", "Role", "Reach out", "More details"],
+        "empty optional fields are not drawn, and Reach out and More details close the form"
+    );
+    assert_eq!(form.lead, 2, "the repeats stand after Name and Role");
+    let adds: Vec<&str> = form
+        .repeats
+        .iter()
+        .filter_map(|repeat| repeat.add.as_ref().map(|add| add.label.as_str()))
+        .collect();
+    assert_eq!(adds, ["Add phone or email", "Add birthday or date"]);
+    let more = form.fields.last().expect("More details");
+    assert!(matches!(
+        more.input,
+        Some(wire::room_field::Input::Toggle(wire::RoomToggle {
+            disclosure: true,
+            on: false
+        }))
+    ));
+    let reach = form
+        .fields
+        .iter()
+        .find_map(|f| match &f.input {
+            Some(wire::room_field::Input::Choice(choice)) if f.label == "Reach out" => {
+                Some(choice.clone())
+            }
+            _ => None,
+        })
+        .expect("Reach out is a choice");
+    let options: Vec<&str> = reach.options.iter().map(|o| o.label.as_str()).collect();
+    assert_eq!(
+        options,
+        [
+            "Never",
+            "Every 2 weeks",
+            "Every month",
+            "Every 3 months",
+            "Every 6 months",
+            "Every year"
+        ]
+    );
+    assert_eq!(reach.style, wire::RoomChoiceStyle::Menu as i32);
 }

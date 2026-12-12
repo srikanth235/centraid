@@ -150,6 +150,8 @@ enum RoomKeyRole {
   ROOM_KEY_ROLE_TOOL = 2;
   ROOM_KEY_ROLE_MENU = 3;
   ROOM_KEY_ROLE_VERB = 4;
+  // A word on the header's glass plate, the same plate as the round keys (Edit).
+  ROOM_KEY_ROLE_WORD = 5;
 }
 
 message RoomKey {
@@ -571,6 +573,9 @@ message RoomActions {
   bool stacked = 2;
   // Round glyph buttons with the label beneath, in a row; the action marked `primary` is filled.
   bool round = 3;
+  // One icon toolbar: the glyphs evenly spaced on one bar, a set one (`primary`) in the accent, the
+  // words kept for a screen reader.
+  bool toolbar = 4;
 }
 
 message RoomAction {
@@ -870,7 +875,7 @@ message RoomHero {
   repeated string lines = 4;
   repeated RoomChip chips = 5;
   RoomAction primary = 6;
-  RoomMenu menu = 7;
+  reserved 7;
   // The head and the facts block after it are one card; `noun` is its eyebrow in the app's colour.
   bool carded = 9;
 }
@@ -968,6 +973,8 @@ message RoomText {
   RoomNoteMentionSuggest suggest = 7;
   // Return taps this and keeps the keyboard up (Reminders' inline row: Return adds it and opens the next).
   string submit_selector_id = 8;
+  // Drawn as a row of the card it sits in: the label leads, the value follows on the same line.
+  bool row = 9;
 }
 
 message RoomMoney {
@@ -1002,6 +1009,8 @@ message RoomMoment {
 
 message RoomToggle {
   bool on = 1;
+  // Drawn as a row with a chevron that expands the fields after it, not as a switch.
+  bool disclosure = 2;
 }
 
 message RoomItemPick {
@@ -1064,6 +1073,8 @@ message RoomFieldGroup {
   string selector_id = 1;
   repeated RoomField fields = 2;
   string remove_selector_id = 3;
+  // The fields stand side by side in one row: the first at its own width, the last filling.
+  bool row = 4;
 }
 
 message RoomRepeat {
@@ -1111,6 +1122,8 @@ message RoomForm {
     RoomAutosave autosave = 3;
     RoomExplicitSave explicit = 4;
   }
+  // The first `lead` fields stand before the repeats, the rest after them; 0 puts every field first.
+  uint32 lead = 5;
 }
 
 message RoomFigure {
@@ -1179,6 +1192,8 @@ message RoomProse {
   string edit_selector_id = 6;
   // A footer count, centred under its list.
   bool centred = 7;
+  // An empty section's line: the row type in the meta colour, as an attachments list's "No attachments".
+  bool quiet = 8;
 }
 
 enum RoomRichLineKind {
@@ -1458,6 +1473,8 @@ message RoomAttachments {
   repeated RoomRow items = 2;
   RoomMenu add = 3;
   string next_page_selector_id = 4;
+  // The one quiet line when nothing is attached.
+  string empty = 5;
 }
 
 message RoomLinked {
@@ -1884,6 +1901,10 @@ message RoomNoteEditor {
   uint32 missing_end = 18;
   // The note's tags after its title, with the inline field that adds one.
   RoomTags tags = 19;
+  // The keys of the keyboard toolbar (checklist, text style, mention, tag), in order. The shell
+  // draws them in the shared capsule, adds the key that hides the keyboard, and applies each to the
+  // caret itself (`.../checklist`, `.../style`, `.../mention`, `.../tag`).
+  repeated RoomAction toolbar = 20;
 }
 
 enum RoomChartMark {

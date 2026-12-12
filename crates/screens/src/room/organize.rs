@@ -326,7 +326,7 @@ impl RoomScreen for TagSheet {
             }
         }
         let done = shared::kit_done(EN);
-        let save = form::explicit(
+        let save = form::done(
             &mut b.sel,
             form::Explicit {
                 save_label: &done,

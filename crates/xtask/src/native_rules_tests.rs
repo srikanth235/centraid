@@ -290,3 +290,125 @@ fn the_page_flag_set_everywhere_it_is_set_is_clean() {
     let report = sqlite_page_flag(&root);
     assert!(report.findings.is_empty(), "{}", findings(&report));
 }
+
+#[test]
+fn a_status_line_close_key_is_caught() {
+    let root = fixture_dir("status-close-red");
+    write(
+        &root,
+        "crates/api-proto/proto/centraid/core/v1/kit_screens.proto",
+        "message StatusLine {\n  string sentence = 1;\n  string close_selector_id = 2;\n}\n",
+    );
+    write(
+        &root,
+        "mobile/iosApp/Sources/Kit/StatusLineView.swift",
+        "struct StatusLineView { var body: some View { Image(systemName: \"xmark\") } }",
+    );
+    write(
+        &root,
+        "mobile/androidApp/src/main/kotlin/dev/centraid/android/kit/Rooms.kt",
+        "fun StatusLine(status: String) {\n    Icon(Icons.Default.Close)\n}\n",
+    );
+    let text = findings(&status_line_no_close_key(&root));
+    assert!(text.contains("close_selector_id"), "{text}");
+    assert!(text.contains("xmark"), "{text}");
+    assert!(text.contains("Close"), "{text}");
+}
+
+#[test]
+fn a_status_line_without_a_close_key_is_clean() {
+    let root = fixture_dir("status-close-green");
+    write(
+        &root,
+        "crates/api-proto/proto/centraid/core/v1/room.proto",
+        "message RoomStatusLine {\n  string sentence = 1;\n  string action_label = 2;\n}\n",
+    );
+    write(
+        &root,
+        "mobile/iosApp/Sources/Kit/StatusLineView.swift",
+        "struct StatusLineView { var body: some View { Text(sentence) } }",
+    );
+    assert!(status_line_no_close_key(&root).findings.is_empty());
+}
+
+#[test]
+fn a_second_keyboard_toolbar_is_caught() {
+    let root = fixture_dir("keyboard-toolbar-red");
+    write(
+        &root,
+        "mobile/iosApp/Sources/Kit/Controls.swift",
+        "struct KitKeyboardToolbar<Key: View>: View {}",
+    );
+    write(
+        &root,
+        "mobile/iosApp/Sources/Screen.swift",
+        "struct S { var body: some View { f.toolbar { ToolbarItemGroup(placement: .keyboard) { } } } }\nstruct MyKeyboardBar: View {}",
+    );
+    write(
+        &root,
+        "mobile/androidApp/src/main/kotlin/dev/centraid/android/room/NoteEditorCanvas.kt",
+        "internal fun KeyboardToolbar() {}",
+    );
+    write(
+        &root,
+        "mobile/androidApp/src/main/kotlin/dev/centraid/android/room/Other.kt",
+        "fun ImeActionBar() {}",
+    );
+    let text = findings(&one_keyboard_toolbar(&root));
+    assert!(text.contains("placement: .keyboard"), "{text}");
+    assert!(
+        text.contains("Screen.swift:2: declares a keyboard bar"),
+        "{text}"
+    );
+    assert!(text.contains("ImeActionBar"), "{text}");
+    assert!(!text.contains("Controls.swift"), "{text}");
+    assert!(!text.contains("NoteEditorCanvas.kt"), "{text}");
+}
+
+#[test]
+fn a_hand_built_explicit_save_is_caught() {
+    let root = fixture_dir("form-save-red");
+    write(
+        &root,
+        "crates/screens/src/room/form.rs",
+        "fn done() -> wire::RoomExplicitSave { wire::RoomExplicitSave { save_enabled: true } }",
+    );
+    write(
+        &root,
+        "crates/screens/src/room/people.rs",
+        "fn f() { let s = wire::RoomExplicitSave { save_enabled: true }; }",
+    );
+    let report = form_save_gate(&root);
+    let text = findings(&report);
+    assert_eq!(report.findings.len(), 1, "{text}");
+    assert!(text.contains("people.rs"), "{text}");
+}
+
+#[test]
+fn an_accent_loading_placeholder_is_caught() {
+    let root = fixture_dir("skeleton-red");
+    write(
+        &root,
+        "mobile/iosApp/Sources/Kit/ReadStates.swift",
+        "struct RowSkeleton: View {\n    var body: some View { Rectangle().fill(Theme.color(\"accent\", scheme)) }\n}\n",
+    );
+    write(
+        &root,
+        "mobile/androidApp/src/main/kotlin/dev/centraid/android/kit/ReadState.kt",
+        "fun RowSkeleton() { SkeletonBar() }\nfun SkeletonBar() { Box(Modifier.background(centraidColor(\"skel\"))) }\n",
+    );
+    let text = findings(&skeleton_is_neutral(&root));
+    assert!(text.contains("names `accent`"), "{text}");
+    assert!(text.contains("neutral `skel`"), "{text}");
+}
+
+#[test]
+fn a_neutral_loading_placeholder_is_clean() {
+    let root = fixture_dir("skeleton-green");
+    write(
+        &root,
+        "mobile/iosApp/Sources/Kit/ReadStates.swift",
+        "struct RowSkeleton: View {\n    var body: some View { Rectangle().fill(Theme.color(\"skel\", scheme)) }\n}\n",
+    );
+    assert!(skeleton_is_neutral(&root).findings.is_empty());
+}

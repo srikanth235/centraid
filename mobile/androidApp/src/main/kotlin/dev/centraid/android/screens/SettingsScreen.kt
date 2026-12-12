@@ -45,7 +45,7 @@ import dev.centraid.android.kit.CentraidIcon
 import dev.centraid.design.CentraidGeometry
 import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.kit.KitSegment
-import dev.centraid.android.kit.KitSegmented
+import dev.centraid.android.kit.KitChoice
 import dev.centraid.android.kit.KitText
 import dev.centraid.android.kit.KitTile
 import dev.centraid.android.kit.KitType
@@ -117,7 +117,7 @@ private fun SettingsBody(data: SettingsData, onEvent: (SettingsEvent) -> Unit, o
             item(key = "appearance") {
                 Column {
                     GroupHead(appearance.title)
-                    KitSegmented(
+                    KitChoice(
                         appearance.choices.map { KitSegment(it.id, it.label, it.selected) },
                         testTag = "settings-appearance",
                     ) { id ->
@@ -137,7 +137,7 @@ private fun SettingsBody(data: SettingsData, onEvent: (SettingsEvent) -> Unit, o
             item(key = "units") {
                 Column {
                     GroupHead(units.title)
-                    KitSegmented(
+                    KitChoice(
                         units.choices.map { KitSegment(it.id, it.label, it.selected) },
                         testTag = "settings-units",
                     ) { id ->
@@ -163,7 +163,7 @@ private fun SettingsBody(data: SettingsData, onEvent: (SettingsEvent) -> Unit, o
                         Surface.ink,
                         Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
                     )
-                    KitSegmented(
+                    KitChoice(
                         notifications.choices.map { KitSegment(it.id, it.label, it.selected) },
                         testTag = "settings-notifications",
                     ) { id ->

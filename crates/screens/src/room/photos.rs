@@ -3086,7 +3086,7 @@ impl RoomScreen for TrashAlbumConfirm {
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
         if tag == "confirm" {
-            let act = Act::new("entity.trash", json!({ "ids": [&self.id] }));
+            let act = Act::new("entity.trash", json!({ "ids": [&self.id] })).then_back();
             return match e.door.act(&act) {
                 Ok(done) => {
                     let mut out = Outcome::done(&done.sentence, done.undo);
@@ -3879,6 +3879,7 @@ impl RoomScreen for NewPlaceForm {
 struct RenamePlaceForm {
     id: String,
     initialized: bool,
+    original: String,
     error: Option<String>,
 }
 
@@ -3887,6 +3888,7 @@ impl RenamePlaceForm {
         Self {
             id,
             initialized: false,
+            original: String::new(),
             error: None,
         }
     }
@@ -3904,6 +3906,7 @@ impl RoomScreen for RenamePlaceForm {
                 && let Some(place) = answer.rows.into_iter().next()
             {
                 b.ui.fields.get_or("name", &place.title);
+                self.original = place.title;
             }
         }
         let mut field = form::text(
@@ -3929,7 +3932,7 @@ impl RoomScreen for RenamePlaceForm {
                 save_label: &save_label,
                 cancel_label: &cancel_label,
                 save_enabled: !name_val.trim().is_empty(),
-                dirty: true,
+                dirty: name_val != self.original,
                 drafted: false,
                 save: Handler::Tag("save".to_owned()),
                 cancel: Handler::Back,

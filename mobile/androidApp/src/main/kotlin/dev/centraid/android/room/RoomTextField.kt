@@ -63,6 +63,7 @@ import centraid.core.v1.RoomChange
 import centraid.core.v1.RoomField
 import centraid.core.v1.RoomText
 import centraid.core.v1.RoomTextKind
+import androidx.compose.ui.text.style.TextAlign
 import dev.centraid.android.kit.CentraidIcon
 import dev.centraid.android.kit.KitChip
 import dev.centraid.android.kit.KitGeometry
@@ -159,7 +160,8 @@ internal fun RoomTextField(
     val inlineCapture = field.preview != null && field.info_selector_id.isNotEmpty()
     val plain = LocalFlatFields.current
     val keyboard = LocalSoftwareKeyboardController.current
-    val textRung = if (plain && field.selector_id == "field/title") KitType.Section else KitType.Row
+    val quietNote = field.selector_id == "field/capture_notes"
+    val textRung = if (plain && field.selector_id == "field/title") KitType.Section else if (quietNote) KitType.Meta else KitType.Row
     val keyboardOptions = when (text.kind) {
         RoomTextKind.ROOM_TEXT_KIND_EMAIL -> KeyboardOptions(
             keyboardType = KeyboardType.Email,
@@ -209,17 +211,18 @@ internal fun RoomTextField(
     ) {
         // A unit field reads along one line: "Every [2] weeks".
         val unit = field.suffix.isNotEmpty()
-        if (field.label.isNotEmpty() && !unit) {
+        val rowMode = text.row
+        if (field.label.isNotEmpty() && !unit && !rowMode) {
             KitText(field.label, KitType.Meta, Surface.meta)
         }
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (inlineCapture) 12.dp else 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (inlineCapture) 28.dp else 8.dp),
         ) {
-        if (unit && field.label.isNotEmpty()) KitText(field.label, KitType.Row, Surface.ink)
+        if ((unit || rowMode) && field.label.isNotEmpty()) KitText(field.label, KitType.Row, Surface.ink)
         field.preview?.let { glyph ->
             if (inlineCapture) {
-                Box(Modifier.size(22.dp).border(1.5.dp, Surface.border, CircleShape))
+                Box(Modifier.size(22.dp).border(1.5.dp, appAccent().fill, CircleShape))
             } else {
                 Box(
                     Modifier.size(KitGeometry.ROW_MIN).clip(shape).background(hueColor(glyph.hue_key)),
@@ -232,16 +235,22 @@ internal fun RoomTextField(
                 .then(if (unit) Modifier.width(88.dp) else Modifier.weight(1f))
                 .heightIn(
                     min = when {
+                        rowMode -> KitGeometry.ROW_MIN
                         plain && field.label.isNotEmpty() -> 32.dp
+                        quietNote -> 0.dp
                         multiline -> 96.dp
                         else -> KitGeometry.ROW_MIN
                     },
                 )
                 .then(
-                    if ((inlineCapture || plain) && field.error.isEmpty()) Modifier
+                    if ((inlineCapture || plain || rowMode) && field.error.isEmpty()) Modifier
                     else Modifier.clip(shape).background(Surface.card).border(KitGeometry.HAIRLINE, borderColor, shape).padding(horizontal = 12.dp, vertical = 10.dp),
                 ),
-            contentAlignment = if (inlineCapture) Alignment.CenterStart else Alignment.TopStart,
+            contentAlignment = when {
+                rowMode -> Alignment.CenterEnd
+                inlineCapture -> Alignment.CenterStart
+                else -> Alignment.TopStart
+            },
         ) {
             val inset = if (search) 26.dp else 0.dp
             if (search) {
@@ -280,7 +289,7 @@ internal fun RoomTextField(
                 },
                 singleLine = !multiline,
                 visualTransformation = if (text.suggest == null) VisualTransformation.None else mentionTint(appAccent("people").text, appAccent("people").tint ?: appAccent("people").wash(centraidDark())),
-                textStyle = kitTextStyle(textRung).copy(color = Surface.ink),
+                textStyle = kitTextStyle(textRung).copy(color = if (quietNote) Surface.meta else Surface.ink, textAlign = if (rowMode) TextAlign.End else TextAlign.Unspecified),
                 cursorBrush = SolidColor(Surface.ink),
                 keyboardOptions = keyboardOptions,
                 keyboardActions = KeyboardActions(
@@ -351,7 +360,7 @@ internal fun RoomTextField(
                 KitType.Meta,
                 Surface.meta,
                 Modifier
-                    .then(if (inlineCapture) Modifier.padding(start = 34.dp) else Modifier)
+                    .then(if (inlineCapture) Modifier.padding(start = 50.dp) else Modifier)
                     .testTag("${field.selector_id}-note"),
             )
         }

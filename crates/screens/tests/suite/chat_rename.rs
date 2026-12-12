@@ -44,13 +44,20 @@ fn renaming_a_chat_is_a_sheet_with_one_title_field_and_save_and_cancel() {
         ("Save", "Cancel")
     );
     assert!(!save.cancel_selector_id.is_empty());
+    assert!(!save.save_enabled, "Save is off until the title changes");
 
-    change_text(
+    let changed = first(change_text(
         &handle,
         sheet.instance,
         &form.fields[0].selector_id,
         "Trip to Lisbon",
-    );
+    ));
+    let Some(wire::room_form::Save::Explicit(changed_save)) =
+        &form_of(changed.room.as_ref().expect("room")).save
+    else {
+        panic!("an explicit save");
+    };
+    assert!(changed_save.save_enabled, "a changed title turns Save on");
     let closed = first(tap(&handle, sheet.instance, &save.save_selector_id));
     assert!(
         text(&closed).contains("Trip to Lisbon"),

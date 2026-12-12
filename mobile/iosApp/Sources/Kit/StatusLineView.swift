@@ -1,5 +1,18 @@
 import SwiftUI
 
+enum StatusLineDismiss {
+    static let pull: CGFloat = 28
+
+    /// Any status line goes on a swipe down or sideways; an upward drag or a nudge does not.
+    static func dismisses(_ translation: CGSize) -> Bool {
+        translation.height >= pull || abs(translation.width) >= pull * 2
+    }
+
+    static func distance(_ translation: CGSize) -> CGFloat {
+        max(max(translation.height, 0), abs(translation.width) / 2)
+    }
+}
+
 struct StatusLineView: View {
     let status: Centraid_Core_V1_StatusLine
     var identifier: String = "status-action"
@@ -8,6 +21,7 @@ struct StatusLineView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var faded = false
+    @State private var drag: CGSize = .zero
     var icon: String = ""
     @AccessibilityFocusState private var sentenceFocused: Bool
     @AccessibilityFocusState private var verbFocused: Bool
@@ -44,6 +58,27 @@ struct StatusLineView: View {
             }
     }
 
+    private var swipe: some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onChanged { value in drag = value.translation }
+            .onEnded { value in
+                if StatusLineDismiss.dismisses(value.translation) {
+                    dismiss()
+                } else {
+                    withAnimation(.easeOut(duration: 0.2)) { drag = .zero }
+                }
+            }
+    }
+
+    private func dismiss() {
+        if reduceMotion {
+            faded = true
+        } else {
+            withAnimation(.easeOut(duration: 0.2)) { faded = true }
+        }
+        drag = .zero
+    }
+
     @ViewBuilder
     private var content: some View {
         if !status.sentence.isEmpty && !faded {
@@ -60,7 +95,7 @@ struct StatusLineView: View {
                 Text(status.sentence)
                     .kitType(.row)
                     .foregroundStyle(status.refused ? StateColor.red.text : Surface.ink)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? 8 : 0)
                     .accessibilityFocused($sentenceFocused)
                 if !status.actionLabel.isEmpty, let onAct {
@@ -68,7 +103,10 @@ struct StatusLineView: View {
                         Text(status.actionLabel)
                             .kitType(.row)
                             .kitStrong()
-                            .foregroundStyle(Surface.ink)
+                            .foregroundStyle(Theme.adaptive("onAccent"))
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 28)
+                            .background(Surface.ink, in: KitPillShape())
                             .frame(minHeight: CentraidGeometry.targetMinCoarse)
                             .contentShape(Rectangle())
                     }
@@ -89,15 +127,19 @@ struct StatusLineView: View {
                 }
             }
             .modifier(KitStatusPill())
+            .offset(drag)
+            .opacity(1 - min(0.6, StatusLineDismiss.distance(drag) / 120))
+            .frame(maxWidth: .infinity)
             .padding(.horizontal, CentraidGeometry.pageMargin)
             .transition(.opacity)
+            .gesture(swipe)
+            .accessibilityAction(named: Text(KitWords.DISMISS)) { dismiss() }
         }
     }
 }
 
-/// THE ONE STATUS LINE'S SHAPE (#1173): a single pill on the card colour with a hairline edge,
-/// docked above the band. It casts no shadow: only floating glass does. State is a sentence in
-/// the pill, never a toast that overlays and goes.
+/// THE ONE STATUS LINE'S SHAPE (#1284): a capsule sized to its words, centred above the band, on
+/// the band's own glass plate. State is a sentence in the capsule, never a toast that overlays and goes.
 struct KitStatusPill: ViewModifier {
     func body(content: Content) -> some View {
         // THE BOARDS DRAW THE LINE AS A PILL (StatusLine, FirstImports): fully round, so a
@@ -109,8 +151,7 @@ struct KitStatusPill: ViewModifier {
             .padding(.leading, 16)
             .padding(.trailing, 6)
             .frame(minHeight: CentraidGeometry.targetMinCoarse)
-            .background(Surface.card, in: shape)
-            .overlay(shape.strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline))
+            .bandGround(shape)
             .padding(.vertical, 4)
     }
 }

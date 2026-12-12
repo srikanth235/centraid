@@ -781,89 +781,33 @@ struct NoteEditorCanvasView: View {
     }
 
     private var formattingBar: some View {
-        HStack(spacing: 0) {
-            formatButton(action: .checklist, iconKey: "ListChecks", label: KitWords.NOTE_FORMAT_CHECKLIST)
-            Spacer()
-            Menu {
-                styleItem(.heading, KitWords.NOTE_FORMAT_HEADING)
-                styleItem(.bullet, KitWords.NOTE_FORMAT_BULLET_LIST)
-                styleItem(.bold, KitWords.NOTE_FORMAT_BOLD)
-                styleItem(.italic, KitWords.NOTE_FORMAT_ITALIC)
-                styleItem(.code, KitWords.NOTE_FORMAT_CODE)
-                styleItem(.wikilink, KitWords.NOTE_FORMAT_LINK)
-            } label: {
-                Text("Aa")
-                    .kitType(.row)
-                    .foregroundStyle(Surface.ink)
-                    .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
-            }
-            .accessibilityLabel(KitWords.NOTE_FORMAT_STYLE)
-            .accessibilityIdentifier("note-format-style")
-            Spacer()
-            textKey("@", KitWords.NOTE_FORMAT_MENTION, "note-format-\(NoteMarkdownFormat.Action.mention.rawValue)") {
-                applyFormat(.mention)
-            }
-            Spacer()
-            textKey("#", KitWords.NOTE_ADD_TAG, "note-format-tag") { applyFormat(.tag) }
-            Spacer()
-            barKey("ChevronDown", KitWords.NOTE_HIDE_KEYBOARD, "note-format-hide") {
-                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        KitKeyboardToolbar(actions: Array(editor.toolbar), hideIdentifier: "note-format-hide") { action in
+            let kind = action.selectorID.split(separator: "/").last.map(String.init) ?? ""
+            if kind == "style" {
+                Menu {
+                    styleItem(.heading, KitWords.NOTE_FORMAT_HEADING)
+                    styleItem(.bullet, KitWords.NOTE_FORMAT_BULLET_LIST)
+                    styleItem(.bold, KitWords.NOTE_FORMAT_BOLD)
+                    styleItem(.italic, KitWords.NOTE_FORMAT_ITALIC)
+                    styleItem(.code, KitWords.NOTE_FORMAT_CODE)
+                    styleItem(.wikilink, KitWords.NOTE_FORMAT_LINK)
+                } label: {
+                    KitKeyboardGlyph(iconKey: action.icon)
+                }
+                .accessibilityLabel(action.label)
+                .accessibilityIdentifier("note-format-style")
+            } else if let format = NoteMarkdownFormat.Action(rawValue: kind) {
+                KitKeyboardKey(iconKey: action.icon, label: action.label, identifier: "note-format-\(format.rawValue)") {
+                    applyFormat(format)
+                }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 2)
-        .background(Surface.card, in: Capsule())
-        .overlay(Capsule().strokeBorder(Surface.border, lineWidth: 1))
-        .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
-        .padding(.horizontal, CentraidGeometry.pageMargin)
-        .padding(.vertical, 6)
-    }
-
-    private func textKey(_ glyph: String, _ label: String, _ identifier: String, press: @escaping () -> Void) -> some View {
-        Button(action: press) {
-            Text(glyph)
-                .kitType(.row)
-                .fontWeight(.semibold)
-                .foregroundStyle(Surface.ink)
-                .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-        .accessibilityIdentifier(identifier)
     }
 
     private func styleItem(_ action: NoteMarkdownFormat.Action, _ label: String) -> some View {
         Button(label) { applyFormat(action) }
             .accessibilityIdentifier("note-format-\(action.rawValue)")
     }
-
-    private func barKey(_ iconKey: String, _ label: String, _ identifier: String, press: @escaping () -> Void) -> some View {
-        Button(action: press) {
-            CentraidIconView(iconKey: iconKey, tint: Surface.ink, size: 17)
-                .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-        .accessibilityIdentifier(identifier)
-    }
-
-    private func formatButton(
-        action: NoteMarkdownFormat.Action,
-        iconKey: String,
-        label: String
-    ) -> some View {
-        Button { applyFormat(action) } label: {
-            CentraidIconView(iconKey: iconKey, tint: Surface.ink, size: 17)
-                .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-        .accessibilityIdentifier("note-format-\(action.rawValue)")
-    }
-
 
     private func applyFormat(_ action: NoteMarkdownFormat.Action) {
         guard !editor.readOnly else { return }

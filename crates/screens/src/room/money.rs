@@ -2691,14 +2691,11 @@ impl RoomScreen for TxnDetailRoom {
         if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {
             return outcome;
         }
-        if let Some(outcome) = super::attachments::handle(e, tag, input) {
-            return outcome;
-        }
         if let Some(outcome) = super::export::handle(e, tag, input) {
             return outcome;
         }
-        if let Some(kind) = tag.strip_prefix("attach:") {
-            return super::attachments::ask(kind, &self.id);
+        if let Some(outcome) = super::attachments::on(e, tag, input, &self.id) {
+            return outcome;
         }
         if tag == "share" {
             let reader = match e.door.reader() {

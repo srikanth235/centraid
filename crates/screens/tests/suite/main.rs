@@ -13,6 +13,7 @@ mod calendar_ics_import;
 mod chat_rename;
 mod chats_error;
 mod courtyard;
+mod design_rulings;
 mod docs_file_import;
 mod golden_apps;
 mod golden_notes_docs;

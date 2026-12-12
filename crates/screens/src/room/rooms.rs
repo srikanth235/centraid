@@ -1795,7 +1795,11 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
             action_label: String::new(),
             action_selector_id: String::new(),
             refused: status.refused,
-            kind: wire::StatusKind::Unspecified.into(),
+            kind: if status.refused {
+                wire::StatusKind::Unspecified.into()
+            } else {
+                wire::StatusKind::Done.into()
+            },
             icon: status_icon(&status.sentence).to_owned(),
         });
         if status.undo {
@@ -1803,9 +1807,6 @@ fn rebuild(entry: &mut Entry, door: &dyn Door) -> Result<(), Refusal> {
             if let Some(line) = room.status_line.as_mut() {
                 line.action_label = crate::strings::shared::undo_label(crate::strings::Locale::En);
                 line.action_selector_id = id;
-                if !status.refused {
-                    line.kind = wire::StatusKind::Done.into();
-                }
             }
         }
     }

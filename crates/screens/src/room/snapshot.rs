@@ -699,9 +699,6 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
             if let Some(primary) = &hero.primary {
                 action_of(out, depth + 1, "primary", primary);
             }
-            if let Some(menu) = &hero.menu {
-                menu_of(out, depth + 1, menu);
-            }
         }
         B::Section(section) => {
             out.line(
@@ -985,7 +982,14 @@ fn block_of(out: &mut Out, depth: usize, block: &wire::RoomBlock) {
         }
         B::Tags(tags) => tags_of(out, depth, tags),
         B::Actions(pills) => {
-            out.line(depth, "actions", &[("stacked", set(pills.stacked))]);
+            out.line(
+                depth,
+                "actions",
+                &[
+                    ("stacked", set(pills.stacked)),
+                    ("toolbar", set(pills.toolbar)),
+                ],
+            );
             for action in &pills.actions {
                 action_of(out, depth + 1, "pill", action);
             }

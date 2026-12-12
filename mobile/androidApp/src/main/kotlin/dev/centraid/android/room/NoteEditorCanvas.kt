@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -67,6 +68,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -88,6 +90,7 @@ import centraid.core.v1.RoomCanvasEvent
 import centraid.core.v1.RoomChange
 import centraid.core.v1.RoomChip
 import centraid.core.v1.RoomNoteEdited
+import centraid.core.v1.RoomAction
 import centraid.core.v1.RoomNoteEditor
 import centraid.core.v1.RoomTags
 import centraid.core.v1.RoomNoteMentionCandidate
@@ -475,6 +478,7 @@ internal fun NoteEditorCanvas(
         if (!editor.read_only) {
             NoteFormattingBar(
                 selectorId = selectorId,
+                actions = editor.toolbar,
                 onAction = { action ->
                     val next = applyMarkdownAction(bodyValue, action)
                     bodyValue = next
@@ -589,23 +593,15 @@ private enum class MarkdownFormatAction(val key: String, val label: String) {
 @Composable
 private fun NoteFormattingBar(
     selectorId: String,
+    actions: List<RoomAction>,
     onAction: (MarkdownFormatAction) -> Unit,
 ) {
     var styles by remember { mutableStateOf(false) }
-    val focus = LocalFocusManager.current
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)
-            .testTag("$selectorId-toolbar"),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().bandGround(RoundedCornerShape(28.dp))
-                .heightIn(min = 56.dp).padding(horizontal = 10.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            FormatIconKey("ListChecks", MarkdownFormatAction.CHECKLIST, "$selectorId-fmt-checklist", onAction)
+    KeyboardToolbar(actions, "$selectorId-fmt-hide", Modifier.testTag("$selectorId-toolbar")) { action ->
+        val kind = action.selector_id.substringAfterLast('/')
+        if (kind == "style") {
             Box {
-                IconKeyText("Aa", KitWords.NOTE_FORMAT_STYLE, "$selectorId-fmt-style") { styles = true }
+                KeyboardKey(action.icon, action.label, "$selectorId-fmt-style") { styles = true }
                 KitMenu(expanded = styles, onDismissRequest = { styles = false }) {
                     listOf(
                         MarkdownFormatAction.HEADING,
@@ -614,92 +610,72 @@ private fun NoteFormattingBar(
                         MarkdownFormatAction.ITALIC,
                         MarkdownFormatAction.CODE,
                         MarkdownFormatAction.WIKI_LINK,
-                    ).forEach { action ->
+                    ).forEach { item ->
                         KitMenuItem(
-                            text = { KitText(action.label, KitType.Row, Surface.ink) },
+                            text = { KitText(item.label, KitType.Row, Surface.ink) },
                             onClick = {
                                 styles = false
-                                onAction(action)
+                                onAction(item)
                             },
-                            modifier = Modifier.testTag("$selectorId-fmt-${action.key}"),
+                            modifier = Modifier.testTag("$selectorId-fmt-${item.key}"),
                         )
                     }
                 }
             }
-            FormatTextKey("@", MarkdownFormatAction.MENTION, "$selectorId-fmt-mention", onAction)
-            FormatTextKey("#", MarkdownFormatAction.TAG, "$selectorId-fmt-tag", onAction)
-            IconKey("KeyboardHide", KitWords.NOTE_HIDE_KEYBOARD, "$selectorId-fmt-hide", bordered = false) { focus.clearFocus() }
+        } else {
+            MarkdownFormatAction.entries.firstOrNull { it.key == kind }?.let { format ->
+                KeyboardKey(action.icon, action.label, "$selectorId-fmt-$kind") { onAction(format) }
+            }
         }
     }
 }
 
+/** THE KEYBOARD TOOLBAR every app shares (Notes and Docs' formatting keys, Reminders' add-row keys): one glass capsule of 44 dp icon keys just above the keyboard, ending with the key that hides it. The screen chooses the actions. */
 @Composable
-private fun IconKeyText(symbol: String, label: String, tag: String, onPress: () -> Unit) {
-    Box(
-        Modifier
-            .size(KitGeometry.ROW_MIN)
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(role = Role.Button, onClick = onPress)
-            .testTag(tag)
-            .semantics { contentDescription = label },
-        contentAlignment = Alignment.Center,
-    ) {
-        KitText(symbol, KitType.Row, Surface.ink)
-    }
-}
-
-@Composable
-private fun FormatTextKey(
-    symbol: String,
-    action: MarkdownFormatAction,
-    tag: String,
-    onAction: (MarkdownFormatAction) -> Unit,
-    bold: Boolean = false,
-    italic: Boolean = false,
+internal fun KeyboardToolbar(
+    actions: List<RoomAction>,
+    hideTag: String = "keyboard-hide",
+    modifier: Modifier = Modifier,
+    key: @Composable (RoomAction) -> Unit,
 ) {
-    Box(
-        Modifier
-            .size(KitGeometry.ROW_MIN)
-            .clip(RoundedCornerShape(8.dp))
-            .clickable { onAction(action) }
-            .testTag(tag)
-            .semantics {
-                role = Role.Button
-                contentDescription = action.label
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = symbol,
-            style = kitTextStyle(KitType.Row).copy(
-                fontWeight = if (bold) FontWeight.Bold else FontWeight.SemiBold,
-                fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
-            ),
-            color = Surface.ink,
-        )
+    val focus = LocalFocusManager.current
+    Column(modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().bandGround(RoundedCornerShape(28.dp))
+                .heightIn(min = 56.dp).padding(horizontal = 10.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            actions.forEach { key(it) }
+            KeyboardKey("KeyboardHide", KitWords.NOTE_HIDE_KEYBOARD, hideTag) { focus.clearFocus() }
+        }
     }
 }
 
+/** One key of the keyboard toolbar: an 18 dp glyph in a 44 dp target, in the accent when `selected`. */
 @Composable
-private fun FormatIconKey(
+internal fun KeyboardKey(
     iconKey: String,
-    action: MarkdownFormatAction,
+    label: String,
     tag: String,
-    onAction: (MarkdownFormatAction) -> Unit,
+    selected: Boolean = false,
+    enabled: Boolean = true,
+    onPress: () -> Unit,
 ) {
     Box(
         Modifier
             .size(KitGeometry.ROW_MIN)
             .clip(RoundedCornerShape(8.dp))
-            .clickable { onAction(action) }
+            .clickable(enabled = enabled, onClick = onPress)
             .testTag(tag)
             .semantics {
                 role = Role.Button
-                contentDescription = action.label
+                contentDescription = label
+                this.selected = selected
             },
         contentAlignment = Alignment.Center,
     ) {
-        CentraidIcon(iconKey = iconKey, tint = Surface.ink, size = 18.dp)
+        CentraidIcon(iconKey = iconKey, tint = if (selected) appAccent().fill else Surface.ink, size = 18.dp)
     }
 }
 

@@ -131,6 +131,7 @@ import dev.centraid.android.kit.SecureWindow
 import dev.centraid.android.kit.SheetRoom
 import dev.centraid.android.kit.StageKey
 import dev.centraid.android.kit.StateColor
+import dev.centraid.android.kit.UndoPill
 import dev.centraid.android.kit.Surface
 import dev.centraid.android.kit.appAccent
 import dev.centraid.android.kit.bandFloor
@@ -250,7 +251,10 @@ private fun RoomStandardLayout(
     val photoDate = remember(room.key) { mutableStateOf("") }
     val photoLibrary = room.ready?.blocks?.firstOrNull()?.photo_grid?.let { it.library && it.viewer == null } == true
     val readyBlocks = room.ready?.blocks.orEmpty()
-    val capturing = readyBlocks.any { it.section?.selector_id == "section/capture" }
+    val capturing = readyBlocks.any { top ->
+        top.section?.blocks?.any { it.form?.fields?.firstOrNull()?.info_selector_id == "capture/info" } == true ||
+            top.form?.fields?.firstOrNull()?.info_selector_id == "capture/info"
+    }
     val hasWidgets = remember(readyBlocks) { readyBlocks.any { it.widgets != null } }
     val search = room.search?.takeIf { it.open_ }
     val recents = search?.recent.orEmpty()
@@ -892,7 +896,7 @@ private fun RoomKeyButton(key: RoomKey, onTap: (String) -> Unit) {
     val ink = appAccent("")
     val overMedia = LocalOverMedia.current
     Box {
-        if (overMedia && key.role != RoomKeyRole.ROOM_KEY_ROLE_ADD) {
+        if (key.role == RoomKeyRole.ROOM_KEY_ROLE_WORD || (overMedia && key.role != RoomKeyRole.ROOM_KEY_ROLE_ADD)) {
             Box(
                 Modifier
                     .heightIn(min = KitGeometry.ROW_MIN)
@@ -908,7 +912,7 @@ private fun RoomKeyButton(key: RoomKey, onTap: (String) -> Unit) {
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                if (key.role == RoomKeyRole.ROOM_KEY_ROLE_VERB) {
+                if (key.role == RoomKeyRole.ROOM_KEY_ROLE_VERB || key.role == RoomKeyRole.ROOM_KEY_ROLE_WORD) {
                     KitText(key.label, KitType.Row, Surface.ink)
                 } else {
                     CentraidIcon(key.icon.ifEmpty { "MoreHoriz" }, tint = Surface.ink, size = 18.dp)
@@ -1137,12 +1141,9 @@ internal fun RoomStatusLineSlot(
     if (line.sentence.isEmpty()) return
     val shown = rememberStatusLineShown(line.sentence, line.action_label, line.kind, line.seq)
     AnimatedVisibility(visible = shown, exit = fadeOut()) {
+    Box(modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER), contentAlignment = Alignment.Center) {
     Row(
-        modifier
-            .fillMaxWidth()
-            .padding(horizontal = KitGeometry.GUTTER)
-            .kitStatusPill()
-            .testTag("room-status-line"),
+        Modifier.kitStatusPill().testTag("room-status-line"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (line.icon.isNotEmpty()) {
@@ -1152,21 +1153,11 @@ internal fun RoomStatusLineSlot(
             line.sentence,
             KitType.Row,
             if (line.refused) StateColor.Red.text else Surface.ink,
-            modifier = Modifier.weight(1f),
         )
         if (line.action_label.isNotEmpty() && line.action_selector_id.isNotEmpty()) {
-            Text(
-                line.action_label,
-                style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
-                color = Surface.ink,
-                modifier = Modifier
-                    .heightIn(min = KitGeometry.ROW_MIN)
-                    .clickable { onTap(line.action_selector_id) }
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
-                    .testTag(line.action_selector_id)
-                    .semantics { role = Role.Button },
-            )
+            UndoPill(line.action_label, { onTap(line.action_selector_id) }, line.action_selector_id)
         }
+    }
     }
     }
 }

@@ -197,7 +197,7 @@ final class AccessibilityAuditTests: XCTestCase {
                 audit(app, mode: mode, screen: "\(root.name) Add")
                 if root.name == "Reminders" {
                     XCTAssertTrue(
-                        waitUntil(timeout: 5) { !app.keyboards.firstMatch.exists },
+                        waitUntil(timeout: 5) { !self.keyboardShown(app) },
                         "Reminders Add: auditing the relaid-out inline form does not reopen the dismissed keyboard"
                     )
                 }
@@ -241,12 +241,19 @@ final class AccessibilityAuditTests: XCTestCase {
         settle(mode: mode)
     }
 
+    /// A simulator with a hardware keyboard keeps a `keyboards` element whose frame sits below the
+    /// screen; only a keyboard drawn on the screen is one to dismiss.
+    @MainActor private func keyboardShown(_ app: XCUIApplication) -> Bool {
+        let keyboard = app.keyboards.firstMatch
+        return keyboard.exists && keyboard.frame.minY < app.frame.maxY
+    }
+
     /// The Add-room tour audits the form itself, not iOS's keyboard suggestion strip. A downward
     /// scroll is the normal ScrollView keyboard-dismiss interaction; keep the form open and its
     /// Save/Cancel controls present so the audit still covers the complete app surface.
     @MainActor private func dismissKeyboardBeforeFormAudit(_ app: XCUIApplication, screen: String) {
         let keyboard = app.keyboards.firstMatch
-        guard keyboard.exists else { return }
+        guard keyboardShown(app) else { return }
         if screen == "Notes Add" {
             let title = app.el("editor-title")
             // The body is the text view (`editor-body`) while it is edited and the rendered note
@@ -259,16 +266,10 @@ final class AccessibilityAuditTests: XCTestCase {
             XCTAssertTrue(body().exists, "Notes Add: the editor body is open")
             let originalTitle = title.value as? String
             let originalBody = body().value as? String
-            let scroll = formScrollView(
-                app,
-                containing: "editor-title",
-                field: title,
-                keyboard: keyboard,
-                screen: "Notes Add"
-            )
-            guard let scroll else { return }
-            dragScrollToDismissKeyboard(app, scroll: scroll, field: title, keyboard: keyboard, screen: "Notes Add")
-            XCTAssertTrue(waitUntil(timeout: 5) { !keyboard.exists }, "Notes Add: scrolling dismisses the keyboard")
+            let hide = app.el("note-format-hide")
+            XCTAssertTrue(hide.exists && hide.label == "Hide keyboard", "Notes Add: the keyboard toolbar ends with its labelled hide key")
+            hide.tap()
+            XCTAssertTrue(waitUntil(timeout: 5) { !self.keyboardShown(app) }, "Notes Add: the hide key dismisses the keyboard")
             XCTAssertTrue(title.exists && body().exists, "Notes Add: the same autosave editor remains open")
             XCTAssertEqual(title.value as? String, originalTitle, "Notes Add: keyboard dismissal preserves the title")
             XCTAssertEqual(body().value as? String, originalBody, "Notes Add: keyboard dismissal preserves the body")
@@ -284,19 +285,29 @@ final class AccessibilityAuditTests: XCTestCase {
         let primaryField = app.el(fieldIdentifier)
         XCTAssertTrue(primaryField.exists, "\(screen): the intended Add form is open")
         let originalValue = primaryField.value as? String
-        let scroll = formScrollView(
-            app,
-            containing: fieldIdentifier,
-            field: primaryField,
-            keyboard: keyboard,
-            screen: screen
-        )
-        guard let scroll else { return }
-        dragScrollToDismissKeyboard(app, scroll: scroll, field: primaryField, keyboard: keyboard, screen: screen)
-        XCTAssertTrue(
-            waitUntil(timeout: 5) { !keyboard.exists },
-            "\(screen): scrolling the open form dismisses the keyboard before auditing app content"
-        )
+        if screen == "Reminders Add" {
+            let hide = app.el("keyboard-hide")
+            XCTAssertTrue(hide.exists && hide.label == "Hide keyboard", "Reminders Add: the keyboard toolbar ends with its labelled hide key")
+            hide.tap()
+            XCTAssertTrue(
+                waitUntil(timeout: 5) { !self.keyboardShown(app) },
+                "Reminders Add: the hide key dismisses the keyboard before auditing app content"
+            )
+        } else {
+            let scroll = formScrollView(
+                app,
+                containing: fieldIdentifier,
+                field: primaryField,
+                keyboard: keyboard,
+                screen: screen
+            )
+            guard let scroll else { return }
+            dragScrollToDismissKeyboard(app, scroll: scroll, field: primaryField, keyboard: keyboard, screen: screen)
+            XCTAssertTrue(
+                waitUntil(timeout: 5) { !self.keyboardShown(app) },
+                "\(screen): scrolling the open form dismisses the keyboard before auditing app content"
+            )
+        }
         XCTAssertTrue(primaryField.exists, "\(screen): the intended Add form remains open")
         XCTAssertEqual(primaryField.value as? String, originalValue, "\(screen): keyboard dismissal leaves the draft unchanged")
         if screen == "Reminders Add" {
@@ -521,6 +532,11 @@ final class AccessibilityAuditTests: XCTestCase {
         func whole(_ element: XCUIElement) -> Bool {
             element.exists && !element.frame.isEmpty && viewport.contains(element.frame) && app.hittable(element)
         }
+        func wholeTail() -> Bool {
+            let row = app.el("more/trash")
+            return whole(row) && tailTitle.exists && tailDetail.exists
+                && viewport.contains(tailTitle.frame) && viewport.contains(tailDetail.frame)
+        }
         func capture(_ position: Int) {
             let name = "\(mode)-\(screen)-More-scroll-\(String(format: "%02d", position))"
             let screenshot = app.screenshot()
@@ -556,14 +572,14 @@ final class AccessibilityAuditTests: XCTestCase {
             XCTAssertEqual(controlState(), originalControls, "scrolling leaves every More action unchanged")
         }
         capture(0)
-        while !(whole(tailTitle) && whole(tailDetail)), swipes < maximumSwipes {
+        while !wholeTail(), swipes < maximumSwipes {
             start.press(forDuration: 0.05, thenDragTo: end)
             swipes += 1
             _ = waitForStableHierarchy(app)
             capture(swipes)
         }
         XCTAssertTrue(
-            whole(tailTitle) && whole(tailDetail),
+            wholeTail(),
             "\(screen) More scroll proof reaches the whole final Trash row within \(maximumSwipes) row-bounded swipes"
         )
     }
