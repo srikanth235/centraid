@@ -5,7 +5,10 @@ room pushed_page key="chat/43268b44-6247-7599-853a-b80cfff7a81f"
       menu #thread/menu
         section
           item "Rename" #menu/rename
+          item "Pin" #menu/pin
+          item "Archive" #menu/archive
           item "Move to trash" destructive #menu/trash
+  search placeholder="Find in loaded messages" #search
   ready
     chat_thread
       setup checking "Checking this phone" body="Looking at memory and free space for the model."

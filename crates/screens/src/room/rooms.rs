@@ -377,8 +377,12 @@ impl Rooms {
                 .origin_for_chat(&source.screen.key(), &source.handlers);
         }
         if let Some((term, private)) = term {
-            ui.set_term(term);
-            ui.search_private = private;
+            if key == super::chat::FORK {
+                ui.fields.get_or(super::chat_live::DRAFT, term);
+            } else {
+                ui.set_term(term);
+                ui.search_private = private;
+            }
         }
         let mut entry = Entry {
             id,
@@ -777,6 +781,14 @@ impl Rooms {
                     opened
                 }
             }
+            Nav::ChatDraft(draft) => self.open_with_term(
+                door,
+                super::chat::FORK,
+                tab,
+                false,
+                Some((&draft, true)),
+                None,
+            )?,
             Nav::Ask(question) => self.open_with_term(
                 door,
                 super::chat::CHAT,

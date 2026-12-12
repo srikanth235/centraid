@@ -1,4 +1,52 @@
+import AVFoundation
+import Observation
 import SwiftUI
+
+@MainActor
+@Observable
+private final class ChatReader: NSObject, AVSpeechSynthesizerDelegate {
+    private let speaker = AVSpeechSynthesizer()
+    private var active: AVSpeechUtterance?
+    private(set) var key: String?
+
+    override init() {
+        super.init()
+        speaker.delegate = self
+    }
+
+    func toggle(_ message: Centraid_Core_V1_RoomChatMessage) {
+        let wasReading = key == message.key
+        stop()
+        guard !wasReading else { return }
+        let utterance = AVSpeechUtterance(string: message.text)
+        key = message.key
+        active = utterance
+        speaker.speak(utterance)
+    }
+
+    func stop() {
+        key = nil
+        active = nil
+        speaker.stopSpeaking(at: .immediate)
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        finished(ObjectIdentifier(utterance))
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        finished(ObjectIdentifier(utterance))
+    }
+
+    private nonisolated func finished(_ id: ObjectIdentifier) {
+        Task { @MainActor [weak self] in
+            guard let self, let current = self.active, ObjectIdentifier(current) == id else { return }
+            self.active = nil
+            self.key = nil
+        }
+    }
+}
+
 
 /// Chat's conversation (`PartChatThread`, `Chat*` boards): the member's words in ink bubbles, the
 /// answers as prose that grows while it streams, item and change cards, the model's setup while it
@@ -13,6 +61,8 @@ struct RoomChatThreadBlock: View {
     @State private var atBottom = true
     @State private var viewportHeight: CGFloat = 0
     @State private var dictation = ChatDictation()
+    @State private var reader = ChatReader()
+    @Environment(\.scenePhase) private var phase
 
     private static let bottomID = "chat-bottom"
     private static let scrollSpace = "chat-scroll"
@@ -34,6 +84,9 @@ struct RoomChatThreadBlock: View {
                         Text(thread.intro)
                             .kitScaledFont(15)
                             .foregroundStyle(Surface.meta)
+                    }
+                    if thread.hasEarlier {
+                        replyChips([thread.earlier])
                     }
                     ForEach(thread.messages, id: \.key) { message in
                         messageView(message)
@@ -66,13 +119,21 @@ struct RoomChatThreadBlock: View {
             .onChange(of: thread.messages.last?.text) { _, _ in
                 if atBottom { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
             }
-            .onChange(of: thread.messages.count) { _, _ in
+            .onChange(of: thread.messages.last?.key) { _, _ in
                 withAnimation { proxy.scrollTo(Self.bottomID, anchor: .bottom) }
+            }
+            .onChange(of: thread.messages.first?.key) { previous, _ in
+                if let previous, thread.messages.contains(where: { $0.key == previous }) {
+                    proxy.scrollTo(previous, anchor: .top)
+                }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 foot(proxy)
             }
         }
+        .onDisappear { reader.stop() }
+        .onChange(of: phase) { _, phase in if phase != .active { reader.stop() } }
+        .onChange(of: dictation.listening) { _, listening in if listening { reader.stop() } }
         .onAppear { draft = thread.composer.draft.value }
         .onChange(of: thread.composer.draft.value) { _, remote in adoptDraft(remote) }
         .onChange(of: thread.composer.draft.acceptedSeq) { _, _ in adoptDraft(thread.composer.draft.value) }
@@ -223,6 +284,7 @@ struct RoomChatThreadBlock: View {
                 dictate: composer.dictateLabel
             ),
             enabled: composer.enabled,
+            hasAttachment: !composer.attachments.isEmpty,
             streaming: composer.streaming || dictation.listening,
             note: composer.note,
             onSend: { onTap(composer.sendSelectorID) },
@@ -266,7 +328,44 @@ struct RoomChatThreadBlock: View {
                     .transition(.opacity)
                     .accessibilityHidden(true)
             }
-            if !message.text.isEmpty {
+            if !message.parts.isEmpty {
+                ForEach(Array(message.parts.enumerated()), id: \.offset) { _, part in
+                    if part.hasCopyCode {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ScrollView(.horizontal) {
+                                Text(verbatim: part.code)
+                                    .font(.system(.body, design: .monospaced))
+                                    .textSelection(.enabled)
+                            }
+                            Button(part.copyCode.label) { onTap(part.copyCode.selectorID) }
+                                .frame(minHeight: 44)
+                                .accessibilityIdentifier(part.copyCode.selectorID)
+                        }
+                        .padding(12)
+                        .background(Surface.fill, in: RoundedRectangle(cornerRadius: 12))
+                    } else if !part.rows.isEmpty {
+                        ScrollView(.horizontal) {
+                            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
+                                ForEach(Array(part.rows.enumerated()), id: \.offset) { index, row in
+                                    GridRow {
+                                        ForEach(Array(row.cells.enumerated()), id: \.offset) { _, cell in
+                                            Text(verbatim: cell)
+                                                .kitScaledFont(15, weight: index == 0 ? .semibold : .regular)
+                                                .frame(maxWidth: 200, alignment: .leading)
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(12)
+                            .textSelection(.enabled)
+                        }
+                        .background(Surface.fill, in: RoundedRectangle(cornerRadius: 12))
+                    } else {
+                        KitRichText(lines: part.prose, onTap: onTap)
+                            .textSelection(.enabled)
+                    }
+                }
+            } else if !message.text.isEmpty {
                 Text(message.text)
                     .kitScaledFont(16)
                     .lineSpacing(6)
@@ -318,6 +417,15 @@ struct RoomChatThreadBlock: View {
                     .disabled(!action.enabled)
                     .accessibilityLabel(action.label)
                     .accessibilityIdentifier(action.selectorID)
+                }
+                if !message.readAloudLabel.isEmpty && !dictation.listening {
+                    let reading = reader.key == message.key
+                    Button { reader.toggle(message) } label: {
+                        CentraidIconView(iconKey: reading ? "Stop" : "Play", tint: Surface.meta, size: 18)
+                            .frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(reading ? message.stopReadingLabel : message.readAloudLabel)
                 }
             }
             .padding(message.mine ? .trailing : .leading, -12)

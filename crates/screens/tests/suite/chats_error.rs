@@ -93,3 +93,18 @@ fn confirm_selector(room: &wire::Room) -> String {
         })
         .expect("a confirm")
 }
+
+#[test]
+fn delete_all_includes_chats_beyond_the_single_action_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let handle = phone(dir.path(), "delete-many");
+    for i in 0..=centraid_domain::action::MAX_TARGETS {
+        saved_chat(&handle, &format!("chat-{i}"));
+    }
+    let _list = open(&handle, "chat/threads", true);
+    let sheet = open(&handle, "chat/threads/delete-all", false);
+    let confirm = confirm_selector(sheet.room.as_ref().unwrap());
+    tap(&handle, sheet.instance, &confirm);
+    let remaining = handle.with_vault(|v| Ok(v.chat_threads(1)?)).unwrap();
+    assert!(remaining.is_empty());
+}

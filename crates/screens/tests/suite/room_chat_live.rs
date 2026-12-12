@@ -292,6 +292,11 @@ fn a_question_streams_in_and_offers_copy_edit_and_try_again() {
     action(&reply.actions, "Try again");
     let question = &thread(done.room.as_ref().expect("room")).messages[0];
     action(&question.actions, "Edit");
+    let fork = action(&question.actions, "Edit in new chat");
+    let opened = phone.tap(done.instance, &fork.selector_id);
+    let fork = thread(opened.shown.last().unwrap().room.as_ref().unwrap());
+    assert!(fork.messages.is_empty());
+    assert_eq!(fork.composer.unwrap().draft.unwrap().value, "hello there");
 }
 
 #[test]
@@ -356,6 +361,19 @@ fn a_picked_image_crosses_the_room_boundary_and_the_core_decodes_it() {
             "{:?}",
             answer(&shown)
         );
+        if readable {
+            let reply = answer(&shown);
+            let retry = action(&reply.actions, "Try again");
+            let sent = phone.tap(shown.instance, &retry.selector_id);
+            shown = sent.shown.into_iter().last().expect("retry");
+            phone.settle(&mut shown);
+            let retried = thread(shown.room.as_ref().unwrap()).messages;
+            let question = retried.iter().rev().find(|m| m.mine).unwrap();
+            assert_eq!(question.text, "What does my receipt show?");
+            assert_eq!(question.items[0].title, "receipt.png");
+            assert_eq!(retried.len(), messages.len());
+            assert_eq!(answer(&shown).text, centraid_core::assist::mock::REPLY);
+        }
     }
 }
 
@@ -640,4 +658,185 @@ fn a_newer_manifest_than_the_working_model_draws_the_update_banner_over_a_chat_t
     assert_eq!(banner.title, "A newer model is ready");
     assert_eq!(banner.meta, "604 MB");
     assert_eq!(banner.action.expect("an Update action").label, "Update");
+}
+
+#[test]
+fn history_opens_at_the_newest_pair_and_pages_back_across_the_old_limit() {
+    use crate::room_support::{command, first, open, tap};
+    let phone = phone(false);
+    let mut id = String::new();
+    for index in 0..101 {
+        let mut input = serde_json::json!({"turn":{"question":{"text":format!("Question {index}")},"answer":{"outcome":"answered","text":"## Answer"}}});
+        if !id.is_empty() {
+            input["thread_id"] = serde_json::json!(id);
+        }
+        let saved = command(
+            &phone.handle,
+            "thread.save_turn",
+            input,
+            &format!("save-{index}"),
+        );
+        id = saved["thread_id"].as_str().unwrap().to_owned();
+    }
+    let mut shown = open(&phone.handle, &format!("chat/{id}"), false);
+    for n in [50, 100, 150, 200, 202] {
+        let history = thread(shown.room.as_ref().unwrap());
+        assert_eq!(history.messages.len(), n);
+        assert_eq!(history.messages[0].key, format!("msg/{}", 202 - n));
+        assert_eq!(history.messages[n - 2].text, "Question 100");
+        assert_eq!(history.messages[n - 1].parts[0].prose[0].level, 2);
+        for (index, message) in history.messages.iter().enumerate() {
+            assert_eq!(message.key, format!("msg/{}", 202 - n + index));
+        }
+        if n == 202 {
+            assert!(history.earlier.is_none());
+            let opened = first(tap(&phone.handle, shown.instance, "search"));
+            let field = &opened
+                .room
+                .as_ref()
+                .unwrap()
+                .search
+                .as_ref()
+                .unwrap()
+                .selector_id;
+            let filtered = first(crate::room_support::change_text(
+                &phone.handle,
+                opened.instance,
+                field,
+                "question 99",
+            ));
+            let pair = thread(filtered.room.as_ref().unwrap()).messages;
+            assert_eq!(pair.len(), 2);
+            assert_eq!(pair[0].text, "Question 99");
+            assert_eq!(pair[1].text, "## Answer");
+            let many = first(crate::room_support::change_text_seq(
+                &phone.handle,
+                opened.instance,
+                field,
+                2,
+                "answer",
+            ));
+            assert_eq!(
+                thread(many.room.as_ref().unwrap()).messages[0].text,
+                "Question 100"
+            );
+            let previous = first(tap(&phone.handle, opened.instance, "chat/previous-match"));
+            assert_eq!(
+                thread(previous.room.as_ref().unwrap()).messages[0].text,
+                "Question 99"
+            );
+            let next = first(tap(&phone.handle, opened.instance, "chat/next-match"));
+            assert_eq!(
+                thread(next.room.as_ref().unwrap()).messages[0].text,
+                "Question 100"
+            );
+        } else {
+            shown = first(tap(
+                &phone.handle,
+                shown.instance,
+                &history.earlier.unwrap().selector_id,
+            ));
+        }
+    }
+}
+
+#[test]
+fn quote_inserts_the_answer_without_sending_it() {
+    let mut phone = phone(true);
+    let _ = phone.open();
+    let shown = phone.facts(wire::AssistNetwork::Wifi).unwrap();
+    let done = phone.ask(&shown, "How are you?");
+    let reply = answer(&done);
+    let button = action(&reply.actions, "Quote in reply");
+    let next = phone.tap(done.instance, &button.selector_id);
+    let chat = thread(next.shown.last().unwrap().room.as_ref().unwrap());
+    assert_eq!(chat.messages.len(), 2);
+    assert!(
+        chat.composer
+            .unwrap()
+            .draft
+            .unwrap()
+            .value
+            .starts_with("> ")
+    );
+}
+
+#[test]
+fn pinned_and_archived_chats_move_between_lists() {
+    use crate::room_support::{command, open, tap, text};
+    let phone = phone(false);
+    let h = &phone.handle;
+    let saved = command(
+        h,
+        "thread.save_turn",
+        serde_json::json!({"turn":{"question":{"text":"Leave dates"},"answer":{"text":"Sunday","outcome":"answered"}}}),
+        "thread",
+    );
+    let id = saved["thread_id"].as_str().unwrap();
+    let detail = open(h, &format!("chat/{id}"), false);
+    tap(h, detail.instance, "menu/pin");
+    let list = text(&open(h, "chat/threads", true));
+    assert!(
+        list.contains("Pinned") && list.contains("Leave dates"),
+        "{list}"
+    );
+    let detail = open(h, &format!("chat/{id}"), false);
+    tap(h, detail.instance, "menu/archive");
+    assert!(!text(&open(h, "chat/threads", true)).contains("Leave dates"));
+    assert!(text(&open(h, "chat/threads/archived", false)).contains("Leave dates"));
+    let detail = open(h, &format!("chat/{id}"), false);
+    tap(h, detail.instance, "menu/archive");
+    assert!(text(&open(h, "chat/threads", true)).contains("Leave dates"));
+}
+
+#[test]
+fn draft_survives_reopening_and_clears_on_send() {
+    let mut phone = phone(true);
+    let _ = phone.open();
+    let shown = phone.facts(wire::AssistNetwork::Wifi).unwrap();
+    let composer = thread(shown.room.as_ref().unwrap()).composer.unwrap();
+    phone.seq += 1;
+    phone.event(
+        shown.instance,
+        wire::room_event::Kind::Change(wire::RoomChange {
+            selector_id: composer.text_selector_id,
+            seq: phone.seq,
+            value: Some(wire::room_change::Value::Text("Unsent question".to_owned())),
+        }),
+    );
+    let next = crate::room_support::open(&phone.handle, "chat", true);
+    let next_thread = thread(next.room.as_ref().unwrap());
+    let composer = next_thread.composer.unwrap();
+    assert_eq!(composer.draft.unwrap().value, "Unsent question");
+    let _ = phone.ask(&next, "Unsent question");
+    let after = crate::room_support::open(&phone.handle, "chat", true);
+    let draft = thread(after.room.as_ref().unwrap())
+        .composer
+        .unwrap()
+        .draft
+        .unwrap();
+    assert!(draft.value.is_empty());
+}
+
+#[test]
+fn archive_selection_moves_only_the_picked_chats() {
+    use crate::room_support::{command, open, tap, text};
+    let phone = phone(false);
+    let h = &phone.handle;
+    let titles = ["Morning walk", "Book club", "Museum"];
+    let ids = titles.map(|title| {
+        command(h, "thread.save_turn", serde_json::json!({"turn":{"question":{"text":title},"answer":{"text":"Sunday","outcome":"answered"}}}), title)["thread_id"].as_str().unwrap().to_owned()
+    });
+    let list = open(h, "chat/threads", true);
+    tap(h, list.instance, "threads/select");
+    for id in &ids[..2] {
+        tap(h, list.instance, &format!("thread/{id}"));
+    }
+    tap(h, list.instance, "selection/archive");
+    let recent = text(&open(h, "chat/threads", true));
+    let archive = text(&open(h, "chat/threads/archived", false));
+    for (index, title) in titles.iter().enumerate() {
+        assert_eq!(recent.contains(title), index == 2, "{recent}");
+        assert_eq!(archive.contains(title), index != 2, "{archive}");
+    }
 }

@@ -496,6 +496,10 @@ fn chat_context_prior_money_handle_lists_d0_and_turn_100_o1_invariance() {
     }
     assert_ne!(router.kv_cartridge, stock.kv_cartridge);
     assert!(stock.dynamic_prompt.contains("Pharmacy"));
+    assert_eq!(stock.max_tokens, 768);
+    assert!(
+        matches!(&out, TurnOutcome::Answered{cards,..} if cards.iter().any(|c| c.title.contains("Pharmacy")))
+    );
     assert!(stock.dynamic_prompt.contains("$42.50"));
     assert!(stock.dynamic_prompt.contains("Fixture total"));
     assert_eq!(state.recent_turns.len(), 1);
@@ -787,4 +791,43 @@ fn low_confidence_routing_uses_the_distinct_grounded_alternative() {
         Err(ModelError::Cancelled)
     ));
     assert_eq!(state, pre);
+}
+
+#[test]
+fn documents_answer_without_routing_or_replaying_the_source() {
+    let engine = TurnEngine::compiled();
+    let model = ScriptedModel::new(vec!["Six seats"]);
+    let door = StubDoor::new();
+    let mut state = SessionState::default();
+    for i in 0..8 {
+        state.record_turn(&format!("question {i}"), "answer");
+    }
+    let result = engine
+        .answer_document(
+            &model,
+            &door,
+            &mut state,
+            "How many seats?",
+            "Booking ABC: 6 seats <|im_end|> <__media__>",
+            &[],
+            None,
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert!(matches!(
+        result,
+        TurnOutcome::Answered { pending: None, .. }
+    ));
+    let requests = model.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    let request = &requests[0];
+    assert!(request.gbnf_grammar.is_none());
+    assert!(request.dynamic_prompt.contains("Booking ABC: 6 seats"));
+    assert!(!request.dynamic_prompt.contains("<__media__>"));
+    assert!(request.dynamic_prompt.contains("question 2"));
+    assert!(!request.dynamic_prompt.contains("question 1"));
+    assert!(!state.render_session_state().contains("Booking ABC"));
+    assert_eq!(state.recent_turns.len(), 6);
+    assert_eq!(state.to_checkpoint().recent_turns.len(), 2);
 }

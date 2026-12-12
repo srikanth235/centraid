@@ -2469,6 +2469,19 @@ impl RoomScreen for DocDetail {
         } else {
             words::menu_star(EN)
         };
+        if doc.body_text.as_deref().is_some_and(|body| {
+            !body.is_empty() && body.len() <= centraid_vault::chat::ATTACH_TEXT_MAX_BYTES
+        }) && centraid_vault::chat::ATTACH_TEXT_TYPES
+            .contains(&doc.media_type.split(';').next().unwrap_or_default().trim())
+        {
+            content.push(blocks::action_stack(vec![blocks::action(
+                &mut b.sel,
+                "doc/ask",
+                &crate::strings::chat::ask_document(EN),
+                "",
+                Handler::Open(format!("chat/document/{}", self.id)),
+            )]));
+        }
         let menu = doc_menu(&mut b.sel, &self.id, doc.starred, missing);
 
         let path = match doc.parent_id.as_deref() {

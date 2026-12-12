@@ -32,6 +32,7 @@ pub enum Nav {
     Stay,
     Push(String),
     Ask(String),
+    ChatDraft(String),
     Pop,
     Replace(String),
     /// The room on top is replaced by this one and nothing else changes: the rooms under it stay.

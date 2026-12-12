@@ -339,6 +339,7 @@ message RoomChatThread {
   string intro = 5;
   // The pill that scrolls back to the newest message while the member reads above it ("Latest").
   string latest_label = 6;
+  RoomAction earlier = 7;
 }
 
 message RoomChatMessage {
@@ -361,6 +362,20 @@ message RoomChatMessage {
   string notice = 10;
   // Deterministic follow-up choices, rendered after the result cards in this message.
   repeated RoomAction reply_chips = 11;
+  repeated RoomChatPart parts = 12;
+  string read_aloud_label = 13;
+  string stop_reading_label = 14;
+}
+
+message RoomChatPart {
+  repeated RoomRichLine prose = 1;
+  string code = 2;
+  RoomAction copy_code = 3;
+  repeated RoomChatRow rows = 4;
+}
+
+message RoomChatRow {
+  repeated string cells = 1;
 }
 
 enum RoomChatChangeState {

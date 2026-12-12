@@ -71,14 +71,6 @@ struct LiveTurn {
     change: Option<Change>,
 }
 
-#[derive(Clone, Debug)]
-struct Picked {
-    label: String,
-    mime: String,
-    image: Vec<u8>,
-    ocr_lines: Vec<String>,
-}
-
 /// Which earlier question an Edit or a Try again replaces.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Last {
@@ -101,13 +93,24 @@ pub(super) struct AssistChatState {
     paused: bool,
     ask_cellular: bool,
     deletes: Vec<String>,
+    pub(super) temporary: bool,
     session_id: Option<u64>,
     next_turn_id: u64,
     live_turns: Vec<LiveTurn>,
     editing: Option<Last>,
     too_long: bool,
-    picked: Option<Picked>,
+    pub(super) picked: Vec<wire::AssistAttachment>,
+    pub(super) saved_attachments: Vec<wire::AssistAttachment>,
+    pub(super) saved_image_missing: bool,
+    needs_source: bool,
+    pub(super) contextual: bool,
+    loaded_draft: bool,
+    pub(super) find_text: String,
+    pub(super) find_offset: usize,
     suggestions: Option<Vec<String>>,
+    snippets: Vec<String>,
+    quotes: Vec<String>,
+    forks: Vec<String>,
     /// Stored messages an Edit or a Try again replaced: the live turn now stands for them.
     pub(super) hidden_vault: usize,
     pub(super) thread_id: Option<String>,
@@ -194,7 +197,94 @@ fn value_json(value: &wire::Value) -> Json {
     }
 }
 
+fn is_document(attachment: &wire::AssistAttachment) -> bool {
+    matches!(
+        attachment.kind,
+        Some(wire::assist_attachment::Kind::VaultDoc(_))
+    )
+}
+
 impl AssistChatState {
+    pub(super) fn decorate(&mut self, sel: &mut Sel, messages: &mut [wire::RoomChatMessage]) {
+        self.snippets.clear();
+        self.quotes.clear();
+        self.forks.clear();
+        let ready = self.is_ready();
+        let count = messages.len();
+        for (index, message) in messages.iter_mut().enumerate() {
+            if ready
+                && !self.temporary
+                && !message.streaming
+                && !message.text.is_empty()
+                && message.change.is_none()
+                && (!message.mine || message.items.is_empty())
+            {
+                let (label, seed) = if message.mine {
+                    (words::fork_question(EN), message.text.clone())
+                } else {
+                    let quoted = message
+                        .text
+                        .lines()
+                        .map(|s| format!("> {s}"))
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    (words::fork_answer(EN), format!("{quoted}\n\n"))
+                };
+                if seed.chars().count() <= DRAFT_MAX_CHARS {
+                    message.actions.push(iconic(
+                        tag(
+                            sel,
+                            &format!("{}/fork", message.key),
+                            &label,
+                            format!("chat:fork:{}", self.forks.len()),
+                        ),
+                        "GitBranch",
+                    ));
+                    self.forks.push(seed);
+                }
+            }
+            if message.mine || message.streaming || message.text.is_empty() {
+                continue;
+            }
+            if message.change.is_none() {
+                message.read_aloud_label = words::read_aloud(EN);
+                message.stop_reading_label = words::stop_reading(EN);
+            }
+            let key = &message.key;
+            message.parts = super::chat_text::parts(sel, key, &message.text, &mut self.snippets);
+            if !ready {
+                continue;
+            }
+            message.actions.push(iconic(
+                tag(
+                    sel,
+                    &format!("{key}/quote"),
+                    &words::quote(EN),
+                    format!("chat:quote:{}", self.quotes.len()),
+                ),
+                "MessageCircle",
+            ));
+            self.quotes.push(message.text.clone());
+            if index + 1 == count
+                && message.change.is_none()
+                && message.reply_chips.is_empty()
+                && message.text.chars().count() >= 400
+            {
+                for (kind, label) in [
+                    ("continue", words::continue_answer(EN)),
+                    ("shorter", words::shorter(EN)),
+                ] {
+                    message.reply_chips.push(tag(
+                        sel,
+                        &format!("{key}/{kind}"),
+                        &label,
+                        format!("chat:refine:{kind}"),
+                    ));
+                }
+            }
+        }
+    }
+
     pub(super) fn is_ready(&self) -> bool {
         self.plan.as_ref().is_some_and(|p| p.mock) || self.load == Some(engine(Engine::Ready))
     }
@@ -577,6 +667,29 @@ impl AssistChatState {
         })
     }
 
+    fn draft_key(&self, door: &dyn Door) -> Option<String> {
+        if self.temporary || self.contextual || self.editing.is_some() {
+            return None;
+        }
+        let vault = door.vault_id();
+        let thread = self.thread_id.as_deref().unwrap_or("new");
+        (!vault.is_empty()).then(|| format!("draft.{vault}.chat.{thread}"))
+    }
+
+    fn save_draft(&self, door: &dyn Door, text: &str) -> Outcome {
+        if let Some(key) = self.draft_key(door) {
+            let result = if text.is_empty() {
+                door.device_delete(&key)
+            } else {
+                door.device_put(&key, &serde_json::json!({"v":1,"text":text}).to_string())
+            };
+            if result.is_err() {
+                return Outcome::refuse(&words::draft_failed(EN));
+            }
+        }
+        Outcome::default()
+    }
+
     pub(super) fn composer(
         &mut self,
         sel: &mut Sel,
@@ -588,9 +701,20 @@ impl AssistChatState {
             return None;
         }
         let photos = self.vision_ready || self.plan.as_ref().is_some_and(|p| p.mock);
+        if !self.loaded_draft {
+            self.loaded_draft = true;
+            if let Some(key) = self.draft_key(door)
+                && let Some(raw) = door.device_get(&key)
+                && let Ok(value) = serde_json::from_str::<Json>(&raw)
+                && let Some(text) = value.get("text").and_then(Json::as_str)
+                && text.chars().count() <= DRAFT_MAX_CHARS
+            {
+                fields.get_or(DRAFT, text);
+            }
+        }
         let (text_selector_id, draft) = draft(sel, fields);
         let streaming = self.streaming();
-        let suggestions = if empty_thread && !streaming {
+        let suggestions = if empty_thread && !streaming && self.picked.is_empty() {
             self.suggestions(door)
                 .to_vec()
                 .iter()
@@ -609,23 +733,28 @@ impl AssistChatState {
         };
         let attachments = self
             .picked
-            .as_ref()
-            .map(|p| {
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
                 let mut chip = blocks::chip(&p.label, wire::RoomTone::Neutral);
                 chip.remove_selector_id = sel.on(
-                    "composer/attachment/remove",
-                    Handler::Tag("chat:unattach".to_owned()),
+                    format!("composer/attachment/{i}/remove"),
+                    Handler::Tag(format!("chat:unattach:{i}")),
                 );
-                vec![chip]
+                chip
             })
-            .unwrap_or_default();
+            .collect();
         Some(wire::RoomChatComposer {
             placeholder: words::composer_placeholder(EN),
             attach_label: words::composer_attach(EN),
             send_label: words::composer_send(EN),
-            enabled: !streaming,
-            note: if self.too_long {
+            enabled: true,
+            note: if self.needs_source {
+                words::reattach(EN)
+            } else if self.too_long {
                 words::too_long(EN)
+            } else if self.temporary {
+                words::temporary_notice(EN)
             } else {
                 String::new()
             },
@@ -677,7 +806,7 @@ impl AssistChatState {
                 ),
                 "Copy",
             )];
-            if is_newest {
+            if is_newest && turn.change.is_none() {
                 q_actions.push(iconic(
                     tag(
                         sel,
@@ -697,7 +826,11 @@ impl AssistChatState {
                     .iter()
                     .map(|attachment| wire::RoomChatItem {
                         title: attachment.label.clone(),
-                        meta: words::image_attachment(EN),
+                        meta: if is_document(attachment) {
+                            words::document_attachment(EN)
+                        } else {
+                            words::image_attachment(EN)
+                        },
                         ..Default::default()
                     })
                     .collect(),
@@ -817,7 +950,7 @@ impl AssistChatState {
                     "Copy",
                 ));
             }
-            if is_newest {
+            if is_newest && turn.change.is_none() {
                 message.actions.push(iconic(
                     tag(
                         sel,
@@ -866,8 +999,17 @@ impl AssistChatState {
             return None;
         }
         if let Some(K::Saved(saved)) = &event.kind {
+            let pending = e.ui.fields.value(DRAFT).unwrap_or_default();
+            let move_draft = self.thread_id.is_none() && !pending.is_empty();
+            if move_draft {
+                let _ = self.save_draft(e.door, "");
+            }
             self.thread_id = Some(saved.thread_id.clone());
-            return Some(Outcome::default());
+            return Some(if move_draft {
+                self.save_draft(e.door, pending)
+            } else {
+                Outcome::default()
+            });
         }
         let turn = self.turn_mut(event.turn_id)?;
         match event.kind.as_ref()? {
@@ -923,33 +1065,19 @@ impl AssistChatState {
         turn.activity.clear();
         match reason {
             R::Cancelled => turn.end = End::Stopped,
-            R::TooLong => {
-                let question = turn.question.clone();
-                self.live_turns.retain(|t| t.turn_id != turn_id);
-                self.too_long = true;
-                set_draft(fields, &question);
-                return Some(Outcome::default());
-            }
-            R::ModelAbsent => {
-                let question = turn.question.clone();
-                let picked = turn.attachments.first().and_then(|attachment| {
-                    let wire::assist_attachment::Kind::ImageBytes(image) =
-                        attachment.kind.as_ref()?
-                    else {
-                        return None;
-                    };
-                    Some(Picked {
-                        label: attachment.label.clone(),
-                        mime: image.mime.clone(),
-                        image: image.content.clone(),
-                        ocr_lines: attachment.ocr_lines.clone(),
-                    })
-                });
-                self.live_turns.retain(|t| t.turn_id != turn_id);
-                set_draft(fields, &question);
-                self.picked = picked;
-                self.plan = None;
-                self.load = None;
+            R::TooLong | R::ModelAbsent => {
+                turn.end = End::Failed;
+                if fields.value(DRAFT).unwrap_or_default().is_empty() && self.picked.is_empty() {
+                    if let Some(failed) = self.live_turns.pop() {
+                        set_draft(fields, &failed.question);
+                        self.picked = failed.attachments;
+                    }
+                    self.too_long = reason == R::TooLong;
+                }
+                if reason == R::ModelAbsent {
+                    self.plan = None;
+                    self.load = None;
+                }
             }
             R::VisionAbsent => {
                 turn.end = End::Failed;
@@ -1137,6 +1265,7 @@ impl AssistChatState {
             wire::assist_request::Kind::Start(wire::AssistStartRequest {
                 app: String::new(),
                 thread_id: thread_id.unwrap_or_default().to_owned(),
+                temporary: self.temporary,
             }),
         );
         if let Some(wire::assist_response::Kind::Started(started)) = resp {
@@ -1163,7 +1292,12 @@ impl AssistChatState {
         for previous in &mut self.live_turns {
             if previous.turn_id.saturating_add(2) <= turn_id {
                 for attachment in &mut previous.attachments {
-                    attachment.kind = None;
+                    if matches!(
+                        attachment.kind,
+                        Some(wire::assist_attachment::Kind::ImageBytes(_))
+                    ) {
+                        attachment.kind = None;
+                    }
                     attachment.ocr_lines.clear();
                 }
             }
@@ -1217,22 +1351,6 @@ impl AssistChatState {
         }
     }
 
-    fn attachments(&mut self) -> Vec<wire::AssistAttachment> {
-        let Some(picked) = self.picked.take() else {
-            return Vec::new();
-        };
-        vec![wire::AssistAttachment {
-            kind: Some(wire::assist_attachment::Kind::ImageBytes(
-                wire::AssistImageBytes {
-                    content: picked.image,
-                    mime: picked.mime,
-                },
-            )),
-            label: picked.label,
-            ocr_lines: picked.ocr_lines,
-        }]
-    }
-
     /// An event of the chat's own. `vault_last` is the newest stored question, for a reopened
     /// thread whose last turn an Edit or a Try again replaces.
     #[allow(clippy::too_many_lines)]
@@ -1245,6 +1363,62 @@ impl AssistChatState {
         input: &Input,
     ) -> Option<Outcome> {
         let door = e.door;
+        if tag == DRAFT && matches!(input, Input::Text(_)) {
+            return Some(self.save_draft(door, e.ui.fields.value(DRAFT).unwrap_or_default()));
+        }
+        if let Some(index) = tag.strip_prefix("chat:fork:") {
+            let seed = self.forks.get(index.parse::<usize>().ok()?)?;
+            return Some(Outcome {
+                nav: super::screen::Nav::ChatDraft(seed.clone()),
+                ..Default::default()
+            });
+        }
+        if let Some(index) = tag.strip_prefix("chat:snippet:") {
+            return Some(copy(self.snippets.get(index.parse::<usize>().ok()?)?));
+        }
+        if let Some(index) = tag.strip_prefix("chat:quote:") {
+            let quote = self.quotes.get(index.parse::<usize>().ok()?)?;
+            let current = e.ui.fields.value(DRAFT).unwrap_or_default();
+            let quoted = quote
+                .lines()
+                .map(|line| format!("> {line}"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let draft = format!("{quoted}\n\n{current}");
+            if draft.chars().count() > DRAFT_MAX_CHARS {
+                return Some(Outcome::refuse(&words::draft_full(EN)));
+            }
+            set_draft(&mut e.ui.fields, &draft);
+            return Some(self.save_draft(door, &draft));
+        }
+        if let Some(kind) = tag.strip_prefix("chat:refine:") {
+            let request = if kind == "continue" {
+                words::continue_answer(EN)
+            } else {
+                words::shorter(EN)
+            };
+            let current = e.ui.fields.value(DRAFT).unwrap_or_default();
+            if current.is_empty() {
+                set_draft(&mut e.ui.fields, &request);
+                return Some(self.save_draft(door, &request));
+            }
+            return Some(Outcome::default());
+        }
+        if let Some(index) = tag
+            .strip_prefix("chat:unattach:")
+            .and_then(|s| s.parse::<usize>().ok())
+        {
+            if index < self.picked.len() {
+                let removed = self.picked.remove(index);
+                if self.editing == Some(Last::Vault)
+                    && self.saved_image_missing
+                    && !is_document(&removed)
+                {
+                    self.needs_source = true;
+                }
+            }
+            return Some(Outcome::default());
+        }
         if let Some(generation) = tag.strip_prefix("chat:download:")
             && let Ok(generation) = generation.parse::<u64>()
         {
@@ -1353,20 +1527,22 @@ impl AssistChatState {
                     && !item.chat_image.is_empty()
                     && item.chat_image.len() <= 1024 * 1024
                 {
-                    self.picked = Some(Picked {
+                    self.picked.retain(is_document);
+                    self.needs_source = false;
+                    self.picked.push(wire::AssistAttachment {
                         label: item.name.clone(),
-                        mime: item.media_type.clone(),
-                        image: item.chat_image.clone(),
                         ocr_lines: item.ocr_lines.clone(),
+                        kind: Some(wire::assist_attachment::Kind::ImageBytes(
+                            wire::AssistImageBytes {
+                                mime: item.media_type.clone(),
+                                content: item.chat_image.clone(),
+                            },
+                        )),
                     });
                 } else if matches!(input, Input::Effect(result) if matches!(result.outcome, Some(wire::shell_effect_result::Outcome::Failed(_) | wire::shell_effect_result::Outcome::Picked(_))))
                 {
                     return Some(Outcome::refuse(&words::photo_unreadable(EN)));
                 }
-                return Some(Outcome::default());
-            }
-            "chat:unattach" => {
-                self.picked = None;
                 return Some(Outcome::default());
             }
             "chat:stop" => {
@@ -1382,6 +1558,8 @@ impl AssistChatState {
             }
             "chat:edit:cancel" => {
                 self.editing = None;
+                self.picked.clear();
+                self.needs_source = false;
                 set_draft(&mut e.ui.fields, "");
                 return Some(Outcome::default());
             }
@@ -1395,11 +1573,21 @@ impl AssistChatState {
                         .unwrap_or_default()
                         .trim()
                         .to_owned();
-                if text.is_empty() {
-                    return Some(Outcome::default());
+                if self.needs_source {
+                    return Some(Outcome::refuse(&words::reattach(EN)));
                 }
+                let text = if !text.is_empty() {
+                    text
+                } else if self.picked.iter().any(is_document) {
+                    words::summarize_document(EN)
+                } else if !self.picked.is_empty() {
+                    words::describe_image(EN)
+                } else {
+                    return Some(Outcome::default());
+                };
+                let _ = self.save_draft(door, "");
                 set_draft(&mut e.ui.fields, "");
-                let attachments = self.attachments();
+                let attachments = std::mem::take(&mut self.picked);
                 let regenerate = match self.editing.take() {
                     Some(last) => {
                         self.drop_last(&last);
@@ -1436,6 +1624,13 @@ impl AssistChatState {
             };
             return Some(copy(&text));
         }
+        if (tag.starts_with("chat:edit:") || tag.starts_with("chat:retry:"))
+            && (self.editing.is_some()
+                || !self.picked.is_empty()
+                || !e.ui.fields.value(DRAFT).unwrap_or_default().is_empty())
+        {
+            return Some(Outcome::refuse(&words::keep_draft(EN)));
+        }
         if let Some(id) = tag.strip_prefix("chat:edit:") {
             let last = match id {
                 "vault" => self.last(vault_last).filter(|(l, _)| *l == Last::Vault),
@@ -1444,6 +1639,16 @@ impl AssistChatState {
                     self.last(vault_last).filter(|(l, _)| *l == Last::Live(id))
                 }
             }?;
+            self.needs_source = last.0 == Last::Vault && self.saved_image_missing;
+            self.picked = match last.0 {
+                Last::Vault => self.saved_attachments.clone(),
+                Last::Live(id) => self
+                    .live_turns
+                    .iter()
+                    .find(|turn| turn.turn_id == id)?
+                    .attachments
+                    .clone(),
+            };
             set_draft(&mut e.ui.fields, &last.1);
             self.editing = Some(last.0);
             return Some(Outcome::default());
@@ -1467,14 +1672,17 @@ impl AssistChatState {
                     // asked again as it was; only an answered one is regenerated.
                     (turn.end == End::Answered, turn.attachments.clone())
                 }
-                Last::Vault => (true, Vec::new()),
+                Last::Vault if self.saved_image_missing => {
+                    self.editing = Some(Last::Vault);
+                    self.needs_source = true;
+                    self.picked.clone_from(&self.saved_attachments);
+                    set_draft(&mut e.ui.fields, &question);
+                    return Some(Outcome::default());
+                }
+                Last::Vault => (true, self.saved_attachments.clone()),
             };
             self.drop_last(&last);
-            let text = if regenerate {
-                String::new()
-            } else {
-                question.clone()
-            };
+            let text = question.clone();
             let outcome = self.send(
                 door,
                 thread,

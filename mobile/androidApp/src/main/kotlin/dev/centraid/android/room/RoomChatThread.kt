@@ -29,6 +29,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -42,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -90,6 +93,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import java.util.Locale
 import androidx.core.content.ContextCompat
 import dev.centraid.android.kit.ChatDictation
 
@@ -109,10 +118,34 @@ internal fun RoomChatThreadBlock(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val dictation = remember { ChatDictation(context) }
+    val reader = remember(context) { ChatReader() }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(context, lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) reader.stop()
+        }
+        lifecycle.addObserver(observer)
+        reader.start(context)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            reader.close()
+        }
+    }
+    LaunchedEffect(dictation.listening) { if (dictation.listening) reader.stop() }
     DisposableEffect(Unit) { onDispose { dictation.stop() } }
     val atBottom = scroll.value >= scroll.maxValue - 8
     val last = thread.messages.lastOrNull()
-    LaunchedEffect(thread.messages.size) { scroll.animateScrollTo(scroll.maxValue) }
+    LaunchedEffect(last?.key) { scroll.animateScrollTo(scroll.maxValue) }
+    val first = thread.messages.firstOrNull()?.key
+    var previousFirst by remember { mutableStateOf(first) }
+    var previousHeight by remember { mutableIntStateOf(0) }
+    LaunchedEffect(first, scroll.maxValue) {
+        if (previousFirst != first && thread.messages.any { it.key == previousFirst }) {
+            scroll.scrollTo((scroll.value + scroll.maxValue - previousHeight).coerceAtLeast(0))
+        }
+        previousHeight = scroll.maxValue
+        previousFirst = first
+    }
     LaunchedEffect(last?.text) { if (atBottom) scroll.scrollTo(scroll.maxValue) }
     Column(modifier.fillMaxWidth()) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -129,7 +162,8 @@ internal fun RoomChatThreadBlock(
                     thread.setup?.let { ChatSetup(it, onTap) }
                 }
                 if (thread.intro.isNotEmpty()) Text(thread.intro, color = Surface.meta, fontSize = 15.sp)
-                thread.messages.forEach { message -> ChatMessage(message, onTap) }
+                thread.earlier?.let { ChatReplyChips(listOf(it), onTap) }
+                thread.messages.forEach { message -> ChatMessage(message, onTap, reader, dictation.listening) }
             }
             if (!atBottom && thread.latest_label.isNotEmpty() && thread.messages.isNotEmpty()) {
                 Box(
@@ -307,7 +341,7 @@ private fun ChatComposer(
     onStopListening: () -> Unit,
 ) {
     val shell = appAccent("")
-    val canSend = composer.enabled && text.isNotBlank()
+    val canSend = composer.enabled && (text.isNotBlank() || composer.attachments.isNotEmpty())
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(
             Modifier
@@ -395,7 +429,7 @@ private fun RoundKey(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ChatMessage(message: RoomChatMessage, onTap: (String) -> Unit) {
+private fun ChatMessage(message: RoomChatMessage, onTap: (String) -> Unit, reader: ChatReader, listening: Boolean) {
     val shell = appAccent("")
     if (message.mine) {
         var menuOpen by remember { mutableStateOf(false) }
@@ -421,6 +455,35 @@ private fun ChatMessage(message: RoomChatMessage, onTap: (String) -> Unit) {
                         },
                     )
                 }
+            }
+        }
+    } else if (message.parts.isNotEmpty()) {
+        message.parts.forEach { part ->
+            val copy = part.copy_code
+            when {
+                copy != null -> Column(Modifier.fillMaxWidth().background(Surface.fill, RoundedCornerShape(12.dp)).padding(12.dp)) {
+                    SelectionContainer {
+                        Text(part.code, color = Surface.ink, fontFamily = FontFamily.Monospace, modifier = Modifier.horizontalScroll(rememberScrollState()))
+                    }
+                    ChatReplyChips(listOf(copy), onTap)
+                }
+                part.rows.isNotEmpty() -> SelectionContainer {
+                    Column(Modifier.horizontalScroll(rememberScrollState()).background(Surface.fill, RoundedCornerShape(12.dp)).padding(12.dp)) {
+                        part.rows.forEachIndexed { index, row ->
+                            Row {
+                                row.cells.forEach { cell ->
+                                    Text(
+                                        cell,
+                                        color = Surface.ink,
+                                        fontWeight = if (index == 0) FontWeight.SemiBold else FontWeight.Normal,
+                                        modifier = Modifier.width(148.dp).padding(6.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                else -> SelectionContainer { RoomRichText(part.prose, onTap) }
             }
         }
     } else if (message.text.isNotEmpty()) {
@@ -459,6 +522,12 @@ private fun ChatMessage(message: RoomChatMessage, onTap: (String) -> Unit) {
             Modifier.fillMaxWidth().offset(x = if (message.mine) 12.dp else (-12).dp),
             horizontalArrangement = if (message.mine) Arrangement.spacedBy(4.dp, Alignment.End) else Arrangement.spacedBy(4.dp),
         ) {
+            if (message.read_aloud_label.isNotEmpty() && reader.ready && !listening && message.text.length <= TextToSpeech.getMaxSpeechInputLength()) {
+                val reading = message.key == reader.key
+                RoundKey(if (reading) "Stop" else "Play", Surface.meta, androidx.compose.ui.graphics.Color.Transparent,
+                    if (reading) message.stop_reading_label else message.read_aloud_label,
+                    "read-" + message.key, true) { reader.toggle(message) }
+            }
             message.actions.forEach { action ->
                 Box(
                     Modifier
@@ -847,5 +916,59 @@ private fun ChatItemCard(item: RoomChatItem, onTap: (String) -> Unit) {
             }
         }
         item.secret?.let { RoomFactsBlock(RoomFacts(facts = listOf(it)), onTap) }
+    }
+}
+
+private class ChatReader {
+    private var engine: TextToSpeech? = null
+    private var serial = 0L
+    var key by mutableStateOf<String?>(null)
+        private set
+    var ready by mutableStateOf(false)
+        private set
+
+    fun start(context: android.content.Context) {
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        engine = TextToSpeech(context.applicationContext) { status ->
+            main.post {
+                val tts = engine ?: return@post
+                if (status != TextToSpeech.SUCCESS) return@post
+                val voice = tts.voices?.firstOrNull {
+                    it.locale.language == Locale.getDefault().language &&
+                        !it.isNetworkConnectionRequired && TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty()
+                } ?: return@post
+                if (tts.setVoice(voice) != TextToSpeech.SUCCESS) return@post
+                tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(id: String?) = Unit
+                    override fun onDone(id: String?) {
+                        main.post { if (id == serial.toString()) key = null }
+                    }
+                    @Deprecated("Legacy callback")
+                    override fun onError(id: String?) = onDone(id)
+                })
+                ready = true
+            }
+        }
+    }
+
+    fun toggle(message: RoomChatMessage) {
+        val same = key == message.key
+        stop()
+        if (!same && ready && engine?.speak(message.text, TextToSpeech.QUEUE_FLUSH, null, serial.toString()) == TextToSpeech.SUCCESS) {
+            key = message.key
+        }
+    }
+
+    fun stop() {
+        serial++
+        key = null
+        engine?.stop()
+    }
+
+    fun close() {
+        stop()
+        ready = false
+        engine?.shutdown()
+        engine = null
     }
 }

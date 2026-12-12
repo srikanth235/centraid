@@ -27,6 +27,8 @@ room pushed_page key="docs/doc/01900000-0000-7000-8000-000000002030"
       row #around/01900000-0000-7000-8000-000000002040 "W-2 Form.pdf" meta="Document"
       row #around/01900000-0000-7000-8000-000000002050 "Homed Receipt Capture.pdf" meta="Document"
     earlier_versions "1 earlier version" count=1 #earlier
+    actions stacked
+      pill "Ask about this document" #doc/ask
   action_bar
     key #bar/share "Share" sym="Share"
     key #bar/star "Star" sym="Star"
