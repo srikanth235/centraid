@@ -581,9 +581,7 @@ fn snippet_of(head: &str, title: &str) -> String {
                     break;
                 }
             }
-            untagged(&super::search_view::unlinked(
-                line.trim_start_matches('#').trim(),
-            ))
+            untagged(&super::search_view::unlinked(heading_text(line)))
         })
         .filter(|line| !line.is_empty())
         .find(|line| line != title.trim())
@@ -596,11 +594,35 @@ fn snippet_of(head: &str, title: &str) -> String {
 fn say_why(b: &mut Build<'_>, content: &mut [wire::RoomBlock], term: &str) {
     let hits: Vec<centraid_search::Target> = b.ui.search_hits().to_vec();
     let books = notebook_titles(b);
-    let wanted = term.trim().to_lowercase();
+    let wanted = term.trim().trim_start_matches('#').to_lowercase();
+    let by_tag = term.trim().starts_with('#');
+    let folded = centraid_vault::model::fold_label(&wanted);
     for block in content {
         let Some(wire::room_block::Kind::Section(section)) = block.kind.as_mut() else {
             continue;
         };
+        if by_tag {
+            let kept: Vec<_> = std::mem::take(&mut section.blocks)
+                .into_iter()
+                .filter(|row| {
+                    let Some(wire::room_block::Kind::Row(row)) = row.kind.as_ref() else {
+                        return true;
+                    };
+                    hits.iter()
+                        .find(|hit| hit.entity == "note" && row.selector_id.ends_with(&hit.id))
+                        .is_none_or(|hit| {
+                            b.run(&reads::NOTE_TAGS, &Args::new().text("id", &hit.id))
+                                .is_ok_and(|answer| {
+                                    answer.rows.iter().any(|tag| {
+                                        centraid_vault::model::fold_label(&tag.title)
+                                            .starts_with(&folded)
+                                    })
+                                })
+                        })
+                })
+                .collect();
+            section.blocks = kept;
+        }
         for row in &mut section.blocks {
             let Some(wire::room_block::Kind::Row(row)) = row.kind.as_mut() else {
                 continue;
@@ -626,7 +648,7 @@ fn say_why(b: &mut Build<'_>, content: &mut [wire::RoomBlock], term: &str) {
             } else if !hit.title_highlights.is_empty() {
                 row.snippet.clear();
                 row.snippet_highlights.clear();
-            } else if row.snippet.is_empty() {
+            } else if by_tag || row.snippet.is_empty() {
                 let tag = b
                     .run(&reads::NOTE_TAGS, &Args::new().text("id", &hit.id))
                     .ok()
@@ -653,6 +675,16 @@ fn say_why(b: &mut Build<'_>, content: &mut [wire::RoomBlock], term: &str) {
                 None => edited,
             };
         }
+    }
+}
+
+/// The line without a heading's hashes: `# Heading` loses them, `#tag` keeps its own.
+fn heading_text(line: &str) -> &str {
+    let hashes = line.bytes().take_while(|byte| *byte == b'#').count();
+    if (1..=6).contains(&hashes) && line[hashes..].starts_with(' ') {
+        line[hashes..].trim()
+    } else {
+        line
     }
 }
 
@@ -2174,6 +2206,14 @@ impl RoomScreen for NoteEditor {
                 base_rev = row.seq.to_string();
                 if initial_load {
                     self.expected_rev = Some(row.seq);
+                } else if !self.conflict
+                    && self.expected_rev != Some(row.seq)
+                    && self.autosave_phase != wire::RoomAutosavePhase::Refused
+                {
+                    self.title = note.title.clone();
+                    self.body = note.body.clone();
+                    self.expected_rev = Some(row.seq);
+                    self.rev += 1;
                 }
                 counts.versions = u64::try_from(row.count).unwrap_or_default();
             }
@@ -2249,7 +2289,13 @@ impl RoomScreen for NoteEditor {
         let mut suggest = self
             .trigger
             .clone()
-            .map(|(trig, query)| super::mention::sheet(b, "suggest", trig, query));
+            .map(|(trig, query)| {
+                if trig == "#" {
+                    super::mention::tag_sheet(b, query)
+                } else {
+                    super::mention::sheet(b, "suggest", trig, query)
+                }
+            });
         if let (Some(sheet), Some(own)) = (suggest.as_mut(), self.id.as_deref()) {
             sheet
                 .candidates
@@ -2504,6 +2550,21 @@ impl RoomScreen for NoteEditor {
                 return Outcome::refuse(&shared::read_failed(EN));
             };
             self.body = body;
+            self.rev += 1;
+            return self.autosave(e);
+        }
+        if let Some(label) = tag.strip_prefix("suggest-tag:") {
+            let Some((trigger, query)) = self.trigger.take() else {
+                return Outcome::refuse(&shared::read_failed(EN));
+            };
+            let needle = format!("{trigger}{query}");
+            let Some(start) = self.body.rfind(&needle) else {
+                return Outcome::refuse(&shared::read_failed(EN));
+            };
+            self.body.replace_range(
+                start..start + needle.len(),
+                &format!("#{} ", centraid_vault::commands::inline_tag::written(label)),
+            );
             self.rev += 1;
             return self.autosave(e);
         }

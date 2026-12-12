@@ -5,8 +5,12 @@
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::notes as reads;
 
+use centraid_domain::read::Args;
+use centraid_vault::model::fold_label;
+
 use super::screen::Build;
 use super::selector::Handler;
+use crate::strings::{Locale, fill, shared};
 
 pub fn candidates(b: &mut Build<'_>, query: &str) -> Result<Vec<reads::SuggestCandidate>, String> {
     match b
@@ -53,6 +57,59 @@ pub fn field_sheet_in(
         .mention_sheet(field)
         .map(|(t, q)| (t.to_owned(), q.to_owned()))?;
     Some(sheet(b, &format!("mention:{field}"), trigger, query))
+}
+
+/// The suggestion list of a `#` being typed: the tags that start with, then contain, the query,
+/// then `Create “query”` when no tag is the query itself. Each row taps `suggest-tag:{label}`.
+pub fn tag_sheet(b: &mut Build<'_>, query: String) -> wire::RoomNoteMentionSuggest {
+    let wanted = fold_label(&query);
+    let (tags, unavailable) = match b.run(&centraid_domain::apps::notes::TAGS, &Args::new()) {
+        Ok(answer) => (answer.rows, String::new()),
+        Err(_) => (Vec::new(), super::search_view::unavailable()),
+    };
+    let exact = tags.iter().any(|tag| fold_label(&tag.title) == wanted);
+    let (mut starts, mut contains) = (Vec::new(), Vec::new());
+    for tag in tags {
+        let folded = fold_label(&tag.title);
+        if folded.starts_with(&wanted) {
+            starts.push(tag.title);
+        } else if folded.contains(&wanted) {
+            contains.push(tag.title);
+        }
+    }
+    starts.extend(contains);
+    starts.truncate(8);
+    let mut candidates: Vec<wire::RoomNoteMentionCandidate> = starts
+        .into_iter()
+        .map(|title| wire::RoomNoteMentionCandidate {
+            selector_id: b.sel.on(
+                format!("suggest-tag/{title}"),
+                Handler::Tag(format!("suggest-tag:{title}")),
+            ),
+            noun: String::new(),
+            icon: "Tag".to_owned(),
+            app_key: "notes".to_owned(),
+            title,
+        })
+        .collect();
+    if !wanted.is_empty() && !exact {
+        candidates.push(wire::RoomNoteMentionCandidate {
+            selector_id: b.sel.on(
+                "suggest-tag/create",
+                Handler::Tag(format!("suggest-tag:{query}")),
+            ),
+            noun: String::new(),
+            icon: "Plus".to_owned(),
+            app_key: "notes".to_owned(),
+            title: fill(&shared::create_tag(Locale::En), &[("name", &query)]),
+        });
+    }
+    wire::RoomNoteMentionSuggest {
+        trigger: "#".to_owned(),
+        query,
+        candidates,
+        unavailable,
+    }
 }
 
 /// A sheet whose rows tap `{tag_prefix}:{id}:{title}`.

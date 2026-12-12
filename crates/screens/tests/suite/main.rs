@@ -42,6 +42,7 @@ mod room_support;
 mod rooms;
 mod runtime_navigation;
 mod search_rows;
+mod tag_picker;
 mod settings_export;
 mod shell_settings;
 mod vault_fetch_original;
