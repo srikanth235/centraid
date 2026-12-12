@@ -164,15 +164,6 @@ fn a_photo_form_is_the_photo_form_lookup() {
     );
 }
 
-#[test]
-fn a_label_colour_is_a_palette_key() {
-    let scratch = common::Scratch::empty("lookups_palette").expect("a vault");
-    let palette = words(&scratch, "SELECT code FROM vocab WHERE domain = 'palette'");
-    for color in centraid_vault::commands::tag::LABEL_COLORS {
-        assert!(palette.contains(color), "{color} is not a palette key");
-    }
-}
-
 // ---------------------------------------------------------------------------------------------
 // K1: a vault is founded with its index file
 // ---------------------------------------------------------------------------------------------

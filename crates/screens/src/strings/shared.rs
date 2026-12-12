@@ -23,6 +23,7 @@ catalog! {
     plain move_to = ("Move to", "Move to");
     plain move_to_top = ("Top level", "Top level");
     plain add_tag = ("Add a tag", "Add a tag");
+    plain tag_removed = ("Tag removed", "Tag removed");
     plain kit_add_attachment = ("Add attachment", "Add attachment");
     plain create_tag = ("Create “{name}”", "Create “{name}”");
     plain find_or_create_tag = ("Find or create a tag", "Find or create a tag");

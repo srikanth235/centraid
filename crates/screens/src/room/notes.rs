@@ -151,9 +151,6 @@ pub fn registry() -> Registry {
                         into: into.to_owned(),
                     }));
                 }
-                if let Some(id) = rest.strip_suffix("/delete") {
-                    return Some(Box::new(DeleteTagConfirm { id: id.to_owned() }));
-                }
                 if let Some(id) = rest.strip_suffix("/merge") {
                     return Some(Box::new(MergeTagPick { id: id.to_owned() }));
                 }
@@ -1600,7 +1597,10 @@ impl RoomScreen for NotebookDetail {
             .build()
     }
 
-    fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+        if let Some(id) = tag.strip_prefix("tag-delete:") {
+            return delete_tag_now(e, id, true);
+        }
         if tag.starts_with("next:") {
             self.loaded = self.loaded.saturating_add(50);
         }
@@ -2992,6 +2992,10 @@ impl RoomScreen for TagsList {
                         &tag.title,
                         Handler::Open(format!("notes/tag/{id}")),
                     )
+                    .trailing(
+                        &words::notes_count(EN, u64::try_from(tag.uses).unwrap_or(0)),
+                        wire::RoomTone::Neutral,
+                    )
                     .mark(blocks::glyph_mark("Tag", "notes"))
                     .menu(menu)
                     .into_block()
@@ -3011,9 +3015,12 @@ impl RoomScreen for TagsList {
             .build()
     }
 
-    fn on(&mut self, _e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
         if tag == "select-notes" {
             return Outcome::replace(SELECT_NOTES);
+        }
+        if let Some(id) = tag.strip_prefix("tag-delete:") {
+            return delete_tag_now(e, id, false);
         }
         Outcome::default()
     }
@@ -3024,64 +3031,48 @@ fn delete_tag(sel: &mut Sel, key: &str, id: &str) -> wire::RoomMenuItem {
         sel,
         key,
         &words::menu_delete_tag(EN),
-        Handler::Open(format!("notes/tag/{id}/delete")),
+        Handler::Tag(format!("tag-delete:{id}")),
     );
     item.destructive = true;
     item
 }
 
-/// A tag is deleted for good, never trashed, so Delete tag asks first; its notes stay.
-struct DeleteTagConfirm {
-    id: String,
-}
-
-impl RoomScreen for DeleteTagConfirm {
-    fn key(&self) -> String {
-        format!("notes/tag/{}/delete", self.id)
+/// Deleting a tag acts at once: it comes off everything that wears it, and off the notes' words,
+/// and Undo puts it all back in one step. The notes stay.
+fn delete_tag_now(e: &mut Event<'_>, id: &str, leave: bool) -> Outcome {
+    let reader = match e.door.reader() {
+        Ok(reader) => reader,
+        Err(refused) => return Outcome::refuse(&refused.0),
+    };
+    let Some(title) = reader
+        .run(&reads::TAG_BY_ID, &Args::new().text("id", id))
+        .ok()
+        .and_then(|answer| answer.rows.into_iter().next())
+        .map(|tag| tag.title)
+    else {
+        return Outcome::refuse(&words::tag_not_found(EN));
+    };
+    let Ok(worn) = reader.run(&reads::TAG_WEARERS, &Args::new().text("tag", id)) else {
+        return Outcome::refuse(&shared::read_failed(EN));
+    };
+    let ids: Vec<String> = worn.rows.into_iter().map(|row| row.id).collect();
+    if ids.len() > 200 {
+        return Outcome::refuse(&words::tag_too_widely_worn(EN));
     }
-
-    fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let title = b
-            .run(&reads::TAG_BY_ID, &Args::new().text("id", &self.id))
-            .ok()
-            .and_then(|answer| answer.rows.into_iter().next())
-            .map(|tag| tag.title)
-            .unwrap_or_default();
-        let body = fill(&words::delete_tag_body(EN), &[("title", &title)]);
-        let block = blocks::confirm(
-            &mut b.sel,
-            Confirm {
-                class: wire::RoomConfirmClass::Outlined,
-                title: &words::delete_tag_title(EN),
-                body: &body,
-                warning: "",
-                confirm_label: &words::menu_delete_tag(EN),
-                confirm: Handler::Tag("confirm".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Back,
-            },
-        );
-        room(wire::RoomKind::Sheet, &self.key())
-            .title(&words::delete_tag_title(EN))
-            .ready(vec![block])
-            .build()
-    }
-
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
-        if tag != "confirm" {
-            return Outcome::default();
-        }
-        match e
-            .door
-            .act(&Act::new("entity.purge", json!({ "id": self.id })))
-        {
-            Ok(_) => {
-                let mut out = Outcome::done(&words::tag_deleted(EN), false);
+    let act = if ids.is_empty() {
+        Act::new("entity.purge", json!({ "id": id }))
+    } else {
+        Act::new("tag.remove", json!({ "ids": ids, "label": title }))
+    };
+    match e.door.act(&act) {
+        Ok(done) => {
+            let mut out = Outcome::done(&words::tag_deleted(EN), done.undo);
+            if leave {
                 out.nav = super::screen::Nav::Replace(TAGS.to_owned());
-                out
             }
-            Err(refused) => Outcome::refuse(&refused.0),
+            out
         }
+        Err(refused) => Outcome::refuse(&refused.0),
     }
 }
 
@@ -3313,6 +3304,22 @@ impl RoomScreen for RenameForm {
                 self.error = Some(words::field_title_required(EN));
                 return Outcome::default();
             }
+            if matches!(self.what, Renamed::Tag)
+                && let Some(other) = e.door.reader().ok().and_then(|reader| {
+                    reader
+                        .run(&reads::TAGS, &Args::new())
+                        .ok()
+                        .and_then(|answer| {
+                            answer.rows.into_iter().find(|tag| {
+                                tag.id != self.id
+                                    && centraid_vault::model::fold_label(&tag.title)
+                                        == centraid_vault::model::fold_label(&name)
+                            })
+                        })
+                })
+            {
+                return Outcome::push(&format!("notes/tag/{}/merge/{}", self.id, other.id));
+            }
             let act = Act::new("entity.retitle", json!({ "id": self.id, "title": name }));
             return match e.door.act(&act) {
                 Ok(done) => {
@@ -3406,6 +3413,9 @@ impl RoomScreen for MergeTagConfirm {
             .and_then(|a| a.rows.into_iter().next())
             .map(|t| t.title)
             .unwrap_or_default();
+        let uses = b
+            .run(&reads::TAG_WEARERS, &Args::new().text("tag", &self.from))
+            .map_or(0, |a| a.rows.len() as u64);
         let into_title = b
             .run(&reads::TAG_BY_ID, &Args::new().text("id", &self.into))
             .ok()
@@ -3414,7 +3424,11 @@ impl RoomScreen for MergeTagConfirm {
             .unwrap_or_default();
         let body = fill(
             &words::merge_confirm_body(EN),
-            &[("from", &from_title), ("into", &into_title)],
+            &[
+                ("from", &from_title),
+                ("into", &into_title),
+                ("notes", &words::notes_count(EN, uses)),
+            ],
         );
         let block = blocks::confirm(
             &mut b.sel,

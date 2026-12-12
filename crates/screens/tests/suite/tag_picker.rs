@@ -140,3 +140,167 @@ fn typing_a_hash_in_a_note_suggests_tags_and_a_pick_writes_the_hash_tag() {
     .body;
     assert_eq!(body, "Packing #Café ", "{body}");
 }
+
+fn body_of(handle: &centraid_core::Handle, note: &str) -> String {
+    super::promise_support::read(
+        handle,
+        &centraid_domain::apps::notes::BY_ID,
+        &centraid_domain::read::Args::new().text("id", note),
+    )
+    .remove(0)
+    .body
+}
+
+fn tag_ids(handle: &centraid_core::Handle) -> Vec<(String, String)> {
+    super::promise_support::read(
+        handle,
+        &centraid_domain::apps::notes::TAGS,
+        &centraid_domain::read::Args::new(),
+    )
+    .into_iter()
+    .map(|tag| (tag.id, tag.title))
+    .collect()
+}
+
+#[test]
+fn a_chip_remove_and_a_tag_delete_act_at_once_and_one_undo_puts_each_back() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "tag-undo");
+    let make = |title: &str, body: &str| {
+        command(
+            &handle,
+            "note.create",
+            json!({ "title": title, "body": body, "format": "plain" }),
+            title,
+        )["id"]
+            .as_str()
+            .expect("a note")
+            .to_owned()
+    };
+    let one = make("One", "trip #travel");
+    let two = make("Two", "again #travel #work");
+
+    let wears = |note: &str| {
+        super::promise_support::read(
+            &handle,
+            &centraid_domain::apps::notes::NOTE_TAGS,
+            &centraid_domain::read::Args::new().text("id", note),
+        )
+        .len()
+    };
+    assert_eq!(wears(&one), 1, "created");
+    let shown = open(&handle, &format!("notes/note/{one}"));
+    let text = rendered(&shown);
+    let remove = text
+        .lines()
+        .find_map(|line| {
+            line.split_whitespace()
+                .find(|word| word.contains("/remove"))
+        })
+        .expect("a chip remove")
+        .trim_start_matches(['x', '#'])
+        .to_owned();
+    let shown = last(send(&handle, &shown, tap(&remove)));
+    let text = rendered(&shown);
+    assert!(text.contains("status \"Tag removed\""), "{text}");
+    assert!(!body_of(&handle, &one).contains("#travel"));
+    assert_eq!(wears(&one), 0, "removed");
+    let undo = text
+        .lines()
+        .find_map(|line| {
+            line.split_whitespace()
+                .find(|word| word.starts_with("#undo") || word.contains("status/undo"))
+        })
+        .map(|word| word.trim_start_matches('#').to_owned());
+    assert!(undo.is_some(), "an Undo on the status line: {text}");
+    let _ = last(send(&handle, &shown, tap(&undo.expect("undo"))));
+    assert!(
+        body_of(&handle, &one).contains("#travel"),
+        "{}",
+        body_of(&handle, &one)
+    );
+
+    let tags = tag_ids(&handle);
+    let travel = tags
+        .iter()
+        .find(|(_, title)| title == "travel")
+        .expect("travel")
+        .0
+        .clone();
+    for note in [&one, &two] {
+        let worn = super::promise_support::read(
+            &handle,
+            &centraid_domain::apps::notes::NOTE_TAGS,
+            &centraid_domain::read::Args::new().text("id", note),
+        );
+        assert!(
+            worn.iter().any(|tag| tag.title == "travel"),
+            "{note}: {worn:?}"
+        );
+    }
+    let shown = open(&handle, "notes/tags");
+    let text = rendered(&shown);
+    assert!(text.contains("2 notes"), "each tag shows its notes: {text}");
+    let shown = last(send(
+        &handle,
+        &shown,
+        tap(&format!("tag/{travel}/menu/delete")),
+    ));
+    let text = rendered(&shown);
+    assert!(text.contains("Tag deleted"), "{text}");
+    assert!(!body_of(&handle, &one).contains("#travel"));
+    assert!(!body_of(&handle, &two).contains("#travel"));
+    assert!(body_of(&handle, &two).contains("#work"));
+    assert!(tag_ids(&handle).iter().all(|(_, title)| title != "travel"));
+    let undo = text
+        .lines()
+        .find_map(|line| {
+            line.split_whitespace()
+                .find(|word| word.contains("status/undo"))
+        })
+        .map(|word| word.trim_start_matches('#').to_owned())
+        .expect("an Undo on the status line");
+    let _ = last(send(&handle, &shown, tap(&undo)));
+    assert!(
+        body_of(&handle, &one).contains("#travel"),
+        "{}",
+        body_of(&handle, &one)
+    );
+    assert!(body_of(&handle, &two).contains("#travel"));
+    assert_eq!(wears(&one), 1);
+    assert_eq!(wears(&two), 2);
+    assert!(tag_ids(&handle).iter().any(|(_, title)| title == "travel"));
+}
+
+#[test]
+fn renaming_a_tag_onto_an_existing_one_offers_the_merge() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "tag-merge");
+    for (title, body) in [
+        ("One", "a #trip"),
+        ("Two", "b #travel"),
+        ("Three", "c #travel"),
+    ] {
+        command(
+            &handle,
+            "note.create",
+            json!({ "title": title, "body": body, "format": "plain" }),
+            title,
+        );
+    }
+    let trip = tag_ids(&handle)
+        .into_iter()
+        .find(|(_, title)| title == "trip")
+        .expect("trip")
+        .0;
+    let shown = open(&handle, &format!("notes/tag/{trip}/rename"));
+    let shown = last(send(
+        &handle,
+        &shown,
+        text_change("field/name", 1, "Travel"),
+    ));
+    let shown = last(send(&handle, &shown, tap("form/save")));
+    let text = rendered(&shown);
+    assert!(text.contains("#travel already exists"), "{text}");
+    assert!(text.contains("Merge 1 note into #travel"), "{text}");
+}

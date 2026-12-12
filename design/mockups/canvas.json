@@ -3825,26 +3825,10 @@
       "x": 1880,
       "y": 11600
     },
-    "NotesTagDelete.dc.html": {
-      "h": 844,
-      "page": "light",
-      "title": "4 · Delete tag, its confirm",
-      "w": 390,
-      "x": 4230,
-      "y": 11600
-    },
-    "NotesTagDeleteDark.dc.html": {
-      "h": 844,
-      "page": "dark",
-      "title": "4 · Delete tag, its confirm · dark",
-      "w": 390,
-      "x": 4230,
-      "y": 11600
-    },
     "NotesTagMenu.dc.html": {
       "h": 844,
       "page": "light",
-      "title": "4 · A tag, its menu with Delete tag",
+      "title": "4 · A tag, its menu: Rename, Merge, Delete tag at once",
       "w": 390,
       "x": 3760,
       "y": 11600
@@ -3852,9 +3836,25 @@
     "NotesTagMenuDark.dc.html": {
       "h": 844,
       "page": "dark",
-      "title": "4 · A tag, its menu with Delete tag · dark",
+      "title": "4 · A tag, its menu: Rename, Merge, Delete tag at once · dark",
       "w": 390,
       "x": 3760,
+      "y": 11600
+    },
+    "NotesTagMerge.dc.html": {
+      "h": 844,
+      "page": "light",
+      "title": "4 · Rename onto an existing tag offers the merge",
+      "w": 390,
+      "x": 4230,
+      "y": 11600
+    },
+    "NotesTagMergeDark.dc.html": {
+      "h": 844,
+      "page": "dark",
+      "title": "4 · Rename onto an existing tag offers the merge · dark",
+      "w": 390,
+      "x": 4230,
       "y": 11600
     },
     "NotesTagsEmpty.dc.html": {
@@ -7081,7 +7081,7 @@
     "NotebookMenu.dc.html",
     "NotesTagsEmpty.dc.html",
     "NotesTagMenu.dc.html",
-    "NotesTagDelete.dc.html",
+    "NotesTagMerge.dc.html",
     "UnlinkedMentions.dc.html",
     "PhotosLibrary.dc.html",
     "PhotoViewer.dc.html",

@@ -166,15 +166,14 @@ catalog! {
     plain trash_notebook_empty_body = ("“{title}” moves to trash.", "“{title}” moves to trash.");
     plain trash_notebook_confirm = ("Move to trash", "Move to trash");
 
-    plain delete_tag_title = ("Delete tag?", "Delete tag?");
-    plain delete_tag_body = ("“{title}” comes off every note that has it. The notes stay. This cannot be undone.", "“{title}” comes off every note that has it. The notes stay. This cannot be undone.");
 
     plain merge_tag_title = ("Merge tag", "Merge tag");
     plain merge_pick_heading = ("Merge “{title}” into", "Merge “{title}” into");
     plain merge_empty_title = ("No other tags", "No other tags");
     plain merge_empty_body = ("Add another tag before merging.", "Add another tag before merging.");
     plain merge_confirm_title = ("Merge tags?", "Merge tags?");
-    plain merge_confirm_body = ("Everything tagged “{from}” moves to “{into}”, and “{from}” is erased. This cannot be undone.", "Everything tagged “{from}” moves to “{into}”, and “{from}” is erased. This cannot be undone.");
+    plain merge_confirm_body = ("#{into} already exists. Merge {notes} into #{into}?", "#{into} already exists. Merge {notes} into #{into}?");
+    plain tag_too_widely_worn = ("Too many things wear this tag to delete it at once.", "Too many things wear this tag to delete it at once.");
     plain merge_confirm_action = ("Merge tags", "Merge tags");
 
 }

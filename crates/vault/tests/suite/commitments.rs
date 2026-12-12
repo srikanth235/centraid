@@ -652,7 +652,6 @@ fn the_lookup_seeds_equal_the_rust_lists_that_mirror_them() {
     for colour in centraid_vault::commands::container::LIST_COLORS
         .iter()
         .chain(&centraid_vault::commands::container::PHONE_CALENDAR_COLORS)
-        .chain(&centraid_vault::commands::tag::LABEL_COLORS)
     {
         assert!(colours.contains(*colour), "{colour} is not a palette key");
     }

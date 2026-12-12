@@ -341,7 +341,7 @@ pub(crate) fn set_body(ctx: &CommandCtx<'_, '_>, id: &str, body: &str) -> Result
 }
 
 /// A note's tags are the `#tags` in its text: the `tagged` edges are made equal to them, a new
-/// word minted with the colour least in use. A tag the text stops saying that nothing else wears
+/// word minted. A tag the text stops saying that nothing else wears
 /// goes with it, so a word typed letter by letter leaves no stubs behind.
 pub(crate) fn sync_tags(ctx: &CommandCtx<'_, '_>, id: &str, body: &str) -> Result<()> {
     let wanted: Vec<(String, String)> = inline_tag::labels(body)
@@ -362,20 +362,12 @@ pub(crate) fn sync_tags(ctx: &CommandCtx<'_, '_>, id: &str, body: &str) -> Resul
     for (concept, key) in &held {
         if !wanted.iter().any(|(wanted_key, _)| wanted_key == key) {
             set_tagged(ctx, id, concept, false)?;
-            let concept_bytes = crate::id::parse_id_bytes(concept)?;
-            let worn: i64 = ctx.connection().query_row(
-                "SELECT COUNT(*) FROM edge WHERE to_id = ?1 AND rel = 'tagged'",
-                [concept_bytes],
-                |row| row.get(0),
-            )?;
-            if worn == 0 {
-                crate::commands::entity::purge_one(ctx, concept, &mut Vec::new())?;
-            }
+            crate::commands::tag::prune_unworn(ctx, concept)?;
         }
     }
     for (key, label) in &wanted {
         if !held.iter().any(|(_, held_key)| held_key == key) {
-            let concept = crate::commands::tag::ensure_tag(ctx, label, None)?;
+            let concept = crate::commands::tag::ensure_tag(ctx, label)?;
             set_tagged(ctx, id, &concept, true)?;
         }
     }

@@ -38,7 +38,6 @@ flag.clear/starred,flag,clear,starred,flag.clear,set,,pair:flag.set/starred,none
 flag.clear/archived,flag,clear,archived,flag.clear,set,,pair:flag.set/archived,none,direct:unarchive
 tag.add,tag,add,,tag.add,set,,pair:tag.remove,none,direct:tag
 tag.remove,tag,remove,,tag.remove,set,,pair:tag.add,none,direct:untag
-tag.color,tag,color,,tag.color,one,,restore,none,direct:edit:label_color
 edge.add,edge,add,,edge.add,one,,pair:edge.remove,none,handoff:open
 edge.add/contains,edge,add,contains,edge.add,one,,pair:edge.remove/contains,none,direct:add_to
 edge.remove,edge,remove,,edge.remove,one,,pair:edge.add,none,handoff:open

@@ -107,10 +107,7 @@ pub fn tag_block(
             let mut chip = blocks::chip(title, wire::RoomTone::Neutral);
             chip.remove_selector_id = b.sel.on(
                 format!("tag-field/{tag}/remove"),
-                Handler::Act(Act::new(
-                    "tag.remove",
-                    json!({ "ids": ids, "label": title }),
-                )),
+                Handler::Tag(format!("tag-field:remove:{title}")),
             );
             chip
         })
@@ -190,7 +187,16 @@ pub fn tag_on(e: &mut Event<'_>, ids: &[String], tag: &str) -> Option<Outcome> {
             return Some(Outcome::default());
         }
         "return" => typed_label(e.ui.fields.value(TAG_FIELD)),
-        other => other.strip_prefix("add:")?.to_owned(),
+        other => {
+            if let Some(label) = other.strip_prefix("remove:") {
+                let act = Act::new("tag.remove", json!({ "ids": ids, "label": label }));
+                return Some(match e.door.act(&act) {
+                    Ok(done) => Outcome::done(&shared::tag_removed(EN), done.undo),
+                    Err(refused) => Outcome::refuse(&refused.0),
+                });
+            }
+            other.strip_prefix("add:")?.to_owned()
+        }
     };
     if label.is_empty() {
         return Some(Outcome::default());
