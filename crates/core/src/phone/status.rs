@@ -215,7 +215,8 @@ impl BackupHealth {
             .refusal_code
             .and_then(|code| wire::WaitReason::try_from(code).ok())
             .filter(|reason| *reason != wire::WaitReason::Unspecified)
-            .filter(|_| gateway.is_some_and(|d| d.reach == Reach::Ok));
+            // A missed connection tells us nothing about whether the gateway has room again.
+            .filter(|_| gateway.is_some_and(|d| matches!(d.reach, Reach::Ok | Reach::Unreachable)));
         let reason = gateway
             .and_then(|gateway| refusal.or_else(|| wait_reason_of(gateway.reach)))
             .unwrap_or_else(|| {

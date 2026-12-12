@@ -1156,7 +1156,6 @@ fn a_metered_pass_does_not_clear_an_earlier_refusal() {
     pair(&phone, &home);
     owned_photo(&phone, "a photograph", 60_000);
 
-    // Gateway disk full -> refusal is recorded in plane notes.
     home.spawned.fill_disk(true);
     let refused = drain(&phone, at_home());
     assert_eq!(
@@ -1178,6 +1177,11 @@ fn a_metered_pass_does_not_clear_an_earlier_refusal() {
         },
     );
     assert_eq!(metered_noop.confirmed_parts, 0, "{metered_noop:?}");
+    assert_eq!(
+        status(&phone).destinations[0].reach,
+        wire::WaitReason::Refused as i32,
+        "a metered pass that sends nothing must preserve the refusal"
+    );
 
     home.cable().cut();
     let offline = drain(&phone, at_home());
@@ -1186,10 +1190,11 @@ fn a_metered_pass_does_not_clear_an_earlier_refusal() {
         wire::DrainStop::Unreachable as i32,
         "{offline:?}"
     );
-    assert!(
-        waiting(&status(&phone), wire::WaitReason::Refused) > 0,
-        "metered pass must not clear an earlier gateway refusal"
-    );
+    let offline_status = status(&phone);
+    assert!(waiting(&offline_status, wire::WaitReason::Refused) > 0);
+    let row = &offline_status.destinations[0];
+    assert_eq!(row.reach, wire::WaitReason::Refused as i32);
+    assert_eq!(row.reach_state, wire::DestinationReach::Refused as i32);
 
     // Once the gateway has room again and a step actually runs, the refusal clears.
     home.cable().mend();
@@ -1200,8 +1205,13 @@ fn a_metered_pass_does_not_clear_an_earlier_refusal() {
         wire::DrainStop::Empty as i32,
         "{recovered:?}"
     );
+    let recovered_status = status(&phone);
+    assert_ne!(
+        recovered_status.destinations[0].reach_state,
+        wire::DestinationReach::Refused as i32
+    );
     assert_eq!(
-        waiting(&status(&phone), wire::WaitReason::Refused),
+        waiting(&recovered_status, wire::WaitReason::Refused),
         0,
         "refusal clears once a pass actually steps and succeeds"
     );
