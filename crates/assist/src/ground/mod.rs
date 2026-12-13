@@ -618,4 +618,98 @@ mod tests {
                 .any(|e| e.title == "Alex Chen" && e.exact)
         );
     }
+
+    #[test]
+    fn extracts_in_relative_offsets_week_ranges_and_skips_named_weekdays() {
+        let state = SessionState::default();
+        let cat = compiled_manifest();
+        let g_rel = PreGrounder::new().ground_with_catalog(
+            "Remind me to take medicine in 2 hours and follow up in 3 days",
+            &[],
+            &state,
+            cat,
+            &[],
+            None,
+            "UTC",
+            Some("2026-12-11T10:00"),
+        );
+        assert!(
+            g_rel
+                .values
+                .iter()
+                .any(|v| v.kind == ValueKind::Date && v.normalized == "2026-12-11T12:00"),
+            "values: {:?}",
+            g_rel.values
+        );
+        assert!(
+            g_rel
+                .values
+                .iter()
+                .any(|v| v.kind == ValueKind::Date && v.normalized == "2026-12-14"),
+            "values: {:?}",
+            g_rel.values
+        );
+        assert!(
+            !g_rel.values.iter().any(|v| v.kind == ValueKind::Number),
+            "unexpected number handles: {:?}",
+            g_rel.values
+        );
+
+        let g_week = PreGrounder::new().ground_with_catalog(
+            "Show tasks due this week vs last week and next week",
+            &[],
+            &state,
+            cat,
+            &[],
+            None,
+            "UTC",
+            Some("2026-12-11T10:00"),
+        );
+        let norms: Vec<&str> = g_week
+            .values
+            .iter()
+            .map(|v| v.normalized.as_str())
+            .collect();
+        assert_eq!(
+            norms,
+            vec![
+                "2026-12-07..2026-12-13",
+                "2026-11-30..2026-12-06",
+                "2026-12-14..2026-12-20",
+            ]
+        );
+
+        let g_named = PreGrounder::new().ground_with_catalog(
+            "Create a shopping list named Saturday groceries",
+            &[],
+            &state,
+            cat,
+            &[],
+            None,
+            "UTC",
+            Some("2026-12-11T10:00"),
+        );
+        assert!(
+            !g_named.values.iter().any(|v| v.kind == ValueKind::Date),
+            "named phrase must not extract bare weekday: {:?}",
+            g_named.values
+        );
+
+        let g_scheduled = PreGrounder::new().ground_with_catalog(
+            "Remind me Saturday",
+            &[],
+            &state,
+            cat,
+            &[],
+            None,
+            "UTC",
+            Some("2026-12-11T10:00"),
+        );
+        assert!(
+            g_scheduled
+                .values
+                .iter()
+                .any(|v| v.kind == ValueKind::Date && v.normalized == "2026-12-12")
+        );
+    }
 }

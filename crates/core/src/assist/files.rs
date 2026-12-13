@@ -768,6 +768,12 @@ mod tests {
             request: &GenerateRequest,
             _on_token: &mut dyn FnMut(&str),
         ) -> Result<GenerateOutput, ModelError> {
+            assert!(
+                request
+                    .dynamic_prompt
+                    .ends_with(centraid_assist::state::ASSISTANT_START),
+                "bundle probes must use the chat assistant turn format"
+            );
             if self.has_adapter && self.fail_with_adapter {
                 return Err(ModelError::Engine("bad adapter weights".to_owned()));
             }

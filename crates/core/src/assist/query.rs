@@ -429,11 +429,28 @@ fn query_rows(
         let summary = run_aggregate(conn, &matched, op, field_name, total, &window(tz, now_ms))?;
         let mut current = base.cloned().unwrap_or(set);
         current.total_count = total;
+        let said = super::said::Said::new(tz, now_ms);
+        let (cards, has_more, next_page_count) = if op == "count" && total > 0 {
+            fetch_page_cards(
+                conn,
+                &matched,
+                kind,
+                &mut current,
+                PageSlice {
+                    after: None,
+                    back: false,
+                    limit: CARD_CAP,
+                },
+                said.as_ref(),
+            )?
+        } else {
+            (vec![], false, None)
+        };
         return Ok(QueryResult {
             working_set: current,
-            cards: vec![],
-            has_more: false,
-            next_page_count: None,
+            cards,
+            has_more,
+            next_page_count,
             summary: Some(summary),
         });
     }
@@ -468,15 +485,6 @@ fn query_rows(
     } else {
         None
     };
-    if let Some(ids) = matched.ids(WORKING_SET_ID_CAP) {
-        let mut stmt = conn.prepare_cached(&ids.sql).map_err(|e| e.to_string())?;
-        let rows = stmt
-            .query_map(params_from_iter(values(&ids.binds)), |r| {
-                r.get::<_, [u8; 16]>(0)
-            })
-            .map_err(|e| e.to_string())?;
-        set.entity_ids = rows.collect::<Result<_, _>>().map_err(|e| e.to_string())?;
-    }
     let after = match &prior {
         Some(prior) => {
             let at = if back { &prior.first } else { &prior.last };
@@ -487,9 +495,57 @@ fn query_rows(
         }
         None => None,
     };
+    let said = super::said::Said::new(tz, now_ms);
+    let (cards, has_more, next_page_count) = fetch_page_cards(
+        conn,
+        &matched,
+        kind,
+        &mut set,
+        PageSlice {
+            after: after.as_ref(),
+            back,
+            limit,
+        },
+        said.as_ref(),
+    )?;
+    Ok(QueryResult {
+        working_set: set,
+        cards,
+        has_more,
+        next_page_count,
+        summary: None,
+    })
+}
+
+struct PageSlice<'a> {
+    after: Option<&'a compile::Boundary>,
+    back: bool,
+    limit: usize,
+}
+
+fn fetch_page_cards(
+    conn: &Connection,
+    matched: &compile::Matched,
+    kind: &ChatKind,
+    set: &mut WorkingSet,
+    slice: PageSlice<'_>,
+    said: Option<&super::said::Said>,
+) -> Result<(Vec<Card>, bool, Option<usize>), String> {
+    let PageSlice { after, back, limit } = slice;
+    if set.entity_ids.is_empty()
+        && let Some(ids) = matched.ids(WORKING_SET_ID_CAP)
+    {
+        let mut stmt = conn.prepare_cached(&ids.sql).map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params_from_iter(values(&ids.binds)), |r| {
+                r.get::<_, [u8; 16]>(0)
+            })
+            .map_err(|e| e.to_string())?;
+        set.entity_ids = rows.collect::<Result<_, _>>().map_err(|e| e.to_string())?;
+    }
     let page = matched
         .page(
-            after.as_ref(),
+            after,
             if back {
                 compile::Sort::OldestFirst
             } else {
@@ -498,7 +554,6 @@ fn query_rows(
             limit + CARD_CAP,
         )
         .map_err(|e| e.0)?;
-    let said = super::said::Said::new(tz, now_ms);
     let mut stmt = conn.prepare_cached(&page.sql).map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map(params_from_iter(values(&page.binds)), |row| {
@@ -549,13 +604,8 @@ fn query_rows(
         );
     }
     let has_more = if back { !hits.is_empty() } else { extra };
-    Ok(QueryResult {
-        working_set: set,
-        cards: hits.into_iter().map(|h| h.card).collect(),
-        has_more,
-        next_page_count,
-        summary: None,
-    })
+    let cards = hits.into_iter().map(|h| h.card).collect();
+    Ok((cards, has_more, next_page_count))
 }
 
 fn row_key(kind: &ChatKind, id: &str) -> Result<Vec<u8>, String> {
@@ -649,6 +699,7 @@ pub(super) fn ground(
     if !kinds.is_empty() {
         let search = SqliteDoor::open(conn, vault.words()).map_err(|e| e.to_string())?;
         let mut seen = BTreeSet::new();
+        let lower_text = text.to_lowercase();
         let ignored = [
             "show",
             "find",
@@ -661,6 +712,7 @@ pub(super) fn ground(
             "does",
             "this",
             "those",
+            "these",
             "with",
             "that",
             "from",
@@ -685,6 +737,108 @@ pub(super) fn ground(
             "who",
             "need",
             "open",
+            "did",
+            "my",
+            "was",
+            "have",
+            "are",
+            "you",
+            "hello",
+            "there",
+            "help",
+            "good",
+            "morning",
+            "afternoon",
+            "evening",
+            "night",
+            "short",
+            "long",
+            "joke",
+            "story",
+            "explain",
+            "detail",
+            "details",
+            "simple",
+            "simpler",
+            "language",
+            "tip",
+            "tips",
+            "draft",
+            "polite",
+            "message",
+            "translate",
+            "suggest",
+            "names",
+            "instead",
+            "thank",
+            "thanks",
+            "sorry",
+            "want",
+            "like",
+            "give",
+            "write",
+            "send",
+            "keep",
+            "save",
+            "dont",
+            "today",
+            "tomorrow",
+            "yesterday",
+            "week",
+            "month",
+            "year",
+            "days",
+            "hours",
+            "minutes",
+            "high",
+            "medium",
+            "low",
+            "priority",
+            "spent",
+            "paid",
+            "rupees",
+            "dollars",
+            "euros",
+            "pounds",
+            "named",
+            "called",
+            "titled",
+            "much",
+            "many",
+            "total",
+            "more",
+            "some",
+            "just",
+            "into",
+            "onto",
+            "over",
+            "under",
+            "after",
+            "before",
+            "during",
+            "around",
+            "here",
+            "other",
+            "would",
+            "could",
+            "should",
+            "will",
+            "can",
+            "may",
+            "might",
+            "really",
+            "very",
+            "also",
+            "only",
+            "still",
+            "already",
+            "ever",
+            "never",
+            "always",
+            "something",
+            "anything",
+            "nothing",
+            "everything",
         ];
         let words = centraid_ontology::text::search_words(text)
             .into_iter()
@@ -692,19 +846,6 @@ pub(super) fn ground(
                 (w.chars().count() >= centraid_search::MIN_WORD_LETTERS
                     || w.chars().any(centraid_ontology::text::segmented))
                     && !ignored.contains(&w.as_str())
-                    && !matches!(
-                        w.as_str(),
-                        "did"
-                            | "my"
-                            | "what"
-                            | "was"
-                            | "with"
-                            | "have"
-                            | "does"
-                            | "are"
-                            | "you"
-                            | "please"
-                    )
             })
             .take(16)
             .collect::<Vec<_>>();
@@ -721,40 +862,38 @@ pub(super) fn ground(
                 .and_then(|a| a.targets())
                 .unwrap_or_default();
             let mut chosen = Vec::new();
-            for word in &words {
-                if let Some(target) =
-                    candidates
+            let mut snippet_fallbacks = Vec::new();
+            for t in candidates.iter().filter(|t| !t.in_earlier_version) {
+                let title_lower = t.title.to_lowercase();
+                let exact =
+                    !title_lower.is_empty() && contains_whole_phrase(&lower_text, &title_lower);
+                let title_words = centraid_ontology::text::search_index_words(&t.title);
+                let title_hit = words.iter().any(|w| title_words.iter().any(|tw| tw == w));
+                if exact || title_hit {
+                    chosen.push((t, exact));
+                } else if words.len() >= 2 {
+                    let snip_words = centraid_ontology::text::search_index_words(&t.snippet);
+                    let matched_words = words
                         .iter()
-                        .filter(|t| !t.in_earlier_version)
-                        .find(|t| {
-                            centraid_ontology::text::search_index_words(&t.title)
-                                .iter()
-                                .any(|w| w == word)
-                                && !chosen.contains(&t.id)
-                        })
-                {
-                    chosen.push(target.id.clone());
+                        .filter(|w| snip_words.iter().any(|sw| sw == *w))
+                        .collect::<BTreeSet<_>>()
+                        .len();
+                    if matched_words >= 2 {
+                        snippet_fallbacks.push((t, false));
+                    }
                 }
             }
-            chosen.extend(
-                candidates
-                    .iter()
-                    .filter(|t| !t.in_earlier_version)
-                    .map(|t| t.id.clone()),
-            );
-            for id in chosen {
-                let Some(target) = candidates.iter().find(|t| t.id == id) else {
-                    continue;
-                };
-                if !seen.insert(id.clone()) || hits.iter().any(|e: &CeixHit| e.entity_id == id) {
+            for (target, exact) in chosen.into_iter().chain(snippet_fallbacks) {
+                if !seen.insert(target.id.clone())
+                    || hits.iter().any(|e: &CeixHit| e.entity_id == target.id)
+                {
                     continue;
                 }
-                let title = target.title.to_lowercase();
                 hits.push(CeixHit {
                     kind: catalog(&target.entity)?.id.into(),
                     entity_id: target.id.clone(),
                     title: target.title.clone(),
-                    exact: !title.is_empty() && text.to_lowercase().contains(&title),
+                    exact,
                 });
                 if hits.len() == 8 {
                     break;
@@ -767,6 +906,25 @@ pub(super) fn ground(
     }
     let used = focus.app.is_some() || focus.entity.is_some() || !focus.visible_cards.is_empty();
     Ok((hits, used.then_some(focus)))
+}
+
+fn contains_whole_phrase(haystack_lower: &str, needle_lower: &str) -> bool {
+    if needle_lower.is_empty() {
+        return false;
+    }
+    let hb = haystack_lower.as_bytes();
+    let mut start = 0;
+    while let Some(pos) = haystack_lower[start..].find(needle_lower) {
+        let s = start + pos;
+        let e = s + needle_lower.len();
+        let left_ok = s == 0 || !hb[s - 1].is_ascii_alphanumeric();
+        let right_ok = e == hb.len() || !hb[e].is_ascii_alphanumeric();
+        if left_ok && right_ok {
+            return true;
+        }
+        start = s + 1;
+    }
+    false
 }
 
 pub(super) fn grounded_cards(
@@ -1088,5 +1246,95 @@ mod tests {
             })
             .unwrap();
         assert_eq!(starters[0].meta, format!("{total} reminders"));
+    }
+
+    #[test]
+    fn count_aggregate_returns_top_six_cards_and_grounding_suppresses_chat_distractors() {
+        use centraid_assist::result::CARD_CAP;
+        use centraid_assist::state::SessionState;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle = crate::Core::open(crate::CoreConfig::new(dir.path().join("vault.db")))
+            .expect("core opens");
+        handle
+            .with_vault(|vault| Ok(vault.found("Test", "Owner")?))
+            .expect("vault founded");
+        for title in [
+            "Buy a birthday card for Ada",
+            "Buy milk",
+            "Call plumber",
+            "Submit tax return",
+            "Water plants",
+            "Book dentist",
+            "Renew passport",
+        ] {
+            handle
+                .command("task.add", &serde_json::json!({ "title": title }), title)
+                .expect("task seeded");
+        }
+        handle
+            .command(
+                "note.create",
+                &serde_json::json!({ "title": "Weekend ideas", "body": "Hike or museum" }),
+                "seed-note-weekend",
+            )
+            .expect("note weekend");
+        handle
+            .command(
+                "note.create",
+                &serde_json::json!({ "title": "Garden ideas", "body": "Plant tomatoes" }),
+                "seed-note-garden",
+            )
+            .expect("note garden");
+
+        let door = handle.assist_door();
+        let count_res = door
+            .execute_query(
+                &QueryCall {
+                    kind: "task".to_owned(),
+                    within: None,
+                    exclude: Vec::new(),
+                    filters: BTreeMap::from([(
+                        "status".to_owned(),
+                        SlotValue::Enum("open".to_owned()),
+                    )]),
+                    aggregate: Some("count".to_owned()),
+                    page: None,
+                },
+                "UTC",
+            )
+            .unwrap();
+        assert_eq!(count_res.summary.as_deref(), Some("7 tasks"));
+        assert_eq!(count_res.cards.len(), CARD_CAP);
+        assert!(count_res.has_more);
+        assert_eq!(count_res.working_set.total_count, 7);
+
+        let state = SessionState::default();
+        for chat_ask in [
+            "Hi there",
+            "Tell me a short joke",
+            "Explain photosynthesis in detail",
+            "Translate good morning into Spanish",
+            "I spent 200 rupees on lunch today",
+        ] {
+            let (hits, _) = door.grounding(chat_ask, &state).unwrap();
+            assert!(
+                hits.is_empty(),
+                "expected zero distractors for {chat_ask:?}, got {hits:?}"
+            );
+        }
+
+        let (garden_hits, _) = door.grounding("Star Garden ideas", &state).unwrap();
+        assert!(
+            garden_hits
+                .iter()
+                .any(|h| h.title == "Garden ideas" && h.exact),
+            "expected exact Garden ideas hit, got {garden_hits:?}"
+        );
+        let (milk_hits, _) = door.grounding("Delete Buy milk", &state).unwrap();
+        assert!(
+            milk_hits.iter().any(|h| h.title == "Buy milk" && h.exact),
+            "expected exact Buy milk hit, got {milk_hits:?}"
+        );
     }
 }

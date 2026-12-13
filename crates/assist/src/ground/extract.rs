@@ -493,6 +493,26 @@ fn find_dates_and_times(
     }
 
     let today = anchor.date();
+    let monday_offset = i64::from(match today.weekday() {
+        Weekday::Monday => 0,
+        Weekday::Tuesday => 1,
+        Weekday::Wednesday => 2,
+        Weekday::Thursday => 3,
+        Weekday::Friday => 4,
+        Weekday::Saturday => 5,
+        Weekday::Sunday => 6,
+    });
+    let week_start = today.checked_add((-monday_offset).days()).unwrap_or(today);
+    let week_end = week_start.checked_add(6i64.days()).unwrap_or(today);
+    let week_range = |delta_weeks: i64| -> String {
+        let s = week_start
+            .checked_add((delta_weeks * 7).days())
+            .unwrap_or(week_start);
+        let e = week_end
+            .checked_add((delta_weeks * 7).days())
+            .unwrap_or(week_end);
+        format!("{s}..{e}")
+    };
     let period_phrases: [(&str, String); 6] = [
         ("last month", shift_month_iso(today, -1)),
         (
@@ -500,19 +520,9 @@ fn find_dates_and_times(
             format!("{:04}-{:02}", today.year(), today.month()),
         ),
         ("next month", shift_month_iso(today, 1)),
-        (
-            "last week",
-            today
-                .checked_add((-7i64).days())
-                .map_or_else(|_| today.to_string(), |d| d.to_string()),
-        ),
-        ("this week", today.to_string()),
-        (
-            "next week",
-            today
-                .checked_add(7i64.days())
-                .map_or_else(|_| today.to_string(), |d| d.to_string()),
-        ),
+        ("last week", week_range(-1)),
+        ("this week", week_range(0)),
+        ("next week", week_range(1)),
     ];
     for (phrase, norm) in period_phrases {
         let mut search_from = 0;
@@ -529,6 +539,119 @@ fn find_dates_and_times(
                 found.push((start, end, text[start..end].to_owned(), norm.clone()));
             }
             search_from = end;
+        }
+    }
+
+    let in_base = event_dt.unwrap_or(anchor);
+    for (phrase, mins, is_time) in [
+        ("in half an hour", 30i64, true),
+        ("in an hour", 60i64, true),
+        ("in a minute", 1i64, true),
+        ("in a min", 1i64, true),
+        ("in a day", 1i64, false),
+    ] {
+        let mut search_from = 0;
+        while let Some(pos) = lower[search_from..].find(phrase) {
+            let start = search_from + pos;
+            let end = start + phrase.len();
+            let left_ok = start == 0 || !lower.as_bytes()[start - 1].is_ascii_alphanumeric();
+            let right_ok = end == lower.len() || !lower.as_bytes()[end].is_ascii_alphanumeric();
+            if left_ok
+                && right_ok
+                && !overlaps(start, end, consumed)
+                && !found.iter().any(|(s, e, _, _)| start < *e && end > *s)
+            {
+                if is_time {
+                    if let Ok(shifted) = in_base.checked_add(mins.minutes()) {
+                        let norm = format!(
+                            "{}T{:02}:{:02}",
+                            shifted.date(),
+                            shifted.hour(),
+                            shifted.minute()
+                        );
+                        found.push((start, end, text[start..end].to_owned(), norm));
+                    }
+                } else if let Ok(shifted) = in_base.date().checked_add(mins.days()) {
+                    found.push((start, end, text[start..end].to_owned(), shifted.to_string()));
+                }
+            }
+            search_from = end;
+        }
+    }
+
+    for (unit, multiplier, is_time) in [
+        ("hours", 60i64, true),
+        ("hour", 60i64, true),
+        ("hrs", 60i64, true),
+        ("hr", 60i64, true),
+        ("minutes", 1i64, true),
+        ("minute", 1i64, true),
+        ("mins", 1i64, true),
+        ("min", 1i64, true),
+        ("days", 1i64, false),
+        ("day", 1i64, false),
+    ] {
+        let mut pos = 0;
+        while let Some(hit) = lower[pos..].find(unit) {
+            let unit_start = pos + hit;
+            let unit_end = unit_start + unit.len();
+            let right_ok =
+                unit_end == lower.len() || !lower.as_bytes()[unit_end].is_ascii_alphanumeric();
+            if right_ok && unit_start > 0 && lower.as_bytes()[unit_start - 1].is_ascii_whitespace()
+            {
+                let prefix = lower[..unit_start].trim_end();
+                let num_start = prefix
+                    .rfind(|c: char| !c.is_ascii_digit())
+                    .map_or(0, |p| p + 1);
+                if num_start < prefix.len()
+                    && let Ok(n) = prefix[num_start..].parse::<i64>()
+                {
+                    let before_num = lower[..num_start].trim_end();
+                    if before_num.ends_with("in") {
+                        let in_start = before_num.len() - 2;
+                        let in_left_ok = in_start == 0
+                            || !lower.as_bytes()[in_start - 1].is_ascii_alphanumeric();
+                        let after_in_ws = lower[in_start + 2..num_start]
+                            .chars()
+                            .all(char::is_whitespace);
+                        if in_left_ok
+                            && after_in_ws
+                            && !overlaps(in_start, unit_end, consumed)
+                            && !found
+                                .iter()
+                                .any(|(s, e, _, _)| in_start < *e && unit_end > *s)
+                        {
+                            if is_time {
+                                if let Ok(shifted) = in_base.checked_add((n * multiplier).minutes())
+                                {
+                                    let norm = format!(
+                                        "{}T{:02}:{:02}",
+                                        shifted.date(),
+                                        shifted.hour(),
+                                        shifted.minute()
+                                    );
+                                    found.push((
+                                        in_start,
+                                        unit_end,
+                                        text[in_start..unit_end].to_owned(),
+                                        norm,
+                                    ));
+                                }
+                            } else if let Ok(shifted) =
+                                in_base.date().checked_add((n * multiplier).days())
+                            {
+                                found.push((
+                                    in_start,
+                                    unit_end,
+                                    text[in_start..unit_end].to_owned(),
+                                    shifted.to_string(),
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            pos = unit_end;
         }
     }
 
@@ -572,58 +695,58 @@ fn find_dates_and_times(
         }
     }
 
-    for (name, wd) in [
-        ("next monday", Weekday::Monday),
-        ("next tuesday", Weekday::Tuesday),
-        ("next wednesday", Weekday::Wednesday),
-        ("next thursday", Weekday::Thursday),
-        ("next friday", Weekday::Friday),
-        ("next saturday", Weekday::Saturday),
-        ("next sunday", Weekday::Sunday),
-        ("next thurs", Weekday::Thursday),
-        ("next thur", Weekday::Thursday),
-        ("next tues", Weekday::Tuesday),
-        ("next mon", Weekday::Monday),
-        ("next tue", Weekday::Tuesday),
-        ("next wed", Weekday::Wednesday),
-        ("next thu", Weekday::Thursday),
-        ("next fri", Weekday::Friday),
-        ("next sat", Weekday::Saturday),
-        ("next sun", Weekday::Sunday),
-        ("this monday", Weekday::Monday),
-        ("this tuesday", Weekday::Tuesday),
-        ("this wednesday", Weekday::Wednesday),
-        ("this thursday", Weekday::Thursday),
-        ("this friday", Weekday::Friday),
-        ("this saturday", Weekday::Saturday),
-        ("this sunday", Weekday::Sunday),
-        ("this thurs", Weekday::Thursday),
-        ("this thur", Weekday::Thursday),
-        ("this tues", Weekday::Tuesday),
-        ("this mon", Weekday::Monday),
-        ("this tue", Weekday::Tuesday),
-        ("this wed", Weekday::Wednesday),
-        ("this thu", Weekday::Thursday),
-        ("this fri", Weekday::Friday),
-        ("this sat", Weekday::Saturday),
-        ("this sun", Weekday::Sunday),
-        ("monday", Weekday::Monday),
-        ("tuesday", Weekday::Tuesday),
-        ("wednesday", Weekday::Wednesday),
-        ("thursday", Weekday::Thursday),
-        ("friday", Weekday::Friday),
-        ("saturday", Weekday::Saturday),
-        ("sunday", Weekday::Sunday),
-        ("thurs", Weekday::Thursday),
-        ("thur", Weekday::Thursday),
-        ("tues", Weekday::Tuesday),
-        ("mon", Weekday::Monday),
-        ("tue", Weekday::Tuesday),
-        ("wed", Weekday::Wednesday),
-        ("thu", Weekday::Thursday),
-        ("fri", Weekday::Friday),
-        ("sat", Weekday::Saturday),
-        ("sun", Weekday::Sunday),
+    for (is_prefixed, name, wd) in [
+        (true, "next monday", Weekday::Monday),
+        (true, "next tuesday", Weekday::Tuesday),
+        (true, "next wednesday", Weekday::Wednesday),
+        (true, "next thursday", Weekday::Thursday),
+        (true, "next friday", Weekday::Friday),
+        (true, "next saturday", Weekday::Saturday),
+        (true, "next sunday", Weekday::Sunday),
+        (true, "next thurs", Weekday::Thursday),
+        (true, "next thur", Weekday::Thursday),
+        (true, "next tues", Weekday::Tuesday),
+        (true, "next mon", Weekday::Monday),
+        (true, "next tue", Weekday::Tuesday),
+        (true, "next wed", Weekday::Wednesday),
+        (true, "next thu", Weekday::Thursday),
+        (true, "next fri", Weekday::Friday),
+        (true, "next sat", Weekday::Saturday),
+        (true, "next sun", Weekday::Sunday),
+        (true, "this monday", Weekday::Monday),
+        (true, "this tuesday", Weekday::Tuesday),
+        (true, "this wednesday", Weekday::Wednesday),
+        (true, "this thursday", Weekday::Thursday),
+        (true, "this friday", Weekday::Friday),
+        (true, "this saturday", Weekday::Saturday),
+        (true, "this sunday", Weekday::Sunday),
+        (true, "this thurs", Weekday::Thursday),
+        (true, "this thur", Weekday::Thursday),
+        (true, "this tues", Weekday::Tuesday),
+        (true, "this mon", Weekday::Monday),
+        (true, "this tue", Weekday::Tuesday),
+        (true, "this wed", Weekday::Wednesday),
+        (true, "this thu", Weekday::Thursday),
+        (true, "this fri", Weekday::Friday),
+        (true, "this sat", Weekday::Saturday),
+        (true, "this sun", Weekday::Sunday),
+        (false, "monday", Weekday::Monday),
+        (false, "tuesday", Weekday::Tuesday),
+        (false, "wednesday", Weekday::Wednesday),
+        (false, "thursday", Weekday::Thursday),
+        (false, "friday", Weekday::Friday),
+        (false, "saturday", Weekday::Saturday),
+        (false, "sunday", Weekday::Sunday),
+        (false, "thurs", Weekday::Thursday),
+        (false, "thur", Weekday::Thursday),
+        (false, "tues", Weekday::Tuesday),
+        (false, "mon", Weekday::Monday),
+        (false, "tue", Weekday::Tuesday),
+        (false, "wed", Weekday::Wednesday),
+        (false, "thu", Weekday::Thursday),
+        (false, "fri", Weekday::Friday),
+        (false, "sat", Weekday::Saturday),
+        (false, "sun", Weekday::Sunday),
     ] {
         let mut search_from = 0;
         while let Some(pos) = lower[search_from..].find(name) {
@@ -635,6 +758,7 @@ fn find_dates_and_times(
                 && right_ok
                 && !overlaps(start, end, consumed)
                 && !found.iter().any(|(s, e, _, _)| start < *e && end > *s)
+                && (is_prefixed || !preceded_by_naming_keyword(&lower[..start]))
             {
                 let mut d = anchor.date();
                 for step in 1..=7i64 {
@@ -740,6 +864,18 @@ fn find_dates_and_times(
         merged.push(item);
     }
     merged
+}
+
+fn preceded_by_naming_keyword(lower_prefix: &str) -> bool {
+    let trimmed = lower_prefix.trim_end_matches(|c: char| {
+        c.is_whitespace() || matches!(c, '"' | '\'' | '“' | '‘' | '(' | '[')
+    });
+    ["named", "called", "titled"].iter().any(|kw| {
+        trimmed.ends_with(kw) && {
+            let idx = trimmed.len() - kw.len();
+            idx == 0 || !trimmed.as_bytes()[idx - 1].is_ascii_alphanumeric()
+        }
+    })
 }
 
 fn shift_month_iso(date: Date, delta: i32) -> String {

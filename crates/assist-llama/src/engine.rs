@@ -316,6 +316,16 @@ impl LoadedModel {
     }
 }
 
+impl WarmContext {
+    fn release_pinned_prefix(&mut self) -> Result<(), ModelError> {
+        self.context
+            .clear_kv_cache_seq(Some(1), None, None)
+            .map_err(|error| failed("release prefix slot", error))?;
+        self.pinned_slot = None;
+        Ok(())
+    }
+}
+
 fn apply_lora_mode(
     warm: &mut WarmContext,
     adapter: Option<&mut Attached>,
@@ -454,6 +464,7 @@ impl Model for LlamaModel {
                     .expect("checked is_some above");
                 let effective_lora =
                     apply_lora_mode(warm, loaded.adapter.as_mut(), request.lora_mode)?;
+                warm.release_pinned_prefix()?;
                 let _ = warm.context.clear_kv_cache_seq(Some(0), None, None);
                 warm.context
                     .state_seq_set(&cp.state, 0)
@@ -691,17 +702,22 @@ impl Backend for Session<'_> {
             return Ok(true);
         }
 
-        let ram_hit =
-            if let Some(state) = self.warm.prefix_cache.get(self.effective_lora, hash, count) {
-                let _ = self.warm.context.clear_kv_cache_seq(Some(0), None, None);
-                self.warm
-                    .context
-                    .state_seq_set(state, 0)
-                    .map_err(|error| failed("prefix snapshot restore", error))?;
-                true
-            } else {
-                false
-            };
+        let ram_state = self
+            .warm
+            .prefix_cache
+            .get(self.effective_lora, hash, count)
+            .cloned();
+        let ram_hit = if let Some(state) = ram_state {
+            self.warm.release_pinned_prefix()?;
+            let _ = self.warm.context.clear_kv_cache_seq(Some(0), None, None);
+            self.warm
+                .context
+                .state_seq_set(&state, 0)
+                .map_err(|error| failed("prefix snapshot restore", error))?;
+            true
+        } else {
+            false
+        };
         if ram_hit {
             pin_prefix_slot(self.warm, self.effective_lora, hash, count);
             self.position = i32::try_from(prefix_tokens.len()).unwrap_or(i32::MAX);
@@ -712,6 +728,7 @@ impl Backend for Session<'_> {
         if let (Some(store), Some(key)) = (&self.cartridge, key)
             && let Some(path) = store.lookup(key)
         {
+            self.warm.release_pinned_prefix()?;
             let _ = self.warm.context.clear_kv_cache_seq(Some(0), None, None);
             match self
                 .warm

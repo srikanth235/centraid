@@ -247,11 +247,8 @@ impl AstGuard {
         for v in &grounded.values {
             live.insert(v.handle.clone());
         }
-        for e in grounded.entities.iter().filter(|e| !e.deleted) {
+        for e in grounded.entities.iter().filter(|e| !e.deleted && e.exact) {
             live.insert(e.handle.clone());
-        }
-        for a in &grounded.ambiguous {
-            live.insert(a.handle.clone());
         }
         if live.is_empty() {
             return 0.0;
@@ -267,18 +264,48 @@ impl AstGuard {
         candidates: &[(ParsedTurn, f32)],
         grounded: &GroundedTurn,
     ) -> Option<usize> {
-        let mut best: Option<(usize, f32)> = None;
-        for (idx, (parsed, prob)) in candidates.iter().enumerate() {
-            if Self::check(&parsed.ir).is_err() {
-                continue;
+        let valid: Vec<(usize, f32, f32)> = candidates
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, (parsed, prob))| {
+                Self::check(&parsed.ir).ok()?;
+                Some((
+                    idx,
+                    prob.clamp(0.0, 1.0),
+                    Self::score_candidate(&parsed.ir, grounded),
+                ))
+            })
+            .collect();
+        let &(first_idx, first_prob, first_cov) = valid.first()?;
+        if first_idx == 0 {
+            if matches!(
+                candidates[0].0.ir,
+                IntentIr::Open(_) | IntentIr::Undo | IntentIr::Cancel
+            ) {
+                return Some(0);
             }
-            let coverage = Self::score_candidate(&parsed.ir, grounded);
-            let combined = 0.65 * coverage + 0.35 * prob.clamp(0.0, 1.0);
-            if best.is_none_or(|(_, best_score)| combined > best_score) {
-                best = Some((idx, combined));
+            let primary_is_chat = matches!(candidates[0].0.ir, IntentIr::Chat(_));
+            let mut best_idx = 0usize;
+            let mut best_score = 0.80 * first_prob + 0.20 * first_cov;
+            for &(idx, prob, cov) in valid.iter().skip(1) {
+                if prob < 0.25 {
+                    continue;
+                }
+                if primary_is_chat && matches!(candidates[idx].0.ir, IntentIr::Do(_)) {
+                    continue;
+                }
+                let score = 0.80 * prob + 0.20 * cov;
+                if score > best_score && (cov > first_cov || prob > first_prob) {
+                    best_idx = idx;
+                    best_score = score;
+                }
             }
+            return Some(best_idx);
         }
-        best.map(|(idx, _)| idx)
+        valid
+            .into_iter()
+            .max_by(|a, b| (0.80 * a.1 + 0.20 * a.2).total_cmp(&(0.80 * b.1 + 0.20 * b.2)))
+            .map(|(idx, _, _)| idx)
     }
 }
 
@@ -523,7 +550,7 @@ pub fn build_proposal_fields(
                 let (display_value, missing, ambiguous, question, options) = match bound {
                     None => {
                         let opts = grounded.map_or_else(Vec::new, |g| {
-                            slot_options(step_idx, &fc.name, &fc.field_type, g)
+                            slot_options(step_idx, kind, &fc.name, &fc.field_type, g)
                         });
                         (
                             String::new(),
@@ -653,6 +680,7 @@ fn ambiguous_prompt_and_options(
         let opts = group
             .candidates
             .iter()
+            .filter(|cand| !cand.deleted && reference_accepts(kind, field_name, &cand.kind))
             .map(|cand| ProposalOption {
                 id: match list_idx {
                     Some(idx) => {
@@ -782,7 +810,8 @@ pub fn resolve_partial_ir(
                     if !missing_slots.contains(&slot_key) {
                         missing_slots.push(slot_key);
                         question_parts.push(slot_prompt(kind, &field.name).to_owned());
-                        for opt in slot_options(step_idx, &field.name, &field.field_type, grounded)
+                        for opt in
+                            slot_options(step_idx, kind, &field.name, &field.field_type, grounded)
                         {
                             chips.push(Chip {
                                 id: opt.id,
@@ -883,8 +912,37 @@ pub(crate) fn substitute_handle(
     }
 }
 
+pub(crate) fn reference_accepts(kind: &str, field: &str, candidate: &str) -> bool {
+    let expected = match field {
+        "account_id" | "from_account_id" | "to_account_id" => "account",
+        "category_id" => "category",
+        "person_id" | "people" | "target" => "person",
+        "calendar_id" => "calendar",
+        "list_id" => "list",
+        "notebook_id" => "notebook",
+        "folder_id" => "folder",
+        "album_id" => "album",
+        "parent_id" => match kind {
+            "task" if candidate == "task" => return true,
+            "task" => "list",
+            "note" => "notebook",
+            "document" => "folder",
+            "event" => "calendar",
+            _ => return true,
+        },
+        "id" if !matches!(kind, "entity" | "tag" | "flag") => kind,
+        _ => return true,
+    };
+    candidate == expected
+        || matches!(
+            (expected, candidate),
+            ("transaction", "txn") | ("list", "task_list") | ("task_list", "list")
+        )
+}
+
 fn slot_options(
     step_idx: usize,
+    kind: &str,
     field_name: &str,
     field_type: &FieldType,
     grounded: &GroundedTurn,
@@ -901,7 +959,12 @@ fn slot_options(
             }
         }
         FieldType::EntityRef => {
-            for ent in grounded.entities.iter().filter(|e| !e.deleted).take(3) {
+            for ent in grounded
+                .entities
+                .iter()
+                .filter(|e| !e.deleted && reference_accepts(kind, field_name, &e.kind))
+                .take(3)
+            {
                 opts.push(ProposalOption {
                     id: format!("slot_{step_idx}_{field_name}_{}", ent.entity_id),
                     label: ent.title.clone(),
@@ -1620,6 +1683,183 @@ mod tests {
         assert_eq!(
             proposal.calls[0].slots.get("starts"),
             Some(&SlotValue::Text("2026-12-01".to_owned()))
+        );
+    }
+
+    #[test]
+    fn account_choices_never_offer_other_record_types_or_deleted_accounts() {
+        let entity = |handle: &str, kind: &str, deleted| EntityHandle {
+            handle: handle.into(),
+            kind: kind.into(),
+            entity_id: handle.into(),
+            title: format!("{kind} {handle}"),
+            exact: true,
+            last_committed: false,
+            deleted,
+        };
+        let grounded = GroundedTurn {
+            entities: vec![
+                entity("@e1", "task", false),
+                entity("@e2", "account", false),
+                entity("@e3", "document", false),
+                entity("@e4", "account", true),
+            ],
+            ..GroundedTurn::default()
+        };
+        let fields = build_proposal_fields(
+            &[ActCall {
+                op: "transaction.add".into(),
+                slots: BTreeMap::new(),
+            }],
+            Some(&grounded),
+            &SessionState::default(),
+            compiled_manifest(),
+        );
+        let account = fields
+            .iter()
+            .find(|f| f.name == "account_id")
+            .expect("account field");
+        assert_eq!(account.options.len(), 1);
+        assert_eq!(account.options[0].label, "account @e2");
+        assert!(reference_accepts("transaction", "category_id", "category"));
+        assert!(!reference_accepts("transaction", "category_id", "document"));
+        assert!(reference_accepts("task", "parent_id", "list"));
+        assert!(!reference_accepts("task", "parent_id", "account"));
+    }
+
+    #[test]
+    fn beam_selection_preserves_chat_and_ignores_non_exact_entity_distractors() {
+        let grounded_distractor = GroundedTurn {
+            entities: vec![EntityHandle {
+                handle: "@e1".into(),
+                kind: "note".into(),
+                entity_id: "n1".into(),
+                title: "Weekend ideas".into(),
+                exact: false,
+                last_committed: false,
+                deleted: false,
+            }],
+            ..GroundedTurn::default()
+        };
+        let chat_cands = vec![
+            (parse_ir("chat()").unwrap(), 0.55),
+            (
+                parse_ir("do(note.edit(id=@e1, title=\"Hi there\"))").unwrap(),
+                0.44,
+            ),
+        ];
+        assert_eq!(
+            AstGuard::pick_best_beam(&chat_cands, &grounded_distractor),
+            Some(0)
+        );
+
+        let create_cands = vec![
+            (
+                parse_ir("do(note.create(title=\"New note\"))").unwrap(),
+                0.60,
+            ),
+            (
+                parse_ir("do(note.edit(id=@e1, title=\"New note\"))").unwrap(),
+                0.39,
+            ),
+        ];
+        assert_eq!(
+            AstGuard::pick_best_beam(&create_cands, &grounded_distractor),
+            Some(0)
+        );
+
+        let grounded_money = GroundedTurn {
+            values: vec![ExtractedValue {
+                handle: "@m1".into(),
+                kind: ValueKind::Money,
+                raw: "$12".into(),
+                normalized: "12.00 USD".into(),
+                from_prior_reply: false,
+            }],
+            ..GroundedTurn::default()
+        };
+        let upgrade_cands = vec![
+            (
+                parse_ir("do(transaction.add(title=\"Lunch\"))").unwrap(),
+                0.55,
+            ),
+            (
+                parse_ir("do(transaction.add(title=\"Lunch\", amount_minor=@m1))").unwrap(),
+                0.40,
+            ),
+        ];
+        assert_eq!(
+            AstGuard::pick_best_beam(&upgrade_cands, &grounded_money),
+            Some(1)
+        );
+
+        let low_prob_alt = vec![
+            (
+                parse_ir("do(transaction.add(title=\"Lunch\"))").unwrap(),
+                0.60,
+            ),
+            (
+                parse_ir("do(transaction.add(title=\"Lunch\", amount_minor=@m1))").unwrap(),
+                0.20,
+            ),
+        ];
+        assert_eq!(
+            AstGuard::pick_best_beam(&low_prob_alt, &grounded_money),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn catalog_cleanups_and_subjectless_reminder_parks_incomplete_proposal() {
+        let cat = compiled_manifest();
+        let archived = cat.action("flag.set/archived").expect("flag.set/archived");
+        assert!(
+            archived.fields.iter().all(|f| f.name != "flag"),
+            "fixed flag field should be omitted from catalog: {:?}",
+            archived.fields
+        );
+        let task_add = cat.action("task.add").expect("task.add");
+        assert!(task_add.fields.iter().all(|f| f.name != "reminders"));
+        let prio = task_add
+            .fields
+            .iter()
+            .find(|f| f.name == "priority")
+            .expect("priority field");
+        assert!(matches!(&prio.field_type, FieldType::Enum(vals) if vals.contains(&"high".into())));
+        let account_add = cat.action("account.add").expect("account.add");
+        let acc_type = account_add
+            .fields
+            .iter()
+            .find(|f| f.name == "type")
+            .expect("type field");
+        assert!(
+            matches!(&acc_type.field_type, FieldType::Enum(vals) if vals.contains(&"cash".into()))
+        );
+
+        let grounded = GroundedTurn {
+            values: vec![ExtractedValue {
+                handle: "@d1".into(),
+                kind: ValueKind::Date,
+                raw: "tomorrow".into(),
+                normalized: "2026-12-12".into(),
+                from_prior_reply: false,
+            }],
+            ..GroundedTurn::default()
+        };
+        let parsed = parse_ir("do(task.add(due=@d1))").unwrap();
+        let IntentIr::Do(calls) = parsed.ir else {
+            panic!("expected do");
+        };
+        let ResolvedWrite::Incomplete { proposal, .. } =
+            resolve_partial_ir(&calls, &grounded, &SessionState::default(), cat)
+        else {
+            panic!("expected incomplete proposal for subject-less reminder");
+        };
+        assert!(!proposal.ready);
+        assert_eq!(proposal.missing_slots, vec!["0:title"]);
+        assert_eq!(
+            proposal.calls[0].slots.get("due"),
+            Some(&SlotValue::Text("2026-12-12".to_owned()))
         );
     }
 }

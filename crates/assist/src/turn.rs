@@ -483,7 +483,11 @@ impl TurnEngine {
         let slot_val = if let Some(id) = raw_val.strip_prefix("entity:") {
             let mut entity = EntityHandle {
                 handle: String::new(),
-                kind: String::new(),
+                kind: state
+                    .salience_ring
+                    .iter()
+                    .find(|e| e.entity_id == id)
+                    .map_or_else(String::new, |e| e.kind.clone()),
                 entity_id: id.to_owned(),
                 title: String::new(),
                 exact: false,
@@ -491,7 +495,9 @@ impl TurnEngine {
                 deleted: false,
             };
             door.revalidate_entities(std::slice::from_mut(&mut entity));
-            if entity.deleted {
+            let kind = proposal.calls[step_idx].op.split('.').next().unwrap_or("");
+            if entity.deleted || !crate::ir::reference_accepts(kind, base_field_name, &entity.kind)
+            {
                 state.pending_proposal = Some(proposal);
                 return TurnOutcome::Refused {
                     reason: "stale_chip".to_owned(),
@@ -1006,9 +1012,19 @@ impl TurnEngine {
         cancel: CancelFlag,
         on_event: &mut dyn FnMut(TurnEvent),
     ) -> Result<TurnOutcome, ModelError> {
-        const PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist. Answer the member concisely. For questions about their vault or image use only supplied facts, and say what is missing.\n<|im_end|>\n";
-        let mut dynamic = String::from("<|im_start|>user\n");
-        if vision.is_some() {
+        const GROUNDED_CHAT_PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist. Answer the member concisely using only the supplied vault records or image. If a requested detail is not in the supplied facts, say so briefly.\n<|im_end|>\n";
+        const OPEN_CHAT_PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist, a helpful, concise on-device assistant. Answer general questions, explain concepts, translate text, draft messages, or tell harmless jokes directly and naturally. You do not have live internet access, so never invent real-time weather, news, or prices.\n<|im_end|>\n";
+        let mut dynamic = String::new();
+        for turn in &state.recent_turns {
+            dynamic.push_str("<|im_start|>user\n");
+            dynamic.push_str(&escape::vault_text(&turn.user));
+            dynamic.push_str("<|im_end|>\n<|im_start|>assistant\n");
+            dynamic.push_str(&escape::vault_text(&turn.assistant));
+            dynamic.push_str("<|im_end|>\n");
+        }
+        dynamic.push_str("<|im_start|>user\n");
+        let has_vision = vision.is_some();
+        if has_vision {
             dynamic.push_str("<__media__>\n");
         }
         if !ocr.is_empty() {
@@ -1056,7 +1072,7 @@ impl TurnEngine {
             None => None,
         };
 
-        if let Some((total, rows)) = context_cards {
+        let has_context_cards = if let Some((total, rows)) = context_cards {
             if let Some(count) = total {
                 dynamic.push_str(&format!(
                     "Matching rows: {count}. Showing up to {CARD_CAP}.\n"
@@ -1076,17 +1092,25 @@ impl TurnEngine {
                 }
                 dynamic.push('\n');
             }
-        }
-        dynamic.push_str(&state.render_session_state());
+            true
+        } else {
+            false
+        };
         dynamic.push_str(&escape::vault_text(user_text));
         dynamic.push_str(crate::state::ASSISTANT_START);
 
+        let prefix = if has_context_cards || has_vision || !ocr.is_empty() {
+            GROUNDED_CHAT_PREFIX
+        } else {
+            OPEN_CHAT_PREFIX
+        };
+
         let req = GenerateRequest {
-            static_prefix: PREFIX.to_owned(),
+            static_prefix: prefix.to_owned(),
             dynamic_prompt: dynamic,
             gbnf_grammar: None,
             lora_mode: LoraMode::Off,
-            kv_cartridge: model.cartridge_key(PREFIX, LoraMode::Off),
+            kv_cartridge: model.cartridge_key(prefix, LoraMode::Off),
             vision,
             max_tokens: 256,
             stop: vec!["<|im_end|>".to_owned()],

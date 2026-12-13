@@ -668,6 +668,7 @@ pub fn slot_prompt(kind: &str, field_name: &str) -> &'static str {
         (_, "folder_id") => "Which folder?",
         (_, "album_id") => "Which album?",
         ("person", "title" | "name") => "What is their name?",
+        ("task", "title" | "name") => "What should the task be called?",
         (_, "title" | "name") => "What should it be called?",
         (_, "body" | "description" | "summary" | "note") => "What should it say?",
         (_, "phone") => "What phone number?",

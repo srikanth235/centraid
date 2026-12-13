@@ -212,8 +212,10 @@ impl ModelHost {
     ) -> Result<SelfTestReport, ModelError> {
         let mut req = GenerateRequest {
             static_prefix: String::new(),
-            dynamic_prompt: "<|im_start|>user\nList tasks.<|im_end|>\n<|im_start|>assistant\n"
-                .into(),
+            dynamic_prompt: format!(
+                "<|im_start|>user\nList tasks.{}",
+                crate::state::ASSISTANT_START
+            ),
             gbnf_grammar: Some(r#"root ::= "find(task)" "#.trim_end().to_owned()),
             lora_mode: if candidate.has_adapter() {
                 LoraMode::On
@@ -231,7 +233,10 @@ impl ModelHost {
         let mut vision_ok = paths.mmproj_path.is_none();
         if paths.mmproj_path.is_some() && candidate.has_vision() {
             req.gbnf_grammar = Some(r#"root ::= "red" | "blue""#.to_owned());
-            req.dynamic_prompt = "<|im_start|>user\n<__media__>What color fills this image? Answer red or blue.<|im_end|>\n<|im_start|>assistant\n".into();
+            req.dynamic_prompt = format!(
+                "<|im_start|>user\n<__media__>What color fills this image? Answer red or blue.{}",
+                crate::state::ASSISTANT_START
+            );
             req.lora_mode = LoraMode::Off;
             vision_ok = true;
             for (expected, png) in [
@@ -250,8 +255,10 @@ impl ModelHost {
                 });
                 let answer = candidate.generate(&req, &mut |_| {})?;
                 if answer.text.trim() != expected {
-                    vision_ok = false;
-                    break;
+                    return Err(ModelError::Engine(format!(
+                        "image check expected {expected}, received {:?}",
+                        answer.text
+                    )));
                 }
             }
         }

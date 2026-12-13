@@ -28,6 +28,8 @@ pub struct SplitPool {
     pub refs: &'static [&'static str],
     pub leadins: &'static [&'static str],
     pub append_items: &'static [&'static str],
+    pub greetings: &'static [&'static str],
+    pub chat_languages: &'static [&'static str],
 }
 
 pub const POOLS: [SplitPool; 3] = [
@@ -351,6 +353,15 @@ pub const POOLS: [SplitPool; 3] = [
             "wood glue",
             "sea salt",
         ],
+        greetings: &[
+            "Hey there!",
+            "Good morning, what can you assist with?",
+            "Hello, how can you help me today?",
+            "Hey, what sorts of things can you do?",
+            "Hi! What can we work on?",
+            "Good evening, ready to chat?",
+        ],
+        chat_languages: &["French", "German", "Italian", "Japanese", "Portuguese"],
     },
     SplitPool {
         split_tag: "va",
@@ -557,6 +568,12 @@ pub const POOLS: [SplitPool; 3] = [
             "tent stakes",
             "chain lube",
         ],
+        greetings: &[
+            "Heya, what can you help out with?",
+            "Good afternoon, how do you assist?",
+            "Greetings! What can you handle?",
+        ],
+        chat_languages: &["Dutch", "Korean", "Swedish"],
     },
     SplitPool {
         split_tag: "te",
@@ -763,6 +780,12 @@ pub const POOLS: [SplitPool; 3] = [
             "linen napkins",
             "camp fuel",
         ],
+        greetings: &[
+            "Howdy, what are you able to help with?",
+            "Morning! What can you help me do?",
+            "Hello there, how can you assist?",
+        ],
+        chat_languages: &["Polish", "Greek", "Turkish"],
     },
 ];
 

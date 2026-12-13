@@ -63,6 +63,33 @@ fn greedy_decode_is_repeatable_and_honors_grammar() {
 
 #[test]
 #[ignore = "needs a model file: set CENTRAID_ASSIST_MODEL"]
+fn alternate_restores_a_checkpoint_with_a_large_pinned_prefix() {
+    let model = model();
+    let req = GenerateRequest {
+        static_prefix: format!("<|im_start|>system\n{}<|im_end|>\n", "word ".repeat(2500)),
+        dynamic_prompt: format!(
+            "<|im_start|>user\nChoose any digit.{}",
+            centraid_assist::state::ASSISTANT_START
+        ),
+        gbnf_grammar: Some("root ::= [0-9]".to_owned()),
+        lora_mode: LoraMode::Off,
+        kv_cartridge: None,
+        vision: None,
+        max_tokens: 8,
+        stop: vec!["<|im_end|>".to_owned()],
+        cancel: CancelFlag::new(),
+    };
+    let first = model.generate(&req, &mut |_| {}).expect("first candidate");
+    assert!(first.decision_prob.is_some_and(|p| p < 0.85));
+    let second = model
+        .alternate(&req)
+        .expect("checkpoint restores")
+        .expect("another digit");
+    assert_ne!(first.text, second.text);
+}
+
+#[test]
+#[ignore = "needs a model file: set CENTRAID_ASSIST_MODEL"]
 fn cancelled_flag_returns_cancelled() {
     let model = model();
     let cancel = CancelFlag::new();

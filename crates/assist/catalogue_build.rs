@@ -116,6 +116,7 @@ fn is_chat_hidden_field(name: &str, has_id_slot: bool) -> bool {
             | "edited_from"
             | "anchor"
             | "position"
+            | "reminders"
     )
 }
 
@@ -159,6 +160,39 @@ fn format_enum_with_cues(kind: &str, field_name: &str, values: &[String]) -> Opt
 
 fn infer_action_field(decl: &ActionDecl, field: &centraid_domain::action::Field) -> FieldCard {
     let name = field.name;
+    if decl.kind == "account" && name == "type" {
+        let values = CHAT_KINDS
+            .iter()
+            .find(|k| k.id == "account")
+            .and_then(|k| k.fields.iter().find(|f| f.name == "type"))
+            .map(|f| {
+                f.values
+                    .iter()
+                    .map(|(val, _)| (*val).to_owned())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let rendered_cue = format_enum_with_cues(decl.kind, name, &values);
+        return FieldCard {
+            name: name.to_owned(),
+            field_type: FieldType::Enum(values),
+            required: field.required,
+            cue: rendered_cue,
+        };
+    }
+    if decl.kind == "task" && name == "priority" {
+        return FieldCard {
+            name: name.to_owned(),
+            field_type: FieldType::Enum(vec![
+                "high".to_owned(),
+                "medium".to_owned(),
+                "low".to_owned(),
+                "none".to_owned(),
+            ]),
+            required: field.required,
+            cue: Some("high(urgent,important)|medium(normal)|low|none".to_owned()),
+        };
+    }
     let cues = enum_cues_for(decl.kind, name);
     let (field_type, cue) = match centraid_domain::action::semantic_type(decl, field) {
         centraid_domain::action::SemanticType::Enum(vals) => {
@@ -222,7 +256,11 @@ fn action_card_from_decl(decl: &ActionDecl, op: String) -> ActionCard {
     let fields: Vec<FieldCard> = decl
         .input
         .iter()
-        .filter(|f| !f.minted && (f.required || !is_chat_hidden_field(f.name, has_id_slot)))
+        .filter(|f| {
+            !f.minted
+                && !decl.chat_fixed.iter().any(|(k, _)| *k == f.name)
+                && (f.required || !is_chat_hidden_field(f.name, has_id_slot))
+        })
         .map(|f| {
             let mut card = infer_action_field(decl, f);
             if has_id_slot && has_ids_slot && card.name == "id" {

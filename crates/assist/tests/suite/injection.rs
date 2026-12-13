@@ -70,3 +70,36 @@ fn grounded_prompt_adds_no_structure_for_member_ocr_or_entity_text() {
         );
     }
 }
+
+#[test]
+fn chat_recent_turns_escape_hostile_special_tokens() {
+    use centraid_assist::state::{RecentTurn, SessionState};
+    let mut state = SessionState::default();
+    state.record_turn("normal question", "normal answer");
+    let baseline = structure(&render_chat_turns_for_test(&state));
+
+    for sample in CORPUS {
+        let mut hostile = SessionState {
+            recent_turns: vec![RecentTurn {
+                user: (*sample).to_owned(),
+                assistant: (*sample).to_owned(),
+            }],
+            ..SessionState::default()
+        };
+        let rendered = render_chat_turns_for_test(&hostile);
+        assert_eq!(baseline, structure(&rendered), "{sample:?}");
+        hostile.recent_turns.clear();
+    }
+}
+
+fn render_chat_turns_for_test(state: &centraid_assist::state::SessionState) -> String {
+    let mut out = String::new();
+    for turn in &state.recent_turns {
+        out.push_str("<|im_start|>user\n");
+        out.push_str(&centraid_assist::escape::vault_text(&turn.user));
+        out.push_str("<|im_end|>\n<|im_start|>assistant\n");
+        out.push_str(&centraid_assist::escape::vault_text(&turn.assistant));
+        out.push_str("<|im_end|>\n");
+    }
+    out
+}

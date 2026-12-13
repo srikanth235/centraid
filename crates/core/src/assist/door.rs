@@ -338,11 +338,16 @@ impl CoreDoor {
                 ));
             }
 
-            let mut input_map =
-                match resolve_slots(outer.connection(), &command, &call.slots, &chain_ids) {
-                    Ok(map) => map,
-                    Err(err) => return Ok(Some(err)),
-                };
+            let mut input_map = match resolve_slots(
+                outer.connection(),
+                &action_name,
+                &command,
+                &call.slots,
+                &chain_ids,
+            ) {
+                Ok(map) => map,
+                Err(err) => return Ok(Some(err)),
+            };
 
             super::changes::protect_measurement(outer.connection(), &command, &input_map)?;
 
@@ -890,9 +895,9 @@ impl VaultDoor for CoreDoor {
                             entity.deleted = true;
                             continue;
                         }
-                        match super::query::trusted_card(conn, &entity.kind, &entity.entity_id) {
+                        match super::query::trusted_entity(conn, &entity.entity_id) {
                             Ok(Some(live)) => {
-                                entity.kind = live.entity;
+                                entity.kind = live.kind;
                                 entity.title = live.title;
                                 entity.deleted = false;
                             }
@@ -1068,6 +1073,7 @@ fn mints_id(command: &str) -> bool {
 
 fn resolve_slots(
     conn: &centraid_vault::rusqlite::Connection,
+    action_name: &str,
     command: &str,
     slots: &BTreeMap<String, SlotValue>,
     chain_ids: &[String],
@@ -1094,8 +1100,18 @@ fn resolve_slots(
     }
     if let Some(action) = centraid_domain::ACTIONS
         .iter()
-        .find(|a| a.command == command)
+        .find(|a| !action_name.is_empty() && a.name() == action_name)
+        .or_else(|| {
+            centraid_domain::ACTIONS
+                .iter()
+                .find(|a| a.command == command)
+        })
     {
+        for &(fixed_key, fixed_json) in action.chat_fixed {
+            if let Ok(parsed) = serde_json::from_str::<Value>(fixed_json) {
+                out.insert(fixed_key.to_owned(), parsed);
+            }
+        }
         for field in action.input {
             let Some(text) = out.get(field.name).and_then(Value::as_str) else {
                 continue;
@@ -1138,6 +1154,17 @@ fn resolve_slots(
                         amount,
                         centraid_domain::money::minor_units(code),
                     )?)
+                }
+                Ty::Int if action.kind == "task" && field.name == "priority" => {
+                    Value::from(match text.trim().to_ascii_lowercase().as_str() {
+                        "high" | "urgent" | "important" => 1i64,
+                        "medium" | "normal" => 5i64,
+                        "low" => 7i64,
+                        "none" => 0i64,
+                        other => other
+                            .parse::<i64>()
+                            .map_err(|_| format!("{} needs a whole number.", field.name))?,
+                    })
                 }
                 Ty::Int => Value::from(
                     text.parse::<i64>()
@@ -1468,5 +1495,90 @@ mod tests {
             .execute_query(&find_open, "UTC")
             .expect("query after complete");
         assert_eq!(remaining.working_set.total_count, 0);
+    }
+
+    #[test]
+    fn injects_chat_fixed_fields_and_maps_task_priority_enum() {
+        let (_dir, handle) = open_test_core();
+        let door = handle.assist_door();
+        let note_preview = door
+            .dry_run_savepoint(
+                &[ActCall {
+                    op: "note.create".to_owned(),
+                    slots: BTreeMap::from([(
+                        "title".to_owned(),
+                        SlotValue::Text("Garden ideas".to_owned()),
+                    )]),
+                }],
+                "UTC",
+            )
+            .unwrap();
+        let CommitOutcome::Applied {
+            committed_entities: note_entities,
+            ..
+        } = door.commit_pending(&note_preview.proposal, "UTC").unwrap()
+        else {
+            panic!("expected note commit");
+        };
+        let note_id = note_entities[0].entity_id.clone();
+
+        let archive_call = vec![ActCall {
+            op: "flag.set/archived".to_owned(),
+            slots: BTreeMap::from([(
+                "id".to_owned(),
+                SlotValue::Handle(Handle::Entity(note_id.clone())),
+            )]),
+        }];
+        let preview = door.dry_run_savepoint(&archive_call, "UTC").unwrap();
+        let committed = door.commit_pending(&preview.proposal, "UTC").unwrap();
+        assert!(matches!(committed, CommitOutcome::Applied { .. }));
+
+        let is_archived = handle
+            .with_vault(|vault| {
+                Ok(vault.read(|conn| {
+                    let ans = centraid_domain::read::door::run_on(
+                        conn,
+                        &centraid_domain::apps::entity::MARKS,
+                        &centraid_domain::read::Args::new().text("id", &note_id),
+                    )
+                    .unwrap();
+                    Ok(ans.rows.first().is_some_and(|r| r.archived))
+                })?)
+            })
+            .unwrap();
+        assert!(
+            is_archived,
+            "flag.set/archived must archive without flag= slot"
+        );
+
+        let task_call = vec![ActCall {
+            op: "task.add".to_owned(),
+            slots: BTreeMap::from([
+                ("title".to_owned(), SlotValue::Text("Call vet".to_owned())),
+                ("priority".to_owned(), SlotValue::Enum("high".to_owned())),
+            ]),
+        }];
+        let t_preview = door.dry_run_savepoint(&task_call, "UTC").unwrap();
+        let CommitOutcome::Applied {
+            committed_entities, ..
+        } = door.commit_pending(&t_preview.proposal, "UTC").unwrap()
+        else {
+            panic!("expected task commit");
+        };
+        let task_id = &committed_entities[0].entity_id;
+        let prio = handle
+            .with_vault(|vault| {
+                Ok(vault.read(|conn| {
+                    let ans = centraid_domain::read::door::run_on(
+                        conn,
+                        &centraid_domain::apps::reminders::BY_ID,
+                        &centraid_domain::read::Args::new().text("id", task_id),
+                    )
+                    .unwrap();
+                    Ok(ans.rows.first().map(|r| r.priority))
+                })?)
+            })
+            .unwrap();
+        assert_eq!(prio, Some(1));
     }
 }
