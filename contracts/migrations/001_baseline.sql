@@ -1423,10 +1423,15 @@ CREATE TABLE message (
   refusal_domain TEXT GENERATED ALWAYS AS ('message_refusal') VIRTUAL,
   notice         TEXT,
   notice_domain  TEXT GENERATED ALWAYS AS ('message_notice') VIRTUAL,
+  -- A question asked again (an edit, a Try again): the ordinal of the first version's question. The
+  -- first version has none, so a group of versions is named by its first question.
+  revises        INTEGER CHECK (revises IS NULL OR revises >= 0),
+  version_group  INTEGER GENERATED ALWAYS AS (CASE WHEN role = 'user' THEN coalesce(revises, ordinal) END) VIRTUAL,
   created_at     INTEGER NOT NULL CHECK (created_at >= 0),
   updated_at     INTEGER NOT NULL CHECK (updated_at >= 0),
   PRIMARY KEY (thread_id, ordinal),
   CHECK ((role = 'user') = (outcome = 'sent')),
+  CHECK (revises IS NULL OR (role = 'user' AND revises < ordinal)),
   CHECK ((outcome = 'refused') = (refusal IS NOT NULL)),
   CHECK (role = 'assistant' OR notice IS NULL),
   FOREIGN KEY (refusal, refusal_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION,
@@ -1434,6 +1439,9 @@ CREATE TABLE message (
 ) STRICT;
 CREATE INDEX message_by_refusal ON message(refusal, thread_id) WHERE refusal IS NOT NULL;
 CREATE INDEX message_by_notice  ON message(notice, thread_id)  WHERE notice  IS NOT NULL;
+-- The versions of one question, oldest first: how many there are and which is the newest.
+-- Reader: `chat.versions`, and the count and newest of `chat.messages`.
+CREATE INDEX message_by_version_group ON message(thread_id, version_group, ordinal) WHERE role = 'user';
 -- L5, A1: a chat holds at most one proposal waiting on a tap: a new message dismisses the one before it.
 -- Reader: `chat_proposal_waiting` and the dismissal `thread.save_turn` makes before it writes.
 CREATE UNIQUE INDEX message_one_proposal_waiting ON message(thread_id) WHERE outcome = 'proposed';
@@ -1453,7 +1461,7 @@ CREATE TRIGGER message_outcome_settles_once BEFORE UPDATE OF outcome ON message
 CREATE TABLE message_part (
   thread_id BLOB NOT NULL CHECK (length(thread_id) = 16),
   ordinal   INTEGER NOT NULL,
-  part      TEXT NOT NULL CHECK (part IN ('card', 'attachment')),
+  part      TEXT NOT NULL CHECK (part IN ('card', 'attachment', 'app', 'step')),
   position  REAL NOT NULL CHECK (position >= 0),
   entity_id BLOB REFERENCES entity(id) ON DELETE SET NULL CHECK (entity_id IS NULL OR length(entity_id) = 16),
   form      TEXT CHECK (form IN ('photo', 'document', 'image')),
@@ -1463,7 +1471,9 @@ CREATE TABLE message_part (
   PRIMARY KEY (thread_id, ordinal, position, part),
   FOREIGN KEY (thread_id, ordinal) REFERENCES message(thread_id, ordinal) ON DELETE CASCADE,
   CHECK ((part = 'attachment') = (form IS NOT NULL)),
-  CHECK (qualifier IS NULL OR part = 'card'),
+  CHECK (qualifier IS NULL OR part IN ('card', 'app', 'step')),
+  CHECK (part NOT IN ('app', 'step') OR qualifier IS NOT NULL),
+  CHECK (part <> 'app' OR entity_id IS NULL),
   CHECK ((form IS 'image') = (thumb IS NOT NULL)),
   CHECK ((form IS 'image') = (label IS NOT NULL)),
   CHECK (form IS NOT 'image' OR entity_id IS NULL)

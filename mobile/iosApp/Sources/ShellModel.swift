@@ -320,6 +320,10 @@ final class ShellModel: ObservableObject {
         let facts = ChatDeviceFacts { [weak roomStore] facts in await roomStore?.reportDeviceFacts(facts) ?? false }
         chatFacts = facts
         roomStore.onChatRoomShown = { [weak facts] in facts?.refresh(force: true) }
+        roomStore.onChatOpened = { [weak self] in
+            guard let self, self.tab != .chat else { return }
+            self.screens?.selectTab(RustScreens.chatTab)
+        }
         let openURLs = queuedOpenURLs
         queuedOpenURLs.removeAll()
         for item in openURLs { handleOpenURL(item.url, ownerVaultID: item.ownerVaultID) }

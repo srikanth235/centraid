@@ -42,6 +42,8 @@ Open Chat. To go back to a real phone: `adb shell rm /data/local/tmp/centraid-de
 
 ### Simulator (`dev.centraid.Centraid`, models directory `Library/Application Support/models` in the data container)
 
+With `CENTRAID_MOCK_MODEL=0` the simulator downloads and runs the real bundle on the CPU, text-only: `ModelLoader::runs_vision` is false there, so the host loads it without the projector and the health check's colour test does not run. A phone loads the projector on Metal.
+
 ```bash
 cargo xtask model-fake needed      # or: update
 stage=target/model-fake/needed     # or: update

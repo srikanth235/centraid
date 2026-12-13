@@ -7,7 +7,8 @@
 //! | `remind me to <x>` | proposes a reminder titled `<x>` (a change card) |
 //! | `plumber` | a read that matches no row ("Nothing in your vault answers that.") |
 //! | `due` | a read of the reminders |
-//! | `weather` | a refusal |
+//! | `weather` | a route no one can read ("I didn’t understand that.") |
+//! | `break the model` | a model failure ("Didn’t finish.") |
 //! | anything else | a short reply, streamed word by word (`CENTRAID_MOCK_MODEL_PACE_MS` slows it) |
 
 use centraid_assist::model::{GenerateOutput, GenerateRequest, Model, ModelError};
@@ -37,6 +38,9 @@ impl Model for MockModel {
             return Err(ModelError::Cancelled);
         }
         let asked = resolved(&request.dynamic_prompt).to_lowercase();
+        if asked.contains("break the model") {
+            return Err(ModelError::Engine("asked to fail".to_owned()));
+        }
         if request.gbnf_grammar.is_some() {
             return Ok(output(route(&asked)));
         }

@@ -12,6 +12,7 @@ import centraid.core.v1.RoomChoice
 import centraid.core.v1.RoomChoiceStyle
 import centraid.core.v1.RoomOption
 import dev.centraid.android.theme.CentraidTheme
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -57,7 +58,9 @@ class HealthVitalsChoiceTest {
         }
         rule.runOnIdle {
             val text = layouts.single()
-            assertFalse(text.hasVisualOverflow)
+            assertEquals(1, text.lineCount)
+            assertTrue(text.getLineRight(0) <= text.size.width)
+            assertEquals(text.layoutInput.text.length, text.getLineEnd(0))
             assertFalse(text.isLineEllipsized(0))
         }
     }

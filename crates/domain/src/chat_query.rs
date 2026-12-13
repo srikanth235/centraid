@@ -56,7 +56,7 @@ pub struct Filter {
 pub struct Predicate {
     pub kind: String,
     pub fields: Vec<Filter>,
-    pub only: Option<Vec<u8>>,
+    pub only: Option<Vec<Vec<u8>>>,
     pub omitted: Vec<Vec<u8>>,
     pub except: Vec<Self>,
 }
@@ -505,9 +505,16 @@ fn predicate_sql(
         };
         clauses.push(cond);
     }
-    if let Some(id) = &pred.only {
-        let p = bind(values, Bind::Blob(id.clone()));
-        clauses.push(format!("{}={p}", source.key));
+    if let Some(ids) = &pred.only {
+        let keys: Vec<String> = ids
+            .iter()
+            .map(|id| bind(values, Bind::Blob(id.clone())))
+            .collect();
+        clauses.push(match keys.as_slice() {
+            [key] => format!("{}={key}", source.key),
+            // The + keeps several keys from driving the read, which would sort its rows again.
+            _ => format!("+{} IN ({})", source.key, keys.join(",")),
+        });
     }
     for raw in &pred.omitted {
         let p = bind(values, Bind::Blob(raw.clone()));
@@ -539,10 +546,18 @@ pub struct Matched {
 /// The sentence for an unknown kind or filter, a malformed value, or a search too complex.
 pub fn matched(predicate: &Predicate) -> Result<Matched> {
     let kind = kind(&predicate.kind)?;
-    let source = Source::of(kind);
+    let mut source = Source::of(kind);
+    let named = |name: &str| predicate.fields.iter().any(|f| f.name == name);
+    let by_due = kind.id == "task" && named("status") && named("due_before");
+    if by_due {
+        source.stamp = "t.due";
+        source.tie = "t.id";
+    }
     let mut binds = Vec::new();
     let clause = predicate_sql(predicate, kind, &source, &mut binds, 0)?;
-    let driven = if source.entity {
+    let driven = if by_due {
+        "task t INDEXED BY task_by_due CROSS JOIN entity e ON e.id=t.id".to_owned()
+    } else if source.entity {
         source.from.replacen(
             "entity e JOIN",
             "entity e INDEXED BY entity_by_updated CROSS JOIN",

@@ -183,6 +183,37 @@ impl Phone {
     }
 }
 
+impl Phone {
+    /// Types the edited question into the field drawn in place, sends it, and waits for the answer.
+    fn edit_and_send(&mut self, shown: &wire::RoomShown, text: &str) -> wire::RoomShown {
+        let edit = editing(shown).expect("a question is edited in place");
+        self.seq += 1;
+        let _ = self.event(
+            shown.instance,
+            wire::room_event::Kind::Change(wire::RoomChange {
+                selector_id: edit.text_selector_id.clone(),
+                seq: self.seq,
+                value: Some(wire::room_change::Value::Text(text.to_owned())),
+            }),
+        );
+        let sent = self.tap(shown.instance, &edit.send.expect("Send").selector_id);
+        let mut last = sent.shown.into_iter().last().expect("the send redraws");
+        self.settle(&mut last);
+        last
+    }
+}
+
+fn editing(shown: &wire::RoomShown) -> Option<wire::RoomChatEdit> {
+    thread(shown.room.as_ref().expect("room"))
+        .messages
+        .into_iter()
+        .find_map(|message| message.edit)
+}
+
+fn labels(actions: &[wire::RoomAction]) -> Vec<&str> {
+    actions.iter().map(|a| a.label.as_str()).collect()
+}
+
 fn answer(shown: &wire::RoomShown) -> wire::RoomChatMessage {
     thread(shown.room.as_ref().expect("room"))
         .messages
@@ -199,47 +230,78 @@ fn action<'a>(actions: &'a [wire::RoomAction], label: &str) -> &'a wire::RoomAct
 }
 
 #[test]
-fn the_chat_checks_the_phone_first_and_draws_no_composer_until_it_can_send() {
+fn a_chat_getting_ready_draws_a_disabled_composer_and_inert_starters_until_it_can_send() {
     let phone = phone(true);
     let shown = phone.open();
     let first = thread(shown.room.as_ref().expect("room"));
-    assert!(
-        first.composer.is_none(),
-        "no composer before the phone is known"
-    );
+    let composer = first.composer.expect("the composer is drawn, disabled");
+    assert!(!composer.enabled);
+    assert_eq!(composer.placeholder, "Getting Chat ready");
+    assert!(composer.send_selector_id.is_empty() && composer.text_selector_id.is_empty());
     let setup = first.setup.expect("the lifecycle shows");
     assert_eq!(setup.phase(), wire::RoomChatPhase::Checking);
     assert_eq!(setup.title, "Checking this phone");
-
-    let ready = phone
-        .facts(wire::AssistNetwork::Wifi)
-        .expect("the facts redraw the chat");
-    let ready = thread(ready.room.as_ref().expect("room"));
-    assert!(ready.setup.is_none());
-    let composer = ready.composer.expect("the composer is drawn once ready");
-    assert!(!composer.text_selector_id.is_empty());
-    assert!(!composer.send_selector_id.is_empty());
-    assert!(ready.intro.is_empty());
-    assert_eq!(composer.suggestions.len(), 1);
-    assert_eq!(composer.suggestions[0].label, "What can I ask?");
+    let greeting = first.greeting.expect("an empty chat greets");
+    assert_eq!(
+        (greeting.title.as_str(), greeting.line.as_str()),
+        ("Chat runs on this phone", "Nothing you ask leaves it.")
+    );
+    assert!(
+        first.starters.iter().all(|s| s.selector_id.is_empty()),
+        "starters are inert while Chat gets ready"
+    );
+    let header = shown.room.as_ref().unwrap().header.as_ref().unwrap();
+    assert!(header.title.is_empty() && header.title_menu.is_none() && header.back.is_none());
+    assert_eq!(shown.room.as_ref().unwrap().kind(), wire::RoomKind::Chat);
+    assert_eq!(
+        header
+            .keys
+            .iter()
+            .map(|k| (k.selector_id.as_str(), k.role()))
+            .collect::<Vec<_>>(),
+        [
+            ("key/threads", wire::RoomKeyRole::Leading),
+            ("key/new", wire::RoomKeyRole::Tool)
+        ]
+    );
 }
 
 #[test]
-fn examples_are_optional_and_fill_an_editable_draft_without_sending() {
+fn a_new_chat_greets_and_offers_four_starters_and_a_tap_sends_one() {
     let phone = phone(true);
     let _ = phone.open();
-    let ready = phone.facts(wire::AssistNetwork::Wifi).unwrap();
-    let opened = phone.tap(ready.instance, "composer/examples");
-    let shown = thread(opened.shown.last().unwrap().room.as_ref().unwrap());
-    let choices = shown.composer.unwrap().suggestions;
-    assert_eq!(choices.last().unwrap().label, "Hide examples");
-    assert!(choices.len() > 1);
-    let response = phone.tap(ready.instance, &choices[0].selector_id);
-    let picked = thread(response.shown.last().unwrap().room.as_ref().unwrap());
-    assert!(picked.messages.is_empty());
-    let composer = picked.composer.unwrap();
-    assert!(composer.suggestions.is_empty());
-    assert_eq!(composer.draft.unwrap().value, choices[0].label);
+    let ready = phone.facts(wire::AssistNetwork::Wifi).expect("ready");
+    let drawn = thread(ready.room.as_ref().expect("room"));
+    assert!(drawn.setup.is_none());
+    let composer = drawn.composer.expect("the composer is drawn once ready");
+    assert!(composer.enabled);
+    assert_eq!(composer.placeholder, "Ask anything");
+    assert!(composer.error.is_empty());
+    assert!(!composer.text_selector_id.is_empty());
+    assert!(!composer.send_selector_id.is_empty());
+    let greeting = drawn.greeting.expect("an empty chat greets");
+    assert_eq!(
+        (greeting.title.as_str(), greeting.line.as_str()),
+        ("What would you like to know?", "Runs on this phone")
+    );
+    assert_eq!(drawn.starters.len(), 4, "four, however empty the vault");
+    assert!(
+        drawn
+            .starters
+            .iter()
+            .all(|s| !s.selector_id.is_empty() && !s.app_key.is_empty() && !s.meta.is_empty()),
+        "{:?}",
+        drawn.starters
+    );
+
+    let starter = drawn.starters[0].clone();
+    let sent = phone.tap(ready.instance, &starter.selector_id);
+    let mut last = sent.shown.into_iter().last().expect("redrawn");
+    phone.settle(&mut last);
+    let after = thread(last.room.as_ref().expect("room"));
+    assert!(after.greeting.is_none() && after.starters.is_empty());
+    assert_eq!(after.messages[0].text, starter.title);
+    assert!(after.messages[0].mine);
 }
 
 #[test]
@@ -250,10 +312,17 @@ fn without_a_model_the_chat_offers_the_download_on_wifi_or_mobile_data() {
         .facts(wire::AssistNetwork::Cellular)
         .expect("the facts redraw the chat");
     let drawn = thread(shown.room.as_ref().expect("room"));
-    assert!(drawn.composer.is_none());
     let setup = drawn.setup.expect("the offer shows");
     assert_eq!(setup.phase(), wire::RoomChatPhase::Offer);
-    assert_eq!(setup.title, "Chat runs on this phone");
+    assert_eq!(setup.title, "One-time download");
+    assert_eq!(
+        setup.body,
+        "It stays on this phone, and nothing you ask leaves it."
+    );
+    assert!(setup.size_label.ends_with("MB"), "{}", setup.size_label);
+    let composer = drawn.composer.expect("a disabled composer under the card");
+    assert!(!composer.enabled);
+    assert_eq!(composer.placeholder, "Ready after the download");
     let mobile = action(&setup.actions, "Use mobile data instead")
         .selector_id
         .clone();
@@ -265,10 +334,10 @@ fn without_a_model_the_chat_offers_the_download_on_wifi_or_mobile_data() {
         .setup
         .expect("still setting up");
     assert_eq!(setup.phase(), wire::RoomChatPhase::AskMobileData);
-    let ask = setup.ask.expect("the mobile-data question");
-    assert_eq!(ask.title, "Use mobile data?");
+    assert_eq!(setup.title, "Use mobile data?");
+    assert!(!setup.size_label.is_empty());
 
-    let now = action(&ask.actions, "Download now").selector_id.clone();
+    let now = action(&setup.actions, "Download now").selector_id.clone();
     let started = phone.tap(asked.instance, &now);
     assert!(
         started.effects.iter().any(|e| matches!(
@@ -289,38 +358,95 @@ fn without_a_model_the_chat_offers_the_download_on_wifi_or_mobile_data() {
     .setup
     .expect("downloading");
     assert_eq!(setup.phase(), wire::RoomChatPhase::Downloading);
-    assert!(
-        setup
-            .progress
-            .as_ref()
-            .is_some_and(|progress| progress.courtyard),
-        "a model download is a long wait, drawn as the courtyard loader"
-    );
+    assert!(setup.progress.is_some(), "a plain bar");
     action(&setup.actions, "Pause");
 }
 
 #[test]
-fn a_question_streams_in_and_offers_copy_edit_and_try_again() {
+fn a_question_streams_in_and_settles_with_the_row_under_the_latest_answer_and_a_long_press_menu() {
     let mut phone = phone(true);
     let _ = phone.open();
     let shown = phone.facts(wire::AssistNetwork::Wifi).expect("ready");
-    let done = phone.ask(&shown, "hello there");
+    let composer = thread(shown.room.as_ref().unwrap()).composer.unwrap();
+    phone.seq += 1;
+    let _ = phone.event(
+        shown.instance,
+        wire::room_event::Kind::Change(wire::RoomChange {
+            selector_id: composer.text_selector_id,
+            seq: phone.seq,
+            value: Some(wire::room_change::Value::Text("hello there".to_owned())),
+        }),
+    );
+    let sent = phone.tap(shown.instance, &composer.send_selector_id);
+    let mut last = sent.shown.into_iter().last().expect("the send redraws");
+    let streaming = thread(last.room.as_ref().unwrap());
+    let reply = streaming.messages.last().unwrap();
+    assert!(reply.streaming && !reply.mine);
+    let work = reply.work.as_ref().expect("what it is doing");
+    assert!(work.running);
+    assert_eq!(work.label, "Thinking…");
+    assert!(reply.actions.is_empty() && reply.menu.is_empty());
+    let composer = streaming.composer.expect("composer");
+    assert!(composer.streaming && !composer.stop_selector_id.is_empty());
+    phone.settle(&mut last);
+    let done = last;
+
     assert_eq!(
         done.room.as_ref().unwrap().header.as_ref().unwrap().title,
         "hello there"
     );
-    let reply = answer(&done);
+    let drawn = thread(done.room.as_ref().expect("room"));
+    let reply = &drawn.messages[1];
     assert!(!reply.mine);
     assert_eq!(reply.text, centraid_core::assist::mock::REPLY);
-    action(&reply.actions, "Copy");
-    action(&reply.actions, "Try again");
-    let question = &thread(done.room.as_ref().expect("room")).messages[0];
-    action(&question.actions, "Edit");
-    let fork = action(&question.actions, "Edit in new chat");
-    let opened = phone.tap(done.instance, &fork.selector_id);
-    let fork = thread(opened.shown.last().unwrap().room.as_ref().unwrap());
-    assert!(fork.messages.is_empty());
-    assert_eq!(fork.composer.unwrap().draft.unwrap().value, "hello there");
+    assert!(reply.work.is_none() && reply.ended.is_none());
+    assert_eq!(labels(&reply.actions), ["Copy", "Try again"]);
+    assert_eq!(labels(&reply.menu), ["Copy", "Try again"]);
+    assert_eq!(reply.select_text_label, "Select text");
+    assert_eq!(reply.share_label, "Share");
+    let question = &drawn.messages[0];
+    assert!(question.actions.is_empty());
+    assert_eq!(labels(&question.menu), ["Copy", "Edit"]);
+    assert!(question.versions.is_none() && reply.versions.is_none());
+    let header = done.room.as_ref().unwrap().header.as_ref().unwrap();
+    let menu = header
+        .title_menu
+        .as_ref()
+        .expect("a saved chat's title menu");
+    let items: Vec<_> = menu.sections.iter().flat_map(|s| &s.items).collect();
+    assert_eq!(
+        items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(),
+        ["Rename", "Pin", "Delete"]
+    );
+    assert!(items[2].destructive);
+}
+
+#[test]
+fn a_question_is_edited_in_place_and_the_messages_after_it_are_dimmed() {
+    let mut phone = phone(true);
+    let _ = phone.open();
+    let ready = phone.facts(wire::AssistNetwork::Wifi).unwrap();
+    let original = phone.ask(&ready, "Original wording");
+    let question = &thread(original.room.as_ref().unwrap()).messages[0];
+    let editing_now = crate::room_support::first(phone.tap(
+        original.instance,
+        &action(&question.menu, "Edit").selector_id,
+    ));
+    let drawn = thread(editing_now.room.as_ref().unwrap());
+    assert!(drawn.composer.is_none(), "no composer while editing");
+    let edit = drawn.messages[0].edit.as_ref().expect("the field in place");
+    assert_eq!(edit.draft.as_ref().unwrap().value, "Original wording");
+    assert!(edit.cancel.is_some() && edit.send.is_some());
+    assert!(!drawn.messages[0].dimmed && drawn.messages[1].dimmed);
+    assert!(drawn.messages[0].menu.is_empty() && drawn.messages[1].actions.is_empty());
+
+    let cancelled = crate::room_support::first(phone.tap(
+        editing_now.instance,
+        &edit.cancel.as_ref().unwrap().selector_id,
+    ));
+    let drawn = thread(cancelled.room.as_ref().unwrap());
+    assert!(drawn.composer.is_some());
+    assert!(drawn.messages.iter().all(|m| m.edit.is_none() && !m.dimmed));
 }
 
 #[test]
@@ -414,53 +540,80 @@ fn a_proposed_reminder_is_added_by_a_tap_and_taken_back_by_undo() {
     );
     let change = answer(&done).change.expect("a change card");
     assert_eq!(change.state(), wire::RoomChatChangeState::Proposed);
-    assert_eq!(change.heading, "Add reminder?");
+    assert_eq!(change.heading, "New reminder");
     let reply = answer(&done);
-    assert!(reply.activity.is_empty());
-    assert_eq!(reply.activity_label, "Activity");
     assert!(
-        reply
-            .activity_steps
-            .iter()
-            .any(|step| step.contains("Change preview")),
-        "{:?}",
-        reply.activity_steps
+        reply.work.is_none(),
+        "no app was read, so there is no work line: {:?}",
+        reply.work
     );
     assert!(
         change.steps.iter().all(|step| step.changes.is_empty()),
         "a plain add draws title and meta only: {:?}",
         change.steps
     );
-    action(&change.actions, "Not now");
-    let add = action(&change.actions, "Add reminder").selector_id.clone();
+    assert_eq!(change.actions.last().unwrap().label, "Not now");
+    assert_eq!(change.actions[0].label, "Add");
+    let add = change.actions[0].selector_id.clone();
 
     let applied = phone.tap(done.instance, &add);
     let applied = applied.shown.last().expect("redrawn").clone();
     let change = answer(&applied).change.expect("a change card");
     assert_eq!(change.state(), wire::RoomChatChangeState::Done);
-    assert_eq!(change.note, "Made by Chat");
-    assert_eq!(change.heading, "Reminder added");
+    assert!(change.note.is_empty());
+    assert_eq!(change.steps.len(), 1);
+    assert_eq!(change.steps[0].receipt, "Reminder added");
     let undo = change.steps[0].undo.clone().expect("Undo");
+    let settled = thread(applied.room.as_ref().unwrap());
+    assert!(
+        settled.messages[0].menu.iter().all(|a| a.label != "Edit")
+            && settled.messages[1]
+                .menu
+                .iter()
+                .all(|a| a.label != "Try again")
+            && settled.messages[1]
+                .actions
+                .iter()
+                .all(|a| a.label != "Try again"),
+        "a change that was made is not asked again"
+    );
 
     let undone = phone.tap(applied.instance, &undo.selector_id);
     let change = answer(undone.shown.last().expect("redrawn"))
         .change
         .expect("a change card");
     assert_eq!(change.state(), wire::RoomChatChangeState::Undone);
+    assert_eq!(change.steps[0].receipt, "Undone");
+    assert!(change.steps[0].undo.is_none());
 }
 
 #[test]
-fn a_read_that_finds_nothing_and_a_refusal_each_say_so() {
+fn finding_nothing_not_understanding_and_failing_each_say_so() {
     let mut phone = phone(true);
     let _ = phone.open();
     let shown = phone.facts(wire::AssistNetwork::Wifi).expect("ready");
     let nothing = phone.ask(&shown, "When did I last see the plumber?");
     assert_eq!(answer(&nothing).text, "Nothing in your vault answers that.");
 
-    let refused = phone.ask(&nothing, "What is the weather?");
+    let unclear = phone.ask(&nothing, "What is the weather?");
+    let said = answer(&unclear);
+    assert_eq!(
+        said.text,
+        "I didn’t understand that. Try asking another way."
+    );
+    assert!(said.ended.is_none(), "nothing failed");
+    assert_eq!(labels(&said.actions), ["Copy", "Try again"]);
+
+    let refused = phone.ask(&unclear, "Please break the model");
     let refused = answer(&refused);
-    assert_eq!(refused.notice, "Chat could not answer. Try again.");
-    action(&refused.actions, "Try again");
+    let ended = refused.ended.expect("the failure says it did not finish");
+    assert_eq!(ended.label, "Didn’t finish.");
+    assert!(ended.failed);
+    assert_eq!(ended.retry.expect("Try again").label, "Try again");
+    assert!(
+        refused.actions.iter().all(|a| a.label != "Try again"),
+        "the retry is on the ended line, not repeated under it"
+    );
 }
 
 #[test]
@@ -471,7 +624,7 @@ fn show_more_extends_the_same_answer_without_repeating_rows_or_sending_another_q
     for i in 1..=8 {
         shown = phone.ask(&shown, &format!("Remind me to inspect document {i}"));
         let change = answer(&shown).change.expect("preview");
-        let add = action(&change.actions, "Add reminder");
+        let add = action(&change.actions, "Add");
         shown = phone
             .tap(shown.instance, &add.selector_id)
             .shown
@@ -481,6 +634,25 @@ fn show_more_extends_the_same_answer_without_repeating_rows_or_sending_another_q
     shown = phone.ask(&shown, "What is due?");
     let reply = answer(&shown);
     let count = thread(shown.room.as_ref().expect("room")).messages.len();
+    let work = reply.work.as_ref().expect("the read shows on the answer");
+    assert_eq!(
+        (work.label.as_str(), work.running),
+        ("Looked in Reminders", false)
+    );
+    assert!(!work.steps.is_empty(), "a live answer can show its steps");
+    let id = phone.handle.with_vault(|v| Ok(v.chat_threads(2)?)).unwrap()[0]
+        .thread_id
+        .clone();
+    let reopened = crate::room_support::open(&phone.handle, &format!("chat/{id}"), true);
+    let saved = thread(reopened.room.as_ref().unwrap())
+        .messages
+        .into_iter()
+        .rev()
+        .find(|m| !m.mine && m.work.is_some())
+        .expect("the work line was saved with the answer");
+    let work = saved.work.unwrap();
+    assert_eq!(work.label, "Looked in Reminders");
+    assert!(work.steps.is_empty(), "steps are not saved: no chevron");
     assert_eq!(reply.items.len(), 6);
     let more = action(&reply.reply_chips, "Show 2 more results");
     let expanded = phone
@@ -523,7 +695,6 @@ fn waiting_for_wifi_never_lets_the_transfer_use_mobile_data() {
     let asked = asked.shown.last().expect("redrawn");
     let ask = thread(asked.room.as_ref().expect("room"))
         .setup
-        .and_then(|s| s.ask)
         .expect("the mobile-data question");
     let wait = action(&ask.actions, "Wait for Wi‑Fi").selector_id.clone();
     let started = phone.tap(asked.instance, &wait);
@@ -613,7 +784,10 @@ fn a_phone_holding_a_model_the_release_cannot_use_says_chat_needs_a_newer_one() 
         .facts(wire::AssistNetwork::Wifi)
         .expect("the facts redraw the chat");
     let drawn = thread(shown.room.as_ref().expect("room"));
-    assert!(drawn.composer.is_none() && drawn.banner.is_none());
+    assert!(drawn.banner.is_none());
+    let composer = drawn.composer.expect("a disabled composer under the card");
+    assert!(!composer.enabled);
+    assert_eq!(composer.placeholder, "Ready after the update");
     let setup = drawn.setup.expect("the update page shows");
     assert_eq!(setup.phase(), wire::RoomChatPhase::UpdateNeeded);
     assert_eq!(setup.title, "Chat needs a newer model");
@@ -624,13 +798,14 @@ fn a_phone_holding_a_model_the_release_cannot_use_says_chat_needs_a_newer_one() 
         "{}",
         setup.body
     );
+    assert!(!setup.size_label.is_empty());
     action(&setup.actions, "Download on Wi\u{2011}Fi");
     action(&setup.actions, "Use mobile data instead");
 }
 
-#[test]
-fn a_newer_manifest_than_the_working_model_draws_the_update_banner_over_a_chat_that_answers() {
-    let phone = phone(false);
+/// Puts a working model on the phone, with a newer one on offer when `newer`; returns the file
+/// names of the model it holds.
+fn hold_a_model(phone: &Phone, newer: bool) -> Vec<String> {
     let models = phone._dir.path().join("models");
     std::fs::create_dir_all(&models).expect("the models directory");
     let (base, mmproj) = (
@@ -640,6 +815,7 @@ fn a_newer_manifest_than_the_working_model_draws_the_update_banner_over_a_chat_t
     std::fs::write(models.join(&base.file_name), b"debug-states-base-v1").expect("base");
     std::fs::write(models.join(&mmproj.file_name), b"debug-states-mmproj-v1").expect("mmproj");
     let held_base_name = base.file_name.clone();
+    let names = vec![base.file_name.clone(), mmproj.file_name.clone()];
     let held = bundle(base, mmproj.clone());
     centraid_core::assist::files::write_active_pointer_atomic(
         &models,
@@ -653,8 +829,13 @@ fn a_newer_manifest_than_the_working_model_draws_the_update_banner_over_a_chat_t
         },
     )
     .expect("the active pointer");
+    let current = if newer {
+        bundle(pin(b"debug-states-base-v2", 604_000_000), mmproj)
+    } else {
+        held.clone()
+    };
     phone.handle.assist().use_manifest(ModelManifest {
-        current: bundle(pin(b"debug-states-base-v2", 604_000_000), mmproj),
+        current,
         compatible: vec![held],
     });
     let host = Arc::new(ModelHost::new(Box::new(HeldLoader)));
@@ -666,13 +847,33 @@ fn a_newer_manifest_than_the_working_model_draws_the_update_banner_over_a_chat_t
     })
     .expect("the held model loads");
     phone.handle.assist().use_host(host);
+    names
+}
 
+#[test]
+fn a_newer_manifest_than_the_working_model_draws_the_update_banner_over_a_chat_that_answers() {
+    let phone = phone(false);
+    hold_a_model(&phone, true);
     let _ = phone.open();
     let mut shown = phone
         .facts(wire::AssistNetwork::Wifi)
         .expect("the facts redraw the chat");
+    let loading = thread(shown.room.as_ref().expect("room"));
+    assert!(loading.setup.is_none(), "loading is not setup");
+    assert_eq!(
+        loading.composer.expect("a composer").placeholder,
+        "Getting Chat ready"
+    );
+    assert_eq!(
+        loading.greeting.expect("an empty chat greets").title,
+        "What would you like to know?"
+    );
+    assert!(loading.starters.iter().all(|s| s.selector_id.is_empty()));
     for _ in 0..50 {
-        if thread(shown.room.as_ref().expect("room")).setup.is_none() {
+        if thread(shown.room.as_ref().expect("room"))
+            .composer
+            .is_some_and(|c| c.enabled)
+        {
             break;
         }
         match phone.handle.next_event(Duration::from_secs(10)) {
@@ -689,7 +890,7 @@ fn a_newer_manifest_than_the_working_model_draws_the_update_banner_over_a_chat_t
         "the held model answers: {:?}",
         drawn.setup
     );
-    assert!(drawn.composer.is_some());
+    assert!(drawn.composer.is_some_and(|c| c.enabled));
     let banner = drawn.banner.expect("the update banner shows");
     assert_eq!(banner.title, "A newer model is ready");
     assert_eq!(banner.meta, "604 MB");
@@ -715,47 +916,7 @@ fn history_opens_at_the_newest_pair_and_pages_back_across_the_old_limit() {
         id = saved["thread_id"].as_str().unwrap().to_owned();
     }
     let page = open(&phone.handle, &format!("chat/{id}"), true);
-    let search = first(tap(&phone.handle, page.instance, "search"));
-    let field = &search
-        .room
-        .as_ref()
-        .unwrap()
-        .search
-        .as_ref()
-        .unwrap()
-        .selector_id;
-    let partial = first(crate::room_support::change_text(
-        &phone.handle,
-        search.instance,
-        field,
-        "question 0",
-    ));
-    let partial = thread(partial.room.as_ref().unwrap());
-    assert!(partial.messages.is_empty());
-    assert_eq!(partial.intro, "No matches so far.");
-    let more = partial.earlier.unwrap();
-    assert_eq!(more.label, "Search earlier messages");
-    let continued = first(tap(&phone.handle, search.instance, &more.selector_id));
-    let oldest = thread(continued.room.as_ref().unwrap());
-    assert_eq!(oldest.messages[0].text, "Question 0");
-    assert!(oldest.earlier.is_none());
-    let result = first(crate::room_support::change_text_seq(
-        &phone.handle,
-        search.instance,
-        field,
-        2,
-        "question 17",
-    ));
-    let hit = thread(result.room.as_ref().unwrap());
-    assert_eq!(hit.messages.len(), 2);
-    assert_eq!(hit.messages[0].text, "Question 17");
-    assert_eq!(hit.messages[0].highlight, "question 17");
-    assert_eq!(hit.messages[1].key, "msg/35");
-    let branched = first(tap(&phone.handle, result.instance, "msg/35/branch"));
-    let branch = thread(branched.room.as_ref().unwrap());
-    assert_eq!(branch.messages.len(), 36);
-    assert_eq!(branch.messages[34].text, "Question 17");
-    assert_ne!(branched.room.unwrap().key, format!("chat/{id}"));
+    assert!(page.room.as_ref().unwrap().search.is_none());
     let mut shown = open(&phone.handle, &format!("chat/{id}"), true);
     for n in [50, 100, 150, 200, 202] {
         let history = thread(shown.room.as_ref().unwrap());
@@ -768,46 +929,6 @@ fn history_opens_at_the_newest_pair_and_pages_back_across_the_old_limit() {
         }
         if n == 202 {
             assert!(history.earlier.is_none());
-            let opened = first(tap(&phone.handle, shown.instance, "search"));
-            let field = &opened
-                .room
-                .as_ref()
-                .unwrap()
-                .search
-                .as_ref()
-                .unwrap()
-                .selector_id;
-            let filtered = first(crate::room_support::change_text(
-                &phone.handle,
-                opened.instance,
-                field,
-                "question 99",
-            ));
-            let pair = thread(filtered.room.as_ref().unwrap()).messages;
-            assert_eq!(pair.len(), 2);
-            assert_eq!(pair[0].text, "Question 99");
-            assert_eq!(pair[1].text, "## Answer");
-            let many = first(crate::room_support::change_text_seq(
-                &phone.handle,
-                opened.instance,
-                field,
-                2,
-                "answer",
-            ));
-            assert_eq!(
-                thread(many.room.as_ref().unwrap()).messages[0].text,
-                "Question 100"
-            );
-            let previous = first(tap(&phone.handle, opened.instance, "chat/previous-match"));
-            assert_eq!(
-                thread(previous.room.as_ref().unwrap()).messages[0].text,
-                "Question 99"
-            );
-            let next = first(tap(&phone.handle, opened.instance, "chat/next-match"));
-            assert_eq!(
-                thread(next.room.as_ref().unwrap()).messages[0].text,
-                "Question 100"
-            );
         } else {
             shown = first(tap(
                 &phone.handle,
@@ -819,71 +940,177 @@ fn history_opens_at_the_newest_pair_and_pages_back_across_the_old_limit() {
 }
 
 #[test]
-fn search_in_a_live_chat_highlights_the_matching_exchange() {
+fn an_edit_is_a_version_of_the_question_and_the_switcher_steps_between_them() {
     use crate::room_support::first;
     let mut phone = phone(true);
     let _ = phone.open();
     let ready = phone.facts(wire::AssistNetwork::Wifi).unwrap();
-    let first_turn = phone.ask(&ready, "Trip to Kochi");
-    let second = phone.ask(&first_turn, "A second question");
-    let search = first(phone.tap(second.instance, "search"));
-    let selector = &search
-        .room
-        .as_ref()
-        .unwrap()
-        .search
-        .as_ref()
-        .unwrap()
-        .selector_id;
-    let found = first(crate::room_support::change_text(
-        &phone.handle,
-        search.instance,
-        selector,
-        "KOCHI",
+    let original = phone.ask(&ready, "Original wording");
+    assert!(
+        thread(original.room.as_ref().unwrap()).messages[0]
+            .versions
+            .is_none(),
+        "one version has no switcher"
+    );
+    let question = &thread(original.room.as_ref().unwrap()).messages[0];
+    let edit = first(phone.tap(
+        original.instance,
+        &action(&question.menu, "Edit").selector_id,
     ));
-    let result = thread(found.room.as_ref().unwrap());
-    assert!(result.searching);
-    assert_eq!(result.messages.len(), 2);
-    assert_eq!(result.messages[0].highlight, "kochi");
-    assert_eq!(result.messages[0].text, "Trip to Kochi");
+    let edited = phone.edit_and_send(&edit, "Revised wording");
+    assert!(editing(&edited).is_none());
+
+    let drawn = thread(edited.room.as_ref().unwrap());
+    assert_eq!(drawn.messages.len(), 2);
+    assert_eq!(drawn.messages[0].text, "Revised wording");
+    let versions = drawn.messages[0].versions.clone().expect("a live switcher");
+    assert_eq!(versions.label, "2 / 2");
+    assert!(versions.earlier.is_some() && versions.later.is_none());
+
+    let back = first(phone.tap(edited.instance, &versions.earlier.unwrap().selector_id));
+    let drawn = thread(back.room.as_ref().unwrap());
+    assert_eq!(drawn.messages[0].text, "Original wording");
+    let versions = drawn.messages[0].versions.clone().unwrap();
+    assert_eq!(versions.label, "1 / 2");
+    assert!(versions.earlier.is_none() && versions.later.is_some());
+    assert!(
+        drawn.messages[0].menu.iter().all(|a| a.label != "Edit")
+            && drawn.messages[1]
+                .actions
+                .iter()
+                .all(|a| a.label != "Try again"),
+        "an earlier version is read, not asked again"
+    );
+    let forward = first(phone.tap(back.instance, &versions.later.unwrap().selector_id));
+    assert_eq!(
+        thread(forward.room.as_ref().unwrap()).messages[0].text,
+        "Revised wording"
+    );
+
+    let chats = phone.handle.with_vault(|v| Ok(v.chat_threads(3)?)).unwrap();
+    assert_eq!(chats.len(), 1, "an edit is no new chat");
+    let id = chats[0].thread_id.clone();
+    let reopened = crate::room_support::open(&phone.handle, &format!("chat/{id}"), true);
+    let drawn = thread(reopened.room.as_ref().unwrap());
+    assert_eq!(drawn.messages.len(), 2, "one exchange for the group");
+    assert_eq!(drawn.messages[0].text, "Revised wording");
+    let versions = drawn.messages[0]
+        .versions
+        .clone()
+        .expect("a reopened switcher");
+    assert_eq!(versions.label, "2 / 2");
+    let older = first(crate::room_support::tap(
+        &phone.handle,
+        reopened.instance,
+        &versions.earlier.unwrap().selector_id,
+    ));
+    let drawn = thread(older.room.as_ref().unwrap());
+    assert_eq!(drawn.messages.len(), 2);
+    assert_eq!(drawn.messages[0].text, "Original wording");
+    assert_eq!(drawn.messages[0].versions.as_ref().unwrap().label, "1 / 2");
+    assert_eq!(drawn.messages[1].text, centraid_core::assist::mock::REPLY);
 }
 
 #[test]
-fn edit_starts_a_new_chat_and_continues_only_the_edited_version() {
+fn editing_twice_makes_three_versions_and_try_again_makes_one_more() {
+    use crate::room_support::first;
     let mut phone = phone(true);
     let _ = phone.open();
     let ready = phone.facts(wire::AssistNetwork::Wifi).unwrap();
-    let original = phone.ask(&ready, "Original wording");
-    let question = &thread(original.room.as_ref().unwrap()).messages[0];
-    let edit = crate::room_support::first(phone.tap(
-        original.instance,
-        &action(&question.actions, "Edit").selector_id,
-    ));
-    let edited = phone.ask(&edit, "Revised wording");
-    let _ = phone.ask(&edited, "Follow up");
-    let mut histories = phone
-        .handle
-        .with_vault(|v| {
-            let mut histories = Vec::new();
-            for chat in v.chat_threads(3)? {
-                histories.push(
-                    v.recent_chat_exchanges(&chat.thread_id, false)?
-                        .into_iter()
-                        .map(|(q, _)| q)
-                        .collect::<Vec<_>>(),
-                );
-            }
-            Ok(histories)
-        })
-        .unwrap();
-    histories.sort();
+    let mut shown = phone.ask(&ready, "One");
+    for wording in ["Two", "Three"] {
+        let question = &thread(shown.room.as_ref().unwrap()).messages[0];
+        let edit = first(phone.tap(shown.instance, &action(&question.menu, "Edit").selector_id));
+        shown = phone.edit_and_send(&edit, wording);
+    }
+    let label = |shown: &wire::RoomShown| {
+        thread(shown.room.as_ref().unwrap()).messages[0]
+            .versions
+            .as_ref()
+            .map(|v| v.label.clone())
+    };
+    assert_eq!(label(&shown).as_deref(), Some("3 / 3"));
+    let retry = action(&answer(&shown).actions, "Try again")
+        .selector_id
+        .clone();
+    let mut retried = first(phone.tap(shown.instance, &retry));
+    phone.settle(&mut retried);
+    assert_eq!(label(&retried).as_deref(), Some("4 / 4"));
     assert_eq!(
-        histories,
-        vec![
-            vec!["Original wording"],
-            vec!["Revised wording", "Follow up"]
-        ]
+        thread(retried.room.as_ref().unwrap()).messages[0].text,
+        "Three",
+        "Try again asks the same words"
     );
+    let id = phone.handle.with_vault(|v| Ok(v.chat_threads(2)?)).unwrap()[0]
+        .thread_id
+        .clone();
+    let history = phone
+        .handle
+        .with_vault(|v| Ok(v.recent_chat_exchanges(&id, false)?))
+        .unwrap();
+    assert_eq!(
+        history.len(),
+        1,
+        "the model sees one exchange: the newest version"
+    );
+}
+
+#[test]
+fn paging_back_never_splits_a_group_or_draws_an_earlier_version_as_a_turn() {
+    use crate::room_support::{command, first, open, tap};
+    let phone = phone(false);
+    let mut id = String::new();
+    for index in 0..30 {
+        let mut input = serde_json::json!({"turn":{"question":{"text":format!("Question {index}")},"answer":{"outcome":"answered","text":"Answer"}}});
+        if !id.is_empty() {
+            input["thread_id"] = serde_json::json!(id);
+        }
+        let saved = command(
+            &phone.handle,
+            "thread.save_turn",
+            input,
+            &format!("save-{index}"),
+        );
+        id = saved["thread_id"].as_str().unwrap().to_owned();
+    }
+    for (index, wording) in ["Question 29, again", "Question 29, once more"]
+        .iter()
+        .enumerate()
+    {
+        command(
+            &phone.handle,
+            "thread.save_turn",
+            serde_json::json!({"thread_id":id,"revise_last":true,"turn":{"question":{"text":wording},"answer":{"outcome":"answered","text":"Answer"}}}),
+            &format!("revise-{index}"),
+        );
+    }
+    let mut shown = open(&phone.handle, &format!("chat/{id}"), true);
+    loop {
+        let Some(earlier) = thread(shown.room.as_ref().unwrap()).earlier else {
+            break;
+        };
+        shown = first(tap(&phone.handle, shown.instance, &earlier.selector_id));
+    }
+    let drawn = thread(shown.room.as_ref().unwrap());
+    let texts: Vec<_> = drawn
+        .messages
+        .iter()
+        .rev()
+        .filter(|m| m.mine)
+        .map(|m| m.text.clone())
+        .collect();
+    let label = drawn
+        .messages
+        .iter()
+        .find_map(|m| m.versions.as_ref().map(|v| v.label.clone()));
+    assert_eq!(texts.len(), 30, "one turn per question: {texts:?}");
+    assert_eq!(texts[0], "Question 29, once more");
+    assert!(
+        texts
+            .iter()
+            .all(|t| t != "Question 29" && t != "Question 29, again")
+    );
+    assert_eq!(label.as_deref(), Some("3 / 3"));
 }
 
 #[test]
@@ -893,12 +1120,13 @@ fn a_refused_edit_keeps_the_original_turn_and_the_next_send_in_its_chat() {
     let ready = phone.facts(wire::AssistNetwork::Wifi).unwrap();
     let original = phone.ask(&ready, "First question");
     let question = &thread(original.room.as_ref().unwrap()).messages[0];
-    let editing = crate::room_support::first(phone.tap(
+    let editing_now = crate::room_support::first(phone.tap(
         original.instance,
-        &action(&question.actions, "Edit").selector_id,
+        &action(&question.menu, "Edit").selector_id,
     ));
-    let refused = phone.ask(&editing, "What is the weather?");
-    assert!(!answer(&refused).notice.is_empty());
+    let refused = phone.edit_and_send(&editing_now, "Please break the model");
+    let ended = answer(&refused).ended.expect("the failure is said");
+    assert!(ended.failed);
     assert_eq!(
         thread(refused.room.as_ref().unwrap()).messages[0].text,
         "First question"
@@ -944,38 +1172,45 @@ fn a_reopened_document_can_be_edited_and_retried_with_the_same_reference() {
     let id = saved["thread_id"].as_str().unwrap();
     let page = open(&phone.handle, &format!("chat/{id}"), true);
     let history = thread(page.room.as_ref().unwrap());
-    let edit = action(&history.messages[0].actions, "Edit");
+    let edit = action(&history.messages[0].menu, "Edit");
     let retry = action(&history.messages[1].actions, "Try again");
     let editing = first(phone.tap(page.instance, &edit.selector_id));
-    let composer = thread(editing.room.as_ref().unwrap()).composer.unwrap();
-    assert_eq!(composer.attachments[0].label, "Trip plan");
-    let _ = phone.tap(page.instance, &composer.editing.unwrap().cancel_selector_id);
+    let drawn = thread(editing.room.as_ref().unwrap());
+    assert!(drawn.composer.is_none());
+    let cancel = drawn.messages[0]
+        .edit
+        .as_ref()
+        .unwrap()
+        .cancel
+        .clone()
+        .unwrap();
+    let _ = phone.tap(page.instance, &cancel.selector_id);
     let mut retried = first(phone.tap(page.instance, &retry.selector_id));
     phone.settle(&mut retried);
     let chats = phone.handle.with_vault(|v| Ok(v.chat_threads(2)?)).unwrap();
-    let branch = chats
-        .iter()
-        .find(|t| t.thread_id != id)
-        .expect("retry created a branch");
+    assert_eq!(chats.len(), 1, "a retry is a version, not a chat");
     let stored = phone
         .handle
-        .with_vault(|v| Ok(v.chat_thread(&branch.thread_id)?.unwrap()))
+        .with_vault(|v| Ok(v.chat_thread(id)?.unwrap()))
         .unwrap();
-    assert_eq!(
-        stored.messages[0].attachments[0].entity_id.as_deref(),
-        Some(doc)
-    );
+    let questions: Vec<_> = stored
+        .messages
+        .iter()
+        .filter(|m| m.role == "user")
+        .collect();
+    assert_eq!(questions.len(), 2);
+    for question in questions {
+        assert_eq!(question.attachments[0].entity_id.as_deref(), Some(doc));
+    }
 }
 
 #[test]
-fn retry_preserves_the_original_as_a_separate_vault_chat() {
+fn retry_keeps_the_first_answer_as_an_earlier_version_of_the_same_chat() {
     let mut phone = phone(true);
     let _ = phone.open();
     let ready = phone.facts(wire::AssistNetwork::Wifi).unwrap();
     let first = phone.ask(&ready, "First question");
     let second = phone.ask(&first, "Second question");
-    let original = phone.handle.with_vault(|v| Ok(v.chat_threads(2)?)).unwrap();
-    assert_eq!(original.len(), 1);
     let retry = phone.tap(
         second.instance,
         &action(&answer(&second).actions, "Try again").selector_id,
@@ -983,47 +1218,92 @@ fn retry_preserves_the_original_as_a_separate_vault_chat() {
     let mut result = retry.shown.last().unwrap().clone();
     phone.settle(&mut result);
     let chats = phone.handle.with_vault(|v| Ok(v.chat_threads(2)?)).unwrap();
-    assert_eq!(chats.len(), 2);
-    assert!(chats.iter().any(|t| t.thread_id == original[0].thread_id));
-    for chat in chats {
-        let history = phone
-            .handle
-            .with_vault(|v| Ok(v.recent_chat_exchanges(&chat.thread_id, false)?))
-            .unwrap();
-        assert_eq!(history.len(), 2);
-        assert_eq!(history[0].0, "First question");
-        assert_eq!(history[1].0, "Second question");
-        let prefix = phone
-            .handle
-            .with_vault(|v| Ok(v.recent_chat_exchanges(&chat.thread_id, true)?))
-            .unwrap();
-        assert_eq!(prefix, history[..1]);
-    }
+    assert_eq!(chats.len(), 1);
+    let id = &chats[0].thread_id;
+    let history = phone
+        .handle
+        .with_vault(|v| Ok(v.recent_chat_exchanges(id, false)?))
+        .unwrap();
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[0].0, "First question");
+    assert_eq!(history[1].0, "Second question");
+    let prefix = phone
+        .handle
+        .with_vault(|v| Ok(v.recent_chat_exchanges(id, true)?))
+        .unwrap();
+    assert_eq!(prefix, history[..1]);
+    let drawn = thread(result.room.as_ref().unwrap());
+    assert_eq!(drawn.messages.len(), 4);
+    assert_eq!(drawn.messages[2].versions.as_ref().unwrap().label, "2 / 2");
 }
 
 #[test]
-fn quote_inserts_the_answer_without_sending_it() {
-    let mut phone = phone(true);
-    let _ = phone.open();
-    let shown = phone.facts(wire::AssistNetwork::Wifi).unwrap();
-    let done = phone.ask(&shown, "How are you?");
-    let reply = answer(&done);
-    let button = action(&reply.actions, "Quote in reply");
-    let next = phone.tap(done.instance, &button.selector_id);
-    let chat = thread(next.shown.last().unwrap().room.as_ref().unwrap());
-    assert_eq!(chat.messages.len(), 2);
-    assert!(
-        chat.composer
-            .unwrap()
-            .draft
-            .unwrap()
-            .value
-            .starts_with("> ")
+fn the_drawer_lists_chats_by_date_marks_the_current_one_and_opens_by_replacing() {
+    use crate::room_support::{command, open, tap, text};
+    let phone = phone(false);
+    let h = &phone.handle;
+    let saved = command(
+        h,
+        "thread.save_turn",
+        serde_json::json!({"turn":{"question":{"text":"Leave dates"},"answer":{"text":"Sunday","outcome":"answered"}}}),
+        "thread",
     );
+    let id = saved["thread_id"].as_str().unwrap();
+    let drawer = open(h, &format!("chat/threads/from/{id}"), false);
+    let room = drawer.room.as_ref().unwrap();
+    assert_eq!(room.kind(), wire::RoomKind::Drawer);
+    assert!(room.search.is_some(), "the search field is always there");
+    let Some(wire::room::State::Ready(ready)) = &room.state else {
+        panic!("not ready");
+    };
+    let headings: Vec<_> = ready
+        .blocks
+        .iter()
+        .filter_map(|b| match &b.kind {
+            Some(wire::room_block::Kind::Section(s)) => Some(s.heading.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(headings, ["Today"], "empty sections are absent");
+    assert!(text(&drawer).contains("Leave dates"));
+    let rows: Vec<_> = ready
+        .blocks
+        .iter()
+        .filter_map(|b| match &b.kind {
+            Some(wire::room_block::Kind::Section(s)) => Some(s),
+            _ => None,
+        })
+        .flat_map(|s| &s.blocks)
+        .filter_map(|b| match &b.kind {
+            Some(wire::room_block::Kind::Row(row)) => Some(row),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].current && rows[0].meta.is_empty());
+    let menu = rows[0].menu.as_ref().expect("a long-press menu");
+    assert_eq!(
+        menu.sections[0]
+            .items
+            .iter()
+            .map(|i| i.label.as_str())
+            .collect::<Vec<_>>(),
+        ["Rename", "Pin", "Delete"]
+    );
+
+    let chat = open(h, "chat", true);
+    let drawer = open(h, "chat/threads", false);
+    let opened = crate::room_support::first(tap(h, drawer.instance, &format!("thread/{id}")));
+    assert_eq!(opened.room.as_ref().unwrap().key, format!("chat/{id}"));
+    assert_eq!(
+        opened.depth, 1,
+        "opening a chat replaces the Chat tab's root"
+    );
+    let _ = chat;
 }
 
 #[test]
-fn pinned_and_archived_chats_move_between_lists() {
+fn pinning_moves_a_chat_to_the_pinned_section_and_archived_chats_reappear() {
     use crate::room_support::{command, open, tap, text};
     let phone = phone(false);
     let h = &phone.handle;
@@ -1035,19 +1315,69 @@ fn pinned_and_archived_chats_move_between_lists() {
     );
     let id = saved["thread_id"].as_str().unwrap();
     let detail = open(h, &format!("chat/{id}"), false);
-    tap(h, detail.instance, "menu/pin");
+    let menu = detail
+        .room
+        .as_ref()
+        .unwrap()
+        .header
+        .as_ref()
+        .unwrap()
+        .title_menu
+        .as_ref()
+        .unwrap();
+    assert!(menu.sections[0].items.iter().any(|i| i.label == "Pin"));
+    tap(h, detail.instance, "thread/menu/pin");
     let list = text(&open(h, "chat/threads", true));
     assert!(
         list.contains("Pinned") && list.contains("Leave dates"),
         "{list}"
     );
-    let detail = open(h, &format!("chat/{id}"), false);
-    tap(h, detail.instance, "menu/archive");
-    assert!(!text(&open(h, "chat/threads", true)).contains("Leave dates"));
-    assert!(text(&open(h, "chat/threads/archived", false)).contains("Leave dates"));
-    let detail = open(h, &format!("chat/{id}"), false);
-    tap(h, detail.instance, "menu/archive");
+    command(
+        h,
+        "flag.set",
+        serde_json::json!({"ids":[id],"flag":"archived"}),
+        "archive",
+    );
     assert!(text(&open(h, "chat/threads", true)).contains("Leave dates"));
+}
+
+#[test]
+fn deleting_the_open_chat_leaves_for_a_new_one_and_offers_undo() {
+    use crate::room_support::{command, first, open, status_of, tap};
+    let phone = phone(false);
+    let h = &phone.handle;
+    let saved = command(
+        h,
+        "thread.save_turn",
+        serde_json::json!({"turn":{"question":{"text":"Leave dates"},"answer":{"text":"Sunday","outcome":"answered"}}}),
+        "thread",
+    );
+    let id = saved["thread_id"].as_str().unwrap();
+    let detail = open(h, &format!("chat/{id}"), true);
+    let gone = first(tap(h, detail.instance, "thread/menu/delete"));
+    assert_eq!(gone.room.as_ref().unwrap().key, "chat");
+    assert!(status_of(&gone).is_some_and(|line| !line.action_selector_id.is_empty()));
+    assert!(h.with_vault(|v| Ok(v.chat_threads(1)?)).unwrap().is_empty());
+}
+
+#[test]
+fn the_empty_drawer_says_so_and_empty_chat_settings_say_so_too() {
+    use crate::room_support::{open, text};
+    let phone = phone(false);
+    let drawer = open(&phone.handle, "chat/threads", true);
+    let drawn = text(&drawer);
+    assert!(drawn.contains("Your chats appear here."), "{drawn}");
+    assert!(
+        drawn.contains("New chat") && drawn.contains("Chat settings"),
+        "{drawn}"
+    );
+    let settings = open(&phone.handle, "chat/settings", false);
+    let drawn = text(&settings);
+    assert!(drawn.contains("Nothing to manage yet."), "{drawn}");
+    assert_eq!(
+        settings.room.as_ref().unwrap().kind(),
+        wire::RoomKind::PushedPage
+    );
 }
 
 #[test]
@@ -1068,8 +1398,11 @@ fn unsent_draft_stays_in_the_open_room() {
     let next = phone.facts(wire::AssistNetwork::Offline).unwrap();
     let next_thread = thread(next.room.as_ref().unwrap());
     let composer = next_thread.composer.unwrap();
-    assert!(composer.suggestions.is_empty());
     assert_eq!(composer.draft.unwrap().value, "Unsent question");
+    assert!(
+        thread(next.room.as_ref().unwrap()).starters.is_empty(),
+        "starters go while a draft is typed"
+    );
     let after = crate::room_support::open(&phone.handle, "chat", true);
     let draft = thread(after.room.as_ref().unwrap())
         .composer
@@ -1080,24 +1413,374 @@ fn unsent_draft_stays_in_the_open_room() {
 }
 
 #[test]
-fn archive_selection_moves_only_the_picked_chats() {
-    use crate::room_support::{command, open, tap, text};
+fn chat_carries_the_shell_band_in_every_state_and_the_drawer_none() {
+    use crate::room_support::{first, open, tap};
+    let phone = phone(true);
+    let setting_up = phone.open();
+    let band = |shown: &wire::RoomShown| {
+        shown
+            .room
+            .as_ref()
+            .unwrap()
+            .band
+            .clone()
+            .expect("Chat draws the shell band")
+    };
+    let drawn = band(&setting_up);
+    let tabs: Vec<_> = drawn
+        .tabs
+        .iter()
+        .map(|t| (t.label.as_str(), t.selected))
+        .collect();
+    assert_eq!(tabs, [("Home", false), ("Chat", true), ("Backup", false)]);
+    assert!(drawn.search_selector_id.is_empty(), "no search key on Chat");
+    let ready = phone.facts(wire::AssistNetwork::Wifi).unwrap();
+    assert_eq!(band(&ready).tabs.len(), 3);
+    let failed = open(
+        &phone.handle,
+        "chat/00000000-0000-7000-8000-000000000000",
+        true,
+    );
+    assert!(
+        matches!(
+            failed.room.as_ref().unwrap().state,
+            Some(wire::room::State::Failed(_))
+        ),
+        "a chat that is gone fails"
+    );
+    assert_eq!(band(&failed).tabs.len(), 3);
+    assert!(
+        open(&phone.handle, "chat/threads", false)
+            .room
+            .unwrap()
+            .band
+            .is_none()
+    );
+
+    let stay = tap(&phone.handle, ready.instance, "tab/chat");
+    assert!(stay.shown.is_empty() || stay.effects.is_empty());
+    let backup = tap(&phone.handle, ready.instance, "tab/backup");
+    assert!(
+        backup
+            .effects
+            .iter()
+            .any(|e| matches!(e.kind, Some(wire::shell_effect::Kind::OpenScreen(_)))),
+        "Backup goes where Home's band goes"
+    );
+    let home = first(tap(&phone.handle, ready.instance, "tab/home"));
+    assert!(matches!(
+        home.room.unwrap().key.as_str(),
+        "home" | "welcome"
+    ));
+}
+
+#[test]
+fn a_reopened_chat_shows_what_a_confirmed_change_did_as_the_live_one_did() {
+    use crate::room_support::{command, first, open};
+    let mut phone = phone(true);
+    let _ = phone.open();
+    let shown = phone.facts(wire::AssistNetwork::Wifi).expect("ready");
+    let done = phone.ask(&shown, "Remind me to bring Ana a card");
+    let add = answer(&done).change.unwrap().actions[0].selector_id.clone();
+    let applied = phone.tap(done.instance, &add).shown.pop().unwrap();
+    let live = answer(&applied).change.unwrap();
+    let id = phone.handle.with_vault(|v| Ok(v.chat_threads(2)?)).unwrap()[0]
+        .thread_id
+        .clone();
+
+    let reopened = open(&phone.handle, &format!("chat/{id}"), true);
+    let reply = thread(reopened.room.as_ref().unwrap())
+        .messages
+        .pop()
+        .unwrap();
+    assert!(reply.text.is_empty(), "no \"Done.\" where the receipt is");
+    let card = reply.change.expect("the receipt is drawn again");
+    assert_eq!(card.state(), wire::RoomChatChangeState::Done);
+    assert_eq!(card.steps.len(), 1);
+    assert_eq!(card.steps[0].receipt, live.steps[0].receipt);
+    assert_eq!(card.steps[0].title, live.steps[0].title);
+    assert!(
+        card.steps[0].undo.is_none(),
+        "a reopened receipt has no Undo"
+    );
+
+    let task: String = phone
+        .handle
+        .with_vault(|v| {
+            Ok(v.read(|c| {
+                let page = centraid_domain::read::door::run_on(
+                    c,
+                    &centraid_domain::apps::reminders::INBOX,
+                    &centraid_domain::read::Args::new(),
+                )
+                .expect("the inbox reads");
+                Ok(page.rows[0].id.clone())
+            })?)
+        })
+        .unwrap();
+    command(
+        &phone.handle,
+        "entity.retitle",
+        serde_json::json!({"id": task, "title": "Bring Ana a gift"}),
+        "retitle",
+    );
+    let renamed = thread(first_room(&phone, &id).room.as_ref().unwrap())
+        .messages
+        .pop()
+        .unwrap()
+        .change
+        .unwrap();
+    assert_eq!(renamed.steps[0].title, "Bring Ana a gift");
+    command(
+        &phone.handle,
+        "entity.trash",
+        serde_json::json!({"ids": [task]}),
+        "trash",
+    );
+    let gone = thread(first_room(&phone, &id).room.as_ref().unwrap())
+        .messages
+        .pop()
+        .unwrap()
+        .change
+        .unwrap();
+    assert_eq!(gone.steps[0].title, "An item you deleted");
+    let _ = first;
+}
+
+fn first_room(phone: &Phone, id: &str) -> wire::RoomShown {
+    crate::room_support::open(&phone.handle, &format!("chat/{id}"), true)
+}
+
+fn section_labels(room: &wire::Room) -> Vec<String> {
+    let Some(wire::room::State::Ready(ready)) = &room.state else {
+        panic!("not ready");
+    };
+    ready
+        .blocks
+        .iter()
+        .filter_map(|b| match &b.kind {
+            Some(wire::room_block::Kind::Section(s)) => Some(s.heading.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn chat_settings_shows_the_model_only_with_one_and_the_chats_only_with_chats() {
+    use crate::room_support::{command, open, text};
     let phone = phone(false);
-    let h = &phone.handle;
-    let titles = ["Morning walk", "Book club", "Museum"];
-    let ids = titles.map(|title| {
-        command(h, "thread.save_turn", serde_json::json!({"turn":{"question":{"text":title},"answer":{"text":"Sunday","outcome":"answered"}}}), title)["thread_id"].as_str().unwrap().to_owned()
-    });
-    let list = open(h, "chat/threads", true);
-    tap(h, list.instance, "threads/select");
-    for id in &ids[..2] {
-        tap(h, list.instance, &format!("thread/{id}"));
+    let _ = phone.facts(wire::AssistNetwork::Wifi);
+    let nothing = open(&phone.handle, "chat/settings", false);
+    assert!(section_labels(nothing.room.as_ref().unwrap()).is_empty());
+    assert!(
+        text(&nothing).contains("Nothing to manage yet."),
+        "{}",
+        text(&nothing)
+    );
+
+    command(
+        &phone.handle,
+        "thread.save_turn",
+        serde_json::json!({"turn":{"question":{"text":"Leave dates"},"answer":{"text":"Sunday","outcome":"answered"}}}),
+        "chat",
+    );
+    let chats = open(&phone.handle, "chat/settings", false);
+    assert_eq!(section_labels(chats.room.as_ref().unwrap()), ["Chats"]);
+    let drawn = text(&chats);
+    assert!(
+        drawn.contains("Delete all chats") && drawn.contains("They move to Trash."),
+        "{drawn}"
+    );
+    assert!(!drawn.contains("Remove model"));
+
+    hold_a_model(&phone, false);
+    let both = open(&phone.handle, "chat/settings", false);
+    assert_eq!(
+        section_labels(both.room.as_ref().unwrap()),
+        ["Model", "Chats"]
+    );
+    let drawn = text(&both);
+    assert!(
+        drawn.contains("On this phone") && drawn.contains("Remove model"),
+        "{drawn}"
+    );
+    assert!(drawn.contains("Your chats stay. Chat needs the model again before it can answer."));
+}
+
+#[test]
+fn removing_the_model_asks_first_unloads_deletes_its_files_and_leaves_chat_offering_the_download() {
+    use crate::room_support::{first, open, tap};
+    let phone = phone(false);
+    let _ = phone.facts(wire::AssistNetwork::Wifi);
+    let names = hold_a_model(&phone, false);
+    let models = phone._dir.path().join("models");
+    let settings = open(&phone.handle, "chat/settings", false);
+    let asked = first(tap(
+        &phone.handle,
+        settings.instance,
+        "settings/model/remove",
+    ));
+    let room = asked.room.as_ref().unwrap();
+    assert_eq!(room.kind(), wire::RoomKind::Sheet);
+    let Some(wire::room::State::Ready(ready)) = &room.state else {
+        panic!("not ready");
+    };
+    let Some(wire::room_block::Kind::Confirm(confirm)) = ready.blocks[0].kind.clone() else {
+        panic!("a confirm");
+    };
+    assert_eq!(confirm.title, "Remove the model?");
+    assert!(confirm.body.starts_with("It frees "), "{}", confirm.body);
+    assert!(
+        confirm
+            .body
+            .ends_with("Chat needs it again before it can answer.")
+    );
+    assert_eq!(confirm.confirm_label, "Remove");
+    assert!(models.join(&names[0]).exists(), "asking removes nothing");
+
+    let mut asked_for = Vec::new();
+    let mut step = phone.tap(asked.instance, &confirm.confirm_selector_id);
+    let mut last = None;
+    for _ in 0..4 {
+        let Some(effect) = step.effects.first().cloned() else {
+            last = step.shown.last().cloned();
+            break;
+        };
+        let Some(wire::shell_effect::Kind::DeleteModelFile(file)) = effect.kind else {
+            panic!("a delete, got {effect:?}");
+        };
+        std::fs::remove_file(models.join(&file.file_name)).expect("the shell deletes it");
+        asked_for.push(file.file_name);
+        step = phone.event(
+            asked.instance,
+            wire::room_event::Kind::EffectResult(wire::ShellEffectResult {
+                effect_id: effect.effect_id,
+                outcome: Some(wire::shell_effect_result::Outcome::Done(
+                    wire::ShellDone::default(),
+                )),
+            }),
+        );
     }
-    tap(h, list.instance, "selection/archive");
-    let recent = text(&open(h, "chat/threads", true));
-    let archive = text(&open(h, "chat/threads/archived", false));
-    for (index, title) in titles.iter().enumerate() {
-        assert_eq!(recent.contains(title), index == 2, "{recent}");
-        assert_eq!(archive.contains(title), index != 2, "{archive}");
-    }
+    asked_for.sort();
+    let mut held = names.clone();
+    held.sort();
+    assert_eq!(asked_for, held, "the files the model is made of, no others");
+    let chat = last.expect("Chat opens once the files are gone");
+    assert_eq!(chat.room.as_ref().unwrap().key, "chat");
+    let offered = phone
+        .facts(wire::AssistNetwork::Wifi)
+        .expect("the facts redraw");
+    let setup = thread(offered.room.as_ref().unwrap())
+        .setup
+        .expect("a card");
+    assert_eq!(setup.phase(), wire::RoomChatPhase::Offer);
+}
+
+#[test]
+fn the_model_cannot_be_removed_while_a_download_runs() {
+    use crate::room_support::{first, open, tap};
+    let phone = phone(false);
+    let _ = phone.facts(wire::AssistNetwork::Wifi);
+    hold_a_model(&phone, true);
+    let settings = open(&phone.handle, "chat/settings", false);
+    let asked = first(tap(
+        &phone.handle,
+        settings.instance,
+        "settings/model/remove",
+    ));
+    let Some(wire::room::State::Ready(ready)) = &asked.room.as_ref().unwrap().state else {
+        panic!("not ready");
+    };
+    let Some(wire::room_block::Kind::Confirm(confirm)) = ready.blocks[0].kind.clone() else {
+        panic!("a confirm");
+    };
+    let newer = pin(b"debug-states-base-v2", 604_000_000).file_name;
+    let _ = phone.call(wire::room_request::Kind::Progress(
+        wire::RoomDownloadProgress {
+            file_name: newer,
+            done_bytes: 10,
+            total_bytes: 604_000_000,
+            waiting_for_wifi: false,
+        },
+    ));
+    let refused = phone.tap(asked.instance, &confirm.confirm_selector_id);
+    assert!(refused.effects.is_empty(), "nothing is deleted");
+    let line =
+        crate::room_support::status_of(refused.shown.last().unwrap()).expect("a refusal is said");
+    assert!(line.refused);
+    assert_eq!(line.sentence, "Chat is busy. Try again in a moment.");
+}
+
+#[test]
+fn a_reopened_chat_says_undone_for_the_step_that_was_taken_back_and_added_for_the_other() {
+    use crate::room_support::{command, open};
+    use serde_json::json;
+    let phone = phone(false);
+    let a = command(&phone.handle, "task.add", json!({"title": "Call Ana"}), "a");
+    let b = command(&phone.handle, "task.add", json!({"title": "Pay rent"}), "b");
+    let saved = command(
+        &phone.handle,
+        "thread.save_turn",
+        json!({"turn":{"question":{"text":"Add two reminders"},"answer":{"outcome":"proposed","text":"Add them?"}}}),
+        "turn",
+    );
+    let id = saved["thread_id"].as_str().unwrap();
+    command(
+        &phone.handle,
+        "thread.settle_proposal",
+        json!({"thread_id": id, "outcome": "applied", "text": "Done.", "steps": [
+            {"verb": "add", "entity_id": a["id"]}, {"verb": "add", "entity_id": b["id"]}]}),
+        "settle",
+    );
+    command(
+        &phone.handle,
+        "thread.settle_proposal",
+        json!({"thread_id": id, "outcome": "applied", "undone": [1]}),
+        "undone",
+    );
+    let again = command(
+        &phone.handle,
+        "thread.settle_proposal",
+        json!({"thread_id": id, "outcome": "applied", "undone": [1]}),
+        "undone-twice",
+    );
+    assert_eq!(again["settled"], false);
+    let reopened = open(&phone.handle, &format!("chat/{id}"), true);
+    let card = thread(reopened.room.as_ref().unwrap())
+        .messages
+        .pop()
+        .unwrap()
+        .change
+        .expect("receipts");
+    let receipts: Vec<_> = card.steps.iter().map(|s| s.receipt.as_str()).collect();
+    assert_eq!(receipts, ["Reminder added", "Undone"]);
+    assert_eq!(card.state(), wire::RoomChatChangeState::Done);
+}
+
+#[test]
+fn a_change_undone_in_the_live_chat_reopens_as_undone() {
+    use crate::room_support::open;
+    let mut phone = phone(true);
+    let _ = phone.open();
+    let shown = phone.facts(wire::AssistNetwork::Wifi).expect("ready");
+    let done = phone.ask(&shown, "Remind me to bring Ana a card");
+    let add = answer(&done).change.unwrap().actions[0].selector_id.clone();
+    let applied = phone.tap(done.instance, &add).shown.pop().unwrap();
+    let undo = answer(&applied).change.unwrap().steps[0]
+        .undo
+        .clone()
+        .unwrap();
+    let _ = phone.tap(applied.instance, &undo.selector_id);
+    let id = phone.handle.with_vault(|v| Ok(v.chat_threads(2)?)).unwrap()[0]
+        .thread_id
+        .clone();
+    let reopened = open(&phone.handle, &format!("chat/{id}"), true);
+    let card = thread(reopened.room.as_ref().unwrap())
+        .messages
+        .pop()
+        .unwrap()
+        .change
+        .expect("receipts");
+    assert_eq!(card.steps[0].receipt, "Undone");
+    assert_eq!(card.state(), wire::RoomChatChangeState::Undone);
 }

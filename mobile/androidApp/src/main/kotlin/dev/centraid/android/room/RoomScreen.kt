@@ -97,6 +97,8 @@ import centraid.core.v1.RoomKey
 import centraid.core.v1.RoomKeyRole
 import centraid.core.v1.RoomMenuItem
 import centraid.core.v1.RoomKind
+import dev.centraid.android.room.chat.RoomChatDrawer
+import dev.centraid.android.room.chat.RoomChatLayout
 import centraid.core.v1.RoomSearch
 import centraid.core.v1.RoomSelection
 import centraid.core.v1.RoomStatusLine
@@ -214,6 +216,8 @@ internal fun RoomView(
 
         when (room.kind) {
             RoomKind.ROOM_KIND_STAGE -> RoomStageLayout(room, onTap, onChange, onCanvas, modifier)
+            RoomKind.ROOM_KIND_CHAT -> RoomChatLayout(room, onTap, onChange, modifier)
+            RoomKind.ROOM_KIND_DRAWER -> RoomChatDrawer(room, onTap, onChange, onDismissed)
             RoomKind.ROOM_KIND_SHEET -> if (inlineSheet) {
                 RoomSheetBody(room, onTap, onChange, onCanvas, modifier)
             } else {
@@ -234,6 +238,7 @@ internal fun appRoomBackSelector(room: Room): String? =
     room.selection?.takeIf { it.on }?.done_selector_id?.takeIf { it.isNotEmpty() }
         ?: room.header_?.back?.selector_id?.takeIf { it.isNotEmpty() }
         ?: room.band?.home_selector_id?.takeIf { it.isNotEmpty() }
+        ?: room.band?.tabs?.firstOrNull()?.takeIf { room.kind == RoomKind.ROOM_KIND_CHAT && !it.selected }?.selector_id
 
 @Composable
 private fun RoomStandardLayout(
@@ -463,7 +468,7 @@ private fun RoomStandardLayout(
                                     onChange = onChange,
                                     modifier = if (block.intro != null && readyBlocks.size == 1) {
                                         Modifier.heightIn(min = with(density) { listState.layoutInfo.viewportSize.height.toDp() })
-                                    } else if (block.chat_thread != null || (photoLibrary && index == 0)) {
+                                    } else if (photoLibrary && index == 0) {
                                         Modifier.fillParentMaxHeight()
                                     } else {
                                         Modifier.padding(bottom = 8.dp)
@@ -1143,7 +1148,7 @@ internal fun RoomStatusLineSlot(
     AnimatedVisibility(visible = shown, exit = fadeOut()) {
     Box(modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER), contentAlignment = Alignment.Center) {
     Row(
-        Modifier.kitStatusPill().testTag("room-status-line"),
+        Modifier.kitStatusPill(acts = line.action_label.isNotEmpty() && line.action_selector_id.isNotEmpty()).testTag("room-status-line"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (line.icon.isNotEmpty()) {

@@ -1,8 +1,6 @@
-# Search the demo vault's already-saved conversation. Chat sending is unavailable until the
-# assistant is ready, so this flow never tries to manufacture a turn or assumes a model exists.
+# Find a saved chat from the list of chats and open it: it replaces the Chat tab's root and keeps the band.
 #
-# THE DEMO VAULT (`mobile/scripts/demo-vault.sh`). The existing seed contains “Who am I meeting?”
-# and the thread screen's `msg/0` row.
+# THE DEMO VAULT (`mobile/scripts/demo-vault.sh`). The seed holds "Who am I meeting?".
 appId: dev.centraid.Centraid
 name: search-chat
 ---
@@ -12,26 +10,17 @@ name: search-chat
       centraidUiTestRun: ${output.run}
 - tapOn:
     id: "tab/chat"
-- assertVisible:
-    id: "room-chat"
-- assertNotVisible:
-    id: "field/composer"
-- assertNotVisible:
-    id: "form/save"
 - tapOn:
     id: "key/threads"
-- assertVisible:
-    id: "room-chat/threads"
-- tapOn:
-    id: "band[-/]search"
-- tapOn:
-    id: "search/input/.*"
+- tapOn: "Search chats"
 - inputText: "meeting"
 - assertVisible:
     id: "thread/43268b44-6247-7599-853a-b80cfff7a81f"
 - tapOn:
     id: "thread/43268b44-6247-7599-853a-b80cfff7a81f"
 - assertVisible:
-    id: "msg/0"
-- assertNotVisible:
-    id: "field/composer"
+    id: "chat-title"
+- assertVisible:
+    id: "chat-field"
+- assertVisible:
+    id: "tab/chat"

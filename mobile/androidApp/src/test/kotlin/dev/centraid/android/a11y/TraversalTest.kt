@@ -76,15 +76,15 @@ class TraversalTest {
         assertReadsIn(
             "pair.laptop",
             order,
-            "Pair a backup device",
-            "Run this on the laptop, then scan the QR code or type the pairing code.",
+            "Pair with your backup device",
+            "On your backup device, run:",
             "centraid-gateway pair",
-            "Scan the code",
+            "Then type the code it shows.",
             "Pairing code, Payload",
-            "Paste the full pairing text instead",
             "Notice",
             "Progress",
             "Pair",
+            "Scan a QR code instead",
             "Cancel",
         )
     }

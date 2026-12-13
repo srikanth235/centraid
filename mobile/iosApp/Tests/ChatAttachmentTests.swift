@@ -37,4 +37,11 @@ final class ChatAttachmentTests: XCTestCase {
         XCTAssertEqual(ChatModelDownloader.retryDelay(header: nil, attempt: 2), 4)
         XCTAssertNil(ChatModelDownloader.retryDelay(header: "3600", attempt: 0))
     }
+
+    func testThePlusMenuOffersOnlyWhatIsAvailableAndDoesItDirectlyWhenAlone() {
+        XCTAssertEqual(ChatPlusItem.items(attachSelectorID: "attach", voiceAvailable: true), [.photo, .voice])
+        XCTAssertEqual(ChatPlusItem.items(attachSelectorID: "attach", voiceAvailable: false), [.photo])
+        XCTAssertEqual(ChatPlusItem.items(attachSelectorID: "", voiceAvailable: true), [.voice])
+        XCTAssertEqual(ChatPlusItem.items(attachSelectorID: "", voiceAvailable: false), [])
+    }
 }

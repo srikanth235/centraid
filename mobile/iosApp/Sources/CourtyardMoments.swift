@@ -56,30 +56,6 @@ struct CourtyardLoader: View {
     }
 }
 
-/// CHAT'S AVATAR, THE BARE MARK: its rooms breathe in order while the assistant thinks and settle
-/// when the answer is done.
-struct ThinkingMark: View {
-    var size: CGFloat = 22
-    var thinking: Bool
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var began = Date()
-
-    var body: some View {
-        let breathing = thinking && !reduceMotion
-        TimelineView(.animation(paused: !breathing)) { context in
-            let t = context.date.timeIntervalSince(began)
-            CourtyardMark(
-                face: .whole,
-                size: size,
-                poses: breathing ? CourtyardRoom.allCases.map { CourtyardChoreography.breath(room: $0, at: t) } : [],
-                animatesFill: false
-            )
-        }
-        .courtyardAnimation(.easeOut(duration: CourtyardTiming.snapBack), value: breathing, reduced: reduceMotion)
-    }
-}
-
 /// PULL TO TURN: how far Home is pulled past its rest, read from the scroll offset.
 private struct CourtyardPullKey: EnvironmentKey {
     static let defaultValue: CGFloat = 0

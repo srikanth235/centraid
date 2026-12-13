@@ -156,6 +156,7 @@ private struct ShellPlaces: View {
 
     var body: some View {
         RoomHostView(store: rooms)
+            .environment(\.roomsCovered, backupSelected)
             .accessibilityHidden(backupSelected)
             .allowsHitTesting(!backupSelected)
             .overlay {

@@ -26,7 +26,6 @@ fn the_command_list_is_the_registry() {
         "flag.set",
         "tag.add",
         "container.create",
-        "thread.branch",
     ] {
         assert!(live.contains(&name), "`{name}` is not registered");
     }
@@ -60,7 +59,7 @@ const GROUPS: [&str; 21] = [
 
 /// The closed list of verbs. A new verb is a decision of its own: it is added here, in the change
 /// that adds the command.
-const VERBS: [&str; 114] = [
+const VERBS: [&str; 113] = [
     "add",
     "add_date",
     "add_guest",
@@ -73,7 +72,6 @@ const VERBS: [&str; 114] = [
     "asset_add",
     "asset_remove",
     "asset_reorder",
-    "branch",
     "calendar",
     "camera_roll",
     "cancel",

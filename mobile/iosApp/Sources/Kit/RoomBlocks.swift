@@ -422,7 +422,7 @@ struct RoomMenuContent: View {
     }
 
     @MainActor
-    private static func menuIcon(_ key: String) -> UIImage? {
+    static func menuIcon(_ key: String) -> UIImage? {
         guard !key.isEmpty else { return nil }
         let renderer = ImageRenderer(content: CentraidIconView(iconKey: key, tint: .black, size: 20).frame(width: 20, height: 20))
         renderer.scale = UIScreen.main.scale

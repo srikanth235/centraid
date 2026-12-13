@@ -9,6 +9,7 @@ import Speech
 @Observable
 final class ChatDictation {
     private(set) var listening = false
+    private(set) var startedAt: Date?
     private(set) var transcript = ""
     /// 0 to 1, the microphone's level for the bars.
     private(set) var level: Float = 0
@@ -50,6 +51,7 @@ final class ChatDictation {
         request = nil
         task = nil
         listening = false
+        startedAt = nil
         level = 0
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
@@ -72,8 +74,9 @@ final class ChatDictation {
             onFinal?(nil)
             return
         }
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
-            request.append(buffer)
+        nonisolated(unsafe) let tapped = request
+        input.installTap(onBus: 0, bufferSize: 1024, format: format) { @Sendable [weak self] buffer, _ in
+            tapped.append(buffer)
             let level = Self.level(of: buffer)
             Task { @MainActor [weak self] in
                 if self?.generation == token { self?.level = level }
@@ -89,6 +92,7 @@ final class ChatDictation {
         self.engine = engine
         self.request = request
         transcript = ""
+        startedAt = Date()
         listening = true
         if let onFinal {
             silence = Task { @MainActor [weak self] in
@@ -98,7 +102,7 @@ final class ChatDictation {
                 onFinal(nil)
             }
         }
-        task = recognizer.recognitionTask(with: request) { [weak self] result, error in
+        task = recognizer.recognitionTask(with: request) { @Sendable [weak self] result, error in
             let text = result?.bestTranscription.formattedString
             let failed = error != nil
             let done = failed || result?.isFinal == true
@@ -136,9 +140,11 @@ final class ChatDictation {
         return min(1, rms * 12)
     }
 
+    /// The system calls back on its own queues: each callback is `@Sendable`, since one that inherits the
+    /// main actor traps there.
     private static func authorized() async -> Bool {
         let speech = await withCheckedContinuation { continuation in
-            SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
+            SFSpeechRecognizer.requestAuthorization { @Sendable status in continuation.resume(returning: status) }
         }
         guard speech == .authorized else { return false }
         return await AVAudioApplication.requestRecordPermission()

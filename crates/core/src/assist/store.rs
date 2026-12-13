@@ -37,6 +37,8 @@ pub struct Said {
     pub refusal: Option<&'static str>,
     pub notice: Option<&'static str>,
     pub cards: Vec<Card>,
+    /// The apps the answer read, in the order it read them.
+    pub apps: Vec<String>,
 }
 
 /// Thread identity returned after a turn is saved.
@@ -52,8 +54,8 @@ pub struct Saved {
 pub struct Turned<'a> {
     pub key: &'a str,
     pub thread: Option<&'a str>,
-    pub replace_last: bool,
-    pub branch_last: bool,
+    /// The turn asks the last question again: it is saved as a new version of it.
+    pub revise_last: bool,
     pub append_to: Option<i64>,
     pub scope: Option<&'a str>,
     pub question: &'a str,
@@ -189,11 +191,12 @@ fn card_json(card: &Card) -> serde_json::Value {
     out
 }
 
-fn command_input(turned: &Turned<'_>, thread: Option<&str>, replace: bool) -> serde_json::Value {
+fn command_input(turned: &Turned<'_>, thread: Option<&str>) -> serde_json::Value {
     let mut answer = serde_json::json!({
         "outcome": turned.said.outcome,
         "text": turned.said.text,
         "cards": turned.said.cards.iter().map(card_json).collect::<Vec<_>>(),
+        "apps": turned.said.apps,
     });
     if let Some(word) = turned.said.refusal {
         answer["refusal"] = serde_json::json!(word);
@@ -211,10 +214,8 @@ fn command_input(turned: &Turned<'_>, thread: Option<&str>, replace: bool) -> se
         if let Some(ordinal) = turned.append_to {
             input["append_to"] = ordinal.into();
         }
-        if turned.branch_last {
-            input["branch_last"] = true.into();
-        } else if replace {
-            input["replace_last"] = serde_json::json!(true);
+        if turned.revise_last {
+            input["revise_last"] = true.into();
         }
     } else if let Some(scope) = turned.scope
         && scope != "locker"
@@ -233,10 +234,9 @@ fn run_save(
     handle: &Handle,
     turned: &Turned<'_>,
     thread: Option<&str>,
-    replace: bool,
     key: &str,
 ) -> Option<Saved> {
-    let input = serde_json::to_vec(&command_input(turned, thread, replace)).ok()?;
+    let input = serde_json::to_vec(&command_input(turned, thread)).ok()?;
     let command = crate::api::Invocation {
         name: "thread.save_turn".to_owned(),
         input,
@@ -283,13 +283,7 @@ fn run_save(
 /// Saves one completed turn and its `turn_context` checkpoint into the vault.
 #[must_use]
 pub fn save(handle: &Handle, turned: &Turned<'_>) -> Option<Saved> {
-    if let Some(saved) = run_save(
-        handle,
-        turned,
-        turned.thread,
-        turned.replace_last,
-        turned.key,
-    ) {
+    if let Some(saved) = run_save(handle, turned, turned.thread, turned.key) {
         return Some(saved);
     }
     if turned.append_to.is_some() {
@@ -302,14 +296,16 @@ pub fn save(handle: &Handle, turned: &Turned<'_>) -> Option<Saved> {
         {
             return None;
         }
-        run_save(
-            handle,
-            turned,
-            None,
-            false,
-            &format!("{}:fresh", turned.key),
-        )
+        run_save(handle, turned, None, &format!("{}:fresh", turned.key))
     })
+}
+
+/// How a parked proposal ended: its outcome, the line told, and for an applied one the verb of each
+/// write with the item it touched.
+pub struct Settling<'a> {
+    pub outcome: &'a str,
+    pub text: &'a str,
+    pub steps: &'a [(String, Option<String>)],
 }
 
 /// Records how a parked proposal ended in the stored thread.
@@ -317,8 +313,7 @@ pub fn settle(
     handle: &Handle,
     thread: &str,
     key: &str,
-    outcome: &str,
-    text: &str,
+    settling: &Settling<'_>,
     checkpoint: &TurnContextCheckpoint,
     ordinal: i64,
 ) -> bool {
@@ -328,7 +323,21 @@ pub fn settle(
     {
         return false;
     }
-    let input = serde_json::json!({ "thread_id": thread, "outcome": outcome, "text": text, "turn_context":encode_checkpoint(checkpoint), "assistant_ordinal":ordinal });
+    let steps: Vec<_> = settling
+        .steps
+        .iter()
+        .map(|(verb, entity)| {
+            let mut step = serde_json::json!({ "verb": verb });
+            if let Some(entity) = entity {
+                step["entity_id"] = entity.clone().into();
+            }
+            step
+        })
+        .collect();
+    let mut input = serde_json::json!({ "thread_id": thread, "outcome": settling.outcome, "text": settling.text, "turn_context":encode_checkpoint(checkpoint), "assistant_ordinal":ordinal });
+    if !steps.is_empty() {
+        input["steps"] = steps.into();
+    }
     let Ok(input) = serde_json::to_vec(&input) else {
         return false;
     };
@@ -448,8 +457,7 @@ mod tests {
             &Turned {
                 key: "test-checkpoint-save-1",
                 thread: None,
-                replace_last: false,
-                branch_last: false,
+                revise_last: false,
                 append_to: None,
                 scope: Some("reminders"),
                 question: "What is due?",

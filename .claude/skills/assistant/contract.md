@@ -18,6 +18,9 @@ Every structured turn decodes into one of eight forms ([`crates/assist/src/ir.rs
 
 - [`crates/assist/src/grammar.rs`](../../../crates/assist/src/grammar.rs) generates a per-turn Provenance GBNF restricting every typed slot (`money`, `number`, `phone`, `email`, `entity_ref`, `set`) to live handles from `VALUES`, `ENTITIES`, and `STATE`:
   `@d*`, `@m*`, `@n*`, `@p*`, `@em*`, `@e*`, `[@e1,@e2]`, `@?*`, `@s*`, `@reply`, `$1`, `$2`.
+- A name several records share (`@?*`) never fails a lookup: `find(task, id=@?1)` searches that kind for the shared word, and a list (`id=[@e1,@e2]`) reads exactly the records named. In a change it asks which one was meant.
+- "Due today" reads every open reminder due by the end of today, overdue ones included and the latest due first; the starter card counts with the same statement. A change to what is due today stays on today's.
+- An answer names records in plain words ("due yesterday", "-$24.00, Tue 8 Dec") through [`crates/core/src/assist/said.rs`](../../../crates/core/src/assist/said.rs); the model reads the stored facts.
 - Mid-stream decision `beam=2` (branching at any low-margin decision token `prob < 0.85` via sequence-state checkpoint) and `AstGuard` block Locker reads/writes, nesting depth > 1, self-referential transfers (`from == to`), deleted entities, and duplicate numeric handle reuse.
 - Rust computes `missing = required \ bound`: every proposed write renders the unified interactive Proposal Card (`ready = true` after `SAVEPOINT` dry-run, or `ready = false` with tappable filled/missing pills and quick-tap choices).
 

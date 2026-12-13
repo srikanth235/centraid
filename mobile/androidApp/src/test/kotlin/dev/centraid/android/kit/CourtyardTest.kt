@@ -56,13 +56,6 @@ class CourtyardTest {
     }
 
     @Test
-    fun theBreathStaysInRangeAndEachRoomFollowsTheLast() {
-        val samples = (0..20).flatMap { step -> (0 until 4).map { CourtyardTiming.breath(it, step / 20f) } }
-        assertTrue(samples.all { it in 0.4f..1f })
-        assertEquals(CourtyardTiming.breath(0, 0f), CourtyardTiming.breath(1, CourtyardTiming.BREATH_STAGGER_MS / CourtyardTiming.BREATH_MS.toFloat()), 0.001f)
-    }
-
-    @Test
     fun thePullTurnsTheMarkUpToAQuarterAndNoFurther() {
         assertEquals(0f, CourtyardTiming.turn(0f, 100f), 0f)
         assertEquals(45f, CourtyardTiming.turn(50f, 100f), 0.001f)

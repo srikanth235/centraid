@@ -115,6 +115,12 @@ fn address(path: &Path) -> Option<&str> {
 }
 
 impl ModelLoader for LlamaLoader {
+    // The simulator has no Metal path for the projector (its 205 MB buffer aborts the process) and
+    // the CPU path answers the bundle health check's colour test wrongly, so it loads text-only.
+    fn runs_vision(&self) -> bool {
+        !crate::ON_SIMULATOR
+    }
+
     fn load(&self, paths: &BundlePaths) -> Result<EngineHandle, ModelError> {
         if !paths.base_path.is_file() {
             return Err(ModelError::Engine(format!(

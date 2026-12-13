@@ -844,6 +844,42 @@ fn spoken(name: &str, said: &str) -> String {
     }
 }
 
+/// The shell's places, as the band at the foot of Home and of Chat draws them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ShellTab {
+    Home,
+    Chat,
+}
+
+/// The band with Home, Chat and Backup, `selected` lit. Home's carries the search key; Chat's does not.
+pub(super) fn shell_band(sel: &mut super::selector::Sel, selected: ShellTab) -> wire::RoomBand {
+    let tabs = vec![
+        frame::tab(
+            sel,
+            "tab/home",
+            &home_words::band_home(EN),
+            "Home",
+            selected == ShellTab::Home,
+        ),
+        frame::tab(
+            sel,
+            "tab/chat",
+            &home_words::band_chat(EN),
+            "Star4",
+            selected == ShellTab::Chat,
+        ),
+        frame::tab(
+            sel,
+            "tab/backup",
+            &home_words::band_backup(EN),
+            "Backup",
+            false,
+        ),
+    ];
+    let search = (selected == ShellTab::Home).then_some(Handler::SearchOpen);
+    frame::band(tabs, None, search, sel)
+}
+
 impl RoomScreen for Home {
     fn key(&self) -> String {
         HOME.to_owned()
@@ -915,30 +951,7 @@ impl RoomScreen for Home {
             setup::lockup(b, state, &mut lockup);
         }
 
-        let tabs = vec![
-            frame::tab(
-                &mut b.sel,
-                "tab/home",
-                &home_words::band_home(EN),
-                "Home",
-                true,
-            ),
-            frame::tab(
-                &mut b.sel,
-                "tab/chat",
-                &home_words::band_chat(EN),
-                "Star4",
-                false,
-            ),
-            frame::tab(
-                &mut b.sel,
-                "tab/backup",
-                &home_words::band_backup(EN),
-                "Backup",
-                false,
-            ),
-        ];
-        let band = frame::band(tabs, None, Some(Handler::SearchOpen), &mut b.sel);
+        let band = shell_band(&mut b.sel, ShellTab::Home);
 
         let search_slot = wire::RoomSearch {
             open: b.ui.search_open(),

@@ -165,4 +165,9 @@ pub trait ModelLoader: Send + Sync {
     /// # Errors
     /// Returns [`ModelError`] if the weights or projector cannot be opened or initialized.
     fn load(&self, paths: &BundlePaths) -> Result<EngineHandle, ModelError>;
+
+    /// Whether this engine can run the vision projector on the machine it is built for.
+    fn runs_vision(&self) -> bool {
+        true
+    }
 }

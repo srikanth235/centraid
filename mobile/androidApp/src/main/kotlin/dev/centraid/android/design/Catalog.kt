@@ -254,6 +254,10 @@ public object CentraidCatalog {
             NativeIconPath(d = "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z", filled = false, evenOdd = false),
             NativeIconPath(d = "M16 8l-2.4 5.6L8 16l2.4-5.6z", filled = true, evenOdd = false),
         ),
+        "Compose" to listOf(
+            NativeIconPath(d = "M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6", filled = false, evenOdd = false),
+            NativeIconPath(d = "M18.5 3.5a2.1 2.1 0 0 1 3 3L12 16l-4 1 1-4z", filled = false, evenOdd = false),
+        ),
         "Copy" to listOf(
             NativeIconPath(d = "M9 9h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1z", filled = false, evenOdd = false),
             NativeIconPath(d = "M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1", filled = false, evenOdd = false),
@@ -644,6 +648,10 @@ public object CentraidCatalog {
         "TextStyle" to listOf(
             NativeIconPath(d = "M4 7V4h16v3M9 20h6M12 4v16", filled = false, evenOdd = false),
         ),
+        "Threads" to listOf(
+            NativeIconPath(d = "M4 8h16", filled = false, evenOdd = false),
+            NativeIconPath(d = "M4 16h10", filled = false, evenOdd = false),
+        ),
         "Todo" to listOf(
             NativeIconPath(d = "M4 7a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z", filled = false, evenOdd = false),
             NativeIconPath(d = "M8 10h8M8 14h5", filled = false, evenOdd = false),
@@ -680,6 +688,10 @@ public object CentraidCatalog {
         "Video" to listOf(
             NativeIconPath(d = "M3 6h14v12H3z", filled = false, evenOdd = false),
             NativeIconPath(d = "m17 10 4-3v10l-4-3", filled = false, evenOdd = false),
+        ),
+        "Volume" to listOf(
+            NativeIconPath(d = "M4 9v6h4l5 4V5L8 9z", filled = false, evenOdd = false),
+            NativeIconPath(d = "M16.5 8.5a5 5 0 0 1 0 7", filled = false, evenOdd = false),
         ),
         "Water" to listOf(
             NativeIconPath(d = "M12 3l-5 7a6 6 0 0 0 10 0z", filled = false, evenOdd = false),

@@ -126,7 +126,7 @@ struct StatusLineView: View {
                     line
                 }
             }
-            .modifier(KitStatusPill())
+            .modifier(KitStatusPill(acts: !status.actionLabel.isEmpty && onAct != nil))
             .offset(drag)
             .opacity(1 - min(0.6, StatusLineDismiss.distance(drag) / 120))
             .frame(maxWidth: .infinity)
@@ -141,6 +141,8 @@ struct StatusLineView: View {
 /// THE ONE STATUS LINE'S SHAPE (#1284): a capsule sized to its words, centred above the band, on
 /// the band's own glass plate. State is a sentence in the capsule, never a toast that overlays and goes.
 struct KitStatusPill: ViewModifier {
+    var acts = true
+
     func body(content: Content) -> some View {
         // THE BOARDS DRAW THE LINE AS A PILL (StatusLine, FirstImports): fully round, so a
         // second line of words rounds with it.
@@ -149,7 +151,7 @@ struct KitStatusPill: ViewModifier {
         let shape = KitPillShape()
         content
             .padding(.leading, 16)
-            .padding(.trailing, 6)
+            .padding(.trailing, acts ? 6 : 16)
             .frame(minHeight: CentraidGeometry.targetMinCoarse)
             .bandGround(shape)
             .padding(.vertical, 4)
