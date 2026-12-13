@@ -237,6 +237,12 @@ impl TurnEngine {
                 }
             }
         }
+        if ocr_lines.is_empty()
+            && vision.is_none()
+            && let Some(guide_id) = classify_locker_secret_request(user_text)
+        {
+            return Ok(self.locker_guide_outcome(guide_id));
+        }
         let (hits, focus) = match door.grounding(user_text, state) {
             Ok(context) => context,
             Err(detail) => {
@@ -1160,26 +1166,51 @@ impl TurnEngine {
     }
 
     fn locker_wall_outcome(&self) -> TurnOutcome {
+        self.locker_guide_outcome("locker.wall")
+    }
+
+    fn locker_guide_outcome(&self, guide_id: &str) -> TurnOutcome {
+        let is_create = guide_id == "locker.create";
         let guide = self
             .catalog
-            .guide("locker.wall")
+            .guide(guide_id)
             .map(|g| Guide {
                 id: g.id.clone(),
                 title: g.title.clone(),
                 route: g.route.clone(),
             })
             .unwrap_or_else(|| Guide {
-                id: "locker.wall".to_owned(),
-                title: "Open Locker".to_owned(),
-                route: "@screen.locker".to_owned(),
+                id: if is_create {
+                    "locker.create"
+                } else {
+                    "locker.wall"
+                }
+                .to_owned(),
+                title: if is_create {
+                    "Add to Locker"
+                } else {
+                    "Open Locker"
+                }
+                .to_owned(),
+                route: if is_create {
+                    "@screen.locker.create"
+                } else {
+                    "@screen.locker"
+                }
+                .to_owned(),
             });
+        let chip_id = if guide.id == "locker.create" {
+            "open_locker_create"
+        } else {
+            "open_locker_wall"
+        };
         TurnOutcome::Answered {
             text:
                 "Locker secrets stay private on their own screen. Open Locker to view or edit them."
                     .to_owned(),
             cards: Vec::new(),
             chips: vec![Chip {
-                id: "open_locker_wall".to_owned(),
+                id: chip_id.to_owned(),
                 label: guide.title.clone(),
                 kind: ChipKind::OpenRoute,
                 payload: guide.route.clone(),
@@ -1187,6 +1218,101 @@ impl TurnEngine {
             guide: Some(guide),
             pending: None,
         }
+    }
+}
+
+fn classify_locker_secret_request(user_text: &str) -> Option<&'static str> {
+    let mut padded = String::with_capacity(user_text.len() + 2);
+    padded.push(' ');
+    let mut prev_space = true;
+    for ch in user_text.chars() {
+        if ch.is_ascii_alphanumeric() {
+            padded.push(ch.to_ascii_lowercase());
+            prev_space = false;
+        } else if !prev_space {
+            padded.push(' ');
+            prev_space = true;
+        }
+    }
+    if !prev_space {
+        padded.push(' ');
+    }
+    let words = padded.as_str();
+    let has = |needle: &str| words.contains(needle);
+
+    let is_explanation = has(" what is a ")
+        || has(" what is an ")
+        || has(" what s a ")
+        || has(" what s an ")
+        || has(" explain ")
+        || has(" how does ")
+        || has(" difference between ")
+        || has(" define ")
+        || has(" what is locker ")
+        || has(" what is the locker ");
+    if is_explanation {
+        return None;
+    }
+
+    let mentions_locker = has(" locker ");
+    let has_entity_framing = has(" remind me ")
+        || has(" reminder ")
+        || has(" reminders ")
+        || has(" task ")
+        || has(" tasks ")
+        || has(" todo ")
+        || has(" to do ")
+        || has(" note ")
+        || has(" notes ")
+        || has(" jot down ")
+        || has(" document ")
+        || has(" doc ")
+        || has(" renewal ");
+    if has_entity_framing && !mentions_locker {
+        return None;
+    }
+
+    let has_secret_trigger = mentions_locker
+        || has(" password ")
+        || has(" passwords ")
+        || has(" passcode ")
+        || has(" passcodes ")
+        || has(" bank login ")
+        || has(" my login ")
+        || has(" login credentials ")
+        || has(" 2fa ")
+        || has(" two factor ")
+        || has(" totp ")
+        || has(" otp ")
+        || has(" recovery code ")
+        || has(" recovery codes ")
+        || has(" backup code ")
+        || has(" backup codes ")
+        || has(" api key ")
+        || has(" secret key ")
+        || has(" private key ")
+        || has(" ssh key ")
+        || has(" seed phrase ")
+        || has(" pin code ")
+        || has(" atm pin ")
+        || has(" cvv ")
+        || has(" ssn ")
+        || has(" social security number ")
+        || has(" master key ");
+    if !has_secret_trigger {
+        return None;
+    }
+
+    let is_create = has(" save ")
+        || has(" store ")
+        || has(" add ")
+        || has(" create ")
+        || has(" new password ")
+        || has(" new login ");
+    if is_create {
+        Some("locker.create")
+    } else {
+        Some("locker.wall")
     }
 }
 

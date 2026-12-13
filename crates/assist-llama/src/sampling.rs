@@ -136,6 +136,44 @@ pub fn top_k_probs(candidates: &[(usize, f32)], k: usize) -> Vec<ScoredToken> {
         .collect()
 }
 
+#[cfg(any(feature = "engine", test))]
+pub(crate) fn top_k_logits(logits: &[f32], k: usize) -> Vec<(usize, f32)> {
+    if k == 0 || logits.is_empty() {
+        return Vec::new();
+    }
+    let find_worst = |items: &[(usize, f32)]| -> usize {
+        let mut worst_pos = 0;
+        for (pos, &(idx, val)) in items.iter().enumerate().skip(1) {
+            let (w_idx, w_val) = items[worst_pos];
+            if val < w_val || (val == w_val && idx > w_idx) {
+                worst_pos = pos;
+            }
+        }
+        worst_pos
+    };
+    let mut top = Vec::with_capacity(k.min(logits.len()));
+    let mut worst_pos = 0;
+    for (idx, &val) in logits.iter().enumerate() {
+        if !val.is_finite() {
+            continue;
+        }
+        if top.len() < k {
+            top.push((idx, val));
+            if top.len() == k {
+                worst_pos = find_worst(&top);
+            }
+        } else {
+            let (w_idx, w_val) = top[worst_pos];
+            if val > w_val || (val == w_val && idx < w_idx) {
+                top[worst_pos] = (idx, val);
+                worst_pos = find_worst(&top);
+            }
+        }
+    }
+    top.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    top
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -191,5 +229,26 @@ mod tests {
         for _ in 0..50 {
             assert!(pick(&many, 2.0, 1.0, &mut rng).unwrap() < POOL);
         }
+    }
+
+    #[test]
+    fn top_k_logits_orders_descending_breaks_ties_and_skips_non_finite() {
+        let logits = [
+            1.0,
+            f32::NAN,
+            3.0,
+            f32::NEG_INFINITY,
+            3.0,
+            2.5,
+            f32::INFINITY,
+            -4.0,
+        ];
+        assert_eq!(top_k_logits(&logits, 0), Vec::<(usize, f32)>::new());
+        assert_eq!(top_k_logits(&[], 4), Vec::<(usize, f32)>::new());
+        assert_eq!(top_k_logits(&logits, 3), vec![(2, 3.0), (4, 3.0), (5, 2.5)]);
+        assert_eq!(
+            top_k_logits(&logits, 10),
+            vec![(2, 3.0), (4, 3.0), (5, 2.5), (0, 1.0), (7, -4.0)]
+        );
     }
 }

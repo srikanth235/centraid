@@ -468,8 +468,13 @@ fn build_full_catalog_actions(
                     }
                     FieldType::Enum(_) => {}
                     FieldType::EntityRef => {
-                        let (kind, title) =
-                            sample_entity_title(pool, &field.name, &card.app, salt + ent_counter);
+                        let (kind, title) = sample_entity_title(
+                            pool,
+                            &card.op,
+                            &field.name,
+                            &card.app,
+                            salt + ent_counter,
+                        );
                         let eid = format!("{}-{}-{}-{}", pool.split_tag, card_idx, v, ent_counter);
                         ceix_hits.push(hit(&eid, &kind, &title, true));
                         phrase_parts.push(natural_entity_phrase(
@@ -627,8 +632,13 @@ fn build_full_catalog_reads(
                         taken += 1;
                     }
                     FieldType::EntityRef => {
-                        let (ekind, title) =
-                            sample_entity_title(pool, &field.name, &card.app, salt + ent_idx);
+                        let (ekind, title) = sample_entity_title(
+                            pool,
+                            &card.kind,
+                            &field.name,
+                            &card.app,
+                            salt + ent_idx,
+                        );
                         let eid = format!("{}-r-{}-{}-{}", pool.split_tag, r_idx, v, ent_idx);
                         ceix_hits.push(hit(&eid, &ekind, &title, true));
                         phrase_parts.push(natural_entity_phrase(
@@ -3303,27 +3313,89 @@ fn natural_text_phrase(field_name: &str, txt: &str, salt: usize) -> String {
 
 fn sample_entity_title(
     pool: &SplitPool,
+    owner: &str,
     field_name: &str,
     app: &str,
     idx: usize,
 ) -> (String, String) {
-    let kind = if field_name.contains("person") || field_name.contains("people") || app == "people"
-    {
-        "person"
-    } else if field_name.contains("account") || app == "money" {
-        "account"
-    } else if field_name.contains("event") || app == "calendar" {
-        "event"
-    } else if field_name.contains("task") || app == "reminders" {
-        "task"
-    } else if field_name.contains("note") || app == "notes" {
-        "note"
-    } else if field_name.contains("doc") || app == "docs" {
-        "document"
-    } else if field_name.contains("workout") || app == "health" {
-        "workout"
-    } else {
-        "folder"
+    let kind = match field_name {
+        "account_id" => "account",
+        "category_id" => "category",
+        "person_id" | "guests" | "people" | "related_id" => "person",
+        "place_id" => "place",
+        "note_id" => "note",
+        "photo_id" => "photo",
+        "notebook_id" => "notebook",
+        "folder_id" => "folder",
+        "list_id" => "list",
+        "calendar_id" => "calendar",
+        _ => match (owner, field_name) {
+            ("task.add", "parent_id") | ("task.reopen", "next_id") => "task",
+            ("category.add", "parent_id") => "category",
+            ("transaction.link_transfer", "other_id") => "transaction",
+            ("person.merge", "from") => "person",
+            ("place.merge", "from") => "place",
+            (_, "id") => {
+                let head = owner.split('.').next().unwrap_or(owner);
+                if matches!(
+                    head,
+                    "task"
+                        | "event"
+                        | "note"
+                        | "document"
+                        | "person"
+                        | "place"
+                        | "photo"
+                        | "album"
+                        | "account"
+                        | "transaction"
+                        | "category"
+                        | "rule"
+                        | "workout"
+                        | "notebook"
+                        | "folder"
+                        | "list"
+                ) {
+                    head
+                } else if app == "people" {
+                    "person"
+                } else if app == "money" {
+                    "account"
+                } else if app == "calendar" {
+                    "event"
+                } else if app == "reminders" {
+                    "task"
+                } else if app == "notes" {
+                    "note"
+                } else if app == "docs" {
+                    "document"
+                } else if app == "health" {
+                    "workout"
+                } else {
+                    "folder"
+                }
+            }
+            _ => {
+                if field_name.contains("person") || field_name.contains("people") || app == "people"
+                {
+                    "person"
+                } else if field_name.contains("account") || app == "money" {
+                    "account"
+                } else if field_name.contains("event") || app == "calendar" {
+                    "event"
+                } else if field_name.contains("task") || app == "reminders" {
+                    "task"
+                } else if field_name.contains("note") || app == "notes" {
+                    "note"
+                } else if field_name.contains("doc") || app == "docs" {
+                    "document"
+                } else if field_name.contains("workout") || app == "health" {
+                    "workout"
+                } else {
+                    "folder"
+                }
+            }
+        },
     };
     let title = match kind {
         "person" => pick(
@@ -3336,6 +3408,9 @@ fn sample_entity_title(
         )
         .to_owned(),
         "account" => pick(pool.accounts, idx).to_owned(),
+        "category" => pick(pool.categories, idx).to_owned(),
+        "transaction" => pick(pool.merchants, idx).to_owned(),
+        "place" => pick(pool.places, idx).to_owned(),
         "event" => pick(pool.events, idx).to_owned(),
         "task" => capitalize_first(pick(pool.tasks, idx)),
         "note" => pick(pool.notes, idx).to_owned(),

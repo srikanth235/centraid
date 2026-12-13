@@ -631,7 +631,14 @@ fn load_detached(handle: &Handle, asked: &wire::AssistLoadRequest) -> Result<wir
                 _ => wire::AssistStatus::default(),
             },
         };
+        let ready = status.state == wire::AssistModelState::Ready as i32;
         emit(&owned, 0, 0, wire::assist_event::Kind::Loaded(status));
+        if ready && let Some(engine) = owned.assist.host().engine() {
+            engine.warm_prefix(
+                centraid_assist::state::static_system_prefix(),
+                centraid_assist::model::LoraMode::On,
+            );
+        }
     });
     Ok(response(wire::assist_response::Kind::Status(
         wire::AssistStatus {

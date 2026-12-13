@@ -41,6 +41,18 @@ pub trait Backend {
     /// Returns [`ModelError`] if tokenization fails.
     fn tokenize(&self, text: &str) -> Result<Vec<Self::Token>, ModelError>;
 
+    /// Tokenizes a static prefix with an optional cache keyed by `prefix_hash`.
+    ///
+    /// # Errors
+    /// Returns [`ModelError`] if tokenization fails.
+    fn tokenize_prefix(
+        &mut self,
+        _prefix_hash: [u8; 32],
+        text: &str,
+    ) -> Result<Vec<Self::Token>, ModelError> {
+        self.tokenize(text)
+    }
+
     /// Context window capacity in tokens (prompt + output).
     fn context_size(&self) -> u32;
 
@@ -117,11 +129,11 @@ pub trait Backend {
     /// Returns [`ModelError`] if decoding the batch fails.
     fn prefill(&mut self, tokens: &[Self::Token], last: bool) -> Result<(), ModelError>;
 
-    /// Samples the next token (with grammar applied), its softmax probability, and runner-up when low-margin.
+    /// Samples the next token (with grammar applied), and optional probability/runner-up when `need_probs`.
     ///
     /// # Errors
     /// Returns [`ModelError`] if sampling fails or the grammar allows no token.
-    fn sample(&mut self) -> Result<SampleResult<Self::Token>, ModelError>;
+    fn sample(&mut self, need_probs: bool) -> Result<SampleResult<Self::Token>, ModelError>;
 
     /// Advances the context by one generated token.
     ///
@@ -234,10 +246,12 @@ pub(crate) fn run_observed<B: Backend>(
         return Err(ModelError::Cancelled);
     }
 
-    let prefix_tokens = if request.static_prefix.is_empty() {
-        Vec::new()
+    let static_prefix_hash =
+        (!request.static_prefix.is_empty()).then(|| prefix_hash(&request.static_prefix));
+    let prefix_tokens = if let Some(hash) = static_prefix_hash {
+        backend.tokenize_prefix(hash, &request.static_prefix)?
     } else {
-        backend.tokenize(&request.static_prefix)?
+        Vec::new()
     };
 
     let mut segments: Vec<Segment<B::Token>> = Vec::new();
@@ -287,8 +301,9 @@ pub(crate) fn run_observed<B: Backend>(
         .iter()
         .any(|seg| matches!(seg, Segment::Text(tokens) if !tokens.is_empty()));
 
-    if !prefix_tokens.is_empty() {
-        let hash = prefix_hash(&request.static_prefix);
+    if !prefix_tokens.is_empty()
+        && let Some(hash) = static_prefix_hash
+    {
         let restored = backend.restore_prefix(
             request.lora_mode,
             hash,
@@ -359,7 +374,9 @@ pub(crate) fn run_observed<B: Backend>(
         if generated >= max_tokens {
             break;
         }
-        let sampled = backend.sample()?;
+        let need_probs =
+            generated == 0 || (request.gbnf_grammar.is_some() && !in_quoted_string(&text));
+        let sampled = backend.sample(need_probs)?;
         observe(sampled.token);
         if generated == 0 {
             decision_prob = sampled.prob;
@@ -462,7 +479,7 @@ pub fn run_from_checkpoint<B: Backend>(
         }
         let token = match forced.take() {
             Some(tok) => tok,
-            None => backend.sample()?.token,
+            None => backend.sample(false)?.token,
         };
         if backend.is_end(token) {
             break;
@@ -533,6 +550,7 @@ mod tests {
         cancel_in_encode: Option<CancelFlag>,
         image_cost: u32,
         order: Vec<String>,
+        need_probs_log: Vec<bool>,
     }
 
     impl Fake {
@@ -554,6 +572,7 @@ mod tests {
                 cancel_in_encode: None,
                 image_cost: 50,
                 order: Vec::new(),
+                need_probs_log: Vec::new(),
             }
         }
     }
@@ -617,7 +636,8 @@ mod tests {
             Ok(())
         }
 
-        fn sample(&mut self) -> Result<SampleResult<u16>, ModelError> {
+        fn sample(&mut self, need_probs: bool) -> Result<SampleResult<u16>, ModelError> {
+            self.need_probs_log.push(need_probs);
             let token = self.script.get(self.at).copied().unwrap_or(END);
             let prob = if self.at == 0 { self.first_prob } else { None };
             self.at += 1;
@@ -891,7 +911,7 @@ mod tests {
             Ok(())
         }
 
-        fn sample(&mut self) -> Result<SampleResult<u16>, ModelError> {
+        fn sample(&mut self, _need_probs: bool) -> Result<SampleResult<u16>, ModelError> {
             if self.in_branch {
                 let tok = self
                     .branch_suffix
@@ -1113,5 +1133,47 @@ mod tests {
             fake.checkpoint.is_none(),
             "must not snapshot inside quoted string"
         );
+    }
+
+    #[test]
+    fn sample_skips_probability_scan_inside_quoted_strings_plain_chat_and_replays() {
+        let mut gbnf_fake = Fake::saying(r#"do(t="ab")"#);
+        let mut gbnf_req = base_request("done");
+        gbnf_req.gbnf_grammar = Some("root ::= \"do(t=\\\"ab\\\")\"".to_owned());
+        let out = run(&mut gbnf_fake, &gbnf_req, &mut |_| {}).unwrap();
+        assert_eq!(out.text, r#"do(t="ab")"#);
+        assert_eq!(
+            gbnf_fake.need_probs_log,
+            vec![
+                true, true, true, true, true, true, // d o ( t = "
+                false, false, false, // a b "
+                true, true, // ) END
+            ]
+        );
+
+        let mut chat_fake = Fake::saying("hello");
+        let chat_req = base_request("hi");
+        let chat_out = run(&mut chat_fake, &chat_req, &mut |_| {}).unwrap();
+        assert_eq!(chat_out.text, "hello");
+        assert_eq!(
+            chat_fake.need_probs_log,
+            vec![true, false, false, false, false, false]
+        );
+
+        let mut replay_fake = Fake::saying(")");
+        let replay_req = base_request("done");
+        let replay_out = run_from_checkpoint(
+            &mut replay_fake,
+            &replay_req,
+            "act @e",
+            u16::from(b'1'),
+            0.55,
+            6,
+            12,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert_eq!(replay_out.text, "act @e1)");
+        assert_eq!(replay_fake.need_probs_log, vec![false, false]);
     }
 }
