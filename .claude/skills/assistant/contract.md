@@ -9,9 +9,9 @@ Every structured turn decodes into one of eight forms ([`crates/assist/src/ir.rs
 - `do(op(k=v, ...))` — single or multi-step write intent (`$1`/`$2` backrefs) with depth-1 composable `find(...)` inside target slots.
 - `find(kind, k=v, ...)` — registers an `@s*` paginated working set.
 - `more(@s1)` — next page of `@s1`.
-- `calc(find(...)|@s1, sum|avg|count [, field])` — exact SQLite aggregate in 1 binder pass.
+- `calc(find(...)|@s1, sum|avg|count [, field])` — exact SQLite aggregate in 1 binder pass (and returns up to 6 matching cards for `count`).
 - `open("locker.wall")` — deterministic navigation card (Rust owns title, copy, and `@screen.*` route).
-- `chat()` / `chat(@s1)` / `chat(@e1)` / `chat(find(...))` — switches to stock `Qwen3.5-0.8B` streaming at `lora_scale = 0.0`, optionally grounded on `@s*`, `@e*`, or inline `find(...)`.
+- `chat()` / `chat(@s1)` / `chat(@e1)` / `chat(find(...))` — switches to stock `Qwen3.5-0.8B` streaming at `lora_scale = 0.0`, using native ChatML recent turns and splitting general open-chat prompts from vault/image-grounded prompts.
 - `undo()` / `cancel()` — 1-token session control.
 
 ## Provenance GBNF & AST Guard

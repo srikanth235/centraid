@@ -878,3 +878,79 @@ fn low_confidence_routing_uses_the_distinct_grounded_alternative() {
     ));
     assert_eq!(state, pre);
 }
+
+#[test]
+fn run_chat_splits_open_vs_grounded_prompts_and_uses_native_chatml_history() {
+    let engine = TurnEngine::compiled();
+    let model = ScriptedModel::new(vec![
+        "chat()",
+        "A focus block can help.",
+        "chat(find(note))",
+        "Here is what I found.",
+    ]);
+    let door = StubDoor::new();
+    let mut state = SessionState::default();
+    state.record_turn(
+        "Remember to buy Ada a birthday card today",
+        "Saved to reminders.",
+    );
+
+    let open = engine
+        .run_turn(
+            &model,
+            &door,
+            &mut state,
+            "Give me one simple tip",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert!(matches!(open, TurnOutcome::Answered { .. }));
+
+    let grounded = engine
+        .run_turn(
+            &model,
+            &door,
+            &mut state,
+            "Summarize my notes",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert!(matches!(grounded, TurnOutcome::Answered { .. }));
+
+    let reqs = model.requests.lock().unwrap();
+    assert_eq!(reqs.len(), 4);
+
+    let open_chat_req = &reqs[1];
+    assert_eq!(open_chat_req.lora_mode, LoraMode::Off);
+    assert!(
+        open_chat_req
+            .static_prefix
+            .contains("never invent real-time weather")
+    );
+    assert!(
+        !open_chat_req
+            .static_prefix
+            .contains("using only the supplied vault records")
+    );
+    assert!(!open_chat_req.dynamic_prompt.contains("SESSION_STATE:"));
+    assert!(open_chat_req.dynamic_prompt.starts_with(
+        "<|im_start|>user\nRemember to buy Ada a birthday card today<|im_end|>\n<|im_start|>assistant\nSaved to reminders.<|im_end|>\n<|im_start|>user\nGive me one simple tip"
+    ));
+
+    let grounded_chat_req = &reqs[3];
+    assert_eq!(grounded_chat_req.lora_mode, LoraMode::Off);
+    assert!(
+        grounded_chat_req
+            .static_prefix
+            .contains("using only the supplied vault records or image")
+    );
+    assert!(!grounded_chat_req.dynamic_prompt.contains("SESSION_STATE:"));
+}

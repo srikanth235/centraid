@@ -595,6 +595,38 @@ mod tests {
         assert!(train_recs.iter().any(|r| r.entity_permuted));
         assert!(train_recs.iter().any(|r| r.schema_randomized));
         assert!(train_recs.iter().any(|r| r.image_png.is_some()));
+        assert!(
+            train_recs.iter().any(|r| r.slice == Slice::S2
+                && r.target_ir == "chat()"
+                && r.prompt.contains("ENTITIES:")
+                && r.prompt.contains("@e1")),
+            "expected S2 chat() records with distractor entities"
+        );
+        assert!(
+            train_recs
+                .iter()
+                .any(|r| (r.target_ir.starts_with("do(task.add(")
+                    || r.target_ir.starts_with("do(transaction.add("))
+                    && !r.target_ir.contains("@e")
+                    && r.prompt.contains("@e1")),
+            "expected creation records with distractor entities ignored"
+        );
+        assert!(
+            train_recs
+                .iter()
+                .any(|r| r.target_ir == "do(task.add(due=@d1))"),
+            "expected subjectless reminder training example"
+        );
+        assert!(
+            train_recs.iter().any(|r| r.target_ir == "calc(@s1, count)"),
+            "expected active working-set count example"
+        );
+        assert!(
+            train_recs.iter().any(|r| r
+                .target_ir
+                .starts_with("do(flag.set/archived(id=find(note,")),
+            "expected bulk archive example"
+        );
 
         for rec in &train_recs {
             assert_eq!(rec.render.input_ids.len(), rec.render.weights.len());

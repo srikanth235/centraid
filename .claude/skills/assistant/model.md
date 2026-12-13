@@ -17,6 +17,8 @@ Every adapter stamps its lineage into both `model.json` and the `.gguf` header (
 
 On device, bundle activation follows: free-space check -> resumable `.part` download -> SHA-256 check -> text/tool + image self-test -> atomic pointer flip -> retain prior working bundle across one cold reopen -> automatic fallback to prior bundle or `(base, mmproj)` at `lora_scale = 0.0` on failure.
 
+The tool and red/blue image probes use Chat's pinned non-thinking assistant turn prefix. A debug build logs load failures, including the expected and received color when an image probe fails.
+
 ## Commands
 
 - Pin or update a bundle (computes SHA-256, bytes, tokenizer specials, and GGUF lineage offline):

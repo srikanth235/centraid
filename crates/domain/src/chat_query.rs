@@ -312,6 +312,55 @@ fn field(kind: &ChatKind, key: &str, source: &Source) -> Result<Field> {
     Ok(Field { expr, ty, unit })
 }
 
+fn format_wall_day(day: centraid_vault::time::zone::WallTime) -> String {
+    format!("{:04}-{:02}-{:02}", day.year, day.month, day.day)
+}
+
+fn parse_date_window(mapped: &str) -> Option<(String, String, usize, Option<String>)> {
+    if mapped.len() == 10
+        && let Some(day) = parse_wall_iso(mapped)
+    {
+        return Some((
+            mapped.to_owned(),
+            format_wall_day(add_wall_days(day, 1)),
+            10,
+            None,
+        ));
+    }
+    if mapped.len() == 22
+        && let Some((start_str, end_str)) = mapped.split_once("..")
+        && start_str.len() == 10
+        && end_str.len() == 10
+        && parse_wall_iso(start_str).is_some()
+        && let Some(end_day) = parse_wall_iso(end_str)
+    {
+        return Some((
+            start_str.to_owned(),
+            format_wall_day(add_wall_days(end_day, 1)),
+            10,
+            Some(end_str.to_owned()),
+        ));
+    }
+    if mapped.len() == 7 && mapped.as_bytes()[4] == b'-' {
+        let year: i32 = mapped[0..4].parse().ok()?;
+        let month: u32 = mapped[5..7].parse().ok()?;
+        if (1..=12).contains(&month) {
+            let (next_y, next_m) = if month == 12 {
+                (year + 1, 1)
+            } else {
+                (year, month + 1)
+            };
+            return Some((
+                format!("{year:04}-{month:02}-01"),
+                format!("{next_y:04}-{next_m:02}-01"),
+                7,
+                None,
+            ));
+        }
+    }
+    None
+}
+
 fn day_bounds(day: &str, tz: &str) -> Result<(i64, i64)> {
     let day = parse_wall_iso(day).ok_or("Invalid calendar day.")?;
     let timezone =
@@ -439,27 +488,80 @@ fn predicate_sql(
             .find(|f| f.name == base_name)
             .and_then(|f| f.values.iter().find(|(m, _)| *m == val))
             .map_or(val.as_str(), |(_, v)| *v);
-        if mapped.len() == 10 && matches!(f.ty, "epoch" | "temporal") {
-            let (start, end) = day_bounds(mapped, zone)?;
-            let lo = bind(values, Bind::Int(start));
-            let hi = bind(values, Bind::Int(end));
+        if matches!(f.ty, "epoch" | "temporal" | "date")
+            && let Some((lo_day, hi_excl_day, text_prefix_len, hi_incl_text)) =
+                parse_date_window(mapped)
+        {
+            let lo = day_bounds(&lo_day, zone)?.0;
+            let hi = day_bounds(&hi_excl_day, zone)?.0;
             if f.ty == "epoch" {
+                let lo_b = bind(values, Bind::Int(lo));
+                let hi_b = bind(values, Bind::Int(hi));
                 match cmp {
-                    Some('<') => clauses.push(format!("({expr}<{lo})")),
-                    Some('>') => clauses.push(format!("({expr}>={hi})")),
-                    _ => clauses.push(format!("({expr}>={lo} AND {expr}<{hi})")),
+                    Some('<') => clauses.push(format!("({expr}<{lo_b})")),
+                    Some('>') => clauses.push(format!("({expr}>={hi_b})")),
+                    _ => clauses.push(format!("({expr}>={lo_b} AND {expr}<{hi_b})")),
                 }
-            } else {
+            } else if f.ty == "temporal" {
                 let timing = if kind.id == "task" {
                     "t.due_timing"
                 } else {
                     "t.timing"
                 };
-                let day = bind(values, Bind::Text(mapped.into()));
-                match cmp {
-                    Some('<') => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000<{lo}) OR ({timing}!='zoned' AND substr({expr},1,10)<{day}))")),
-                    Some('>') => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000>={hi}) OR ({timing}!='zoned' AND substr({expr},1,10)>{day}))")),
-                    _ => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000>={lo} AND unixepoch({expr},'subsec')*1000<{hi}) OR ({timing}!='zoned' AND substr({expr},1,10)={day}))")),
+                let lo_b = bind(values, Bind::Int(lo));
+                let hi_b = bind(values, Bind::Int(hi));
+                match hi_incl_text {
+                    Some(end_day) => {
+                        let s_b = bind(values, Bind::Text(mapped[..10].into()));
+                        let e_b = bind(values, Bind::Text(end_day));
+                        match cmp {
+                            Some('<') => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000<{lo_b}) OR ({timing}!='zoned' AND substr({expr},1,10)<{s_b}))")),
+                            Some('>') => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000>={hi_b}) OR ({timing}!='zoned' AND substr({expr},1,10)>{e_b}))")),
+                            _ => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000>={lo_b} AND unixepoch({expr},'subsec')*1000<{hi_b}) OR ({timing}!='zoned' AND substr({expr},1,10)>={s_b} AND substr({expr},1,10)<={e_b}))")),
+                        }
+                    }
+                    None => {
+                        let m_b = bind(values, Bind::Text(mapped.into()));
+                        match cmp {
+                            Some('<') => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000<{lo_b}) OR ({timing}!='zoned' AND substr({expr},1,{text_prefix_len})<{m_b}))")),
+                            Some('>') => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000>={hi_b}) OR ({timing}!='zoned' AND substr({expr},1,{text_prefix_len})>{m_b}))")),
+                            _ => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000>={lo_b} AND unixepoch({expr},'subsec')*1000<{hi_b}) OR ({timing}!='zoned' AND substr({expr},1,{text_prefix_len})={m_b}))")),
+                        }
+                    }
+                }
+            } else {
+                match hi_incl_text {
+                    Some(_) => {
+                        let lo_s = bind(values, Bind::Text(lo_day));
+                        let hi_s = bind(values, Bind::Text(hi_excl_day));
+                        match cmp {
+                            Some('<') => clauses.push(format!("({expr}<{lo_s})")),
+                            Some('>') => clauses.push(format!("({expr}>={hi_s})")),
+                            _ => clauses.push(format!("({expr}>={lo_s} AND {expr}<{hi_s})")),
+                        }
+                    }
+                    None if text_prefix_len == 7 && kind.id != "budget" => {
+                        let lo_s = bind(values, Bind::Text(lo_day));
+                        let hi_s = bind(values, Bind::Text(hi_excl_day));
+                        match cmp {
+                            Some('<') => clauses.push(format!("({expr}<{lo_s})")),
+                            Some('>') => clauses.push(format!("({expr}>={hi_s})")),
+                            _ => clauses.push(format!("({expr}>={lo_s} AND {expr}<{hi_s})")),
+                        }
+                    }
+                    None => {
+                        let m_b = bind(values, Bind::Text(mapped.into()));
+                        let op = match cmp {
+                            Some('<') => "<",
+                            Some('>') => ">",
+                            _ => "=",
+                        };
+                        if kind.id == "budget" && text_prefix_len == 7 {
+                            clauses.push(format!("({expr}){op}{m_b}"));
+                        } else {
+                            clauses.push(format!("substr({expr},1,{text_prefix_len}){op}{m_b}"));
+                        }
+                    }
                 }
             }
             continue;
@@ -794,5 +896,68 @@ mod tests {
             "physical therapy"
         );
         assert_eq!(normalize_query_text(task, "buy milk task"), "buy milk");
+    }
+
+    #[test]
+    fn date_ranges_and_months_compile_across_epoch_temporal_and_date_fields() {
+        let week_tasks = matched(&Predicate {
+            kind: "task".into(),
+            fields: vec![Filter {
+                name: "due".into(),
+                value: "2026-12-07..2026-12-13".into(),
+                zone: "UTC".into(),
+            }],
+            ..Default::default()
+        })
+        .unwrap();
+        let page = week_tasks.page(None, Sort::NewestFirst, 6).unwrap();
+        assert!(page.sql.contains("substr(t.due,1,10)>="));
+        assert!(page.sql.contains("substr(t.due,1,10)<="));
+        assert!(page.binds.contains(&Bind::Text("2026-12-07".into())));
+        assert!(page.binds.contains(&Bind::Text("2026-12-13".into())));
+
+        let month_txns = matched(&Predicate {
+            kind: "transaction".into(),
+            fields: vec![Filter {
+                name: "posted".into(),
+                value: "2026-12".into(),
+                zone: "UTC".into(),
+            }],
+            ..Default::default()
+        })
+        .unwrap();
+        let page = month_txns.page(None, Sort::NewestFirst, 6).unwrap();
+        assert!(page.sql.contains("t.posted_on>="));
+        assert!(page.sql.contains("t.posted_on<"));
+        assert!(page.binds.contains(&Bind::Text("2026-12-01".into())));
+        assert!(page.binds.contains(&Bind::Text("2027-01-01".into())));
+
+        let month_budget = matched(&Predicate {
+            kind: "budget".into(),
+            fields: vec![Filter {
+                name: "month".into(),
+                value: "2026-12".into(),
+                zone: "UTC".into(),
+            }],
+            ..Default::default()
+        })
+        .unwrap();
+        let page = month_budget.page(None, Sort::NewestFirst, 6).unwrap();
+        assert!(page.sql.contains("(t.month)="));
+        assert!(page.binds.contains(&Bind::Text("2026-12".into())));
+
+        let week_notes = matched(&Predicate {
+            kind: "note".into(),
+            fields: vec![Filter {
+                name: "updated".into(),
+                value: "2026-12-07..2026-12-13".into(),
+                zone: "UTC".into(),
+            }],
+            ..Default::default()
+        })
+        .unwrap();
+        let page = week_notes.page(None, Sort::NewestFirst, 6).unwrap();
+        assert!(page.sql.contains("e.updated_at>="));
+        assert!(page.sql.contains("e.updated_at<"));
     }
 }

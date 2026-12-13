@@ -237,6 +237,12 @@ impl TurnEngine {
                 }
             }
         }
+        if ocr_lines.is_empty()
+            && vision.is_none()
+            && let Some(guide_id) = classify_locker_secret_request(user_text)
+        {
+            return Ok(self.locker_guide_outcome(guide_id));
+        }
         let (hits, focus) = match door.grounding(user_text, state) {
             Ok(context) => context,
             Err(detail) => {
@@ -483,7 +489,11 @@ impl TurnEngine {
         let slot_val = if let Some(id) = raw_val.strip_prefix("entity:") {
             let mut entity = EntityHandle {
                 handle: String::new(),
-                kind: String::new(),
+                kind: state
+                    .salience_ring
+                    .iter()
+                    .find(|e| e.entity_id == id)
+                    .map_or_else(String::new, |e| e.kind.clone()),
                 entity_id: id.to_owned(),
                 title: String::new(),
                 exact: false,
@@ -491,7 +501,9 @@ impl TurnEngine {
                 deleted: false,
             };
             door.revalidate_entities(std::slice::from_mut(&mut entity));
-            if entity.deleted {
+            let kind = proposal.calls[step_idx].op.split('.').next().unwrap_or("");
+            if entity.deleted || !crate::ir::reference_accepts(kind, base_field_name, &entity.kind)
+            {
                 state.pending_proposal = Some(proposal);
                 return TurnOutcome::Refused {
                     reason: "stale_chip".to_owned(),
@@ -1006,9 +1018,19 @@ impl TurnEngine {
         cancel: CancelFlag,
         on_event: &mut dyn FnMut(TurnEvent),
     ) -> Result<TurnOutcome, ModelError> {
-        const PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist. Answer the member concisely. For questions about their vault or image use only supplied facts, and say what is missing.\n<|im_end|>\n";
-        let mut dynamic = String::from("<|im_start|>user\n");
-        if vision.is_some() {
+        const GROUNDED_CHAT_PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist. Answer the member concisely using only the supplied vault records or image. If a requested detail is not in the supplied facts, say so briefly.\n<|im_end|>\n";
+        const OPEN_CHAT_PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist, a helpful, concise on-device assistant. Answer general questions, explain concepts, translate text, draft messages, or tell harmless jokes directly and naturally. You do not have live internet access, so never invent real-time weather, news, or prices.\n<|im_end|>\n";
+        let mut dynamic = String::new();
+        for turn in &state.recent_turns {
+            dynamic.push_str("<|im_start|>user\n");
+            dynamic.push_str(&escape::vault_text(&turn.user));
+            dynamic.push_str("<|im_end|>\n<|im_start|>assistant\n");
+            dynamic.push_str(&escape::vault_text(&turn.assistant));
+            dynamic.push_str("<|im_end|>\n");
+        }
+        dynamic.push_str("<|im_start|>user\n");
+        let has_vision = vision.is_some();
+        if has_vision {
             dynamic.push_str("<__media__>\n");
         }
         if !ocr.is_empty() {
@@ -1056,7 +1078,7 @@ impl TurnEngine {
             None => None,
         };
 
-        if let Some((total, rows)) = context_cards {
+        let has_context_cards = if let Some((total, rows)) = context_cards {
             if let Some(count) = total {
                 dynamic.push_str(&format!(
                     "Matching rows: {count}. Showing up to {CARD_CAP}.\n"
@@ -1076,17 +1098,25 @@ impl TurnEngine {
                 }
                 dynamic.push('\n');
             }
-        }
-        dynamic.push_str(&state.render_session_state());
+            true
+        } else {
+            false
+        };
         dynamic.push_str(&escape::vault_text(user_text));
         dynamic.push_str(crate::state::ASSISTANT_START);
 
+        let prefix = if has_context_cards || has_vision || !ocr.is_empty() {
+            GROUNDED_CHAT_PREFIX
+        } else {
+            OPEN_CHAT_PREFIX
+        };
+
         let req = GenerateRequest {
-            static_prefix: PREFIX.to_owned(),
+            static_prefix: prefix.to_owned(),
             dynamic_prompt: dynamic,
             gbnf_grammar: None,
             lora_mode: LoraMode::Off,
-            kv_cartridge: model.cartridge_key(PREFIX, LoraMode::Off),
+            kv_cartridge: model.cartridge_key(prefix, LoraMode::Off),
             vision,
             max_tokens: 256,
             stop: vec!["<|im_end|>".to_owned()],
@@ -1136,26 +1166,51 @@ impl TurnEngine {
     }
 
     fn locker_wall_outcome(&self) -> TurnOutcome {
+        self.locker_guide_outcome("locker.wall")
+    }
+
+    fn locker_guide_outcome(&self, guide_id: &str) -> TurnOutcome {
+        let is_create = guide_id == "locker.create";
         let guide = self
             .catalog
-            .guide("locker.wall")
+            .guide(guide_id)
             .map(|g| Guide {
                 id: g.id.clone(),
                 title: g.title.clone(),
                 route: g.route.clone(),
             })
             .unwrap_or_else(|| Guide {
-                id: "locker.wall".to_owned(),
-                title: "Open Locker".to_owned(),
-                route: "@screen.locker".to_owned(),
+                id: if is_create {
+                    "locker.create"
+                } else {
+                    "locker.wall"
+                }
+                .to_owned(),
+                title: if is_create {
+                    "Add to Locker"
+                } else {
+                    "Open Locker"
+                }
+                .to_owned(),
+                route: if is_create {
+                    "@screen.locker.create"
+                } else {
+                    "@screen.locker"
+                }
+                .to_owned(),
             });
+        let chip_id = if guide.id == "locker.create" {
+            "open_locker_create"
+        } else {
+            "open_locker_wall"
+        };
         TurnOutcome::Answered {
             text:
                 "Locker secrets stay private on their own screen. Open Locker to view or edit them."
                     .to_owned(),
             cards: Vec::new(),
             chips: vec![Chip {
-                id: "open_locker_wall".to_owned(),
+                id: chip_id.to_owned(),
                 label: guide.title.clone(),
                 kind: ChipKind::OpenRoute,
                 payload: guide.route.clone(),
@@ -1163,6 +1218,101 @@ impl TurnEngine {
             guide: Some(guide),
             pending: None,
         }
+    }
+}
+
+fn classify_locker_secret_request(user_text: &str) -> Option<&'static str> {
+    let mut padded = String::with_capacity(user_text.len() + 2);
+    padded.push(' ');
+    let mut prev_space = true;
+    for ch in user_text.chars() {
+        if ch.is_ascii_alphanumeric() {
+            padded.push(ch.to_ascii_lowercase());
+            prev_space = false;
+        } else if !prev_space {
+            padded.push(' ');
+            prev_space = true;
+        }
+    }
+    if !prev_space {
+        padded.push(' ');
+    }
+    let words = padded.as_str();
+    let has = |needle: &str| words.contains(needle);
+
+    let is_explanation = has(" what is a ")
+        || has(" what is an ")
+        || has(" what s a ")
+        || has(" what s an ")
+        || has(" explain ")
+        || has(" how does ")
+        || has(" difference between ")
+        || has(" define ")
+        || has(" what is locker ")
+        || has(" what is the locker ");
+    if is_explanation {
+        return None;
+    }
+
+    let mentions_locker = has(" locker ");
+    let has_entity_framing = has(" remind me ")
+        || has(" reminder ")
+        || has(" reminders ")
+        || has(" task ")
+        || has(" tasks ")
+        || has(" todo ")
+        || has(" to do ")
+        || has(" note ")
+        || has(" notes ")
+        || has(" jot down ")
+        || has(" document ")
+        || has(" doc ")
+        || has(" renewal ");
+    if has_entity_framing && !mentions_locker {
+        return None;
+    }
+
+    let has_secret_trigger = mentions_locker
+        || has(" password ")
+        || has(" passwords ")
+        || has(" passcode ")
+        || has(" passcodes ")
+        || has(" bank login ")
+        || has(" my login ")
+        || has(" login credentials ")
+        || has(" 2fa ")
+        || has(" two factor ")
+        || has(" totp ")
+        || has(" otp ")
+        || has(" recovery code ")
+        || has(" recovery codes ")
+        || has(" backup code ")
+        || has(" backup codes ")
+        || has(" api key ")
+        || has(" secret key ")
+        || has(" private key ")
+        || has(" ssh key ")
+        || has(" seed phrase ")
+        || has(" pin code ")
+        || has(" atm pin ")
+        || has(" cvv ")
+        || has(" ssn ")
+        || has(" social security number ")
+        || has(" master key ");
+    if !has_secret_trigger {
+        return None;
+    }
+
+    let is_create = has(" save ")
+        || has(" store ")
+        || has(" add ")
+        || has(" create ")
+        || has(" new password ")
+        || has(" new login ");
+    if is_create {
+        Some("locker.create")
+    } else {
+        Some("locker.wall")
     }
 }
 

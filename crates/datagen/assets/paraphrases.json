@@ -536,27 +536,37 @@
     "backup.troubleshoot": [
       "{lead} inspect why sealed vault sync stalled on {topic}",
       "{lead} troubleshoot snapshot upload warnings for {topic}",
-      "{lead} verify latest backup checkpoint on {topic}"
+      "{lead} verify latest backup checkpoint on {topic}",
+      "{lead} fix backup sync issues on {topic}"
     ],
     "gateway.setup": [
       "{lead} pair a new blind centraid-gateway node for {topic}",
       "{lead} wire up my home machine as a gateway for {topic}",
-      "{lead} link gateway storage endpoint for {topic}"
+      "{lead} link gateway storage endpoint for {topic}",
+      "{lead} explain how to set up a gateway for {topic}",
+      "{lead} walk me through gateway setup on {topic}",
+      "{lead} configure a backup gateway for {topic}"
     ],
     "vault.restore": [
       "{lead} rebuild my vault from recovery key using {topic}",
       "{lead} recover data onto a replacement device with {topic}",
-      "{lead} restore sealed snapshots after reset on {topic}"
+      "{lead} restore sealed snapshots after reset on {topic}",
+      "{lead} walk me through restoring my vault on {topic}",
+      "{lead} help restore my vault backup for {topic}"
     ],
     "privacy.local_first": [
       "{lead} confirm how offline vault encryption protects {topic}",
       "{lead} see how local-first storage handles {topic} without cloud",
-      "{lead} understand why vault writes stay on device for {topic}"
+      "{lead} understand why vault writes stay on device for {topic}",
+      "{lead} explain how local-first privacy works for {topic}"
     ],
     "health.permissions": [
       "{lead} toggle Apple Health read scopes for {topic}",
       "{lead} grant Health Connect permissions for {topic}",
-      "{lead} review synced fitness access settings for {topic}"
+      "{lead} review synced fitness access settings for {topic}",
+      "{lead} turn on Apple Health access for {topic}",
+      "{lead} connect Health permissions for {topic}",
+      "{lead} enable fitness sync permissions on {topic}"
     ]
   },
   "day1": {

@@ -48,7 +48,11 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             context: DEFAULT_CONTEXT,
-            chunk: 512,
+            chunk: if cfg!(target_vendor = "apple") && !ON_SIMULATOR {
+                1024
+            } else {
+                512
+            },
             gpu_layers: if cfg!(target_vendor = "apple") && !ON_SIMULATOR {
                 999
             } else {

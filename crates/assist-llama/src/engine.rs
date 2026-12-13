@@ -256,11 +256,15 @@ struct PinnedSlot {
     tokens: u32,
 }
 
+// `llama-cpp-2` does not re-export `llama_cpp_sys_2::LLAMA_FLASH_ATTN_TYPE_ENABLED` (`1`).
+const LLAMA_FLASH_ATTN_ENABLED: std::os::raw::c_int = 1;
+
 struct WarmContext {
     context: LlamaContext<'static>,
     batch: LlamaBatch<'static>,
     active_lora: Option<LoraMode>,
     prefix_cache: PrefixCache<SeqState>,
+    cached_prefix_tokens: Option<([u8; 32], Vec<LlamaToken>)>,
     pinned_slot: Option<PinnedSlot>,
     decision_checkpoint: Option<DecisionCheckpoint<SeqState, LlamaToken>>,
 }
@@ -295,6 +299,7 @@ impl LoadedModel {
                     .with_n_ubatch(config.chunk)
                     .with_n_seq_max(2)
                     .with_kv_unified(true)
+                    .with_flash_attention_policy(LLAMA_FLASH_ATTN_ENABLED)
                     .with_type_k(KvCacheType::Q8_0)
                     .with_type_v(KvCacheType::Q8_0)
                     .with_n_threads(config.threads())
@@ -309,9 +314,20 @@ impl LoadedModel {
             batch: LlamaBatch::new(chunk, 1),
             active_lora: None,
             prefix_cache: PrefixCache::new(),
+            cached_prefix_tokens: None,
             pinned_slot: None,
             decision_checkpoint: None,
         });
+        Ok(())
+    }
+}
+
+impl WarmContext {
+    fn release_pinned_prefix(&mut self) -> Result<(), ModelError> {
+        self.context
+            .clear_kv_cache_seq(Some(1), None, None)
+            .map_err(|error| failed("release prefix slot", error))?;
+        self.pinned_slot = None;
         Ok(())
     }
 }
@@ -454,6 +470,7 @@ impl Model for LlamaModel {
                     .expect("checked is_some above");
                 let effective_lora =
                     apply_lora_mode(warm, loaded.adapter.as_mut(), request.lora_mode)?;
+                warm.release_pinned_prefix()?;
                 let _ = warm.context.clear_kv_cache_seq(Some(0), None, None);
                 warm.context
                     .state_seq_set(&cp.state, 0)
@@ -514,6 +531,73 @@ impl Model for LlamaModel {
 
         let (output, branched) = self.generate_branch(request, &mut |_| {}, true, &mut |_| {})?;
         Ok(branched.then_some(output))
+    }
+
+    fn warm_prefix(&self, static_prefix: &str, lora_mode: LoraMode) {
+        if static_prefix.is_empty() {
+            return;
+        }
+        let mut guard = self.loaded.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(loaded) = guard.as_mut() else {
+            return;
+        };
+        if loaded.ensure_warm(self.backend, &self.config).is_err() {
+            return;
+        }
+        let warm = loaded.warm.as_mut().expect("warm context initialized");
+        let Ok(effective_lora) = apply_lora_mode(warm, loaded.adapter.as_mut(), lora_mode) else {
+            return;
+        };
+        let cartridge = self.cartridge.as_ref().map(|s| {
+            CartridgeStore::new(s.dir().join(match effective_lora {
+                LoraMode::On => "router",
+                LoraMode::Off => "chat",
+            }))
+        });
+        let key = self.cartridge_key(static_prefix, effective_lora);
+        let _ = warm.context.clear_kv_cache_seq(Some(0), None, None);
+        let context_size = warm.context.n_ctx();
+        let mut image_cache = self
+            .image_cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut session = Session {
+            weights: &loaded.weights,
+            vision: loaded.vision.as_mut(),
+            warm,
+            image_cache: &mut image_cache,
+            stats: &self.stats,
+            cartridge,
+            effective_lora,
+            request_fingerprint: [0; 32],
+            force_branch_on_first_choice: false,
+            branched: false,
+            active_image_key: None,
+            grammar: None,
+            chunk: self.config.chunk as usize,
+            context_size,
+            position: 0,
+        };
+        let hash = crate::cache::prefix_hash(static_prefix);
+        let Ok(tokens) = session.tokenize_prefix(hash, static_prefix) else {
+            return;
+        };
+        if tokens.is_empty() || u32::try_from(tokens.len()).unwrap_or(u32::MAX) >= context_size {
+            return;
+        }
+        if matches!(
+            session.restore_prefix(effective_lora, hash, key.as_ref(), &tokens),
+            Ok(true)
+        ) {
+            return;
+        }
+        let chunk = session.chunk.max(1);
+        for slice in tokens.chunks(chunk) {
+            if session.prefill(slice, false).is_err() {
+                return;
+            }
+        }
+        let _ = session.save_prefix(effective_lora, hash, key.as_ref(), &tokens);
     }
 
     fn cartridge_key(&self, prefix: &str, mode: LoraMode) -> Option<KvCartridgeKey> {
@@ -660,6 +744,21 @@ impl Backend for Session<'_> {
         Ok(self.weights.vocab().tokenize(text.as_bytes(), false, true))
     }
 
+    fn tokenize_prefix(
+        &mut self,
+        hash: [u8; 32],
+        text: &str,
+    ) -> Result<Vec<LlamaToken>, ModelError> {
+        if let Some((cached_hash, tokens)) = &self.warm.cached_prefix_tokens
+            && *cached_hash == hash
+        {
+            return Ok(tokens.clone());
+        }
+        let tokens = self.tokenize(text)?;
+        self.warm.cached_prefix_tokens = Some((hash, tokens.clone()));
+        Ok(tokens)
+    }
+
     fn context_size(&self) -> u32 {
         self.context_size
     }
@@ -691,17 +790,22 @@ impl Backend for Session<'_> {
             return Ok(true);
         }
 
-        let ram_hit =
-            if let Some(state) = self.warm.prefix_cache.get(self.effective_lora, hash, count) {
-                let _ = self.warm.context.clear_kv_cache_seq(Some(0), None, None);
-                self.warm
-                    .context
-                    .state_seq_set(state, 0)
-                    .map_err(|error| failed("prefix snapshot restore", error))?;
-                true
-            } else {
-                false
-            };
+        let ram_state = self
+            .warm
+            .prefix_cache
+            .get(self.effective_lora, hash, count)
+            .cloned();
+        let ram_hit = if let Some(state) = ram_state {
+            self.warm.release_pinned_prefix()?;
+            let _ = self.warm.context.clear_kv_cache_seq(Some(0), None, None);
+            self.warm
+                .context
+                .state_seq_set(&state, 0)
+                .map_err(|error| failed("prefix snapshot restore", error))?;
+            true
+        } else {
+            false
+        };
         if ram_hit {
             pin_prefix_slot(self.warm, self.effective_lora, hash, count);
             self.position = i32::try_from(prefix_tokens.len()).unwrap_or(i32::MAX);
@@ -712,6 +816,7 @@ impl Backend for Session<'_> {
         if let (Some(store), Some(key)) = (&self.cartridge, key)
             && let Some(path) = store.lookup(key)
         {
+            self.warm.release_pinned_prefix()?;
             let _ = self.warm.context.clear_kv_cache_seq(Some(0), None, None);
             match self
                 .warm
@@ -867,15 +972,15 @@ impl Backend for Session<'_> {
             .map_err(|error| failed("prompt would not decode", error))
     }
 
-    fn sample(&mut self) -> Result<SampleResult<LlamaToken>, ModelError> {
+    fn sample(&mut self, need_probs: bool) -> Result<SampleResult<LlamaToken>, ModelError> {
         let logits = self.warm.context.get_logits();
         let (best, score) = best_of(logits);
-        let full_prob = token_prob(logits, score);
 
         let Some(grammar) = self.grammar.as_mut() else {
+            let prob = need_probs.then(|| token_prob_and_denom(logits, score).0);
             return Ok(SampleResult {
                 token: best,
-                prob: Some(full_prob),
+                prob,
                 runner_up: None,
             });
         };
@@ -888,7 +993,38 @@ impl Backend for Session<'_> {
 
         // Removing grammar-disallowed tokens from the softmax denominator can only increase
         // `best`'s probability, so `full_prob >= 0.85` guarantees `P(best | grammar) >= 0.85`.
-        let result =
+        let result = if !need_probs && !need_fallback_branch {
+            if best_allowed {
+                SampleResult {
+                    token: best,
+                    prob: None,
+                    runner_up: None,
+                }
+            } else {
+                let top64 = sampling::top_k_logits(logits, 64);
+                let mut probe = token_data_array_from_top(&top64);
+                grammar.apply(&mut probe);
+                if let Some(tok) = best_allowed_token(&probe.data, allowed) {
+                    SampleResult {
+                        token: tok,
+                        prob: None,
+                        runner_up: None,
+                    }
+                } else {
+                    let mut all = self.warm.context.token_data_array();
+                    grammar.apply(&mut all);
+                    let tok = best_allowed_token(&all.data, allowed).ok_or_else(|| {
+                        ModelError::Engine("grammar allows no token here".to_owned())
+                    })?;
+                    SampleResult {
+                        token: tok,
+                        prob: None,
+                        runner_up: None,
+                    }
+                }
+            }
+        } else {
+            let (full_prob, z_all) = token_prob_and_denom(logits, score);
             if best_allowed && full_prob >= DECISION_PROB_THRESHOLD && !need_fallback_branch {
                 SampleResult {
                     token: best,
@@ -896,36 +1032,40 @@ impl Backend for Session<'_> {
                     runner_up: None,
                 }
             } else {
-                let mut all = self.warm.context.token_data_array();
-                grammar.apply(&mut all);
-                let candidates: Vec<(usize, f32)> = all
-                    .data
+                let top64 = sampling::top_k_logits(logits, 64);
+                let mut probe = token_data_array_from_top(&top64);
+                grammar.apply(&mut probe);
+                let fast_candidates = collect_allowed_candidates(&probe.data, allowed);
+                let z_top64_all: f64 = top64
                     .iter()
-                    .filter(|data| allowed(data.logit()))
-                    .map(|data| (usize::try_from(data.id().0).unwrap_or(0), data.logit()))
-                    .collect();
-                let top = sampling::top_k_probs(&candidates, 2);
-                let rank = usize::from(need_fallback_branch && top.len() > 1);
-                self.branched |= rank > 0;
-                let chosen = top
-                    .get(rank)
-                    .ok_or_else(|| ModelError::Engine("grammar allows no token here".to_owned()))?;
-                let runner_up = if rank == 0 {
-                    top.get(1).map(|alt| {
-                        (
-                            LlamaToken::new(i32::try_from(alt.id).unwrap_or(i32::MAX)),
-                            alt.prob,
-                        )
-                    })
+                    .map(|&(_, logit)| f64::from(logit - score).exp())
+                    .sum();
+                let z_top64_allowed: f64 = fast_candidates
+                    .iter()
+                    .map(|&(_, logit)| f64::from(logit - score).exp())
+                    .sum();
+                let z_outside = (z_all - z_top64_all).max(0.0);
+
+                if z_top64_allowed > 0.0
+                    && z_outside <= 0.05 * z_top64_allowed
+                    && (fast_candidates.len() >= 2
+                        || (!need_fallback_branch && fast_candidates.len() == 1))
+                {
+                    let (chosen, did_branch) =
+                        select_from_candidates(&fast_candidates, need_fallback_branch)?;
+                    self.branched |= did_branch;
+                    chosen
                 } else {
-                    None
-                };
-                SampleResult {
-                    token: LlamaToken::new(i32::try_from(chosen.id).unwrap_or(i32::MAX)),
-                    prob: Some(chosen.prob),
-                    runner_up,
+                    let mut all = self.warm.context.token_data_array();
+                    grammar.apply(&mut all);
+                    let candidates = collect_allowed_candidates(&all.data, allowed);
+                    let (chosen, did_branch) =
+                        select_from_candidates(&candidates, need_fallback_branch)?;
+                    self.branched |= did_branch;
+                    chosen
                 }
-            };
+            }
+        };
 
         if !self.weights.vocab().is_eog(result.token) {
             grammar.accept(result.token);
@@ -957,6 +1097,71 @@ impl Backend for Session<'_> {
     }
 }
 
+fn token_data_array_from_top(top: &[(usize, f32)]) -> LlamaTokenDataArray {
+    LlamaTokenDataArray::new(
+        top.iter()
+            .map(|&(id, logit)| {
+                LlamaTokenData::new(
+                    LlamaToken::new(i32::try_from(id).unwrap_or(i32::MAX)),
+                    logit,
+                    0.0,
+                )
+            })
+            .collect(),
+        false,
+    )
+}
+
+fn best_allowed_token(data: &[LlamaTokenData], allowed: fn(f32) -> bool) -> Option<LlamaToken> {
+    data.iter()
+        .filter(|d| allowed(d.logit()))
+        .max_by(|a, b| {
+            a.logit()
+                .total_cmp(&b.logit())
+                .then_with(|| b.id().0.cmp(&a.id().0))
+        })
+        .map(LlamaTokenData::id)
+}
+
+fn collect_allowed_candidates(
+    data: &[LlamaTokenData],
+    allowed: fn(f32) -> bool,
+) -> Vec<(usize, f32)> {
+    data.iter()
+        .filter(|d| allowed(d.logit()))
+        .map(|d| (usize::try_from(d.id().0).unwrap_or(0), d.logit()))
+        .collect()
+}
+
+fn select_from_candidates(
+    candidates: &[(usize, f32)],
+    need_fallback_branch: bool,
+) -> Result<(SampleResult<LlamaToken>, bool), ModelError> {
+    let top = sampling::top_k_probs(candidates, 2);
+    let rank = usize::from(need_fallback_branch && top.len() > 1);
+    let chosen = top
+        .get(rank)
+        .ok_or_else(|| ModelError::Engine("grammar allows no token here".to_owned()))?;
+    let runner_up = if rank == 0 {
+        top.get(1).map(|alt| {
+            (
+                LlamaToken::new(i32::try_from(alt.id).unwrap_or(i32::MAX)),
+                alt.prob,
+            )
+        })
+    } else {
+        None
+    };
+    Ok((
+        SampleResult {
+            token: LlamaToken::new(i32::try_from(chosen.id).unwrap_or(i32::MAX)),
+            prob: Some(chosen.prob),
+            runner_up,
+        },
+        rank > 0,
+    ))
+}
+
 fn best_of(logits: &[f32]) -> (LlamaToken, f32) {
     let mut best = (0usize, f32::NEG_INFINITY);
     for (index, logit) in logits.iter().enumerate() {
@@ -970,16 +1175,17 @@ fn best_of(logits: &[f32]) -> (LlamaToken, f32) {
     )
 }
 
-fn token_prob(logits: &[f32], best_logit: f32) -> f32 {
+fn token_prob_and_denom(logits: &[f32], best_logit: f32) -> (f32, f64) {
     let mut denom = 0.0f64;
     for &logit in logits {
         if logit.is_finite() {
             denom += f64::from(logit - best_logit).exp();
         }
     }
-    if denom > 0.0 && denom.is_finite() {
+    let prob = if denom > 0.0 && denom.is_finite() {
         (1.0 / denom) as f32
     } else {
         1.0
-    }
+    };
+    (prob, denom)
 }

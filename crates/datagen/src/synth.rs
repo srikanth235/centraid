@@ -5,7 +5,7 @@ use centraid_assist::ground::{CeixHit, GroundedTurn, PreGrounder, ValueKind};
 use centraid_assist::ir::{ActCall, AstGuard, SlotValue, parse_ir};
 use centraid_assist::manifest::{ActionCard, CatalogManifest, FieldCard, FieldType};
 use centraid_assist::state::{
-    EntityHandle, Proposal, SessionState, WorkingSet, static_system_prefix,
+    EntityHandle, Proposal, RecentTurn, SessionState, WorkingSet, static_system_prefix,
 };
 use centraid_assist_eval::Slice;
 use serde::{Deserialize, Serialize};
@@ -171,14 +171,14 @@ pub fn generate_split_scaled(
         n_s11,
         n_s12,
     ) = if smoke {
-        (1usize, 1usize, 46usize, 11, 13, 6, 6, 4, 8, 1, 4, 6, 4, 8)
+        (1usize, 1usize, 56usize, 14, 24, 6, 6, 4, 8, 1, 4, 6, 4, 12)
     } else {
         match split {
             Split::Train => (
-                30usize, 26usize, 2300usize, 560, 560, 220, 200, 180, 240, 22, 100, 680, 180, 220,
+                30usize, 26usize, 2800usize, 680, 840, 220, 200, 180, 240, 32, 100, 680, 180, 280,
             ),
             Split::Val | Split::Test => (
-                3usize, 3usize, 260usize, 70, 65, 28, 24, 24, 32, 3, 16, 90, 24, 32,
+                3usize, 3usize, 320usize, 84, 96, 28, 24, 24, 32, 4, 16, 90, 24, 42,
             ),
         }
     };
@@ -226,7 +226,8 @@ pub fn generate_split_scaled(
     let bpe = tokenizer().map_err(|e| e.to_string())?;
     let mut records = Vec::with_capacity(raw_examples.len());
 
-    for (idx, ex) in raw_examples.into_iter().enumerate() {
+    for (idx, mut ex) in raw_examples.into_iter().enumerate() {
+        inject_distractor_entities(pool, &mut ex, idx);
         let id = format!("{}_{}_{:04}", split.as_str(), ex.slice.as_str(), idx + 1);
         let mut catalog = ex.catalog_override.unwrap_or_else(|| base_catalog.clone());
         let mut target_ir = ex.target_ir;
@@ -467,8 +468,13 @@ fn build_full_catalog_actions(
                     }
                     FieldType::Enum(_) => {}
                     FieldType::EntityRef => {
-                        let (kind, title) =
-                            sample_entity_title(pool, &field.name, &card.app, salt + ent_counter);
+                        let (kind, title) = sample_entity_title(
+                            pool,
+                            &card.op,
+                            &field.name,
+                            &card.app,
+                            salt + ent_counter,
+                        );
                         let eid = format!("{}-{}-{}-{}", pool.split_tag, card_idx, v, ent_counter);
                         ceix_hits.push(hit(&eid, &kind, &title, true));
                         phrase_parts.push(natural_entity_phrase(
@@ -626,8 +632,13 @@ fn build_full_catalog_reads(
                         taken += 1;
                     }
                     FieldType::EntityRef => {
-                        let (ekind, title) =
-                            sample_entity_title(pool, &field.name, &card.app, salt + ent_idx);
+                        let (ekind, title) = sample_entity_title(
+                            pool,
+                            &card.kind,
+                            &field.name,
+                            &card.app,
+                            salt + ent_idx,
+                        );
                         let eid = format!("{}-r-{}-{}-{}", pool.split_tag, r_idx, v, ent_idx);
                         ceix_hits.push(hit(&eid, &ekind, &title, true));
                         phrase_parts.push(natural_entity_phrase(
@@ -698,8 +709,8 @@ fn build_full_catalog_reads(
 fn build_day1_examples(pool: &SplitPool, total: usize, out: &mut Vec<RawExample>) {
     let b = &bank().day1;
     for i in 0..total {
-        let arm = i % 46;
-        let cycle = i / 46;
+        let arm = i % 56;
+        let cycle = i / 56;
         let lead = pick(pool.leadins, i);
         let task = pick(pool.tasks, i);
         let task_title = capitalize_first(task);
@@ -725,11 +736,13 @@ fn build_day1_examples(pool: &SplitPool, total: usize, out: &mut Vec<RawExample>
         let person = pick(pool.people_a, i);
         let phone = pick(pool.phones, i);
         let email = pick(pool.emails, i);
+        let account = pick(pool.accounts, i);
         let cat = pick(pool.categories, i);
         let cat_lower = cat.to_ascii_lowercase();
         let cat_sg = cat_lower.strip_suffix('s').unwrap_or(&cat_lower);
         let snippet = pick(pool.note_snippets, i);
         let album = pick(pool.folders, i);
+        let folder = album;
 
         match arm {
             0 | 1 => {
@@ -795,37 +808,51 @@ fn build_day1_examples(pool: &SplitPool, total: usize, out: &mut Vec<RawExample>
             }
             6 => {
                 let eid = format!("d1-tx-{i}");
-                let mut ex = RawExample::simple(
-                    Slice::S7,
-                    format!("drop the {task} reminder"),
-                    "do(task.cancel(id=@e1))".to_owned(),
-                );
+                let txt = match cycle % 3 {
+                    0 => format!("drop the {task} reminder"),
+                    1 => format!("cancel {task}"),
+                    _ => format!("skip {task} task"),
+                };
+                let mut ex =
+                    RawExample::simple(Slice::S7, txt, "do(task.cancel(id=@e1))".to_owned());
                 ex.ceix_hits.push(hit(&eid, "task", &task_title, true));
                 out.push(ex);
             }
             7 => {
-                let txt = if cycle.is_multiple_of(2) {
-                    format!("{lead} show my pending {tag} tasks due {ndate}")
+                let (txt, target) = if cycle.is_multiple_of(2) {
+                    (
+                        format!("{lead} show my pending {tag} tasks due {ndate}"),
+                        format!(
+                            "find(task, status=open, due=@d1, tag=\"{}\")",
+                            escape_ir_str(tag)
+                        ),
+                    )
                 } else {
-                    format!("{lead} what's on my plate {ndate}?")
+                    (
+                        format!("{lead} what's on my plate {ndate}?"),
+                        "find(task, status=open, due=@d1)".to_owned(),
+                    )
                 };
-                out.push(RawExample::simple(
-                    Slice::S1,
-                    txt,
-                    "find(task, status=open, due=@d1)".to_owned(),
-                ));
+                out.push(RawExample::simple(Slice::S1, txt, target));
             }
             8 => {
-                out.push(RawExample::simple(
-                    Slice::S1,
-                    format!("{lead} pull up unfinished {tag} checklist items"),
-                    "find(task, status=open)".to_owned(),
-                ));
+                let (txt, target) = if cycle.is_multiple_of(2) {
+                    (
+                        format!("{lead} pull up unfinished {tag} checklist items"),
+                        format!("find(task, status=open, tag=\"{}\")", escape_ir_str(tag)),
+                    )
+                } else {
+                    (
+                        format!("{lead} show my remaining open checklist items"),
+                        "find(task, status=open)".to_owned(),
+                    )
+                };
+                out.push(RawExample::simple(Slice::S1, txt, target));
             }
             9 => {
                 out.push(RawExample::simple(
                     Slice::S1,
-                    format!("{lead} show starred tasks in {tag}"),
+                    format!("{lead} show starred tasks"),
                     "find(task, starred=true)".to_owned(),
                 ));
             }
@@ -852,16 +879,29 @@ fn build_day1_examples(pool: &SplitPool, total: usize, out: &mut Vec<RawExample>
                 out.push(ex);
             }
             12 => {
-                let tmpl = pick_str(&b.overdue_tagged_read, cycle);
-                let txt = fill_placeholders(tmpl, &[("tag", tag)]);
-                out.push(RawExample::simple(
-                    Slice::S1,
-                    format!("{lead} show {txt}"),
-                    format!(
-                        "find(task, status=open, due_before=@d1, tag=\"{}\")",
-                        escape_ir_str(tag)
-                    ),
-                ));
+                if cycle.is_multiple_of(2) {
+                    let txt = if (cycle / 2).is_multiple_of(2) {
+                        format!("{lead} show my overdue tasks")
+                    } else {
+                        format!("{} which tasks are overdue?", question_lead(pool, i))
+                    };
+                    out.push(RawExample::simple(
+                        Slice::S1,
+                        txt,
+                        "find(task, status=open, due_before=@d1)".to_owned(),
+                    ));
+                } else {
+                    let tmpl = pick_str(&b.overdue_tagged_read, cycle);
+                    let txt = fill_placeholders(tmpl, &[("tag", tag)]);
+                    out.push(RawExample::simple(
+                        Slice::S1,
+                        format!("{lead} show {txt}"),
+                        format!(
+                            "find(task, status=open, due_before=@d1, tag=\"{}\")",
+                            escape_ir_str(tag)
+                        ),
+                    ));
+                }
             }
             13 => {
                 let txt = if cycle.is_multiple_of(2) {
@@ -1095,7 +1135,7 @@ fn build_day1_examples(pool: &SplitPool, total: usize, out: &mut Vec<RawExample>
                     let mut ex = RawExample::simple(
                         Slice::S1,
                         txt,
-                        "do(flag.set/starred(id=@e1, flag=starred))".to_owned(),
+                        "do(flag.set/starred(id=@e1))".to_owned(),
                     );
                     ex.ceix_hits.push(hit(&eid, "document", doc, true));
                     out.push(ex);
@@ -1179,7 +1219,7 @@ fn build_day1_examples(pool: &SplitPool, total: usize, out: &mut Vec<RawExample>
                 }
                 1 => out.push(RawExample::simple(
                     Slice::S1,
-                    format!("{lead} list expenses on {ndate} in {tag}"),
+                    format!("{lead} list expenses on {ndate}"),
                     "find(transaction, posted=@d1)".to_owned(),
                 )),
                 _ => out.push(RawExample::simple(
@@ -1351,14 +1391,15 @@ fn build_day1_examples(pool: &SplitPool, total: usize, out: &mut Vec<RawExample>
             },
             40 => {
                 if cycle.is_multiple_of(2) {
-                    let week_phrase = if (cycle / 2).is_multiple_of(2) {
-                        "this week"
+                    let week_phrase = ["this week", "next week", "last week"][(cycle / 2) % 3];
+                    let txt = if (cycle / 6).is_multiple_of(2) {
+                        format!("{lead} what do i have {week_phrase}?")
                     } else {
-                        "next week"
+                        format!("{lead} what is on my calendar {week_phrase}?")
                     };
                     out.push(RawExample::simple(
                         Slice::S1,
-                        format!("{lead} what do i have {week_phrase}?"),
+                        txt,
                         "find(event, start=@d1)".to_owned(),
                     ));
                 } else {
@@ -1422,7 +1463,7 @@ fn build_day1_examples(pool: &SplitPool, total: usize, out: &mut Vec<RawExample>
                     ),
                 ));
             }
-            _ => {
+            45 => {
                 let eid = format!("d1-rc-{i}");
                 if cycle.is_multiple_of(2) {
                     let mut ex = RawExample::simple(
@@ -1443,6 +1484,210 @@ fn build_day1_examples(pool: &SplitPool, total: usize, out: &mut Vec<RawExample>
                     out.push(ex);
                 }
             }
+            46 => {
+                let eid = format!("d1-txtr-{i}");
+                let txt = match cycle % 3 {
+                    0 => format!("{lead} delete {task}"),
+                    1 => format!("delete {task} right now"),
+                    _ => format!("{lead} move {task} to trash"),
+                };
+                let mut ex =
+                    RawExample::simple(Slice::S7, txt, "do(entity.trash(id=@e1))".to_owned());
+                ex.ceix_hits.push(hit(&eid, "task", &task_title, true));
+                out.push(ex);
+            }
+            47 => {
+                let eid = format!("d1-fl-{i}");
+                let (txt, op) = if cycle.is_multiple_of(2) {
+                    let txt = match (cycle / 2) % 3 {
+                        0 => format!("{lead} star {note}"),
+                        1 => format!("{lead} star my {note} note"),
+                        _ => format!("favorite {note} note"),
+                    };
+                    (txt, "do(flag.set/starred(id=@e1))")
+                } else {
+                    let txt = if (cycle / 2).is_multiple_of(2) {
+                        format!("{lead} archive {note}")
+                    } else {
+                        format!("{lead} archive my {note} note")
+                    };
+                    (txt, "do(flag.set/archived(id=@e1))")
+                };
+                let mut ex = RawExample::simple(Slice::S1, txt, op.to_owned());
+                ex.ceix_hits.push(hit(&eid, "note", note, true));
+                out.push(ex);
+            }
+            48 => {
+                let acct_types = [
+                    "savings",
+                    "checking",
+                    "credit_card",
+                    "cash",
+                    "loan",
+                    "investment",
+                ];
+                let acct_type = acct_types[cycle % acct_types.len()];
+                let acct_surface = acct_type.replace('_', " ");
+                let txt = if (cycle / acct_types.len()).is_multiple_of(2) {
+                    format!("{lead} show my {acct_surface} accounts")
+                } else {
+                    format!("{lead} list my {acct_surface} accounts")
+                };
+                out.push(RawExample::simple(
+                    Slice::S1,
+                    txt,
+                    format!("find(account, type={acct_type})"),
+                ));
+            }
+            49 => {
+                let acct_types = ["cash", "savings", "checking", "credit_card", "investment"];
+                let acct_type = acct_types[cycle % acct_types.len()];
+                let acct_surface = acct_type.replace('_', " ");
+                let txt = if (cycle / acct_types.len()).is_multiple_of(2) {
+                    format!("{lead} create a {acct_surface} account called {account}")
+                } else {
+                    format!("{lead} open a {acct_surface} account named {account}")
+                };
+                out.push(RawExample::simple(
+                    Slice::S1,
+                    txt,
+                    format!(
+                        "do(account.add(title=\"{}\", type={acct_type}))",
+                        escape_ir_str(account)
+                    ),
+                ));
+            }
+            50 => {
+                let (txt, kind_val, title_val) = match cycle % 3 {
+                    0 => {
+                        let wd = ["Friday", "Sunday", "Tuesday", "Monday"][(cycle / 3) % 4];
+                        let list_title = format!("{wd} {}", folder.to_ascii_lowercase());
+                        (
+                            format!("{lead} create a shopping list named {list_title}"),
+                            "list",
+                            list_title,
+                        )
+                    }
+                    1 => (
+                        format!("{lead} make a notebook called {folder}"),
+                        "notebook",
+                        folder.to_owned(),
+                    ),
+                    _ => (
+                        format!("{lead} create a folder named {folder}"),
+                        "folder",
+                        folder.to_owned(),
+                    ),
+                };
+                out.push(RawExample::simple(
+                    Slice::S1,
+                    txt,
+                    format!(
+                        "do(container.create(kind={kind_val}, title=\"{}\"))",
+                        escape_ir_str(&title_val)
+                    ),
+                ));
+            }
+            51 => {
+                let qlead = question_lead(pool, i);
+                let period = [
+                    "this month",
+                    "last month",
+                    "this week",
+                    "today",
+                    "yesterday",
+                ][cycle % 5];
+                let txt = if (cycle / 5).is_multiple_of(2) {
+                    format!("{qlead} how much have i spent {period}?")
+                } else {
+                    format!("{qlead} what is my total spend {period}?")
+                };
+                out.push(RawExample::simple(
+                    Slice::S12,
+                    txt,
+                    "calc(find(transaction, posted=@d1), sum, amount)".to_owned(),
+                ));
+            }
+            52 => {
+                let qlead = question_lead(pool, i);
+                let (txt, target) = match cycle % 4 {
+                    0 => (
+                        format!("{qlead} how many notes do i have?"),
+                        "calc(find(note), count)".to_owned(),
+                    ),
+                    1 => (
+                        format!("{qlead} how many open tasks do i have?"),
+                        "calc(find(task, status=open), count)".to_owned(),
+                    ),
+                    2 => (
+                        format!("{qlead} how many calendar events are there {ndate}?"),
+                        "calc(find(event, start=@d1), count)".to_owned(),
+                    ),
+                    _ => (
+                        format!("{qlead} how many documents are saved?"),
+                        "calc(find(document), count)".to_owned(),
+                    ),
+                };
+                out.push(RawExample::simple(Slice::S12, txt, target));
+            }
+            53 => {
+                let (txt, target) = match cycle % 3 {
+                    0 => (
+                        format!("{lead} create a high priority task to {task}"),
+                        format!(
+                            "do(task.add(title=\"{}\", priority=high))",
+                            escape_ir_str(&task_title)
+                        ),
+                    ),
+                    1 => (
+                        format!("{lead} add an urgent task to {task} {ndate}"),
+                        format!(
+                            "do(task.add(title=\"{}\", due=@d1, priority=high))",
+                            escape_ir_str(&task_title)
+                        ),
+                    ),
+                    _ => (
+                        format!("{lead} add a low priority task to {task}"),
+                        format!(
+                            "do(task.add(title=\"{}\", priority=low))",
+                            escape_ir_str(&task_title)
+                        ),
+                    ),
+                };
+                out.push(RawExample::simple(Slice::S1, txt, target));
+            }
+            54 => {
+                let ask = polite_ask_lead(pool, i);
+                let rel = [
+                    "in 2 hours",
+                    "in 30 minutes",
+                    "in an hour",
+                    "in 45 mins",
+                    "in 3 hours",
+                ][cycle % 5];
+                out.push(RawExample::simple(
+                    Slice::S1,
+                    format!("{ask} remind me to {task} {rel}"),
+                    format!(
+                        "do(task.add(title=\"{}\", due=@d1))",
+                        escape_ir_str(&task_title)
+                    ),
+                ));
+            }
+            _ => {
+                let ask = polite_ask_lead(pool, i);
+                let due_phrase = match cycle % 4 {
+                    0 => "tomorrow",
+                    1 => "tonight",
+                    2 => "next friday",
+                    _ => dt,
+                };
+                out.push(RawExample::simple(
+                    Slice::S4,
+                    format!("{ask} remind me {due_phrase}"),
+                    "do(task.add(due=@d1))".to_owned(),
+                ));
+            }
         }
     }
 }
@@ -1450,8 +1695,8 @@ fn build_day1_examples(pool: &SplitPool, total: usize, out: &mut Vec<RawExample>
 fn build_composable_s12(pool: &SplitPool, count: usize, out: &mut Vec<RawExample>) {
     let b = &bank().day1;
     for i in 0..count {
-        let arm = i % 11;
-        let cycle = i / 11;
+        let arm = i % 14;
+        let cycle = i / 14;
         let tag = pick(pool.tags, i);
         let dt = pick(pool.dates, i);
         let ndate = pick(pool.natural_dates, i);
@@ -1543,11 +1788,21 @@ fn build_composable_s12(pool: &SplitPool, count: usize, out: &mut Vec<RawExample
                 ));
             }
             8 => {
-                out.push(RawExample::simple(
-                    Slice::S12,
-                    format!("{lead} count open tasks in {tag}"),
-                    "calc(find(task, status=open), count)".to_owned(),
-                ));
+                let (txt, target) = if cycle.is_multiple_of(2) {
+                    (
+                        format!("{lead} count open tasks in {tag}"),
+                        format!(
+                            "calc(find(task, status=open, tag=\"{}\"), count)",
+                            escape_ir_str(tag)
+                        ),
+                    )
+                } else {
+                    (
+                        format!("{lead} count all my open tasks"),
+                        "calc(find(task, status=open), count)".to_owned(),
+                    )
+                };
+                out.push(RawExample::simple(Slice::S12, txt, target));
             }
             9 => {
                 if cycle.is_multiple_of(2) {
@@ -1567,7 +1822,7 @@ fn build_composable_s12(pool: &SplitPool, count: usize, out: &mut Vec<RawExample
                     out.push(ex);
                 }
             }
-            _ => {
+            10 => {
                 let eid = format!("cmp-e-{i}");
                 let (txt, kind, title) = if cycle.is_multiple_of(2) {
                     (
@@ -1582,12 +1837,51 @@ fn build_composable_s12(pool: &SplitPool, count: usize, out: &mut Vec<RawExample
                 ex.ceix_hits.push(hit(&eid, kind, title, true));
                 out.push(ex);
             }
+            11 => {
+                let (txt, target) = if cycle.is_multiple_of(2) {
+                    (
+                        format!("{lead} delete all my reminders"),
+                        "do(entity.trash(id=find(task)))".to_owned(),
+                    )
+                } else {
+                    (
+                        format!("{lead} delete all my {tag} tasks"),
+                        format!(
+                            "do(entity.trash(id=find(task, tag=\"{}\")))",
+                            escape_ir_str(tag)
+                        ),
+                    )
+                };
+                out.push(RawExample::simple(Slice::S12, txt, target));
+            }
+            12 => {
+                out.push(RawExample::simple(
+                    Slice::S12,
+                    format!("{lead} archive all notes about {note}"),
+                    format!(
+                        "do(flag.set/archived(id=find(note, query=\"{}\")))",
+                        escape_ir_str(note)
+                    ),
+                ));
+            }
+            _ => {
+                out.push(RawExample::simple(
+                    Slice::S12,
+                    format!("{lead} mark all my open {tag} reminders done"),
+                    format!(
+                        "do(task.complete(id=find(task, status=open, tag=\"{}\")))",
+                        escape_ir_str(tag)
+                    ),
+                ));
+            }
         }
     }
 }
 
 fn build_s2_chat(pool: &SplitPool, count: usize, out: &mut Vec<RawExample>) {
     for i in 0..count {
+        let arm = i % 24;
+        let cycle = i / 24;
         let lead = pick(pool.leadins, i);
         let topic = pick(pool.note_snippets, i);
         let cat = pick(pool.categories, i);
@@ -1597,22 +1891,111 @@ fn build_s2_chat(pool: &SplitPool, count: usize, out: &mut Vec<RawExample>) {
         let event = pick(pool.events, i);
         let workout = pick(pool.workouts, i);
         let tag = pick(pool.tags, i);
-        let txt = match i % 13 {
-            0 => format!("{lead} tell me the forecast for {city}"),
-            1 => format!("how does {topic} relate to {cat}?"),
-            2 => format!("explain {cat} habits in {city}"),
-            3 => format!("what tips help with {topic}?"),
-            4 => format!("good day from {city}, appreciate help on {tag}"),
-            5 => format!("how do i export {note} as markdown text?"),
-            6 => format!("how do directories organize {doc} files?"),
-            7 => format!("how does {cat} rollover carry work monthly?"),
-            8 => format!("should i delay {workout} if tired in {city}?"),
-            9 => format!("is there a max note length for {note}?"),
-            10 => format!("{lead} can i delete old {tag} tasks?"),
-            11 => format!("{lead} how do i cancel a recurring {event} event?"),
-            _ => format!("{lead} can i archive old {doc} docs?"),
-        };
-        out.push(RawExample::simple(Slice::S2, txt, "chat()".to_owned()));
+        let person = pick(pool.people_a, i);
+        let task_title = capitalize_first(pick(pool.tasks, i));
+        let dt = pick(pool.dates, i);
+        let lang = pick(pool.chat_languages, cycle);
+
+        match arm {
+            0..=12 => {
+                let txt = match arm {
+                    0 => format!("{lead} tell me the forecast for {city}"),
+                    1 => format!("how does {topic} relate to {cat}?"),
+                    2 => format!("explain {cat} habits in {city}"),
+                    3 => format!("what tips help with {topic}?"),
+                    4 => format!("good day from {city}, appreciate help on {tag}"),
+                    5 => format!("how do i export {note} as markdown text?"),
+                    6 => format!("how do directories organize {doc} files?"),
+                    7 => format!("how does {cat} rollover carry work monthly?"),
+                    8 => format!("should i delay {workout} if tired in {city}?"),
+                    9 => format!("is there a max note length for {note}?"),
+                    10 => format!("{lead} can i delete old {tag} tasks?"),
+                    11 => format!("{lead} how do i cancel a recurring {event} event?"),
+                    _ => format!("{lead} can i archive old {doc} docs?"),
+                };
+                out.push(RawExample::simple(Slice::S2, txt, "chat()".to_owned()));
+            }
+            13 => {
+                out.push(RawExample::simple(
+                    Slice::S2,
+                    pick(pool.greetings, cycle).to_owned(),
+                    "chat()".to_owned(),
+                ));
+            }
+            14 => {
+                let txt = if cycle.is_multiple_of(2) {
+                    format!("{lead} draft a polite reply declining {event}")
+                } else {
+                    format!("{lead} compose a quick thank-you note to {person} after {event}")
+                };
+                out.push(RawExample::simple(Slice::S2, txt, "chat()".to_owned()));
+            }
+            15 => {
+                let ask = polite_ask_lead(pool, i);
+                let txt = if cycle.is_multiple_of(2) {
+                    format!("{ask} don't save this, just draft a short note about {topic}")
+                } else {
+                    format!("do not create a note, {ask} write a brief message for {event}")
+                };
+                out.push(RawExample::simple(Slice::S2, txt, "chat()".to_owned()));
+            }
+            16 => {
+                let ask = polite_ask_lead(pool, i);
+                let txt = if cycle.is_multiple_of(2) {
+                    format!(
+                        "no need to save anything — {ask} outline a short story in {city} about {topic}"
+                    )
+                } else {
+                    format!("{ask} write a quick story about {topic} without saving a note")
+                };
+                out.push(RawExample::simple(Slice::S2, txt, "chat()".to_owned()));
+            }
+            17 => {
+                let txt = if cycle.is_multiple_of(2) {
+                    format!("{lead} tell a short light joke about {cat}")
+                } else {
+                    format!("{lead} suggest three names for a {cat} group in {city}")
+                };
+                out.push(RawExample::simple(Slice::S2, txt, "chat()".to_owned()));
+            }
+            18 => {
+                out.push(RawExample::simple(
+                    Slice::S2,
+                    format!("{lead} translate {topic} into {lang}"),
+                    "chat()".to_owned(),
+                ));
+            }
+            19 => {
+                let txt = if cycle.is_multiple_of(2) {
+                    format!("{lead} explain the difference between {cat} and {tag} simply")
+                } else {
+                    format!("{lead} explain {topic} in detail for a beginner")
+                };
+                out.push(RawExample::simple(Slice::S2, txt, "chat()".to_owned()));
+            }
+            20..=22 => {
+                let ask = polite_ask_lead(pool, i);
+                let txt = match arm {
+                    20 => format!("{ask} explain that last reply in simpler words"),
+                    21 => format!("{ask} give me one simple tip for {topic}"),
+                    _ => format!("{ask} switch topics and tell a light joke about {cat}"),
+                };
+                let mut ex = RawExample::simple(Slice::S2, txt, "chat()".to_owned());
+                ex.state.recent_turns.push(RecentTurn {
+                    user: format!("what is due {dt}?"),
+                    assistant: format!("{task_title} is due {dt}."),
+                });
+                out.push(ex);
+            }
+            _ => {
+                let ask = polite_ask_lead(pool, i);
+                out.push(RawExample::simple(
+                    Slice::S2,
+                    format!("don't add a reminder, {ask} explain how {tag} checklists work"),
+                    "chat()".to_owned(),
+                ));
+            }
+        }
     }
 }
 
@@ -1869,7 +2252,7 @@ fn build_s6_chains(pool: &SplitPool, count: usize, out: &mut Vec<RawExample>) {
                     Slice::S6,
                     format!("write note {note} and star it right away"),
                     format!(
-                        "do(note.create(title=\"{}\"), flag.set/starred(id=$1, flag=starred))",
+                        "do(note.create(title=\"{}\"), flag.set/starred(id=$1))",
                         escape_ir_str(note)
                     ),
                 ));
@@ -2546,14 +2929,15 @@ fn build_s11_mutations(
 
 fn build_s12_multiturn(pool: &SplitPool, count: usize, out: &mut Vec<RawExample>) {
     for i in 0..count {
-        let cycle = i / 5;
+        let arm = i % 6;
+        let cycle = i / 6;
         let lead = pick(pool.leadins, i);
         let tag = pick(pool.tags, i);
         let task = capitalize_first(pick(pool.tasks, i));
         let event = pick(pool.events, i);
         let tid = format!("mt-{}-{i}", pool.split_tag);
 
-        match i % 5 {
+        match arm {
             0 => {
                 let mut st = SessionState::default();
                 st.register_working_set(WorkingSet {
@@ -2656,7 +3040,7 @@ fn build_s12_multiturn(pool: &SplitPool, count: usize, out: &mut Vec<RawExample>
                 ex.state = st;
                 out.push(ex);
             }
-            _ => {
+            4 => {
                 let st = SessionState {
                     date_focus: Some("2026-07-04".to_owned()),
                     ..SessionState::default()
@@ -2671,6 +3055,32 @@ fn build_s12_multiturn(pool: &SplitPool, count: usize, out: &mut Vec<RawExample>
                 );
                 ex.thread_id = Some(tid);
                 ex.turn_index = Some(5);
+                ex.state = st;
+                out.push(ex);
+            }
+            _ => {
+                let mut st = SessionState::default();
+                st.register_working_set(WorkingSet {
+                    handle: "@s1".to_owned(),
+                    kind: "task".to_owned(),
+                    predicate: "status='open'".to_owned(),
+                    sort: "due ASC".to_owned(),
+                    total_count: 15,
+                    cursor: None,
+                    entity_ids: Vec::new(),
+                });
+                let user_txt = if cycle.is_multiple_of(2) {
+                    format!("{} how many are there in total?", question_lead(pool, i))
+                } else {
+                    format!(
+                        "{} count how many are in that list",
+                        polite_ask_lead(pool, i)
+                    )
+                };
+                let mut ex =
+                    RawExample::simple(Slice::S12, user_txt, "calc(@s1, count)".to_owned());
+                ex.thread_id = Some(tid);
+                ex.turn_index = Some(6);
                 ex.state = st;
                 out.push(ex);
             }
@@ -2903,27 +3313,89 @@ fn natural_text_phrase(field_name: &str, txt: &str, salt: usize) -> String {
 
 fn sample_entity_title(
     pool: &SplitPool,
+    owner: &str,
     field_name: &str,
     app: &str,
     idx: usize,
 ) -> (String, String) {
-    let kind = if field_name.contains("person") || field_name.contains("people") || app == "people"
-    {
-        "person"
-    } else if field_name.contains("account") || app == "money" {
-        "account"
-    } else if field_name.contains("event") || app == "calendar" {
-        "event"
-    } else if field_name.contains("task") || app == "reminders" {
-        "task"
-    } else if field_name.contains("note") || app == "notes" {
-        "note"
-    } else if field_name.contains("doc") || app == "docs" {
-        "document"
-    } else if field_name.contains("workout") || app == "health" {
-        "workout"
-    } else {
-        "folder"
+    let kind = match field_name {
+        "account_id" => "account",
+        "category_id" => "category",
+        "person_id" | "guests" | "people" | "related_id" => "person",
+        "place_id" => "place",
+        "note_id" => "note",
+        "photo_id" => "photo",
+        "notebook_id" => "notebook",
+        "folder_id" => "folder",
+        "list_id" => "list",
+        "calendar_id" => "calendar",
+        _ => match (owner, field_name) {
+            ("task.add", "parent_id") | ("task.reopen", "next_id") => "task",
+            ("category.add", "parent_id") => "category",
+            ("transaction.link_transfer", "other_id") => "transaction",
+            ("person.merge", "from") => "person",
+            ("place.merge", "from") => "place",
+            (_, "id") => {
+                let head = owner.split('.').next().unwrap_or(owner);
+                if matches!(
+                    head,
+                    "task"
+                        | "event"
+                        | "note"
+                        | "document"
+                        | "person"
+                        | "place"
+                        | "photo"
+                        | "album"
+                        | "account"
+                        | "transaction"
+                        | "category"
+                        | "rule"
+                        | "workout"
+                        | "notebook"
+                        | "folder"
+                        | "list"
+                ) {
+                    head
+                } else if app == "people" {
+                    "person"
+                } else if app == "money" {
+                    "account"
+                } else if app == "calendar" {
+                    "event"
+                } else if app == "reminders" {
+                    "task"
+                } else if app == "notes" {
+                    "note"
+                } else if app == "docs" {
+                    "document"
+                } else if app == "health" {
+                    "workout"
+                } else {
+                    "folder"
+                }
+            }
+            _ => {
+                if field_name.contains("person") || field_name.contains("people") || app == "people"
+                {
+                    "person"
+                } else if field_name.contains("account") || app == "money" {
+                    "account"
+                } else if field_name.contains("event") || app == "calendar" {
+                    "event"
+                } else if field_name.contains("task") || app == "reminders" {
+                    "task"
+                } else if field_name.contains("note") || app == "notes" {
+                    "note"
+                } else if field_name.contains("doc") || app == "docs" {
+                    "document"
+                } else if field_name.contains("workout") || app == "health" {
+                    "workout"
+                } else {
+                    "folder"
+                }
+            }
+        },
     };
     let title = match kind {
         "person" => pick(
@@ -2936,6 +3408,9 @@ fn sample_entity_title(
         )
         .to_owned(),
         "account" => pick(pool.accounts, idx).to_owned(),
+        "category" => pick(pool.categories, idx).to_owned(),
+        "transaction" => pick(pool.merchants, idx).to_owned(),
+        "place" => pick(pool.places, idx).to_owned(),
         "event" => pick(pool.events, idx).to_owned(),
         "task" => capitalize_first(pick(pool.tasks, idx)),
         "note" => pick(pool.notes, idx).to_owned(),
@@ -2944,6 +3419,87 @@ fn sample_entity_title(
         _ => pick(pool.folders, idx).to_owned(),
     };
     (kind.to_owned(), title)
+}
+
+fn question_lead(pool: &SplitPool, salt: usize) -> &'static str {
+    match pool.split_tag {
+        "tr" => pick(
+            &["Hey,", "Quick question:", "So", "By the way,", "Tell me,"],
+            salt,
+        ),
+        "va" => pick(
+            &["Excuse me,", "Quick check:", "Real quick,", "Seriously,"],
+            salt,
+        ),
+        _ => pick(&["Hold on,", "Just wondering,", "Quickly,"], salt),
+    }
+}
+
+fn polite_ask_lead(pool: &SplitPool, salt: usize) -> &'static str {
+    match pool.split_tag {
+        "tr" => pick(&["Please", "Can you", "Could you", "Hey, please"], salt),
+        "va" => pick(&["Kindly", "Would you", "Can you please"], salt),
+        _ => pick(
+            &["Any chance you can", "Please help me", "Could you please"],
+            salt,
+        ),
+    }
+}
+
+fn inject_distractor_entities(pool: &SplitPool, ex: &mut RawExample, idx: usize) {
+    if !ex.ceix_hits.is_empty()
+        || !ex.state.salience_ring.is_empty()
+        || ex.image_card.is_some()
+        || ex.target_ir.contains("@e")
+        || ex.target_ir.contains("@?")
+    {
+        return;
+    }
+    let inject = (ex.slice == Slice::S2 && idx % 20 < 13) || (ex.slice != Slice::S2 && idx % 5 < 2);
+    if !inject {
+        return;
+    }
+    let user_lower = ex.user_text.to_ascii_lowercase();
+    let target_lower = ex.target_ir.to_ascii_lowercase();
+    let user_words: BTreeSet<&str> = user_lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| w.len() >= 2)
+        .collect();
+    let kinds = ["note", "task", "document", "person", "event"];
+    let target_count = 2 + (idx % 2);
+    let mut seen = BTreeSet::new();
+    for attempt in 0..(target_count * 4) {
+        if ex.ceix_hits.len() >= target_count {
+            break;
+        }
+        let kind = kinds[(idx + attempt) % kinds.len()];
+        let off = idx * 7 + attempt * 13;
+        let title = match kind {
+            "note" => pick(pool.notes, off).to_owned(),
+            "task" => capitalize_first(pick(pool.tasks, off)),
+            "document" => pick(pool.docs, off).to_owned(),
+            "person" => pick(pool.people_b, off).to_owned(),
+            _ => pick(pool.events, off).to_owned(),
+        };
+        let title_lower = title.to_ascii_lowercase();
+        let first_word = title_lower
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .find(|w| w.len() >= 2)
+            .unwrap_or("");
+        if user_lower.contains(&title_lower)
+            || target_lower.contains(&title_lower)
+            || (!first_word.is_empty() && user_words.contains(first_word))
+            || !seen.insert(title_lower)
+        {
+            continue;
+        }
+        ex.ceix_hits.push(hit(
+            &format!("dist-{}-{idx}-{attempt}", pool.split_tag),
+            kind,
+            &title,
+            false,
+        ));
+    }
 }
 
 fn permute_entities(grounded: &mut GroundedTurn, target_ir: &mut String, rng: &mut SeededRng) {
