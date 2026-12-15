@@ -12,7 +12,6 @@ use centraid_api_proto::core_v1 as wire;
 use centraid_assist::result::{CARD_CAP, Card, Chip, ChipKind};
 use centraid_assist::state::{RecentTurn, SessionState, TurnContextCheckpoint};
 use centraid_vault::commands::CommandStatus;
-use centraid_vault::rusqlite::{OptionalExtension, params};
 
 use super::attach::{ImageData, ResolvedAttachments};
 use crate::handle::HandleState as Handle;
@@ -418,33 +417,8 @@ pub fn reopen(handle: &Handle, thread_id: &str) -> crate::error::Result<Option<R
         let Some(stored) = vault.resume_thread(thread_id)? else {
             return Ok(None);
         };
-        let (last_assistant_ordinal, last_card_count) =
-            if let Some(id_bytes) = centraid_vault::id::try_parse_id_bytes(thread_id) {
-                vault.read(|conn| {
-                    let ord: Option<i64> = conn
-                        .query_row(
-                            "SELECT ordinal FROM message WHERE thread_id = ?1 AND role = 'assistant' AND outcome = 'answered' ORDER BY ordinal DESC LIMIT 1",
-                            [id_bytes],
-                            |r| r.get(0),
-                        )
-                        .optional()?;
-                    let cards: usize = match ord {
-                        Some(o) => usize::try_from(
-                            conn.query_row(
-                                "SELECT count(*) FROM message_part WHERE thread_id = ?1 AND ordinal = ?2 AND part = 'card'",
-                                params![id_bytes, o],
-                                |r| r.get::<_, i64>(0),
-                            )?
-                            .max(0),
-                        )
-                        .unwrap_or(0),
-                        None => 0,
-                    };
-                    Ok((ord, cards))
-                })?
-            } else {
-                (None, 0)
-            };
+        let last_assistant_ordinal = stored.last_answered_ordinal;
+        let last_card_count = stored.last_answered_cards;
         let scope = stored
             .thread
             .scope_app

@@ -1837,17 +1837,18 @@ mod tests {
         else {
             panic!("expected workout commit");
         };
-        let id_bytes =
-            centraid_vault::id::parse_id_bytes(&committed_entities[0].entity_id).unwrap();
+        let workout_id = &committed_entities[0].entity_id;
         let (moving_s, distance_m): (i64, f64) = handle
             .with_vault(|v| {
                 Ok(v.read(|conn| {
-                    conn.query_row(
-                        "SELECT moving_s, distance_m FROM activity WHERE id=?1",
-                        [id_bytes.as_slice()],
-                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    let ans = centraid_domain::read::door::run_on(
+                        conn,
+                        &centraid_domain::apps::health::WORKOUT_BY_ID,
+                        &centraid_domain::read::Args::new().text("id", workout_id),
                     )
-                    .map_err(Into::into)
+                    .unwrap();
+                    let row = ans.rows.first().unwrap();
+                    Ok((row.moving_s.unwrap(), row.distance_m.unwrap()))
                 })?)
             })
             .unwrap();
