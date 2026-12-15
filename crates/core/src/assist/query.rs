@@ -373,7 +373,22 @@ fn read_totals(conn: &Connection, query: compile::AggregateQuery) -> Result<Stri
                 .map_err(|e| e.to_string())?;
             Ok(val.map_or_else(
                 || "No matching values.".into(),
-                |v| format!("{v} {}", unit.unwrap_or("")).trim_end().to_owned(),
+                |v| {
+                    if unit == Some("min")
+                        && v >= 60.0
+                        && let Some(dur) =
+                            super::said::Said::human_duration_s((v * 60.0).round() as i64)
+                    {
+                        return dur;
+                    }
+                    format!(
+                        "{} {}",
+                        super::said::Said::format_number_clean(v),
+                        unit.unwrap_or("")
+                    )
+                    .trim_end()
+                    .to_owned()
+                },
             ))
         }
     }
@@ -543,16 +558,19 @@ fn fetch_page_cards(
             .map_err(|e| e.to_string())?;
         set.entity_ids = rows.collect::<Result<_, _>>().map_err(|e| e.to_string())?;
     }
+    let sort = if matched.prefers_oldest_first() {
+        if back {
+            compile::Sort::NewestFirst
+        } else {
+            compile::Sort::OldestFirst
+        }
+    } else if back {
+        compile::Sort::OldestFirst
+    } else {
+        compile::Sort::NewestFirst
+    };
     let page = matched
-        .page(
-            after,
-            if back {
-                compile::Sort::OldestFirst
-            } else {
-                compile::Sort::NewestFirst
-            },
-            limit + CARD_CAP,
-        )
+        .page(after, sort, limit + CARD_CAP)
         .map_err(|e| e.0)?;
     let mut stmt = conn.prepare_cached(&page.sql).map_err(|e| e.to_string())?;
     let rows = stmt
@@ -563,12 +581,28 @@ fn fetch_page_cards(
                 Value::Text(t) => compile::Stamp::Text(t),
                 _ => return Err(centraid_vault::rusqlite::Error::InvalidQuery),
             };
-            let title: String = row.get(2)?;
+            let raw_title: String = row.get(2)?;
             let fact = row.get::<_, Option<String>>(3)?.unwrap_or_default();
-            let words = said
-                .as_ref()
-                .map(|said| said.of(kind.id, &fact))
-                .unwrap_or_default();
+            let (title, words) = if kind.id == "daily_figure" {
+                (
+                    super::said::Said::human_metric_title(&raw_title),
+                    said.as_ref()
+                        .map(|s| s.daily_figure(&raw_title, &fact))
+                        .unwrap_or_default(),
+                )
+            } else {
+                (
+                    raw_title,
+                    said.as_ref()
+                        .map(|s| s.of(kind.id, &fact))
+                        .unwrap_or_default(),
+                )
+            };
+            let meta = if kind.id == "note" {
+                String::new()
+            } else {
+                compact_meta(&words)
+            };
             let id_str = if compile::key_is_id(kind) {
                 centraid_vault::id::format_id_bytes(&id).unwrap_or_default()
             } else {
@@ -581,6 +615,7 @@ fn fetch_page_cards(
                 },
                 card: Card::new(kind.app, kind.id, id_str, title)
                     .subtitle(fact)
+                    .meta(meta)
                     .said(words),
             })
         })
@@ -606,6 +641,17 @@ fn fetch_page_cards(
     let has_more = if back { !hits.is_empty() } else { extra };
     let cards = hits.into_iter().map(|h| h.card).collect();
     Ok((cards, has_more, next_page_count))
+}
+
+fn compact_meta(words: &str) -> String {
+    let trimmed = words.trim();
+    if trimmed.chars().count() <= 80 {
+        trimmed.to_owned()
+    } else {
+        let mut out: String = trimmed.chars().take(79).collect();
+        out.push('…');
+        out
+    }
 }
 
 fn row_key(kind: &ChatKind, id: &str) -> Result<Vec<u8>, String> {
@@ -932,6 +978,7 @@ pub(super) fn grounded_cards(
     context: &Handle,
     state: &SessionState,
     tz: &str,
+    now_ms: i64,
 ) -> Result<Vec<Card>, String> {
     match context {
         Handle::Set(h) => {
@@ -944,7 +991,7 @@ pub(super) fn grounded_cards(
                 page: None,
                 aggregate: None,
             };
-            Ok(run(conn, &q, state, tz, 0)?.cards)
+            Ok(run(conn, &q, state, tz, now_ms)?.cards)
         }
         Handle::Entity(h) => {
             let ent = state
@@ -1336,5 +1383,211 @@ mod tests {
             milk_hits.iter().any(|h| h.title == "Buy milk" && h.exact),
             "expected exact Buy milk hit, got {milk_hits:?}"
         );
+    }
+
+    #[test]
+    fn chronological_events_and_human_card_meta_and_photo_place_search() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle = crate::Core::open(crate::CoreConfig::new(dir.path().join("vault.db")))
+            .expect("core opens");
+        handle
+            .with_vault(|vault| Ok(vault.found("Test", "Owner")?))
+            .expect("vault founded");
+
+        handle
+            .command(
+                "event.propose",
+                &serde_json::json!({
+                    "title": "Pickup",
+                    "starts": "2026-12-15T15:30",
+                    "ends": "2026-12-15T16:00",
+                    "location": "School gate"
+                }),
+                "ev-late",
+            )
+            .unwrap();
+        handle
+            .command(
+                "event.propose",
+                &serde_json::json!({
+                    "title": "Lunch with Ana",
+                    "starts": "2026-12-15T11:15",
+                    "ends": "2026-12-15T12:30",
+                    "location": "Café Lume"
+                }),
+                "ev-early",
+            )
+            .unwrap();
+        handle
+            .command(
+                "workout.log",
+                &serde_json::json!({
+                    "title": "Morning run",
+                    "starts": "2026-12-15T06:30:00.000Z",
+                    "moving_s": 1800
+                }),
+                "w-1",
+            )
+            .unwrap();
+        handle
+            .command(
+                "measurement.log",
+                &serde_json::json!({"day": "2026-12-15", "metric": "sleep_min", "value": 435.0}),
+                "m-sleep",
+            )
+            .unwrap();
+        handle
+            .command(
+                "measurement.log",
+                &serde_json::json!({"day": "2026-12-15", "metric": "steps", "value": 4300.0}),
+                "m-steps",
+            )
+            .unwrap();
+
+        let pdf_hash = "a".repeat(64);
+        handle
+            .command(
+                "blob.stage",
+                &serde_json::json!({"hash": pdf_hash, "size": 13}),
+                "b-pdf",
+            )
+            .unwrap();
+        handle
+            .command(
+                "document.add",
+                &serde_json::json!({
+                    "title": "Passport scan",
+                    "blob": pdf_hash,
+                    "media_type": "application/pdf"
+                }),
+                "doc-1",
+            )
+            .unwrap();
+
+        let place_res = handle
+            .command(
+                "place.add",
+                &serde_json::json!({"title": "Baga Beach"}),
+                "pl-1",
+            )
+            .unwrap();
+        let place_id = place_res.output["id"].as_str().unwrap().to_owned();
+        handle
+            .command(
+                "place.locate",
+                &serde_json::json!({"id": place_id, "locality": "Goa"}),
+                "pl-loc",
+            )
+            .unwrap();
+        let jpg_hash = "b".repeat(64);
+        handle
+            .command(
+                "blob.stage",
+                &serde_json::json!({"hash": jpg_hash, "size": 14}),
+                "b-jpg",
+            )
+            .unwrap();
+        handle
+            .command(
+                "photo.add",
+                &serde_json::json!({
+                    "title": "Late light",
+                    "blob": jpg_hash,
+                    "media_type": "image/jpeg",
+                    "place_id": place_id
+                }),
+                "ph-1",
+            )
+            .unwrap();
+
+        let door = handle.assist_door();
+
+        let ev_res = door
+            .execute_query(
+                &QueryCall {
+                    kind: "event".to_owned(),
+                    within: None,
+                    exclude: Vec::new(),
+                    filters: BTreeMap::from([(
+                        "start".to_owned(),
+                        SlotValue::Text("2026-12-15".to_owned()),
+                    )]),
+                    aggregate: None,
+                    page: None,
+                },
+                "Asia/Kolkata",
+            )
+            .unwrap();
+        let ev_titles: Vec<&str> = ev_res.cards.iter().map(|c| c.title.as_str()).collect();
+        assert_eq!(ev_titles, vec!["Lunch with Ana", "Pickup"]);
+        assert!(ev_res.cards[0].meta.contains("11:15–12:30"));
+        assert!(ev_res.cards[0].meta.contains("Café Lume"));
+
+        let w_res = door
+            .execute_query(
+                &QueryCall {
+                    kind: "workout".to_owned(),
+                    within: None,
+                    exclude: Vec::new(),
+                    filters: BTreeMap::new(),
+                    aggregate: None,
+                    page: None,
+                },
+                "Asia/Kolkata",
+            )
+            .unwrap();
+        assert!(w_res.cards[0].meta.contains("30 min"));
+
+        let doc_res = door
+            .execute_query(
+                &QueryCall {
+                    kind: "document".to_owned(),
+                    within: None,
+                    exclude: Vec::new(),
+                    filters: BTreeMap::new(),
+                    aggregate: None,
+                    page: None,
+                },
+                "Asia/Kolkata",
+            )
+            .unwrap();
+        assert_eq!(doc_res.cards[0].meta, "PDF");
+
+        let df_res = door
+            .execute_query(
+                &QueryCall {
+                    kind: "daily_figure".to_owned(),
+                    within: None,
+                    exclude: Vec::new(),
+                    filters: BTreeMap::new(),
+                    aggregate: None,
+                    page: None,
+                },
+                "Asia/Kolkata",
+            )
+            .unwrap();
+        let sleep_card = df_res.cards.iter().find(|c| c.title == "Sleep").unwrap();
+        assert!(sleep_card.meta.contains("7 hr 15 min"), "{sleep_card:?}");
+        let steps_card = df_res.cards.iter().find(|c| c.title == "Steps").unwrap();
+        assert!(steps_card.meta.contains("4,300 steps"), "{steps_card:?}");
+
+        let ph_res = door
+            .execute_query(
+                &QueryCall {
+                    kind: "photo".to_owned(),
+                    within: None,
+                    exclude: Vec::new(),
+                    filters: BTreeMap::from([(
+                        "query".to_owned(),
+                        SlotValue::Text("Goa".to_owned()),
+                    )]),
+                    aggregate: None,
+                    page: None,
+                },
+                "Asia/Kolkata",
+            )
+            .unwrap();
+        assert_eq!(ph_res.cards.len(), 1);
+        assert_eq!(ph_res.cards[0].title, "Late light");
     }
 }

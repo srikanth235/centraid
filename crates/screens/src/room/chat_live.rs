@@ -619,6 +619,35 @@ impl AssistChatState {
         }
     }
 
+    pub(super) fn tap_stored_chip(
+        &mut self,
+        door: &dyn Door,
+        thread_id: &str,
+        chip_id: &str,
+    ) -> Option<Outcome> {
+        let session_id = self.ensure_session(door, Some(thread_id))?;
+        self.next_turn_id = self.next_turn_id.saturating_add(1);
+        let turn_id = self.next_turn_id;
+        let resp = assist_call(
+            door,
+            wire::assist_request::Kind::ChipTap(wire::AssistChipTapRequest {
+                session_id,
+                turn_id,
+                chip_id: chip_id.to_owned(),
+                tz: tz(door),
+                field_name: String::new(),
+                value: String::new(),
+            }),
+        );
+        let Some(wire::assist_response::Kind::Sent(sent)) = resp else {
+            return Some(Outcome::refuse(&words::failed_notice(EN)));
+        };
+        match sent.outcome {
+            Some(wire::assist_sent::Outcome::Answered(_)) => Some(Outcome::default()),
+            _ => Some(Outcome::refuse(&words::failed_notice(EN))),
+        }
+    }
+
     /// The questions an empty chat opens with, as the core reads them from the vault today.
     fn starters(&mut self, door: &dyn Door) -> &[Starter] {
         if self.starters.is_none() {
@@ -1335,8 +1364,31 @@ impl AssistChatState {
                 turn.activity.clear();
                 turn.text.push_str(&token.text);
             }
-            K::Pending(pending) => turn.change = Some(proposed(pending.clone())),
+            K::Pending(pending) => {
+                for earlier in &mut self.live_turns {
+                    if earlier.turn_id != event.turn_id
+                        && let Some(change) = &mut earlier.change
+                        && change.state == ChangeState::Proposed
+                    {
+                        change.state = ChangeState::Dismissed;
+                    }
+                }
+                if let Some(turn) = self.turn_mut(event.turn_id) {
+                    turn.change = Some(proposed(pending.clone()));
+                }
+            }
             K::Answer(answer) => {
+                if answer.pending.is_some() {
+                    for earlier in &mut self.live_turns {
+                        if earlier.turn_id != event.turn_id
+                            && let Some(change) = &mut earlier.change
+                            && change.state == ChangeState::Proposed
+                        {
+                            change.state = ChangeState::Dismissed;
+                        }
+                    }
+                }
+                let turn = self.turn_mut(event.turn_id)?;
                 turn.activity.clear();
                 turn.end = End::Answered;
                 turn.text = if answer.pending.is_some() {
@@ -2306,8 +2358,11 @@ fn shown_changes(raw: &str) -> String {
     raw.lines()
         .filter_map(|line| {
             let (name, moved) = line.split_once(": ")?;
-            let (from, _) = moved.split_once(" → ")?;
-            (from != "empty" && !INTERNAL_COLUMNS.contains(&name)).then_some(line)
+            let (from, to) = moved.split_once(" → ")?;
+            let body_add = from == "empty"
+                && matches!(name, "body" | "description" | "notes")
+                && !to.trim().is_empty();
+            ((from != "empty" && !INTERNAL_COLUMNS.contains(&name)) || body_add).then_some(line)
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -2396,7 +2451,7 @@ pub(super) fn step_words_of(verb: &str, step_kind: &str, when: &str) -> Option<S
     let kind = kind_word(step_kind);
     let result_kind = crate::strings::enum_words(&kind);
     let (heading, primary, result) = match verb {
-        "add" | "create" => (
+        "add" | "create" | "log" | "propose" => (
             words::change_new(EN),
             words::primary_add(EN),
             words::change_added(EN),
@@ -3164,6 +3219,91 @@ mod tests {
         assert_eq!(
             change_card(&mut Sel::new(), 1, &again).steps[0].meta,
             "Money"
+        );
+    }
+
+    #[test]
+    fn note_body_addition_is_shown_and_log_propose_use_natural_verbs() {
+        let raw = "Weekend ideas\ntitle: empty → Weekend ideas\nbody: empty → Visit the pottery market\narchived: empty → false";
+        assert_eq!(shown_changes(raw), "body: empty → Visit the pottery market");
+
+        let log = step_words_of("log", "workout", "").expect("log words");
+        assert_eq!(log.primary, "Add");
+        let propose = step_words_of("propose", "event", "").expect("propose words");
+        assert_eq!(propose.primary, "Add");
+    }
+
+    #[test]
+    fn newer_proposal_retires_earlier_proposed_card() {
+        let mut state = AssistChatState {
+            session_id: Some(1),
+            ..AssistChatState::default()
+        };
+        state.live_turns.push(LiveTurn {
+            turn_id: 1,
+            saved_ordinal: None,
+            retry_of: None,
+            question: "Remind me at 5 pm".into(),
+            attachments: Vec::new(),
+            text: String::new(),
+            activity: String::new(),
+            activity_steps: Vec::new(),
+            apps: Vec::new(),
+            revises: false,
+            group: None,
+            end: End::Answered,
+            answer: None,
+            cards: Vec::new(),
+            change: Some(proposed(incomplete_pending())),
+        });
+        state.live_turns.push(LiveTurn {
+            turn_id: 2,
+            saved_ordinal: None,
+            retry_of: None,
+            question: "Make it 7 pm".into(),
+            attachments: Vec::new(),
+            text: String::new(),
+            activity: String::new(),
+            activity_steps: Vec::new(),
+            apps: Vec::new(),
+            revises: false,
+            group: None,
+            end: End::Streaming,
+            answer: None,
+            cards: Vec::new(),
+            change: None,
+        });
+
+        let door = ProposalDoor {
+            sends: RefCell::default(),
+            chip_taps: RefCell::new(Vec::new()),
+            next_pending: incomplete_pending(),
+        };
+        let mut ui = Ui::default();
+        let mut event = Event {
+            ui: &mut ui,
+            door: &door,
+        };
+        let _ = state.on_assist(
+            &mut event,
+            &wire::AssistEvent {
+                session_id: 1,
+                turn_id: 2,
+                kind: Some(wire::assist_event::Kind::Answer(Box::new(
+                    wire::AssistAnswer {
+                        pending: Some(incomplete_pending()),
+                        ..Default::default()
+                    },
+                ))),
+            },
+        );
+        assert_eq!(
+            state.live_turns[0].change.as_ref().unwrap().state,
+            ChangeState::Dismissed
+        );
+        assert_eq!(
+            state.live_turns[1].change.as_ref().unwrap().state,
+            ChangeState::Proposed
         );
     }
 }

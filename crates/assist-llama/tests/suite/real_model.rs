@@ -110,3 +110,64 @@ fn cancelled_flag_returns_cancelled() {
         Err(ModelError::Cancelled)
     ));
 }
+
+#[test]
+#[ignore = "needs a model file: set CENTRAID_ASSIST_MODEL"]
+fn warm_prefix_with_adapter_and_cache_does_not_deadlock_concurrent_turns() {
+    let base_path = PathBuf::from(
+        std::env::var_os("CENTRAID_ASSIST_MODEL")
+            .expect("set the model path for this ignored test"),
+    );
+    let adapter_path = std::env::var_os("CENTRAID_ASSIST_ADAPTER").map(PathBuf::from);
+    let cache_dir = std::env::temp_dir().join(format!("centraid-warm-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&cache_dir);
+    std::fs::create_dir_all(&cache_dir).expect("cache dir");
+    let paths = BundlePaths {
+        base_path,
+        mmproj_path: None,
+        adapter_path,
+        kv_cache_dir: Some(cache_dir.clone()),
+    };
+    let model = LlamaLoader::for_evaluation(Config {
+        threads: Some(2),
+        logs: true,
+        ..Config::default()
+    })
+    .load(&paths)
+    .expect("model loads with adapter and cache dir");
+
+    let prefix = "<|im_start|>system\nRespond concisely.<|im_end|>\n";
+    let mode = if model.has_adapter() {
+        LoraMode::On
+    } else {
+        LoraMode::Off
+    };
+
+    std::thread::scope(|scope| {
+        let warm_model = Arc::clone(&model);
+        scope.spawn(move || {
+            warm_model.warm_prefix(prefix, mode);
+        });
+        let req = GenerateRequest {
+            static_prefix: prefix.to_owned(),
+            dynamic_prompt: format!(
+                "<|im_start|>user\nSay hi{}",
+                centraid_assist::state::ASSISTANT_START
+            ),
+            gbnf_grammar: Some("root ::= \"hi\"".to_owned()),
+            lora_mode: mode,
+            kv_cartridge: model.cartridge_key(prefix, mode),
+            vision: None,
+            max_tokens: 4,
+            stop: vec!["<|im_end|>".to_owned()],
+            cancel: CancelFlag::new(),
+        };
+        assert!(model.token_count(&req.dynamic_prompt).is_some());
+        let out = model
+            .generate(&req, &mut |_| {})
+            .expect("generate succeeds");
+        assert_eq!(out.text, "hi");
+    });
+
+    let _ = std::fs::remove_dir_all(&cache_dir);
+}

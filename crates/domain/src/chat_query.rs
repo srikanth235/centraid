@@ -150,7 +150,7 @@ impl Source {
                 "trim(t.status || ' ' || coalesce(t.due,'') || ' ' || coalesce(substr(t.description,1,160),''))"
             }
             "event" => {
-                "trim(t.starts || ' ' || t.status || CASE WHEN t.rule IS NULL THEN '' ELSE ' · recurring' END || ' ' || coalesce(substr(t.description,1,160),''))"
+                "trim(t.starts || CASE WHEN t.ends IS NULL OR t.ends='' THEN '' ELSE '–' || t.ends END || ' ' || t.status || CASE WHEN t.rule IS NULL THEN '' ELSE ' · recurring' END || CASE WHEN coalesce(t.location,(SELECT pe.title FROM entity pe WHERE pe.id=t.place_id AND pe.deleted_at IS NULL),'')='' THEN '' ELSE ' · ' || coalesce(t.location,(SELECT pe.title FROM entity pe WHERE pe.id=t.place_id AND pe.deleted_at IS NULL)) END || CASE WHEN coalesce(t.description,'')='' THEN '' ELSE ' · ' || substr(t.description,1,160) END)"
             }
             "transaction" => {
                 "t.amount_minor || ' minor units ' || (SELECT currency FROM account WHERE id = t.account_id) || ' · ' || t.posted_on"
@@ -159,7 +159,9 @@ impl Source {
                 "coalesce((SELECT substr(d.text,1,512) FROM derivative d WHERE d.blob=t.blob AND d.variant='text'),t.media_type)"
             }
             "photo" => "t.media_type || coalesce(' · ' || t.taken_at,'')",
-            "person" => "coalesce(t.role,'')",
+            "person" => {
+                "ltrim(coalesce(nullif(t.role,''),'') || coalesce(' · ' || (SELECT group_concat(CASE WHEN cp.label IS NOT NULL AND cp.label!='' THEN cp.kind || ' (' || cp.label || '): ' || cp.value ELSE cp.kind || ': ' || cp.value END, ', ') FROM contact_point cp WHERE cp.person_id=t.id),'') || coalesce(' · ' || (SELECT group_concat(coalesce(pd.label,pd.kind) || ': ' || pd.date, ', ') FROM person_date pd WHERE pd.person_id=t.id),''),' ·')"
+            }
             "workout" => "t.starts || ' · ' || coalesce(t.moving_s,0) || ' seconds'",
             "account" => "t.currency || ' · ' || t.type",
             _ => "''",
@@ -466,10 +468,24 @@ fn predicate_sql(
         zone,
     } in &pred.fields
     {
+        if name == "tag" && kind.id == "photo" {
+            let p = bind(values, Bind::Text(val.clone()));
+            clauses.push(format!(
+                "(EXISTS (SELECT 1 FROM edge tx JOIN entity te ON te.id=tx.to_id AND te.deleted_at IS NULL WHERE tx.from_id=e.id AND tx.rel='tagged' AND lower(te.title)=lower({p})) OR EXISTS (SELECT 1 FROM entity pe WHERE pe.id=t.place_id AND pe.deleted_at IS NULL AND (instr(lower(pe.title),lower({p}))>0 OR EXISTS (SELECT 1 FROM place pl WHERE pl.id=pe.id AND (instr(lower(coalesce(pl.locality,'')),lower({p}))>0 OR instr(lower(coalesce(pl.address,'')),lower({p}))>0)))) OR EXISTS (SELECT 1 FROM edge ax INDEXED BY edge_reverse JOIN entity ae ON ae.id=ax.from_id AND ae.deleted_at IS NULL WHERE ax.to_id=e.id AND ax.rel='contains' AND instr(lower(ae.title),lower({p}))>0))"
+            ));
+            continue;
+        }
         if name == "tag" && source.entity {
             let p = bind(values, Bind::Text(val.clone()));
             clauses.push(format!(
                 "EXISTS (SELECT 1 FROM edge tx JOIN entity te ON te.id=tx.to_id AND te.deleted_at IS NULL WHERE tx.from_id=e.id AND tx.rel='tagged' AND lower(te.title)=lower({p}))"
+            ));
+            continue;
+        }
+        if matches!(name.as_str(), "query" | "text") && kind.id == "photo" {
+            let p = bind(values, Bind::Text(normalize_query_text(kind, val)));
+            clauses.push(format!(
+                "(instr(lower(e.title),lower({p}))>0 OR EXISTS (SELECT 1 FROM edge tx JOIN entity te ON te.id=tx.to_id AND te.deleted_at IS NULL WHERE tx.from_id=e.id AND tx.rel='tagged' AND instr(lower(te.title),lower({p}))>0) OR EXISTS (SELECT 1 FROM entity pe WHERE pe.id=t.place_id AND pe.deleted_at IS NULL AND (instr(lower(pe.title),lower({p}))>0 OR EXISTS (SELECT 1 FROM place pl WHERE pl.id=pe.id AND (instr(lower(coalesce(pl.locality,'')),lower({p}))>0 OR instr(lower(coalesce(pl.address,'')),lower({p}))>0)))) OR EXISTS (SELECT 1 FROM edge ax INDEXED BY edge_reverse JOIN entity ae ON ae.id=ax.from_id AND ae.deleted_at IS NULL WHERE ax.to_id=e.id AND ax.rel='contains' AND instr(lower(ae.title),lower({p}))>0))"
             ));
             continue;
         }
@@ -508,6 +524,43 @@ fn predicate_sql(
                 } else {
                     "t.timing"
                 };
+                if kind.id == "event" && matches!(base_name, "start" | "date") {
+                    match cmp {
+                        Some('<') => {
+                            if let Some(lo_wall) = parse_wall_iso(&lo_day) {
+                                let hi_env = bind(
+                                    values,
+                                    Bind::Text(format_wall_day(add_wall_days(lo_wall, 1))),
+                                );
+                                clauses.push(format!("(t.starts<{hi_env})"));
+                            }
+                        }
+                        Some('>') => {
+                            if let Some(hi_wall) = parse_wall_iso(&hi_excl_day) {
+                                let lo_env = bind(
+                                    values,
+                                    Bind::Text(format_wall_day(add_wall_days(hi_wall, -1))),
+                                );
+                                clauses.push(format!("(t.starts>={lo_env})"));
+                            }
+                        }
+                        _ => {
+                            if let (Some(lo_wall), Some(hi_wall)) =
+                                (parse_wall_iso(&lo_day), parse_wall_iso(&hi_excl_day))
+                            {
+                                let lo_env = bind(
+                                    values,
+                                    Bind::Text(format_wall_day(add_wall_days(lo_wall, -1))),
+                                );
+                                let hi_env = bind(
+                                    values,
+                                    Bind::Text(format_wall_day(add_wall_days(hi_wall, 1))),
+                                );
+                                clauses.push(format!("(t.starts>={lo_env} AND t.starts<{hi_env})"));
+                            }
+                        }
+                    }
+                }
                 let lo_b = bind(values, Bind::Int(lo));
                 let hi_b = bind(values, Bind::Int(hi));
                 match hi_incl_text {
@@ -640,6 +693,7 @@ pub struct Matched {
     source: Source,
     from: String,
     binds: Vec<Bind>,
+    prefers_oldest_first: bool,
 }
 
 /// Compile a predicate to the rows it matches.
@@ -651,14 +705,26 @@ pub fn matched(predicate: &Predicate) -> Result<Matched> {
     let mut source = Source::of(kind);
     let named = |name: &str| predicate.fields.iter().any(|f| f.name == name);
     let by_due = kind.id == "task" && named("status") && named("due_before");
+    let by_start = kind.id == "event"
+        && (named("start")
+            || named("date")
+            || named("start_before")
+            || named("start_after")
+            || named("date_before")
+            || named("date_after"));
     if by_due {
         source.stamp = "t.due";
+        source.tie = "t.id";
+    } else if by_start {
+        source.stamp = "t.starts";
         source.tie = "t.id";
     }
     let mut binds = Vec::new();
     let clause = predicate_sql(predicate, kind, &source, &mut binds, 0)?;
     let driven = if by_due {
         "task t INDEXED BY task_by_due CROSS JOIN entity e ON e.id=t.id".to_owned()
+    } else if by_start {
+        "event t INDEXED BY event_by_start CROSS JOIN entity e ON e.id=t.id".to_owned()
     } else if source.entity {
         source.from.replacen(
             "entity e JOIN",
@@ -675,6 +741,7 @@ pub fn matched(predicate: &Predicate) -> Result<Matched> {
         source,
         from,
         binds,
+        prefers_oldest_first: by_start,
     })
 }
 
@@ -682,6 +749,11 @@ impl Matched {
     #[must_use]
     pub fn kind(&self) -> &'static ChatKind {
         self.kind
+    }
+
+    #[must_use]
+    pub fn prefers_oldest_first(&self) -> bool {
+        self.prefers_oldest_first
     }
 
     /// How many rows match, read no further than `cap` rows: a count of `cap` means "at least".

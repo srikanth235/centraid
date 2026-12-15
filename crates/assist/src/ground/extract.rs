@@ -404,6 +404,7 @@ fn find_dates_and_times(
     consumed: &[(usize, usize)],
 ) -> Vec<(usize, usize, String, String)> {
     let mut found: Vec<(usize, usize, String, String)> = Vec::new();
+    let mut bare_time_starts: Vec<usize> = Vec::new();
     let lower = text.to_ascii_lowercase();
     let bytes = text.as_bytes();
 
@@ -539,6 +540,55 @@ fn find_dates_and_times(
                 found.push((start, end, text[start..end].to_owned(), norm.clone()));
             }
             search_from = end;
+        }
+    }
+
+    for prefix in ["last ", "past "] {
+        let mut search_from = 0;
+        let bytes = lower.as_bytes();
+        while let Some(pos) = lower[search_from..].find(prefix) {
+            let start = search_from + pos;
+            let left_ok = start == 0 || !bytes[start - 1].is_ascii_alphanumeric();
+            let mut cursor = start + prefix.len();
+            while cursor < bytes.len() && bytes[cursor] == b' ' {
+                cursor += 1;
+            }
+            let dig_start = cursor;
+            while cursor < bytes.len() && bytes[cursor].is_ascii_digit() {
+                cursor += 1;
+            }
+            if left_ok
+                && dig_start < cursor
+                && let Ok(n) = lower[dig_start..cursor].parse::<u16>()
+                && (1..=366).contains(&n)
+            {
+                while cursor < bytes.len() && bytes[cursor] == b' ' {
+                    cursor += 1;
+                }
+                let rest = &lower[cursor..];
+                for unit in ["nights", "night", "days", "day"] {
+                    if rest.starts_with(unit) {
+                        let end = cursor + unit.len();
+                        let right_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
+                        if right_ok
+                            && !overlaps(start, end, consumed)
+                            && !found.iter().any(|(s, e, _, _)| start < *e && end > *s)
+                        {
+                            let begin = today
+                                .checked_add((-(i64::from(n) - 1)).days())
+                                .unwrap_or(today);
+                            found.push((
+                                start,
+                                end,
+                                text[start..end].to_owned(),
+                                format!("{begin}..{today}"),
+                            ));
+                        }
+                        break;
+                    }
+                }
+            }
+            search_from = start + prefix.len();
         }
     }
 
@@ -833,6 +883,7 @@ fn find_dates_and_times(
                         text[start..p].to_owned(),
                         format!("{ref_date}T{hour:02}:{min_val:02}"),
                     ));
+                    bare_time_starts.push(start);
                     ti = p;
                     continue;
                 }
@@ -846,19 +897,47 @@ fn find_dates_and_times(
     found.sort_by_key(|(s, _, _, _)| *s);
 
     let mut merged: Vec<(usize, usize, String, String)> = Vec::with_capacity(found.len());
-    for item in found {
-        if let Some(prev) = merged.last_mut()
-            && prev.3.len() == 10
+    for mut item in found {
+        let is_bare_time = bare_time_starts.contains(&item.0);
+        if is_bare_time
+            && let Some(prev) = merged.last_mut()
             && item.3.len() == 16
             && item.3.as_bytes().get(10) == Some(&b'T')
             && prev.1 <= item.0
         {
-            let between = lower[prev.1..item.0].trim();
-            if between.is_empty() || between == "at" || between == "@" {
+            let between_raw = lower[prev.1..item.0].trim();
+            let between_after_comma = between_raw.trim_start_matches(',').trim();
+            if prev.3.len() == 10
+                && (matches!(
+                    between_raw,
+                    "" | "at" | "@" | "from" | "between" | "around" | ","
+                ) || matches!(between_after_comma, "at" | "from" | "between" | "around"))
+            {
                 prev.1 = item.1;
                 prev.2 = text[prev.0..item.1].to_owned();
                 prev.3 = format!("{}{}", prev.3, &item.3[10..]);
                 continue;
+            }
+            if prev.3.len() == 16
+                && prev.3.as_bytes().get(10) == Some(&b'T')
+                && (matches!(
+                    between_raw,
+                    "to" | "-"
+                        | "–"
+                        | "—"
+                        | "until"
+                        | "til"
+                        | "till"
+                        | "through"
+                        | "thru"
+                        | "and"
+                        | ","
+                ) || matches!(
+                    between_after_comma,
+                    "to" | "until" | "til" | "till" | "through" | "thru" | "and"
+                ))
+            {
+                item.3 = format!("{}{}", &prev.3[..10], &item.3[10..]);
             }
         }
         merged.push(item);
@@ -980,9 +1059,19 @@ fn find_numbers(text: &str, consumed: &[(usize, usize)]) -> Vec<(usize, usize, S
                             "km" | "mi"
                                 | "miles"
                                 | "mile"
+                                | "m"
+                                | "meter"
+                                | "meters"
+                                | "metre"
+                                | "metres"
                                 | "min"
                                 | "mins"
+                                | "minute"
                                 | "minutes"
+                                | "sec"
+                                | "secs"
+                                | "second"
+                                | "seconds"
                                 | "hr"
                                 | "hrs"
                                 | "hour"
@@ -1016,4 +1105,70 @@ fn find_numbers(text: &str, consumed: &[(usize, usize)]) -> Vec<(usize, usize, S
         }
     }
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn date_and_time_range_propagates_preceding_date_to_end_time() {
+        let state = SessionState::default();
+        let vals = extract_values(
+            "Schedule coffee with Ana on Friday from 3 pm to 4 pm",
+            &[],
+            &state,
+            "Asia/Kolkata",
+            Some("2026-12-11T10:00:00"),
+            None,
+        );
+        let dates: Vec<&str> = vals
+            .iter()
+            .filter(|v| v.kind == ValueKind::Date)
+            .map(|v| v.normalized.as_str())
+            .collect();
+        assert_eq!(dates, vec!["2026-12-18T15:00", "2026-12-18T16:00"]);
+    }
+
+    #[test]
+    fn date_range_connector_does_not_overwrite_explicit_date_on_second_time() {
+        let state = SessionState::default();
+        let vals = extract_values(
+            "Move it from Friday at 3 pm to 2026-12-20T16:00",
+            &[],
+            &state,
+            "Asia/Kolkata",
+            Some("2026-12-11T10:00:00"),
+            None,
+        );
+        let dates: Vec<&str> = vals
+            .iter()
+            .filter(|v| v.kind == ValueKind::Date)
+            .map(|v| v.normalized.as_str())
+            .collect();
+        assert_eq!(dates, vec!["2026-12-18T15:00", "2026-12-20T16:00"]);
+    }
+
+    #[test]
+    fn last_n_days_and_nights_extract_inclusive_range() {
+        let state = SessionState::default();
+        let vals = extract_values(
+            "How did I sleep over the last 7 nights?",
+            &[],
+            &state,
+            "Asia/Kolkata",
+            Some("2026-12-15T10:00:00"),
+            None,
+        );
+        let dates: Vec<&str> = vals
+            .iter()
+            .filter(|v| v.kind == ValueKind::Date)
+            .map(|v| v.normalized.as_str())
+            .collect();
+        assert_eq!(dates, vec!["2026-12-09..2026-12-15"]);
+        assert!(
+            vals.iter().all(|v| v.kind != ValueKind::Number),
+            "expected last 7 nights not to emit a standalone number handle: {vals:?}"
+        );
+    }
 }

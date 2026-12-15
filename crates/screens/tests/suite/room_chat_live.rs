@@ -1784,3 +1784,45 @@ fn a_change_undone_in_the_live_chat_reopens_as_undone() {
     assert_eq!(card.steps[0].receipt, "Undone");
     assert_eq!(card.state(), wire::RoomChatChangeState::Undone);
 }
+
+#[test]
+fn reopened_chat_shows_more_results_chip_and_loads_next_page() {
+    use crate::room_support::open;
+    let mut phone = phone(true);
+    let _ = phone.open();
+    let mut shown = phone.facts(wire::AssistNetwork::Wifi).expect("ready");
+    for i in 1..=8 {
+        shown = phone.ask(&shown, &format!("Remind me to inspect document {i}"));
+        let change = answer(&shown).change.expect("preview");
+        let add = action(&change.actions, "Add");
+        shown = phone
+            .tap(shown.instance, &add.selector_id)
+            .shown
+            .pop()
+            .expect("applied");
+    }
+    let _ = phone.ask(&shown, "What is due?");
+    let id = phone.handle.with_vault(|v| Ok(v.chat_threads(2)?)).unwrap()[0]
+        .thread_id
+        .clone();
+
+    let reopened = open(&phone.handle, &format!("chat/{id}"), true);
+    let msg_before = answer(&reopened);
+    assert_eq!(msg_before.items.len(), 6);
+    let more = action(&msg_before.reply_chips, "Show 2 more results");
+    let after = phone
+        .tap(reopened.instance, &more.selector_id)
+        .shown
+        .pop()
+        .expect("reloaded after stored more");
+    let msg_after = answer(&after);
+    assert_eq!(msg_after.items.len(), 8);
+    assert!(
+        msg_after
+            .reply_chips
+            .iter()
+            .all(|a| !a.label.contains("more")),
+        "Show more chip disappears once all 8 cards are shown: {:?}",
+        msg_after.reply_chips
+    );
+}

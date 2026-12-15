@@ -172,7 +172,13 @@ impl Hub {
         Arc::clone(&locked(&self.host))
     }
 
-    fn start_with(&self, state: SessionState, thread: Option<String>) -> u64 {
+    fn start_with(
+        &self,
+        state: SessionState,
+        thread: Option<String>,
+        initial_chips: Vec<Chip>,
+        last_ordinal: Option<i64>,
+    ) -> u64 {
         let mut sessions = locked(&self.sessions);
         sessions.last += 1;
         let id = sessions.last;
@@ -180,13 +186,13 @@ impl Hub {
             id,
             Arc::new(Slot {
                 state: Mutex::new(state),
-                last_chips: Mutex::new(Vec::new()),
+                last_chips: Mutex::new(initial_chips),
                 last_pending_wire: Mutex::new(None),
                 last_tz: Mutex::new("UTC".to_owned()),
                 cancel: Mutex::new(CancelFlag::new()),
                 running: AtomicBool::new(false),
                 last_saved: AtomicBool::new(thread.is_some()),
-                last_ordinal: AtomicI64::new(-1),
+                last_ordinal: AtomicI64::new(last_ordinal.unwrap_or(-1)),
                 thread: Mutex::new(thread),
                 last_attachments: Mutex::new(Vec::new()),
             }),
@@ -471,7 +477,16 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
             let reopened =
                 store::reopen(handle, &asked.thread_id)?.ok_or_else(|| invalid("no such chat"))?;
             let scope_app = reopened.scope.clone().unwrap_or_default();
-            let session_id = hub.start_with(reopened.state, Some(asked.thread_id.clone()));
+            let initial_chips: Vec<Chip> =
+                store::reopened_show_more_chip(&reopened.state, reopened.last_card_count)
+                    .into_iter()
+                    .collect();
+            let session_id = hub.start_with(
+                reopened.state,
+                Some(asked.thread_id.clone()),
+                initial_chips,
+                reopened.last_assistant_ordinal,
+            );
             Ok(response(wire::assist_response::Kind::Started(
                 wire::AssistStarted {
                     session_id,
@@ -486,7 +501,7 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
                 scope_app: scope.clone(),
                 ..SessionState::default()
             };
-            let session_id = hub.start_with(state, None);
+            let session_id = hub.start_with(state, None, Vec::new(), None);
             Ok(response(wire::assist_response::Kind::Started(
                 wire::AssistStarted {
                     session_id,
@@ -1083,7 +1098,11 @@ fn chip_tap(handle: &Handle, asked: &wire::AssistChipTapRequest) -> Result<wire:
     }
     if slot.last_saved.load(Ordering::SeqCst)
         && let Some(thread) = locked(&slot.thread).clone()
-        && let Some(turn) = state.recent_turns.last()
+        && let Some(question) = state
+            .recent_turns
+            .last()
+            .map(|t| t.user.as_str())
+            .or_else(|| is_show_more.then_some("Show more"))
     {
         let checkpoint = state.to_checkpoint();
         let refs = locked(&slot.last_attachments);
@@ -1107,7 +1126,7 @@ fn chip_tap(handle: &Handle, asked: &wire::AssistChipTapRequest) -> Result<wire:
                 revise_last: !is_show_more,
                 append_to: is_show_more.then(|| slot.last_ordinal.load(Ordering::SeqCst)),
                 scope: state.scope_app.as_deref(),
-                question: &turn.user,
+                question,
                 attachments: &refs,
                 said: &said,
                 checkpoint: Some(&checkpoint),

@@ -175,10 +175,51 @@ pub fn compile_provenance_gbnf_with_state(
             calc_srcs.push("set-handle");
         }
         rules.push(format!("calc-src ::= {}", calc_srcs.join(" | ")));
-        rules.push(
-            "calc-call ::= \"calc(\" calc-src \", \" (\"sum\" | \"avg\" | \"count\") (\", \" [a-z_]+)? \")\""
-                .to_owned(),
-        );
+
+        let numeric_fields_for = |card: &ReadCard| -> Vec<String> {
+            card.fields
+                .iter()
+                .filter(|f| matches!(f.field_type, FieldType::Number | FieldType::Money))
+                .map(|f| f.name.clone())
+                .collect()
+        };
+
+        let mut num_src_alts = Vec::new();
+        let mut num_fields = BTreeSet::new();
+        for (idx, card) in candidate_reads.iter().enumerate() {
+            let fields = numeric_fields_for(card);
+            if !fields.is_empty() {
+                num_src_alts.push(format!("find-op-{idx}"));
+                num_fields.extend(fields);
+            }
+        }
+        let mut num_sets = Vec::new();
+        for ws in &state.working_sets {
+            if handles.sets.contains(&ws.handle)
+                && let Some(card) = catalog.read(&ws.kind)
+            {
+                let fields = numeric_fields_for(card);
+                if !fields.is_empty() {
+                    num_sets.push(ws.handle.clone());
+                    num_fields.extend(fields);
+                }
+            }
+        }
+        if !num_sets.is_empty() {
+            rules.push(format!("calc-num-set ::= {}", alt_literals(&num_sets)));
+            num_src_alts.push("calc-num-set".to_owned());
+        }
+        if !num_src_alts.is_empty() && !num_fields.is_empty() {
+            let field_list: Vec<String> = num_fields.into_iter().collect();
+            rules.push(format!("calc-num-src ::= {}", num_src_alts.join(" | ")));
+            rules.push(format!("calc-num-field ::= {}", alt_literals(&field_list)));
+            rules.push(
+                "calc-call ::= \"calc(\" calc-num-src \", \" (\"sum\" | \"avg\") \", \" calc-num-field \")\" | \"calc(\" calc-src \", count)\""
+                    .to_owned(),
+            );
+        } else {
+            rules.push("calc-call ::= \"calc(\" calc-src \", count)\"".to_owned());
+        }
         root_alts.push("calc-call");
     }
 
@@ -1058,5 +1099,49 @@ mod tests {
         assert!(task_read_line.contains("\"id=\" entity-ref-task-0"));
         assert!(gbnf.contains(&format!("entity-atom-task-0 ::= \"{task_handle}\"")));
         assert!(!gbnf.contains(&format!("entity-atom-task-0 ::= \"{event_handle}\"")));
+    }
+
+    #[test]
+    fn calc_grammar_allows_count_on_any_set_and_restricts_sum_avg_to_numeric_sets() {
+        let catalog = compiled_manifest();
+        let mut state = SessionState::default();
+        state.register_working_set(WorkingSet {
+            handle: "@s1".to_owned(),
+            kind: "note".to_owned(),
+            predicate: "title='Lease renewal'".to_owned(),
+            sort: "updated_at DESC".to_owned(),
+            total_count: 1,
+            cursor: None,
+            entity_ids: Vec::new(),
+        });
+        state.register_working_set(WorkingSet {
+            handle: "@s2".to_owned(),
+            kind: "transaction".to_owned(),
+            predicate: "posted='2026-12'".to_owned(),
+            sort: "updated_at DESC".to_owned(),
+            total_count: 3,
+            cursor: None,
+            entity_ids: Vec::new(),
+        });
+
+        let grounded = PreGrounder::new().ground_with_catalog(
+            "How much will it be?",
+            &[],
+            &state,
+            catalog,
+            &[],
+            None,
+            "UTC",
+            Some("2026-12-01T10:00"),
+        );
+        let gbnf = compile_provenance_gbnf_with_state(&grounded, catalog, &state);
+        let num_set_line = gbnf
+            .lines()
+            .find(|l| l.starts_with("calc-num-set ::= "))
+            .expect("calc-num-set line");
+        assert!(num_set_line.contains("\"@s2\""));
+        assert!(!num_set_line.contains("\"@s1\""));
+        assert!(gbnf.contains("calc-call ::= \"calc(\" calc-num-src"));
+        assert!(gbnf.contains("\"calc(\" calc-src \", count)\""));
     }
 }

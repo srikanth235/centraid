@@ -329,6 +329,113 @@ fn link_entities(
         }
     }
 
+    let mut seen_groups: Vec<std::collections::BTreeSet<String>> = ambiguous
+        .iter()
+        .map(|g| {
+            g.candidates
+                .iter()
+                .map(|c| c.entity_id.clone())
+                .collect::<std::collections::BTreeSet<_>>()
+        })
+        .collect();
+
+    const TOKEN_STOPWORDS: &[&str] = &[
+        "the",
+        "and",
+        "for",
+        "with",
+        "from",
+        "this",
+        "that",
+        "delete",
+        "cancel",
+        "remove",
+        "trash",
+        "move",
+        "edit",
+        "show",
+        "find",
+        "open",
+        "add",
+        "create",
+        "task",
+        "tasks",
+        "reminder",
+        "reminders",
+        "note",
+        "notes",
+        "event",
+        "events",
+        "appointment",
+        "meeting",
+        "calendar",
+        "list",
+        "lists",
+        "person",
+        "contact",
+        "photo",
+        "photos",
+        "document",
+        "doc",
+        "docs",
+        "workout",
+        "account",
+        "transaction",
+        "budget",
+    ];
+
+    let mut by_kind_token: BTreeMap<(String, String), Vec<EntityHandle>> = BTreeMap::new();
+    for ent in merged
+        .iter()
+        .filter(|ent| !ent.deleted && !ent.kind.is_empty())
+    {
+        let mut seen_tokens = std::collections::BTreeSet::new();
+        for raw_word in ent.title.split_whitespace() {
+            let token = raw_word
+                .trim_matches(|c: char| !c.is_alphanumeric())
+                .to_lowercase();
+            if token.len() < 3
+                || !token.chars().any(char::is_alphabetic)
+                || TOKEN_STOPWORDS.contains(&token.as_str())
+                || !seen_tokens.insert(token.clone())
+            {
+                continue;
+            }
+            if contains_whole_phrase(&lower_text, &token) {
+                by_kind_token
+                    .entry((ent.kind.clone(), token))
+                    .or_default()
+                    .push(ent.clone());
+            }
+        }
+    }
+
+    for ((_, surface), group) in by_kind_token {
+        if group.len() < 2 {
+            continue;
+        }
+        let exact: Vec<_> = group.iter().filter(|ent| ent.exact).collect();
+        let duplicate_title = exact.iter().enumerate().any(|(i, ent)| {
+            exact[i + 1..]
+                .iter()
+                .any(|other| other.title.to_lowercase() == ent.title.to_lowercase())
+        });
+        if exact.is_empty() || duplicate_title {
+            let ids: std::collections::BTreeSet<String> =
+                group.iter().map(|c| c.entity_id.clone()).collect();
+            if seen_groups.contains(&ids) {
+                continue;
+            }
+            seen_groups.push(ids);
+            ambiguous.push(AmbiguousGroup {
+                handle: format!("@?{amb_idx}"),
+                surface,
+                candidates: group,
+            });
+            amb_idx += 1;
+        }
+    }
+
     (merged, ambiguous)
 }
 
@@ -711,5 +818,46 @@ mod tests {
                 .iter()
                 .any(|v| v.kind == ValueKind::Date && v.normalized == "2026-12-12")
         );
+    }
+
+    #[test]
+    fn groups_same_kind_non_first_word_content_token_matches_as_ambiguous() {
+        let state = SessionState::default();
+        let hits = vec![
+            CeixHit {
+                kind: "task".to_owned(),
+                entity_id: "t1".to_owned(),
+                title: "Book dentist appointment".to_owned(),
+                exact: false,
+            },
+            CeixHit {
+                kind: "task".to_owned(),
+                entity_id: "t2".to_owned(),
+                title: "Call the dentist".to_owned(),
+                exact: false,
+            },
+            CeixHit {
+                kind: "event".to_owned(),
+                entity_id: "e1".to_owned(),
+                title: "Dentist".to_owned(),
+                exact: false,
+            },
+        ];
+        let g = PreGrounder::new().ground_with_catalog(
+            "Delete my dentist reminder",
+            &[],
+            &state,
+            compiled_manifest(),
+            &hits,
+            None,
+            "UTC",
+            Some("2026-12-15T10:00"),
+        );
+        assert_eq!(g.ambiguous.len(), 1, "ambiguous={:?}", g.ambiguous);
+        assert_eq!(g.ambiguous[0].surface, "dentist");
+        assert_eq!(g.ambiguous[0].candidates.len(), 2);
+        assert!(g.ambiguous[0].candidates.iter().all(|c| c.kind == "task"));
+        let rendered = g.render_dynamic_prompt();
+        assert!(rendered.contains("@?1(task)=dentist[AMBIGUOUS:"));
     }
 }

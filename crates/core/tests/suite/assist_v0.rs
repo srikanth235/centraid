@@ -216,7 +216,7 @@ fn starters_are_what_the_vault_holds_today_then_the_general_questions() {
     assert_eq!(opened[1].question, "Tell me about Lunch with Ana");
     assert_eq!(
         opened[3].question,
-        "What did I spend on Eating out this month?"
+        "How much did I spend on Eating out this month?"
     );
     assert!(
         statements_run(&handle) <= 6,

@@ -496,3 +496,65 @@ fn composable_bulk_do_find_calc_find_chat_find_and_open_locker_wall() {
     );
     assert!(locker_ans.pending.is_none());
 }
+
+#[test]
+fn reopened_thread_show_more_chip_appends_next_page() {
+    let s = common::chat::sample();
+    for i in 1..=8 {
+        s.handle
+            .command(
+                "task.add",
+                &serde_json::json!({"title": format!("Paged task {i}")}),
+                &format!("paged-task-{i}"),
+            )
+            .unwrap();
+    }
+    install(&s, &[r#"find(task, title="Paged task", status=open)"#]);
+    let session1 = s.start("");
+    let sent = s.send(session1, 1, "What tasks are open?");
+    let first_ans = answer(&sent);
+    assert_eq!(first_ans.cards.len(), 6);
+    assert_eq!(first_ans.chips.len(), 1);
+    let chip_id = first_ans.chips[0].id.clone();
+    let thread_id = sent.thread_id.clone();
+
+    let opened = s
+        .assist(wire::assist_request::Kind::Start(
+            wire::AssistStartRequest {
+                thread_id: thread_id.clone(),
+                ..Default::default()
+            },
+        ))
+        .unwrap();
+    let Some(wire::assist_response::Kind::Started(opened)) = opened.kind else {
+        panic!("reopen")
+    };
+    let tap_resp = s
+        .assist(wire::assist_request::Kind::ChipTap(
+            wire::AssistChipTapRequest {
+                session_id: opened.session_id,
+                turn_id: 1,
+                chip_id,
+                tz: "UTC".to_owned(),
+                field_name: String::new(),
+                value: String::new(),
+            },
+        ))
+        .unwrap();
+    let Some(wire::assist_response::Kind::Sent(next_sent)) = tap_resp.kind else {
+        panic!("expected chip tap answer");
+    };
+    let next_ans = answer(&next_sent);
+    assert_eq!(next_ans.cards.len(), 2);
+    assert!(next_ans.chips.is_empty());
+
+    let resumed = s
+        .handle
+        .with_vault(|v| Ok(v.resume_thread(&thread_id)?))
+        .unwrap()
+        .unwrap();
+    assert!(
+        centraid_core::assist::store::stored_show_more_chip(resumed.turn_context.as_deref(), 8)
+            .is_none()
+    );
+}

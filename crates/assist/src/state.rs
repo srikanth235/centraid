@@ -103,6 +103,17 @@ pub struct RetainedOcr {
     pub lines: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LastQuery {
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub filters: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aggregate: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agg_field: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnContextCheckpoint {
     pub version: u32,
@@ -118,6 +129,8 @@ pub struct TurnContextCheckpoint {
     pub last_undo_calls: Vec<ActCall>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_undo_summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_query: Option<LastQuery>,
 }
 
 impl TurnContextCheckpoint {
@@ -149,18 +162,23 @@ impl TurnContextCheckpoint {
             compact.recent_turns.remove(0);
             bytes = serde_json::to_vec(&compact)?;
         }
-        while bytes.len() > MAX_CHECKPOINT_BYTES && compact.salience_ring.len() > 2 {
+        while bytes.len() > MAX_CHECKPOINT_BYTES && !compact.salience_ring.is_empty() {
             compact.salience_ring.pop();
             bytes = serde_json::to_vec(&compact)?;
         }
+        while bytes.len() > MAX_CHECKPOINT_BYTES && compact.working_sets.len() > 1 {
+            compact.working_sets.remove(0);
+            bytes = serde_json::to_vec(&compact)?;
+        }
         while bytes.len() > MAX_CHECKPOINT_BYTES {
-            if !compact.working_sets.is_empty() {
-                compact.working_sets.remove(0);
-            } else if !compact.salience_ring.is_empty() {
-                compact.salience_ring.pop();
-            } else {
+            if !compact.last_undo_calls.is_empty() || compact.last_undo_summary.is_some() {
                 compact.last_undo_calls.clear();
                 compact.last_undo_summary = None;
+            } else if compact.last_query.is_some() {
+                compact.last_query = None;
+            } else if !compact.working_sets.is_empty() {
+                compact.working_sets.remove(0);
+            } else {
                 compact.scope_app = None;
                 compact.date_focus = None;
                 compact.last_reply = None;
@@ -193,6 +211,13 @@ impl TurnContextCheckpoint {
         }
         if self.scope_app.as_deref() == Some("locker") {
             self.scope_app = None;
+        }
+        if self
+            .last_query
+            .as_ref()
+            .is_some_and(|q| q.kind.starts_with("locker"))
+        {
+            self.last_query = None;
         }
         self.salience_ring
             .retain(|e| e.kind != "locker" && e.kind != "locker_item");
@@ -233,6 +258,7 @@ pub struct SessionState {
     pub last_undo_calls: Vec<ActCall>,
     pub last_reply: Option<String>,
     pub recent_turns: Vec<RecentTurn>,
+    pub last_query: Option<LastQuery>,
     pub prev_money: Vec<String>,
     pub ocr_retention: Vec<RetainedOcr>,
     pub turn_count: u32,
@@ -263,6 +289,7 @@ impl SessionState {
             last_reply: self.last_reply.clone(),
             last_undo_calls: self.last_undo_calls.clone(),
             last_undo_summary: self.last_undo_summary.clone(),
+            last_query: self.last_query.clone(),
             recent_turns: self
                 .recent_turns
                 .iter()
@@ -295,6 +322,7 @@ impl SessionState {
             last_undo_calls: checkpoint.last_undo_calls,
             last_reply: checkpoint.last_reply,
             recent_turns: checkpoint.recent_turns,
+            last_query: checkpoint.last_query,
             prev_money,
             ocr_retention: Vec::new(),
             turn_count: 0,
@@ -628,5 +656,69 @@ mod tests {
         assert_eq!(restored.recent_turns.len(), 2);
         assert!(restored.working_sets[0].entity_ids.is_empty());
         assert_eq!(restored.working_sets[0].total_count, 250);
+    }
+
+    #[test]
+    fn checkpoint_preserves_newest_working_set_and_last_query_when_trimming_to_budget() {
+        let mut state = SessionState::default();
+        for i in 1..=SALIENCE_RING_CAP {
+            state.push_salient(EntityHandle {
+                handle: format!("@e{i}"),
+                kind: "task".to_owned(),
+                entity_id: format!("id_{i}"),
+                title: format!("Long reminder title number {i} for padding budget"),
+                exact: true,
+                last_committed: false,
+                deleted: false,
+            });
+        }
+        state.register_working_set(WorkingSet {
+            handle: "@s1".to_owned(),
+            kind: "task".to_owned(),
+            predicate: "status='open' AND long_filter='older'".to_owned(),
+            sort: "due ASC".to_owned(),
+            total_count: 20,
+            cursor: Some("cursor_older".to_owned()),
+            entity_ids: Vec::new(),
+        });
+        state.register_working_set(WorkingSet {
+            handle: "@s2".to_owned(),
+            kind: "transaction".to_owned(),
+            predicate: "category='groceries' AND posted='2026-12'".to_owned(),
+            sort: "updated_at DESC".to_owned(),
+            total_count: 14,
+            cursor: Some("cursor_newest_txns_with_extra_payload_padding".to_owned()),
+            entity_ids: Vec::new(),
+        });
+        state.last_query = Some(LastQuery {
+            kind: "transaction".to_owned(),
+            filters: BTreeMap::from([
+                ("category".to_owned(), "groceries".to_owned()),
+                ("posted".to_owned(), "2026-12".to_owned()),
+            ]),
+            aggregate: Some("sum".to_owned()),
+            agg_field: Some("amount".to_owned()),
+        });
+        state.record_turn(
+            "How much did I spend on groceries this month?",
+            "Total spending on groceries this month is $120.00 across 14 items.",
+        );
+        state.record_turn(
+            "Show me details for the largest transactions?",
+            "Here are the top grocery transactions for this month.",
+        );
+
+        let bytes = state
+            .to_checkpoint()
+            .to_json_bytes()
+            .expect("serialize checkpoint");
+        assert!(bytes.len() <= MAX_CHECKPOINT_BYTES, "len={}", bytes.len());
+        let restored = TurnContextCheckpoint::from_json_bytes(&bytes).expect("parse");
+        assert!(
+            restored.working_sets.iter().any(|w| w.handle == "@s2"),
+            "newest working set must survive: {:?}",
+            restored.working_sets
+        );
+        assert_eq!(restored.last_query, state.last_query);
     }
 }

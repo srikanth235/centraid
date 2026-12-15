@@ -174,6 +174,50 @@ pub(crate) fn top_k_logits(logits: &[f32], k: usize) -> Vec<(usize, f32)> {
     top
 }
 
+const REPEAT_PENALTY_WINDOW: usize = 64;
+
+/// Greedy argmax over `logits` with a multiplicative repeat penalty applied to unique token ids
+/// in the tail of `recent` (bounded to the latest 64 tokens). Ties break toward smaller token ids.
+#[must_use]
+pub fn best_with_repeat_penalty(
+    logits: &[f32],
+    recent: &[i32],
+    penalty: f32,
+) -> Option<(usize, f32)> {
+    let tail = &recent[recent.len().saturating_sub(REPEAT_PENALTY_WINDOW)..];
+    let mut penalized = Vec::new();
+    if penalty > 1.0 && penalty.is_finite() {
+        for &tok in tail {
+            if let Ok(idx) = usize::try_from(tok)
+                && idx < logits.len()
+                && !penalized.contains(&idx)
+            {
+                penalized.push(idx);
+            }
+        }
+    }
+
+    let mut best: Option<(usize, f32)> = None;
+    for (id, &raw) in logits.iter().enumerate() {
+        if !raw.is_finite() {
+            continue;
+        }
+        let score = if !penalized.is_empty() && penalized.contains(&id) {
+            if raw > 0.0 {
+                raw / penalty
+            } else {
+                raw * penalty
+            }
+        } else {
+            raw
+        };
+        if best.is_none_or(|(_, best_score)| score > best_score) {
+            best = Some((id, score));
+        }
+    }
+    best
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -249,6 +293,31 @@ mod tests {
         assert_eq!(
             top_k_logits(&logits, 10),
             vec![(2, 3.0), (4, 3.0), (5, 2.5), (0, 1.0), (7, -4.0)]
+        );
+    }
+
+    #[test]
+    fn repeat_penalty_demotes_recent_positive_and_negative_logits_within_window() {
+        let logits = [f32::NAN, 3.0, 3.0, 2.8, f32::INFINITY];
+        assert_eq!(best_with_repeat_penalty(&logits, &[], 1.15), Some((1, 3.0)));
+        assert_eq!(best_with_repeat_penalty(&logits, &[1], 1.0), Some((1, 3.0)));
+        assert_eq!(
+            best_with_repeat_penalty(&logits, &[1], 1.15),
+            Some((2, 3.0))
+        );
+        let chosen = best_with_repeat_penalty(&logits, &[1, 2], 1.15).unwrap();
+        assert_eq!(chosen.0, 3);
+        assert!((chosen.1 - 2.8).abs() < 1e-6);
+
+        let neg_logits = [-1.0, -1.1];
+        let neg_chosen = best_with_repeat_penalty(&neg_logits, &[0], 1.2).unwrap();
+        assert_eq!(neg_chosen.0, 1);
+
+        let mut padded = vec![1];
+        padded.extend(std::iter::repeat_n(99, 64));
+        assert_eq!(
+            best_with_repeat_penalty(&logits, &padded, 1.15),
+            Some((1, 3.0))
         );
     }
 }
