@@ -47,7 +47,7 @@ pub fn compile_provenance_gbnf_with_state(
     let candidate_reads = select_reads(catalog);
     let has_find = !candidate_reads.is_empty();
     let mut find_by_kind = BTreeMap::new();
-    let mut typed_refs = BTreeSet::new();
+    let mut typed_refs: BTreeMap<(String, usize), Vec<String>> = BTreeMap::new();
 
     if has_find {
         let mut find_alts = Vec::new();
@@ -306,12 +306,11 @@ pub fn compile_provenance_gbnf_with_state(
         }
     }
 
-    for (kind, step) in typed_refs {
-        let refs = handles.entity_atoms_for(Some(&kind), step);
+    for ((tag, step), refs) in typed_refs {
         if !refs.is_empty() {
-            let atom_rule = format!("entity-atom-{kind}-{step}");
+            let atom_rule = format!("entity-atom-{tag}-{step}");
             rules.push(format!("{atom_rule} ::= {}", alt_literals(&refs)));
-            let list_rule = format!("entity-ref-{kind}-{step}");
+            let list_rule = format!("entity-ref-{tag}-{step}");
             rules.push(format!(
                 "{list_rule} ::= {atom_rule} | \"[\" {atom_rule} (\",\" \" \"? {atom_rule})* \"]\""
             ));
@@ -347,7 +346,7 @@ pub fn compile_provenance_gbnf_with_state(
 
 struct RefRegistry<'a> {
     find_by_kind: &'a BTreeMap<String, String>,
-    typed_refs: &'a mut BTreeSet<(String, usize)>,
+    typed_refs: &'a mut BTreeMap<(String, usize), Vec<String>>,
 }
 
 struct LiveHandles {
@@ -438,18 +437,19 @@ impl LiveHandles {
         atoms
     }
 
-    fn entity_atoms_for(&self, expected_kind: Option<&str>, step: usize) -> Vec<String> {
-        let Some(kind) = expected_kind else {
-            return self.entity_atoms(step);
-        };
+    fn entity_atoms_for_op(&self, op_or_kind: &str, field: &str, step: usize) -> Vec<String> {
         let mut atoms = Vec::new();
         for (h, e_kind) in &self.entities {
-            if kind_matches(e_kind, kind) {
+            if crate::ir::reference_accepts_op(op_or_kind, field, e_kind) {
                 atoms.push(h.clone());
             }
         }
         for (h, c_kinds) in &self.ambiguous {
-            if c_kinds.is_empty() || c_kinds.iter().any(|k| kind_matches(k, kind)) {
+            if c_kinds.is_empty()
+                || c_kinds
+                    .iter()
+                    .any(|k| crate::ir::reference_accepts_op(op_or_kind, field, k))
+            {
                 atoms.push(h.clone());
             }
         }
@@ -463,13 +463,6 @@ impl LiveHandles {
     }
 }
 
-fn kind_matches(actual: &str, expected: &str) -> bool {
-    actual.is_empty()
-        || actual == expected
-        || (actual == "txn" && expected == "transaction")
-        || (actual == "transaction" && expected == "txn")
-}
-
 fn select_actions<'a>(catalog: &'a CatalogManifest, _state: &SessionState) -> Vec<&'a ActionCard> {
     catalog.actions.iter().collect()
 }
@@ -478,40 +471,60 @@ fn select_reads(catalog: &CatalogManifest) -> Vec<&ReadCard> {
     catalog.reads.iter().collect()
 }
 
-fn foreign_key_entity_kind(field_name: &str) -> Option<&'static str> {
-    match field_name {
-        "account_id" => Some("account"),
-        "category_id" => Some("category"),
-        "person_id" | "guests" | "people" | "related_id" => Some("person"),
-        "place_id" => Some("place"),
-        "note_id" => Some("note"),
-        "photo_id" => Some("photo"),
-        "notebook_id" => Some("notebook"),
-        "folder_id" => Some("folder"),
-        "list_id" => Some("list"),
-        "calendar_id" => Some("calendar"),
+fn typed_ref_tag(op_or_kind: &str, field_name: &str) -> Option<&'static str> {
+    let kinds = find_kinds_for_op_field(op_or_kind, field_name);
+    match kinds {
+        [] => None,
+        [single] => Some(single),
+        ["list", "task"] => Some("task-parent"),
         _ => None,
     }
 }
 
-fn expected_entity_kind<'a>(op: &'a str, field_name: &str) -> Option<&'a str> {
-    if let Some(kind) = foreign_key_entity_kind(field_name) {
-        return Some(kind);
-    }
-    match (op, field_name) {
-        ("task.add", "parent_id") | ("task.reopen", "next_id") => Some("task"),
-        ("category.add", "parent_id") => Some("category"),
-        ("transaction.link_transfer", "other_id") => Some("transaction"),
-        ("person.merge", "from") => Some("person"),
-        ("place.merge", "from") => Some("place"),
-        (_, "id") => match op.split_once('.').map(|(prefix, _)| prefix) {
-            Some(
-                k @ ("task" | "event" | "note" | "document" | "person" | "place" | "photo"
-                | "album" | "account" | "transaction" | "rule" | "workout"),
-            ) => Some(k),
-            _ => None,
+fn find_kinds_for_op_field(op_or_kind: &str, field_name: &str) -> &'static [&'static str] {
+    let op_kind = op_or_kind.split('.').next().unwrap_or(op_or_kind);
+    match (op_kind, field_name) {
+        ("task", "parent_id") => &["list", "task"],
+        ("task", "next_id") => &["task"],
+        ("category", "parent_id") => &["category"],
+        ("transaction" | "txn", "other_id") => &["transaction"],
+        ("person", "from") => &["person"],
+        ("place", "from") => &["place"],
+        _ => match field_name {
+            "account_id" | "from_account_id" | "to_account_id" => &["account"],
+            "category_id" => &["category"],
+            "person_id" | "people" | "target" | "guests" | "related_id" => &["person"],
+            "place_id" => &["place"],
+            "note_id" => &["note"],
+            "photo_id" => &["photo"],
+            "notebook_id" => &["notebook"],
+            "folder_id" => &["folder"],
+            "list_id" => &["list"],
+            "album_id" => &["album"],
+            "calendar_id" => &["calendar"],
+            "parent_id" => match op_kind {
+                "note" => &["notebook"],
+                "document" => &["folder"],
+                "event" => &["calendar"],
+                _ => &[],
+            },
+            "id" if !matches!(op_kind, "entity" | "tag" | "flag") => match op_kind {
+                "task" => &["task"],
+                "event" => &["event"],
+                "note" => &["note"],
+                "document" => &["document"],
+                "person" => &["person"],
+                "place" => &["place"],
+                "photo" => &["photo"],
+                "album" => &["album"],
+                "account" => &["account"],
+                "transaction" | "txn" => &["transaction"],
+                "rule" => &["rule"],
+                "workout" => &["workout"],
+                _ => &[],
+            },
+            _ => &[],
         },
-        _ => None,
     }
 }
 
@@ -530,9 +543,7 @@ fn step1_child_entities_available(
                 f.name.as_str(),
                 "id" | "entity_id" | "point_id" | "date_id" | "from"
             )
-            && handles
-                .entity_atoms_for(expected_entity_kind(&card.op, &f.name), 0)
-                .is_empty()
+            && handles.entity_atoms_for_op(&card.op, &f.name, 0).is_empty()
         {
             return false;
         }
@@ -563,9 +574,8 @@ fn build_action_rule(
 ) -> String {
     let mut slots: Vec<(&FieldCard, String)> = Vec::new();
     for field in &card.fields {
-        let exp_kind = expected_entity_kind(&card.op, &field.name);
         if let Some(val_expr) =
-            field_value_gbnf(field, handles, step, allow_find, enums, exp_kind, refs)
+            field_value_gbnf(&card.op, field, handles, step, allow_find, enums, refs)
         {
             slots.push((
                 field,
@@ -577,12 +587,9 @@ fn build_action_rule(
         return format!("{rule_name} ::= \"{}()\"", gbnf_escape(&card.op));
     }
 
-    let id_kind = slots
-        .iter()
-        .find(|(f, _)| f.required && f.name == "id")
-        .and_then(|(f, _)| expected_entity_kind(&card.op, &f.name));
+    let has_required_id = slots.iter().any(|(f, _)| f.required && f.name == "id");
     let has_concrete_ref = step > 0
-        || !handles.entity_atoms_for(id_kind, step).is_empty()
+        || (has_required_id && !handles.entity_atoms_for_op(&card.op, "id", step).is_empty())
         || (allow_find && !handles.sets.is_empty());
     let anchor_idx = has_concrete_ref
         .then(|| slots.iter().position(|(f, _)| f.required && f.name == "id"))
@@ -643,10 +650,8 @@ fn build_find_rule(
             }
             continue;
         }
-        let exp_kind = (field.name == "id")
-            .then_some(card.kind.as_str())
-            .or_else(|| foreign_key_entity_kind(&field.name));
-        if let Some(val_expr) = field_value_gbnf(field, handles, 0, false, enums, exp_kind, refs) {
+        if let Some(val_expr) = field_value_gbnf(&card.kind, field, handles, 0, false, enums, refs)
+        {
             slot_exprs.push(format!("\"{}=\" {val_expr}", gbnf_escape(&field.name)));
         }
     }
@@ -662,12 +667,12 @@ fn build_find_rule(
 }
 
 fn field_value_gbnf(
+    op_or_kind: &str,
     field: &FieldCard,
     handles: &LiveHandles,
     step: usize,
     allow_find: bool,
     enums: &mut EnumPool,
-    expected_kind: Option<&str>,
     refs: &mut RefRegistry<'_>,
 ) -> Option<String> {
     match &field.field_type {
@@ -704,10 +709,13 @@ fn field_value_gbnf(
         }
         FieldType::EntityRef => {
             let mut alts = Vec::new();
-            if !handles.entity_atoms_for(expected_kind, step).is_empty() {
-                if let Some(kind) = expected_kind {
-                    refs.typed_refs.insert((kind.to_owned(), step));
-                    alts.push(format!("entity-ref-{kind}-{step}"));
+            let atoms = handles.entity_atoms_for_op(op_or_kind, &field.name, step);
+            if !atoms.is_empty() {
+                if let Some(tag) = typed_ref_tag(op_or_kind, &field.name) {
+                    refs.typed_refs
+                        .entry((tag.to_owned(), step))
+                        .or_insert(atoms);
+                    alts.push(format!("entity-ref-{tag}-{step}"));
                 } else {
                     alts.push(format!("entity-ref-{step}"));
                 }
@@ -716,10 +724,17 @@ fn field_value_gbnf(
                 alts.push("set-handle".to_owned());
             }
             if allow_find {
-                let find_rule = expected_kind
-                    .and_then(|kind| refs.find_by_kind.get(kind).cloned())
-                    .unwrap_or_else(|| "find-expr".to_owned());
-                alts.push(find_rule);
+                let target_finds: Vec<&String> = find_kinds_for_op_field(op_or_kind, &field.name)
+                    .iter()
+                    .filter_map(|k| refs.find_by_kind.get(*k))
+                    .collect();
+                if target_finds.is_empty() {
+                    alts.push("find-expr".to_owned());
+                } else {
+                    for rule in target_finds {
+                        alts.push(rule.clone());
+                    }
+                }
             }
             if alts.is_empty() {
                 None
@@ -1143,5 +1158,60 @@ mod tests {
         assert!(!num_set_line.contains("\"@s1\""));
         assert!(gbnf.contains("calc-call ::= \"calc(\" calc-num-src"));
         assert!(gbnf.contains("\"calc(\" calc-src \", count)\""));
+    }
+
+    #[test]
+    fn task_add_parent_id_accepts_list_handle_in_gbnf() {
+        let catalog = compiled_manifest();
+        let mut state = SessionState::default();
+        state.push_salient(EntityHandle {
+            handle: "@e1".to_owned(),
+            kind: "list".to_owned(),
+            entity_id: "l1".to_owned(),
+            title: "Groceries".to_owned(),
+            exact: true,
+            last_committed: false,
+            deleted: false,
+        });
+        let grounded = PreGrounder::new().ground_with_catalog(
+            "Add milk and eggs to my Groceries list",
+            &[],
+            &state,
+            catalog,
+            &[],
+            None,
+            "UTC",
+            Some("2026-12-15T10:00"),
+        );
+        let gbnf = compile_provenance_gbnf_with_state(&grounded, catalog, &state);
+        let task_add_idx = catalog
+            .actions
+            .iter()
+            .position(|a| a.op == "task.add")
+            .expect("task.add");
+        let task_add_rule = gbnf
+            .lines()
+            .find(|l| l.starts_with(&format!("do-s1-{task_add_idx} ::= ")))
+            .expect("task.add step1");
+        assert!(
+            task_add_rule.contains("\"parent_id=\" entity-ref-task-parent-0"),
+            "{task_add_rule}"
+        );
+        assert!(
+            gbnf.contains("entity-atom-task-parent-0 ::= \"@e1\""),
+            "{gbnf}"
+        );
+        for line in gbnf.lines() {
+            if let Some((lhs, _)) = line.split_once("::=") {
+                let name = lhs.trim();
+                assert!(
+                    !name.is_empty()
+                        && name
+                            .bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
+                    "invalid GBNF rule identifier {name:?} in line: {line}"
+                );
+            }
+        }
     }
 }

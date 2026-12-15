@@ -1029,21 +1029,18 @@ impl Backend for Session<'_> {
     }
 
     fn sample(&mut self, need_probs: bool) -> Result<SampleResult<LlamaToken>, ModelError> {
-        const CHAT_REPEAT_PENALTY: f32 = 1.15;
         let logits = self.warm.context.get_logits();
-
         let Some(grammar) = self.grammar.as_mut() else {
-            let (tok, raw_score) = sampling::best_with_repeat_penalty(
-                logits,
-                &self.recent_tokens,
-                CHAT_REPEAT_PENALTY,
-            )
-            .map(|(id, score)| {
-                let raw = logits.get(id).copied().unwrap_or(score);
-                (LlamaToken::new(i32::try_from(id).unwrap_or(i32::MAX)), raw)
-            })
-            .unwrap_or_else(|| best_of(logits));
-            if self.recent_tokens.len() >= 64 {
+            let (tok, raw_score) =
+                sampling::best_without_ngram_repeat(logits, &self.recent_tokens, 4)
+                    .map(|(id, score)| {
+                        (
+                            LlamaToken::new(i32::try_from(id).unwrap_or(i32::MAX)),
+                            score,
+                        )
+                    })
+                    .unwrap_or_else(|| best_of(logits));
+            if self.recent_tokens.len() >= 512 {
                 self.recent_tokens.remove(0);
             }
             self.recent_tokens.push(tok.0);

@@ -913,30 +913,54 @@ pub(crate) fn substitute_handle(
 }
 
 pub(crate) fn reference_accepts(kind: &str, field: &str, candidate: &str) -> bool {
-    let expected = match field {
-        "account_id" | "from_account_id" | "to_account_id" => "account",
-        "category_id" => "category",
-        "person_id" | "people" | "target" => "person",
-        "calendar_id" => "calendar",
-        "list_id" => "list",
-        "notebook_id" => "notebook",
-        "folder_id" => "folder",
-        "album_id" => "album",
-        "parent_id" => match kind {
-            "task" if candidate == "task" => return true,
-            "task" => "list",
-            "note" => "notebook",
-            "document" => "folder",
-            "event" => "calendar",
+    reference_accepts_op(kind, field, candidate)
+}
+
+pub(crate) fn reference_accepts_op(op: &str, field: &str, candidate: &str) -> bool {
+    if candidate.is_empty() {
+        return true;
+    }
+    let op_kind = op.split('.').next().unwrap_or(op);
+    let expected = match (op_kind, field) {
+        ("task", "parent_id") => return matches!(candidate, "task" | "list" | "task_list"),
+        ("task", "next_id") => "task",
+        ("category", "parent_id") => "category",
+        ("transaction" | "txn", "other_id") => return matches!(candidate, "transaction" | "txn"),
+        ("person", "from") => "person",
+        ("place", "from") => "place",
+        _ => match field {
+            "account_id" | "from_account_id" | "to_account_id" => "account",
+            "category_id" => "category",
+            "person_id" | "people" | "target" | "guests" | "related_id" => "person",
+            "place_id" => "place",
+            "note_id" => "note",
+            "photo_id" => "photo",
+            "calendar_id" => "calendar",
+            "list_id" => "list",
+            "notebook_id" => "notebook",
+            "folder_id" => "folder",
+            "album_id" => "album",
+            "parent_id" => match op_kind {
+                "note" => "notebook",
+                "document" => "folder",
+                "event" => "calendar",
+                _ => return true,
+            },
+            "id" if !matches!(op_kind, "entity" | "tag" | "flag") => match op_kind {
+                k @ ("task" | "event" | "note" | "document" | "person" | "place" | "photo"
+                | "album" | "account" | "transaction" | "txn" | "rule" | "workout") => k,
+                _ => return true,
+            },
             _ => return true,
         },
-        "id" if !matches!(kind, "entity" | "tag" | "flag") => kind,
-        _ => return true,
     };
     candidate == expected
         || matches!(
             (expected, candidate),
-            ("transaction", "txn") | ("list", "task_list") | ("task_list", "list")
+            ("transaction", "txn")
+                | ("txn", "transaction")
+                | ("list", "task_list")
+                | ("task_list", "list")
         )
 }
 

@@ -933,7 +933,7 @@ fn run_chat_splits_open_vs_grounded_prompts_and_uses_native_chatml_history() {
     assert!(
         open_chat_req
             .static_prefix
-            .contains("never invent real-time weather")
+            .contains("no live internet access for current weather")
     );
     assert!(
         !open_chat_req

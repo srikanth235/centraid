@@ -117,6 +117,9 @@ impl Said {
         };
         let s_local = self.local_iso(starts)?;
         let e_local = self.local_iso(end_raw)?;
+        if s_local == e_local {
+            return self.when(starts);
+        }
         if s_local.get(..10) == e_local.get(..10)
             && let (Some(s_t), Some(e_t)) = (s_local.get(11..16), e_local.get(11..16))
         {
@@ -418,6 +421,10 @@ mod tests {
         assert_eq!(
             said.event_span("2026-12-18T15:00", Some("2026-12-18T16:00")),
             Some("Fri 18 Dec 15:00–16:00".to_owned())
+        );
+        assert_eq!(
+            said.event_span("2026-12-15", Some("2026-12-15")),
+            Some("today".to_owned())
         );
         assert_eq!(
             Said::human_rule("FREQ=WEEKLY;BYDAY=MO"),

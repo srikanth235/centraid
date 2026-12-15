@@ -593,7 +593,10 @@ fn finding_nothing_not_understanding_and_failing_each_say_so() {
     let _ = phone.open();
     let shown = phone.facts(wire::AssistNetwork::Wifi).expect("ready");
     let nothing = phone.ask(&shown, "When did I last see the plumber?");
-    assert_eq!(answer(&nothing).text, "Nothing in your vault answers that.");
+    assert_eq!(
+        answer(&nothing).text,
+        "No matching events for \"plumber\" found in Calendar."
+    );
 
     let unclear = phone.ask(&nothing, "What is the weather?");
     let said = answer(&unclear);

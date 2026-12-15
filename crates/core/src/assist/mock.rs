@@ -5,7 +5,7 @@
 //! | The question holds | The turn |
 //! | --- | --- |
 //! | `remind me to <x>` | proposes a reminder titled `<x>` (a change card) |
-//! | `plumber` | a read that matches no row ("Nothing in your vault answers that.") |
+//! | `plumber` | a read that matches no row ("No matching events for \"plumber\" found in Calendar.") |
 //! | `due` | a read of the reminders |
 //! | `weather` | a route no one can read ("I didn’t understand that.") |
 //! | `break the model` | a model failure ("Didn’t finish.") |

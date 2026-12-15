@@ -4,7 +4,7 @@ use centraid_domain::action::slot_prompt;
 
 use crate::escape;
 use crate::grammar::compile_provenance_gbnf_with_state;
-use crate::ground::{CeixHit, GroundedTurn, PreGrounder, ScreenFocus};
+use crate::ground::{CeixHit, GroundedTurn, PreGrounder, ScreenFocus, ValueKind};
 use crate::ir::{
     ActCall, AstGuard, AstGuardError, CalcSource, ChatSource, Handle, IntentIr, ParsedTurn,
     QueryCall, ResolvedWrite, SlotValue, build_proposal_fields, editor_route_for_op, parse_ir,
@@ -16,6 +16,8 @@ use crate::model::{
 };
 use crate::result::{CARD_CAP, Card, Chip, ChipKind, Guide};
 use crate::state::{EntityHandle, Proposal, SessionState, WorkingSet, static_system_prefix};
+
+pub use crate::state::TurnTrace;
 
 /// What a read that matches nothing says, in the live chat and in the saved one.
 pub const NOTHING_FOUND: &str = "Nothing in your vault answers that.";
@@ -110,6 +112,18 @@ pub trait VaultDoor: Send + Sync {
         None
     }
 
+    fn full_record_text(&self, kind: &str, id: &str) -> Option<String> {
+        if kind == "note" {
+            self.note_body(id)
+        } else {
+            None
+        }
+    }
+
+    fn trashed_match(&self, _kind: &str, _query: &str) -> Option<String> {
+        None
+    }
+
     /// Obtains permitted index hits and current focus for this turn.
     ///
     /// # Errors
@@ -197,10 +211,17 @@ impl TurnEngine {
         if cancel.is_cancelled() {
             return Err(ModelError::Cancelled);
         }
-        if let TurnOutcome::Answered { text, chips, .. } = &outcome {
-            staged.active_page = offered_page(chips);
-            staged.record_turn(user_text, text);
-            *state = staged;
+        let trace = staged.last_trace.take();
+        match &outcome {
+            TurnOutcome::Answered { text, chips, .. } => {
+                staged.active_page = offered_page(chips);
+                staged.record_turn(user_text, text);
+                staged.last_trace = trace;
+                *state = staged;
+            }
+            TurnOutcome::Refused { .. } => {
+                state.last_trace = trace;
+            }
         }
         Ok(outcome)
     }
@@ -218,6 +239,7 @@ impl TurnEngine {
         cancel: CancelFlag,
         on_event: &mut dyn FnMut(TurnEvent),
     ) -> Result<TurnOutcome, ModelError> {
+        let mut trace = TurnTrace::default();
         if cancel.is_cancelled() {
             return Err(ModelError::Cancelled);
         }
@@ -246,15 +268,24 @@ impl TurnEngine {
             && vision.is_none()
             && let Some(guide_id) = classify_locker_secret_request(user_text)
         {
-            return Ok(self.locker_guide_outcome(guide_id));
+            trace.selected_ir = Some(format!("open(\"{guide_id}\")"));
+            trace.guard_status = Some("locker_boundary".to_owned());
+            let outcome = self.locker_guide_outcome(guide_id);
+            finalize_trace(&mut trace, &outcome, None);
+            record_trace(state, trace);
+            return Ok(outcome);
         }
         let (hits, focus) = match door.grounding(user_text, state) {
             Ok(context) => context,
             Err(detail) => {
-                return Ok(TurnOutcome::Refused {
+                let outcome = TurnOutcome::Refused {
                     reason: "grounding_failed".to_owned(),
                     detail,
-                });
+                };
+                trace.guard_status = Some("grounding_failed".to_owned());
+                finalize_trace(&mut trace, &outcome, None);
+                record_trace(state, trace);
+                return Ok(outcome);
             }
         };
         if cancel.is_cancelled() {
@@ -281,6 +312,22 @@ impl TurnEngine {
         if cancel.is_cancelled() {
             return Err(ModelError::Cancelled);
         }
+        trace.grounded_values = grounded
+            .values
+            .iter()
+            .map(|v| format!("{}={} ({})", v.handle, v.normalized, v.raw))
+            .collect();
+        trace.grounded_entities = grounded
+            .entities
+            .iter()
+            .map(|e| format!("{}:{}:{}", e.handle, e.kind, e.title))
+            .collect();
+        trace.focus_entity = state
+            .focus_entity
+            .as_ref()
+            .filter(|f| !f.deleted)
+            .map(|f| format!("{}:{}:{}", f.handle, f.kind, f.title));
+
         if is_pagination_followup(user_text)
             && let Some(set) = active_page_set(state)
         {
@@ -289,13 +336,19 @@ impl TurnEngine {
             filters.insert("dir".to_owned(), SlotValue::Enum("next".to_owned()));
             let query = QueryCall {
                 kind: "page".to_owned(),
-                within: Some(Handle::Set(set_handle)),
+                within: Some(Handle::Set(set_handle.clone())),
                 exclude: Vec::new(),
                 filters,
                 aggregate: None,
                 page: Some(CARD_CAP as u32),
             };
-            return Ok(self.run_query(&query, door, state, tz, on_event));
+            let page_expr = format!("more({set_handle})");
+            trace.selected_ir = Some(page_expr.clone());
+            trace.guard_status = Some("pagination_followup".to_owned());
+            let outcome = self.run_query(&query, door, state, tz, on_event);
+            finalize_trace(&mut trace, &outcome, Some(page_expr));
+            record_trace(state, trace);
+            return Ok(outcome);
         }
         state.set_visible_entities(grounded.entities.clone());
         let grammar = compile_provenance_gbnf_with_state(&grounded, &self.catalog, state);
@@ -329,6 +382,13 @@ impl TurnEngine {
         if cancel.is_cancelled() {
             return Err(ModelError::Cancelled);
         }
+        trace.raw_primary_ir = generations.first().map(|g| g.text.trim().to_owned());
+        trace.primary_prob_bps = generations
+            .first()
+            .and_then(|g| g.decision_prob)
+            .map(prob_to_bps);
+        trace.raw_alternate_ir = generations.get(1).map(|g| g.text.trim().to_owned());
+
         let mut candidates = Vec::new();
         let mut diagnostic = String::new();
         for generation in generations {
@@ -340,22 +400,33 @@ impl TurnEngine {
             }
         }
         if candidates.is_empty() {
-            return Ok(TurnOutcome::Refused {
+            trace.guard_status = Some("unparsable".to_owned());
+            let outcome = TurnOutcome::Refused {
                 reason: "unparsable".to_owned(),
                 detail: diagnostic,
-            });
+            };
+            finalize_trace(&mut trace, &outcome, None);
+            record_trace(state, trace);
+            return Ok(outcome);
         }
         let best = AstGuard::pick_best_beam(&candidates, &grounded).unwrap_or(0);
         let chosen = candidates.swap_remove(best).0;
+        trace.selected_ir = Some(chosen.raw.clone());
 
         if let Err(err) = AstGuard::check(&chosen.ir) {
-            if matches!(err, AstGuardError::LockerBoundary { .. }) {
-                return Ok(self.locker_wall_outcome());
-            }
-            return Ok(TurnOutcome::Refused {
-                reason: "ast_guard".to_owned(),
-                detail: err.to_string(),
-            });
+            let outcome = if matches!(err, AstGuardError::LockerBoundary { .. }) {
+                trace.guard_status = Some("locker_boundary".to_owned());
+                self.locker_wall_outcome()
+            } else {
+                trace.guard_status = Some("ast_guard_rejected".to_owned());
+                TurnOutcome::Refused {
+                    reason: "ast_guard".to_owned(),
+                    detail: err.to_string(),
+                }
+            };
+            finalize_trace(&mut trace, &outcome, None);
+            record_trace(state, trace);
+            return Ok(outcome);
         }
 
         if let Err(err) = AstGuard::check_provenance(&chosen.ir, &grounded, state) {
@@ -363,12 +434,22 @@ impl TurnEngine {
                 AstGuardError::DeletedEntity { .. } => "entity_deleted",
                 _ => "ast_guard",
             };
-            return Ok(TurnOutcome::Refused {
+            trace.guard_status = Some("provenance_rejected".to_owned());
+            let outcome = TurnOutcome::Refused {
                 reason: reason.to_owned(),
                 detail: err.to_string(),
-            });
+            };
+            finalize_trace(&mut trace, &outcome, None);
+            record_trace(state, trace);
+            return Ok(outcome);
         }
 
+        trace.guard_status = Some("passed".to_owned());
+        let ran_query = matches!(
+            &chosen.ir,
+            IntentIr::Find(_) | IntentIr::Calc(_) | IntentIr::More { .. }
+        ) || matches!(&chosen.ir, IntentIr::Chat(c) if c.source.is_some());
+        let is_more = matches!(&chosen.ir, IntentIr::More { .. });
         let next_focus = grounded.date_anchor(&chosen.ir);
         if cancel.is_cancelled() {
             return Err(ModelError::Cancelled);
@@ -388,6 +469,15 @@ impl TurnEngine {
         if let Some(date) = next_focus {
             state.date_focus = Some(date);
         }
+        let executed_query = if is_more {
+            trace.selected_ir.clone()
+        } else if ran_query {
+            state.last_query.as_ref().map(format_last_query)
+        } else {
+            None
+        };
+        finalize_trace(&mut trace, &outcome, executed_query);
+        record_trace(state, trace);
         Ok(outcome)
     }
 
@@ -675,6 +765,16 @@ impl TurnEngine {
     ) -> Result<TurnOutcome, ModelError> {
         match parsed.ir {
             IntentIr::Do(mut calls) => {
+                if calls.iter().any(|c| c.op == "touch.log") && is_external_send_request(user_text)
+                {
+                    return Ok(TurnOutcome::Answered {
+                        text: "Centraid runs privately on your phone and cannot send texts, emails, or external messages. I can help you draft the message or log a note of the conversation instead.".to_owned(),
+                        cards: Vec::new(),
+                        chips: Vec::new(),
+                        guide: None,
+                        pending: None,
+                    });
+                }
                 if let Some(pending) = &state.pending_proposal
                     && calls.len() == 1
                     && pending.calls.len() == 1
@@ -762,6 +862,9 @@ impl TurnEngine {
             }
             IntentIr::Find(mut query) => {
                 count_overdue_as_due(&mut query, grounded);
+                if query.kind == "photo" {
+                    decouple_photo_date_from_query(&mut query, grounded);
+                }
                 substitute_query_handles(&mut query, grounded, state);
                 if query.kind == "photo"
                     && !query.filters.contains_key("query")
@@ -819,45 +922,124 @@ impl TurnEngine {
                     }
                 }
                 let mut active_query = query;
-                let mut outcome = self.run_query(&active_query, door, state, tz, on_event);
-                if active_query.kind == "event"
-                    && matches!(
-                        &outcome,
-                        TurnOutcome::Answered { text, cards, .. }
-                            if cards.is_empty() && text == NOTHING_FOUND
-                    )
-                    && is_milestone_query(user_text)
-                {
-                    let mut person_filters = BTreeMap::new();
-                    if let Some(name) = extract_milestone_person(user_text) {
-                        person_filters.insert("query".to_owned(), SlotValue::Text(name));
-                    }
-                    let person_query = QueryCall {
-                        kind: "person".to_owned(),
-                        within: None,
-                        exclude: Vec::new(),
-                        filters: person_filters,
-                        aggregate: None,
-                        page: None,
+                let mut staged_events = Vec::new();
+                let mut outcome = self.run_query(&active_query, door, state, tz, &mut |ev| {
+                    staged_events.push(ev);
+                });
+                if active_query.kind == "event" && is_milestone_query(user_text) {
+                    let milestone_person = extract_milestone_person(user_text);
+                    let has_matching_card = match (&outcome, milestone_person.as_deref()) {
+                        (TurnOutcome::Answered { cards, .. }, Some(name)) => {
+                            cards.iter().any(|c| card_mentions_person(c, name))
+                        }
+                        (TurnOutcome::Answered { cards, .. }, None) => !cards.is_empty(),
+                        _ => true,
                     };
-                    if let TurnOutcome::Answered {
-                        text,
-                        cards,
-                        chips,
-                        guide,
-                        pending,
-                    } = self.run_query(&person_query, door, state, tz, on_event)
-                        && !cards.is_empty()
-                    {
-                        active_query = person_query;
-                        outcome = TurnOutcome::Answered {
-                            text: format!("No calendar event found; in People: {text}"),
+                    if !has_matching_card {
+                        let mut person_filters = BTreeMap::new();
+                        if let Some(ref name) = milestone_person {
+                            person_filters
+                                .insert("query".to_owned(), SlotValue::Text(name.clone()));
+                        }
+                        let person_query = QueryCall {
+                            kind: "person".to_owned(),
+                            within: None,
+                            exclude: Vec::new(),
+                            filters: person_filters,
+                            aggregate: None,
+                            page: None,
+                        };
+                        let mut probe_state = state.clone();
+                        let mut probe_events = Vec::new();
+                        if let TurnOutcome::Answered {
+                            text,
                             cards,
                             chips,
                             guide,
                             pending,
-                        };
+                        } =
+                            self.run_query(&person_query, door, &mut probe_state, tz, &mut |ev| {
+                                probe_events.push(ev);
+                            })
+                        {
+                            if !cards.is_empty() {
+                                *state = probe_state;
+                                active_query = person_query;
+                                staged_events = probe_events;
+                                let prefix = match &milestone_person {
+                                    Some(name) => {
+                                        format!("No calendar event found for {name}; in People: ")
+                                    }
+                                    None => "No calendar event found; in People: ".to_owned(),
+                                };
+                                outcome = TurnOutcome::Answered {
+                                    text: format!("{prefix}{text}"),
+                                    cards,
+                                    chips,
+                                    guide,
+                                    pending,
+                                };
+                            } else if let Some(ref name) = milestone_person {
+                                state.focus_entity = None;
+                                state.visible_ids.clear();
+                                staged_events.retain(|ev| !matches!(ev, TurnEvent::Cards(_)));
+                                outcome = TurnOutcome::Answered {
+                                    text: format!("No calendar event or contact found for {name}."),
+                                    cards: Vec::new(),
+                                    chips: Vec::new(),
+                                    guide: None,
+                                    pending: None,
+                                };
+                            }
+                        }
                     }
+                }
+                let should_probe_note = match &outcome {
+                    TurnOutcome::Answered { cards, .. } => match active_query.kind.as_str() {
+                        "list" => cards.is_empty(),
+                        "document" if !explicit_document_request(user_text) => {
+                            cards.is_empty()
+                                || cards.iter().all(|c| {
+                                    is_trivial_doc_text(
+                                        door.full_record_text("document", &c.id).as_deref(),
+                                        &c.title,
+                                    )
+                                })
+                        }
+                        _ => false,
+                    },
+                    TurnOutcome::Refused { .. } => false,
+                };
+                if should_probe_note
+                    && let TurnOutcome::Answered { cards, .. } = &outcome
+                    && let Some(term) = sibling_note_term(&active_query, cards)
+                {
+                    let mut note_filters = BTreeMap::new();
+                    note_filters.insert("query".to_owned(), SlotValue::Text(term));
+                    let note_query = QueryCall {
+                        kind: "note".to_owned(),
+                        within: None,
+                        exclude: Vec::new(),
+                        filters: note_filters,
+                        aggregate: None,
+                        page: None,
+                    };
+                    let mut probe_state = state.clone();
+                    let mut probe_events = Vec::new();
+                    let probe_outcome =
+                        self.run_query(&note_query, door, &mut probe_state, tz, &mut |ev| {
+                            probe_events.push(ev);
+                        });
+                    if matches!(&probe_outcome, TurnOutcome::Answered { cards, .. } if !cards.is_empty())
+                    {
+                        *state = probe_state;
+                        active_query = note_query;
+                        staged_events = probe_events;
+                        outcome = probe_outcome;
+                    }
+                }
+                for ev in staged_events {
+                    on_event(ev);
                 }
                 if matches!(&outcome, TurnOutcome::Answered { .. }) {
                     state.last_query = Some(snapshot_query(
@@ -910,6 +1092,9 @@ impl TurnEngine {
                     }
                     CalcSource::Find(mut inner) => {
                         count_overdue_as_due(&mut inner, grounded);
+                        if inner.kind == "photo" {
+                            decouple_photo_date_from_query(&mut inner, grounded);
+                        }
                         substitute_query_handles(&mut inner, grounded, state);
                         if is_date_only_followup(user_text, grounded)
                             && let Some(prev) = state.last_query.clone()
@@ -932,6 +1117,30 @@ impl TurnEngine {
                         }
                     }
                 };
+                if is_count
+                    && !asks_for_count(user_text)
+                    && let Handle::Set(ref h) = set_handle
+                    && let Some(ws) = state.working_set(h)
+                    && ws.total_count == 1
+                    && matches!(ws.kind.as_str(), "note" | "document")
+                {
+                    let chat_call = crate::ir::ChatCall {
+                        source: Some(crate::ir::ChatSource::Handle(set_handle)),
+                    };
+                    return self.run_chat(
+                        &chat_call,
+                        grounded,
+                        model,
+                        door,
+                        state,
+                        user_text,
+                        &grounded.ocr_lines,
+                        tz,
+                        vision,
+                        cancel,
+                        on_event,
+                    );
+                }
                 let mut filters = BTreeMap::new();
                 if let Some(field) = calc.field {
                     filters.insert("field".to_owned(), SlotValue::Enum(field));
@@ -1030,19 +1239,42 @@ impl TurnEngine {
                     pending: None,
                 })
             }
-            IntentIr::Chat(chat_call) => self.run_chat(
-                &chat_call,
-                grounded,
-                model,
-                door,
-                state,
-                user_text,
-                &grounded.ocr_lines,
-                tz,
-                vision,
-                cancel,
-                on_event,
-            ),
+            IntentIr::Chat(mut chat_call) => {
+                if chat_call.source.is_none() {
+                    if let Some(focus) = state.focus_entity.clone()
+                        && !focus.deleted
+                        && is_remaining_checklist_question(user_text)
+                    {
+                        let handle = if let Some(h) = state
+                            .salience_ring
+                            .iter()
+                            .find(|e| e.entity_id == focus.entity_id && !e.deleted)
+                            .map(|e| e.handle.clone())
+                        {
+                            h
+                        } else {
+                            state.push_salient(focus);
+                            "@e1".to_owned()
+                        };
+                        chat_call.source = Some(ChatSource::Handle(Handle::Entity(handle)));
+                    } else {
+                        state.focus_entity = None;
+                    }
+                }
+                self.run_chat(
+                    &chat_call,
+                    grounded,
+                    model,
+                    door,
+                    state,
+                    user_text,
+                    &grounded.ocr_lines,
+                    tz,
+                    vision,
+                    cancel,
+                    on_event,
+                )
+            }
         }
     }
 
@@ -1256,6 +1488,13 @@ impl TurnEngine {
                         deleted: false,
                     })
                     .collect();
+                if query.kind != "aggregate" {
+                    state.focus_entity = if total == 1 && result.cards.len() == 1 {
+                        visible.first().cloned()
+                    } else {
+                        None
+                    };
+                }
                 state.visible_ids = visible.iter().map(|ent| ent.entity_id.clone()).collect();
                 if !visible.is_empty() {
                     state.set_visible_entities(visible);
@@ -1286,9 +1525,13 @@ impl TurnEngine {
                         payload: set_handle,
                     });
                 }
-                let text = result
-                    .summary
-                    .unwrap_or_else(|| format_query_summary(query, &kind, total, &result.cards));
+                let text = result.summary.unwrap_or_else(|| {
+                    if total == 0 {
+                        format_empty_query_summary(query, &kind, door)
+                    } else {
+                        format_query_summary(query, &kind, total, &result.cards)
+                    }
+                });
                 TurnOutcome::Answered {
                     text,
                     cards: result.cards,
@@ -1319,8 +1562,9 @@ impl TurnEngine {
         cancel: CancelFlag,
         on_event: &mut dyn FnMut(TurnEvent),
     ) -> Result<TurnOutcome, ModelError> {
-        const GROUNDED_CHAT_PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist. Answer the member concisely using only the supplied vault records or image. Include concrete details such as times, locations, numbers, and unchecked items when present, and never invent extra lists or facts not in the records. If a requested detail is not in the supplied facts, say so briefly.\n<|im_end|>\n";
-        const OPEN_CHAT_PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist, a helpful, concise on-device assistant. Answer general questions, explain concepts, translate text, draft messages, or tell harmless jokes directly and naturally. When asked what you can help with, give one brief, non-repetitive list of capabilities and never repeat bullet points. You do not have live internet access, so never invent real-time weather, news, or prices, and do not ask for dates or locations to look them up.\n<|im_end|>\n";
+        const GROUNDED_CHAT_PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist. Answer the member concisely using only the supplied vault records or image. Include concrete details such as times, end times, locations, numbers, and unchecked items when present, and never invent extra lists or facts not in the records. For availability or schedule questions, check start and end times carefully for overlaps and answer yes or no first, citing any conflicting events. If a requested detail is not in the supplied facts, say so briefly.\n<|im_end|>\n";
+        const COMPOSE_CHAT_PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist. When the member asks you to draft, compose, rewrite, or translate text, produce the requested text directly and ready to use. Never ask the member to write or supply the message themselves, never claim you saved or sent it, and answer concisely with no preamble unless asked.\n<|im_end|>\n";
+        const OPEN_CHAT_PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist, a helpful, concise on-device assistant. Answer general questions, explain concepts, or tell harmless jokes directly and naturally. You work offline on this phone (Calendar, Reminders, Notes, Documents, People, Photos, Money, and Health) and have no live internet access for current weather, news, or prices.\n<|im_end|>\n";
         let mut dynamic = String::new();
         for turn in &state.recent_turns {
             dynamic.push_str("<|im_start|>user\n");
@@ -1361,6 +1605,9 @@ impl TurnEngine {
             Some(ChatSource::Find(inner)) => {
                 let mut query = inner.clone();
                 count_overdue_as_due(&mut query, grounded);
+                if query.kind == "photo" {
+                    decouple_photo_date_from_query(&mut query, grounded);
+                }
                 substitute_query_handles(&mut query, grounded, state);
                 match door.execute_scoped_query(&query, state, tz) {
                     Ok(res) => {
@@ -1386,20 +1633,42 @@ impl TurnEngine {
                     "Matching rows: {count}. Showing up to {CARD_CAP}.\n"
                 ));
             }
-            for card in rows.iter().take(CARD_CAP) {
+            let bounded_rows: Vec<&Card> = rows.iter().take(CARD_CAP).collect();
+            let single_full = bounded_rows.len() == 1 && !has_vision;
+            for card in &bounded_rows {
                 if matches!(card.entity.as_str(), "locker" | "locker_item") || card.app == "locker"
                 {
                     return Ok(self.locker_wall_outcome());
                 }
-                for field in [&card.title, &card.subtitle, &card.meta, &card.qualifier] {
-                    if !field.is_empty() {
-                        let bounded: String = field.chars().take(180).collect();
-                        dynamic.push_str(&escape::vault_text(&bounded));
-                        dynamic.push(' ');
+                if single_full
+                    && let Some(full) = door.full_record_text(&card.entity, &card.id)
+                    && !full.trim().is_empty()
+                {
+                    if !card.title.is_empty() && !full.trim_start().starts_with(card.title.as_str())
+                    {
+                        dynamic.push_str(&escape::vault_text(&card.title));
+                        dynamic.push('\n');
                     }
+                    let bounded: String = full.chars().take(3_000).collect();
+                    dynamic.push_str(&escape::vault_text(&bounded));
+                    for extra in [&card.meta, &card.qualifier] {
+                        if !extra.is_empty() && !full.contains(extra.as_str()) {
+                            dynamic.push(' ');
+                            dynamic.push_str(&escape::vault_text(extra));
+                        }
+                    }
+                    dynamic.push('\n');
+                } else {
+                    for field in [&card.title, &card.subtitle, &card.meta, &card.qualifier] {
+                        if !field.is_empty() {
+                            let bounded: String = field.chars().take(400).collect();
+                            dynamic.push_str(&escape::vault_text(&bounded));
+                            dynamic.push(' ');
+                        }
+                    }
+                    dynamic.push('\n');
                 }
-                dynamic.push('\n');
-                source_cards.push(card.clone());
+                source_cards.push((*card).clone());
             }
             true
         } else {
@@ -1423,6 +1692,8 @@ impl TurnEngine {
 
         let prefix = if has_context_cards || has_vision || !ocr.is_empty() {
             GROUNDED_CHAT_PREFIX
+        } else if is_compose_request(user_text) {
+            COMPOSE_CHAT_PREFIX
         } else {
             OPEN_CHAT_PREFIX
         };
@@ -1713,14 +1984,19 @@ fn format_query_summary(query: &QueryCall, kind: &str, total: u64, cards: &[Card
         return format!("Computed {agg} across {total} {label}.");
     }
     if total == 0 {
-        return NOTHING_FOUND.to_owned();
+        return format_scoped_empty_message(query, kind, None);
     }
     let label = kind_label(kind, total);
+    if query.kind == "page" && !cards.is_empty() {
+        let page_label = kind_label(kind, cards.len() as u64);
+        return format!("Showing {} more {page_label} ({total} total).", cards.len());
+    }
     if cards.is_empty() {
         return format!("Found {total} {label}.");
     }
     if total == 1 && cards[0].entity == "note" && cards[0].subtitle.contains('\n') {
-        return format!("Found 1 note: {}\n\n{}", cards[0].title, cards[0].subtitle);
+        let body = trim_truncated_note_preview(&cards[0].subtitle);
+        return format!("Found 1 note: {}\n\n{body}", cards[0].title);
     }
     let preview: Vec<String> = cards.iter().take(3).map(summarize_card).collect();
     if total == 1 {
@@ -2004,7 +2280,7 @@ fn remaining_checklist_reply(
         let mut saw_in_card = false;
         let full_note;
         let body = if card.entity == "note" && card.subtitle.chars().count() >= 512 {
-            let Some(note) = door.note_body(&card.id) else {
+            let Some(note) = door.full_record_text("note", &card.id) else {
                 return Some(
                     "I can only see part of the list. Open the note to see what’s left.".to_owned(),
                 );
@@ -2367,6 +2643,378 @@ fn is_pagination_followup(user_text: &str) -> bool {
             );
     }
     false
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn prob_to_bps(prob: f32) -> u16 {
+    if !prob.is_finite() {
+        return 0;
+    }
+    (prob.clamp(0.0, 1.0) * 10_000.0).round() as u16
+}
+
+fn format_last_query(q: &crate::state::LastQuery) -> String {
+    let mut parts = Vec::with_capacity(q.filters.len() + 1);
+    parts.push(q.kind.clone());
+    for (k, v) in &q.filters {
+        parts.push(format!("{k}={v:?}"));
+    }
+    let find_expr = format!("find({})", parts.join(", "));
+    if let Some(agg) = &q.aggregate {
+        if let Some(field) = &q.agg_field {
+            format!("calc({find_expr}, {agg}, {field})")
+        } else {
+            format!("calc({find_expr}, {agg})")
+        }
+    } else {
+        find_expr
+    }
+}
+
+fn record_trace(state: &mut SessionState, trace: TurnTrace) {
+    if std::env::var_os("CENTRAID_ASSIST_TRACE").is_some_and(|v| !v.is_empty() && v != "0")
+        && let Ok(json) = serde_json::to_string(&trace)
+    {
+        eprintln!("ASSIST_TRACE {json}");
+    }
+    state.last_trace = Some(trace);
+}
+
+fn finalize_trace(trace: &mut TurnTrace, outcome: &TurnOutcome, executed_query: Option<String>) {
+    if trace.executed_query.is_none() {
+        trace.executed_query = executed_query;
+    }
+    match outcome {
+        TurnOutcome::Answered { .. } => {
+            trace.outcome_kind = "answered".to_owned();
+        }
+        TurnOutcome::Refused { reason, detail } => {
+            trace.outcome_kind = "refused".to_owned();
+            trace.failure_reason = Some(reason.clone());
+            trace.failure_detail = Some(detail.clone());
+        }
+    }
+}
+
+fn collection_name(kind: &str) -> &'static str {
+    match kind {
+        "event" | "calendar" => "Calendar",
+        "task" | "reminder" => "Reminders",
+        "note" | "notebook" => "Notes",
+        "document" | "folder" => "Documents",
+        "person" => "People",
+        "photo" | "album" | "place" => "Photos",
+        "transaction" | "txn" | "account" | "budget" | "category" => "Money",
+        "workout" | "daily_figure" => "Health",
+        "list" | "task_list" => "Lists",
+        _ => "the vault",
+    }
+}
+
+fn format_empty_query_summary(query: &QueryCall, kind: &str, door: &dyn VaultDoor) -> String {
+    format_scoped_empty_message(query, kind, Some(door))
+}
+
+fn format_scoped_empty_message(
+    query: &QueryCall,
+    kind: &str,
+    door: Option<&dyn VaultDoor>,
+) -> String {
+    let collection = collection_name(kind);
+    let plural = kind_label(kind, 2);
+    let term = query
+        .filters
+        .get("query")
+        .or_else(|| query.filters.get("title"))
+        .or_else(|| query.filters.get("text"))
+        .and_then(|v| match v {
+            SlotValue::Text(s) | SlotValue::Enum(s) => {
+                let trimmed = s.trim();
+                (!trimmed.is_empty()).then_some(trimmed)
+            }
+            _ => None,
+        });
+    if let Some(term) = term {
+        if let Some(d) = door
+            && let Some(trashed) = d.trashed_match(kind, term)
+        {
+            return format!(
+                "No active {plural} matching \"{term}\" in {collection}. Found \"{trashed}\" in Trash."
+            );
+        }
+        return format!("No matching {plural} for \"{term}\" found in {collection}.");
+    }
+    format!("No matching {plural} found in {collection}.")
+}
+
+fn trim_truncated_note_preview(subtitle: &str) -> String {
+    if subtitle.chars().count() < 512 {
+        return subtitle.to_owned();
+    }
+    if let Some(pos) = subtitle.rfind('\n') {
+        let prefix = subtitle[..pos].trim_end();
+        if !prefix.is_empty() {
+            return format!("{prefix}\n… (open the note for the full text)");
+        }
+    }
+    format!(
+        "{}\n… (open the note for the full text)",
+        subtitle.trim_end()
+    )
+}
+
+fn strip_date_span(haystack: &str, raw: &str) -> Option<String> {
+    let raw_trimmed = raw.trim();
+    if raw_trimmed.is_empty() || !raw_trimmed.is_ascii() {
+        return None;
+    }
+    let raw_lower = raw_trimmed.to_ascii_lowercase();
+    let needle = raw_lower.as_bytes();
+    let bytes = haystack.as_bytes();
+    if needle.len() > bytes.len() {
+        return None;
+    }
+    for start in 0..=bytes.len() - needle.len() {
+        if !haystack.is_char_boundary(start) || !haystack.is_char_boundary(start + needle.len()) {
+            continue;
+        }
+        let end = start + needle.len();
+        if !bytes[start..end].eq_ignore_ascii_case(needle) {
+            continue;
+        }
+        let left_ok = start == 0
+            || haystack[..start]
+                .chars()
+                .next_back()
+                .is_some_and(|c| !c.is_alphanumeric());
+        let right_ok = end == haystack.len()
+            || haystack[end..]
+                .chars()
+                .next()
+                .is_some_and(|c| !c.is_alphanumeric());
+        if !left_ok || !right_ok {
+            continue;
+        }
+        let before = haystack[..start].trim_end();
+        let mut cut_start = before.len();
+        let before_low = before.to_ascii_lowercase();
+        for prep in [
+            "during", "before", "after", "since", "until", "from", "in", "on", "of",
+        ] {
+            if let Some(stem) = before_low.strip_suffix(prep)
+                && (stem.is_empty()
+                    || stem
+                        .chars()
+                        .next_back()
+                        .is_some_and(|c| !c.is_alphanumeric()))
+            {
+                cut_start = stem.len();
+                break;
+            }
+        }
+        let left = haystack[..cut_start]
+            .trim_end_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';'));
+        let right = haystack[end..]
+            .trim_start_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';'));
+        let combined = match (left.is_empty(), right.is_empty()) {
+            (true, true) => String::new(),
+            (false, true) => left.to_owned(),
+            (true, false) => right.to_owned(),
+            (false, false) => format!("{left} {right}"),
+        };
+        return Some(combined);
+    }
+    None
+}
+
+fn decouple_photo_date_from_query(query: &mut QueryCall, grounded: &GroundedTurn) {
+    if query.kind != "photo" {
+        return;
+    }
+    let dates: Vec<&crate::ground::ExtractedValue> = grounded
+        .values
+        .iter()
+        .filter(|v| v.kind == ValueKind::Date && !v.from_prior_reply)
+        .collect();
+    if dates.is_empty() {
+        return;
+    }
+    let mut matched_handle: Option<String> = None;
+    for key in ["query", "text", "title"] {
+        let Some(SlotValue::Text(current)) = query.filters.get(key) else {
+            continue;
+        };
+        let mut updated = current.clone();
+        let mut changed = false;
+        for dv in &dates {
+            if let Some(stripped) = strip_date_span(&updated, &dv.raw) {
+                updated = stripped;
+                changed = true;
+                if matched_handle.is_none() {
+                    matched_handle = Some(dv.handle.clone());
+                }
+            }
+        }
+        if changed {
+            if updated.trim().is_empty() {
+                query.filters.remove(key);
+            } else {
+                query
+                    .filters
+                    .insert(key.to_owned(), SlotValue::Text(updated));
+            }
+        }
+    }
+    if !query.filters.keys().any(|k| is_date_filter_key(k)) {
+        let handle = matched_handle.or_else(|| (dates.len() == 1).then(|| dates[0].handle.clone()));
+        if let Some(h) = handle {
+            query
+                .filters
+                .insert("taken".to_owned(), SlotValue::Handle(Handle::Date(h)));
+        }
+    }
+}
+
+fn card_mentions_person(card: &Card, person: &str) -> bool {
+    let target_words = normalized_words(person);
+    if target_words.is_empty() {
+        return false;
+    }
+    let haystack_words: Vec<String> = [&card.title, &card.subtitle, &card.meta, &card.qualifier]
+        .into_iter()
+        .flat_map(|s| normalized_words(s))
+        .collect();
+    target_words
+        .iter()
+        .all(|w| haystack_words.iter().any(|hw| hw == w))
+}
+
+fn explicit_document_request(user_text: &str) -> bool {
+    normalized_words(user_text).iter().any(|w| {
+        matches!(
+            w.as_str(),
+            "doc"
+                | "docs"
+                | "document"
+                | "documents"
+                | "pdf"
+                | "pdfs"
+                | "file"
+                | "files"
+                | "scan"
+                | "scans"
+                | "attachment"
+                | "attachments"
+                | "contract"
+                | "contracts"
+                | "receipt"
+                | "receipts"
+                | "invoice"
+                | "invoices"
+                | "passport"
+        )
+    })
+}
+
+fn is_trivial_doc_text(text: Option<&str>, title: &str) -> bool {
+    text.is_none_or(|t| {
+        let trimmed = t.trim();
+        trimmed.is_empty() || trimmed.eq_ignore_ascii_case(title.trim())
+    })
+}
+
+fn sibling_note_term(query: &QueryCall, cards: &[Card]) -> Option<String> {
+    if let Some(SlotValue::Text(t) | SlotValue::Enum(t)) = query
+        .filters
+        .get("query")
+        .or_else(|| query.filters.get("title"))
+    {
+        let trimmed = t.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_owned());
+        }
+    }
+    cards.first().and_then(|c| {
+        let trimmed = c.title.trim();
+        let stem = trimmed
+            .rsplit_once('.')
+            .filter(|(_, ext)| !ext.is_empty() && ext.len() <= 5)
+            .map_or(trimmed, |(base, _)| base.trim());
+        (!stem.is_empty()).then(|| stem.to_owned())
+    })
+}
+
+fn asks_for_count(user_text: &str) -> bool {
+    let lower = user_text.to_ascii_lowercase();
+    lower.contains("how many")
+        || lower.contains("count")
+        || lower.contains("number of")
+        || lower.contains("total number")
+}
+
+fn is_compose_request(user_text: &str) -> bool {
+    let words = normalized_words(user_text);
+    words.iter().any(|w| {
+        matches!(
+            w.as_str(),
+            "draft"
+                | "compose"
+                | "translate"
+                | "translation"
+                | "rewrite"
+                | "rephrase"
+                | "paraphrase"
+        )
+    }) || (words.iter().any(|w| w == "write")
+        && words.iter().any(|w| {
+            matches!(
+                w.as_str(),
+                "message"
+                    | "text"
+                    | "email"
+                    | "mail"
+                    | "note"
+                    | "letter"
+                    | "reply"
+                    | "apology"
+                    | "invite"
+                    | "invitation"
+                    | "thank"
+                    | "story"
+                    | "poem"
+            )
+        }))
+}
+
+fn is_external_send_request(user_text: &str) -> bool {
+    let words = normalized_words(user_text);
+    if words.is_empty() {
+        return false;
+    }
+    if matches!(
+        words.first().map(String::as_str),
+        Some("log" | "record" | "note" | "logged" | "recorded")
+    ) || words.iter().any(|w| {
+        matches!(
+            w.as_str(),
+            "remind" | "reminder" | "reminders" | "task" | "todo" | "logged" | "recorded"
+        )
+    }) {
+        return false;
+    }
+    let lower = user_text.to_ascii_lowercase();
+    if lower.contains("don't send") || lower.contains("do not send") {
+        return false;
+    }
+    words
+        .iter()
+        .any(|w| matches!(w.as_str(), "send" | "email" | "dm" | "whatsapp" | "sms"))
+        || matches!(
+            words.first().map(String::as_str),
+            Some("text" | "message" | "mail" | "reply")
+        )
+        || lower.contains("send a message")
+        || (lower.contains("text ") && words.iter().any(|w| w == "saying" || w == "that"))
 }
 
 #[cfg(test)]
@@ -3417,5 +4065,677 @@ mod tests {
             }
             other => panic!("unexpected outcome: {other:?}"),
         }
+    }
+
+    struct Beat1RouterModel {
+        routed_ir: &'static str,
+        prob: Option<f32>,
+        chat_reply: &'static str,
+        last_system: std::sync::Mutex<Option<String>>,
+        last_dynamic: std::sync::Mutex<Option<String>>,
+        chat_calls: AtomicUsize,
+    }
+
+    impl Beat1RouterModel {
+        fn new(routed_ir: &'static str) -> Self {
+            Self {
+                routed_ir,
+                prob: Some(0.95),
+                chat_reply: "ok",
+                last_system: std::sync::Mutex::new(None),
+                last_dynamic: std::sync::Mutex::new(None),
+                chat_calls: AtomicUsize::new(0),
+            }
+        }
+    }
+
+    impl Model for Beat1RouterModel {
+        fn generate(
+            &self,
+            req: &GenerateRequest,
+            _on_token: &mut dyn FnMut(&str),
+        ) -> Result<GenerateOutput, ModelError> {
+            match req.lora_mode {
+                LoraMode::On => Ok(GenerateOutput {
+                    text: self.routed_ir.to_owned(),
+                    decision_prob: self.prob,
+                    tokens_generated: 4,
+                }),
+                LoraMode::Off => {
+                    self.chat_calls.fetch_add(1, Ordering::SeqCst);
+                    *self.last_system.lock().unwrap() = Some(req.static_prefix.clone());
+                    *self.last_dynamic.lock().unwrap() = Some(req.dynamic_prompt.clone());
+                    Ok(GenerateOutput {
+                        text: self.chat_reply.to_owned(),
+                        decision_prob: None,
+                        tokens_generated: 4,
+                    })
+                }
+            }
+        }
+
+        fn has_vision(&self) -> bool {
+            false
+        }
+
+        fn has_adapter(&self) -> bool {
+            true
+        }
+    }
+
+    type QueryHandler = Box<dyn Fn(&QueryCall) -> Result<QueryResult, String> + Send + Sync>;
+
+    struct Beat1Door {
+        grounding_hits: Vec<CeixHit>,
+        query_fn: QueryHandler,
+        full_texts: BTreeMap<(String, String), String>,
+        trashed: BTreeMap<(String, String), String>,
+        cards_by_id: BTreeMap<String, Vec<Card>>,
+    }
+
+    impl Beat1Door {
+        fn empty(query_fn: QueryHandler) -> Self {
+            Self {
+                grounding_hits: Vec::new(),
+                query_fn,
+                full_texts: BTreeMap::new(),
+                trashed: BTreeMap::new(),
+                cards_by_id: BTreeMap::new(),
+            }
+        }
+    }
+
+    impl VaultDoor for Beat1Door {
+        fn dry_run_savepoint(&self, _: &[ActCall], _: &str) -> Result<SavepointPreview, String> {
+            unreachable!()
+        }
+
+        fn commit_pending(&self, _: &Proposal, _: &str) -> Result<CommitOutcome, String> {
+            unreachable!()
+        }
+
+        fn execute_query(&self, query: &QueryCall, _: &str) -> Result<QueryResult, String> {
+            (self.query_fn)(query)
+        }
+
+        fn grounding(
+            &self,
+            _: &str,
+            _: &SessionState,
+        ) -> Result<(Vec<CeixHit>, Option<ScreenFocus>), String> {
+            Ok((self.grounding_hits.clone(), None))
+        }
+
+        fn full_record_text(&self, kind: &str, id: &str) -> Option<String> {
+            self.full_texts
+                .get(&(kind.to_owned(), id.to_owned()))
+                .cloned()
+        }
+
+        fn trashed_match(&self, kind: &str, query: &str) -> Option<String> {
+            self.trashed
+                .get(&(kind.to_owned(), query.to_ascii_lowercase()))
+                .cloned()
+        }
+
+        fn grounded_cards(
+            &self,
+            context: &Handle,
+            state: &SessionState,
+            tz: &str,
+        ) -> Result<Vec<Card>, String> {
+            match context {
+                Handle::Entity(h) => {
+                    let ent = state
+                        .salience_ring
+                        .iter()
+                        .find(|e| e.handle == *h)
+                        .ok_or_else(|| "missing".to_owned())?;
+                    Ok(self
+                        .cards_by_id
+                        .get(&ent.entity_id)
+                        .cloned()
+                        .unwrap_or_default())
+                }
+                Handle::Set(h) => {
+                    let ws = state
+                        .working_set(h)
+                        .ok_or_else(|| "missing set".to_owned())?;
+                    Ok(self
+                        .cards_by_id
+                        .get(&ws.handle)
+                        .or_else(|| self.cards_by_id.get(&ws.kind))
+                        .cloned()
+                        .unwrap_or_default())
+                }
+                _ => {
+                    let _ = tz;
+                    Ok(Vec::new())
+                }
+            }
+        }
+
+        fn revalidate_entities(&self, _: &mut [EntityHandle]) {}
+    }
+
+    fn ws(kind: &str, total_count: u64) -> WorkingSet {
+        WorkingSet {
+            handle: String::new(),
+            kind: kind.to_owned(),
+            predicate: String::new(),
+            sort: String::new(),
+            total_count,
+            cursor: None,
+            entity_ids: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn external_send_boundary_blocks_touch_log_and_preserves_trace() {
+        let model = Beat1RouterModel::new("do(touch.log(person_id=@e1, summary=\"late\"))");
+        let mut door = Beat1Door::empty(Box::new(|_| unreachable!()));
+        door.grounding_hits.push(CeixHit {
+            kind: "person".to_owned(),
+            entity_id: "01900000-0000-7000-8000-0000000000a1".to_owned(),
+            title: "Ana".to_owned(),
+            exact: true,
+        });
+        let mut state = SessionState::default();
+        let out = TurnEngine::compiled()
+            .run_turn(
+                &model,
+                &door,
+                &mut state,
+                "Send Ana a message saying I'll be late",
+                &[],
+                None,
+                "UTC",
+                CancelFlag::new(),
+                &mut |_| {},
+            )
+            .expect("boundary turn succeeds");
+        match out {
+            TurnOutcome::Answered { text, pending, .. } => {
+                assert!(pending.is_none());
+                assert!(text.contains("cannot send texts"), "{text}");
+            }
+            other => panic!("unexpected outcome: {other:?}"),
+        }
+        let trace = state.last_trace.as_ref().expect("trace recorded");
+        assert_eq!(trace.outcome_kind, "answered");
+        assert_eq!(trace.guard_status.as_deref(), Some("passed"));
+    }
+
+    #[test]
+    fn decouple_photo_date_strips_date_and_sets_taken_filter() {
+        let model = Beat1RouterModel::new("find(photo, query=\"Goa in November 2026\")");
+        let seen_taken = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let seen_query = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let seen_taken_c = std::sync::Arc::clone(&seen_taken);
+        let seen_query_c = std::sync::Arc::clone(&seen_query);
+        let door = Beat1Door::empty(Box::new(move |q| {
+            *seen_taken_c.lock().unwrap() = q.filters.get("taken").cloned();
+            *seen_query_c.lock().unwrap() = q.filters.get("query").cloned();
+            Ok(QueryResult {
+                working_set: ws("photo", 1),
+                cards: vec![Card::new("photos", "photo", "p1", "Late light")],
+                has_more: false,
+                summary: None,
+                next_page_count: None,
+            })
+        }));
+        let mut state = SessionState::default();
+        let out = TurnEngine::compiled()
+            .run_turn(
+                &model,
+                &door,
+                &mut state,
+                "Show photos from Goa in November 2026",
+                &[],
+                None,
+                "Asia/Kolkata",
+                CancelFlag::new(),
+                &mut |_| {},
+            )
+            .expect("photo search succeeds");
+        assert!(matches!(out, TurnOutcome::Answered { .. }));
+        assert_eq!(
+            *seen_taken.lock().unwrap(),
+            Some(SlotValue::Text("2026-11".to_owned()))
+        );
+        assert_eq!(
+            *seen_query.lock().unwrap(),
+            Some(SlotValue::Text("Goa".to_owned()))
+        );
+        let trace = state.last_trace.as_ref().unwrap();
+        assert!(
+            trace
+                .executed_query
+                .as_deref()
+                .is_some_and(|s| s.contains("taken=\"2026-11\"") && s.contains("query=\"Goa\"")),
+            "{trace:?}"
+        );
+    }
+
+    #[test]
+    fn milestone_fallback_ignores_other_peoples_birthdays_and_queries_people() {
+        let model = Beat1RouterModel::new("find(event, query=\"birthday\")");
+        let door = Beat1Door::empty(Box::new(|q| {
+            if q.kind == "event" {
+                Ok(QueryResult {
+                    working_set: ws("event", 2),
+                    cards: vec![
+                        Card::new("calendar", "event", "ev1", "Ana's birthday"),
+                        Card::new("calendar", "event", "ev2", "Ada's birthday"),
+                    ],
+                    has_more: false,
+                    summary: None,
+                    next_page_count: None,
+                })
+            } else if q.kind == "person" {
+                assert_eq!(
+                    q.filters.get("query"),
+                    Some(&SlotValue::Text("Priya Nair".to_owned()))
+                );
+                Ok(QueryResult {
+                    working_set: ws("person", 1),
+                    cards: vec![Card::new("people", "person", "per1", "Priya Nair")],
+                    has_more: false,
+                    summary: None,
+                    next_page_count: None,
+                })
+            } else {
+                unreachable!()
+            }
+        }));
+        let mut state = SessionState::default();
+        let out = TurnEngine::compiled()
+            .run_turn(
+                &model,
+                &door,
+                &mut state,
+                "When is Priya Nair's birthday?",
+                &[],
+                None,
+                "UTC",
+                CancelFlag::new(),
+                &mut |_| {},
+            )
+            .expect("milestone fallback succeeds");
+        match out {
+            TurnOutcome::Answered { text, cards, .. } => {
+                assert!(
+                    text.starts_with("No calendar event found for Priya Nair; in People:"),
+                    "{text}"
+                );
+                assert_eq!(cards.len(), 1);
+                assert_eq!(cards[0].entity, "person");
+            }
+            other => panic!("unexpected outcome: {other:?}"),
+        }
+
+        let empty_door = Beat1Door::empty(Box::new(|q| {
+            if q.kind == "event" {
+                Ok(QueryResult {
+                    working_set: ws("event", 1),
+                    cards: vec![Card::new("calendar", "event", "ev1", "Ana's birthday")],
+                    has_more: false,
+                    summary: None,
+                    next_page_count: None,
+                })
+            } else {
+                Ok(QueryResult {
+                    working_set: ws("person", 0),
+                    cards: Vec::new(),
+                    has_more: false,
+                    summary: None,
+                    next_page_count: None,
+                })
+            }
+        }));
+        let mut state2 = SessionState::default();
+        let out2 = TurnEngine::compiled()
+            .run_turn(
+                &model,
+                &empty_door,
+                &mut state2,
+                "When is Priya Nair's birthday?",
+                &[],
+                None,
+                "UTC",
+                CancelFlag::new(),
+                &mut |_| {},
+            )
+            .expect("empty milestone fallback succeeds");
+        match out2 {
+            TurnOutcome::Answered { text, cards, .. } => {
+                assert_eq!(text, "No calendar event or contact found for Priya Nair.");
+                assert!(cards.is_empty());
+            }
+            other => panic!("unexpected outcome: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn sibling_note_probe_recovers_empty_document_and_empty_list_unless_explicit_doc() {
+        let model = Beat1RouterModel::new("find(document, query=\"packing list\")");
+        let door = Beat1Door::empty(Box::new(|q| match q.kind.as_str() {
+            "document" => Ok(QueryResult {
+                working_set: ws("document", 1),
+                cards: vec![Card::new("docs", "document", "doc1", "Packing list.txt")],
+                has_more: false,
+                summary: None,
+                next_page_count: None,
+            }),
+            "note" => Ok(QueryResult {
+                working_set: ws("note", 1),
+                cards: vec![Card::new("notes", "note", "note1", "Packing list")],
+                has_more: false,
+                summary: None,
+                next_page_count: None,
+            }),
+            _ => unreachable!(),
+        }));
+        let mut state = SessionState::default();
+        let out = TurnEngine::compiled()
+            .run_turn(
+                &model,
+                &door,
+                &mut state,
+                "Find my packing list",
+                &[],
+                None,
+                "UTC",
+                CancelFlag::new(),
+                &mut |_| {},
+            )
+            .expect("sibling probe succeeds");
+        match out {
+            TurnOutcome::Answered { cards, .. } => {
+                assert_eq!(cards.len(), 1);
+                assert_eq!(cards[0].entity, "note");
+                assert_eq!(
+                    state.focus_entity.as_ref().map(|e| e.entity_id.as_str()),
+                    Some("note1")
+                );
+            }
+            other => panic!("unexpected outcome: {other:?}"),
+        }
+
+        let model_doc = Beat1RouterModel::new("find(document, query=\"passport\")");
+        let doc_only = Beat1Door::empty(Box::new(|q| match q.kind.as_str() {
+            "document" => Ok(QueryResult {
+                working_set: ws("document", 0),
+                cards: Vec::new(),
+                has_more: false,
+                summary: None,
+                next_page_count: None,
+            }),
+            "note" => panic!("should not probe notes on explicit document request"),
+            _ => unreachable!(),
+        }));
+        let mut doc_state = SessionState::default();
+        let doc_out = TurnEngine::compiled()
+            .run_turn(
+                &model_doc,
+                &doc_only,
+                &mut doc_state,
+                "Find my passport scan",
+                &[],
+                None,
+                "UTC",
+                CancelFlag::new(),
+                &mut |_| {},
+            )
+            .expect("explicit doc stays scoped");
+        match doc_out {
+            TurnOutcome::Answered { text, .. } => {
+                assert!(text.contains("in Documents."), "{text}");
+            }
+            other => panic!("unexpected outcome: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn calc_count_on_single_note_redirects_to_grounded_chat_and_focus_carries_forward() {
+        let mut state = SessionState::default();
+        state.register_working_set(WorkingSet {
+            handle: "@s1".to_owned(),
+            kind: "note".to_owned(),
+            predicate: String::new(),
+            sort: String::new(),
+            total_count: 1,
+            cursor: None,
+            entity_ids: vec![[1; 16]],
+        });
+        let mut model = Beat1RouterModel::new("calc(@s1, count)");
+        model.chat_reply = "3% from January.";
+        let mut door = Beat1Door::empty(Box::new(|_| unreachable!()));
+        door.cards_by_id.insert(
+            "@s1".to_owned(),
+            vec![Card::new("notes", "note", "lease1", "Lease renewal")],
+        );
+        door.full_texts.insert(
+            ("note".to_owned(), "lease1".to_owned()),
+            "Rent goes up 3% from January.".to_owned(),
+        );
+        let out = TurnEngine::compiled()
+            .run_turn(
+                &model,
+                &door,
+                &mut state,
+                "How much will my rent increase?",
+                &[],
+                None,
+                "UTC",
+                CancelFlag::new(),
+                &mut |_| {},
+            )
+            .expect("single-note calc redirects cleanly");
+        match out {
+            TurnOutcome::Answered { text, cards, .. } => {
+                assert_eq!(text, "3% from January.");
+                assert_eq!(cards.len(), 1);
+            }
+            other => panic!("unexpected outcome: {other:?}"),
+        }
+        assert_eq!(model.chat_calls.load(Ordering::SeqCst), 1);
+        let dyn_prompt = model.last_dynamic.lock().unwrap().clone().unwrap();
+        assert!(
+            dyn_prompt.contains("Rent goes up 3% from January."),
+            "{dyn_prompt}"
+        );
+
+        // Now test FOCUS carrying forward into ungrounded chat() on a long checklist note.
+        let mut long_body = "- [x] Item\n".repeat(48);
+        long_body.push_str("- [ ] Sunscreen\n");
+        assert!(long_body.len() > 512);
+        let preview_sub: String = long_body.chars().take(512).collect();
+        let mut focus_door = Beat1Door::empty(Box::new(move |_| {
+            Ok(QueryResult {
+                working_set: ws("note", 1),
+                cards: vec![
+                    Card::new("notes", "note", "pack1", "Packing list")
+                        .subtitle(preview_sub.clone()),
+                ],
+                has_more: false,
+                summary: None,
+                next_page_count: None,
+            })
+        }));
+        focus_door.cards_by_id.insert(
+            "pack1".to_owned(),
+            vec![Card::new("notes", "note", "pack1", "Packing list").subtitle(long_body.clone())],
+        );
+        focus_door
+            .full_texts
+            .insert(("note".to_owned(), "pack1".to_owned()), long_body);
+
+        let mut focus_state = SessionState::default();
+        let read_model = Beat1RouterModel::new("find(note, query=\"packing list\")");
+        let first = TurnEngine::compiled()
+            .run_turn(
+                &read_model,
+                &focus_door,
+                &mut focus_state,
+                "Show my packing list",
+                &[],
+                None,
+                "UTC",
+                CancelFlag::new(),
+                &mut |_| {},
+            )
+            .expect("first turn reads packing list");
+        if let TurnOutcome::Answered { text, .. } = first {
+            assert!(
+                text.ends_with("… (open the note for the full text)"),
+                "{text}"
+            );
+            assert_eq!(text.lines().rev().nth(1), Some("- [x] Item"), "{text}");
+        } else {
+            panic!("expected answer");
+        }
+        assert_eq!(
+            focus_state
+                .focus_entity
+                .as_ref()
+                .map(|e| e.entity_id.as_str()),
+            Some("pack1")
+        );
+
+        let followup_model = Beat1RouterModel::new("chat()");
+        let second = TurnEngine::compiled()
+            .run_turn(
+                &followup_model,
+                &focus_door,
+                &mut focus_state,
+                "What do I still need to pack?",
+                &[],
+                None,
+                "UTC",
+                CancelFlag::new(),
+                &mut |_| {},
+            )
+            .expect("focus checklist follow-up succeeds");
+        match second {
+            TurnOutcome::Answered { text, .. } => {
+                assert!(text.contains("Sunscreen"), "{text}");
+            }
+            other => panic!("unexpected outcome: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn scoped_empty_trashed_notice_pagination_and_compose_prefix_work() {
+        let mut door = Beat1Door::empty(Box::new(|_| {
+            Ok(QueryResult {
+                working_set: ws("task", 0),
+                cards: Vec::new(),
+                has_more: false,
+                summary: None,
+                next_page_count: None,
+            })
+        }));
+        door.trashed.insert(
+            ("task".to_owned(), "call mira".to_owned()),
+            "Call Mira".to_owned(),
+        );
+        let q = QueryCall {
+            kind: "task".to_owned(),
+            within: None,
+            exclude: Vec::new(),
+            filters: BTreeMap::from([(
+                "query".to_owned(),
+                SlotValue::Text("call mira".to_owned()),
+            )]),
+            aggregate: None,
+            page: None,
+        };
+        let empty = format_empty_query_summary(&q, "task", &door);
+        assert_eq!(
+            empty,
+            "No active tasks matching \"call mira\" in Reminders. Found \"Call Mira\" in Trash."
+        );
+
+        let page_q = QueryCall {
+            kind: "page".to_owned(),
+            within: Some(Handle::Set("@s1".to_owned())),
+            exclude: Vec::new(),
+            filters: BTreeMap::new(),
+            aggregate: None,
+            page: Some(6),
+        };
+        let page_cards = vec![
+            Card::new("reminders", "task", "t1", "A"),
+            Card::new("reminders", "task", "t2", "B"),
+        ];
+        assert_eq!(
+            format_query_summary(&page_q, "task", 8, &page_cards),
+            "Showing 2 more tasks (8 total)."
+        );
+
+        let compose_model = Beat1RouterModel::new("chat()");
+        let mut st = SessionState::default();
+        let empty_door = Beat1Door::empty(Box::new(|_| unreachable!()));
+        TurnEngine::compiled()
+            .run_turn(
+                &compose_model,
+                &empty_door,
+                &mut st,
+                "Draft a short thank-you text to Ana for lunch. Don't send it.",
+                &[],
+                None,
+                "UTC",
+                CancelFlag::new(),
+                &mut |_| {},
+            )
+            .expect("compose chat succeeds");
+        let sys = compose_model.last_system.lock().unwrap().clone().unwrap();
+        assert!(sys.contains("ready to use"), "{sys}");
+
+        let open_model = Beat1RouterModel::new("chat()");
+        let mut st2 = SessionState::default();
+        TurnEngine::compiled()
+            .run_turn(
+                &open_model,
+                &empty_door,
+                &mut st2,
+                "What can you help me with?",
+                &[],
+                None,
+                "UTC",
+                CancelFlag::new(),
+                &mut |_| {},
+            )
+            .expect("open chat succeeds");
+        let open_sys = open_model.last_system.lock().unwrap().clone().unwrap();
+        assert!(
+            open_sys.contains("Calendar, Reminders, Notes"),
+            "{open_sys}"
+        );
+
+        // Verify TurnTrace is preserved on Refused (unparsable IR).
+        let bad_model = Beat1RouterModel::new("not valid ir ((");
+        let mut bad_state = SessionState::default();
+        let refused = TurnEngine::compiled()
+            .run_turn(
+                &bad_model,
+                &empty_door,
+                &mut bad_state,
+                "hello",
+                &[],
+                None,
+                "UTC",
+                CancelFlag::new(),
+                &mut |_| {},
+            )
+            .expect("unparsable returns refused");
+        assert!(matches!(refused, TurnOutcome::Refused { .. }));
+        let trace = bad_state
+            .last_trace
+            .as_ref()
+            .expect("trace saved on refused");
+        assert_eq!(trace.outcome_kind, "refused");
+        assert_eq!(trace.failure_reason.as_deref(), Some("unparsable"));
     }
 }

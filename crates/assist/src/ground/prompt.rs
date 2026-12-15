@@ -25,7 +25,13 @@ impl GroundedTurn {
     pub(crate) fn render_context_section(&self, state: Option<&SessionState>) -> String {
         let mut out = String::new();
         if let Some(st) = state {
-            out.push_str(&st.render_session_state());
+            let focus_handle = st.focus_entity.as_ref().and_then(|focus| {
+                self.entities
+                    .iter()
+                    .find(|e| !e.deleted && e.entity_id == focus.entity_id)
+                    .map(|e| e.handle.as_str())
+            });
+            out.push_str(&st.render_session_state_with_focus(focus_handle));
         }
         if !self.values.is_empty() {
             out.push_str("VALUES:");

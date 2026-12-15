@@ -934,6 +934,24 @@ impl VaultDoor for CoreDoor {
         .flatten()
     }
 
+    fn full_record_text(&self, kind: &str, id: &str) -> Option<String> {
+        self.with(|v| {
+            v.read(|conn| Ok(super::query::full_record_text(conn, kind, id)))
+                .map_err(|e| e.to_string())?
+        })
+        .ok()
+        .flatten()
+    }
+
+    fn trashed_match(&self, kind: &str, query: &str) -> Option<String> {
+        self.with(|v| {
+            v.read(|conn| Ok(super::query::trashed_match(conn, kind, query)))
+                .map_err(|e| e.to_string())?
+        })
+        .ok()
+        .flatten()
+    }
+
     fn grounded_cards(
         &self,
         context: &Handle,

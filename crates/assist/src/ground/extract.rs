@@ -592,6 +592,8 @@ fn find_dates_and_times(
         }
     }
 
+    find_named_months(text, &lower, today, consumed, &mut found);
+
     let in_base = event_dt.unwrap_or(anchor);
     for (phrase, mins, is_time) in [
         ("in half an hour", 30i64, true),
@@ -894,6 +896,30 @@ fn find_dates_and_times(
         }
     }
 
+    for (word, hour) in [("midnight", 0i8), ("midday", 12i8), ("noon", 12i8)] {
+        let mut pos = 0;
+        while let Some(hit) = lower[pos..].find(word) {
+            let start = pos + hit;
+            let end = start + word.len();
+            let left_ok = start == 0 || !bytes[start - 1].is_ascii_alphanumeric();
+            let right_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
+            if left_ok
+                && right_ok
+                && !overlaps(start, end, consumed)
+                && !found.iter().any(|(s, e, _, _)| start < *e && end > *s)
+            {
+                found.push((
+                    start,
+                    end,
+                    text[start..end].to_owned(),
+                    format!("{ref_date}T{hour:02}:00"),
+                ));
+                bare_time_starts.push(start);
+            }
+            pos = end;
+        }
+    }
+
     found.sort_by_key(|(s, _, _, _)| *s);
 
     let mut merged: Vec<(usize, usize, String, String)> = Vec::with_capacity(found.len());
@@ -962,6 +988,245 @@ fn shift_month_iso(date: Date, delta: i32) -> String {
     let year = total.div_euclid(12);
     let month = total.rem_euclid(12) + 1;
     format!("{year:04}-{month:02}")
+}
+
+fn find_named_months(
+    text: &str,
+    lower: &str,
+    today: Date,
+    consumed: &[(usize, usize)],
+    found: &mut Vec<(usize, usize, String, String)>,
+) {
+    let bytes = lower.as_bytes();
+    let mut tokens: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_alphanumeric() {
+            let start = i;
+            while i < bytes.len() && bytes[i].is_ascii_alphanumeric() {
+                i += 1;
+            }
+            tokens.push((start, i));
+        } else {
+            i += 1;
+        }
+    }
+
+    let mut skip_until = 0usize;
+    let mut idx = 0usize;
+    while idx < tokens.len() {
+        if idx < skip_until {
+            idx += 1;
+            continue;
+        }
+        let (m_start, m_end) = tokens[idx];
+        let Some((month, unambiguous_bare)) = month_number(&lower[m_start..m_end]) else {
+            idx += 1;
+            continue;
+        };
+
+        // Pattern A: Day Month [Year], e.g. "19 December", "3 November 2026", "19th of Dec".
+        if idx > skip_until
+            && let Some(prev) = tokens.get(idx - 1)
+            && (prev.0 == 0 || bytes.get(prev.0 - 1) != Some(&b':'))
+            && day_month_gap_ok(&lower[prev.1..m_start])
+            && let Some(day) = parse_day_token(&lower[prev.0..prev.1])
+            && !preceded_by_naming_keyword(&lower[..prev.0])
+        {
+            let mut end = m_end;
+            let mut end_idx = idx;
+            let mut year = today.year();
+            if let Some(next) = tokens.get(idx + 1)
+                && year_gap_ok(&lower[m_end..next.0])
+                && let Some(y) = parse_year_token(&lower[next.0..next.1])
+            {
+                year = y;
+                end = next.1;
+                end_idx = idx + 1;
+            }
+            if let Ok(d) = Date::new(year, month, day)
+                && !overlaps(prev.0, end, consumed)
+                && !found.iter().any(|(s, e, _, _)| prev.0 < *e && end > *s)
+            {
+                found.push((prev.0, end, text[prev.0..end].to_owned(), d.to_string()));
+                skip_until = end_idx + 1;
+                idx = skip_until;
+                continue;
+            }
+        }
+
+        // Pattern B: Month Day [Year], e.g. "December 19", "Dec 19, 2026", "May 5".
+        if let Some(next) = tokens.get(idx + 1)
+            && month_day_gap_ok(&lower[m_end..next.0])
+            && let Some(day) = parse_day_token(&lower[next.0..next.1])
+            && !matches!(bytes.get(next.1), Some(b':'))
+            && !tokens
+                .get(idx + 2)
+                .filter(|t| lower[next.1..t.0].trim().is_empty())
+                .is_some_and(|t| matches!(&lower[t.0..t.1], "am" | "pm"))
+            && !preceded_by_naming_keyword(&lower[..m_start])
+        {
+            let mut end = next.1;
+            let mut end_idx = idx + 1;
+            let mut year = today.year();
+            if let Some(after_day) = tokens.get(idx + 2)
+                && year_gap_ok(&lower[next.1..after_day.0])
+                && let Some(y) = parse_year_token(&lower[after_day.0..after_day.1])
+            {
+                year = y;
+                end = after_day.1;
+                end_idx = idx + 2;
+            }
+            if let Ok(d) = Date::new(year, month, day)
+                && !overlaps(m_start, end, consumed)
+                && !found.iter().any(|(s, e, _, _)| m_start < *e && end > *s)
+            {
+                found.push((m_start, end, text[m_start..end].to_owned(), d.to_string()));
+                skip_until = end_idx + 1;
+                idx = skip_until;
+                continue;
+            }
+        }
+
+        // Pattern C: [last|this|next] Month [Year], e.g. "in November", "November 2026".
+        let modifier = if idx > skip_until
+            && let Some(prev) = tokens.get(idx - 1)
+            && lower[prev.1..m_start].trim().is_empty()
+            && matches!(&lower[prev.0..prev.1], "last" | "this" | "next")
+        {
+            Some((prev.0, &lower[prev.0..prev.1]))
+        } else {
+            None
+        };
+        let start = modifier.map_or(m_start, |(s, _)| s);
+        let has_temporal_prep = idx > 0
+            && modifier.is_none()
+            && lower[tokens[idx - 1].1..m_start].trim().is_empty()
+            && matches!(
+                &lower[tokens[idx - 1].0..tokens[idx - 1].1],
+                "in" | "during"
+                    | "for"
+                    | "from"
+                    | "since"
+                    | "before"
+                    | "after"
+                    | "until"
+                    | "til"
+                    | "till"
+                    | "through"
+                    | "of"
+            );
+        let explicit_year = tokens
+            .get(idx + 1)
+            .filter(|next| year_gap_ok(&lower[m_end..next.0]))
+            .and_then(|next| parse_year_token(&lower[next.0..next.1]).map(|y| (next.1, y)));
+
+        let ambiguous_bare = !unambiguous_bare
+            && modifier.is_none()
+            && explicit_year.is_none()
+            && !has_temporal_prep;
+        if !ambiguous_bare && !preceded_by_naming_keyword(&lower[..start]) {
+            let year = match (explicit_year, modifier.map(|(_, m)| m)) {
+                (Some((_, y)), _) => y,
+                (None, Some("last")) => {
+                    if month < today.month() {
+                        today.year()
+                    } else {
+                        today.year() - 1
+                    }
+                }
+                (None, Some("next")) => {
+                    if month > today.month() {
+                        today.year()
+                    } else {
+                        today.year() + 1
+                    }
+                }
+                _ => today.year(),
+            };
+            let (end, end_idx) = explicit_year.map_or((m_end, idx), |(e, _)| (e, idx + 1));
+            if !overlaps(start, end, consumed)
+                && !found.iter().any(|(s, e, _, _)| start < *e && end > *s)
+            {
+                found.push((
+                    start,
+                    end,
+                    text[start..end].to_owned(),
+                    format!("{year:04}-{month:02}"),
+                ));
+                skip_until = end_idx + 1;
+                idx = skip_until;
+                continue;
+            }
+        }
+
+        idx += 1;
+    }
+}
+
+fn month_number(tok: &str) -> Option<(i8, bool)> {
+    match tok {
+        "january" => Some((1, true)),
+        "jan" => Some((1, false)),
+        "february" => Some((2, true)),
+        "feb" => Some((2, false)),
+        "march" | "mar" => Some((3, false)),
+        "april" => Some((4, true)),
+        "apr" => Some((4, false)),
+        "may" => Some((5, false)),
+        "june" => Some((6, true)),
+        "jun" => Some((6, false)),
+        "july" => Some((7, true)),
+        "jul" => Some((7, false)),
+        "august" => Some((8, true)),
+        "aug" => Some((8, false)),
+        "september" => Some((9, true)),
+        "sep" | "sept" => Some((9, false)),
+        "october" => Some((10, true)),
+        "oct" => Some((10, false)),
+        "november" => Some((11, true)),
+        "nov" => Some((11, false)),
+        "december" => Some((12, true)),
+        "dec" => Some((12, false)),
+        _ => None,
+    }
+}
+
+fn parse_day_token(tok: &str) -> Option<i8> {
+    let core = tok
+        .strip_suffix("st")
+        .or_else(|| tok.strip_suffix("nd"))
+        .or_else(|| tok.strip_suffix("rd"))
+        .or_else(|| tok.strip_suffix("th"))
+        .unwrap_or(tok);
+    if core.is_empty() || core.len() > 2 || !core.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let day = core.parse::<i8>().ok()?;
+    (1..=31).contains(&day).then_some(day)
+}
+
+fn parse_year_token(tok: &str) -> Option<i16> {
+    if tok.len() != 4 || !tok.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let year = tok.parse::<i16>().ok()?;
+    (1900..=2100).contains(&year).then_some(year)
+}
+
+fn day_month_gap_ok(gap: &str) -> bool {
+    let trimmed = gap.trim();
+    trimmed.is_empty() || trimmed == "of"
+}
+
+fn month_day_gap_ok(gap: &str) -> bool {
+    let trimmed = gap.trim();
+    trimmed.is_empty() || trimmed == "."
+}
+
+fn year_gap_ok(gap: &str) -> bool {
+    let trimmed = gap.trim();
+    trimmed.is_empty() || trimmed == "," || trimmed == "." || trimmed == ".,"
 }
 
 fn find_phones(text: &str, consumed: &[(usize, usize)]) -> Vec<(usize, usize, String, String)> {
@@ -1170,5 +1435,54 @@ mod tests {
             vals.iter().all(|v| v.kind != ValueKind::Number),
             "expected last 7 nights not to emit a standalone number handle: {vals:?}"
         );
+    }
+
+    #[test]
+    fn named_months_years_days_and_noon_extract_cleanly_without_false_positives() {
+        let state = SessionState::default();
+        let now = Some("2026-12-15T10:00:00");
+        let dates_of = |ask: &str| -> Vec<String> {
+            extract_values(ask, &[], &state, "Asia/Kolkata", now, None)
+                .into_iter()
+                .filter(|v| v.kind == ValueKind::Date)
+                .map(|v| v.normalized)
+                .collect()
+        };
+
+        assert_eq!(
+            dates_of("Show photos from Goa in November"),
+            vec!["2026-11"]
+        );
+        let nov_2026 = extract_values(
+            "Show photos from Goa in November 2026",
+            &[],
+            &state,
+            "Asia/Kolkata",
+            now,
+            None,
+        );
+        assert_eq!(
+            nov_2026
+                .iter()
+                .map(|v| v.normalized.as_str())
+                .collect::<Vec<_>>(),
+            vec!["2026-11"]
+        );
+        assert_eq!(
+            dates_of("Show photos from Goa in December"),
+            vec!["2026-12"]
+        );
+        assert_eq!(
+            dates_of("Am I free today at noon?"),
+            vec!["2026-12-15T12:00"]
+        );
+        assert!(dates_of("May I ask a question?").is_empty());
+        assert_eq!(dates_of("trips in May"), vec!["2026-05"]);
+        assert_eq!(
+            dates_of("Priya's birthday is 19 December"),
+            vec!["2026-12-19"]
+        );
+        assert_eq!(dates_of("from last November"), vec!["2026-11"]);
+        assert_eq!(dates_of("until next January"), vec!["2027-01"]);
     }
 }

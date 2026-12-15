@@ -269,6 +269,11 @@ fn link_entities(
             push_unique(ent.clone(), false);
         }
     }
+    if let Some(ent) = &state.focus_entity
+        && !ent.deleted
+    {
+        push_unique(ent.clone(), false);
+    }
 
     if ordered_reference {
         for id in &state.visible_ids {

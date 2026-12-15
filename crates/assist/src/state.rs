@@ -115,6 +115,22 @@ pub struct LastQuery {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnTrace {
+    pub grounded_values: Vec<String>,
+    pub grounded_entities: Vec<String>,
+    pub focus_entity: Option<String>,
+    pub raw_primary_ir: Option<String>,
+    pub primary_prob_bps: Option<u16>,
+    pub raw_alternate_ir: Option<String>,
+    pub selected_ir: Option<String>,
+    pub guard_status: Option<String>,
+    pub executed_query: Option<String>,
+    pub outcome_kind: String,
+    pub failure_reason: Option<String>,
+    pub failure_detail: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TurnContextCheckpoint {
     pub version: u32,
     pub scope_app: Option<String>,
@@ -125,6 +141,8 @@ pub struct TurnContextCheckpoint {
     pub working_sets: Vec<WorkingSet>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub active_page: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus_entity: Option<EntityHandle>,
     pub last_reply: Option<String>,
     pub recent_turns: Vec<RecentTurn>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -158,6 +176,9 @@ impl TurnContextCheckpoint {
             for ent in &mut compact.salience_ring {
                 ent.title = truncate_chars(&ent.title, 24);
             }
+            if let Some(f) = &mut compact.focus_entity {
+                f.title = truncate_chars(&f.title, 24);
+            }
             bytes = serde_json::to_vec(&compact)?;
         }
         while bytes.len() > MAX_CHECKPOINT_BYTES && !compact.recent_turns.is_empty() {
@@ -176,6 +197,8 @@ impl TurnContextCheckpoint {
             if !compact.last_undo_calls.is_empty() || compact.last_undo_summary.is_some() {
                 compact.last_undo_calls.clear();
                 compact.last_undo_summary = None;
+            } else if compact.focus_entity.is_some() {
+                compact.focus_entity = None;
             } else if compact.last_query.is_some() {
                 compact.last_query = None;
             } else if !compact.working_sets.is_empty() {
@@ -221,6 +244,13 @@ impl TurnContextCheckpoint {
         {
             self.last_query = None;
         }
+        if self
+            .focus_entity
+            .as_ref()
+            .is_some_and(|e| e.kind == "locker" || e.kind == "locker_item")
+        {
+            self.focus_entity = None;
+        }
         self.salience_ring
             .retain(|e| e.kind != "locker" && e.kind != "locker_item");
         self.salience_ring.truncate(SALIENCE_RING_CAP);
@@ -255,6 +285,7 @@ pub struct SessionState {
     pub visible_ids: Vec<String>,
     pub working_sets: Vec<WorkingSet>,
     pub active_page: Option<String>,
+    pub focus_entity: Option<EntityHandle>,
     pub pending_proposal: Option<Proposal>,
     pub proposal_choices: Vec<crate::result::Chip>,
     pub last_undo_summary: Option<String>,
@@ -265,6 +296,7 @@ pub struct SessionState {
     pub prev_money: Vec<String>,
     pub ocr_retention: Vec<RetainedOcr>,
     pub turn_count: u32,
+    pub last_trace: Option<TurnTrace>,
 }
 
 impl SessionState {
@@ -282,6 +314,7 @@ impl SessionState {
                 .collect(),
             visible_ids: self.visible_ids.clone(),
             active_page: self.active_page.clone(),
+            focus_entity: self.focus_entity.clone(),
             working_sets: self
                 .working_sets
                 .iter()
@@ -320,6 +353,7 @@ impl SessionState {
             salience_ring: checkpoint.salience_ring,
             visible_ids: checkpoint.visible_ids,
             active_page: checkpoint.active_page,
+            focus_entity: checkpoint.focus_entity,
             working_sets: checkpoint.working_sets,
             pending_proposal: None,
             proposal_choices: Vec::new(),
@@ -331,6 +365,7 @@ impl SessionState {
             prev_money,
             ocr_retention: Vec::new(),
             turn_count: 0,
+            last_trace: None,
         }
     }
 
@@ -498,6 +533,11 @@ impl SessionState {
 
     #[must_use]
     pub fn render_session_state(&self) -> String {
+        self.render_session_state_with_focus(None)
+    }
+
+    #[must_use]
+    pub(crate) fn render_session_state_with_focus(&self, focus_handle: Option<&str>) -> String {
         let mut out = String::new();
         out.push_str("SESSION_STATE:");
         if let Some(scope) = &self.scope_app {
@@ -507,6 +547,10 @@ impl SessionState {
         if let Some(date) = &self.date_focus {
             out.push_str(" @d0=");
             out.push_str(&vault_text(date));
+        }
+        if let Some(handle) = focus_handle {
+            out.push_str(" FOCUS=");
+            out.push_str(&vault_text(handle));
         }
         if let Some(proposal) = &self.pending_proposal {
             let rendered: Vec<String> = proposal.calls.iter().map(render_pending_call).collect();

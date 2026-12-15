@@ -420,6 +420,27 @@ fn currency_of(kind: &ChatKind) -> Result<&'static str> {
 #[must_use]
 pub fn normalize_query_text(kind: &ChatKind, raw: &str) -> String {
     let trimmed = raw.trim();
+    if kind.id == "daily_figure" {
+        let lower = trimmed.to_ascii_lowercase();
+        if (lower.contains("resting") && (lower.contains("heart") || lower.contains("hr")))
+            || lower == "rhr"
+            || lower.contains("heart rate")
+        {
+            return "resting_hr_bpm".to_owned();
+        }
+        if lower.contains("sleep") || lower.contains("slept") {
+            return "sleep_min".to_owned();
+        }
+        if lower.contains("step") {
+            return "steps".to_owned();
+        }
+        if lower.contains("calor") || lower.contains("kcal") {
+            return "active_kcal".to_owned();
+        }
+        if lower.contains("weight") {
+            return "weight_kg".to_owned();
+        }
+    }
     let words: Vec<&str> = trimmed.split_whitespace().collect();
     if words.len() >= 2
         && let Some(last) = words.last()
@@ -1031,5 +1052,28 @@ mod tests {
         let page = week_notes.page(None, Sort::NewestFirst, 6).unwrap();
         assert!(page.sql.contains("e.updated_at>="));
         assert!(page.sql.contains("e.updated_at<"));
+    }
+
+    #[test]
+    fn daily_figure_metric_phrases_normalize_to_stored_metric_keys() {
+        let df = kind("daily_figure").unwrap();
+        assert_eq!(
+            normalize_query_text(df, "resting heart rate"),
+            "resting_hr_bpm"
+        );
+        assert_eq!(normalize_query_text(df, "Sleep"), "sleep_min");
+        assert_eq!(normalize_query_text(df, "step count"), "steps");
+        let compiled = matched(&Predicate {
+            kind: "daily_figure".into(),
+            fields: vec![Filter {
+                name: "query".into(),
+                value: "resting heart rate".into(),
+                zone: "UTC".into(),
+            }],
+            ..Default::default()
+        })
+        .unwrap();
+        let page = compiled.page(None, Sort::NewestFirst, 6).unwrap();
+        assert!(page.binds.contains(&Bind::Text("resting_hr_bpm".into())));
     }
 }

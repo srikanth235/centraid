@@ -673,6 +673,186 @@ pub(super) fn note_body(conn: &Connection, id: &str) -> Result<Option<String>, S
     .map(|note| note.body))
 }
 
+fn bounded_text(text: &str, cap: usize) -> String {
+    if text.chars().count() <= cap {
+        text.to_owned()
+    } else {
+        text.chars().take(cap).collect()
+    }
+}
+
+pub(super) fn full_record_text(
+    conn: &Connection,
+    kind: &str,
+    id: &str,
+) -> Result<Option<String>, String> {
+    if kind.starts_with("locker") || id.is_empty() {
+        return Ok(None);
+    }
+    let canon = catalog(kind).map_or(kind, |c| c.id);
+    match canon {
+        "note" => Ok(one(
+            conn,
+            &centraid_domain::apps::notes::BY_ID,
+            &Args::new().text("id", id),
+        )?
+        .map(|n| bounded_text(&n.body, 4000))),
+        "document" => Ok(one(
+            conn,
+            &centraid_domain::apps::docs::BY_ID,
+            &Args::new().text("id", id),
+        )?
+        .and_then(|d| {
+            let body = d.body_text.unwrap_or_default();
+            let trimmed = body.trim();
+            (!trimmed.is_empty()).then(|| bounded_text(trimmed, 4000))
+        })),
+        "event" => Ok(one(
+            conn,
+            &centraid_domain::apps::calendar::BY_ID,
+            &Args::new().text("id", id),
+        )?
+        .map(|e| {
+            let mut lines = vec![e.title];
+            let span = match e.ends.as_deref().filter(|s| !s.is_empty()) {
+                Some(end) if end != e.starts => format!("{} – {end}", e.starts),
+                _ => e.starts,
+            };
+            lines.push(format!("When: {span}"));
+            if !e.status.is_empty() {
+                lines.push(format!("Status: {}", e.status));
+            }
+            if let Some(loc) = e.location.as_deref().filter(|s| !s.trim().is_empty()) {
+                lines.push(format!("Location: {loc}"));
+            }
+            if let Some(rule) = e.rule.as_deref().filter(|s| !s.trim().is_empty()) {
+                lines.push(format!("Rule: {rule}"));
+            }
+            if let Some(desc) = e.description.as_deref().filter(|s| !s.trim().is_empty()) {
+                lines.push(format!("Description: {desc}"));
+            }
+            bounded_text(&lines.join("\n"), 4000)
+        })),
+        "task" => Ok(one(
+            conn,
+            &centraid_domain::apps::reminders::BY_ID,
+            &Args::new().text("id", id),
+        )?
+        .map(|t| {
+            let mut lines = vec![t.title];
+            if !t.status.is_empty() {
+                lines.push(format!("Status: {}", t.status));
+            }
+            if let Some(due) = t.due.as_deref().filter(|s| !s.trim().is_empty()) {
+                lines.push(format!("Due: {due}"));
+            }
+            if t.priority != 0 {
+                lines.push(format!("Priority: {}", t.priority));
+            }
+            if let Some(rule) = t.rule.as_deref().filter(|s| !s.trim().is_empty()) {
+                lines.push(format!("Rule: {rule}"));
+            }
+            if let Some(loc) = t.location_name.as_deref().filter(|s| !s.trim().is_empty()) {
+                lines.push(format!("Location: {loc}"));
+            }
+            if let Some(desc) = t.description.as_deref().filter(|s| !s.trim().is_empty()) {
+                lines.push(format!("Description: {desc}"));
+            }
+            bounded_text(&lines.join("\n"), 4000)
+        })),
+        "person" => {
+            let Some(p) = one(
+                conn,
+                &centraid_domain::apps::people::BY_ID,
+                &Args::new().text("id", id),
+            )?
+            else {
+                return Ok(None);
+            };
+            let mut lines = vec![p.title];
+            let role_org = [p.role.as_deref(), p.org.as_deref()]
+                .into_iter()
+                .flatten()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" at ");
+            if !role_org.is_empty() {
+                lines.push(role_org);
+            }
+            let contacts = run_on(
+                conn,
+                &centraid_domain::apps::people::CONTACT_POINTS,
+                &Args::new().text("person", id),
+            )
+            .map_err(|e| e.to_string())?;
+            for cp in contacts.rows {
+                let lbl = cp.label.as_deref().filter(|s| !s.is_empty());
+                match lbl {
+                    Some(l) => lines.push(format!("{} ({l}): {}", cp.kind, cp.value)),
+                    None => lines.push(format!("{}: {}", cp.kind, cp.value)),
+                }
+            }
+            let dates = run_on(
+                conn,
+                &centraid_domain::apps::people::DATES,
+                &Args::new().text("person", id),
+            )
+            .map_err(|e| e.to_string())?;
+            for d in dates.rows {
+                let label = d
+                    .label
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&d.kind);
+                lines.push(format!("{label}: {}", d.date));
+            }
+            if let Some(notes) = p.notes.as_deref().filter(|s| !s.trim().is_empty()) {
+                lines.push(format!("Notes: {notes}"));
+            }
+            Ok(Some(bounded_text(&lines.join("\n"), 4000)))
+        }
+        _ => Ok(None),
+    }
+}
+
+pub(super) fn trashed_match(
+    conn: &Connection,
+    kind_name: &str,
+    query_text: &str,
+) -> Result<Option<String>, String> {
+    let needle = query_text.trim().to_ascii_lowercase();
+    if needle.is_empty() || kind_name.starts_with("locker") {
+        return Ok(None);
+    }
+    let Ok(k) = catalog(kind_name) else {
+        return Ok(None);
+    };
+    let trash_read = match k.id {
+        "task" | "list" => &centraid_domain::apps::reminders::TRASH,
+        "note" | "notebook" => &centraid_domain::apps::notes::TRASH,
+        "document" | "folder" => &centraid_domain::apps::docs::TRASH,
+        "event" | "calendar" => &centraid_domain::apps::calendar::TRASH,
+        "person" => &centraid_domain::apps::people::TRASH,
+        "photo" | "album" | "place" => &centraid_domain::apps::photos::TRASH,
+        "account" | "transaction" => &centraid_domain::apps::money::TRASH,
+        "workout" | "daily_figure" => &centraid_domain::apps::health::TRASH,
+        _ => return Ok(None),
+    };
+    let ans = run_on(conn, trash_read, &Args::new()).map_err(|e| e.to_string())?;
+    for row in ans.rows {
+        let title_low = row.title.trim().to_ascii_lowercase();
+        if !title_low.is_empty()
+            && (row.kind == k.entity || row.kind == k.id)
+            && (title_low.contains(&needle)
+                || (title_low.chars().count() >= 3 && contains_whole_phrase(&needle, &title_low)))
+        {
+            return Ok(Some(row.title));
+        }
+    }
+    Ok(None)
+}
+
 pub(super) fn trusted_card(
     conn: &Connection,
     name: &str,
@@ -711,6 +891,24 @@ pub(super) fn trusted_entity(conn: &Connection, id: &str) -> Result<Option<Entit
         last_committed: false,
         deleted: false,
     }))
+}
+
+fn kind_prior_targets(word: &str) -> &'static [&'static str] {
+    match word {
+        "appointment" | "appointments" | "meeting" | "meetings" | "event" | "events"
+        | "calendar" => &["event"],
+        "reminder" | "reminders" | "task" | "tasks" | "todo" | "todos" => &["task"],
+        "note" | "notes" | "journal" | "diary" => &["note"],
+        "document" | "documents" | "doc" | "docs" | "pdf" | "scan" | "file" | "receipt" => {
+            &["document"]
+        }
+        "list" | "lists" => &["list", "note"],
+        "person" | "people" | "contact" | "contacts" => &["person"],
+        "photo" | "photos" | "picture" | "pictures" | "pic" | "pics" => &["photo"],
+        "workout" | "workouts" => &["workout"],
+        "account" | "accounts" => &["account"],
+        _ => &[],
+    }
 }
 
 pub(super) fn ground(
@@ -755,156 +953,112 @@ pub(super) fn ground(
         let search = SqliteDoor::open(conn, vault.words()).map_err(|e| e.to_string())?;
         let mut seen = BTreeSet::new();
         let lower_text = text.to_lowercase();
-        let ignored = [
-            "show",
-            "find",
-            "please",
-            "what",
-            "where",
-            "make",
-            "create",
-            "about",
-            "does",
-            "this",
-            "those",
-            "these",
-            "with",
-            "that",
-            "from",
-            "account",
-            "money",
-            "reminder",
-            "reminders",
-            "note",
-            "notes",
-            "task",
-            "tasks",
-            "person",
-            "people",
-            "list",
-            "how",
-            "when",
-            "tell",
-            "all",
+        const FUNCTION_WORDS: &[&str] = &[
             "the",
             "and",
             "for",
+            "from",
+            "with",
+            "into",
+            "onto",
+            "over",
+            "under",
+            "about",
+            "this",
+            "that",
+            "these",
+            "those",
+            "what",
+            "when",
+            "where",
             "who",
-            "need",
-            "open",
-            "did",
-            "my",
-            "was",
-            "have",
+            "how",
+            "why",
+            "which",
             "are",
+            "was",
+            "were",
+            "been",
+            "have",
+            "has",
+            "had",
+            "does",
+            "did",
+            "will",
+            "would",
+            "can",
+            "could",
+            "should",
+            "may",
+            "might",
             "you",
-            "hello",
+            "your",
+            "our",
+            "his",
+            "her",
+            "their",
+            "they",
+            "them",
             "there",
-            "help",
-            "good",
-            "morning",
-            "afternoon",
-            "evening",
-            "night",
-            "short",
-            "long",
-            "joke",
-            "story",
-            "explain",
-            "detail",
-            "details",
-            "simple",
-            "simpler",
-            "language",
-            "tip",
-            "tips",
-            "draft",
-            "polite",
-            "message",
-            "translate",
-            "suggest",
-            "names",
-            "instead",
-            "thank",
-            "thanks",
-            "sorry",
-            "want",
-            "like",
+            "here",
+            "all",
+            "some",
+            "any",
+            "more",
+            "show",
+            "find",
+            "get",
+            "tell",
             "give",
-            "write",
-            "send",
-            "keep",
-            "save",
-            "dont",
+            "make",
+            "create",
+            "add",
+            "delete",
+            "remove",
+            "trash",
+            "cancel",
+            "move",
+            "edit",
+            "change",
+            "open",
+            "please",
             "today",
             "tomorrow",
             "yesterday",
             "week",
             "month",
             "year",
-            "days",
-            "hours",
-            "minutes",
-            "high",
-            "medium",
-            "low",
-            "priority",
-            "spent",
-            "paid",
-            "rupees",
-            "dollars",
-            "euros",
-            "pounds",
-            "named",
-            "called",
-            "titled",
-            "much",
-            "many",
-            "total",
-            "more",
-            "some",
-            "just",
-            "into",
-            "onto",
-            "over",
-            "under",
-            "after",
-            "before",
-            "during",
-            "around",
-            "here",
-            "other",
-            "would",
-            "could",
-            "should",
-            "will",
-            "can",
-            "may",
-            "might",
-            "really",
-            "very",
-            "also",
-            "only",
-            "still",
-            "already",
-            "ever",
-            "never",
-            "always",
-            "something",
-            "anything",
-            "nothing",
-            "everything",
         ];
-        let words = centraid_ontology::text::search_words(text)
+        let raw_words: Vec<String> = centraid_ontology::text::search_words(text)
             .into_iter()
             .filter(|w| {
                 (w.chars().count() >= centraid_search::MIN_WORD_LETTERS
                     || w.chars().any(centraid_ontology::text::segmented))
-                    && !ignored.contains(&w.as_str())
+                    && !FUNCTION_WORDS.contains(&w.as_str())
             })
             .take(16)
-            .collect::<Vec<_>>();
-        let query = words.join(" ");
+            .collect();
+        let mut priors: Vec<&'static str> = Vec::new();
+        for w in &raw_words {
+            for &target in kind_prior_targets(w) {
+                if !priors.contains(&target) {
+                    priors.push(target);
+                }
+            }
+        }
+        let non_kind_words: Vec<String> = raw_words
+            .iter()
+            .filter(|w| kind_prior_targets(w).is_empty())
+            .cloned()
+            .collect();
+        let content_words = if non_kind_words.is_empty() && !priors.is_empty() {
+            Vec::new()
+        } else if non_kind_words.is_empty() {
+            raw_words
+        } else {
+            non_kind_words
+        };
+        let query = content_words.join(" ");
         if !query.is_empty() {
             let request = SearchRequest::across(kinds.clone(), &query, 80).any_words();
             let answer = match search.query(&Principal::Owner, &request) {
@@ -916,39 +1070,103 @@ pub(super) fn ground(
                 .as_ref()
                 .and_then(|a| a.targets())
                 .unwrap_or_default();
-            let mut chosen = Vec::new();
-            let mut snippet_fallbacks = Vec::new();
-            for t in candidates.iter().filter(|t| !t.in_earlier_version) {
+
+            struct ScoredCandidate<'a> {
+                target: &'a centraid_search::Target,
+                kind_id: String,
+                exact: bool,
+                kind_match: bool,
+                content_hits: usize,
+                coverage_pct: usize,
+                scope_match: bool,
+                orig_idx: usize,
+            }
+
+            let mut scored: Vec<ScoredCandidate<'_>> = Vec::new();
+            for (orig_idx, t) in candidates
+                .iter()
+                .filter(|t| !t.in_earlier_version)
+                .enumerate()
+            {
+                let Ok(cat_kind) = catalog(&t.entity) else {
+                    continue;
+                };
                 let title_lower = t.title.to_lowercase();
                 let exact =
                     !title_lower.is_empty() && contains_whole_phrase(&lower_text, &title_lower);
-                let title_words = centraid_ontology::text::search_index_words(&t.title);
-                let title_hit = words.iter().any(|w| title_words.iter().any(|tw| tw == w));
-                if exact || title_hit {
-                    chosen.push((t, exact));
-                } else if words.len() >= 2 {
+                let is_segmented = t.title.chars().any(centraid_ontology::text::segmented);
+                let title_words: Vec<String> =
+                    centraid_ontology::text::search_index_words(&t.title)
+                        .into_iter()
+                        .filter(|w| !FUNCTION_WORDS.contains(&w.as_str()))
+                        .collect();
+                let content_hits = content_words
+                    .iter()
+                    .filter(|w| title_words.iter().any(|tw| tw == *w))
+                    .count();
+                let kind_match = !priors.is_empty() && priors.contains(&cat_kind.id);
+                let coverage_pct = if title_words.is_empty() {
+                    0
+                } else {
+                    (content_hits * 100) / title_words.len()
+                };
+                let exact_long_enough = exact
+                    && (t.title.chars().count() >= 3 || cat_kind.id == "person" || is_segmented);
+                let title_admitted = exact_long_enough
+                    || content_hits >= 2
+                    || (content_hits == 1
+                        && (title_words.len() == 1
+                            || kind_match
+                            || cat_kind.id == "person"
+                            || (content_words.len() <= 2
+                                && content_hits * 2 >= title_words.len())));
+                let snippet_admitted = if !title_admitted && content_words.len() >= 2 {
                     let snip_words = centraid_ontology::text::search_index_words(&t.snippet);
-                    let matched_words = words
+                    let matched_words = content_words
                         .iter()
                         .filter(|w| snip_words.iter().any(|sw| sw == *w))
                         .collect::<BTreeSet<_>>()
                         .len();
-                    if matched_words >= 2 {
-                        snippet_fallbacks.push((t, false));
-                    }
+                    matched_words >= 2 && (kind_match || priors.is_empty())
+                } else {
+                    false
+                };
+                if !title_admitted && !snippet_admitted {
+                    continue;
                 }
+                scored.push(ScoredCandidate {
+                    target: t,
+                    kind_id: cat_kind.id.into(),
+                    exact,
+                    kind_match,
+                    content_hits,
+                    coverage_pct,
+                    scope_match: scope == Some(cat_kind.app),
+                    orig_idx,
+                });
             }
-            for (target, exact) in chosen.into_iter().chain(snippet_fallbacks) {
-                if !seen.insert(target.id.clone())
-                    || hits.iter().any(|e: &CeixHit| e.entity_id == target.id)
+
+            scored.sort_by(|a, b| {
+                b.kind_match
+                    .cmp(&a.kind_match)
+                    .then_with(|| b.exact.cmp(&a.exact))
+                    .then_with(|| b.content_hits.cmp(&a.content_hits))
+                    .then_with(|| b.coverage_pct.cmp(&a.coverage_pct))
+                    .then_with(|| b.scope_match.cmp(&a.scope_match))
+                    .then_with(|| a.orig_idx.cmp(&b.orig_idx))
+            });
+
+            for item in scored {
+                if !seen.insert(item.target.id.clone())
+                    || hits.iter().any(|e: &CeixHit| e.entity_id == item.target.id)
                 {
                     continue;
                 }
                 hits.push(CeixHit {
-                    kind: catalog(&target.entity)?.id.into(),
-                    entity_id: target.id.clone(),
-                    title: target.title.clone(),
-                    exact,
+                    kind: item.kind_id,
+                    entity_id: item.target.id.clone(),
+                    title: item.target.title.clone(),
+                    exact: item.exact,
                 });
                 if hits.len() == 8 {
                     break;
@@ -1598,5 +1816,47 @@ mod tests {
             .unwrap();
         assert_eq!(ph_res.cards.len(), 1);
         assert_eq!(ph_res.cards[0].title, "Late light");
+    }
+
+    #[test]
+    fn kind_priors_rank_calendar_appointment_ahead_of_book_reminder() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle = crate::Core::open(crate::CoreConfig::new(dir.path().join("vault.db")))
+            .expect("core opens");
+        handle
+            .with_vault(|vault| Ok(vault.found("Test", "Owner")?))
+            .expect("vault founded");
+
+        handle
+            .command(
+                "task.add",
+                &serde_json::json!({ "title": "Book dentist appointment" }),
+                "seed-task-dentist",
+            )
+            .unwrap();
+        handle
+            .command(
+                "event.propose",
+                &serde_json::json!({
+                    "title": "Dentist",
+                    "starts": "2026-12-16T17:30",
+                    "ends": "2026-12-16T18:15",
+                    "location": "Smile Clinic"
+                }),
+                "seed-ev-dentist",
+            )
+            .unwrap();
+
+        let door = handle.assist_door();
+        let (hits, _) = door
+            .grounding(
+                "Move my dentist appointment to Friday at 4 pm",
+                &centraid_assist::state::SessionState::default(),
+            )
+            .unwrap();
+        assert!(!hits.is_empty());
+        assert_eq!(hits[0].kind, "event", "hits={hits:?}");
+        assert_eq!(hits[0].title, "Dentist", "hits={hits:?}");
+        assert!(hits[0].exact, "hits={hits:?}");
     }
 }
