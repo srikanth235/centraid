@@ -106,6 +106,10 @@ pub trait VaultDoor: Send + Sync {
         self.execute_query(query, tz)
     }
 
+    fn note_body(&self, _id: &str) -> Option<String> {
+        None
+    }
+
     /// Obtains permitted index hits and current focus for this turn.
     ///
     /// # Errors
@@ -193,7 +197,8 @@ impl TurnEngine {
         if cancel.is_cancelled() {
             return Err(ModelError::Cancelled);
         }
-        if let TurnOutcome::Answered { text, .. } = &outcome {
+        if let TurnOutcome::Answered { text, chips, .. } = &outcome {
+            staged.active_page = offered_page(chips);
             staged.record_turn(user_text, text);
             *state = staged;
         }
@@ -277,9 +282,7 @@ impl TurnEngine {
             return Err(ModelError::Cancelled);
         }
         if is_pagination_followup(user_text)
-            && let Some(set) = state.working_sets.last()
-            && set.cursor.is_some()
-            && set.total_count > CARD_CAP as u64
+            && let Some(set) = active_page_set(state)
         {
             let set_handle = set.handle.clone();
             let mut filters = BTreeMap::new();
@@ -1052,7 +1055,6 @@ impl TurnEngine {
         state: &mut SessionState,
         tz: &str,
     ) -> Result<NestedFindOutcome, String> {
-        let bulk_explicit = has_bulk_quantifier(user_text);
         let plural_or_bulk = has_plural_or_bulk_intent(user_text);
         let mut out = Vec::with_capacity(calls.len());
         let mut iter = calls.into_iter();
@@ -1075,10 +1077,17 @@ impl TurnEngine {
                         replacements.push((key.clone(), SlotValue::Handle(which.clone())));
                         continue;
                     }
+                    let scope = if is_destructive {
+                        destructive_scope(user_text, &inner.kind)
+                    } else if plural_or_bulk {
+                        TargetScope::Plural
+                    } else {
+                        TargetScope::Single
+                    };
                     if is_destructive
                         && inner.filters.is_empty()
                         && inner.within.is_none()
-                        && !bulk_explicit
+                        && scope != TargetScope::All
                     {
                         return Ok(NestedFindOutcome::NeedTarget(
                             "Which item would you like to remove?".to_owned(),
@@ -1091,7 +1100,7 @@ impl TurnEngine {
                         return Ok(NestedFindOutcome::NothingFound);
                     }
                     if (result.cards.len() > 1 || result.working_set.total_count > 1)
-                        && !plural_or_bulk
+                        && scope == TargetScope::Single
                     {
                         let candidates: Vec<EntityHandle> = result
                             .cards
@@ -1396,7 +1405,7 @@ impl TurnEngine {
         } else {
             false
         };
-        if let Some(reply) = remaining_checklist_reply(user_text, &source_cards) {
+        if let Some(reply) = remaining_checklist_reply(user_text, &source_cards, door) {
             on_event(TurnEvent::Token(reply.clone()));
             if !source_cards.is_empty() {
                 on_event(TurnEvent::Cards(source_cards.clone()));
@@ -1472,7 +1481,11 @@ impl TurnEngine {
             aggregate: None,
             page: Some(CARD_CAP as u32),
         };
-        self.run_query(&query, door, state, tz, on_event)
+        let outcome = self.run_query(&query, door, state, tz, on_event);
+        if let TurnOutcome::Answered { chips, .. } = &outcome {
+            state.active_page = offered_page(chips);
+        }
+        outcome
     }
 
     fn locker_wall_outcome(&self) -> TurnOutcome {
@@ -1819,6 +1832,14 @@ fn extract_photo_place(user_text: &str) -> Option<String> {
                 break;
             }
         }
+        if kept.last().is_some_and(|w| {
+            matches!(
+                w.to_ascii_lowercase().as_str(),
+                "in" | "on" | "at" | "from" | "during" | "since" | "before" | "after"
+            )
+        }) {
+            kept.pop();
+        }
         let candidate = kept.join(" ");
         let cand_low = candidate.to_ascii_lowercase();
         if !candidate.is_empty()
@@ -1967,21 +1988,44 @@ fn is_remaining_checklist_question(user_text: &str) -> bool {
     .any(|kw| lower.contains(kw))
 }
 
-fn remaining_checklist_reply(user_text: &str, cards: &[Card]) -> Option<String> {
+fn remaining_checklist_reply(
+    user_text: &str,
+    cards: &[Card],
+    door: &dyn VaultDoor,
+) -> Option<String> {
     if cards.is_empty() || !is_remaining_checklist_question(user_text) {
         return None;
     }
     let mut total_items = 0usize;
     let mut unchecked: Vec<String> = Vec::new();
+    let mut partial = false;
     let mut titles: Vec<&str> = Vec::new();
     for card in cards {
         let mut saw_in_card = false;
-        for line in card.subtitle.lines() {
+        let full_note;
+        let body = if card.entity == "note" && card.subtitle.chars().count() >= 512 {
+            let Some(note) = door.note_body(&card.id) else {
+                return Some(
+                    "I can only see part of the list. Open the note to see what’s left.".to_owned(),
+                );
+            };
+            full_note = note;
+            &full_note
+        } else {
+            &card.subtitle
+        };
+        for line in body.lines() {
             let trimmed = line.trim_start();
             if let Some(item) = trimmed.strip_prefix("- [ ] ") {
                 let item = item.trim();
                 if !item.is_empty() {
-                    unchecked.push(item.to_owned());
+                    if unchecked.len() == CARD_CAP {
+                        partial = true;
+                    } else {
+                        let shown: String = item.chars().take(180).collect();
+                        partial |= shown.len() < item.len();
+                        unchecked.push(shown);
+                    }
                     total_items += 1;
                     saw_in_card = true;
                 }
@@ -1996,6 +2040,12 @@ fn remaining_checklist_reply(user_text: &str, cards: &[Card]) -> Option<String> 
     }
     if total_items == 0 {
         return None;
+    }
+    if partial {
+        return Some(format!(
+            "Still unchecked (partial list): {}… Open the note for the full list.",
+            unchecked.join(", ")
+        ));
     }
     if unchecked.is_empty() {
         Some(match titles.as_slice() {
@@ -2016,6 +2066,21 @@ fn summarize_card(card: &Card) -> String {
     } else {
         format!("{} ({})", card.title, card.said)
     }
+}
+
+fn offered_page(chips: &[Chip]) -> Option<String> {
+    chips
+        .iter()
+        .find(|c| c.kind == ChipKind::ShowMore)
+        .map(|c| c.id.clone())
+}
+
+#[must_use]
+pub fn active_page_set(state: &SessionState) -> Option<&WorkingSet> {
+    let active = state.active_page.as_ref()?;
+    let set = state.working_sets.last()?;
+    set.cursor.as_ref()?;
+    (page_chip_id(set) == *active).then_some(set)
 }
 
 pub fn page_chip_id(set: &WorkingSet) -> String {
@@ -2047,6 +2112,51 @@ fn normalized_words(text: &str) -> Vec<String> {
         .filter(|w| !w.is_empty())
         .map(str::to_lowercase)
         .collect()
+}
+
+#[derive(PartialEq, Eq)]
+enum TargetScope {
+    Single,
+    Plural,
+    All,
+}
+
+fn destructive_scope(text: &str, kind: &str) -> TargetScope {
+    let words = normalized_words(text);
+    let mut words = words.iter().map(String::as_str);
+    if !words.any(|w| {
+        matches!(
+            w,
+            "delete" | "remove" | "trash" | "cancel" | "erase" | "clear"
+        )
+    }) {
+        return TargetScope::Single;
+    }
+    let mut target = words.peekable();
+    let quantifier = target.next_if(|w| matches!(*w, "all" | "every" | "each" | "everything"));
+    if quantifier == Some("everything") {
+        return TargetScope::All;
+    }
+    let noun = target.find(|w| {
+        !matches!(
+            *w,
+            "of" | "the" | "my" | "our" | "open" | "completed" | "overdue" | "old" | "recurring"
+        )
+    });
+    let Some(noun) = noun else {
+        return TargetScope::Single;
+    };
+    let plural = noun == kind_label(kind, 2)
+        || (kind == "task" && noun == "reminders")
+        || matches!(noun, "items" | "them" | "these" | "those" | "both");
+    let singular =
+        noun == kind_label(kind, 1) || (kind == "task" && noun == "reminder") || noun == "item";
+    match quantifier {
+        Some("all") if plural => TargetScope::All,
+        Some("every" | "each") if singular || plural => TargetScope::All,
+        None if plural => TargetScope::Plural,
+        _ => TargetScope::Single,
+    }
 }
 
 fn has_bulk_quantifier(user_text: &str) -> bool {
@@ -2211,46 +2321,31 @@ fn is_date_only_followup(user_text: &str, grounded: &GroundedTurn) -> bool {
 
 fn is_pagination_followup(user_text: &str) -> bool {
     let words = normalized_words(user_text);
-    if words.is_empty() || words.len() > 7 {
-        return false;
-    }
-    if words.iter().any(|w| {
-        matches!(
-            w.as_str(),
-            "add"
-                | "create"
-                | "delete"
-                | "trash"
-                | "remove"
-                | "edit"
-                | "complete"
-                | "cancel"
-                | "about"
-                | "details"
-                | "when"
-                | "where"
-                | "why"
-                | "who"
-        )
-    }) {
-        return false;
-    }
-    let joined = words.join(" ");
-    if joined.contains("show more")
-        || joined.contains("see more")
-        || joined.contains("load more")
-        || joined.contains("more results")
-        || joined.contains("next page")
-        || joined.contains("the rest")
-        || joined.contains("rest of them")
-        || joined.contains("remaining ones")
-        || joined.contains("remaining items")
-    {
+    let words: Vec<_> = words.iter().map(String::as_str).collect();
+    let request = words.strip_prefix(&["please"]).unwrap_or(&words);
+    let request = request.strip_suffix(&["please"]).unwrap_or(request);
+    let request = match request {
+        ["can" | "could" | "would", "you" | "i", rest @ ..] => rest,
+        _ => request,
+    };
+    let request = match request {
+        ["show" | "give", "me", rest @ ..] | ["show" | "see" | "load", rest @ ..] => rest,
+        _ => request,
+    };
+    let request = request.strip_prefix(&["the"]).unwrap_or(request);
+    if matches!(
+        request,
+        ["more"]
+            | ["more", "results"]
+            | ["next", "page"]
+            | ["rest"]
+            | ["rest", "of", "them"]
+            | ["remaining", "ones" | "items" | "results"]
+    ) {
         return true;
     }
-    if let Some(after) = joined.split("the other ").nth(1)
-        && let Some(next_word) = after.split_whitespace().next()
-    {
+    if let ["other", next_word] | ["other", next_word, "results" | "items"] = request {
+        let next_word = *next_word;
         return next_word.bytes().all(|b| b.is_ascii_digit())
             || matches!(
                 next_word,
@@ -2453,31 +2548,38 @@ mod tests {
     }
 
     #[test]
-    fn unfiltered_destructive_nested_find_on_delete_it_asks_for_target_without_proposal() {
+    fn unfiltered_destructive_nested_find_on_singular_request_asks_for_target_without_proposal() {
         let model = ScriptedTestModel {
             ir: "do(entity.trash(id=find(task)))".to_owned(),
         };
         let door = MultiMatchDoor;
-        let mut state = SessionState::default();
-        let out = TurnEngine::compiled()
-            .run_turn(
-                &model,
-                &door,
-                &mut state,
-                "Delete it",
-                &[],
-                None,
-                "UTC",
-                CancelFlag::new(),
-                &mut |_| {},
-            )
-            .expect("turn runs");
-        match out {
-            TurnOutcome::Answered { text, pending, .. } => {
-                assert!(pending.is_none(), "must not propose blind delete: {text}");
-                assert!(text.contains("Which item"));
+        for request in [
+            "Delete it",
+            "Delete the reminder that repeats every Monday",
+            "Delete the reminder to call all contacts",
+            "Delete my all-day reminder",
+        ] {
+            let mut state = SessionState::default();
+            let out = TurnEngine::compiled()
+                .run_turn(
+                    &model,
+                    &door,
+                    &mut state,
+                    request,
+                    &[],
+                    None,
+                    "UTC",
+                    CancelFlag::new(),
+                    &mut |_| {},
+                )
+                .expect("turn runs");
+            match out {
+                TurnOutcome::Answered { text, pending, .. } => {
+                    assert!(pending.is_none(), "must not propose blind delete: {text}");
+                    assert!(text.contains("Which item"));
+                }
+                other => panic!("unexpected outcome: {other:?}"),
             }
-            other => panic!("unexpected outcome: {other:?}"),
         }
     }
 
@@ -2487,32 +2589,39 @@ mod tests {
             ir: "do(entity.trash(id=find(task, status=open)))".to_owned(),
         };
         let door = MultiMatchDoor;
-        let mut state = SessionState::default();
-        let out = TurnEngine::compiled()
-            .run_turn(
-                &model,
-                &door,
-                &mut state,
-                "Delete it",
-                &[],
-                None,
-                "UTC",
-                CancelFlag::new(),
-                &mut |_| {},
-            )
-            .expect("turn runs");
-        match out {
-            TurnOutcome::Answered {
-                pending: Some(p),
-                chips,
-                ..
-            } => {
-                assert!(!p.ready, "singular multi-match must not enable Apply");
-                assert_eq!(chips.len(), 2);
-                assert_eq!(chips[0].label, "Pay rent");
-                assert_eq!(chips[1].label, "Book dentist");
+        for request in [
+            "Delete it",
+            "Delete the reminder that repeats every Monday",
+            "Delete the reminder to call all contacts",
+            "Delete my all-day reminder",
+        ] {
+            let mut state = SessionState::default();
+            let out = TurnEngine::compiled()
+                .run_turn(
+                    &model,
+                    &door,
+                    &mut state,
+                    request,
+                    &[],
+                    None,
+                    "UTC",
+                    CancelFlag::new(),
+                    &mut |_| {},
+                )
+                .expect("turn runs");
+            match out {
+                TurnOutcome::Answered {
+                    pending: Some(p),
+                    chips,
+                    ..
+                } => {
+                    assert!(!p.ready, "singular multi-match must not enable Apply");
+                    assert_eq!(chips.len(), 2);
+                    assert_eq!(chips[0].label, "Pay rent");
+                    assert_eq!(chips[1].label, "Book dentist");
+                }
+                other => panic!("unexpected outcome: {other:?}"),
             }
-            other => panic!("unexpected outcome: {other:?}"),
         }
     }
 
@@ -2891,6 +3000,7 @@ mod tests {
             cursor: Some("c1".to_owned()),
             entity_ids: Vec::new(),
         });
+        state.active_page = Some(page_chip_id(&state.working_sets[0]));
         let out = TurnEngine::compiled()
             .run_turn(
                 &model,
@@ -2906,6 +3016,18 @@ mod tests {
             .expect("pagination follow-up succeeds");
         assert_eq!(model.calls.load(Ordering::SeqCst), 0);
         assert!(matches!(out, TurnOutcome::Answered { cards, .. } if cards.len() == 1));
+        assert!(active_page_set(&state).is_none());
+    }
+
+    #[test]
+    fn pagination_requires_a_navigation_request() {
+        assert!(is_pagination_followup("Show me the rest."));
+        assert!(is_pagination_followup("Can I see the next page please?"));
+        assert!(!is_pagination_followup("Show me the rest of my notes"));
+        assert!(!is_pagination_followup("Show more photos from Goa"));
+        assert!(!is_pagination_followup("Delete the other six"));
+        assert!(!is_pagination_followup("What is the resting heart rate?"));
+        assert!(!is_pagination_followup("Show me the restaurant notes"));
     }
 
     #[test]
@@ -2919,6 +3041,13 @@ mod tests {
             Some("Cubbon Park".to_owned())
         );
         assert_eq!(extract_photo_place("Show me photos from yesterday"), None);
+        for request in [
+            "Show photos from Goa in December",
+            "Photos from Goa on Monday",
+            "Photos from Goa during 2025",
+        ] {
+            assert_eq!(extract_photo_place(request).as_deref(), Some("Goa"));
+        }
     }
 
     #[test]
@@ -3123,6 +3252,17 @@ mod tests {
                 assert_eq!(seen_cards.len(), 1);
             }
             other => panic!("unexpected outcome: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn incomplete_checklist_evidence_never_reports_completion() {
+        let question = "What do I still need to pack?";
+        for body in ["- [x] Socks\n".repeat(60), "- [ ] Socks\n".repeat(7)] {
+            let card = Card::new("notes", "note", "n1", "Packing list").subtitle(body);
+            let reply = remaining_checklist_reply(question, &[card], &MultiMatchDoor).unwrap();
+            assert!(reply.contains("part"), "{reply}");
+            assert!(!reply.contains("checked off"), "{reply}");
         }
     }
 

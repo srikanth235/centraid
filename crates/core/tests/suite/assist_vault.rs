@@ -151,6 +151,26 @@ fn revise_confirm_reopen_and_undo_preserve_the_actual_change() {
 }
 
 #[test]
+fn checklist_reads_past_the_card_excerpt_without_expanding_the_card() {
+    let s = common::chat::sample();
+    install(&s, &[r#"chat(find(note, title="Packing list"))"#]);
+    let id = s.start("notes");
+    let body = format!("{}- [ ] Passport", "- [x] Socks\n".repeat(60));
+    s.handle
+        .command(
+            "note.create",
+            &serde_json::json!({"title":"Packing list", "body":body}),
+            "long-packing-list",
+        )
+        .unwrap();
+    let sent = s.send(id, 1, "What do I still need to pack?");
+    let reply = answer(&sent);
+    assert_eq!(reply.text, "Still unchecked in Packing list: Passport.");
+    assert_eq!(reply.cards.len(), 1);
+    assert!(!reply.cards[0].subtitle.contains("Passport"));
+}
+
+#[test]
 fn filtered_keyset_survives_insertion_and_scopes_exclusions() {
     let s = common::chat::sample();
     let m = install(

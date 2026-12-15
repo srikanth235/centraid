@@ -1785,9 +1785,7 @@ fn a_change_undone_in_the_live_chat_reopens_as_undone() {
     assert_eq!(card.state(), wire::RoomChatChangeState::Undone);
 }
 
-#[test]
-fn reopened_chat_shows_more_results_chip_and_loads_next_page() {
-    use crate::room_support::open;
+fn chat_with_more_results() -> (Phone, wire::RoomShown) {
     let mut phone = phone(true);
     let _ = phone.open();
     let mut shown = phone.facts(wire::AssistNetwork::Wifi).expect("ready");
@@ -1801,7 +1799,30 @@ fn reopened_chat_shows_more_results_chip_and_loads_next_page() {
             .pop()
             .expect("applied");
     }
-    let _ = phone.ask(&shown, "What is due?");
+    let shown = phone.ask(&shown, "What is due?");
+    (phone, shown)
+}
+
+#[test]
+fn reopened_chat_does_not_offer_old_results_on_a_new_answer() {
+    let (mut phone, shown) = chat_with_more_results();
+    let _ = phone.ask(&shown, "Tell me a joke");
+    let id = phone.handle.with_vault(|v| Ok(v.chat_threads(2)?)).unwrap()[0]
+        .thread_id
+        .clone();
+    let reopened = crate::room_support::open(&phone.handle, &format!("chat/{id}"), true);
+    assert!(
+        answer(&reopened)
+            .reply_chips
+            .iter()
+            .all(|a| !a.label.contains("more"))
+    );
+}
+
+#[test]
+fn reopened_chat_shows_more_results_chip_and_loads_next_page() {
+    use crate::room_support::open;
+    let (phone, _) = chat_with_more_results();
     let id = phone.handle.with_vault(|v| Ok(v.chat_threads(2)?)).unwrap()[0]
         .thread_id
         .clone();

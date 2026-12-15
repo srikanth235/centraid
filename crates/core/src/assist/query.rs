@@ -664,6 +664,15 @@ fn row_key(kind: &ChatKind, id: &str) -> Result<Vec<u8>, String> {
     }
 }
 
+pub(super) fn note_body(conn: &Connection, id: &str) -> Result<Option<String>, String> {
+    Ok(one(
+        conn,
+        &centraid_domain::apps::notes::BY_ID,
+        &Args::new().text("id", id),
+    )?
+    .map(|note| note.body))
+}
+
 pub(super) fn trusted_card(
     conn: &Connection,
     name: &str,

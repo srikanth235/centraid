@@ -925,6 +925,15 @@ impl VaultDoor for CoreDoor {
         })
     }
 
+    fn note_body(&self, id: &str) -> Option<String> {
+        self.with(|v| {
+            v.read(|conn| Ok(super::query::note_body(conn, id)))
+                .map_err(|e| e.to_string())?
+        })
+        .ok()
+        .flatten()
+    }
+
     fn grounded_cards(
         &self,
         context: &Handle,

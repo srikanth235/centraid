@@ -107,16 +107,13 @@ pub fn decode_checkpoint(bytes: &[u8]) -> Option<TurnContextCheckpoint> {
 /// Builds a `[Show more]` chip for a reopened session state whose active working set has more rows.
 #[must_use]
 pub fn reopened_show_more_chip(state: &SessionState, shown_cards: usize) -> Option<Chip> {
-    let set = state.working_sets.last()?;
-    set.cursor.as_ref()?;
-    let shown = if shown_cards > 0 {
-        shown_cards
-    } else {
-        CARD_CAP
-    };
+    if shown_cards == 0 {
+        return None;
+    }
+    let set = centraid_assist::turn::active_page_set(state)?;
     let remaining = usize::try_from(set.total_count)
         .unwrap_or(usize::MAX)
-        .saturating_sub(shown);
+        .saturating_sub(shown_cards);
     if remaining == 0 {
         return None;
     }

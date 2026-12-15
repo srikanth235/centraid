@@ -123,6 +123,8 @@ pub struct TurnContextCheckpoint {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub visible_ids: Vec<String>,
     pub working_sets: Vec<WorkingSet>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_page: Option<String>,
     pub last_reply: Option<String>,
     pub recent_turns: Vec<RecentTurn>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -252,6 +254,7 @@ pub struct SessionState {
     pub salience_ring: Vec<EntityHandle>,
     pub visible_ids: Vec<String>,
     pub working_sets: Vec<WorkingSet>,
+    pub active_page: Option<String>,
     pub pending_proposal: Option<Proposal>,
     pub proposal_choices: Vec<crate::result::Chip>,
     pub last_undo_summary: Option<String>,
@@ -278,6 +281,7 @@ impl SessionState {
                 .cloned()
                 .collect(),
             visible_ids: self.visible_ids.clone(),
+            active_page: self.active_page.clone(),
             working_sets: self
                 .working_sets
                 .iter()
@@ -315,6 +319,7 @@ impl SessionState {
             date_focus: checkpoint.date_focus,
             salience_ring: checkpoint.salience_ring,
             visible_ids: checkpoint.visible_ids,
+            active_page: checkpoint.active_page,
             working_sets: checkpoint.working_sets,
             pending_proposal: None,
             proposal_choices: Vec::new(),
