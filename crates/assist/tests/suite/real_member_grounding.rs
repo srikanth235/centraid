@@ -9,7 +9,7 @@ use centraid_assist::ir::{
 };
 use centraid_assist::manifest::{ActionCard, compiled_manifest};
 use centraid_assist::state::{
-    EntityHandle, Proposal, RecentTurn, SessionState, WorkingSet, static_system_prefix,
+    EntityHandle, LastQuery, Proposal, RecentTurn, SessionState, WorkingSet, static_system_prefix,
 };
 use serde::{Deserialize, Serialize};
 
@@ -35,6 +35,8 @@ struct BenchmarkState {
     #[serde(default)]
     working_sets: Vec<WorkingSet>,
     #[serde(default)]
+    focus_entity: Option<EntityHandle>,
+    #[serde(default)]
     pending_proposal: Option<Proposal>,
     #[serde(default)]
     last_undo_summary: Option<String>,
@@ -46,6 +48,8 @@ struct BenchmarkState {
     recent_turns: Vec<RecentTurn>,
     #[serde(default)]
     prev_money: Vec<String>,
+    #[serde(default)]
+    last_query: Option<LastQuery>,
 }
 
 impl From<BenchmarkState> for SessionState {
@@ -56,12 +60,14 @@ impl From<BenchmarkState> for SessionState {
             salience_ring: s.salience_ring,
             visible_ids: s.visible_ids,
             working_sets: s.working_sets,
+            focus_entity: s.focus_entity,
             pending_proposal: s.pending_proposal,
             last_undo_summary: s.last_undo_summary,
             last_undo_calls: s.last_undo_calls,
             last_reply: s.last_reply,
             recent_turns: s.recent_turns,
             prev_money: s.prev_money,
+            last_query: s.last_query,
             ..Self::default()
         }
     }

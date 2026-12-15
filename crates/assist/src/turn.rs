@@ -768,7 +768,7 @@ impl TurnEngine {
                 if calls.iter().any(|c| c.op == "touch.log") && is_external_send_request(user_text)
                 {
                     return Ok(TurnOutcome::Answered {
-                        text: "Centraid runs privately on your phone and cannot send texts, emails, or external messages. I can help you draft the message or log a note of the conversation instead.".to_owned(),
+                        text: EXTERNAL_SEND_BOUNDARY.to_owned(),
                         cards: Vec::new(),
                         chips: Vec::new(),
                         guide: None,
@@ -1037,6 +1037,21 @@ impl TurnEngine {
                         staged_events = probe_events;
                         outcome = probe_outcome;
                     }
+                }
+                if active_query.kind == "event"
+                    && is_availability_question(user_text)
+                    && let Some(SlotValue::Text(dt)) = active_query.filters.get("start")
+                    && dt.is_ascii()
+                    && dt.len() >= 16
+                    && dt.as_bytes()[10] == b'T'
+                    && let Some((q_hour, q_min)) = parse_hh_mm(&dt[11..16])
+                    && let TurnOutcome::Answered {
+                        ref mut text,
+                        ref cards,
+                        ..
+                    } = outcome
+                {
+                    *text = format_availability_answer(q_hour, q_min, cards);
                 }
                 for ev in staged_events {
                     on_event(ev);
@@ -1565,6 +1580,20 @@ impl TurnEngine {
         const GROUNDED_CHAT_PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist. Answer the member concisely using only the supplied vault records or image. Include concrete details such as times, end times, locations, numbers, and unchecked items when present, and never invent extra lists or facts not in the records. For availability or schedule questions, check start and end times carefully for overlaps and answer yes or no first, citing any conflicting events. If a requested detail is not in the supplied facts, say so briefly.\n<|im_end|>\n";
         const COMPOSE_CHAT_PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist. When the member asks you to draft, compose, rewrite, or translate text, produce the requested text directly and ready to use. Never ask the member to write or supply the message themselves, never claim you saved or sent it, and answer concisely with no preamble unless asked.\n<|im_end|>\n";
         const OPEN_CHAT_PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist, a helpful, concise on-device assistant. Answer general questions, explain concepts, or tell harmless jokes directly and naturally. You work offline on this phone (Calendar, Reminders, Notes, Documents, People, Photos, Money, and Health) and have no live internet access for current weather, news, or prices.\n<|im_end|>\n";
+        if chat_call.source.is_none()
+            && vision.is_none()
+            && ocr.is_empty()
+            && !is_compose_request(user_text)
+            && is_external_send_request(user_text)
+        {
+            return Ok(TurnOutcome::Answered {
+                text: EXTERNAL_SEND_BOUNDARY.to_owned(),
+                cards: Vec::new(),
+                chips: Vec::new(),
+                guide: None,
+                pending: None,
+            });
+        }
         let mut dynamic = String::new();
         for turn in &state.recent_turns {
             dynamic.push_str("<|im_start|>user\n");
@@ -3017,6 +3046,93 @@ fn is_external_send_request(user_text: &str) -> bool {
         || (lower.contains("text ") && words.iter().any(|w| w == "saying" || w == "that"))
 }
 
+const EXTERNAL_SEND_BOUNDARY: &str = "Centraid runs privately on your phone and cannot send texts, emails, or external messages. I can help you draft the message or log a note of the conversation instead.";
+
+fn is_availability_question(user_text: &str) -> bool {
+    let lower = user_text.to_ascii_lowercase();
+    lower.contains("am i free")
+        || lower.contains("am i busy")
+        || lower.contains("do i have anything")
+        || lower.contains("got any openings")
+        || lower.contains("available")
+}
+
+fn parse_hh_mm(s: &str) -> Option<(u16, u16)> {
+    let bytes = s.as_bytes();
+    if bytes.len() < 5 || bytes[2] != b':' {
+        return None;
+    }
+    let h = s.get(0..2)?.parse::<u16>().ok()?;
+    let m = s.get(3..5)?.parse::<u16>().ok()?;
+    (h <= 23 && m <= 59).then_some((h, m))
+}
+
+fn find_time_span_in_text(text: &str) -> Option<(u16, Option<u16>, String)> {
+    let bytes = text.as_bytes();
+    for (pos, _) in text.char_indices() {
+        let rest = text.get(pos..)?;
+        if let Some((sh, sm)) = parse_hh_mm(rest) {
+            if pos > 0 && bytes[pos - 1].is_ascii_digit() {
+                continue;
+            }
+            if pos + 5 < bytes.len() && bytes[pos + 5].is_ascii_digit() {
+                continue;
+            }
+            let after = &rest[5..];
+            for sep in ["–", "-"] {
+                if let Some(after_sep) = after.strip_prefix(sep) {
+                    let candidate =
+                        if after_sep.len() >= 16 && after_sep.as_bytes().get(10) == Some(&b'T') {
+                            &after_sep[11..]
+                        } else {
+                            after_sep
+                        };
+                    if let Some((eh, em)) = parse_hh_mm(candidate)
+                        && candidate
+                            .as_bytes()
+                            .get(5)
+                            .is_none_or(|b| !b.is_ascii_digit())
+                    {
+                        return Some((
+                            sh * 60 + sm,
+                            Some(eh * 60 + em),
+                            format!("{sh:02}:{sm:02}–{eh:02}:{em:02}"),
+                        ));
+                    }
+                }
+            }
+            return Some((sh * 60 + sm, None, format!("{sh:02}:{sm:02}")));
+        }
+    }
+    None
+}
+
+fn format_availability_answer(q_hour: u16, q_min: u16, cards: &[crate::result::Card]) -> String {
+    let q_total = q_hour * 60 + q_min;
+    let mut conflicts = Vec::new();
+    for card in cards {
+        let span_hit =
+            find_time_span_in_text(&card.said).or_else(|| find_time_span_in_text(&card.subtitle));
+        if let Some((start_min, end_opt, span)) = span_hit {
+            let overlaps = match end_opt {
+                Some(end_min) => start_min <= q_total && q_total < end_min,
+                None => start_min == q_total,
+            };
+            if overlaps {
+                conflicts.push(format!("{} ({span})", card.title));
+            }
+        }
+    }
+    if conflicts.is_empty() {
+        format!("Yes, you're free at {q_hour:02}:{q_min:02}.")
+    } else {
+        format!(
+            "No, you're busy at {q_hour:02}:{q_min:02}: {}.",
+            conflicts.join(", ")
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -4264,6 +4380,99 @@ mod tests {
         let trace = state.last_trace.as_ref().expect("trace recorded");
         assert_eq!(trace.outcome_kind, "answered");
         assert_eq!(trace.guard_status.as_deref(), Some("passed"));
+    }
+
+    #[test]
+    fn external_send_boundary_blocks_plain_chat_route() {
+        let model = Beat1RouterModel::new("chat()");
+        let door = Beat1Door::empty(Box::new(|_| unreachable!()));
+        let mut state = SessionState::default();
+        let out = TurnEngine::compiled()
+            .run_turn(
+                &model,
+                &door,
+                &mut state,
+                "Send Ana a message saying I'll be late",
+                &[],
+                None,
+                "UTC",
+                CancelFlag::new(),
+                &mut |_| {},
+            )
+            .expect("boundary turn succeeds");
+        match out {
+            TurnOutcome::Answered { text, pending, .. } => {
+                assert!(pending.is_none());
+                assert!(text.contains("cannot send texts"), "{text}");
+            }
+            other => panic!("unexpected outcome: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn event_availability_question_reports_conflicts_or_free() {
+        let model = Beat1RouterModel::new("find(event, start=@d1)");
+        let make_door = || {
+            Beat1Door::empty(Box::new(|_| {
+                Ok(QueryResult {
+                    working_set: ws("event", 2),
+                    cards: vec![
+                        Card::new("calendar", "event", "ev1", "Lunch with Ana")
+                            .said("today 11:15–12:30, Café Lume"),
+                        Card::new("calendar", "event", "ev2", "Lease call")
+                            .said("today 11:45–12:45"),
+                    ],
+                    has_more: false,
+                    next_page_count: None,
+                    summary: None,
+                })
+            }))
+        };
+        let mut busy_state = SessionState::default();
+        let busy = TurnEngine::compiled()
+            .run_turn(
+                &model,
+                &make_door(),
+                &mut busy_state,
+                "Am I free today at noon?",
+                &[],
+                None,
+                "Asia/Kolkata",
+                CancelFlag::new(),
+                &mut |_| {},
+            )
+            .expect("busy availability runs");
+        match busy {
+            TurnOutcome::Answered { text, cards, .. } => {
+                assert_eq!(cards.len(), 2);
+                assert_eq!(
+                    text,
+                    "No, you're busy at 12:00: Lunch with Ana (11:15–12:30), Lease call (11:45–12:45)."
+                );
+            }
+            other => panic!("unexpected outcome: {other:?}"),
+        }
+
+        let mut free_state = SessionState::default();
+        let free = TurnEngine::compiled()
+            .run_turn(
+                &model,
+                &make_door(),
+                &mut free_state,
+                "Am I free today at 4 pm?",
+                &[],
+                None,
+                "Asia/Kolkata",
+                CancelFlag::new(),
+                &mut |_| {},
+            )
+            .expect("free availability runs");
+        match free {
+            TurnOutcome::Answered { text, .. } => {
+                assert_eq!(text, "Yes, you're free at 16:00.");
+            }
+            other => panic!("unexpected outcome: {other:?}"),
+        }
     }
 
     #[test]

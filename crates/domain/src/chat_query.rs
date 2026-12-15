@@ -329,6 +329,18 @@ fn parse_date_window(mapped: &str) -> Option<(String, String, usize, Option<Stri
             None,
         ));
     }
+    if mapped.is_ascii()
+        && mapped.len() >= 16
+        && mapped.as_bytes()[10] == b'T'
+        && let Some(day) = parse_wall_iso(&mapped[..10])
+    {
+        return Some((
+            mapped[..10].to_owned(),
+            format_wall_day(add_wall_days(day, 1)),
+            10,
+            None,
+        ));
+    }
     if mapped.len() == 22
         && let Some((start_str, end_str)) = mapped.split_once("..")
         && start_str.len() == 10
@@ -595,7 +607,8 @@ fn predicate_sql(
                         }
                     }
                     None => {
-                        let m_b = bind(values, Bind::Text(mapped.into()));
+                        let prefix = mapped.get(..text_prefix_len).unwrap_or(mapped);
+                        let m_b = bind(values, Bind::Text(prefix.into()));
                         match cmp {
                             Some('<') => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000<{lo_b}) OR ({timing}!='zoned' AND substr({expr},1,{text_prefix_len})<{m_b}))")),
                             Some('>') => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000>={hi_b}) OR ({timing}!='zoned' AND substr({expr},1,{text_prefix_len})>{m_b}))")),
@@ -1075,5 +1088,25 @@ mod tests {
         .unwrap();
         let page = compiled.page(None, Sort::NewestFirst, 6).unwrap();
         assert!(page.binds.contains(&Bind::Text("resting_hr_bpm".into())));
+    }
+
+    #[test]
+    fn datetime_filters_compile_to_day_window_for_events() {
+        let compiled = matched(&Predicate {
+            kind: "event".into(),
+            fields: vec![Filter {
+                name: "start".into(),
+                value: "2026-12-15T12:00".into(),
+                zone: "Asia/Kolkata".into(),
+            }],
+            ..Default::default()
+        })
+        .unwrap();
+        let page = compiled.page(None, Sort::NewestFirst, 6).unwrap();
+        assert!(page.sql.contains("t.starts>="), "{}", page.sql);
+        assert!(page.sql.contains("t.starts<"), "{}", page.sql);
+        assert!(page.sql.contains("substr(t.starts,1,10)="), "{}", page.sql);
+        assert!(page.binds.contains(&Bind::Text("2026-12-15".into())));
+        assert!(!page.binds.contains(&Bind::Text("2026-12-15T12:00".into())));
     }
 }

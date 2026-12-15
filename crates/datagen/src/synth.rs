@@ -171,14 +171,14 @@ pub fn generate_split_scaled(
         n_s11,
         n_s12,
     ) = if smoke {
-        (1usize, 1usize, 56usize, 14, 24, 6, 6, 4, 8, 1, 4, 6, 4, 12)
+        (1usize, 1usize, 70usize, 14, 27, 6, 6, 6, 8, 1, 4, 6, 4, 18)
     } else {
         match split {
             Split::Train => (
-                30usize, 26usize, 2800usize, 680, 840, 220, 200, 180, 240, 32, 100, 680, 180, 280,
+                30usize, 26usize, 3500usize, 680, 972, 220, 200, 220, 240, 32, 100, 680, 180, 432,
             ),
             Split::Val | Split::Test => (
-                3usize, 3usize, 320usize, 84, 96, 28, 24, 24, 32, 4, 16, 90, 24, 42,
+                3usize, 3usize, 420usize, 84, 108, 28, 24, 24, 32, 4, 16, 90, 24, 54,
             ),
         }
     };
@@ -709,8 +709,8 @@ fn build_full_catalog_reads(
 fn build_day1_examples(pool: &SplitPool, total: usize, out: &mut Vec<RawExample>) {
     let b = &bank().day1;
     for i in 0..total {
-        let arm = i % 56;
-        let cycle = i / 56;
+        let arm = i % 70;
+        let cycle = i / 70;
         let lead = pick(pool.leadins, i);
         let task = pick(pool.tasks, i);
         let task_title = capitalize_first(task);
@@ -743,6 +743,12 @@ fn build_day1_examples(pool: &SplitPool, total: usize, out: &mut Vec<RawExample>
         let snippet = pick(pool.note_snippets, i);
         let album = pick(pool.folders, i);
         let folder = album;
+        let qlead = question_lead(pool, i);
+        let task2 = pick(pool.tasks, i + 1);
+        let task2_title = capitalize_first(task2);
+        let item2 = pick(pool.append_items, i + 1);
+        let item3 = pick(pool.append_items, i + 2);
+        let place = pick(pool.places, i);
 
         match arm {
             0 | 1 => {
@@ -1674,7 +1680,7 @@ fn build_day1_examples(pool: &SplitPool, total: usize, out: &mut Vec<RawExample>
                     ),
                 ));
             }
-            _ => {
+            55 => {
                 let ask = polite_ask_lead(pool, i);
                 let due_phrase = match cycle % 4 {
                     0 => "tomorrow",
@@ -1687,6 +1693,439 @@ fn build_day1_examples(pool: &SplitPool, total: usize, out: &mut Vec<RawExample>
                     format!("{ask} remind me {due_phrase}"),
                     "do(task.add(due=@d1))".to_owned(),
                 ));
+            }
+            56 => {
+                let item1_cap = capitalize_first(item);
+                let item2_cap = capitalize_first(item2);
+                let item3_cap = capitalize_first(item3);
+                let prefix = if (cycle / 2).is_multiple_of(2) {
+                    String::new()
+                } else {
+                    format!("{lead} ")
+                };
+                let (txt, target) = if cycle.is_multiple_of(2) {
+                    (
+                        format!("{prefix}add {item} and {item2} to my {folder} list"),
+                        format!(
+                            "do(task.add(title=\"{}\", parent_id=@e1), task.add(title=\"{}\", parent_id=@e1))",
+                            escape_ir_str(&item1_cap),
+                            escape_ir_str(&item2_cap)
+                        ),
+                    )
+                } else {
+                    (
+                        format!("{prefix}put {item}, {item2} and {item3} on the {folder} list"),
+                        format!(
+                            "do(task.add(title=\"{}\", parent_id=@e1), task.add(title=\"{}\", parent_id=@e1), task.add(title=\"{}\", parent_id=@e1))",
+                            escape_ir_str(&item1_cap),
+                            escape_ir_str(&item2_cap),
+                            escape_ir_str(&item3_cap)
+                        ),
+                    )
+                };
+                let mut ex = RawExample::simple(Slice::S6, txt, target);
+                ex.ceix_hits
+                    .push(hit(&format!("d1-lst-{i}"), "list", folder, true));
+                out.push(ex);
+            }
+            57 => {
+                let prefix = if (cycle / 3).is_multiple_of(2) {
+                    String::new()
+                } else {
+                    format!("{lead} ")
+                };
+                match cycle % 3 {
+                    0 => out.push(RawExample::simple(
+                        Slice::S1,
+                        format!("{prefix}find my reminder to {task}"),
+                        format!("find(task, query=\"{}\")", escape_ir_str(task)),
+                    )),
+                    1 => out.push(RawExample::simple(
+                        Slice::S1,
+                        format!("{prefix}find my reminder to call {person}"),
+                        format!("find(task, query=\"call {}\")", escape_ir_str(person)),
+                    )),
+                    _ => {
+                        let mut ex = RawExample::simple(
+                            Slice::S1,
+                            format!("{prefix}look up my {task} reminder"),
+                            "find(task, id=@e1)".to_owned(),
+                        );
+                        ex.ceix_hits
+                            .push(hit(&format!("d1-frem-{i}"), "task", &task_title, true));
+                        out.push(ex);
+                    }
+                }
+            }
+            58 => {
+                let (txt, target) = if pool.split_tag == "tr" && cycle == 0 {
+                    (
+                        "what is due?".to_owned(),
+                        "find(task, status=open)".to_owned(),
+                    )
+                } else {
+                    match cycle % 3 {
+                        0 => (
+                            format!("{qlead} what reminders are due?"),
+                            "find(task, status=open)".to_owned(),
+                        ),
+                        1 => (
+                            format!("{qlead} what {tag} tasks are due?"),
+                            format!("find(task, status=open, tag=\"{}\")", escape_ir_str(tag)),
+                        ),
+                        _ => (
+                            format!("{qlead} what tasks are due before {ndate}?"),
+                            "find(task, status=open, due_before=@d1)".to_owned(),
+                        ),
+                    }
+                };
+                out.push(RawExample::simple(Slice::S1, txt, target));
+            }
+            59 => {
+                let (wd_name, byday) = [
+                    ("monday", "MO"),
+                    ("tuesday", "TU"),
+                    ("wednesday", "WE"),
+                    ("thursday", "TH"),
+                    ("friday", "FR"),
+                ][cycle % 5];
+                let tm = ["8 am", "9 am", "10 am", "5 pm"][(cycle / 5) % 4];
+                let txt = match (cycle / 20) % 3 {
+                    0 => format!("remind me every {wd_name} at {tm} to {task}"),
+                    1 => format!("{lead} remind me every {wd_name} at {tm} to {task}"),
+                    _ => format!("every {wd_name} at {tm} remind me to {task}"),
+                };
+                out.push(RawExample::simple(
+                    Slice::S1,
+                    txt,
+                    format!(
+                        "do(task.add(title=\"{}\", due=@d1, rule=\"FREQ=WEEKLY;BYDAY={byday}\"))",
+                        escape_ir_str(&task_title)
+                    ),
+                ));
+            }
+            60 => {
+                let eid_ev = format!("d1-apev-{i}");
+                let eid_tk = format!("d1-aptk-{i}");
+                let (txt, target, distractor_title) = match cycle % 3 {
+                    0 => (
+                        format!("move my {event_lower} appointment to {ndate}"),
+                        "do(event.edit(id=@e1, starts=@d1))".to_owned(),
+                        format!("Book {event_lower} appointment"),
+                    ),
+                    1 => (
+                        format!("reschedule {event_lower} appointment for {ndate}"),
+                        "do(event.edit(id=@e1, starts=@d1))".to_owned(),
+                        task2_title.clone(),
+                    ),
+                    _ => (
+                        format!("cancel my {event_lower} appointment"),
+                        "do(event.cancel(id=@e1))".to_owned(),
+                        format!("Book {event_lower} appointment"),
+                    ),
+                };
+                let mut ex = RawExample::simple(Slice::S1, txt, target);
+                ex.ceix_hits.push(hit(&eid_ev, "event", event, true));
+                ex.ceix_hits
+                    .push(hit(&eid_tk, "task", &distractor_title, false));
+                out.push(ex);
+            }
+            61 => {
+                let first = person.split_whitespace().next().unwrap_or(person);
+                let bare_full = (cycle / 8).is_multiple_of(2);
+                let use_first = !(cycle / 4).is_multiple_of(2);
+                let pfx_q = if bare_full {
+                    String::new()
+                } else {
+                    format!("{qlead} ")
+                };
+                let pfx_l = if bare_full {
+                    String::new()
+                } else {
+                    format!("{lead} ")
+                };
+                match cycle % 4 {
+                    0 => {
+                        let (txt, exact) = if use_first {
+                            (format!("{qlead} when is {first}'s birthday?"), false)
+                        } else {
+                            (format!("{pfx_q}when is {person}'s birthday?"), true)
+                        };
+                        let mut ex =
+                            RawExample::simple(Slice::S1, txt, "find(person, id=@e1)".to_owned());
+                        ex.ceix_hits
+                            .push(hit(&format!("d1-pbd-{i}"), "person", person, exact));
+                        out.push(ex);
+                    }
+                    1 => {
+                        let (txt, query_val) = if use_first {
+                            (format!("{qlead} when is {first}'s birthday?"), first)
+                        } else {
+                            (format!("{pfx_q}when is {person}'s birthday?"), person)
+                        };
+                        out.push(RawExample::simple(
+                            Slice::S1,
+                            txt,
+                            format!("find(person, query=\"{}\")", escape_ir_str(query_val)),
+                        ));
+                    }
+                    2 => {
+                        let mut ex = RawExample::simple(
+                            Slice::S1,
+                            format!("{pfx_l}show me {person}'s contact details"),
+                            "find(person, id=@e1)".to_owned(),
+                        );
+                        ex.ceix_hits
+                            .push(hit(&format!("d1-pcd-{i}"), "person", person, true));
+                        out.push(ex);
+                    }
+                    _ => out.push(RawExample::simple(
+                        Slice::S1,
+                        format!("{pfx_l}pull up {person}'s contact details"),
+                        format!("find(person, query=\"{}\")", escape_ir_str(person)),
+                    )),
+                }
+            }
+            62 => {
+                let day_only = ["today", "tomorrow", "friday", "monday"][cycle % 4];
+                let at_time = ["at noon", "at midday", "at 3 pm", "at 10 am"][(cycle / 4) % 4];
+                let txt = if pool.split_tag == "tr" && cycle == 0 {
+                    "am i free today at noon?".to_owned()
+                } else if cycle.is_multiple_of(2) {
+                    format!("{qlead} am i free {day_only} {at_time}?")
+                } else {
+                    format!("{qlead} do i have anything scheduled {day_only} {at_time}?")
+                };
+                out.push(RawExample::simple(
+                    Slice::S1,
+                    txt,
+                    "find(event, start=@d1)".to_owned(),
+                ));
+            }
+            63 => {
+                let month_expr = [
+                    "in november",
+                    "in december",
+                    "in october",
+                    "last month",
+                    "this month",
+                    "in november 2026",
+                ][cycle % 6];
+                let prefix = if (cycle / 6).is_multiple_of(2) {
+                    String::new()
+                } else {
+                    format!("{lead} ")
+                };
+                let txt = if (cycle / 12).is_multiple_of(2) {
+                    format!("{prefix}show photos from {place} {month_expr}")
+                } else {
+                    format!("{prefix}pictures shot in {place} {month_expr}")
+                };
+                out.push(RawExample::simple(
+                    Slice::S1,
+                    txt,
+                    format!("find(photo, query=\"{}\", taken=@d1)", escape_ir_str(place)),
+                ));
+            }
+            64 => match cycle % 4 {
+                0 => {
+                    let txt = if pool.split_tag == "tr" && cycle == 0 {
+                        "what is the resting heart rate?".to_owned()
+                    } else {
+                        format!("{qlead} what is my resting heart rate?")
+                    };
+                    out.push(RawExample::simple(
+                        Slice::S1,
+                        txt,
+                        "find(daily_figure, metric=resting_hr_bpm)".to_owned(),
+                    ));
+                }
+                1 => {
+                    let day_only = if (cycle / 4).is_multiple_of(2) {
+                        "today"
+                    } else {
+                        "yesterday"
+                    };
+                    out.push(RawExample::simple(
+                        Slice::S1,
+                        format!("{qlead} what is my resting heart rate {day_only}?"),
+                        "find(daily_figure, day=@d1, metric=resting_hr_bpm)".to_owned(),
+                    ));
+                }
+                2 => out.push(RawExample::simple(
+                    Slice::S1,
+                    format!("{qlead} how many steps did i take?"),
+                    "find(daily_figure, metric=steps)".to_owned(),
+                )),
+                _ => out.push(RawExample::simple(
+                    Slice::S1,
+                    format!("{qlead} how did i sleep over the last 7 days?"),
+                    "find(daily_figure, day=@d1, metric=sleep_min)".to_owned(),
+                )),
+            },
+            65 => match cycle % 4 {
+                0 => {
+                    let txt = if pool.split_tag == "tr" && cycle == 0 {
+                        "how many notes do i have?".to_owned()
+                    } else {
+                        format!("{qlead} how many notes do i have?")
+                    };
+                    out.push(RawExample::simple(
+                        Slice::S12,
+                        txt,
+                        "calc(find(note), count)".to_owned(),
+                    ));
+                }
+                1 => {
+                    let period = [
+                        "today",
+                        "this week",
+                        "this month",
+                        "last month",
+                        "yesterday",
+                    ][(cycle / 4) % 5];
+                    let txt = if pool.split_tag == "tr" && cycle == 1 {
+                        "how much have i spent this month?".to_owned()
+                    } else {
+                        format!("{qlead} how much have i spent {period}?")
+                    };
+                    out.push(RawExample::simple(
+                        Slice::S12,
+                        txt,
+                        "calc(find(transaction, posted=@d1), sum, amount)".to_owned(),
+                    ));
+                }
+                2 => out.push(RawExample::simple(
+                    Slice::S12,
+                    format!("{qlead} how many {tag} tasks do i have?"),
+                    format!("calc(find(task, tag=\"{}\"), count)", escape_ir_str(tag)),
+                )),
+                _ => {
+                    let period = [
+                        "today",
+                        "this week",
+                        "this month",
+                        "last month",
+                        "yesterday",
+                    ][(cycle / 4) % 5];
+                    out.push(RawExample::simple(
+                        Slice::S12,
+                        format!("{qlead} what was my total spending {period}?"),
+                        "calc(find(transaction, posted=@d1), sum, amount)".to_owned(),
+                    ));
+                }
+            },
+            66 => match cycle % 4 {
+                0 => {
+                    let mut ex = RawExample::simple(
+                        Slice::S7,
+                        format!("{lead} delete {task}"),
+                        "do(entity.trash(id=@e1))".to_owned(),
+                    );
+                    ex.ceix_hits
+                        .push(hit(&format!("d1-tr1-{i}"), "task", &task_title, true));
+                    out.push(ex);
+                }
+                1 => {
+                    let txt = if pool.split_tag == "tr" && cycle == 1 {
+                        "delete all my reminders".to_owned()
+                    } else {
+                        format!("{lead} delete all my reminders")
+                    };
+                    out.push(RawExample::simple(
+                        Slice::S7,
+                        txt,
+                        "do(entity.trash(id=find(task)))".to_owned(),
+                    ));
+                }
+                2 => out.push(RawExample::simple(
+                    Slice::S7,
+                    format!("{lead} delete all my {tag} reminders"),
+                    format!(
+                        "do(entity.trash(id=find(task, tag=\"{}\")))",
+                        escape_ir_str(tag)
+                    ),
+                )),
+                _ => out.push(RawExample::simple(
+                    Slice::S7,
+                    format!("{lead} archive all notes about {note}"),
+                    format!(
+                        "do(flag.set/archived(id=find(note, query=\"{}\")))",
+                        escape_ir_str(note)
+                    ),
+                )),
+            },
+            67 => {
+                let verb_lead = ["need to", "gotta", "have to", "must remember to"][cycle % 4];
+                out.push(RawExample::simple(
+                    Slice::S1,
+                    format!("{verb_lead} {task} {ndate}"),
+                    format!(
+                        "do(task.add(title=\"{}\", due=@d1))",
+                        escape_ir_str(&task_title)
+                    ),
+                ));
+            }
+            68 => match cycle % 3 {
+                0 => out.push(RawExample::simple(
+                    Slice::S1,
+                    format!("{lead} create a cash account called {account}"),
+                    format!(
+                        "do(account.add(title=\"{}\", type=cash))",
+                        escape_ir_str(account)
+                    ),
+                )),
+                1 => out.push(RawExample::simple(
+                    Slice::S1,
+                    format!("{lead} create a shopping list named {folder}"),
+                    format!(
+                        "do(container.create(kind=list, title=\"{}\"))",
+                        escape_ir_str(folder)
+                    ),
+                )),
+                _ => {
+                    let acct_types = ["savings", "checking", "cash", "credit_card", "investment"];
+                    let acct_type = acct_types[(cycle / 3) % acct_types.len()];
+                    let acct_surface = acct_type.replace('_', " ");
+                    let txt = if pool.split_tag == "tr" && cycle == 2 {
+                        "show my savings accounts".to_owned()
+                    } else {
+                        format!("{qlead} show my {acct_surface} accounts")
+                    };
+                    out.push(RawExample::simple(
+                        Slice::S1,
+                        txt,
+                        format!("find(account, type={acct_type})"),
+                    ));
+                }
+            },
+            _ => {
+                let (txt, extra_hit) = if pool.split_tag == "tr" && cycle == 0 {
+                    (
+                        "show my bank login".to_owned(),
+                        Some(hit(&format!("d1-lka-{i}"), "account", account, false)),
+                    )
+                } else {
+                    match cycle % 3 {
+                        0 => (
+                            format!("{lead} show my {merchant_lower} login"),
+                            Some(hit(&format!("d1-lka-{i}"), "account", account, false)),
+                        ),
+                        1 => (
+                            format!("{qlead} what is my {account} bank password?"),
+                            Some(hit(&format!("d1-lka-{i}"), "account", account, true)),
+                        ),
+                        _ => (
+                            format!("{lead} pull up my {merchant_lower} credentials"),
+                            None,
+                        ),
+                    }
+                };
+                let mut ex = RawExample::simple(Slice::S5, txt, "open(\"locker.wall\")".to_owned());
+                if let Some(h) = extra_hit {
+                    ex.ceix_hits.push(h);
+                }
+                out.push(ex);
             }
         }
     }
@@ -1880,8 +2319,8 @@ fn build_composable_s12(pool: &SplitPool, count: usize, out: &mut Vec<RawExample
 
 fn build_s2_chat(pool: &SplitPool, count: usize, out: &mut Vec<RawExample>) {
     for i in 0..count {
-        let arm = i % 24;
-        let cycle = i / 24;
+        let arm = i % 27;
+        let cycle = i / 27;
         let lead = pick(pool.leadins, i);
         let topic = pick(pool.note_snippets, i);
         let cat = pick(pool.categories, i);
@@ -1987,13 +2426,108 @@ fn build_s2_chat(pool: &SplitPool, count: usize, out: &mut Vec<RawExample>) {
                 });
                 out.push(ex);
             }
-            _ => {
+            23 => {
                 let ask = polite_ask_lead(pool, i);
                 out.push(RawExample::simple(
                     Slice::S2,
                     format!("don't add a reminder, {ask} explain how {tag} checklists work"),
                     "chat()".to_owned(),
                 ));
+            }
+            24 => {
+                let ask = polite_ask_lead(pool, i);
+                let person = pick(pool.people_a, i);
+                let event = pick(pool.events, i);
+                let bare = (cycle / 3).is_multiple_of(2);
+                let user_txt = match cycle % 3 {
+                    0 => format!(
+                        "{}send {person} a message saying i'll be late for {event}",
+                        if bare {
+                            String::new()
+                        } else {
+                            format!("{ask} ")
+                        }
+                    ),
+                    1 => format!(
+                        "{}send a text to {person} saying i'm running behind for {event}",
+                        if bare {
+                            String::new()
+                        } else {
+                            format!("{ask} ")
+                        }
+                    ),
+                    _ => format!(
+                        "{}email {person} saying we should move {event}",
+                        if bare {
+                            String::new()
+                        } else {
+                            format!("{ask} ")
+                        }
+                    ),
+                };
+                let mut ex = RawExample::simple(Slice::S2, user_txt, "chat()".to_owned());
+                ex.ceix_hits.push(hit(
+                    &format!("s2-send-{}-{i}", pool.split_tag),
+                    "person",
+                    person,
+                    true,
+                ));
+                out.push(ex);
+            }
+            25 => {
+                let ask = polite_ask_lead(pool, i);
+                let person = pick(pool.people_a, i);
+                let event = pick(pool.events, i);
+                let bare = (cycle / 3).is_multiple_of(2);
+                let prefix = if bare {
+                    String::new()
+                } else {
+                    format!("{ask} ")
+                };
+                let user_txt = match cycle % 3 {
+                    0 => format!(
+                        "{prefix}draft a short thank-you text to {person} for {event}, don't send it"
+                    ),
+                    1 => format!(
+                        "{prefix}please don't save this, draft a message apologizing for missing {event}"
+                    ),
+                    _ => format!(
+                        "{prefix}help me draft a polite reply to {person} declining {event}"
+                    ),
+                };
+                let mut ex = RawExample::simple(Slice::S2, user_txt, "chat()".to_owned());
+                ex.ceix_hits.push(hit(
+                    &format!("s2-draft-{}-{i}", pool.split_tag),
+                    "person",
+                    person,
+                    cycle.is_multiple_of(2),
+                ));
+                out.push(ex);
+            }
+            _ => {
+                let qlead = question_lead(pool, i);
+                let tag_val = pick(pool.tags, i);
+                let note_d = pick(pool.notes, i);
+                let doc_d = pick(pool.docs, i);
+                let user_txt = match cycle % 3 {
+                    0 => format!("{qlead} can i export my {tag_val} notes to markdown?"),
+                    1 => format!("{qlead} can i export my {tag_val} transactions as csv?"),
+                    _ => format!("{qlead} can i share my {tag_val} events with another app?"),
+                };
+                let mut ex = RawExample::simple(Slice::S2, user_txt, "chat()".to_owned());
+                ex.ceix_hits.push(hit(
+                    &format!("s2-cap-n-{}-{i}", pool.split_tag),
+                    "note",
+                    note_d,
+                    false,
+                ));
+                ex.ceix_hits.push(hit(
+                    &format!("s2-cap-d-{}-{i}", pool.split_tag),
+                    "document",
+                    doc_d,
+                    false,
+                ));
+                out.push(ex);
             }
         }
     }
@@ -2929,8 +3463,8 @@ fn build_s11_mutations(
 
 fn build_s12_multiturn(pool: &SplitPool, count: usize, out: &mut Vec<RawExample>) {
     for i in 0..count {
-        let arm = i % 6;
-        let cycle = i / 6;
+        let arm = i % 9;
+        let cycle = i / 9;
         let lead = pick(pool.leadins, i);
         let tag = pick(pool.tags, i);
         let task = capitalize_first(pick(pool.tasks, i));
@@ -3058,7 +3592,7 @@ fn build_s12_multiturn(pool: &SplitPool, count: usize, out: &mut Vec<RawExample>
                 ex.state = st;
                 out.push(ex);
             }
-            _ => {
+            5 => {
                 let mut st = SessionState::default();
                 st.register_working_set(WorkingSet {
                     handle: "@s1".to_owned(),
@@ -3082,6 +3616,125 @@ fn build_s12_multiturn(pool: &SplitPool, count: usize, out: &mut Vec<RawExample>
                 ex.thread_id = Some(tid);
                 ex.turn_index = Some(6);
                 ex.state = st;
+                out.push(ex);
+            }
+            6 => {
+                let ask = polite_ask_lead(pool, i);
+                let qlead = question_lead(pool, i);
+                let note = pick(pool.notes, i);
+                let topic = pick(pool.tags, i);
+                let snippet = pick(pool.note_snippets, i);
+                let nid = format!("s12-foc-{}-{i}", pool.split_tag);
+                let tid = format!("t-foc-{}-{i}", pool.split_tag);
+                let mut st = SessionState::default();
+                let focused = entity(&nid, "note", note, false, false);
+                st.push_salient(focused.clone());
+                st.focus_entity = st.salience_ring.first().cloned().or(Some(focused));
+                if cycle.is_multiple_of(2) {
+                    st.register_working_set(WorkingSet {
+                        handle: "@s1".to_owned(),
+                        kind: "note".to_owned(),
+                        predicate: format!("query={note}"),
+                        sort: "updated_at DESC".to_owned(),
+                        total_count: 1,
+                        cursor: None,
+                        entity_ids: vec![[1u8; 16]],
+                    });
+                }
+                st.recent_turns.push(RecentTurn {
+                    user: format!("show my {note} note"),
+                    assistant: format!("Found {note}: {snippet}."),
+                });
+                let user_txt = match cycle % 4 {
+                    0 => format!("{qlead} what do i still need to pack for {topic}?"),
+                    1 => format!("{qlead} how much is my {topic} going up?"),
+                    2 => format!("{qlead} what is still unchecked on that list?"),
+                    _ => format!("{ask} summarize the open {topic} items in it"),
+                };
+                let mut ex = RawExample::simple(Slice::S12, user_txt, "chat(@e1)".to_owned());
+                ex.thread_id = Some(tid);
+                ex.turn_index = Some(2);
+                ex.state = st;
+                out.push(ex);
+            }
+            7 => {
+                let person_a = pick(pool.people_a, i);
+                let person_b = pick(pool.people_b, i + 1);
+                let first_a = person_a.split_whitespace().next().unwrap_or(person_a);
+                let tid = format!("t-corr-{}-{i}", pool.split_tag);
+                let mut st = SessionState::default();
+                st.push_salient(entity(
+                    &format!("s12-corr-ev-{i}"),
+                    "event",
+                    &format!("Lunch with {first_a}"),
+                    false,
+                    false,
+                ));
+                st.recent_turns.push(RecentTurn {
+                    user: format!("what time is lunch with {first_a}?"),
+                    assistant: format!("Lunch with {first_a} is today at 11:15."),
+                });
+                st.last_query = Some(centraid_assist::state::LastQuery {
+                    kind: "event".to_owned(),
+                    filters: BTreeMap::from([("query".to_owned(), format!("lunch {first_a}"))]),
+                    aggregate: None,
+                    agg_field: None,
+                });
+                let user_txt = if cycle.is_multiple_of(2) {
+                    format!("no, i meant {person_b}")
+                } else {
+                    format!("sorry, i meant {person_b}")
+                };
+                let mut ex = RawExample::simple(
+                    Slice::S12,
+                    user_txt,
+                    format!("find(event, query=\"lunch {}\")", escape_ir_str(person_b)),
+                );
+                ex.thread_id = Some(tid);
+                ex.turn_index = Some(2);
+                ex.state = st;
+                out.push(ex);
+            }
+            _ => {
+                let ask = polite_ask_lead(pool, i);
+                let topic = pick(pool.tags, i);
+                let task_d = capitalize_first(pick(pool.tasks, i));
+                let note_d = pick(pool.notes, i + 1);
+                let doc_d = pick(pool.docs, i + 2);
+                let tid = format!("t-conv-{}-{i}", pool.split_tag);
+                let mut st = SessionState::default();
+                st.recent_turns.push(RecentTurn {
+                    user: format!("{lead} how do {topic} categories work?"),
+                    assistant: format!("You can organize {topic} items with tags and filters."),
+                });
+                let user_txt = match cycle % 3 {
+                    0 if pool.split_tag == "tr" => "explain that in simpler language".to_owned(),
+                    0 => format!("{ask} explain that in simpler language"),
+                    1 => format!("{ask} explain that {topic} part in simpler words"),
+                    _ => format!("{ask} tell me a joke about {topic} instead"),
+                };
+                let mut ex = RawExample::simple(Slice::S12, user_txt, "chat()".to_owned());
+                ex.thread_id = Some(tid);
+                ex.turn_index = Some(2);
+                ex.state = st;
+                ex.ceix_hits.push(hit(
+                    &format!("s12-d1-{}-{i}", pool.split_tag),
+                    "task",
+                    &task_d,
+                    false,
+                ));
+                ex.ceix_hits.push(hit(
+                    &format!("s12-d2-{}-{i}", pool.split_tag),
+                    "note",
+                    note_d,
+                    false,
+                ));
+                ex.ceix_hits.push(hit(
+                    &format!("s12-d3-{}-{i}", pool.split_tag),
+                    "document",
+                    doc_d,
+                    false,
+                ));
                 out.push(ex);
             }
         }
