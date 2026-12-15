@@ -910,10 +910,15 @@ fn build_day1_examples(pool: &SplitPool, total: usize, out: &mut Vec<RawExample>
                 }
             }
             13 => {
-                let txt = if cycle.is_multiple_of(2) {
-                    format!("{lead} book a {event_lower} {ndate}")
+                let prefix = if (cycle / 2).is_multiple_of(2) {
+                    String::new()
                 } else {
-                    format!("{lead} book {event} {ndate}")
+                    format!("{lead} ")
+                };
+                let txt = if cycle.is_multiple_of(2) {
+                    format!("{prefix}book a {event_lower} {ndate}")
+                } else {
+                    format!("{prefix}book {event} {ndate}")
                 };
                 out.push(RawExample::simple(
                     Slice::S1,
@@ -926,10 +931,10 @@ fn build_day1_examples(pool: &SplitPool, total: usize, out: &mut Vec<RawExample>
             }
             14 => {
                 let eid = format!("d1-e-{i}");
-                let txt = if cycle.is_multiple_of(2) {
-                    format!("shift {event} to {ndate}")
-                } else {
-                    format!("move {event} to {ndate}")
+                let txt = match cycle % 3 {
+                    0 => format!("shift {event} to {ndate}"),
+                    1 => format!("move {event} to {ndate}"),
+                    _ => format!("postpone {event} to {ndate}"),
                 };
                 let mut ex = RawExample::simple(
                     Slice::S1,
@@ -983,8 +988,8 @@ fn build_day1_examples(pool: &SplitPool, total: usize, out: &mut Vec<RawExample>
                     .push(hit(&format!("d1-qec-{i}"), "event", event, exact));
                 out.push(ex);
             }
-            19 => {
-                if cycle.is_multiple_of(2) {
+            19 => match cycle % 3 {
+                0 => {
                     out.push(RawExample::simple(
                         Slice::S1,
                         format!("{lead} start note {note}: {snippet}"),
@@ -994,11 +999,12 @@ fn build_day1_examples(pool: &SplitPool, total: usize, out: &mut Vec<RawExample>
                             escape_ir_str(snippet)
                         ),
                     ));
-                } else {
+                }
+                1 => {
                     let code4 = format!("{:04}", 1300 + (i * 97) % 8500);
                     let tmpl = pick_str(&b.note_code, cycle);
                     let txt = fill_placeholders(tmpl, &[("note", note), ("code4", &code4)]);
-                    let body = if (cycle / 2).is_multiple_of(2) {
+                    let body = if (cycle / 3).is_multiple_of(2) {
                         format!("{note} is {code4}")
                     } else {
                         format!("{note}: {code4}")
@@ -1013,7 +1019,19 @@ fn build_day1_examples(pool: &SplitPool, total: usize, out: &mut Vec<RawExample>
                         ),
                     ));
                 }
-            }
+                _ => {
+                    let prefix = if (cycle / 3).is_multiple_of(2) {
+                        String::new()
+                    } else {
+                        format!("{lead} ")
+                    };
+                    out.push(RawExample::simple(
+                        Slice::S1,
+                        format!("{prefix}make a quick note about {note}"),
+                        format!("do(note.create(title=\"{}\"))", escape_ir_str(note)),
+                    ));
+                }
+            },
             20 => {
                 let eid = format!("d1-na-{i}");
                 let mut ex = if cycle.is_multiple_of(2) {
@@ -1319,11 +1337,18 @@ fn build_day1_examples(pool: &SplitPool, total: usize, out: &mut Vec<RawExample>
                     format!("did {num} min training {ndate}"),
                     "do(workout.log(title=\"Workout\", moving_s=@n1, starts=@d1))".to_owned(),
                 )),
-                2 => out.push(RawExample::simple(
-                    Slice::S1,
-                    format!("logged body weight {num} kg {ndate}"),
-                    "do(measurement.log(metric=\"weight_kg\", value=@n1, day=@d1))".to_owned(),
-                )),
+                2 => {
+                    let txt = match (cycle / 5) % 3 {
+                        0 => format!("logged body weight {num} kg {ndate}"),
+                        1 => format!("my weight {ndate} is {num} kg, record it"),
+                        _ => format!("record my weight {num} kg {ndate}"),
+                    };
+                    out.push(RawExample::simple(
+                        Slice::S1,
+                        txt,
+                        "do(measurement.log(metric=\"weight_kg\", value=@n1, day=@d1))".to_owned(),
+                    ));
+                }
                 3 => out.push(RawExample::simple(
                     Slice::S1,
                     format!("{lead} how many steps did i get {ndate}?"),
@@ -2151,11 +2176,19 @@ fn build_composable_s12(pool: &SplitPool, count: usize, out: &mut Vec<RawExample
 
         match arm {
             0 => {
-                let tmpl = pick_str(&b.overdue_tagged_edit, cycle);
-                let txt = fill_placeholders(tmpl, &[("tag", tag), ("ndate", dt)]);
+                let target_day = if cycle.is_multiple_of(2) { ndate } else { dt };
+                let txt = if (cycle / 2).is_multiple_of(2) {
+                    let tmpl = pick_str(&b.overdue_tagged_edit, cycle);
+                    format!(
+                        "{} please",
+                        fill_placeholders(tmpl, &[("tag", tag), ("ndate", target_day)])
+                    )
+                } else {
+                    format!("push my overdue {tag} stuff to {target_day}")
+                };
                 out.push(RawExample::simple(
                     Slice::S12,
-                    format!("{txt} please"),
+                    txt,
                     format!(
                         "do(task.edit(id=find(task, status=open, due_before=@d1, tag=\"{}\"), due=@d2))",
                         escape_ir_str(tag)
@@ -2163,16 +2196,23 @@ fn build_composable_s12(pool: &SplitPool, count: usize, out: &mut Vec<RawExample
                 ));
             }
             1 => {
+                let target_day = if cycle.is_multiple_of(2) { ndate } else { dt };
                 out.push(RawExample::simple(
                     Slice::S12,
-                    format!("{lead} reschedule overdue todos to {dt}"),
+                    format!("{lead} reschedule overdue todos to {target_day}"),
                     "do(task.edit(id=find(task, status=open, due_before=@d1), due=@d2))".to_owned(),
                 ));
             }
             2 => {
+                let target_day = if cycle.is_multiple_of(2) { ndate } else { dt };
+                let txt = if (cycle / 2).is_multiple_of(2) {
+                    format!("{lead} push all my overdue tasks to {target_day}")
+                } else {
+                    format!("push all my overdue tasks to {target_day}")
+                };
                 out.push(RawExample::simple(
                     Slice::S12,
-                    format!("{lead} push all my overdue tasks to {dt}"),
+                    txt,
                     "do(task.edit(id=find(task, status=open, due_before=@d1), due=@d2))".to_owned(),
                 ));
             }
@@ -2196,10 +2236,10 @@ fn build_composable_s12(pool: &SplitPool, count: usize, out: &mut Vec<RawExample
                 ));
             }
             5 => {
-                let txt = if cycle.is_multiple_of(2) {
-                    format!("{lead} recap my notes mentioning {note}")
-                } else {
-                    format!("{lead} what did i write about {note}?")
+                let txt = match cycle % 3 {
+                    0 => format!("{lead} recap my notes mentioning {note}"),
+                    1 => format!("{lead} what did i write about {note}?"),
+                    _ => format!("{lead} give me a quick recap of my {note} notes"),
                 };
                 out.push(RawExample::simple(
                     Slice::S12,
@@ -2598,32 +2638,56 @@ fn build_s4_proposals(pool: &SplitPool, count: usize, out: &mut Vec<RawExample>)
         let ndate = pick(pool.natural_dates, i);
         let amt = pick(pool.amounts, i);
 
+        let cycle = i / 3;
         match i % 3 {
             0 => {
+                let edit_ready = cycle % 2 == 1;
+                let focus_day = pick(pool.dates, i);
+                let mut slots =
+                    BTreeMap::from([("title".to_owned(), SlotValue::Text(event.to_owned()))]);
+                if edit_ready {
+                    slots.insert(
+                        "starts".to_owned(),
+                        SlotValue::Text(format!("{focus_day}T11:00")),
+                    );
+                }
                 let st = SessionState {
+                    date_focus: edit_ready.then(|| focus_day.to_owned()),
                     pending_proposal: Some(Proposal {
                         id: format!("prop-ev-{i}"),
                         op: "event.propose".to_owned(),
                         calls: vec![ActCall {
                             op: "event.propose".to_owned(),
-                            slots: BTreeMap::from([(
-                                "title".to_owned(),
-                                SlotValue::Text(event.to_owned()),
-                            )]),
+                            slots,
                         }],
-                        ready: false,
+                        ready: edit_ready,
                         destructive: false,
                         fields: Vec::new(),
-                        missing_slots: vec!["starts".to_owned()],
+                        missing_slots: if edit_ready {
+                            Vec::new()
+                        } else {
+                            vec!["starts".to_owned()]
+                        },
                         editor_route: None,
                         summary_lines: vec![event.to_owned()],
                         pre_images: BTreeMap::new(),
                     }),
                     ..SessionState::default()
                 };
+                let user_txt = if edit_ready {
+                    let tm = ["3pm", "4pm", "2:30pm", "5pm", "10am"][(cycle / 2) % 5];
+                    let ask = polite_ask_lead(pool, i);
+                    if pool.split_tag == "tr" && cycle == 1 {
+                        "actually make it 3pm".to_owned()
+                    } else {
+                        format!("{ask} actually make it {tm}")
+                    }
+                } else {
+                    format!("make it {ndate} instead")
+                };
                 let mut ex = RawExample::simple(
                     Slice::S4,
-                    format!("make it {ndate} instead"),
+                    user_txt,
                     format!(
                         "do(event.propose(title=\"{}\", starts=@d1))",
                         escape_ir_str(event)
@@ -2633,30 +2697,46 @@ fn build_s4_proposals(pool: &SplitPool, count: usize, out: &mut Vec<RawExample>)
                 out.push(ex);
             }
             1 => {
+                let edit_ready = cycle % 2 == 1;
+                let mut slots =
+                    BTreeMap::from([("title".to_owned(), SlotValue::Text(task.clone()))]);
+                if edit_ready {
+                    slots.insert(
+                        "due".to_owned(),
+                        SlotValue::Text(pick(pool.dates, i).to_owned()),
+                    );
+                }
                 let st = SessionState {
                     pending_proposal: Some(Proposal {
                         id: format!("prop-tk-{i}"),
                         op: "task.add".to_owned(),
                         calls: vec![ActCall {
                             op: "task.add".to_owned(),
-                            slots: BTreeMap::from([(
-                                "title".to_owned(),
-                                SlotValue::Text(task.clone()),
-                            )]),
+                            slots,
                         }],
-                        ready: false,
+                        ready: edit_ready,
                         destructive: false,
                         fields: Vec::new(),
-                        missing_slots: vec!["due".to_owned()],
+                        missing_slots: if edit_ready {
+                            Vec::new()
+                        } else {
+                            vec!["due".to_owned()]
+                        },
                         editor_route: None,
                         summary_lines: vec![task.clone()],
                         pre_images: BTreeMap::new(),
                     }),
                     ..SessionState::default()
                 };
+                let user_txt = if edit_ready {
+                    let ask = polite_ask_lead(pool, i);
+                    format!("{ask} make it {ndate} instead")
+                } else {
+                    format!("shift deadline to {ndate}")
+                };
                 let mut ex = RawExample::simple(
                     Slice::S4,
-                    format!("shift deadline to {ndate}"),
+                    user_txt,
                     format!("do(task.add(title=\"{}\", due=@d1))", escape_ir_str(&task)),
                 );
                 ex.state = st;

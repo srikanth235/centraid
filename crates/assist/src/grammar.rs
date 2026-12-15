@@ -617,10 +617,15 @@ fn build_action_rule(
         } else {
             let other_joined = others.join(" | ");
             format!(
-                "{rule_name} ::= \"{}(\" (({other_joined}) \", \")* ({req_expr}) (\", \" ({all_joined}))* \")\"",
+                "{rule_name} ::= \"{}(\" (({other_joined}) \", \")* ({req_expr}) (\", \" ({other_joined}))* \")\"",
                 gbnf_escape(&card.op)
             )
         }
+    } else if slots.len() == 1 {
+        format!(
+            "{rule_name} ::= \"{}(\" ({all_joined})? \")\"",
+            gbnf_escape(&card.op)
+        )
     } else {
         format!(
             "{rule_name} ::= \"{}(\" (({all_joined}) (\", \" ({all_joined}))*)? \")\"",
@@ -1213,5 +1218,35 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn single_slot_and_anchored_id_ops_cannot_repeat_id_in_gbnf() {
+        let catalog = compiled_manifest();
+        let state = SessionState::default();
+        let grounded = PreGrounder::new().ground_with_catalog(
+            "push all my overdue tasks to friday",
+            &[],
+            &state,
+            catalog,
+            &[],
+            None,
+            "UTC",
+            Some("2026-12-08T09:00"),
+        );
+        let gbnf = compile_provenance_gbnf_with_state(&grounded, catalog, &state);
+        let cancel_idx = catalog
+            .actions
+            .iter()
+            .position(|a| a.op == "task.cancel")
+            .expect("task.cancel");
+        let cancel_rule = gbnf
+            .lines()
+            .find(|l| l.starts_with(&format!("do-s1-{cancel_idx} ::= ")))
+            .expect("task.cancel step1");
+        assert!(
+            !cancel_rule.contains("\", \""),
+            "single-slot op must not repeat id=: {cancel_rule}"
+        );
     }
 }
