@@ -6,7 +6,7 @@ fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-const SHELL: &str = "<!doctype html>\n<html><head><title>T</title></head><body><x-dc>\n<helmet>\n<link rel=\"stylesheet\" href=\"./tokens.css\">\n</helmet>\n";
+const SHELL: &str = "<!doctype html>\n<html><head><title>T</title></head><body><x-dc>\n<helmet>\n<link rel=\"stylesheet\" href=\"./tokens.css\">\n<link href=\"https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;display=swap\" rel=\"stylesheet\">\n</helmet>\n";
 
 fn board(body: &str) -> String {
     format!("{SHELL}<div style=\"width: 390px;\">\n{body}\n</div>\n</x-dc></body></html>\n")
@@ -139,6 +139,35 @@ fn the_frame_states_the_board_size() {
         problems(&[("A.dc.html", classed)])
             .iter()
             .any(|p| p.contains("A.dc.html: the board frame")),
+    );
+}
+
+#[test]
+fn a_board_that_loads_no_face_is_found() {
+    let bare = "<!doctype html>\n<html><head><title>T</title></head><body><x-dc>\n<helmet>\n<link rel=\"stylesheet\" href=\"./tokens.css\">\n</helmet>\n<div style=\"width: 390px;\"><p>x</p></div>\n</x-dc></body></html>\n";
+    assert!(!loads_face(bare));
+    assert!(loads_face(&board("<p>x</p>")));
+    assert!(loads_face(&bare.replace(
+        "width: 390px;",
+        "width: 390px; font-family: var(--font-sans);"
+    )));
+    assert!(loads_face(&bare.replace(
+        "</helmet>",
+        "<link href=\"https://fonts.googleapis.com/css2?family=Roboto+Flex\" rel=\"stylesheet\">\n</helmet>"
+    )));
+    assert!(!loads_face(&bare.replace(
+        "width: 390px;",
+        "width: 390px; font-family: Geist, system-ui, sans-serif;"
+    )));
+    assert!(
+        problems(&[("A.dc.html", bare.to_owned())])
+            .iter()
+            .any(|p| p.starts_with("A.dc.html: does not load Geist")),
+    );
+    assert!(
+        !problems(&[("A.dc.html", board("<p>x</p>"))])
+            .iter()
+            .any(|p| p.contains("does not load Geist")),
     );
 }
 

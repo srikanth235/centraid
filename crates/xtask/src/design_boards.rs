@@ -1048,12 +1048,7 @@ pub fn entries(dir: &Path) -> Result<Vec<Entry>> {
 /// its content.
 #[must_use]
 pub fn frame_size(html: &str) -> Option<(u32, Option<u32>)> {
-    let after = html.find("</helmet>").map_or(html, |at| &html[at..]);
-    let tag = nodes(after).into_iter().find_map(|node| match node {
-        Node::Tag(tag) if !tag.closing && matches!(tag.name.as_str(), "div" | "main") => Some(tag),
-        _ => None,
-    })?;
-    let style = tag.get("style")?;
+    let style = frame_style(html)?;
     let px = |property: &str| {
         style.split(';').find_map(|decl| {
             let (key, value) = decl.split_once(':')?;
@@ -1063,6 +1058,31 @@ pub fn frame_size(html: &str) -> Option<(u32, Option<u32>)> {
         })
     };
     Some((px("width")?, px("height").or_else(|| px("min-height"))))
+}
+
+fn frame_style(html: &str) -> Option<String> {
+    let after = html.find("</helmet>").map_or(html, |at| &html[at..]);
+    let tag = nodes(after).into_iter().find_map(|node| match node {
+        Node::Tag(tag) if !tag.closing && matches!(tag.name.as_str(), "div" | "main") => Some(tag),
+        _ => None,
+    })?;
+    tag.get("style").map(str::to_owned)
+}
+
+/// Whether a board loads the face it draws in: Geist, Roboto Flex on the Android boards, or the
+/// token's own `var(--font-sans)` on the frame. A board that does none renders in the browser's
+/// default serif.
+#[must_use]
+pub fn loads_face(html: &str) -> bool {
+    html.contains("family=Geist")
+        || html.contains("family=Roboto+Flex")
+        || frame_style(html).is_some_and(|style| {
+            style.split(';').any(|decl| {
+                decl.split_once(':').is_some_and(|(key, value)| {
+                    key.trim() == "font-family" && value.trim().starts_with("var(--font-sans)")
+                })
+            })
+        })
 }
 
 /// What the boards' generator produces and finds.
@@ -1190,6 +1210,11 @@ pub fn generate(root: &Path, tokens: &Tokens) -> Result<Generated> {
         if drawn && !flat.contains(&format!("href=\"./{TOKENS_CSS}\"")) {
             out.problems
                 .push(format!("{name}: does not link ./{TOKENS_CSS}"));
+        }
+        if drawn && !loads_face(&flat) {
+            out.problems.push(format!(
+                "{name}: does not load Geist (add the Geist link the other boards carry and `font-family: Geist, system-ui, sans-serif` on the frame); it would draw in the browser's serif"
+            ));
         }
         if drawn && frame_size(&flat).is_none() {
             out.problems.push(format!(
