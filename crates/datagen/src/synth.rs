@@ -4232,10 +4232,10 @@ fn build_v12_general_distributions(pool: &SplitPool, count: usize, out: &mut Vec
         let tid = format!("v12-{}-{i}", pool.split_tag);
 
         match family {
-            // 0: Contrastive LAST_QUERY override pairs (explicit new metric/category beats stale LAST_QUERY)
+            // 0: 3-way contrastive LAST_QUERY follow-ups: (a) carry prior slots, (b) replace slot, (c) full topic switch
             0 => {
                 let mut st = SessionState::default();
-                let (txt, ir) = match cycle % 4 {
+                let (txt, ir) = match cycle % 6 {
                     0 => {
                         let mut f = BTreeMap::new();
                         f.insert("metric".to_owned(), "exercise_min".to_owned());
@@ -4270,6 +4270,22 @@ fn build_v12_general_distributions(pool: &SplitPool, count: usize, out: &mut Vec
                     }
                     2 => {
                         let mut f = BTreeMap::new();
+                        f.insert("metric".to_owned(), "steps".to_owned());
+                        f.insert("day".to_owned(), "2026-12-16".to_owned());
+                        st.last_query = Some(centraid_assist::state::LastQuery {
+                            kind: "daily_figure".to_owned(),
+                            filters: f,
+                            aggregate: None,
+                            agg_field: None,
+                        });
+                        st.record_turn("how many steps today?", "Found 1 figure.");
+                        (
+                            format!("and {day}?"),
+                            "find(daily_figure, metric=steps, day=@d1)".to_owned(),
+                        )
+                    }
+                    3 => {
+                        let mut f = BTreeMap::new();
                         f.insert("metric".to_owned(), "sleep_min".to_owned());
                         f.insert("day".to_owned(), "2026-12-16".to_owned());
                         st.last_query = Some(centraid_assist::state::LastQuery {
@@ -4284,7 +4300,7 @@ fn build_v12_general_distributions(pool: &SplitPool, count: usize, out: &mut Vec
                             "find(daily_figure, metric=resting_hr_bpm, day=@d1)".to_owned(),
                         )
                     }
-                    _ => {
+                    4 => {
                         let mut f = BTreeMap::new();
                         f.insert("category".to_owned(), cat_a.to_owned());
                         f.insert("flow".to_owned(), "outflow".to_owned());
@@ -4304,6 +4320,22 @@ fn build_v12_general_distributions(pool: &SplitPool, count: usize, out: &mut Vec
                                 "calc(find(transaction, category=\"{}\", posted=@d1, flow=outflow), sum, amount)",
                                 escape_ir_str(cat_b)
                             ),
+                        )
+                    }
+                    _ => {
+                        let mut f = BTreeMap::new();
+                        f.insert("metric".to_owned(), "exercise_min".to_owned());
+                        f.insert("day".to_owned(), "2026-12-15".to_owned());
+                        st.last_query = Some(centraid_assist::state::LastQuery {
+                            kind: "daily_figure".to_owned(),
+                            filters: f,
+                            aggregate: None,
+                            agg_field: None,
+                        });
+                        st.record_turn("exercise yesterday?", "Found 1 figure.");
+                        (
+                            format!("never mind, what is on my calendar {day}?"),
+                            "find(event, start=@d1)".to_owned(),
                         )
                     }
                 };

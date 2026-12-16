@@ -95,8 +95,63 @@ pub fn classify_savepoint_error(raw: &str) -> CheckError {
     }
 }
 
+use crate::ir::{QueryCall, SlotValue};
+
+fn filter_str<'a>(query: &'a QueryCall, key: &str) -> Option<&'a str> {
+    match query.filters.get(key) {
+        Some(SlotValue::Text(s) | SlotValue::Enum(s)) => Some(s.as_str()),
+        _ => None,
+    }
+}
+
+pub fn check_query_coherence(query: &QueryCall) -> Result<(), CheckError> {
+    for stem in ["day", "start", "due", "posted", "taken", "occurred"] {
+        let eq_val = filter_str(query, stem);
+        let after_key = format!("{stem}_after");
+        let before_key = format!("{stem}_before");
+        let through_key = format!("{stem}_through");
+        let after_val = filter_str(query, &after_key);
+        let before_val = filter_str(query, &before_key);
+        let through_val = filter_str(query, &through_key);
+
+        if let (Some(eq), Some(after)) = (eq_val, after_val)
+            && !eq.contains(',')
+            && after >= eq
+        {
+            return Err(CheckError::ImpossibleWindow {
+                detail: format!("{eq} and after {after}"),
+            });
+        }
+        if let (Some(eq), Some(before)) = (eq_val, before_val)
+            && !eq.contains(',')
+            && before <= eq
+        {
+            return Err(CheckError::ImpossibleWindow {
+                detail: format!("{eq} and before {before}"),
+            });
+        }
+        if let (Some(after), Some(before)) = (after_val, before_val)
+            && after >= before
+        {
+            return Err(CheckError::ImpossibleWindow {
+                detail: format!("after {after} and before {before}"),
+            });
+        }
+        if let (Some(after), Some(through)) = (after_val, through_val)
+            && after >= through
+        {
+            return Err(CheckError::ImpossibleWindow {
+                detail: format!("after {after} and through {through}"),
+            });
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
 
     #[test]
@@ -107,7 +162,7 @@ mod tests {
         assert_eq!(err, CheckError::NeedsTime);
         let msg = err.member_message();
         assert!(!msg.contains("YYYY-MM-DD"));
-        assert!(!msg.contains("`"));
+        assert!(!msg.contains('`'));
     }
 
     #[test]
@@ -122,5 +177,27 @@ mod tests {
             classify_savepoint_error("To rewrite a whole note, open it in Notes."),
             CheckError::WholeNoteReplace
         );
+    }
+
+    #[test]
+    fn rejects_contradictory_date_windows() {
+        let q = QueryCall {
+            kind: "daily_figure".to_owned(),
+            within: None,
+            exclude: Vec::new(),
+            filters: BTreeMap::from([
+                ("day".to_owned(), SlotValue::Text("2026-12-15".to_owned())),
+                (
+                    "day_after".to_owned(),
+                    SlotValue::Text("2026-12-16".to_owned()),
+                ),
+            ]),
+            aggregate: None,
+            page: None,
+        };
+        assert!(matches!(
+            check_query_coherence(&q),
+            Err(CheckError::ImpossibleWindow { .. })
+        ));
     }
 }

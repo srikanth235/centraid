@@ -538,18 +538,7 @@ impl TurnEngine {
             return Ok(outcome);
         }
         state.set_visible_entities(grounded.entities.clone());
-        let isolated_health_state = (is_explicit_health_topic_switch(user_text)
-            && state
-                .last_query
-                .as_ref()
-                .is_some_and(|q| !matches!(q.kind.as_str(), "daily_figure" | "workout")))
-        .then(|| SessionState {
-            scope_app: state.scope_app.clone(),
-            turn_count: state.turn_count,
-            ..SessionState::default()
-        });
-        let router_state = isolated_health_state.as_ref().unwrap_or(state);
-        let grammar = compile_provenance_gbnf_with_state(&grounded, &self.catalog, router_state);
+        let grammar = compile_provenance_gbnf_with_state(&grounded, &self.catalog, state);
         let lora_mode = if model.has_adapter() {
             LoraMode::On
         } else {
@@ -557,11 +546,7 @@ impl TurnEngine {
         };
         let request = GenerateRequest {
             static_prefix: static_system_prefix().to_owned(),
-            dynamic_prompt: grounded.render_for_input(
-                router_state,
-                &self.catalog,
-                vision.is_some(),
-            ),
+            dynamic_prompt: grounded.render_for_input(state, &self.catalog, vision.is_some()),
             gbnf_grammar: Some(grammar),
             lora_mode,
             kv_cartridge: model.cartridge_key(static_system_prefix(), lora_mode),
@@ -612,7 +597,8 @@ impl TurnEngine {
             return Ok(outcome);
         }
         let best = AstGuard::pick_best_beam(&candidates, &grounded).unwrap_or(0);
-        let chosen = candidates.swap_remove(best).0;
+        let (chosen, chosen_prob) = candidates.swap_remove(best);
+        let runner_up = candidates.into_iter().next().map(|(p, _)| p);
         trace.selected_ir = Some(chosen.raw.clone());
 
         if let Err(err) = AstGuard::check(&chosen.ir) {
@@ -646,6 +632,25 @@ impl TurnEngine {
             return Ok(outcome);
         }
 
+        if let Some(clarify) =
+            low_margin_write_clarification(&chosen.ir, chosen_prob, runner_up.as_ref())
+        {
+            trace.guard_status = Some("low_margin_write".to_owned());
+            let outcome = TurnOutcome::Answered {
+                text: clarify,
+                cards: Vec::new(),
+                chips: Vec::new(),
+                guide: None,
+                pending: None,
+            };
+            finalize_trace(&mut trace, &outcome, None);
+            record_trace(state, trace);
+            return Ok(outcome);
+        }
+
+        let read_assumption_note =
+            low_margin_read_assumption(&chosen.ir, chosen_prob, runner_up.as_ref());
+
         trace.guard_status = Some("passed".to_owned());
         let ran_query = matches!(
             &chosen.ir,
@@ -656,7 +661,7 @@ impl TurnEngine {
         if cancel.is_cancelled() {
             return Err(ModelError::Cancelled);
         }
-        let outcome = self.dispatch_parsed(
+        let mut outcome = self.dispatch_parsed(
             chosen,
             &grounded,
             model,
@@ -668,6 +673,16 @@ impl TurnEngine {
             cancel,
             on_event,
         )?;
+        if let Some(note) = read_assumption_note
+            && let TurnOutcome::Answered { ref mut text, .. } = outcome
+        {
+            if text.trim().is_empty() {
+                *text = note;
+            } else {
+                text.push_str("\n\n");
+                text.push_str(&note);
+            }
+        }
         if let Some(date) = next_focus {
             state.date_focus = Some(date);
         }
@@ -1093,9 +1108,14 @@ impl TurnEngine {
                     decouple_photo_date_from_query(&mut query, grounded);
                 }
                 substitute_query_handles(&mut query, grounded, state);
-                if query.kind == "daily_figure" {
-                    enforce_explicit_health_metric(&mut query, user_text);
-                    repair_contradictory_daily_figure_dates(&mut query);
+                if let Err(err) = crate::check::check_query_coherence(&query) {
+                    return Ok(TurnOutcome::Answered {
+                        text: err.member_message(),
+                        cards: Vec::new(),
+                        chips: Vec::new(),
+                        guide: None,
+                        pending: None,
+                    });
                 }
                 if query.kind == "document"
                     && let Some(SlotValue::Text(doc_id)) = query.filters.get("id").cloned()
@@ -1404,9 +1424,14 @@ impl TurnEngine {
                                 .insert("flow".to_owned(), SlotValue::Enum("outflow".to_owned()));
                         }
                         substitute_query_handles(&mut inner, grounded, state);
-                        if inner.kind == "daily_figure" {
-                            enforce_explicit_health_metric(&mut inner, user_text);
-                            repair_contradictory_daily_figure_dates(&mut inner);
+                        if let Err(err) = crate::check::check_query_coherence(&inner) {
+                            return Ok(TurnOutcome::Answered {
+                                text: err.member_message(),
+                                cards: Vec::new(),
+                                chips: Vec::new(),
+                                guide: None,
+                                pending: None,
+                            });
                         }
                         if is_date_only_followup(user_text, grounded)
                             && let Some(prev) = state.last_query.clone()
@@ -3077,22 +3102,6 @@ fn is_pronoun_only_delete(user_text: &str) -> bool {
         })
 }
 
-fn is_explicit_health_topic_switch(user_text: &str) -> bool {
-    let lower = user_text.to_lowercase();
-    let has_anaphora = ["that", "this", "it", "them", "those", "him", "her", "same"]
-        .iter()
-        .any(|w| crate::ground::contains_whole_phrase(&lower, w));
-    if has_anaphora {
-        return false;
-    }
-    lower.contains("heart rate")
-        || lower.contains("resting heart")
-        || crate::ground::contains_whole_phrase(&lower, "rhr")
-        || crate::ground::contains_whole_phrase(&lower, "steps")
-        || crate::ground::contains_whole_phrase(&lower, "sleep")
-        || crate::ground::contains_whole_phrase(&lower, "slept")
-}
-
 fn is_standalone_open_chat(user_text: &str) -> bool {
     let lower = user_text.to_lowercase();
     let has_anaphora = [
@@ -3756,89 +3765,91 @@ fn is_spending_question(user_text: &str) -> bool {
     })
 }
 
-fn enforce_explicit_health_metric(query: &mut QueryCall, user_text: &str) {
-    let lower = user_text.to_ascii_lowercase();
-    let words = normalized_words(user_text);
-    let mut hits: Vec<&'static str> = Vec::new();
-    if words
-        .iter()
-        .any(|w| matches!(w.as_str(), "step" | "steps" | "walk" | "walked" | "walking"))
+const LOW_MARGIN_WRITE_PROB: f32 = 0.65;
+const LOW_MARGIN_READ_PROB: f32 = 0.70;
+
+fn human_metric_or_kind(q: &QueryCall) -> String {
+    if q.kind == "daily_figure"
+        && let Some(SlotValue::Enum(m) | SlotValue::Text(m)) = q.filters.get("metric")
     {
-        hits.push("steps");
+        return match m.as_str() {
+            "steps" => "steps".to_owned(),
+            "sleep_min" => "sleep".to_owned(),
+            "exercise_min" => "exercise minutes".to_owned(),
+            "resting_hr_bpm" => "resting heart rate".to_owned(),
+            "active_cal" => "active calories".to_owned(),
+            "weight_kg" => "weight".to_owned(),
+            other => other.replace('_', " "),
+        };
     }
-    if words
-        .iter()
-        .any(|w| matches!(w.as_str(), "sleep" | "slept" | "sleeping"))
-    {
-        hits.push("sleep_min");
-    }
-    if lower.contains("heart rate") || words.iter().any(|w| w == "bpm" || w == "pulse") {
-        hits.push("resting_hr_bpm");
-    }
-    if words
-        .iter()
-        .any(|w| matches!(w.as_str(), "weight" | "weigh"))
-    {
-        hits.push("weight_kg");
-    }
-    if words
-        .iter()
-        .any(|w| matches!(w.as_str(), "calorie" | "calories" | "kcal"))
-    {
-        hits.push("active_cal");
-    }
-    if hits.len() == 1 {
-        query
-            .filters
-            .insert("metric".to_owned(), SlotValue::Enum(hits[0].to_owned()));
+    q.kind.replace('_', " ")
+}
+
+fn read_query_of(ir: &IntentIr) -> Option<&QueryCall> {
+    match ir {
+        IntentIr::Find(q) => Some(q),
+        IntentIr::Calc(c) => match &c.source {
+            CalcSource::Find(q) => Some(q),
+            CalcSource::Set(_) => None,
+        },
+        _ => None,
     }
 }
 
-fn repair_contradictory_daily_figure_dates(query: &mut QueryCall) {
-    let day = match query.filters.get("day") {
-        Some(SlotValue::Text(s) | SlotValue::Enum(s)) => Some(s.clone()),
-        _ => None,
-    };
-    let after = match query.filters.get("day_after") {
-        Some(SlotValue::Text(s) | SlotValue::Enum(s)) => Some(s.clone()),
-        _ => None,
-    };
-    let before = match query.filters.get("day_before") {
-        Some(SlotValue::Text(s) | SlotValue::Enum(s)) => Some(s.clone()),
-        _ => None,
-    };
-    if let Some(d) = day {
-        let mut days = vec![d.clone()];
-        let mut repaired = false;
-        if let Some(a) = after
-            && a.len() == 10
-            && d.len() == 10
-            && a >= d
-        {
-            if !days.contains(&a) {
-                days.push(a);
-            }
-            query.filters.remove("day_after");
-            repaired = true;
-        }
-        if let Some(b) = before
-            && b.len() == 10
-            && d.len() == 10
-            && b <= d
-        {
-            if !days.contains(&b) {
-                days.push(b);
-            }
-            query.filters.remove("day_before");
-            repaired = true;
-        }
-        if repaired {
-            days.sort();
-            query
-                .filters
-                .insert("day".to_owned(), SlotValue::Text(days.join(",")));
-        }
+fn low_margin_read_assumption(
+    chosen: &IntentIr,
+    chosen_prob: f32,
+    runner_up: Option<&ParsedTurn>,
+) -> Option<String> {
+    if chosen_prob <= 0.0 || chosen_prob >= LOW_MARGIN_READ_PROB {
+        return None;
     }
+    let alt = runner_up?;
+    let q_primary = read_query_of(chosen)?;
+    let q_alt = read_query_of(&alt.ir)?;
+    let assumed = human_metric_or_kind(q_primary);
+    let alternative = human_metric_or_kind(q_alt);
+    if assumed == alternative {
+        return None;
+    }
+    Some(
+        crate::check::CheckError::LowMargin {
+            assumed,
+            alternative,
+        }
+        .member_message(),
+    )
+}
+
+fn human_op_label(op: &str) -> String {
+    op.replace(['.', '_'], " ")
+}
+
+fn low_margin_write_clarification(
+    chosen: &IntentIr,
+    chosen_prob: f32,
+    runner_up: Option<&ParsedTurn>,
+) -> Option<String> {
+    if chosen_prob <= 0.0 || chosen_prob >= LOW_MARGIN_WRITE_PROB {
+        return None;
+    }
+    let IntentIr::Do(primary_calls) = chosen else {
+        return None;
+    };
+    let primary_op = primary_calls.first()?.op.as_str();
+    let alt = runner_up?;
+    let alt_op = match &alt.ir {
+        IntentIr::Do(alt_calls) => alt_calls.first().map(|c| c.op.as_str()),
+        _ => None,
+    }?;
+    if primary_op == alt_op {
+        return None;
+    }
+    Some(format!(
+        "I'm not sure whether you meant to {} or {}. Which one should I do?",
+        human_op_label(primary_op),
+        human_op_label(alt_op)
+    ))
 }
 
 fn promote_ambiguous_write_target(
@@ -3890,9 +3901,10 @@ fn promote_ambiguous_write_target(
     let target_words = target_title_lower.split_whitespace().count();
     let explicitly_named_target = target_words >= 2
         && user_lower.contains(&target_title_lower)
-        && !siblings
-            .iter()
-            .any(|s| user_lower.contains(&s.title.trim().to_lowercase()));
+        && !siblings.iter().any(|s| {
+            let other = s.title.trim().to_lowercase();
+            other.len() >= target_title_lower.len() && user_lower.contains(&other)
+        });
     if explicitly_named_target {
         return None;
     }
@@ -5944,5 +5956,79 @@ mod tests {
             .expect("trace saved on refused");
         assert_eq!(trace.outcome_kind, "refused");
         assert_eq!(trace.failure_reason.as_deref(), Some("unparsable"));
+    }
+
+    #[test]
+    fn low_margin_read_states_assumption_and_write_asks_before_preview() {
+        let primary_read = parse_ir("find(daily_figure, metric=exercise_min, day=@d1)").unwrap();
+        let alt_read = parse_ir("find(daily_figure, metric=steps, day=@d1)").unwrap();
+        let note = low_margin_read_assumption(&primary_read.ir, 0.47, Some(&alt_read))
+            .expect("low-margin read must state assumption");
+        assert_eq!(note, "Showing exercise minutes. Did you mean steps?");
+        assert!(low_margin_read_assumption(&primary_read.ir, 0.95, Some(&alt_read)).is_none());
+
+        let primary_write = parse_ir("do(task.cancel(id=@e1))").unwrap();
+        let alt_write = parse_ir("do(task.complete(id=@e1))").unwrap();
+        let ask = low_margin_write_clarification(&primary_write.ir, 0.55, Some(&alt_write))
+            .expect("low-margin write must ask before preview");
+        assert!(ask.contains("task cancel") && ask.contains("task complete"));
+        assert!(
+            low_margin_write_clarification(&primary_write.ir, 0.92, Some(&alt_write)).is_none()
+        );
+    }
+
+    #[test]
+    fn ambiguous_write_target_promotes_same_kind_siblings_unless_full_title_named() {
+        let grounded = GroundedTurn {
+            user_text: "get rid of the passport one".to_owned(),
+            ocr_lines: Vec::new(),
+            values: Vec::new(),
+            entities: vec![
+                EntityHandle {
+                    handle: "@e1".to_owned(),
+                    kind: "task".to_owned(),
+                    entity_id: "t-done".to_owned(),
+                    title: "Passport".to_owned(),
+                    exact: false,
+                    last_committed: false,
+                    deleted: false,
+                },
+                EntityHandle {
+                    handle: "@e2".to_owned(),
+                    kind: "task".to_owned(),
+                    entity_id: "t-open".to_owned(),
+                    title: "Renew passport".to_owned(),
+                    exact: false,
+                    last_committed: false,
+                    deleted: false,
+                },
+            ],
+            ambiguous: Vec::new(),
+            visible_ids: Vec::new(),
+        };
+        let call = vec![ActCall {
+            op: "task.cancel".to_owned(),
+            slots: BTreeMap::from([(
+                "id".to_owned(),
+                SlotValue::Handle(Handle::Entity("@e1".to_owned())),
+            )]),
+        }];
+        let promoted =
+            promote_ambiguous_write_target(&call, &grounded, "get rid of the passport one")
+                .expect("overlapping sibling must promote to choice");
+        assert_eq!(promoted.1.candidates.len(), 2);
+
+        let explicit_call = vec![ActCall {
+            op: "task.complete".to_owned(),
+            slots: BTreeMap::from([(
+                "id".to_owned(),
+                SlotValue::Handle(Handle::Entity("@e2".to_owned())),
+            )]),
+        }];
+        assert!(
+            promote_ambiguous_write_target(&explicit_call, &grounded, "tick off renew passport")
+                .is_none(),
+            "explicit multi-word title should not nag"
+        );
     }
 }
