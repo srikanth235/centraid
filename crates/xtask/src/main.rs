@@ -95,8 +95,8 @@ enum Command {
     },
     /// Generate every design artifact from `design/tokens.toml` (#1173): the
     /// iOS Swift tables and colour sets, the Android Kotlin tables and
-    /// resources, the kit's words, the fonts, the home site's token sheet and
-    /// every dark mockup (`design/mockups/XDark.dc.html`, from its light screen).
+    /// resources, the kit's words, the fonts, the home site's token sheet, the
+    /// boards' `tokens.css` and their part regions.
     /// With `--check`, regenerate into memory and fail listing every file that
     /// differs, and every authored site file that names a face, theme or
     /// custom property the sheet does not have.
@@ -238,6 +238,9 @@ enum DesignAction {
         /// Only these boards (`Calendar` or `Calendar.dc.html`).
         #[arg(long, num_args = 1.., value_name = "NAME")]
         only: Vec<String>,
+        /// Draw them in dark (`data-theme="dark"` on the board) to `<Name>.dark.png`.
+        #[arg(long)]
+        dark: bool,
     },
 }
 
@@ -247,8 +250,8 @@ fn run_design(
     check: bool,
     render: bool,
 ) -> anyhow::Result<()> {
-    if let Some(DesignAction::Render { only }) = action {
-        let written = design_render::render(root, &only)?;
+    if let Some(DesignAction::Render { only, dark }) = action {
+        let written = design_render::render(root, &only, dark)?;
         for path in &written {
             println!("{}", path.display());
         }

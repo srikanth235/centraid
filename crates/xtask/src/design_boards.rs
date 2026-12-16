@@ -1,8 +1,11 @@
-//! THE BOARDS' GENERATOR (#1214): `design/mockups/tokens.css`, the parts, the dark twins.
+//! THE BOARDS' GENERATOR (#1214): `design/mockups/tokens.css`, the parts, and the checks on
+//! every board and on `boards.json`, the list of boards by page and group.
 //!
 //! A board uses colour only as `var(--role)`. [`css_roles`] is the list of roles, read
 //! from `design/tokens.toml` (the redesign sections and `[board]`), with the value each
-//! takes in light and in dark. Dark is designed there, never derived.
+//! takes in light and in dark. Dark is designed there, never derived. A board is drawn once,
+//! in light; whatever shows it in dark (the viewer, the render tools) sets `data-theme="dark"`
+//! on its `<html>` as it loads it.
 
 use std::fmt::Write as _;
 
@@ -158,7 +161,7 @@ use anyhow::{Context, Result};
 /// The mockups directory, relative to the repository root.
 pub const MOCKUPS: &str = "design/mockups";
 
-const CANVAS: &str = "canvas.json";
+const MANIFEST: &str = "boards.json";
 const TOKENS_CSS: &str = "tokens.css";
 const RULES_BOARD: &str = "DesignRules.dc.html";
 const WORDING: &str = ".claude/skills/design/wording.md";
@@ -535,6 +538,12 @@ fn scan(html: &str, check_colour: bool) -> Facts {
                         .links
                         .push(href.trim_end_matches(".dc.html").to_owned());
                 }
+                if check_colour && tag.has("data-theme") {
+                    facts.problems.push(
+                        "sets data-theme; a board is drawn in light and the tools that show it set the theme"
+                            .to_owned(),
+                    );
+                }
                 if let Some(next) = tag.get("data-next") {
                     facts.nexts.push(next.to_owned());
                 }
@@ -770,49 +779,6 @@ fn flatten(
 }
 
 // ---------------------------------------------------------------------------
-// Dark twins
-// ---------------------------------------------------------------------------
-
-fn dark_name(light: &str) -> String {
-    light.replacen(".dc.html", "Dark.dc.html", 1)
-}
-
-fn twin_text(flat: &str, twins: &BTreeSet<String>) -> Result<String, String> {
-    let mut text = flat.to_owned();
-    let title = text.find("<title>").ok_or("no <title>")?;
-    let end = text[title..].find("</title>").ok_or("no </title>")? + title;
-    text.insert_str(end, " (dark)");
-    let helmet = text.find("</helmet>").ok_or("no </helmet>")?;
-    let root = text[helmet..]
-        .find("<div")
-        .ok_or("no board root after </helmet>")?
-        + helmet;
-    let root_end = tag_end(&text, root).ok_or("unterminated board root")?;
-    if !text[root..root_end].contains("data-theme") {
-        text.insert_str(root + 4, " data-theme=\"dark\"");
-    }
-    let mut out = String::with_capacity(text.len());
-    let mut at = 0;
-    while let Some(found) = text[at..].find("href=\"") {
-        let start = at + found + 6;
-        let Some(len) = text[start..].find('"') else {
-            break;
-        };
-        out.push_str(&text[at..start]);
-        let href = &text[start..start + len];
-        match href.strip_suffix(".dc.html") {
-            Some(stem) if twins.contains(href) && !stem.ends_with("Dark") => {
-                out.push_str(&format!("{stem}Dark.dc.html"));
-            }
-            _ => out.push_str(href),
-        }
-        at = start + len;
-    }
-    out.push_str(&text[at..]);
-    Ok(out)
-}
-
-// ---------------------------------------------------------------------------
 // Words
 // ---------------------------------------------------------------------------
 
@@ -1004,14 +970,109 @@ fn token_hexes(tokens: &Tokens) -> (BTreeSet<String>, BTreeSet<String>) {
 // The whole directory
 // ---------------------------------------------------------------------------
 
+/// The pages of `boards.json`. A board on `light` or `parts` is drawn: the colour, word, comment
+/// and stylesheet rules hold for it. The others keep history and reference.
+const PAGES: &[&str] = &["rules", "icon", "parts", "light", "archive"];
+
+#[derive(serde::Deserialize)]
+struct ManifestFile {
+    pages: Vec<PageFile>,
+}
+
+#[derive(serde::Deserialize)]
+struct PageFile {
+    id: String,
+    groups: Vec<GroupFile>,
+}
+
+#[derive(serde::Deserialize)]
+struct GroupFile {
+    title: String,
+    boards: Vec<EntryFile>,
+}
+
+#[derive(serde::Deserialize)]
+struct EntryFile {
+    name: String,
+    title: String,
+}
+
+/// A board as `boards.json` lists it. The list's order is the boards' order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub name: String,
+    pub title: String,
+    pub page: String,
+    pub group: String,
+}
+
+impl Entry {
+    #[must_use]
+    pub fn file(&self) -> String {
+        format!("{}.dc.html", self.name)
+    }
+
+    #[must_use]
+    pub fn drawn(&self) -> bool {
+        matches!(self.page.as_str(), "light" | "parts")
+    }
+}
+
+/// Every board in `boards.json`, in order.
+///
+/// # Errors
+/// An unreadable or malformed `boards.json`.
+pub fn entries(dir: &Path) -> Result<Vec<Entry>> {
+    let text = std::fs::read_to_string(dir.join(MANIFEST))
+        .with_context(|| format!("read {}", dir.join(MANIFEST).display()))?;
+    let manifest: ManifestFile =
+        serde_json::from_str(&text).with_context(|| format!("parse {MANIFEST}"))?;
+    let mut out = Vec::new();
+    for page in manifest.pages {
+        for group in page.groups {
+            for board in group.boards {
+                out.push(Entry {
+                    name: board.name,
+                    title: board.title,
+                    page: page.id.clone(),
+                    group: group.title.clone(),
+                });
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// The size the board's frame states: the first `<div>` or `<main>` after `</helmet>`, its
+/// `width` and its `height` (or `min-height`) in px. A frame that states no height grows with
+/// its content.
+#[must_use]
+pub fn frame_size(html: &str) -> Option<(u32, Option<u32>)> {
+    let after = html.find("</helmet>").map_or(html, |at| &html[at..]);
+    let tag = nodes(after).into_iter().find_map(|node| match node {
+        Node::Tag(tag) if !tag.closing && matches!(tag.name.as_str(), "div" | "main") => Some(tag),
+        _ => None,
+    })?;
+    let style = tag.get("style")?;
+    let px = |property: &str| {
+        style.split(';').find_map(|decl| {
+            let (key, value) = decl.split_once(':')?;
+            (key.trim() == property)
+                .then(|| value.trim().strip_suffix("px")?.trim().parse().ok())
+                .flatten()
+        })
+    };
+    Some((px("width")?, px("height").or_else(|| px("min-height"))))
+}
+
 /// What the boards' generator produces and finds.
 #[derive(Debug, Default)]
 pub struct Generated {
-    /// Generated files (`tokens.css`, the dark twins, `canvas.json`), by repository path.
+    /// Generated files (`tokens.css`), by repository path.
     pub files: BTreeMap<String, String>,
     /// Boards and parts with their part regions refilled, by repository path.
     pub rewrites: BTreeMap<String, String>,
-    /// Dark twins on disk that no light board makes.
+    /// Dark twins on disk: `XDark.dc.html` beside `X.dc.html`. Dark is no longer a file.
     pub stale: Vec<String>,
     pub problems: Vec<String>,
     pub counts: Counts,
@@ -1025,39 +1086,65 @@ pub struct Counts {
     pub next: usize,
 }
 
-fn page_of(canvas: &serde_json::Value, name: &str) -> Option<String> {
-    canvas["boards"][name]["page"].as_str().map(str::to_owned)
+fn manifest_problems(list: &[Entry], names: &BTreeSet<String>) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = BTreeSet::new();
+    for entry in list {
+        if !seen.insert(entry.name.as_str()) {
+            out.push(format!("{MANIFEST}: {} is listed twice", entry.name));
+        }
+        if !names.contains(&entry.file()) {
+            out.push(format!("{MANIFEST}: {} has no board file", entry.name));
+        }
+        if !PAGES.contains(&entry.page.as_str()) {
+            out.push(format!(
+                "{MANIFEST}: page {} is not one of {}",
+                entry.page,
+                PAGES.join(", ")
+            ));
+        }
+        if entry.title.trim().is_empty() || entry.group.trim().is_empty() {
+            out.push(format!(
+                "{MANIFEST}: {} has an empty title or group",
+                entry.name
+            ));
+        }
+    }
+    for name in names {
+        if !seen.contains(name.trim_end_matches(".dc.html")) {
+            out.push(format!("{name}: a board file with no entry in {MANIFEST}"));
+        }
+    }
+    out
 }
 
 /// Generate everything and find every problem in the boards.
 ///
 /// # Errors
-/// An unreadable directory or `canvas.json`.
+/// An unreadable directory or `boards.json`.
 pub fn generate(root: &Path, tokens: &Tokens) -> Result<Generated> {
     let dir = root.join(MOCKUPS);
-    let canvas_text =
-        std::fs::read_to_string(dir.join(CANVAS)).with_context(|| format!("read {CANVAS}"))?;
-    let mut canvas: serde_json::Value =
-        serde_json::from_str(&canvas_text).context("parse canvas.json")?;
+    let list = entries(&dir)?;
     let mut names: BTreeSet<String> = BTreeSet::new();
+    let mut out = Generated::default();
+    let mut found: BTreeSet<String> = BTreeSet::new();
     for entry in std::fs::read_dir(&dir).with_context(|| format!("read {MOCKUPS}"))? {
         let name = entry?.file_name().to_string_lossy().into_owned();
         if name.ends_with(".dc.html") {
-            names.insert(name);
+            found.insert(name);
         }
     }
-    let is_twin = |name: &str| {
-        name.strip_suffix("Dark.dc.html")
-            .is_some_and(|stem| names.contains(&format!("{stem}.dc.html")))
-    };
-    let sources: Vec<String> = names.iter().filter(|n| !is_twin(n)).cloned().collect();
-    let mut out = Generated::default();
-    let page = |name: &str| page_of(&canvas, name).unwrap_or_default();
-    let twinned: BTreeSet<String> = sources
-        .iter()
-        .filter(|n| matches!(page(n).as_str(), "light" | "parts"))
-        .cloned()
-        .collect();
+    for name in &found {
+        let twin = name
+            .strip_suffix("Dark.dc.html")
+            .is_some_and(|stem| found.contains(&format!("{stem}.dc.html")));
+        if twin {
+            out.stale.push(format!("{MOCKUPS}/{name}"));
+        } else {
+            names.insert(name.clone());
+        }
+    }
+    let drawn: BTreeSet<String> = list.iter().filter(|e| e.drawn()).map(Entry::file).collect();
     let never = std::fs::read_to_string(root.join(WORDING))
         .map(|text| never_words(&text))
         .unwrap_or_default();
@@ -1066,7 +1153,7 @@ pub fn generate(root: &Path, tokens: &Tokens) -> Result<Generated> {
             .push(format!("{WORDING}: no Say/Never table found"));
     }
     let (all_hexes, core_hexes) = token_hexes(tokens);
-    for name in &sources {
+    for name in &names {
         let path = format!("{MOCKUPS}/{name}");
         let text =
             std::fs::read_to_string(dir.join(name)).with_context(|| format!("read {name}"))?;
@@ -1083,8 +1170,7 @@ pub fn generate(root: &Path, tokens: &Tokens) -> Result<Generated> {
                 part_file(part)
             ));
         }
-        let board_page = page(name);
-        let drawn = matches!(board_page.as_str(), "light" | "parts");
+        let drawn = drawn.contains(name);
         let facts = scan(&flat, drawn);
         out.problems
             .extend(facts.problems.iter().map(|p| format!("{name}: {p}")));
@@ -1104,6 +1190,11 @@ pub fn generate(root: &Path, tokens: &Tokens) -> Result<Generated> {
         if drawn && !flat.contains(&format!("href=\"./{TOKENS_CSS}\"")) {
             out.problems
                 .push(format!("{name}: does not link ./{TOKENS_CSS}"));
+        }
+        if drawn && frame_size(&flat).is_none() {
+            out.problems.push(format!(
+                "{name}: the board frame (the first <div> or <main> after </helmet>) states no width in px in its style"
+            ));
         }
         for link in facts.links.iter().collect::<BTreeSet<_>>() {
             if !names.contains(&format!("{link}.dc.html")) {
@@ -1146,90 +1237,12 @@ pub fn generate(root: &Path, tokens: &Tokens) -> Result<Generated> {
             out.counts.boards += 1;
         }
         if flat != text {
-            out.rewrites.insert(path.clone(), flat.clone());
-        }
-        if twinned.contains(name) {
-            match twin_text(&flat, &twinned) {
-                Ok(twin) => {
-                    out.files
-                        .insert(format!("{MOCKUPS}/{}", dark_name(name)), twin);
-                }
-                Err(message) => out.problems.push(format!("{name}: {message}")),
-            }
+            out.rewrites.insert(path, flat);
         }
     }
-    if let Some(order) = canvas["order"].as_array() {
-        for entry in order {
-            let Some(name) = entry.as_str() else {
-                out.problems
-                    .push("canvas.json: an order entry is not a board filename".to_owned());
-                continue;
-            };
-            if !names.contains(name) {
-                out.problems
-                    .push(format!("canvas.json: order entry {name} has no board file"));
-            }
-        }
-    }
-    if let (Some(order), Some(notes)) =
-        (canvas["noteOrder"].as_array(), canvas["notes"].as_object())
-    {
-        let ordered: BTreeSet<&str> = order.iter().filter_map(serde_json::Value::as_str).collect();
-        for key in notes.keys() {
-            if !ordered.contains(key.as_str()) {
-                out.problems
-                    .push(format!("canvas.json: note {key} is missing from noteOrder"));
-            }
-        }
-        for key in ordered {
-            if !notes.contains_key(key) {
-                out.problems
-                    .push(format!("canvas.json: noteOrder entry {key} has no note"));
-            }
-        }
-    }
-    for name in &sources {
-        if !canvas["boards"]
-            .as_object()
-            .is_some_and(|b| b.contains_key(name))
-        {
-            out.problems
-                .push(format!("{name}: a board file with no entry in canvas.json"));
-        }
-    }
-    if let Some(boards) = canvas["boards"].as_object_mut() {
-        let light_missing: Vec<String> = boards
-            .iter()
-            .filter(|(n, e)| e["page"] != "dark" && !names.contains(n.as_str()))
-            .map(|(n, _)| n.clone())
-            .collect();
-        for name in light_missing {
-            out.problems
-                .push(format!("{name}: a canvas.json entry with no file"));
-        }
-        let mut dark = BTreeMap::new();
-        for name in &twinned {
-            if let Some(entry) = boards.get(name) {
-                let mut entry = entry.clone();
-                entry["page"] = "dark".into();
-                let title = entry["title"].as_str().unwrap_or(name).to_owned();
-                entry["title"] = format!("{title} · dark").into();
-                dark.insert(dark_name(name), entry);
-            }
-        }
-        boards.retain(|_, e| e["page"] != "dark");
-        boards.extend(dark);
-    }
-    let mut canvas_out = serde_json::to_string_pretty(&canvas).context("write canvas.json")?;
-    canvas_out.push('\n');
-    out.files.insert(format!("{MOCKUPS}/{CANVAS}"), canvas_out);
+    out.problems.extend(manifest_problems(&list, &names));
     out.files
         .insert(format!("{MOCKUPS}/{TOKENS_CSS}"), tokens_css(tokens));
-    for name in &names {
-        if is_twin(name) && !out.files.contains_key(&format!("{MOCKUPS}/{name}")) {
-            out.stale.push(format!("{MOCKUPS}/{name}"));
-        }
-    }
     out.problems.sort();
     out.problems.dedup();
     Ok(out)

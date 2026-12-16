@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Centraid boards</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="./tokens.css">
+<link rel="stylesheet" href="./viewer.css">
+</head>
+<body>
+<div class="v">
+  <aside class="v-side" aria-label="Boards">
+    <header class="v-side__h">
+      <h1 class="v-side__t">Boards</h1>
+      <button type="button" class="v-btn" id="theme" aria-pressed="false">Light</button>
+    </header>
+    <nav class="v-pages" id="pages" aria-label="Pages"></nav>
+    <input class="v-find" id="find" type="search" placeholder="Filter boards" aria-label="Filter boards">
+    <nav class="v-side__n" id="list"></nav>
+    <p class="v-side__f">Click a link to follow it. Click anywhere else to see the links. Click a group to see its boards side by side.</p>
+  </aside>
+  <main class="v-stage">
+    <div class="v-bar">
+      <span class="v-bar__t" id="title"></span>
+      <span class="v-bar__s" id="size"></span>
+      <span class="v-bar__sp"></span>
+      <button type="button" class="v-btn" id="back">Back</button>
+      <button type="button" class="v-btn" id="fwd">Forward</button>
+    </div>
+    <div class="v-fit" id="fit">
+      <div class="v-frame" id="frame"><iframe class="v-if" id="board" title="Board"></iframe></div>
+      <div class="v-grid" id="grid" hidden></div>
+    </div>
+  </main>
+  <div class="v-toast" id="toast" role="status" aria-live="polite"></div>
+</div>
+<script src="./viewer.js"></script>
+</body>
+</html>
