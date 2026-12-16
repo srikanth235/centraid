@@ -73,6 +73,8 @@ pub enum CalcOp {
     Sum,
     Avg,
     Count,
+    Max,
+    Min,
 }
 
 impl CalcOp {
@@ -82,6 +84,8 @@ impl CalcOp {
             Self::Sum => "sum",
             Self::Avg => "avg",
             Self::Count => "count",
+            Self::Max => "max",
+            Self::Min => "min",
         }
     }
 }
@@ -116,11 +120,17 @@ pub struct OpenCall {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MathCall {
+    pub expr: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum IntentIr {
     Do(Vec<ActCall>),
     Find(QueryCall),
     More { set: Handle },
     Calc(CalcCall),
+    Math(MathCall),
     Chat(ChatCall),
     Open(OpenCall),
     Undo,
@@ -204,7 +214,11 @@ impl AstGuard {
                 }
                 Ok(())
             }
-            IntentIr::More { .. } | IntentIr::Open(_) | IntentIr::Undo | IntentIr::Cancel => Ok(()),
+            IntentIr::More { .. }
+            | IntentIr::Math(_)
+            | IntentIr::Open(_)
+            | IntentIr::Undo
+            | IntentIr::Cancel => Ok(()),
         }
     }
 
@@ -232,6 +246,27 @@ impl AstGuard {
                 CalcSource::Set(set) => check_handle_provenance(set, 0, grounded, state),
                 CalcSource::Find(query) => check_query_provenance(query, grounded, state),
             },
+            IntentIr::Math(math) => {
+                let handles = crate::math::handles_in_math_expr(&math.expr).map_err(|_| {
+                    AstGuardError::UnknownHandle {
+                        handle: math.expr.clone(),
+                    }
+                })?;
+                if handles.is_empty() {
+                    return Err(AstGuardError::UnknownHandle {
+                        handle: math.expr.clone(),
+                    });
+                }
+                for raw in handles {
+                    let h = if raw.starts_with("@m") {
+                        Handle::Money(raw)
+                    } else {
+                        Handle::Number(raw)
+                    };
+                    check_handle_provenance(&h, 0, grounded, state)?;
+                }
+                Ok(())
+            }
             IntentIr::Chat(chat) => match &chat.source {
                 Some(ChatSource::Handle(h)) => check_handle_provenance(h, 0, grounded, state),
                 Some(ChatSource::Find(query)) => check_query_provenance(query, grounded, state),
@@ -470,6 +505,13 @@ fn collect_handles(ir: &IntentIr, out: &mut BTreeSet<String>) {
             }
             CalcSource::Find(q) => collect_query_handles(q, out),
         },
+        IntentIr::Math(m) => {
+            if let Ok(handles) = crate::math::handles_in_math_expr(&m.expr) {
+                for h in handles {
+                    out.insert(h);
+                }
+            }
+        }
         IntentIr::Chat(c) => match &c.source {
             Some(ChatSource::Handle(h)) => {
                 out.insert(h.as_str());
@@ -1195,6 +1237,9 @@ impl<'a> Parser<'a> {
         if self.eat_keyword("calc") {
             return self.parse_calc();
         }
+        if self.eat_keyword("math") {
+            return self.parse_math();
+        }
         if self.eat_keyword("chat") {
             return self.parse_chat();
         }
@@ -1321,7 +1366,13 @@ impl<'a> Parser<'a> {
             "sum" => CalcOp::Sum,
             "avg" => CalcOp::Avg,
             "count" => CalcOp::Count,
-            other => return Err(format!("calc() op must be sum|avg|count, got {other}")),
+            "max" => CalcOp::Max,
+            "min" => CalcOp::Min,
+            other => {
+                return Err(format!(
+                    "calc() op must be sum|avg|count|max|min, got {other}"
+                ));
+            }
         };
         self.skip_ws();
         let field = if self.peek() == Some(',') {
@@ -1332,6 +1383,32 @@ impl<'a> Parser<'a> {
         };
         self.expect_char(')')?;
         Ok(IntentIr::Calc(CalcCall { source, op, field }))
+    }
+
+    fn parse_math(&mut self) -> Result<IntentIr, String> {
+        self.expect_char('(')?;
+        let start = self.pos;
+        let mut depth = 1usize;
+        while let Some(c) = self.peek() {
+            match c {
+                '(' => {
+                    depth += 1;
+                    self.pos += 1;
+                }
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        let expr = self.input[start..self.pos].trim().to_owned();
+                        self.pos += 1;
+                        crate::math::handles_in_math_expr(&expr)?;
+                        return Ok(IntentIr::Math(MathCall { expr }));
+                    }
+                    self.pos += 1;
+                }
+                _ => self.pos += c.len_utf8(),
+            }
+        }
+        Err("unclosed math() expression".to_owned())
     }
 
     fn parse_chat(&mut self) -> Result<IntentIr, String> {

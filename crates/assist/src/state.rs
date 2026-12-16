@@ -25,7 +25,7 @@ pub fn static_system_prefix() -> &'static str {
 Compile the request to one call using the offered tools and live handles.\n\
 do(op(k=v), op2(id=$1)) writes up to three steps. Omit unknown fields.\n\
 find(kind, k=v) searches (can nest once inside do, calc, or chat). more(@s1) shows the next page.\n\
-calc(find(...)|@s1, sum|avg|count, field) aggregates. chat(), chat(@s1), or chat(find(...)) answers.\n\
+calc(find(...)|@s1, sum|avg|count|max|min, field) aggregates. math(expr) computes on @n/@m handles. chat(), chat(@s1), or chat(find(...)) answers.\n\
 open(\"id\") opens a screen. undo() undoes the last commit. cancel() cancels the pending change.\n\
 Handles: @e(kind) rows, @?(kind) choices, @s sets, $1/$2 step refs, @d dates (@d0 focus), @m money, @n numbers, @p phones, @em emails, @reply last reply. Route Locker to open(\"locker.wall\").\n\
 If EXTRA_TOOLS defines a new or updated op, prefer it over the static catalog.\n\
@@ -384,6 +384,7 @@ impl SessionState {
         for (idx, item) in self.salience_ring.iter_mut().enumerate() {
             item.handle = format!("@e{}", idx + 1);
         }
+        self.sync_focus_handle();
     }
 
     pub fn set_visible_entities(&mut self, visible: Vec<EntityHandle>) {
@@ -416,6 +417,23 @@ impl SessionState {
             item.handle = format!("@e{}", idx + 1);
         }
         self.salience_ring = merged;
+        self.sync_focus_handle();
+    }
+
+    fn sync_focus_handle(&mut self) {
+        if let Some(focus) = &mut self.focus_entity {
+            if focus.kind == "daily_figure" || focus.title.trim().is_empty() {
+                self.focus_entity = None;
+                return;
+            }
+            if let Some(live) = self
+                .salience_ring
+                .iter()
+                .find(|e| e.entity_id == focus.entity_id)
+            {
+                focus.handle.clone_from(&live.handle);
+            }
+        }
     }
 
     pub fn register_working_set(&mut self, mut set: WorkingSet) -> String {

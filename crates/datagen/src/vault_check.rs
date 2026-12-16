@@ -57,7 +57,7 @@ impl VaultSavepointValidator {
                 }
                 Ok(())
             }
-            IntentIr::More { .. } | IntentIr::Undo | IntentIr::Cancel => Ok(()),
+            IntentIr::More { .. } | IntentIr::Math(_) | IntentIr::Undo | IntentIr::Cancel => Ok(()),
         }
     }
 

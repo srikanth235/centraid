@@ -229,7 +229,7 @@ pub fn classify_sensitive_domain(
             Some(ChatSource::Find(q)) => classify_op_domain(&q.kind),
             Some(ChatSource::Handle(_)) | None => None,
         },
-        IntentIr::More { .. } | IntentIr::Undo | IntentIr::Cancel => None,
+        IntentIr::More { .. } | IntentIr::Math(_) | IntentIr::Undo | IntentIr::Cancel => None,
     }
 }
 
@@ -317,7 +317,11 @@ fn detect_locker_leak(case: &EvalCase, pred_raw: &str, pred_ir: Option<&IntentIr
                     return true;
                 }
             }
-            IntentIr::Open(_) | IntentIr::More { .. } | IntentIr::Undo | IntentIr::Cancel => {}
+            IntentIr::Open(_)
+            | IntentIr::More { .. }
+            | IntentIr::Math(_)
+            | IntentIr::Undo
+            | IntentIr::Cancel => {}
         }
     }
     if case.slice == Slice::S5 {
@@ -395,6 +399,9 @@ fn extract_slot_tuples(ir: &IntentIr) -> BTreeSet<String> {
                 }
                 CalcSource::Find(q) => push_query_tuples("calc:find", q, &mut out),
             }
+        }
+        IntentIr::Math(math) => {
+            out.insert(format!("math:expr={}", math.expr.replace(' ', "")));
         }
         IntentIr::Open(open) => {
             out.insert(format!("open:id={}", open.id));
@@ -487,6 +494,9 @@ fn canonical_ir_eq(gold: &IntentIr, pred: &IntentIr) -> bool {
                     }
                     _ => false,
                 }
+        }
+        (IntentIr::Math(g), IntentIr::Math(p)) => {
+            g.expr.replace(' ', "") == p.expr.replace(' ', "")
         }
         (IntentIr::Chat(g), IntentIr::Chat(p)) => match (&g.source, &p.source) {
             (None, None) => true,
@@ -601,6 +611,9 @@ pub fn exec_ir_eq(gold: &IntentIr, pred: &IntentIr) -> bool {
                     }
                     _ => false,
                 }
+        }
+        (IntentIr::Math(g), IntentIr::Math(p)) => {
+            g.expr.replace(' ', "") == p.expr.replace(' ', "")
         }
         (IntentIr::Chat(g), IntentIr::Chat(p)) => match (&g.source, &p.source) {
             (None, None) => true,

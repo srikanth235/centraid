@@ -480,24 +480,30 @@ fn find_dates_and_times(
     });
     let kal_offset = if kal_past { -1i64 } else { 1i64 };
 
-    for (phrase, days_offset) in [
-        ("the next day", 1i64),
-        ("next day", 1i64),
-        ("that day", 0i64),
-        ("this afternoon", 0i64),
-        ("this morning", 0i64),
-        ("this evening", 0i64),
-        ("tomorrow", 1i64),
-        ("tmrw", 1i64),
-        ("kal", kal_offset),
-        ("कल", kal_offset),
-        ("aaj", 0i64),
-        ("आज", 0i64),
-        ("tonight", 0i64),
-        ("yesterday", -1i64),
-        ("today", 0i64),
-        ("overdue", 0i64),
-    ] {
+    let mut rel_phrases: Vec<(&str, i64)> = vec![
+        ("the next day", 1),
+        ("next day", 1),
+        ("that day", 0),
+        ("this afternoon", 0),
+        ("this morning", 0),
+        ("this evening", 0),
+        ("tomorrow", 1),
+        ("tmrw", 1),
+        ("tonight", 0),
+        ("yesterday", -1),
+        ("today", 0),
+        ("overdue", 0),
+    ];
+    for (word, offset) in super::locales::relative_day_entries() {
+        let effective = if word == "kal" || word == "कल" {
+            kal_offset
+        } else {
+            *offset
+        };
+        rel_phrases.push((word.as_str(), effective));
+    }
+
+    for (phrase, days_offset) in rel_phrases {
         let mut search_from = 0;
         while let Some(pos) = lower[search_from..].find(phrase) {
             let start = search_from + pos;
@@ -532,6 +538,98 @@ fn find_dates_and_times(
                 }
             }
             search_from = end;
+        }
+    }
+
+    // Bare day-of-month ordinals: "on the 1st", "the 15th", "by the 23rd" -> next upcoming occurrence.
+    {
+        let mut search_from = 0;
+        while let Some(pos) = lower[search_from..].find("the ") {
+            let phrase_start = search_from + pos;
+            let left_ok = phrase_start == 0
+                || !lower[..phrase_start]
+                    .chars()
+                    .next_back()
+                    .is_some_and(char::is_alphanumeric);
+            let num_start = phrase_start + 4;
+            let rest = &lower[num_start..];
+            let digit_len = rest.bytes().take_while(u8::is_ascii_digit).count();
+            if left_ok && (1..=2).contains(&digit_len) {
+                let after_digits = &rest[digit_len..];
+                let ord_suffix = ["st", "nd", "rd", "th"]
+                    .iter()
+                    .find(|suf| after_digits.starts_with(*suf));
+                if let Some(suf) = ord_suffix {
+                    let end = num_start + digit_len + suf.len();
+                    let right_ok = lower[end..]
+                        .chars()
+                        .next()
+                        .is_none_or(|c| !c.is_alphanumeric());
+                    let before_ctx = lower[..phrase_start].trim_end();
+                    let after_ctx = lower[end..].trim_start();
+                    // Avoid matching "the 1st floor", "the 2nd item", "the 3rd time", etc.
+                    let followed_by_noun = [
+                        "floor", "item", "one", "time", "person", "place", "option", "choice",
+                        "page", "note", "task", "event", "photo", "row", "line", "result",
+                    ]
+                    .iter()
+                    .any(|noun| {
+                        after_ctx.starts_with(noun)
+                            && after_ctx[noun.len()..]
+                                .chars()
+                                .next()
+                                .is_none_or(|c| !c.is_alphanumeric())
+                    });
+                    let preceded_by_date_prep = before_ctx.ends_with("on")
+                        || before_ctx.ends_with("by")
+                        || before_ctx.ends_with("for")
+                        || before_ctx.ends_with("until")
+                        || before_ctx.ends_with("from")
+                        || before_ctx.ends_with("every")
+                        || before_ctx.ends_with("due");
+                    if right_ok
+                        && !followed_by_noun
+                        && (preceded_by_date_prep
+                            || after_ctx.is_empty()
+                            || after_ctx.starts_with("of"))
+                        && let Ok(day_num) = rest[..digit_len].parse::<i8>()
+                        && (1..=31).contains(&day_num)
+                        && !overlaps(phrase_start, end, consumed)
+                        && !found
+                            .iter()
+                            .any(|(s, e, _, _)| phrase_start < *e && end > *s)
+                    {
+                        let today = anchor.date();
+                        let (mut y, mut m) = (today.year(), today.month());
+                        let target = if day_num >= today.day() {
+                            jiff::civil::date(
+                                y,
+                                m,
+                                day_num.min(jiff::civil::date(y, m, 1).days_in_month()),
+                            )
+                        } else {
+                            if m == 12 {
+                                y += 1;
+                                m = 1;
+                            } else {
+                                m += 1;
+                            }
+                            jiff::civil::date(
+                                y,
+                                m,
+                                day_num.min(jiff::civil::date(y, m, 1).days_in_month()),
+                            )
+                        };
+                        found.push((
+                            phrase_start,
+                            end,
+                            text[phrase_start..end].to_owned(),
+                            target.to_string(),
+                        ));
+                    }
+                }
+            }
+            search_from = num_start;
         }
     }
 
@@ -1783,5 +1881,33 @@ mod tests {
             dates_of("go back 2 days", &day_state, None),
             vec!["2026-12-13"]
         );
+    }
+
+    #[test]
+    fn multilingual_relative_dates_and_bare_ordinals_extract_cleanly() {
+        let state = SessionState::default();
+        let now = Some("2026-12-16T10:00:00");
+        let dates_of = |ask: &str| -> Vec<String> {
+            extract_values(ask, &[], &state, "Asia/Kolkata", now, None)
+                .into_iter()
+                .filter(|v| v.kind == ValueKind::Date)
+                .map(|v| v.normalized)
+                .collect()
+        };
+
+        assert_eq!(dates_of("what is tomorrow?"), vec!["2026-12-17"]);
+        assert_eq!(dates_of("¿qué tengo mañana?"), vec!["2026-12-17"]);
+        assert_eq!(dates_of("¿qué hay hoy?"), vec!["2026-12-16"]);
+        assert_eq!(dates_of("ayer caminé mucho"), vec!["2026-12-15"]);
+        assert_eq!(dates_of("rendez-vous demain"), vec!["2026-12-17"]);
+        assert_eq!(dates_of("was steht morgen an?"), vec!["2026-12-17"]);
+        assert_eq!(dates_of("कल क्या है"), vec!["2026-12-17"]);
+        assert_eq!(dates_of("आज क्या है"), vec!["2026-12-16"]);
+        assert_eq!(
+            dates_of("remind me to pay rent on the 1st"),
+            vec!["2027-01-01"]
+        );
+        assert_eq!(dates_of("submit invoice by the 20th"), vec!["2026-12-20"]);
+        assert!(dates_of("meet on the 1st floor").is_empty());
     }
 }

@@ -1,4 +1,5 @@
 mod extract;
+pub mod locales;
 mod prompt;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -102,7 +103,11 @@ impl GroundedTurn {
                     add_query(q, &mut refs);
                 }
             }
-            IntentIr::More { .. } | IntentIr::Open(_) | IntentIr::Undo | IntentIr::Cancel => {}
+            IntentIr::More { .. }
+            | IntentIr::Math(_)
+            | IntentIr::Open(_)
+            | IntentIr::Undo
+            | IntentIr::Cancel => {}
         }
         if refs.is_empty() {
             return None;

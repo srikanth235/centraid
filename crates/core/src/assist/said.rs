@@ -91,12 +91,40 @@ impl Said {
                 }
                 ""
             }
+            "person" => {
+                let mut out = Vec::new();
+                for token in facts.split_whitespace() {
+                    let clean =
+                        token.trim_matches(|c: char| matches!(c, ',' | '.' | ';' | '(' | ')'));
+                    if clean.len() == 10
+                        && clean.as_bytes()[4] == b'-'
+                        && clean.as_bytes()[7] == b'-'
+                        && let Some(formatted) = Self::human_iso_date(clean)
+                    {
+                        out.push(token.replace(clean, &formatted));
+                    } else {
+                        out.push(token.to_owned());
+                    }
+                }
+                return out.join(" ");
+            }
             _ => facts,
         };
         if !rest.trim().is_empty() {
             parts.push(rest.trim().to_owned());
         }
         parts.join(", ")
+    }
+
+    fn human_iso_date(day: &str) -> Option<String> {
+        let year: u16 = day.get(0..4)?.parse().ok()?;
+        let month: u8 = day.get(5..7)?.parse().ok()?;
+        let d: u8 = day.get(8..10)?.parse().ok()?;
+        const MONTHS: [&str; 12] = [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ];
+        let mon = *MONTHS.get(usize::from(month.checked_sub(1)?))?;
+        Some(format!("{d} {mon} {year}"))
     }
 
     /// `today at 10:00`, `yesterday`, `Wed 9 Dec`; none when `at` is not a day or an instant.

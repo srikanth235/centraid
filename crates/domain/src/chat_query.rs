@@ -81,6 +81,8 @@ pub struct Boundary {
 pub enum Sort {
     NewestFirst,
     OldestFirst,
+    AmountDesc,
+    AmountAsc,
 }
 
 /// A numeric reduction of one field.
@@ -88,6 +90,8 @@ pub enum Sort {
 pub enum Aggregate {
     Sum(String),
     Avg(String),
+    Max(String),
+    Min(String),
 }
 
 /// When a total is asked: the member's current month and the instant thirty days ago, from the
@@ -121,6 +125,11 @@ pub enum AggregateShape {
     PerRow { mean: bool },
     /// One total, with its unit.
     Total { unit: Option<&'static str> },
+    /// Single extreme `(id, title, currency_or_empty, value)` row for `max`/`min`.
+    Extreme {
+        is_money: bool,
+        unit: Option<&'static str>,
+    },
 }
 
 /// An aggregate statement and how to read it.
@@ -540,14 +549,48 @@ fn predicate_sql(
             continue;
         }
         if name == "flow" && kind.id == "transaction" {
+            let explicit_status = pred.fields.iter().any(|f| f.name == "status");
+            let posted_clause = if explicit_status {
+                ""
+            } else {
+                " AND t.status='posted'"
+            };
             match val.to_ascii_lowercase().as_str() {
-                "outflow" | "expense" | "spent" | "debit" => {
-                    clauses.push("(t.amount_minor<0)".into())
-                }
-                "inflow" | "income" | "credit" => clauses.push("(t.amount_minor>0)".into()),
+                "outflow" | "expense" | "spent" | "spending" | "debit" => clauses.push(format!(
+                    "(t.amount_minor<0{posted_clause} AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.outflow_id=t.id) AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.inflow_id=t.id))"
+                )),
+                "inflow" | "income" | "credit" => clauses.push(format!(
+                    "(t.amount_minor>0{posted_clause} AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.outflow_id=t.id) AND NOT EXISTS (SELECT 1 FROM transfer tr WHERE tr.inflow_id=t.id))"
+                )),
                 _ => return Err(format!("Invalid flow filter {val}").into()),
             }
             continue;
+        }
+        if name == "due_reconnect" && kind.id == "person" {
+            match val.to_ascii_lowercase().as_str() {
+                "true" | "1" => clauses.push("(t.cadence_days>0)".into()),
+                "false" | "0" => {
+                    clauses.push("(t.cadence_days IS NULL OR t.cadence_days<=0)".into())
+                }
+                _ => return Err(format!("Invalid boolean for {name}").into()),
+            }
+            continue;
+        }
+        if name == "day" && kind.id == "daily_figure" && val.contains(',') {
+            let days: Vec<&str> = val
+                .split(',')
+                .map(str::trim)
+                .filter(|s| s.len() == 10)
+                .take(14)
+                .collect();
+            if !days.is_empty() {
+                let slots: Vec<String> = days
+                    .into_iter()
+                    .map(|d| bind(values, Bind::Text(d.to_owned())))
+                    .collect();
+                clauses.push(format!("t.day IN ({})", slots.join(",")));
+                continue;
+            }
         }
         let (base_name, cmp) = if let Some(stem) = name.strip_suffix("_before") {
             (stem, Some('<'))
@@ -762,6 +805,7 @@ fn predicate_sql(
             .map(|id| bind(values, Bind::Blob(id.clone())))
             .collect();
         clauses.push(match keys.as_slice() {
+            [] => "0=1".into(),
             [key] => format!("{}={key}", source.key),
             // The + keeps several keys from driving the read, which would sort its rows again.
             _ => format!("+{} IN ({})", source.key, keys.join(",")),
@@ -912,7 +956,29 @@ impl Matched {
         })
     }
 
-    /// A sum or mean of one numeric field over the matched rows.
+    /// Top-N ranked rows sorted by amount magnitude (`Sort::AmountDesc` / `Sort::AmountAsc`).
+    ///
+    /// # Errors
+    /// Returns an error if the kind has no amount column.
+    pub fn ranked(&self, sort: Sort, limit: usize) -> Result<Compiled> {
+        let src = &self.source;
+        let lim = limit.clamp(1, 50);
+        let order_expr = match (self.kind.id, sort) {
+            ("transaction", Sort::AmountDesc) => "ABS(t.amount_minor) DESC, t.posted_on DESC",
+            ("transaction", Sort::AmountAsc) => "ABS(t.amount_minor) ASC, t.posted_on DESC",
+            (_, Sort::OldestFirst) => return self.page(None, Sort::OldestFirst, lim),
+            _ => return self.page(None, Sort::NewestFirst, lim),
+        };
+        Ok(Compiled {
+            sql: format!(
+                "SELECT {},{},{},{} {} ORDER BY {order_expr} LIMIT {lim}",
+                src.key, src.stamp, src.title, src.facts, self.from
+            ),
+            binds: self.binds.clone(),
+        })
+    }
+
+    /// A sum, mean, max, or min of one numeric field over the matched rows.
     ///
     /// # Errors
     /// The sentence for a field that is unknown or not numeric.
@@ -920,9 +986,11 @@ impl Matched {
         if self.kind.id == "rule" {
             return Err("Rules have no amount to total or average.".into());
         }
-        let (agg, name) = match op {
-            Aggregate::Sum(name) => ("SUM", name),
-            Aggregate::Avg(name) => ("AVG", name),
+        let (agg, name, extreme_dir) = match op {
+            Aggregate::Sum(name) => ("SUM", name, None),
+            Aggregate::Avg(name) => ("AVG", name, None),
+            Aggregate::Max(name) => ("MAX", name, Some("DESC")),
+            Aggregate::Min(name) => ("MIN", name, Some("ASC")),
         };
         let f = field(self.kind, name, &self.source)?;
         if !matches!(f.ty, "money" | "number") {
@@ -956,6 +1024,40 @@ impl Matched {
                 window = Some("in the last 30 days".to_owned());
             }
             _ => {}
+        }
+        if let Some(dir) = extreme_dir {
+            let src = &self.source;
+            if f.ty == "money" {
+                let currency = currency_of(self.kind)?;
+                return Ok(AggregateQuery {
+                    compiled: Compiled {
+                        sql: format!(
+                            "SELECT {}, {}, {currency}, {} {} ORDER BY ABS({}) {dir} LIMIT 1",
+                            src.key, src.title, f.expr, from, f.expr
+                        ),
+                        binds,
+                    },
+                    shape: AggregateShape::Extreme {
+                        is_money: true,
+                        unit: None,
+                    },
+                    window,
+                });
+            }
+            return Ok(AggregateQuery {
+                compiled: Compiled {
+                    sql: format!(
+                        "SELECT {}, {}, '', {} {} ORDER BY ({}) {dir} LIMIT 1",
+                        src.key, src.title, f.expr, from, f.expr
+                    ),
+                    binds,
+                },
+                shape: AggregateShape::Extreme {
+                    is_money: false,
+                    unit: f.unit,
+                },
+                window,
+            });
         }
         if f.ty == "money" && self.kind.id == "account" {
             return Ok(AggregateQuery {

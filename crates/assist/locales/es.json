@@ -1,0 +1,11 @@
+{
+  "code": "es",
+  "relative_days": {
+    "hoy": 0,
+    "mañana": 1,
+    "manana": 1,
+    "pasado mañana": 2,
+    "ayer": -1,
+    "anteayer": -2
+  }
+}

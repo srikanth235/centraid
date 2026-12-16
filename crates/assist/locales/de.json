@@ -1,0 +1,11 @@
+{
+  "code": "de",
+  "relative_days": {
+    "heute": 0,
+    "morgen": 1,
+    "übermorgen": 2,
+    "ubermorgen": 2,
+    "gestern": -1,
+    "vorgestern": -2
+  }
+}

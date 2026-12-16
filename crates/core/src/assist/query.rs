@@ -167,6 +167,9 @@ fn prepare<'s>(
     }
     if !matches!(query.kind.as_str(), "page" | "aggregate") {
         for (name, v) in &query.filters {
+            if matches!(name.as_str(), "sort" | "limit" | "field") {
+                continue;
+            }
             if name == "id" {
                 let ids = match v {
                     SlotValue::HandleList(list) => list
@@ -381,16 +384,19 @@ pub(super) fn run(
     Ok(result)
 }
 
-fn sum_per_currency(totals: BTreeMap<String, (i64, i64)>, mean: bool) -> String {
+fn sum_per_currency(totals: BTreeMap<String, (i64, i64)>, mean: bool, abs_outflow: bool) -> String {
     let amounts: Vec<String> = totals
         .into_iter()
         .filter(|(_, (_, rows))| *rows > 0)
         .map(|(code, (sum, rows))| {
-            let minor = if mean {
+            let mut minor = if mean {
                 (sum as f64 / rows as f64).round() as i64
             } else {
                 sum
             };
+            if abs_outflow && minor < 0 {
+                minor = minor.saturating_abs();
+            }
             let exponent = u32::from(centraid_domain::money::minor_units(&code));
             centraid_domain::money::format(
                 &centraid_domain::money::Amount::new(minor, &code, exponent),
@@ -405,45 +411,61 @@ fn sum_per_currency(totals: BTreeMap<String, (i64, i64)>, mean: bool) -> String 
     }
 }
 
+struct AggregateRequest<'a> {
+    op: &'a str,
+    field_name: Option<String>,
+    total: u64,
+    metric_unit: Option<&'static str>,
+    is_outflow: bool,
+}
+
 fn run_aggregate(
     conn: &Connection,
     matched: &compile::Matched,
-    op: &str,
-    field_name: Option<String>,
-    total: u64,
     now: &compile::Window,
-    metric_unit: Option<&'static str>,
-) -> Result<String, String> {
-    if op == "count" {
-        return Ok(if total > WORKING_SET_ID_CAP as u64 {
-            format!("more than {WORKING_SET_ID_CAP} {}", matched.kind().plural)
-        } else {
-            format!("{total} {}", matched.kind().plural)
-        });
+    req: AggregateRequest<'_>,
+) -> Result<(String, Option<Card>), String> {
+    if req.op == "count" {
+        return Ok((
+            if req.total > WORKING_SET_ID_CAP as u64 {
+                format!("more than {WORKING_SET_ID_CAP} {}", matched.kind().plural)
+            } else {
+                format!("{} {}", req.total, matched.kind().plural)
+            },
+            None,
+        ));
     }
-    let name = field_name.ok_or("Name a numeric field for this aggregate.")?;
-    let reduction = match op {
+    let name = req
+        .field_name
+        .ok_or("Name a numeric field for this aggregate.")?;
+    let reduction = match req.op {
         "sum" => Aggregate::Sum(name),
         "avg" => Aggregate::Avg(name),
+        "max" => Aggregate::Max(name),
+        "min" => Aggregate::Min(name),
         _ => return Err("Unsupported aggregate operation".into()),
     };
     let query = matched.aggregate(&reduction, now).map_err(|e| e.0)?;
     let named = query.window.clone();
-    let summary = read_totals(conn, query, metric_unit)?;
-    Ok(match named {
+    let (summary, card) =
+        read_totals(conn, matched.kind(), query, req.metric_unit, req.is_outflow)?;
+    let formatted = match named {
         Some(window) => match summary.strip_suffix('.') {
             Some(sentence) => format!("{sentence} {window}."),
             None => format!("{summary} {window}"),
         },
         None => summary,
-    })
+    };
+    Ok((formatted, card))
 }
 
 fn read_totals(
     conn: &Connection,
+    kind: &ChatKind,
     query: compile::AggregateQuery,
     metric_unit: Option<&'static str>,
-) -> Result<String, String> {
+    is_outflow: bool,
+) -> Result<(String, Option<Card>), String> {
     let args = values(&query.compiled.binds);
     let mut stmt = conn
         .prepare_cached(&query.compiled.sql)
@@ -458,22 +480,28 @@ fn read_totals(
             let mut amounts = Vec::new();
             for row in rows {
                 let (code, v) = row.map_err(|e| e.to_string())?;
-                let minor = match v {
+                let mut minor = match v {
                     Value::Integer(i) => i,
                     Value::Real(x) => x.round() as i64,
                     _ => continue,
                 };
+                if is_outflow && minor < 0 {
+                    minor = minor.saturating_abs();
+                }
                 let exponent = u32::from(centraid_domain::money::minor_units(&code));
                 amounts.push(centraid_domain::money::format(
                     &centraid_domain::money::Amount::new(minor, &code, exponent),
                     "en",
                 ));
             }
-            Ok(if amounts.is_empty() {
-                "No matching amounts.".into()
-            } else {
-                amounts.join(", ")
-            })
+            Ok((
+                if amounts.is_empty() {
+                    "No matching amounts.".into()
+                } else {
+                    amounts.join(", ")
+                },
+                None,
+            ))
         }
         AggregateShape::PerAccount { accounts, mean } => {
             let mut stmt_accounts = conn
@@ -497,7 +525,7 @@ fn read_totals(
                     entry.1 += rows;
                 }
             }
-            Ok(sum_per_currency(totals, mean))
+            Ok((sum_per_currency(totals, mean, is_outflow), None))
         }
         AggregateShape::PerRow { mean } => {
             let rows = stmt
@@ -517,23 +545,86 @@ fn read_totals(
                 entry.0 = entry.0.saturating_add(minor);
                 entry.1 += 1;
             }
-            Ok(sum_per_currency(totals, mean))
+            Ok((sum_per_currency(totals, mean, is_outflow), None))
         }
         AggregateShape::Total { unit } => {
             let val: Option<f64> = stmt
                 .query_row(params_from_iter(&args), |r| r.get(0))
                 .map_err(|e| e.to_string())?;
             let effective_unit = unit.or(metric_unit);
-            Ok(val.map_or_else(
-                || "No matching values.".into(),
-                |v| {
-                    if effective_unit == Some("min")
-                        && v >= 60.0
-                        && let Some(dur) =
-                            super::said::Said::human_duration_s((v * 60.0).round() as i64)
-                    {
-                        return dur;
-                    }
+            Ok((
+                val.map_or_else(
+                    || "No matching values.".into(),
+                    |v| {
+                        if effective_unit == Some("min")
+                            && v >= 60.0
+                            && let Some(dur) =
+                                super::said::Said::human_duration_s((v * 60.0).round() as i64)
+                        {
+                            return dur;
+                        }
+                        format!(
+                            "{} {}",
+                            super::said::Said::format_number_clean(v),
+                            effective_unit.unwrap_or("")
+                        )
+                        .trim_end()
+                        .to_owned()
+                    },
+                ),
+                None,
+            ))
+        }
+        AggregateShape::Extreme { is_money, unit } => {
+            let row = stmt
+                .query_row(params_from_iter(&args), |r| {
+                    Ok((
+                        r.get::<_, Vec<u8>>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, Value>(3)?,
+                    ))
+                })
+                .optional()
+                .map_err(|e| e.to_string())?;
+            let Some((raw_id, title, code, val)) = row else {
+                return Ok((
+                    if is_money {
+                        "No matching amounts.".into()
+                    } else {
+                        "No matching values.".into()
+                    },
+                    None,
+                ));
+            };
+            let formatted_val = if is_money {
+                let mut minor = match val {
+                    Value::Integer(i) => i,
+                    Value::Real(x) => x.round() as i64,
+                    _ => 0,
+                };
+                if minor < 0 {
+                    minor = minor.saturating_abs();
+                }
+                let exponent = u32::from(centraid_domain::money::minor_units(&code));
+                centraid_domain::money::format(
+                    &centraid_domain::money::Amount::new(minor, &code, exponent),
+                    "en",
+                )
+            } else {
+                let v = match val {
+                    Value::Integer(i) => i as f64,
+                    Value::Real(x) => x,
+                    _ => 0.0,
+                };
+                let effective_unit = unit.or(metric_unit);
+                if effective_unit == Some("min")
+                    && v >= 60.0
+                    && let Some(dur) =
+                        super::said::Said::human_duration_s((v * 60.0).round() as i64)
+                {
+                    dur
+                } else {
                     format!(
                         "{} {}",
                         super::said::Said::format_number_clean(v),
@@ -541,9 +632,89 @@ fn read_totals(
                     )
                     .trim_end()
                     .to_owned()
-                },
-            ))
+                }
+            };
+            let id_str = if compile::key_is_id(kind) {
+                centraid_vault::id::format_id_bytes(&raw_id).unwrap_or_default()
+            } else {
+                String::from_utf8_lossy(&raw_id).into_owned()
+            };
+            let card = if !id_str.is_empty() && compile::key_is_id(kind) {
+                trusted_card(conn, kind.id, &id_str).ok().flatten()
+            } else {
+                None
+            };
+            let label = if title.is_empty() {
+                formatted_val
+            } else {
+                format!("{title} ({formatted_val})")
+            };
+            Ok((label, card))
         }
+    }
+}
+
+fn days_between_iso(from: &str, to: &str) -> Option<i64> {
+    let parse = |s: &str| -> Option<i64> {
+        let mut it = s.split('-');
+        let y: i64 = it.next()?.parse().ok()?;
+        let m: i64 = it.next()?.parse().ok()?;
+        let d: i64 = it.next()?.parse().ok()?;
+        let a = (14 - m) / 12;
+        let y2 = y + 4800 - a;
+        let m2 = m + 12 * a - 3;
+        Some(d + (153 * m2 + 2) / 5 + 365 * y2 + y2 / 4 - y2 / 100 + y2 / 400 - 32045)
+    };
+    Some(parse(to)? - parse(from)?)
+}
+
+fn overdue_reconnect_ids(conn: &Connection, tz: &str, now_ms: i64) -> Result<Vec<String>, String> {
+    let zone = centraid_vault::time::zone::FireZone::named(if tz.is_empty() { "UTC" } else { tz })
+        .or_else(|_| centraid_vault::time::zone::FireZone::named("UTC"))
+        .map_err(|e| e.to_string())?;
+    let wall = zone.wall_clock(now_ms);
+    let today = format!("{:04}-{:02}-{:02}", wall.year, wall.month, wall.day);
+    let now_text = format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}",
+        wall.year, wall.month, wall.day, wall.hour, wall.minute
+    );
+    let base = Args::new()
+        .int("now", now_ms)
+        .text("now_text", now_text)
+        .day("today", &today);
+    let mut args = base.clone();
+    let mut ids = Vec::new();
+    loop {
+        let answer = run_on(
+            conn,
+            &centraid_domain::apps::people::RECONNECT_PEOPLE,
+            &args,
+        )
+        .map_err(|e| e.to_string())?;
+        for (mut person, contact) in answer.rows {
+            for at in [contact.event, contact.payment, contact.photo, contact.note]
+                .into_iter()
+                .flatten()
+            {
+                if person.last_touch.as_ref().is_none_or(|held| at > *held) {
+                    person.last_touch = Some(at);
+                }
+            }
+            let at = person.last_touch.as_deref().unwrap_or(&person.created_at);
+            let at_day = at.get(..10).unwrap_or(at);
+            let since = days_between_iso(at_day, &today).unwrap_or(0).max(0);
+            if person
+                .cadence_days
+                .is_some_and(|cadence| cadence > 0 && since > cadence)
+                && let Ok(bytes) = centraid_vault::id::parse_id_bytes(&person.id)
+            {
+                ids.push(hex::encode(bytes));
+            }
+        }
+        let Some(next) = answer.next else {
+            return Ok(ids);
+        };
+        args = base.clone().after(next);
     }
 }
 
@@ -573,8 +744,18 @@ fn query_rows(
     tz: &str,
     now_ms: i64,
 ) -> Result<QueryResult, String> {
-    let (pred, base) = prepare(q, state, tz)?;
+    let (mut pred, base) = prepare(q, state, tz)?;
     let kind = catalog(&pred.kind)?;
+    if kind.id == "person"
+        && pred
+            .fields
+            .iter()
+            .any(|f| f.name == "due_reconnect" && f.value == "true")
+    {
+        let ids = overdue_reconnect_ids(conn, tz, now_ms)?;
+        pred.fields.retain(|f| f.name != "due_reconnect");
+        pred.only = Some(ids);
+    }
     let matched = compile::matched(&pred.compiled()?).map_err(|e| e.0)?;
     let count = matched.count(WORKING_SET_ID_CAP + 1);
     let count: i64 = conn
@@ -606,19 +787,29 @@ fn query_rows(
                 "weight_kg" => Some("kg"),
                 _ => None,
             });
-        let summary = run_aggregate(
+        let is_outflow = kind.id == "transaction"
+            && pred
+                .fields
+                .iter()
+                .any(|f| f.name == "flow" && f.value == "outflow");
+        let (summary, extreme_card) = run_aggregate(
             conn,
             &matched,
-            op,
-            field_name,
-            total,
             &window(tz, now_ms),
-            metric_unit,
+            AggregateRequest {
+                op,
+                field_name,
+                total,
+                metric_unit,
+                is_outflow,
+            },
         )?;
         let mut current = base.cloned().unwrap_or(set);
         current.total_count = total;
         let said = super::said::Said::new(tz, now_ms);
-        let (cards, has_more, next_page_count) = if op == "count" && total > 0 {
+        let (cards, has_more, next_page_count) = if let Some(card) = extreme_card {
+            (vec![card], false, None)
+        } else if op == "count" && total > 0 {
             fetch_page_cards(
                 conn,
                 &matched,
@@ -628,6 +819,7 @@ fn query_rows(
                     after: None,
                     back: false,
                     limit: CARD_CAP,
+                    sort_override: None,
                 },
                 said.as_ref(),
             )?
@@ -657,7 +849,26 @@ fn query_rows(
         return Err("Unknown page direction.".into());
     }
     let back = paging && direction == "prev";
-    let limit = if paging {
+    let explicit_limit = q
+        .filters
+        .get("limit")
+        .and_then(|v| literal(v).ok())
+        .and_then(|s| s.parse::<f64>().ok())
+        .map(|n| (n.round() as usize).clamp(1, 20));
+    let sort_override = q
+        .filters
+        .get("sort")
+        .and_then(|v| literal(v).ok())
+        .and_then(|s| match s.as_str() {
+            "newest" => Some(compile::Sort::NewestFirst),
+            "oldest" => Some(compile::Sort::OldestFirst),
+            "amount_desc" => Some(compile::Sort::AmountDesc),
+            "amount_asc" => Some(compile::Sort::AmountAsc),
+            _ => None,
+        });
+    let limit = if let Some(lim) = explicit_limit {
+        lim
+    } else if paging {
         q.page.map_or(CARD_CAP, |n| n as usize).clamp(1, CARD_CAP)
     } else {
         CARD_CAP
@@ -684,7 +895,7 @@ fn query_rows(
         None => None,
     };
     let said = super::said::Said::new(tz, now_ms);
-    let (cards, has_more, next_page_count) = fetch_page_cards(
+    let (cards, mut has_more, mut next_page_count) = fetch_page_cards(
         conn,
         &matched,
         kind,
@@ -693,9 +904,14 @@ fn query_rows(
             after: after.as_ref(),
             back,
             limit,
+            sort_override,
         },
         said.as_ref(),
     )?;
+    if explicit_limit.is_some() {
+        has_more = false;
+        next_page_count = None;
+    }
     Ok(QueryResult {
         working_set: set,
         cards,
@@ -709,6 +925,7 @@ struct PageSlice<'a> {
     after: Option<&'a compile::Boundary>,
     back: bool,
     limit: usize,
+    sort_override: Option<compile::Sort>,
 }
 
 fn fetch_page_cards(
@@ -719,7 +936,12 @@ fn fetch_page_cards(
     slice: PageSlice<'_>,
     said: Option<&super::said::Said>,
 ) -> Result<(Vec<Card>, bool, Option<usize>), String> {
-    let PageSlice { after, back, limit } = slice;
+    let PageSlice {
+        after,
+        back,
+        limit,
+        sort_override,
+    } = slice;
     if set.entity_ids.is_empty()
         && let Some(ids) = matched.ids(WORKING_SET_ID_CAP)
     {
@@ -731,7 +953,9 @@ fn fetch_page_cards(
             .map_err(|e| e.to_string())?;
         set.entity_ids = rows.collect::<Result<_, _>>().map_err(|e| e.to_string())?;
     }
-    let sort = if matched.prefers_oldest_first() {
+    let sort = if let Some(s) = sort_override {
+        s
+    } else if matched.prefers_oldest_first() {
         if back {
             compile::Sort::NewestFirst
         } else {
@@ -742,9 +966,13 @@ fn fetch_page_cards(
     } else {
         compile::Sort::NewestFirst
     };
-    let page = matched
-        .page(after, sort, limit + CARD_CAP)
-        .map_err(|e| e.0)?;
+    let page = if matches!(sort, compile::Sort::AmountDesc | compile::Sort::AmountAsc) {
+        matched.ranked(sort, limit).map_err(|e| e.0)?
+    } else {
+        matched
+            .page(after, sort, limit + CARD_CAP)
+            .map_err(|e| e.0)?
+    };
     let mut stmt = conn.prepare_cached(&page.sql).map_err(|e| e.to_string())?;
     let rows = stmt
         .query_map(params_from_iter(values(&page.binds)), |row| {
@@ -1262,6 +1490,42 @@ pub(super) fn ground(
             "nov",
             "dec",
             "kal",
+            "every",
+            "next",
+            "last",
+            "morning",
+            "evening",
+            "night",
+            "afternoon",
+            "already",
+            "just",
+            "really",
+            "actually",
+            "still",
+            "also",
+            "plus",
+            "same",
+            "time",
+            "call",
+            "check",
+            "put",
+            "list",
+            "keep",
+            "want",
+            "need",
+            "like",
+            "back",
+            "first",
+            "second",
+            "third",
+            "thing",
+            "things",
+            "one",
+            "ones",
+            "rid",
+            "push",
+            "set",
+            "log",
         ];
         let raw_words: Vec<String> = centraid_ontology::text::search_words(text)
             .into_iter()
@@ -1334,10 +1598,16 @@ pub(super) fn ground(
                         .into_iter()
                         .filter(|w| !FUNCTION_WORDS.contains(&w.as_str()))
                         .collect();
-                let content_hits = content_words
+                let matched_title_words: Vec<&String> = content_words
                     .iter()
                     .filter(|w| title_words.iter().any(|tw| tw == *w))
-                    .count();
+                    .collect();
+                let content_hits = matched_title_words.len();
+                let max_matched_len = matched_title_words
+                    .iter()
+                    .map(|w| w.chars().count())
+                    .max()
+                    .unwrap_or(0);
                 let kind_match = !priors.is_empty() && priors.contains(&cat_kind.id);
                 let coverage_pct = if title_words.is_empty() {
                     0
@@ -1352,8 +1622,8 @@ pub(super) fn ground(
                         && (title_words.len() == 1
                             || kind_match
                             || cat_kind.id == "person"
-                            || (content_words.len() <= 2
-                                && content_hits * 2 >= title_words.len())));
+                            || (content_hits * 2 >= title_words.len()
+                                && (content_words.len() <= 2 || max_matched_len >= 5))));
                 let snippet_admitted = if !title_admitted && content_words.len() >= 2 {
                     let snip_words = centraid_ontology::text::search_index_words(&t.snippet);
                     let matched_words = content_words
@@ -1378,6 +1648,26 @@ pub(super) fn ground(
                     scope_match: scope == Some(cat_kind.app),
                     orig_idx,
                 });
+            }
+
+            // If a single-word exact hit shares its kind and keyword with another admitted hit
+            // (e.g. done task "Passport" vs open task "Renew passport"), don't let exact=true
+            // mask the sibling from ambiguity grouping.
+            for idx in 0..scored.len() {
+                if !scored[idx].exact {
+                    continue;
+                }
+                let kind_i = scored[idx].kind_id.as_str();
+                let title_i = scored[idx].target.title.to_lowercase();
+                if title_i.split_whitespace().count() == 1
+                    && scored.iter().enumerate().any(|(j, other)| {
+                        j != idx
+                            && other.kind_id == kind_i
+                            && contains_whole_phrase(&other.target.title.to_lowercase(), &title_i)
+                    })
+                {
+                    scored[idx].exact = false;
+                }
             }
 
             scored.sort_by(|a, b| {
@@ -2092,5 +2382,167 @@ mod tests {
         assert_eq!(hits[0].kind, "event", "hits={hits:?}");
         assert_eq!(hits[0].title, "Dentist", "hits={hits:?}");
         assert!(hits[0].exact, "hits={hits:?}");
+    }
+
+    #[test]
+    fn home_and_chat_spending_parity() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle = crate::Core::open(crate::CoreConfig::new(dir.path().join("vault.db")))
+            .expect("core opens");
+        handle
+            .with_vault(|vault| Ok(vault.found("Test", "Owner")?))
+            .expect("vault founded");
+
+        let hdfc = handle
+            .command(
+                "account.add",
+                &serde_json::json!({ "title": "HDFC", "type": "checking", "currency": "INR" }),
+                "acc-hdfc",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let amex = handle
+            .command(
+                "account.add",
+                &serde_json::json!({ "title": "Amex", "type": "credit_card", "currency": "INR" }),
+                "acc-amex",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        handle
+            .command(
+                "txn.add",
+                &serde_json::json!({
+                    "account_id": hdfc,
+                    "amount_minor": -245000,
+                    "posted_on": "2026-12-10",
+                    "title": "Nature's Basket"
+                }),
+                "txn-1",
+            )
+            .unwrap();
+        handle
+            .command(
+                "txn.add",
+                &serde_json::json!({
+                    "account_id": amex,
+                    "amount_minor": -184000,
+                    "posted_on": "2026-12-12",
+                    "title": "Third Wave Coffee"
+                }),
+                "txn-2",
+            )
+            .unwrap();
+        handle
+            .command(
+                "txn.add",
+                &serde_json::json!({
+                    "account_id": amex,
+                    "amount_minor": -99900,
+                    "posted_on": "2026-12-14",
+                    "title": "Pending hotel hold",
+                    "status": "pending"
+                }),
+                "txn-pending",
+            )
+            .unwrap();
+        let tr_out = handle
+            .command(
+                "txn.add",
+                &serde_json::json!({
+                    "account_id": hdfc,
+                    "amount_minor": -2500000,
+                    "posted_on": "2026-12-15",
+                    "title": "Amex payment"
+                }),
+                "txn-tr-out",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let tr_in = handle
+            .command(
+                "txn.add",
+                &serde_json::json!({
+                    "account_id": amex,
+                    "amount_minor": 2500000,
+                    "posted_on": "2026-12-15",
+                    "title": "Payment received"
+                }),
+                "txn-tr-in",
+            )
+            .unwrap()
+            .output["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        handle
+            .command(
+                "txn.link_transfer",
+                &serde_json::json!({ "id": tr_out, "other_id": tr_in }),
+                "txn-tr-link",
+            )
+            .unwrap();
+
+        let home_outflow_minor = handle
+            .with_vault(|v| {
+                Ok(v.read(|conn| {
+                    let answer = super::run_on(
+                        conn,
+                        &centraid_domain::apps::money::CASHFLOW_WINDOW,
+                        &super::Args::new()
+                            .text("from_day", "2026-12-01")
+                            .text("to_day", "2026-12-31"),
+                    )
+                    .unwrap();
+                    Ok(answer
+                        .rows
+                        .into_iter()
+                        .find(|r| r.currency == "INR")
+                        .map_or(0, |r| r.outflow_minor))
+                })?)
+            })
+            .unwrap();
+        assert_eq!(home_outflow_minor, 429_000);
+
+        let door = handle.assist_door();
+        let sum_query = QueryCall {
+            kind: "transaction".to_owned(),
+            within: None,
+            exclude: Vec::new(),
+            filters: BTreeMap::from([
+                ("flow".to_owned(), SlotValue::Enum("outflow".to_owned())),
+                ("posted".to_owned(), SlotValue::Text("2026-12".to_owned())),
+                ("field".to_owned(), SlotValue::Text("amount".to_owned())),
+            ]),
+            aggregate: Some("sum".to_owned()),
+            page: None,
+        };
+        let sum_res = door.execute_query(&sum_query, "Asia/Kolkata").unwrap();
+        let sum_text = sum_res.summary.as_deref().unwrap_or("");
+        assert!(
+            sum_text.contains("₹4,290.00"),
+            "chat spending sum must equal Home CASHFLOW_WINDOW (429,000 minor), got: {sum_text}"
+        );
+
+        let max_query = QueryCall {
+            aggregate: Some("max".to_owned()),
+            ..sum_query
+        };
+        let max_res = door.execute_query(&max_query, "Asia/Kolkata").unwrap();
+        assert_eq!(max_res.cards.len(), 1);
+        assert_eq!(
+            max_res.cards[0].title, "Nature's Basket",
+            "biggest expense must exclude linked transfers and pending holds"
+        );
     }
 }

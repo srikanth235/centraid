@@ -327,6 +327,23 @@ fn action_card_from_decl(decl: &ActionDecl, op: String) -> ActionCard {
             cue: Some("minutes,duration".to_owned()),
         });
     }
+    if op == "note.edit" {
+        fields.retain(|f| f.name != "body");
+        for (name, cue) in [
+            ("append", "add item,put on list,append"),
+            ("remove_item", "remove item,drop from list,cross off"),
+            ("toggle_item", "check off,tick,mark done on list"),
+        ] {
+            if !fields.iter().any(|f| f.name == name) {
+                fields.push(FieldCard {
+                    name: name.to_owned(),
+                    field_type: FieldType::Text,
+                    required: false,
+                    cue: Some(cue.to_owned()),
+                });
+            }
+        }
+    }
 
     let destructive = matches!(decl.confirm, Confirm::Outlined | Confirm::Owner)
         || matches!(decl.inverse, Inverse::None)
@@ -408,6 +425,33 @@ fn read_card_from_kind(kind: &ChatKind) -> ReadCard {
             field_type: FieldType::Enum(vec!["outflow".to_owned(), "inflow".to_owned()]),
             required: false,
             cue: Some("outflow(spent,expense)|inflow(income,salary)".to_owned()),
+        });
+        push_field(FieldCard {
+            name: "sort".to_owned(),
+            field_type: FieldType::Enum(vec![
+                "newest".to_owned(),
+                "oldest".to_owned(),
+                "amount_desc".to_owned(),
+                "amount_asc".to_owned(),
+            ]),
+            required: false,
+            cue: Some(
+                "amount_desc(largest,biggest,top,highest)|amount_asc(smallest,lowest)".to_owned(),
+            ),
+        });
+        push_field(FieldCard {
+            name: "limit".to_owned(),
+            field_type: FieldType::Number,
+            required: false,
+            cue: Some("top N,first N".to_owned()),
+        });
+    }
+    if kind.id == "person" {
+        push_field(FieldCard {
+            name: "due_reconnect".to_owned(),
+            field_type: FieldType::Bool,
+            required: false,
+            cue: Some("reconnect,catch up,overdue touch".to_owned()),
         });
     }
     if kind.name_source.0 == "entity" {

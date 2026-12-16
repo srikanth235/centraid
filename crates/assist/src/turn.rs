@@ -149,6 +149,11 @@ pub trait VaultDoor: Send + Sync {
         Err("The referenced items are unavailable.".to_owned())
     }
 
+    /// Extracts up to 3 intact markdown blocks matching `query` from a document (R7).
+    fn answer_from_document(&self, _id: &str, _query: &str) -> Result<Option<Vec<String>>, String> {
+        Ok(None)
+    }
+
     /// Revalidates entity handles in the salience ring against SQLite at turn start, marking
     /// deleted/trashed rows with `deleted = true`.
     fn revalidate_entities(&self, entities: &mut [EntityHandle]);
@@ -647,11 +652,6 @@ impl TurnEngine {
             IntentIr::Find(_) | IntentIr::Calc(_) | IntentIr::More { .. }
         ) || matches!(&chosen.ir, IntentIr::Chat(c) if c.source.is_some());
         let is_more = matches!(&chosen.ir, IntentIr::More { .. });
-        let is_calc_set = matches!(
-            &chosen.ir,
-            IntentIr::Calc(c) if matches!(c.source, CalcSource::Set(_))
-        );
-        let prev_last_query = state.last_query.clone();
         let next_focus = grounded.date_anchor(&chosen.ir);
         if cancel.is_cancelled() {
             return Err(ModelError::Cancelled);
@@ -673,8 +673,12 @@ impl TurnEngine {
         }
         let executed_query = if is_more {
             trace.selected_ir.clone()
-        } else if ran_query && (is_calc_set || state.last_query != prev_last_query) {
-            state.last_query.as_ref().map(format_last_query)
+        } else if ran_query && !matches!(outcome, TurnOutcome::Refused { .. }) {
+            state
+                .last_query
+                .as_ref()
+                .map(format_last_query)
+                .or_else(|| trace.selected_ir.clone())
         } else {
             None
         };
@@ -1052,7 +1056,16 @@ impl TurnEngine {
                         });
                     }
                 };
-                match resolve_partial_ir(&expanded, grounded, state, &self.catalog) {
+                let (expanded, effective_grounded) =
+                    match promote_ambiguous_write_target(&expanded, grounded, user_text) {
+                        Some((amb_calls, group)) => {
+                            let mut aug = grounded.clone();
+                            aug.ambiguous.push(group);
+                            (amb_calls, aug)
+                        }
+                        None => (expanded, grounded.clone()),
+                    };
+                match resolve_partial_ir(&expanded, &effective_grounded, state, &self.catalog) {
                     ResolvedWrite::Incomplete {
                         proposal,
                         chips,
@@ -1080,6 +1093,58 @@ impl TurnEngine {
                     decouple_photo_date_from_query(&mut query, grounded);
                 }
                 substitute_query_handles(&mut query, grounded, state);
+                if query.kind == "daily_figure" {
+                    enforce_explicit_health_metric(&mut query, user_text);
+                    repair_contradictory_daily_figure_dates(&mut query);
+                }
+                if query.kind == "document"
+                    && let Some(SlotValue::Text(doc_id)) = query.filters.get("id").cloned()
+                {
+                    let explicit_q = query
+                        .filters
+                        .get("query")
+                        .or_else(|| query.filters.get("text"))
+                        .and_then(|v| match v {
+                            SlotValue::Text(s) => Some(s.as_str()),
+                            _ => None,
+                        });
+                    let question = explicit_q.unwrap_or(user_text);
+                    if let Ok(Some(blocks)) = door.answer_from_document(&doc_id, question) {
+                        let card_res = door.execute_query(&query, tz).ok();
+                        let cards = card_res
+                            .as_ref()
+                            .map(|r| r.cards.clone())
+                            .unwrap_or_default();
+                        let doc_title = cards
+                            .first()
+                            .map(|c| c.title.clone())
+                            .unwrap_or_else(|| "that document".to_owned());
+                        let text = if blocks.is_empty() {
+                            format!("I didn't find that in {doc_title}. You can open it below.")
+                        } else {
+                            format!("From {doc_title}:\n\n{}", blocks.join("\n\n"))
+                        };
+                        state.last_reply = Some(text.clone());
+                        if let Some(card) = cards.first() {
+                            state.push_salient(EntityHandle {
+                                handle: String::new(),
+                                kind: "document".to_owned(),
+                                entity_id: card.id.clone(),
+                                title: card.title.clone(),
+                                exact: true,
+                                deleted: false,
+                                last_committed: false,
+                            });
+                        }
+                        return Ok(TurnOutcome::Answered {
+                            text,
+                            cards,
+                            chips: Vec::new(),
+                            guide: None,
+                            pending: None,
+                        });
+                    }
+                }
                 if query.kind == "photo"
                     && !query.filters.contains_key("query")
                     && !query.filters.contains_key("text")
@@ -1325,7 +1390,12 @@ impl TurnEngine {
                             decouple_photo_date_from_query(&mut inner, grounded);
                         }
                         if inner.kind == "transaction"
-                            && calc.op == crate::ir::CalcOp::Sum
+                            && matches!(
+                                calc.op,
+                                crate::ir::CalcOp::Sum
+                                    | crate::ir::CalcOp::Max
+                                    | crate::ir::CalcOp::Min
+                            )
                             && !inner.filters.contains_key("flow")
                             && is_spending_question(user_text)
                         {
@@ -1334,6 +1404,10 @@ impl TurnEngine {
                                 .insert("flow".to_owned(), SlotValue::Enum("outflow".to_owned()));
                         }
                         substitute_query_handles(&mut inner, grounded, state);
+                        if inner.kind == "daily_figure" {
+                            enforce_explicit_health_metric(&mut inner, user_text);
+                            repair_contradictory_daily_figure_dates(&mut inner);
+                        }
                         if is_date_only_followup(user_text, grounded)
                             && let Some(prev) = state.last_query.clone()
                             && inner.kind == prev.kind
@@ -1422,6 +1496,51 @@ impl TurnEngine {
                         Some(snapshot_query(&src_q, &src_q.kind, Some(op_str), field_str));
                 }
                 Ok(outcome)
+            }
+            IntentIr::Math(math) => {
+                let mut env = BTreeMap::new();
+                for gv in &grounded.values {
+                    let is_percent = gv.raw.trim().ends_with('%') || gv.normalized.contains('%');
+                    let (num_part, currency) = match gv.kind {
+                        ValueKind::Money => {
+                            let mut parts = gv.normalized.split_whitespace();
+                            let num = parts.next().unwrap_or(&gv.normalized);
+                            let cur = parts.next().map(str::to_owned);
+                            (num, cur)
+                        }
+                        ValueKind::Number => {
+                            let num = gv
+                                .normalized
+                                .split_whitespace()
+                                .next()
+                                .unwrap_or(&gv.normalized);
+                            (num, None)
+                        }
+                        _ => continue,
+                    };
+                    if let Some(value) = crate::math::Decimal::parse(num_part) {
+                        env.insert(
+                            gv.handle.clone(),
+                            crate::math::MathOperand {
+                                value,
+                                is_percent,
+                                currency,
+                            },
+                        );
+                    }
+                }
+                let text = match crate::math::eval_math(&math.expr, &env) {
+                    Ok(res) => res.formatted,
+                    Err(detail) => crate::check::CheckError::MathError { detail }.member_message(),
+                };
+                state.last_reply = Some(text.clone());
+                Ok(TurnOutcome::Answered {
+                    text,
+                    cards: Vec::new(),
+                    chips: Vec::new(),
+                    guide: None,
+                    pending: None,
+                })
             }
             IntentIr::Open(open) => {
                 let Some(known) = self.catalog.guide(&open.id) else {
@@ -1688,28 +1807,13 @@ impl TurnEngine {
                 }
             }
             Err(detail) => {
-                let clean = detail.trim();
-                if !clean.is_empty()
-                    && !clean.contains("SQLITE")
-                    && !clean.contains("constraint failed")
-                {
-                    let text = if clean.ends_with('.') || clean.ends_with('?') {
-                        clean.to_owned()
-                    } else {
-                        format!("Couldn't prepare that change: {clean}.")
-                    };
-                    TurnOutcome::Answered {
-                        text,
-                        cards: Vec::new(),
-                        chips: Vec::new(),
-                        guide: None,
-                        pending: None,
-                    }
-                } else {
-                    TurnOutcome::Refused {
-                        reason: "savepoint_rejected".to_owned(),
-                        detail,
-                    }
+                let classified = crate::check::classify_savepoint_error(&detail);
+                TurnOutcome::Answered {
+                    text: classified.member_message(),
+                    cards: Vec::new(),
+                    chips: Vec::new(),
+                    guide: None,
+                    pending: None,
                 }
             }
         }
@@ -1723,9 +1827,18 @@ impl TurnEngine {
         tz: &str,
         on_event: &mut dyn FnMut(TurnEvent),
     ) -> TurnOutcome {
+        let effective_kind = if matches!(query.kind.as_str(), "aggregate" | "page") {
+            query
+                .within
+                .as_ref()
+                .and_then(|h| state.working_set(&h.as_str()))
+                .map_or(query.kind.as_str(), |ws| ws.kind.as_str())
+        } else {
+            query.kind.as_str()
+        };
         let app = self
             .catalog
-            .read(&query.kind)
+            .read(effective_kind)
             .map_or_else(|| "vault".to_owned(), |r| r.app.clone());
         on_event(TurnEvent::Activity {
             app,
@@ -1753,7 +1866,10 @@ impl TurnEngine {
                     .collect();
                 if query.kind != "aggregate" {
                     state.focus_entity = if total == 1 && result.cards.len() == 1 {
-                        visible.first().cloned()
+                        visible
+                            .first()
+                            .filter(|e| e.kind != "daily_figure" && !e.title.trim().is_empty())
+                            .cloned()
                     } else {
                         None
                     };
@@ -3638,6 +3754,167 @@ fn is_spending_question(user_text: &str) -> bool {
             "spend" | "spent" | "spending" | "expense" | "expenses" | "paid" | "cost" | "outflow"
         )
     })
+}
+
+fn enforce_explicit_health_metric(query: &mut QueryCall, user_text: &str) {
+    let lower = user_text.to_ascii_lowercase();
+    let words = normalized_words(user_text);
+    let mut hits: Vec<&'static str> = Vec::new();
+    if words
+        .iter()
+        .any(|w| matches!(w.as_str(), "step" | "steps" | "walk" | "walked" | "walking"))
+    {
+        hits.push("steps");
+    }
+    if words
+        .iter()
+        .any(|w| matches!(w.as_str(), "sleep" | "slept" | "sleeping"))
+    {
+        hits.push("sleep_min");
+    }
+    if lower.contains("heart rate") || words.iter().any(|w| w == "bpm" || w == "pulse") {
+        hits.push("resting_hr_bpm");
+    }
+    if words
+        .iter()
+        .any(|w| matches!(w.as_str(), "weight" | "weigh"))
+    {
+        hits.push("weight_kg");
+    }
+    if words
+        .iter()
+        .any(|w| matches!(w.as_str(), "calorie" | "calories" | "kcal"))
+    {
+        hits.push("active_cal");
+    }
+    if hits.len() == 1 {
+        query
+            .filters
+            .insert("metric".to_owned(), SlotValue::Enum(hits[0].to_owned()));
+    }
+}
+
+fn repair_contradictory_daily_figure_dates(query: &mut QueryCall) {
+    let day = match query.filters.get("day") {
+        Some(SlotValue::Text(s) | SlotValue::Enum(s)) => Some(s.clone()),
+        _ => None,
+    };
+    let after = match query.filters.get("day_after") {
+        Some(SlotValue::Text(s) | SlotValue::Enum(s)) => Some(s.clone()),
+        _ => None,
+    };
+    let before = match query.filters.get("day_before") {
+        Some(SlotValue::Text(s) | SlotValue::Enum(s)) => Some(s.clone()),
+        _ => None,
+    };
+    if let Some(d) = day {
+        let mut days = vec![d.clone()];
+        let mut repaired = false;
+        if let Some(a) = after
+            && a.len() == 10
+            && d.len() == 10
+            && a >= d
+        {
+            if !days.contains(&a) {
+                days.push(a);
+            }
+            query.filters.remove("day_after");
+            repaired = true;
+        }
+        if let Some(b) = before
+            && b.len() == 10
+            && d.len() == 10
+            && b <= d
+        {
+            if !days.contains(&b) {
+                days.push(b);
+            }
+            query.filters.remove("day_before");
+            repaired = true;
+        }
+        if repaired {
+            days.sort();
+            query
+                .filters
+                .insert("day".to_owned(), SlotValue::Text(days.join(",")));
+        }
+    }
+}
+
+fn promote_ambiguous_write_target(
+    calls: &[ActCall],
+    grounded: &GroundedTurn,
+    user_text: &str,
+) -> Option<(Vec<ActCall>, crate::ground::AmbiguousGroup)> {
+    if calls.len() != 1 {
+        return None;
+    }
+    let call = &calls[0];
+    let SlotValue::Handle(Handle::Entity(target_handle)) = call.slots.get("id")? else {
+        return None;
+    };
+    let target = grounded
+        .entities
+        .iter()
+        .find(|e| !e.deleted && e.handle == *target_handle)?;
+    let target_title_lower = target.title.trim().to_lowercase();
+    let user_lower = user_text.to_lowercase();
+
+    let mut siblings: Vec<EntityHandle> = grounded
+        .entities
+        .iter()
+        .filter(|e| !e.deleted && e.kind == target.kind && e.entity_id != target.entity_id)
+        .filter(|e| {
+            let other_lower = e.title.trim().to_lowercase();
+            if target_title_lower.is_empty() || other_lower.is_empty() {
+                return false;
+            }
+            let containment = other_lower.contains(&target_title_lower)
+                || target_title_lower.contains(&other_lower);
+            let shared_token = target_title_lower
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|w| w.len() >= 4)
+                .any(|w| {
+                    other_lower
+                        .split(|c: char| !c.is_alphanumeric())
+                        .any(|ow| ow == w)
+                });
+            containment || shared_token
+        })
+        .cloned()
+        .collect();
+
+    if siblings.is_empty() {
+        return None;
+    }
+    let target_words = target_title_lower.split_whitespace().count();
+    let explicitly_named_target = target_words >= 2
+        && user_lower.contains(&target_title_lower)
+        && !siblings
+            .iter()
+            .any(|s| user_lower.contains(&s.title.trim().to_lowercase()));
+    if explicitly_named_target {
+        return None;
+    }
+
+    let mut candidates = Vec::with_capacity(siblings.len() + 1);
+    candidates.push(target.clone());
+    candidates.append(&mut siblings);
+    let next_idx = grounded.ambiguous.len() + 1;
+    let amb_handle = format!("@?{next_idx}");
+    let mut amb_call = call.clone();
+    amb_call.slots.insert(
+        "id".to_owned(),
+        SlotValue::Handle(Handle::Ambiguous(amb_handle.clone())),
+    );
+    Some((
+        vec![amb_call],
+        crate::ground::AmbiguousGroup {
+            handle: amb_handle,
+            surface: target.title.clone(),
+            candidates,
+        },
+    ))
 }
 
 fn is_refusal_reply(reply: &str) -> bool {

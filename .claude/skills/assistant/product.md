@@ -8,3 +8,9 @@
 - **A card is a snapshot with no foreign key.** At the tap the shell asks whether the row is still there and says "This item is gone." when it is not. A turn is one commit; an in-flight turn is lost, never half-kept.
 - **Evaluation is honest.** One model counts, scored by one script on frozen, world-disjoint sets under greedy decoding. A number the box cannot prove is named, not asserted. Do not fit the test set.
 - **Ask-about is the no-match offer.** Every searching app's empty result offers "Ask about “x”" except Locker, which never offers it.
+- **Home and Chat share one definition of spending.** Outflow totals and top-expense rankings exclude linked transfers, card repayments, and unposted holds—matching Home's `CASHFLOW_WINDOW`.
+- **Chat never replaces a whole note.** From Chat the member can add, check off, or remove list items and rename a note; full-body rewrites live only in the note editor.
+- **Plain arithmetic never queries the vault.** Calculations over numbers typed in the message run in exact decimal (`math(...)`) with the working shown.
+- **Ambiguous writes always ask.** When more than one same-kind item overlaps the named target, Chat shows a Choice card rather than guessing.
+- **Document questions quote intact blocks.** Chat extracts up to 3 matching markdown blocks (preserving table headers and never cutting mid-token) with a card to open the document.
+- **Locale packs for v0.** Recognizer packs cover `en`, `es`, `fr`, `de`, and `hi` for dates and relative words; assistant replies remain English in v0.

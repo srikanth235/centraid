@@ -179,7 +179,10 @@ pub fn compile_provenance_gbnf_with_state(
         let numeric_fields_for = |card: &ReadCard| -> Vec<String> {
             card.fields
                 .iter()
-                .filter(|f| matches!(f.field_type, FieldType::Number | FieldType::Money))
+                .filter(|f| {
+                    matches!(f.field_type, FieldType::Number | FieldType::Money)
+                        && f.name != "limit"
+                })
                 .map(|f| f.name.clone())
                 .collect()
         };
@@ -214,7 +217,7 @@ pub fn compile_provenance_gbnf_with_state(
             rules.push(format!("calc-num-src ::= {}", num_src_alts.join(" | ")));
             rules.push(format!("calc-num-field ::= {}", alt_literals(&field_list)));
             rules.push(
-                "calc-call ::= \"calc(\" calc-num-src \", \" (\"sum\" | \"avg\") \", \" calc-num-field \")\" | \"calc(\" calc-src \", count)\""
+                "calc-call ::= \"calc(\" calc-num-src \", \" (\"sum\" | \"avg\" | \"max\" | \"min\") \", \" calc-num-field \")\" | \"calc(\" calc-src \", count)\""
                     .to_owned(),
             );
         } else {
@@ -241,6 +244,24 @@ pub fn compile_provenance_gbnf_with_state(
     if state.pending_proposal.is_some() {
         rules.push("cancel-call ::= \"cancel()\"".to_owned());
         root_alts.push("cancel-call");
+    }
+
+    if !handles.numbers.is_empty() || !handles.money.is_empty() {
+        let mut op_alts = Vec::new();
+        if !handles.numbers.is_empty() {
+            op_alts.push("number-handle");
+        }
+        if !handles.money.is_empty() {
+            op_alts.push("money-handle");
+        }
+        rules.push(format!("math-operand ::= {}", op_alts.join(" | ")));
+        rules.push("math-op ::= \" + \" | \" - \" | \" * \" | \" / \"".to_owned());
+        rules.push(
+            "math-term ::= math-operand | \"(\" math-operand (math-op math-operand)+ \")\""
+                .to_owned(),
+        );
+        rules.push("math-call ::= \"math(\" math-term (math-op math-term)* \")\"".to_owned());
+        root_alts.push("math-call");
     }
 
     root_alts.push("chat-call");

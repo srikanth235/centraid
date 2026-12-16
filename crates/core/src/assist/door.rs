@@ -483,6 +483,17 @@ impl CoreDoor {
                         if !diff.is_empty() {
                             row_changes.push(format!("{title}\n{diff}"));
                         }
+                        if command == "note.edit" {
+                            if let Some(SlotValue::Text(item)) = call.slots.get("append") {
+                                row_changes.push(format!("Adds to note: \"{}\"", item.trim()));
+                            }
+                            if let Some(SlotValue::Text(item)) = call.slots.get("remove_item") {
+                                row_changes.push(format!("Removes from note: \"{}\"", item.trim()));
+                            }
+                            if let Some(SlotValue::Text(item)) = call.slots.get("toggle_item") {
+                                row_changes.push(format!("Toggles on note: \"{}\"", item.trim()));
+                            }
+                        }
                         Ok(())
                     })?;
                     let destructive = is_destructive_op(&command);
@@ -972,6 +983,19 @@ impl VaultDoor for CoreDoor {
         })
     }
 
+    fn answer_from_document(&self, id: &str, query: &str) -> Result<Option<Vec<String>>, String> {
+        self.with(|v| {
+            let body = v
+                .read(|conn| Ok(super::query::full_record_text(conn, "document", id)))
+                .map_err(|e| e.to_string())??;
+            let Some(text) = body else {
+                return Ok(None);
+            };
+            let ans = super::doc_answer::extract_answer(&text, query);
+            Ok(Some(ans.blocks))
+        })
+    }
+
     fn revalidate_entities(&self, entities: &mut [EntityHandle]) {
         if entities.is_empty() {
             return;
@@ -1231,6 +1255,26 @@ fn resolve_slots(
                 out.insert("guests".to_owned(), Value::Array(normalized));
             }
         }
+        if command == "event.edit"
+            && let Some(new_starts) = out
+                .get("starts")
+                .and_then(Value::as_str)
+                .filter(|s| s.len() == 10 && !s.contains('T'))
+                .map(str::to_owned)
+            && let Some(id) = out.get("id").and_then(Value::as_str)
+            && let Ok(answer) = centraid_domain::read::door::run_on(
+                conn,
+                &centraid_domain::apps::calendar::EVENT_START,
+                &centraid_domain::read::Args::new().text("id", id),
+            )
+            && let Some(existing_starts) = answer.rows.into_iter().next()
+            && let Some(time_part) = existing_starts.get(10..16).filter(|t| t.starts_with('T'))
+        {
+            out.insert(
+                "starts".to_owned(),
+                Value::String(format!("{new_starts}{time_part}")),
+            );
+        }
         if matches!(command, "event.propose" | "event.edit")
             && let Some(raw_dur) = out.remove("duration_min")
         {
@@ -1243,6 +1287,119 @@ fn resolve_slots(
                 && let Some(ends_str) = add_minutes_iso(starts_str, m.round() as i64)
             {
                 out.insert("ends".to_owned(), Value::String(ends_str));
+            }
+        }
+        if command == "note.edit" {
+            let raw_append = out.remove("append");
+            let raw_remove = out.remove("remove_item");
+            let raw_toggle = out.remove("toggle_item");
+            let has_patch = raw_append.is_some() || raw_remove.is_some() || raw_toggle.is_some();
+            if out.contains_key("body") && !has_patch {
+                return Err("To rewrite a whole note, open it in Notes.".to_owned());
+            }
+            if has_patch && let Some(id) = out.get("id").and_then(Value::as_str) {
+                let mut current = super::query::note_body(conn, id)?.unwrap_or_default();
+                let strip_marker = |line: &str| -> String {
+                    line.trim()
+                        .trim_start_matches("- [ ] ")
+                        .trim_start_matches("- [x] ")
+                        .trim_start_matches("- [X] ")
+                        .trim_start_matches("- ")
+                        .trim_start_matches("* ")
+                        .trim()
+                        .to_lowercase()
+                };
+                if let Some(item) = raw_append
+                    .as_ref()
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let item_lower = item.to_lowercase();
+                    if current.lines().any(|line| strip_marker(line) == item_lower) {
+                        return Err(format!("\"{item}\" is already on that list."));
+                    }
+                    let is_checklist = current.contains("- [ ] ")
+                        || current.contains("- [x] ")
+                        || current.contains("- [X] ");
+                    let line = if is_checklist {
+                        format!("- [ ] {item}")
+                    } else {
+                        item.to_owned()
+                    };
+                    current = if current.trim().is_empty() {
+                        line
+                    } else if current.ends_with('\n') {
+                        format!("{current}{line}")
+                    } else {
+                        format!("{current}\n{line}")
+                    };
+                }
+                if let Some(item) = raw_remove
+                    .as_ref()
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let item_lower = item.to_lowercase();
+                    let mut removed = false;
+                    let kept: Vec<&str> = current
+                        .lines()
+                        .filter(|line| {
+                            if !removed && strip_marker(line) == item_lower {
+                                removed = true;
+                                false
+                            } else {
+                                true
+                            }
+                        })
+                        .collect();
+                    if !removed {
+                        return Err(format!("\"{item}\" isn't on that list."));
+                    }
+                    current = kept.join("\n");
+                }
+                if let Some(item) = raw_toggle
+                    .as_ref()
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let item_lower = item.to_lowercase();
+                    let mut toggled = false;
+                    let lines: Vec<String> = current
+                        .lines()
+                        .map(|line| {
+                            if !toggled && strip_marker(line) == item_lower {
+                                toggled = true;
+                                let trimmed = line.trim_start();
+                                let indent = &line[..line.len() - trimmed.len()];
+                                if let Some(rest) = trimmed.strip_prefix("- [ ] ") {
+                                    format!("{indent}- [x] {rest}")
+                                } else if let Some(rest) = trimmed
+                                    .strip_prefix("- [x] ")
+                                    .or_else(|| trimmed.strip_prefix("- [X] "))
+                                {
+                                    format!("{indent}- [ ] {rest}")
+                                } else if let Some(rest) = trimmed
+                                    .strip_prefix("- ")
+                                    .or_else(|| trimmed.strip_prefix("* "))
+                                {
+                                    format!("{indent}- [x] {rest}")
+                                } else {
+                                    format!("{indent}- [x] {trimmed}")
+                                }
+                            } else {
+                                line.to_owned()
+                            }
+                        })
+                        .collect();
+                    if !toggled {
+                        return Err(format!("\"{item}\" isn't on that list."));
+                    }
+                    current = lines.join("\n");
+                }
+                out.insert("body".to_owned(), Value::String(current));
             }
         }
         if matches!(command, "workout.log" | "workout.edit")
@@ -2030,5 +2187,201 @@ mod tests {
         let when = &detailed.steps[0].when;
         assert!(when.contains("15:00–16:00"), "unexpected when: {when}");
         assert!(!when.contains('T'), "raw ISO leaked in when: {when}");
+    }
+
+    #[test]
+    fn note_edit_append_preserves_checklist_and_event_edit_preserves_wall_time() {
+        let (_dir, handle) = open_test_core();
+        let door = handle.assist_door();
+
+        let create_note = vec![ActCall {
+            op: "note.create".to_owned(),
+            slots: BTreeMap::from([
+                (
+                    "title".to_owned(),
+                    SlotValue::Text("Camping kit".to_owned()),
+                ),
+                (
+                    "body".to_owned(),
+                    SlotValue::Text("- [x] Tent\n- [ ] Headlamp".to_owned()),
+                ),
+            ]),
+        }];
+        let p0 = door
+            .dry_run_savepoint(&create_note, "Asia/Kolkata")
+            .unwrap();
+        let CommitOutcome::Applied {
+            committed_entities, ..
+        } = door.commit_pending(&p0.proposal, "Asia/Kolkata").unwrap()
+        else {
+            panic!("expected note create commit");
+        };
+        let note_id = committed_entities[0].entity_id.clone();
+
+        let append_call = vec![ActCall {
+            op: "note.edit".to_owned(),
+            slots: BTreeMap::from([
+                (
+                    "id".to_owned(),
+                    SlotValue::Handle(Handle::Entity(note_id.clone())),
+                ),
+                ("append".to_owned(), SlotValue::Text("Compass".to_owned())),
+            ]),
+        }];
+        let detailed = door
+            .dry_run_savepoint_detailed(&append_call, "Asia/Kolkata")
+            .unwrap();
+        assert!(detailed.preview.proposal.ready);
+        door.commit_pending(&detailed.preview.proposal, "Asia/Kolkata")
+            .unwrap();
+
+        let read_body = || {
+            handle
+                .with_vault(|v| {
+                    Ok(v.read(|conn| {
+                        Ok(crate::assist::query::note_body(conn, &note_id)
+                            .unwrap()
+                            .unwrap_or_default())
+                    })?)
+                })
+                .unwrap()
+        };
+        let body = read_body();
+        assert!(body.contains("- [x] Tent"), "lost existing item: {body}");
+        assert!(
+            body.contains("- [ ] Headlamp"),
+            "lost existing item: {body}"
+        );
+        assert!(
+            body.contains("- [ ] Compass"),
+            "missing appended item: {body}"
+        );
+
+        let dup_call = vec![ActCall {
+            op: "note.edit".to_owned(),
+            slots: BTreeMap::from([
+                (
+                    "id".to_owned(),
+                    SlotValue::Handle(Handle::Entity(note_id.clone())),
+                ),
+                ("append".to_owned(), SlotValue::Text("headlamp".to_owned())),
+            ]),
+        }];
+        let err = door
+            .dry_run_savepoint(&dup_call, "Asia/Kolkata")
+            .unwrap_err();
+        assert!(
+            err.contains("already on that list"),
+            "unexpected err: {err}"
+        );
+
+        let replace_call = vec![ActCall {
+            op: "note.edit".to_owned(),
+            slots: BTreeMap::from([
+                (
+                    "id".to_owned(),
+                    SlotValue::Handle(Handle::Entity(note_id.clone())),
+                ),
+                ("body".to_owned(), SlotValue::Text("wiped".to_owned())),
+            ]),
+        }];
+        let err = door
+            .dry_run_savepoint(&replace_call, "Asia/Kolkata")
+            .unwrap_err();
+        assert!(err.contains("open it in Notes"), "unexpected err: {err}");
+
+        let toggle_call = vec![ActCall {
+            op: "note.edit".to_owned(),
+            slots: BTreeMap::from([
+                (
+                    "id".to_owned(),
+                    SlotValue::Handle(Handle::Entity(note_id.clone())),
+                ),
+                (
+                    "toggle_item".to_owned(),
+                    SlotValue::Text("headlamp".to_owned()),
+                ),
+            ]),
+        }];
+        let pt = door
+            .dry_run_savepoint(&toggle_call, "Asia/Kolkata")
+            .unwrap();
+        door.commit_pending(&pt.proposal, "Asia/Kolkata").unwrap();
+        let body = read_body();
+        assert!(
+            body.contains("- [x] Headlamp"),
+            "expected ticked item: {body}"
+        );
+
+        let remove_call = vec![ActCall {
+            op: "note.edit".to_owned(),
+            slots: BTreeMap::from([
+                (
+                    "id".to_owned(),
+                    SlotValue::Handle(Handle::Entity(note_id.clone())),
+                ),
+                (
+                    "remove_item".to_owned(),
+                    SlotValue::Text("compass".to_owned()),
+                ),
+            ]),
+        }];
+        let pr = door
+            .dry_run_savepoint(&remove_call, "Asia/Kolkata")
+            .unwrap();
+        door.commit_pending(&pr.proposal, "Asia/Kolkata").unwrap();
+        let body = read_body();
+        assert!(!body.contains("Compass"), "expected removed item: {body}");
+        assert!(
+            body.contains("- [x] Tent"),
+            "lost other items on remove: {body}"
+        );
+
+        let create_ev = vec![ActCall {
+            op: "event.propose".to_owned(),
+            slots: BTreeMap::from([
+                (
+                    "title".to_owned(),
+                    SlotValue::Text("Clinic visit".to_owned()),
+                ),
+                (
+                    "starts".to_owned(),
+                    SlotValue::Text("2026-12-17T17:30".to_owned()),
+                ),
+                (
+                    "ends".to_owned(),
+                    SlotValue::Text("2026-12-17T18:15".to_owned()),
+                ),
+            ]),
+        }];
+        let pe0 = door.dry_run_savepoint(&create_ev, "Asia/Kolkata").unwrap();
+        let CommitOutcome::Applied {
+            committed_entities: ev_ents,
+            ..
+        } = door.commit_pending(&pe0.proposal, "Asia/Kolkata").unwrap()
+        else {
+            panic!("expected event create commit");
+        };
+        let ev_id = ev_ents[0].entity_id.clone();
+
+        let move_ev = vec![ActCall {
+            op: "event.edit".to_owned(),
+            slots: BTreeMap::from([
+                ("id".to_owned(), SlotValue::Handle(Handle::Entity(ev_id))),
+                (
+                    "starts".to_owned(),
+                    SlotValue::Text("2026-12-18".to_owned()),
+                ),
+            ]),
+        }];
+        let detailed_ev = door
+            .dry_run_savepoint_detailed(&move_ev, "Asia/Kolkata")
+            .unwrap();
+        assert!(detailed_ev.preview.proposal.ready);
+        assert!(
+            detailed_ev.steps[0].when.contains("17:30"),
+            "expected preserved 17:30 in when, got: {}",
+            detailed_ev.steps[0].when
+        );
     }
 }

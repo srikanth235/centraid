@@ -153,7 +153,7 @@ fn collect_required_tools(ir: &IntentIr, out: &mut BTreeSet<String>) {
         IntentIr::Open(open) => {
             out.insert(open.id.clone());
         }
-        IntentIr::More { .. } | IntentIr::Undo | IntentIr::Cancel => {}
+        IntentIr::More { .. } | IntentIr::Math(_) | IntentIr::Undo | IntentIr::Cancel => {}
     }
 }
 
@@ -199,7 +199,11 @@ fn collect_value_handles(ir: &IntentIr, out: &mut Vec<(String, ValueKind)>) {
                 add_query(q, out);
             }
         }
-        IntentIr::More { .. } | IntentIr::Open(_) | IntentIr::Undo | IntentIr::Cancel => {}
+        IntentIr::More { .. }
+        | IntentIr::Math(_)
+        | IntentIr::Open(_)
+        | IntentIr::Undo
+        | IntentIr::Cancel => {}
     }
 }
 

@@ -171,18 +171,19 @@ pub fn generate_split_scaled(
         n_s11,
         n_s12,
         n_v11,
+        n_v12,
     ) = if smoke {
         (
-            1usize, 1usize, 70usize, 14, 27, 6, 6, 6, 8, 1, 4, 6, 4, 18, 10,
+            1usize, 1usize, 70usize, 14, 27, 6, 6, 6, 8, 1, 4, 6, 4, 18, 10, 16,
         )
     } else {
         match split {
             Split::Train => (
                 30usize, 26usize, 3500usize, 680, 972, 220, 200, 220, 240, 32, 100, 680, 180, 432,
-                900,
+                900, 800,
             ),
             Split::Val | Split::Test => (
-                3usize, 3usize, 420usize, 84, 108, 28, 24, 24, 32, 4, 16, 90, 24, 54, 100,
+                3usize, 3usize, 420usize, 84, 108, 28, 24, 24, 32, 4, 16, 90, 24, 54, 100, 80,
             ),
         }
     };
@@ -203,6 +204,7 @@ pub fn generate_split_scaled(
     build_s11_mutations(pool, base_catalog, n_s11, &mut raw_examples);
     build_s12_multiturn(pool, n_s12, &mut raw_examples);
     build_v11_general_distributions(pool, n_v11, &mut raw_examples);
+    build_v12_general_distributions(pool, n_v12, &mut raw_examples);
 
     let mut randomized = BTreeSet::new();
     if split == Split::Train {
@@ -1045,7 +1047,7 @@ fn build_day1_examples(pool: &SplitPool, total: usize, out: &mut Vec<RawExample>
                     RawExample::simple(
                         Slice::S1,
                         txt,
-                        format!("do(note.edit(id=@e1, body=\"{}\"))", escape_ir_str(item)),
+                        format!("do(note.edit(id=@e1, append=\"{}\"))", escape_ir_str(item)),
                     )
                 } else {
                     RawExample::simple(
@@ -4130,6 +4132,345 @@ fn build_v11_general_distributions(pool: &SplitPool, count: usize, out: &mut Vec
                 ex.ceix_hits
                     .push(hit(&format!("v11-gp-{i}"), "person", person, true));
                 out.push(ex);
+            }
+        }
+    }
+}
+
+fn build_v12_general_distributions(pool: &SplitPool, count: usize, out: &mut Vec<RawExample>) {
+    let is_train = pool.split_tag == "tr";
+    let is_val = pool.split_tag == "va";
+    let rel_months: &[&str] = if is_train {
+        &["this month", "last month", "this week"]
+    } else if is_val {
+        &["in October", "last week"]
+    } else {
+        &["in September", "in August"]
+    };
+    let rel_days: &[&str] = if is_train {
+        &["today", "yesterday"]
+    } else if is_val {
+        &["today please", "yesterday please"]
+    } else {
+        &["for today", "for yesterday"]
+    };
+    let top_ns: &[&str] = if is_train {
+        &["3", "5", "4"]
+    } else if is_val {
+        &["6", "2"]
+    } else {
+        &["7", "8"]
+    };
+    let ordinals: &[&str] = if is_train {
+        &["on the 1st", "on the 5th", "on the 10th", "on the 15th"]
+    } else if is_val {
+        &["on the 12th", "by the 20th"]
+    } else {
+        &["on the 18th", "by the 25th"]
+    };
+    let reconnect_prompts: &[&str] = if is_train {
+        &[
+            "who should I catch up with?",
+            "show people I'm overdue to reconnect with",
+            "who haven't I kept in touch with lately?",
+            "which contacts need a catch up?",
+            "list people overdue for a check-in",
+        ]
+    } else if is_val {
+        &[
+            "any friends I need to reach back out to?",
+            "who is due for a reconnect?",
+        ]
+    } else {
+        &[
+            "who am I overdue to message?",
+            "show contacts I should follow up with soon",
+        ]
+    };
+    let multilingual_days: &[(&str, &str)] = if is_train {
+        &[
+            ("¿qué tengo mañana?", "find(event, start=@d1)"),
+            ("¿qué hay en mi calendario hoy?", "find(event, start=@d1)"),
+            ("¿qué tareas tengo hoy?", "find(task, due=@d1)"),
+            ("was steht morgen im kalender?", "find(event, start=@d1)"),
+            ("welche aufgaben habe ich heute?", "find(task, due=@d1)"),
+            (
+                "qu'ai-je demain dans mon agenda ?",
+                "find(event, start=@d1)",
+            ),
+            ("mes tâches aujourd'hui ?", "find(task, due=@d1)"),
+            ("aaj kya hai calendar mein?", "find(event, start=@d1)"),
+            ("कल कौन से इवेंट हैं?", "find(event, start=@d1)"),
+            ("आज के काम दिखाओ", "find(task, due=@d1)"),
+        ]
+    } else if is_val {
+        &[
+            ("¿qué citas tengo mañana?", "find(event, start=@d1)"),
+            ("was habe ich heute geplant?", "find(event, start=@d1)"),
+            ("कल का शेड्यूल क्या है?", "find(event, start=@d1)"),
+        ]
+    } else {
+        &[
+            ("¿tengo algún evento hoy?", "find(event, start=@d1)"),
+            ("mes rendez-vous demain ?", "find(event, start=@d1)"),
+            ("आज मेरा कैलेंडर दिखाओ", "find(event, start=@d1)"),
+        ]
+    };
+    for i in 0..count {
+        let family = i % 8;
+        let cycle = i / 8;
+        let note = pool.notes[i % pool.notes.len()];
+        let task = pool.tasks[i % pool.tasks.len()];
+        let event = pool.events[i % pool.events.len()];
+        let cat_a = pool.categories[i % pool.categories.len()];
+        let cat_b = pool.categories[(i + 3) % pool.categories.len()];
+        let tag = pool.tags[i % pool.tags.len()];
+        let month = rel_months[cycle % rel_months.len()];
+        let day = rel_days[cycle % rel_days.len()];
+        let top_n = top_ns[cycle % top_ns.len()];
+        let ord = ordinals[cycle % ordinals.len()];
+        let tid = format!("v12-{}-{i}", pool.split_tag);
+
+        match family {
+            // 0: Contrastive LAST_QUERY override pairs (explicit new metric/category beats stale LAST_QUERY)
+            0 => {
+                let mut st = SessionState::default();
+                let (txt, ir) = match cycle % 4 {
+                    0 => {
+                        let mut f = BTreeMap::new();
+                        f.insert("metric".to_owned(), "exercise_min".to_owned());
+                        f.insert("day".to_owned(), "2026-12-15".to_owned());
+                        st.last_query = Some(centraid_assist::state::LastQuery {
+                            kind: "daily_figure".to_owned(),
+                            filters: f,
+                            aggregate: None,
+                            agg_field: None,
+                        });
+                        st.record_turn("how much did I exercise yesterday?", "Found 1 figure.");
+                        (
+                            format!("no, just my steps {day}"),
+                            "find(daily_figure, metric=steps, day=@d1)".to_owned(),
+                        )
+                    }
+                    1 => {
+                        let mut f = BTreeMap::new();
+                        f.insert("metric".to_owned(), "steps".to_owned());
+                        f.insert("day".to_owned(), "2026-12-16".to_owned());
+                        st.last_query = Some(centraid_assist::state::LastQuery {
+                            kind: "daily_figure".to_owned(),
+                            filters: f,
+                            aggregate: None,
+                            agg_field: None,
+                        });
+                        st.record_turn("steps today?", "Found 1 figure.");
+                        (
+                            format!("actually show my sleep {day}"),
+                            "find(daily_figure, metric=sleep_min, day=@d1)".to_owned(),
+                        )
+                    }
+                    2 => {
+                        let mut f = BTreeMap::new();
+                        f.insert("metric".to_owned(), "sleep_min".to_owned());
+                        f.insert("day".to_owned(), "2026-12-16".to_owned());
+                        st.last_query = Some(centraid_assist::state::LastQuery {
+                            kind: "daily_figure".to_owned(),
+                            filters: f,
+                            aggregate: None,
+                            agg_field: None,
+                        });
+                        st.record_turn("how much did I sleep?", "Found 1 figure.");
+                        (
+                            format!("just resting heart rate {day}"),
+                            "find(daily_figure, metric=resting_hr_bpm, day=@d1)".to_owned(),
+                        )
+                    }
+                    _ => {
+                        let mut f = BTreeMap::new();
+                        f.insert("category".to_owned(), cat_a.to_owned());
+                        f.insert("flow".to_owned(), "outflow".to_owned());
+                        st.last_query = Some(centraid_assist::state::LastQuery {
+                            kind: "transaction".to_owned(),
+                            filters: f,
+                            aggregate: Some("sum".to_owned()),
+                            agg_field: Some("amount".to_owned()),
+                        });
+                        st.record_turn(
+                            &format!("how much did I spend on {cat_a} {month}?"),
+                            "₹4,200.00",
+                        );
+                        (
+                            format!("what about {cat_b} {month}?"),
+                            format!(
+                                "calc(find(transaction, category=\"{}\", posted=@d1, flow=outflow), sum, amount)",
+                                escape_ir_str(cat_b)
+                            ),
+                        )
+                    }
+                };
+                let mut ex = RawExample::simple(Slice::S12, txt, ir);
+                ex.thread_id = Some(tid);
+                ex.turn_index = Some(2);
+                ex.state = st;
+                out.push(ex);
+            }
+            // 1: Safe note item patches (append, toggle_item, remove_item) — never overwrite full body (R2)
+            1 => {
+                let item = format!("{tag} supplies");
+                let (prompt, ir) = match cycle % 5 {
+                    0 => (
+                        format!("add {item} to my {note} note"),
+                        format!("do(note.edit(id=@e1, append=\"{}\"))", escape_ir_str(&item)),
+                    ),
+                    1 => (
+                        format!("put {item} on {note}"),
+                        format!("do(note.edit(id=@e1, append=\"{}\"))", escape_ir_str(&item)),
+                    ),
+                    2 => (
+                        format!("append {item} to {note}"),
+                        format!("do(note.edit(id=@e1, append=\"{}\"))", escape_ir_str(&item)),
+                    ),
+                    3 => (
+                        format!("check off {item} on {note}"),
+                        format!(
+                            "do(note.edit(id=@e1, toggle_item=\"{}\"))",
+                            escape_ir_str(&item)
+                        ),
+                    ),
+                    _ => (
+                        format!("remove {item} from {note}"),
+                        format!(
+                            "do(note.edit(id=@e1, remove_item=\"{}\"))",
+                            escape_ir_str(&item)
+                        ),
+                    ),
+                };
+                let mut ex = RawExample::simple(Slice::S1, prompt, ir);
+                ex.ceix_hits
+                    .push(hit(&format!("v12-nt-{i}"), "note", note, true));
+                out.push(ex);
+            }
+            // 2: calc(..., max|min, amount|value)
+            2 => {
+                let (txt, ir) = match cycle % 4 {
+                    0 => (
+                        format!("what was my largest expense {month}?"),
+                        "calc(find(transaction, posted=@d1, flow=outflow), max, amount)".to_owned(),
+                    ),
+                    1 => (
+                        format!("what was my biggest {cat_a} purchase {month}?"),
+                        format!(
+                            "calc(find(transaction, category=\"{}\", posted=@d1, flow=outflow), max, amount)",
+                            escape_ir_str(cat_a)
+                        ),
+                    ),
+                    2 => (
+                        format!("what was my smallest expense {month}?"),
+                        "calc(find(transaction, posted=@d1, flow=outflow), min, amount)".to_owned(),
+                    ),
+                    _ => (
+                        format!("what was my highest step count {month}?"),
+                        "calc(find(daily_figure, metric=steps, day=@d1), max, value)".to_owned(),
+                    ),
+                };
+                out.push(RawExample::simple(Slice::S1, txt, ir));
+            }
+            // 3: Ranked top-N / smallest-N transactions
+            3 => {
+                let (txt, ir) = match cycle % 3 {
+                    0 => (
+                        format!("show my top {top_n} expenses {month}"),
+                        "find(transaction, posted=@d1, flow=outflow, sort=amount_desc, limit=@n1)"
+                            .to_owned(),
+                    ),
+                    1 => (
+                        format!("list the {top_n} biggest {cat_a} purchases {month}"),
+                        format!(
+                            "find(transaction, category=\"{}\", posted=@d1, flow=outflow, sort=amount_desc, limit=@n1)",
+                            escape_ir_str(cat_a)
+                        ),
+                    ),
+                    _ => (
+                        format!("show my {top_n} smallest expenses {month}"),
+                        "find(transaction, posted=@d1, flow=outflow, sort=amount_asc, limit=@n1)"
+                            .to_owned(),
+                    ),
+                };
+                out.push(RawExample::simple(Slice::S1, txt, ir));
+            }
+            // 4: People reconnect (due_reconnect=true)
+            4 => {
+                let txt = reconnect_prompts[cycle % reconnect_prompts.len()].to_owned();
+                out.push(RawExample::simple(
+                    Slice::S1,
+                    txt,
+                    "find(person, due_reconnect=true)".to_owned(),
+                ));
+            }
+            // 5: Pure arithmetic over grounded @n/@m handles -> math(...) (R3)
+            5 => {
+                let split_offset = if is_train {
+                    0
+                } else if is_val {
+                    73
+                } else {
+                    149
+                };
+                let a = 1200 + split_offset + (i % 9) * 350;
+                let b = 2 + (i % 5);
+                let pct = 10 + (i % 3) * 5;
+                let (txt, ir) = match cycle % 4 {
+                    0 => (
+                        format!("split {a} between {b} people with a {pct}% tip"),
+                        "math((@n1 / @n2) + @n3)".to_owned(),
+                    ),
+                    1 => (
+                        format!("what is {pct}% of {a}?"),
+                        "math(@n1 * @n2)".to_owned(),
+                    ),
+                    2 => (format!("divide {a} by {b}"), "math(@n1 / @n2)".to_owned()),
+                    _ => (
+                        format!("if {b} tickets cost {a} each, what is the total?"),
+                        "math(@n1 * @m1)".to_owned(),
+                    ),
+                };
+                out.push(RawExample::simple(Slice::S2, txt, ir));
+            }
+            // 6: "already finished/done/ticked off" -> task.complete vs "cancel/drop" -> task.cancel
+            6 => {
+                let (txt, ir) = if cycle % 2 == 0 {
+                    (
+                        format!("I already finished {task}, mark it done"),
+                        "do(task.complete(id=@e1))".to_owned(),
+                    )
+                } else {
+                    (
+                        format!("cancel {task}, I don't need to do it anymore"),
+                        "do(task.cancel(id=@e1))".to_owned(),
+                    )
+                };
+                let mut ex = RawExample::simple(Slice::S1, txt, ir);
+                ex.ceix_hits
+                    .push(hit(&format!("v12-tk-{i}"), "task", task, true));
+                out.push(ex);
+            }
+            // 7: Mixed-app multi-intent with distinct dates + multilingual relative-date lookups
+            _ => {
+                if cycle % 2 == 0 {
+                    out.push(RawExample::simple(
+                        Slice::S6,
+                        format!(
+                            "remind me to {task} {ord} and schedule {event} tomorrow at 3 pm"
+                        ),
+                        format!(
+                            "do(task.add(title=\"{}\", due=@d1), event.propose(title=\"{}\", starts=@d2))",
+                            escape_ir_str(task),
+                            escape_ir_str(event)
+                        ),
+                    ));
+                } else {
+                    let (txt, ir) = multilingual_days[(cycle / 2) % multilingual_days.len()];
+                    out.push(RawExample::simple(Slice::S1, txt.to_owned(), ir.to_owned()));
+                }
             }
         }
     }

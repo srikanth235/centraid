@@ -14,12 +14,14 @@
 //! 10. [`result`] & [`suggest`]: result cards, quick-tap chips, guides, and prompt suggestions.
 
 pub mod bundle;
+pub mod check;
 pub mod escape;
 pub mod grammar;
 pub mod ground;
 pub mod host;
 pub mod ir;
 pub mod manifest;
+pub mod math;
 pub mod model;
 pub mod result;
 pub mod state;

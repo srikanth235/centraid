@@ -5,6 +5,7 @@ pub mod asset;
 pub mod attach;
 mod changes;
 pub mod dev_manifest;
+pub(crate) mod doc_answer;
 pub mod door;
 pub mod files;
 #[cfg(debug_assertions)]
