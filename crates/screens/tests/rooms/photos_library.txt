@@ -11,9 +11,9 @@ room app_place key="photos"
     tab "Collections" sym="Layers" #tab/collections
   ready
     photo_grid all
-      section date="12 Oct 2026"
+      section date="October 2026"
         tile kind=video #tile/01900000-0000-7000-8000-000000003020 thumb="01900000-0000-7000-8000-000000003020" a11y="Harbour Waves" duration="0:14"
-      section date="26 Nov 2026"
+      section date="November 2026"
         tile kind=photo #tile/01900000-0000-7000-8000-000000003010 thumb="01900000-0000-7000-8000-000000003010" a11y="Golden Gate Fog" starred
   search placeholder="Search photos" #search
   selection

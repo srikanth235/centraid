@@ -1,32 +1,37 @@
 room app_place key="docs"
-  header title="Recents" subtitle="Changed lately · 2 documents in Docs"
+  header title="Recents" subtitle="Changed lately · 5 documents in Docs"
     key add sym="Plus" "Add" #header/add
     filter clear=#filter/clear
       menu #docs-filter-menu
         section
           item "Select" #filter/select
         section
-          item "Type · Any type" #filter/type
-            item "Any type" checked #type/any
-            item "PDFs" #type/pdf
-            item "Images" #type/image
-            item "Text" #type/text
-            item "Audio" #type/audio
-            item "Videos" #type/video
-          item "Modified · Any time" #filter/modified
-            item "Any time" checked #modified/any
-            item "Past week" #modified/week
-            item "Past month" #modified/month
-            item "Past year" #modified/year
-          item "Tags · Any tag" #filter/label
-            item "Any tag" checked #label/any
-            item "Travel" #label/c4bbc887-e301-7d8e-8f1d-2e7f4afde178
-            item "Trips" #label/f2aa1d38-e85b-77e3-83a9-ea6e9c67fb2c
+          item "Filter" chevron opens_filters #filter/open
         section "Sort"
           item "Changed · Newest" checked #sort/changed-newest
           item "Changed · Oldest" #sort/changed-oldest
           item "Name · A to Z" #sort/name-az
           item "Name · Z to A" #sort/name-za
+          item "Kind · A to Z" #sort/kind-az
+          item "Size · Largest" #sort/size-largest
+        section "View"
+          item "List" #view/list
+          item "Grid" checked #view/grid
+      menu title="Filter" sheet #filter/sheet
+        section "Type"
+          item "Any type" checked #type/any
+          item "PDFs" #type/pdf
+          item "Images" #type/image
+          item "Text" #type/text
+          item "Audio" #type/audio
+          item "Videos" #type/video
+        section "Modified"
+          item "Any time" checked #modified/any
+          item "Past week" #modified/week
+          item "Past month" #modified/month
+          item "Past year" #modified/year
+        section "Tags"
+          item "Any tag" checked #label/any
   band home=#band/home search=#band/search more=#band/more
     tab "Recents" sym="Clock" selected #tab/recents
     tab "Browse" sym="Folder" #tab/browse
@@ -40,7 +45,31 @@ room app_place key="docs"
   ready
     section #section/documents
       doc_cards
-        card #doc/01900000-0000-7000-8000-000000002040 "W-2 Form.pdf" meta="Today · 1 KB" badge="PDF" sym="FileText"
+        card #doc/01900000-0000-7000-8000-000000002043 "Voice memo" meta="MP3 · 4 KB" badge="MP3" sym="Music"
+          menu #doc/01900000-0000-7000-8000-000000002043/menu
+            section
+              item "Open" #doc/01900000-0000-7000-8000-000000002043/menu/open
+              item "Star" #doc/01900000-0000-7000-8000-000000002043/menu/star
+              item "Share" #doc/01900000-0000-7000-8000-000000002043/menu/share
+              item "Select" #doc/01900000-0000-7000-8000-000000002043/menu/select
+              item "Move to trash" destructive #doc/01900000-0000-7000-8000-000000002043/menu/trash
+        card #doc/01900000-0000-7000-8000-000000002042 "Budget.xlsx" meta="XLSX · 2 KB" badge="XLSX" sym="Table"
+          menu #doc/01900000-0000-7000-8000-000000002042/menu
+            section
+              item "Open" #doc/01900000-0000-7000-8000-000000002042/menu/open
+              item "Star" #doc/01900000-0000-7000-8000-000000002042/menu/star
+              item "Share" #doc/01900000-0000-7000-8000-000000002042/menu/share
+              item "Select" #doc/01900000-0000-7000-8000-000000002042/menu/select
+              item "Move to trash" destructive #doc/01900000-0000-7000-8000-000000002042/menu/trash
+        card #doc/01900000-0000-7000-8000-000000002041 "Boundary photo" meta="JPG · 120 KB" badge="JPG" sym="Image"
+          menu #doc/01900000-0000-7000-8000-000000002041/menu
+            section
+              item "Open" #doc/01900000-0000-7000-8000-000000002041/menu/open
+              item "Star" #doc/01900000-0000-7000-8000-000000002041/menu/star
+              item "Share" #doc/01900000-0000-7000-8000-000000002041/menu/share
+              item "Select" #doc/01900000-0000-7000-8000-000000002041/menu/select
+              item "Move to trash" destructive #doc/01900000-0000-7000-8000-000000002041/menu/trash
+        card #doc/01900000-0000-7000-8000-000000002040 "W-2 Form.pdf" meta="PDF · 1 KB" badge="PDF" sym="FileText"
           menu #doc/01900000-0000-7000-8000-000000002040/menu
             section
               item "Open" #doc/01900000-0000-7000-8000-000000002040/menu/open
@@ -48,7 +77,7 @@ room app_place key="docs"
               item "Share" #doc/01900000-0000-7000-8000-000000002040/menu/share
               item "Select" #doc/01900000-0000-7000-8000-000000002040/menu/select
               item "Move to trash" destructive #doc/01900000-0000-7000-8000-000000002040/menu/trash
-        card #doc/01900000-0000-7000-8000-000000002030 "Lease Summary" meta="Today · 1 KB" badge="TXT" sym="FileText"
+        card #doc/01900000-0000-7000-8000-000000002030 "Lease Summary" meta="TXT · 1 KB" badge="TXT" sym="FileText"
           menu #doc/01900000-0000-7000-8000-000000002030/menu
             section
               item "Open" #doc/01900000-0000-7000-8000-000000002030/menu/open

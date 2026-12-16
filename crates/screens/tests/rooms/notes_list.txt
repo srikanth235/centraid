@@ -1,17 +1,20 @@
 room app_place key="notes"
-  header title="Notes" subtitle="2 notes"
+  header title="Notes" subtitle="4 notes"
     key add sym="Plus" "New note" #header/add
     filter clear=#filter/clear
       menu #notes-filter-menu
         section
           item "Select" #filter/select
+        section
+          item "Filter" chevron opens_filters #filter/open
+        section "Sort"
+          item "Recently updated" checked #sort/updated
+          item "Title" #sort/title
+      menu title="Filter" sheet #filter/sheet
         section "Show"
           item "Starred" #filter/starred
           item "About people" #filter/about-people
           item "About events" #filter/about-events
-        section "Sort"
-          item "Recently updated" checked #sort/updated
-          item "Title" #sort/title
   band home=#band/home search=#band/search more=#band/more
     tab "Notes" sym="FileText" selected #tab/notes
     tab "Notebooks" sym="Book" #tab/notebooks
@@ -23,7 +26,7 @@ room app_place key="notes"
         item "Export" sym="Upload" chevron #more/export
         item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
   ready
-    section #section/starred "Starred"
+    section #section/starred "Starred" style=eyebrow
       row #starred/01900000-0000-7000-8000-000000001020 "Trip Plan" snippet="Pack boots, map, and call Priya Nair." meta="Edited today · Field Notes" swipe="Move to trash" #starred/01900000-0000-7000-8000-000000001020/swipe
         menu #starred/01900000-0000-7000-8000-000000001020/menu
           section
@@ -32,7 +35,23 @@ room app_place key="notes"
             item "Share" #starred/01900000-0000-7000-8000-000000001020/menu/share
             item "Select" #starred/01900000-0000-7000-8000-000000001020/menu/select
             item "Move to trash" destructive #starred/01900000-0000-7000-8000-000000001020/menu/trash
-    section #section/notes "Notes"
+    section #section/notes
+      row #note/01900000-0000-7000-8000-000000001032 "Call about the lease" snippet="Ask about the renewal." meta="Edited today" chips="About · Priya Nair":accent chips_inline swipe="Move to trash" #note/01900000-0000-7000-8000-000000001032/swipe
+        menu #note/01900000-0000-7000-8000-000000001032/menu
+          section
+            item "Open" #note/01900000-0000-7000-8000-000000001032/menu/open
+            item "Star" #note/01900000-0000-7000-8000-000000001032/menu/star
+            item "Share" #note/01900000-0000-7000-8000-000000001032/menu/share
+            item "Select" #note/01900000-0000-7000-8000-000000001032/menu/select
+            item "Move to trash" destructive #note/01900000-0000-7000-8000-000000001032/menu/trash
+      row #note/01900000-0000-7000-8000-000000001031 "Packing" snippet="Boots" meta="Edited today" trailing="1 of 3 done":accent swipe="Move to trash" #note/01900000-0000-7000-8000-000000001031/swipe
+        menu #note/01900000-0000-7000-8000-000000001031/menu
+          section
+            item "Open" #note/01900000-0000-7000-8000-000000001031/menu/open
+            item "Star" #note/01900000-0000-7000-8000-000000001031/menu/star
+            item "Share" #note/01900000-0000-7000-8000-000000001031/menu/share
+            item "Select" #note/01900000-0000-7000-8000-000000001031/menu/select
+            item "Move to trash" destructive #note/01900000-0000-7000-8000-000000001031/menu/trash
       row #note/01900000-0000-7000-8000-000000001030 "Reading List" snippet="See Trip Plan for travel books." meta="Edited today · Field Notes" swipe="Move to trash" #note/01900000-0000-7000-8000-000000001030/swipe
         menu #note/01900000-0000-7000-8000-000000001030/menu
           section

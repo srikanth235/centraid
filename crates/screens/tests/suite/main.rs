@@ -38,6 +38,7 @@ mod reminders_history;
 mod room_chat_live;
 mod room_event_places;
 mod room_follow;
+mod room_lists;
 mod room_sheet_foot;
 mod room_support;
 mod rooms;

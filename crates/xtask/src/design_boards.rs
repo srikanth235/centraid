@@ -216,15 +216,15 @@ const RETIRED: &[&str] = &[
 ];
 
 #[derive(Debug)]
-struct Tag {
-    name: String,
+pub(crate) struct Tag {
+    pub(crate) name: String,
     attrs: Vec<(String, String)>,
-    closing: bool,
+    pub(crate) closing: bool,
     self_closing: bool,
 }
 
 impl Tag {
-    fn get(&self, name: &str) -> Option<&str> {
+    pub(crate) fn get(&self, name: &str) -> Option<&str> {
         self.attrs
             .iter()
             .find(|(n, _)| n == name)
@@ -237,7 +237,7 @@ impl Tag {
 }
 
 #[derive(Debug)]
-enum Node<'a> {
+pub(crate) enum Node<'a> {
     Tag(Tag),
     Text(&'a str),
     Raw(&'a str),
@@ -317,7 +317,7 @@ fn tag_end(html: &str, at: usize) -> Option<usize> {
     None
 }
 
-fn nodes(html: &str) -> Vec<Node<'_>> {
+pub(crate) fn nodes(html: &str) -> Vec<Node<'_>> {
     let mut out = Vec::new();
     let mut at = 0;
     while at < html.len() {
@@ -588,12 +588,12 @@ fn scan(html: &str, check_colour: bool) -> Facts {
 // ---------------------------------------------------------------------------
 
 /// `<!-- part:Row variant="pending" title="Dentist" -->`, alone on its line.
-struct Open {
-    name: String,
-    attrs: Vec<(String, String)>,
+pub(crate) struct Open {
+    pub(crate) name: String,
+    pub(crate) attrs: Vec<(String, String)>,
 }
 
-fn parse_open(line: &str) -> Option<Open> {
+pub(crate) fn parse_open(line: &str) -> Option<Open> {
     let inner = line
         .trim()
         .strip_prefix("<!-- part:")?

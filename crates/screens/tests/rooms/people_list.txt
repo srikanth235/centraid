@@ -5,12 +5,15 @@ room app_place key="people"
       menu #filter
         section
           item "Select" #filter/select
-        section "Show"
-          item "Starred" #filter/starred
-          item "Overdue" #filter/overdue
+        section
+          item "Filter" chevron opens_filters #filter/open
         section "Sort"
           item "Name" checked #sort/name
           item "Recently updated" #sort/recent
+      menu title="Filter" sheet #filter/sheet
+        section "Show"
+          item "Starred" #filter/starred
+          item "Overdue" #filter/overdue
   band home=#band/home search=#band/search more=#band/more
     tab "People" sym="Users" selected #tab/people
     tab "Touch" sym="Activity" #tab/touch
@@ -22,18 +25,19 @@ room app_place key="people"
         item "Export" sym="Upload" chevron #more/export
         item "Trash" secondary="30 days, then erased" sym="Trash" chevron #more/trash
   ready
-    row #row/44f76807-49f2-7707-819d-f521f7803c2a "Ada" meta="My card" mark=initials:A/ochre/round swipe="Move to trash" #row/44f76807-49f2-7707-819d-f521f7803c2a/trash
-      menu #row/44f76807-49f2-7707-819d-f521f7803c2a/menu
+    row #row/d31623b9-9735-7ff3-837f-c08f7faee771 "Ada" meta="My card" mark=initials:A/rose/round swipe="Move to trash" #row/d31623b9-9735-7ff3-837f-c08f7faee771/trash
+      menu #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu
         section
-          item "Open" #row/44f76807-49f2-7707-819d-f521f7803c2a/menu/open
-          item "Edit" #row/44f76807-49f2-7707-819d-f521f7803c2a/menu/edit
-          item "Star" #row/44f76807-49f2-7707-819d-f521f7803c2a/menu/star
-          item "Share" #row/44f76807-49f2-7707-819d-f521f7803c2a/menu/share
-          item "Merge" #row/44f76807-49f2-7707-819d-f521f7803c2a/menu/merge
-          item "Select" #row/44f76807-49f2-7707-819d-f521f7803c2a/menu/select
-          item "Move to trash" destructive #row/44f76807-49f2-7707-819d-f521f7803c2a/menu/trash
+          item "Open" #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/open
+          item "Edit" #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/edit
+          item "Star" #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/star
+          item "Share" #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/share
+          item "Merge" #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/merge
+          item "Select" #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/select
+          item "Move to trash" destructive #row/d31623b9-9735-7ff3-837f-c08f7faee771/menu/trash
+    row #reconnect "1 to reconnect · Priya Nair is 26 days over" trailing="Touch":accent mark=glyph:Activity
     section #section/letter/P "P" rail
-      row #row/01900000-0000-7000-8000-000000000010 "Priya Nair" meta="Architect · No touch logged yet" mark=initials:PN/rose/round a11y="Priya Nair, Starred" starred swipe="Move to trash" #row/01900000-0000-7000-8000-000000000010/trash
+      row #row/01900000-0000-7000-8000-000000000010 "Priya Nair" meta="Architect · No touch logged yet" chips="Overdue":alert mark=initials:PN/rose/round a11y="Priya Nair, Starred" starred meta_accent="Birthday in 5 days" swipe="Move to trash" #row/01900000-0000-7000-8000-000000000010/trash
         menu #row/01900000-0000-7000-8000-000000000010/menu
           section
             item "Open" #row/01900000-0000-7000-8000-000000000010/menu/open
@@ -44,7 +48,7 @@ room app_place key="people"
             item "Select" #row/01900000-0000-7000-8000-000000000010/menu/select
             item "Move to trash" destructive #row/01900000-0000-7000-8000-000000000010/menu/trash
     section #section/letter/R "R" rail
-      row #row/01900000-0000-7000-8000-000000000020 "Rohan Patel" meta="Designer · No touch logged yet" mark=initials:RP/violet/round swipe="Move to trash" #row/01900000-0000-7000-8000-000000000020/trash
+      row #row/01900000-0000-7000-8000-000000000020 "Rohan Patel" meta="Designer · last touch today" mark=initials:RP/violet/round swipe="Move to trash" #row/01900000-0000-7000-8000-000000000020/trash
         menu #row/01900000-0000-7000-8000-000000000020/menu
           section
             item "Open" #row/01900000-0000-7000-8000-000000000020/menu/open
@@ -54,5 +58,16 @@ room app_place key="people"
             item "Merge" #row/01900000-0000-7000-8000-000000000020/menu/merge
             item "Select" #row/01900000-0000-7000-8000-000000000020/menu/select
             item "Move to trash" destructive #row/01900000-0000-7000-8000-000000000020/menu/trash
-    prose "2 people · 0 to reconnect · 1 starred"
+    section #section/letter/S "S" rail
+      row #row/01900000-0000-7000-8000-000000000030 "Sam Okafor" meta="No touch logged yet" mark=initials:SO/indigo/round swipe="Move to trash" #row/01900000-0000-7000-8000-000000000030/trash
+        menu #row/01900000-0000-7000-8000-000000000030/menu
+          section
+            item "Open" #row/01900000-0000-7000-8000-000000000030/menu/open
+            item "Edit" #row/01900000-0000-7000-8000-000000000030/menu/edit
+            item "Star" #row/01900000-0000-7000-8000-000000000030/menu/star
+            item "Share" #row/01900000-0000-7000-8000-000000000030/menu/share
+            item "Merge" #row/01900000-0000-7000-8000-000000000030/menu/merge
+            item "Select" #row/01900000-0000-7000-8000-000000000030/menu/select
+            item "Move to trash" destructive #row/01900000-0000-7000-8000-000000000030/menu/trash
+    prose "3 people · 1 to reconnect · 1 starred"
   search placeholder="Search people" #search
