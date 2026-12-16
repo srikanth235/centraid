@@ -12,7 +12,18 @@ fn board(body: &str) -> String {
     format!("{SHELL}<div style=\"width: 390px;\">\n{body}\n</div>\n</x-dc></body></html>\n")
 }
 
-/// A scratch tree: `design/mockups/<files>`, the wording table, and a canvas placing every board on `light`.
+/// `boards.json` for these files: parts on `parts`, every other board on `light`, one group each.
+fn manifest(files: &[&str]) -> serde_json::Value {
+    let entry =
+        |name: &&str| serde_json::json!({"name": name.trim_end_matches(".dc.html"), "title": name});
+    let (parts, light): (Vec<&str>, Vec<&str>) = files.iter().partition(|n| n.starts_with("Part"));
+    serde_json::json!({"pages": [
+        {"id": "parts", "name": "Parts", "groups": [{"title": "Parts", "boards": parts.iter().map(entry).collect::<Vec<_>>()}]},
+        {"id": "light", "name": "Light", "groups": [{"title": "Screens", "boards": light.iter().map(entry).collect::<Vec<_>>()}]}
+    ]})
+}
+
+/// A scratch tree: `design/mockups/<files>`, the wording table, and `boards.json` listing every board.
 fn tree(files: &[(&str, String)]) -> PathBuf {
     static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let root = std::env::temp_dir().join(format!(
@@ -28,24 +39,11 @@ fn tree(files: &[(&str, String)]) -> PathBuf {
         "| Say | Never |\n| --- | --- |\n| backup device | gateway, laptop |\n| try again | Retry |\n",
     )
     .unwrap();
-    let mut boards = serde_json::Map::new();
     for (name, text) in files {
         std::fs::write(dir.join(name), text).unwrap();
-        let page = if name.starts_with("Part") {
-            "parts"
-        } else {
-            "light"
-        };
-        boards.insert(
-            (*name).to_owned(),
-            serde_json::json!({"h": 844, "page": page, "title": name, "w": 390, "x": 0, "y": 0}),
-        );
     }
-    std::fs::write(
-        dir.join(CANVAS),
-        serde_json::json!({"boards": boards}).to_string(),
-    )
-    .unwrap();
+    let names: Vec<&str> = files.iter().map(|(n, _)| *n).collect();
+    std::fs::write(dir.join(MANIFEST), manifest(&names).to_string()).unwrap();
     root
 }
 
@@ -58,55 +56,90 @@ fn problems(files: &[(&str, String)]) -> Vec<String> {
 }
 
 #[test]
-fn every_canvas_order_entry_must_name_an_existing_board_file() {
-    let root = tree(&[("A.dc.html", board("<p>board</p>"))]);
+fn boards_json_and_the_board_files_must_agree() {
+    let root = tree(&[
+        ("A.dc.html", board("<p>a</p>")),
+        ("Unlisted.dc.html", board("<p>u</p>")),
+    ]);
     let dir = root.join(MOCKUPS);
-    std::fs::write(
-        dir.join(CANVAS),
-        serde_json::json!({
-            "boards": {"A.dc.html": {"page": "light", "title": "A"}},
-            "order": ["A.dc.html", "Deleted.dc.html"]
-        })
-        .to_string(),
-    )
-    .unwrap();
+    let mut listed = manifest(&["A.dc.html", "Deleted.dc.html", "A.dc.html"]);
+    listed["pages"][1]["id"] = "dark".into();
+    std::fs::write(dir.join(MANIFEST), listed.to_string()).unwrap();
     let generated = generate(&root, &Tokens::load(&repo()).unwrap()).unwrap();
-    assert!(
-        generated
-            .problems
-            .iter()
-            .any(|problem| problem.contains("order entry Deleted.dc.html has no board file")),
-        "{:?}",
-        generated.problems
+    let problems = generated.problems.join("\n");
+    for expect in [
+        "boards.json: Deleted has no board file",
+        "boards.json: A is listed twice",
+        "boards.json: page dark is not one of",
+        "Unlisted.dc.html: a board file with no entry in boards.json",
+    ] {
+        assert!(problems.contains(expect), "{expect}: {problems}");
+    }
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn entries_keep_the_order_page_and_group_of_boards_json() {
+    let root = tree(&[
+        ("B.dc.html", board("<p>b</p>")),
+        ("A.dc.html", board("<p>a</p>")),
+        ("PartRow.dc.html", board("<p>r</p>")),
+    ]);
+    let list = entries(&root.join(MOCKUPS)).unwrap();
+    let seen: Vec<(&str, &str, &str)> = list
+        .iter()
+        .map(|e| (e.name.as_str(), e.page.as_str(), e.group.as_str()))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("PartRow", "parts", "Parts"),
+            ("B", "light", "Screens"),
+            ("A", "light", "Screens")
+        ]
     );
     let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
-fn canvas_note_order_and_note_entries_must_agree() {
-    let root = tree(&[("A.dc.html", board("<p>board</p>"))]);
+fn a_dark_twin_on_disk_is_stale_and_a_board_may_not_set_its_theme() {
+    let root = tree(&[
+        ("A.dc.html", board("<p>a</p>")),
+        ("ADark.dc.html", board("<p>a</p>")),
+        ("B.dc.html", board("<p data-theme=\"dark\">b</p>")),
+    ]);
     let dir = root.join(MOCKUPS);
     std::fs::write(
-        dir.join(CANVAS),
-        serde_json::json!({
-            "boards": {"A.dc.html": {"page": "light", "title": "A"}},
-            "noteOrder": ["present", "missing"],
-            "notes": {"present": {"text": "ok"}, "orphan": {"text": "orphan"}}
-        })
-        .to_string(),
+        dir.join(MANIFEST),
+        manifest(&["A.dc.html", "B.dc.html"]).to_string(),
     )
     .unwrap();
     let generated = generate(&root, &Tokens::load(&repo()).unwrap()).unwrap();
+    assert_eq!(generated.stale, [format!("{MOCKUPS}/ADark.dc.html")]);
     let problems = generated.problems.join("\n");
     assert!(
-        problems.contains("note orphan is missing from noteOrder"),
+        problems.contains("B.dc.html: sets data-theme"),
         "{problems}"
     );
-    assert!(
-        problems.contains("noteOrder entry missing has no note"),
-        "{problems}"
-    );
+    assert!(!problems.contains("ADark"), "{problems}");
     let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn the_frame_states_the_board_size() {
+    assert_eq!(frame_size(&board("<p>x</p>")), Some((390, None)));
+    let fixed = SHELL.to_owned()
+        + "<main style=\"width:412px;height:915px;margin:auto\"><div style=\"width: 10px; height: 10px;\"></div></main>";
+    assert_eq!(frame_size(&fixed), Some((412, Some(915))));
+    let grows = SHELL.to_owned() + "<div style=\"width:1280px;min-height:1480px\"></div>";
+    assert_eq!(frame_size(&grows), Some((1280, Some(1480))));
+    let classed = SHELL.to_owned() + "<div class=\"page\"></div>";
+    assert_eq!(frame_size(&classed), None);
+    assert!(
+        problems(&[("A.dc.html", classed)])
+            .iter()
+            .any(|p| p.contains("A.dc.html: the board frame")),
+    );
 }
 
 #[test]
@@ -261,17 +294,6 @@ fn an_unknown_an_unclosed_and_a_stray_part_marker_fail() {
             "{expect}: {found:?}"
         );
     }
-}
-
-#[test]
-fn a_dark_twin_is_the_same_board_with_the_theme_set_and_its_links_kept_in_dark() {
-    let twins: BTreeSet<String> = ["A.dc.html", "B.dc.html"].map(String::from).into();
-    let text = board("<a href=\"B.dc.html\">b</a><a href=\"Elsewhere.dc.html\">e</a>");
-    let twin = twin_text(&text, &twins).unwrap();
-    assert!(twin.contains("<title>T (dark)</title>"));
-    assert!(twin.contains("<div data-theme=\"dark\" style=\"width: 390px;\">"));
-    assert!(twin.contains("href=\"BDark.dc.html\""));
-    assert!(twin.contains("href=\"Elsewhere.dc.html\""));
 }
 
 #[test]

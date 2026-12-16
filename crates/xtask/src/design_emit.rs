@@ -7,11 +7,11 @@
 //! design/mockups/    ─┤                      mobile/androidApp/.../design/{Tokens,Catalog,Words}.kt
 //!   X.dc.html        ─┤                      mobile/androidApp/src/main/res/{values,values-night,font}
 //! crates/screens/    ─┘                      scripts/{docs,home}-site/public/assets/{centraid-tokens.css,fonts}
-//!   src/strings/*.rs                         design/mockups/{tokens.css,XDark.dc.html}
+//!   src/strings/*.rs                         design/mockups/tokens.css
 //! ```
 //!
 //! This replaces the TypeScript emitters it grew out of. The
-//! home site's sheet is [`crate::design_site`], the dark mockups are
+//! home site's sheet is [`crate::design_site`], the boards' sheet and parts are
 //! [`crate::design_boards`], and [`crate::design_site::lint`] checks what the
 //! home site authors on top of the sheet. The output is
 //! generated already formatted, so no formatter runs after it, and it is
@@ -1313,7 +1313,7 @@ pub fn emit(root: &Path) -> Result<Emitted> {
             .map(|dir| (*dir).to_owned()),
     );
 
-    // The boards: tokens.css, the parts and the dark twins.
+    // The boards: tokens.css and the parts.
     let boards = crate::design_boards::generate(root, &tokens)?;
     for (path, text) in boards.files {
         files.insert(path, text.into_bytes());
@@ -1427,7 +1427,7 @@ pub fn compare(emitted: &Emitted, root: &Path) -> Vec<String> {
         emitted
             .stale
             .iter()
-            .map(|file| format!("{file}: a dark twin no light board makes")),
+            .map(|file| format!("{file}: a dark twin; dark is the light board with data-theme set by the tool that shows it, so `cargo xtask design` deletes it")),
     );
     drift.extend(emitted.lint.iter().cloned());
     drift

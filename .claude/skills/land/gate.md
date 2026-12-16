@@ -10,7 +10,7 @@ Run `cargo xtask gate --profile <local|pr|nightly|mobile-jvm>` before calling a 
 - `mobile-jvm`: builds `centraid-core-ffi`, runs `./gradlew mobileJvm`, then checks design drift. It does not compile Compose or run on a device; see [mobile](mobile.md).
 - `--lane <name>` selects one step; an unknown name fails.
 
-`sites` runs in `pr` when its build inputs change, always in `nightly`, or when selected explicitly. `cargo xtask design` generates native design tables, site styles and dark boards; `design-render` checks light boards in Chrome on `nightly`.
+`sites` runs in `pr` when its build inputs change, always in `nightly`, or when selected explicitly. `cargo xtask design` generates native design tables, site styles, the boards' `tokens.css` and their part regions; `design-render` checks light boards in Chrome on `nightly`.
 
 ## Reading output
 

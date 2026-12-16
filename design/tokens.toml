@@ -12,7 +12,7 @@
 #   mobile/androidApp/src/main/res/values-night/colors.xml
 #   mobile/androidApp/src/main/res/font/*.ttf
 #   scripts/home-site/public/assets/centraid-tokens.css and fonts/
-#   design/mockups/tokens.css and XDark.dc.html (every dark screen, from its light one)
+#   design/mockups/tokens.css (light on :root, dark on [data-theme="dark"])
 #
 # `cargo xtask design --check` regenerates into memory and fails on any file
 # that differs; the gate's `design` step runs the same check. The model, the

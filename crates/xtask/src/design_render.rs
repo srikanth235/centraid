@@ -20,31 +20,36 @@ const RENDER_HEIGHT: u32 = 3200;
 pub struct Board {
     pub name: String,
     pub w: u32,
-    pub h: u32,
+    /// The frame's height, when the frame states one; otherwise it grows with its content.
+    pub h: Option<u32>,
 }
 
-/// Every light board in `canvas.json`, by name, with its frame size.
+impl Board {
+    fn viewport_h(&self) -> u32 {
+        self.h.unwrap_or(RENDER_HEIGHT)
+    }
+}
+
+/// Every light board in `boards.json`, by name, with the size its frame states.
 ///
 /// # Errors
-/// An unreadable or malformed `canvas.json`.
+/// An unreadable or malformed `boards.json`, or a board whose frame states no width.
 pub fn light_boards(mockups: &Path) -> Result<Vec<Board>> {
-    let text = std::fs::read_to_string(mockups.join("canvas.json"))
-        .with_context(|| format!("reading {}/canvas.json", mockups.display()))?;
-    let canvas: serde_json::Value = serde_json::from_str(&text).context("parsing canvas.json")?;
-    let boards = canvas["boards"]
-        .as_object()
-        .context("canvas.json has no `boards` table")?;
-    let mut out: Vec<Board> = boards
-        .iter()
-        .filter(|(_, v)| v["page"] == "light")
-        .filter_map(|(file, v)| {
-            Some(Board {
-                name: file.strip_suffix(".dc.html")?.to_owned(),
-                w: u32::try_from(v["w"].as_u64()?).ok()?,
-                h: u32::try_from(v["h"].as_u64()?).ok()?,
-            })
-        })
-        .collect();
+    let mut out = Vec::new();
+    for entry in crate::design_boards::entries(mockups)? {
+        if entry.page != "light" {
+            continue;
+        }
+        let html = std::fs::read_to_string(mockups.join(entry.file()))
+            .with_context(|| format!("reading {}", entry.file()))?;
+        let (w, h) = crate::design_boards::frame_size(&html)
+            .with_context(|| format!("{}: the board frame states no width", entry.file()))?;
+        out.push(Board {
+            name: entry.name,
+            w,
+            h,
+        });
+    }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(out)
 }
@@ -62,7 +67,7 @@ fn select(
         let name = name.strip_suffix(".dc.html").unwrap_or(name);
         match all.iter().find(|b| b.name == name) {
             Some(board) => picked.push(board.clone()),
-            None => bail!("{name} is not a light board in canvas.json"),
+            None => bail!("{name} is not a light board in boards.json"),
         }
     }
     Ok(picked)
@@ -102,8 +107,13 @@ fn file_url(path: &Path) -> String {
 }
 
 /// A board's HTML with `<base>` pointing back at its directory, so `./tokens.css` still resolves
-/// from the staged copy, and `extra` just before `</head>`.
-fn staged(html: &str, dir: &Path, extra: &str) -> String {
+/// from the staged copy, `extra` just before `</head>`, and in dark `data-theme="dark"` on `<html>`.
+fn staged(html: &str, dir: &Path, extra: &str, dark: bool) -> String {
+    let html = if dark {
+        html.replacen("<html", "<html data-theme=\"dark\"", 1)
+    } else {
+        html.to_owned()
+    };
     let base = format!("<base href=\"{}/\">", file_url(dir));
     let html = match html.find("<head>") {
         Some(at) => format!("{}{base}{}", &html[..at + 6], &html[at + 6..]),
@@ -115,13 +125,13 @@ fn staged(html: &str, dir: &Path, extra: &str) -> String {
     }
 }
 
-fn stage(dir: &Path, stage_dir: &Path, board: &Board, extra: &str) -> Result<PathBuf> {
+fn stage(dir: &Path, stage_dir: &Path, board: &Board, extra: &str, dark: bool) -> Result<PathBuf> {
     let source = dir.join(format!("{}.dc.html", board.name));
     let html = std::fs::read_to_string(&source)
         .with_context(|| format!("reading {}", source.display()))?;
     let dir = std::fs::canonicalize(dir)?;
     let out = stage_dir.join(format!("{}.html", board.name));
-    std::fs::write(&out, staged(&html, &dir, extra))?;
+    std::fs::write(&out, staged(&html, &dir, extra, dark))?;
     Ok(out)
 }
 
@@ -196,30 +206,31 @@ fn parallel<T: Send>(boards: &[Board], work: impl Fn(&Board) -> T + Sync) -> Vec
         .collect()
 }
 
-/// Render boards at full height to `target/design-render/<Name>.png` and return the paths.
-/// With `only` empty, every light board except the Android ones.
+/// Render boards at full height to `target/design-render/<Name>.png` (`<Name>.dark.png` in
+/// dark) and return the paths. With `only` empty, every light board except the Android ones.
 ///
 /// # Errors
 /// No Chrome, an unknown name, or a board that does not render.
-pub fn render(root: &Path, only: &[String]) -> Result<Vec<PathBuf>> {
+pub fn render(root: &Path, only: &[String], dark: bool) -> Result<Vec<PathBuf>> {
     let dir = root.join(MOCKUPS);
     let boards = select(light_boards(&dir)?, only, |b| {
         !b.name.starts_with("Android")
     })?;
-    render_boards(&dir, &root.join(OUT), &boards)
+    render_boards(&dir, &root.join(OUT), &boards, dark)
 }
 
-fn render_boards(dir: &Path, out: &Path, boards: &[Board]) -> Result<Vec<PathBuf>> {
+fn render_boards(dir: &Path, out: &Path, boards: &[Board], dark: bool) -> Result<Vec<PathBuf>> {
     let chrome = chrome()?;
     let stage_dir = out.join(".stage");
     std::fs::create_dir_all(&stage_dir)?;
     let results = parallel(boards, |board| -> Result<PathBuf> {
         let css = format!(
             "<style>x-dc>:is(div,main):first-of-type,body>:is(div,main):first-of-type{{height:auto!important;min-height:{}px;overflow:visible!important}}</style>",
-            board.h
+            board.h.unwrap_or(0)
         );
-        let page = stage(dir, &stage_dir, board, &css)?;
-        let png = out.join(format!("{}.png", board.name));
+        let page = stage(dir, &stage_dir, board, &css, dark)?;
+        let suffix = if dark { ".dark" } else { "" };
+        let png = out.join(format!("{}{suffix}.png", board.name));
         let _ = std::fs::remove_file(&png);
         chrome_run(
             &chrome,
@@ -233,7 +244,10 @@ fn render_boards(dir: &Path, out: &Path, boards: &[Board]) -> Result<Vec<PathBuf
         )?;
         let bytes =
             std::fs::read(&png).with_context(|| format!("Chrome wrote no {}", png.display()))?;
-        std::fs::write(&png, trim(&bytes, board.h * SCALE, 16 * SCALE)?)?;
+        std::fs::write(
+            &png,
+            trim(&bytes, board.h.unwrap_or(0) * SCALE, 16 * SCALE)?,
+        )?;
         Ok(png)
     });
     let mut written = Vec::new();
@@ -317,8 +331,8 @@ fn check_boards(dir: &Path, out: &Path, boards: &[Board]) -> Result<Vec<(String,
     let script = format!("<script>{CHECK_JS}</script>");
     let mut list = Vec::new();
     for board in boards {
-        let page = stage(dir, &stage_dir, board, &script)?;
-        list.push(serde_json::json!({"name": board.name, "w": board.w, "h": board.h, "url": file_url(&page)}));
+        let page = stage(dir, &stage_dir, board, &script, false)?;
+        list.push(serde_json::json!({"name": board.name, "w": board.w, "h": board.viewport_h(), "url": file_url(&page)}));
     }
     let list = serde_json::to_string(&list)?.replace("</", "<\\/");
     let harness = stage_dir.join("harness.html");
@@ -329,7 +343,7 @@ fn check_boards(dir: &Path, out: &Path, boards: &[Board]) -> Result<Vec<(String,
         ),
     )?;
     let w = boards.iter().map(|b| b.w).max().unwrap_or(390);
-    let h = boards.iter().map(|b| b.h).max().unwrap_or(844);
+    let h = boards.iter().map(Board::viewport_h).max().unwrap_or(844);
     let budget = 30_000
         * u64::try_from(boards.len())
             .unwrap_or(u64::MAX / 30_000)
@@ -458,12 +472,18 @@ mod tests {
     #[test]
     fn a_staged_board_points_back_at_its_directory() {
         let html = "<html><head><link href=\"./tokens.css\"></head><body></body></html>";
-        let staged = staged(html, Path::new("/a b/mockups"), "<style>x</style>");
+        let staged = staged(html, Path::new("/a b/mockups"), "<style>x</style>", false);
         assert!(
             staged.contains("<head><base href=\"file:///a%20b/mockups/\">"),
             "{staged}"
         );
         assert!(staged.contains("<style>x</style></head>"), "{staged}");
+        assert!(!staged.contains("data-theme"), "{staged}");
+        let dark = super::staged(html, Path::new("/m"), "", true);
+        assert!(
+            dark.starts_with("<html data-theme=\"dark\"><head>"),
+            "{dark}"
+        );
     }
 
     #[test]
@@ -481,12 +501,12 @@ mod tests {
             Board {
                 name: "A".into(),
                 w: 390,
-                h: 844,
+                h: Some(844),
             },
             Board {
                 name: "AndroidA".into(),
                 w: 412,
-                h: 915,
+                h: Some(915),
             },
         ];
         let default = select(all.clone(), &[], |b| !b.name.starts_with("Android")).unwrap();
@@ -509,7 +529,7 @@ mod tests {
         Board {
             name: name.to_owned(),
             w: 390,
-            h: 844,
+            h: Some(844),
         }
     }
 
