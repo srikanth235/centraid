@@ -269,8 +269,19 @@ fn link_entities(
             push_unique(ent.clone(), false);
         }
     }
+    let health_topic_switch = !ordered_reference
+        && !["that", "this", "him", "her", "same"]
+            .iter()
+            .any(|word| contains_whole_phrase(&lower_text, word))
+        && (lower_text.contains("heart rate")
+            || lower_text.contains("resting heart")
+            || contains_whole_phrase(&lower_text, "rhr")
+            || contains_whole_phrase(&lower_text, "steps")
+            || contains_whole_phrase(&lower_text, "sleep")
+            || contains_whole_phrase(&lower_text, "slept"));
     if let Some(ent) = &state.focus_entity
         && !ent.deleted
+        && (!health_topic_switch || matches!(ent.kind.as_str(), "daily_figure" | "workout"))
     {
         push_unique(ent.clone(), false);
     }
@@ -288,8 +299,10 @@ fn link_entities(
     for hit in ceix_hits {
         push_unique(linked(hit), hit.exact);
     }
-    for ent in &state.salience_ring {
-        push_unique(ent.clone(), false);
+    if !health_topic_switch {
+        for ent in &state.salience_ring {
+            push_unique(ent.clone(), false);
+        }
     }
 
     merged.truncate(SALIENCE_RING_CAP);

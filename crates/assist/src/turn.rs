@@ -328,6 +328,75 @@ impl TurnEngine {
             .filter(|f| !f.deleted)
             .map(|f| format!("{}:{}:{}", f.handle, f.kind, f.title));
 
+        if ocr_lines.is_empty()
+            && vision.is_none()
+            && state.pending_proposal.is_none()
+            && let Some((first_q, second_q)) = split_compound_read(user_text)
+        {
+            let mut s1 = state.clone();
+            let mut s2 = state.clone();
+            let out1 = self.compile_turn(
+                model,
+                door,
+                &mut s1,
+                &first_q,
+                &[],
+                None,
+                tz,
+                cancel.clone(),
+                &mut |_| {},
+            )?;
+            let out2 = self.compile_turn(
+                model,
+                door,
+                &mut s2,
+                &second_q,
+                &[],
+                None,
+                tz,
+                cancel.clone(),
+                &mut |_| {},
+            )?;
+            if let (
+                TurnOutcome::Answered {
+                    text: t1,
+                    cards: c1,
+                    pending: None,
+                    ..
+                },
+                TurnOutcome::Answered {
+                    text: t2,
+                    cards: c2,
+                    pending: None,
+                    ..
+                },
+            ) = (out1, out2)
+            {
+                let mut cards = Vec::new();
+                for card in c1.into_iter().take(4).chain(c2.into_iter().take(2)) {
+                    if !cards.iter().any(|existing: &Card| existing.id == card.id) {
+                        cards.push(card);
+                    }
+                }
+                let combined = format!("{t1}\n\n{t2}");
+                if !cards.is_empty() {
+                    on_event(TurnEvent::Cards(cards.clone()));
+                }
+                on_event(TurnEvent::Token(combined.clone()));
+                let outcome = TurnOutcome::Answered {
+                    text: combined,
+                    cards,
+                    chips: Vec::new(),
+                    guide: None,
+                    pending: None,
+                };
+                trace.guard_status = Some("compound_read_split".to_owned());
+                finalize_trace(&mut trace, &outcome, None);
+                record_trace(state, trace);
+                return Ok(outcome);
+            }
+        }
+
         if is_pagination_followup(user_text)
             && let Some(set) = active_page_set(state)
         {
@@ -350,8 +419,91 @@ impl TurnEngine {
             record_trace(state, trace);
             return Ok(outcome);
         }
+
+        if ocr_lines.is_empty()
+            && vision.is_none()
+            && state.pending_proposal.is_none()
+            && is_date_only_followup(user_text, &grounded)
+            && let Some(prev) = state.last_query.clone()
+            && let Some(date_val) = grounded
+                .values
+                .iter()
+                .find(|v| v.kind == crate::ground::ValueKind::Date)
+        {
+            let date_key = prev
+                .filters
+                .keys()
+                .find(|k| is_date_filter_key(k))
+                .cloned()
+                .unwrap_or_else(|| default_date_filter_key(&prev.kind).to_owned());
+            let mut filters = BTreeMap::new();
+            filters.insert(date_key, SlotValue::Text(date_val.normalized.clone()));
+            carry_forward_non_date_filters(&mut filters, &prev.filters);
+            let query = QueryCall {
+                kind: prev.kind.clone(),
+                within: None,
+                exclude: Vec::new(),
+                filters,
+                aggregate: None,
+                page: None,
+            };
+            trace.guard_status = Some("date_only_followup".to_owned());
+            let outcome = if let Some(agg) = prev.aggregate.clone() {
+                match door.execute_scoped_query(&query, state, tz) {
+                    Ok(res) => {
+                        let set_handle = Handle::Set(state.register_working_set(res.working_set));
+                        let mut agg_filters = BTreeMap::new();
+                        if let Some(ref field) = prev.agg_field {
+                            agg_filters.insert("field".to_owned(), SlotValue::Enum(field.clone()));
+                        }
+                        let agg_query = QueryCall {
+                            kind: "aggregate".to_owned(),
+                            within: Some(set_handle),
+                            exclude: Vec::new(),
+                            filters: agg_filters,
+                            aggregate: Some(agg.clone()),
+                            page: None,
+                        };
+                        let out = self.run_query(&agg_query, door, state, tz, on_event);
+                        if matches!(&out, TurnOutcome::Answered { .. }) {
+                            state.last_query = Some(snapshot_query(
+                                &query,
+                                &query.kind,
+                                Some(agg),
+                                prev.agg_field.clone(),
+                            ));
+                        }
+                        out
+                    }
+                    Err(detail) => TurnOutcome::Refused {
+                        reason: "query_failed".to_owned(),
+                        detail,
+                    },
+                }
+            } else {
+                let out = self.run_query(&query, door, state, tz, on_event);
+                if matches!(&out, TurnOutcome::Answered { .. }) {
+                    state.last_query = Some(snapshot_query(&query, &query.kind, None, None));
+                }
+                out
+            };
+            finalize_trace(&mut trace, &outcome, None);
+            record_trace(state, trace);
+            return Ok(outcome);
+        }
         state.set_visible_entities(grounded.entities.clone());
-        let grammar = compile_provenance_gbnf_with_state(&grounded, &self.catalog, state);
+        let isolated_health_state = (is_explicit_health_topic_switch(user_text)
+            && state
+                .last_query
+                .as_ref()
+                .is_some_and(|q| !matches!(q.kind.as_str(), "daily_figure" | "workout")))
+        .then(|| SessionState {
+            scope_app: state.scope_app.clone(),
+            turn_count: state.turn_count,
+            ..SessionState::default()
+        });
+        let router_state = isolated_health_state.as_ref().unwrap_or(state);
+        let grammar = compile_provenance_gbnf_with_state(&grounded, &self.catalog, router_state);
         let lora_mode = if model.has_adapter() {
             LoraMode::On
         } else {
@@ -359,7 +511,11 @@ impl TurnEngine {
         };
         let request = GenerateRequest {
             static_prefix: static_system_prefix().to_owned(),
-            dynamic_prompt: grounded.render_for_input(state, &self.catalog, vision.is_some()),
+            dynamic_prompt: grounded.render_for_input(
+                router_state,
+                &self.catalog,
+                vision.is_some(),
+            ),
             gbnf_grammar: Some(grammar),
             lora_mode,
             kv_cartridge: model.cartridge_key(static_system_prefix(), lora_mode),
@@ -784,6 +940,7 @@ impl TurnEngine {
                         calls[0].slots.entry(k.clone()).or_insert_with(|| v.clone());
                     }
                 }
+                complete_event_interval_ends(&mut calls, grounded);
                 let expanded = match self
                     .expand_nested_finds(calls, user_text, grounded, door, state, tz)
                 {
@@ -1331,8 +1488,12 @@ impl TurnEngine {
                     } else {
                         TargetScope::Single
                     };
+                    let untargeted = inner.filters.is_empty()
+                        || (inner.filters.len() == 1
+                            && inner.filters.contains_key("status")
+                            && is_pronoun_only_delete(user_text));
                     if is_destructive
-                        && inner.filters.is_empty()
+                        && untargeted
                         && inner.within.is_none()
                         && scope != TargetScope::All
                     {
@@ -1579,7 +1740,7 @@ impl TurnEngine {
     ) -> Result<TurnOutcome, ModelError> {
         const GROUNDED_CHAT_PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist. Answer the member concisely using only the supplied vault records or image. Include concrete details such as times, end times, locations, numbers, and unchecked items when present, and never invent extra lists or facts not in the records. For availability or schedule questions, check start and end times carefully for overlaps and answer yes or no first, citing any conflicting events. If a requested detail is not in the supplied facts, say so briefly.\n<|im_end|>\n";
         const COMPOSE_CHAT_PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist. When the member asks you to draft, compose, rewrite, or translate text, produce the requested text directly and ready to use. Never ask the member to write or supply the message themselves, never claim you saved or sent it, and answer concisely with no preamble unless asked.\n<|im_end|>\n";
-        const OPEN_CHAT_PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist, a helpful, concise on-device assistant. Answer general questions, explain concepts, or tell harmless jokes directly and naturally. You work offline on this phone (Calendar, Reminders, Notes, Documents, People, Photos, Money, and Health) and have no live internet access for current weather, news, or prices.\n<|im_end|>\n";
+        const OPEN_CHAT_PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist, a helpful, concise on-device assistant. Answer general questions, explain concepts, translate text, draft messages, or tell harmless jokes directly and naturally. When asked what you can help with, give one brief, non-repetitive list of your on-device vault apps (Calendar, Reminders, Notes, Documents, People, Photos, Money, and Health) and note that you work offline without sending external messages or uploading files. You have no live internet access for current weather, news, or prices, so never invent live forecasts or ask for dates or locations to look them up.\n<|im_end|>\n";
         if chat_call.source.is_none()
             && vision.is_none()
             && ocr.is_empty()
@@ -1595,12 +1756,15 @@ impl TurnEngine {
             });
         }
         let mut dynamic = String::new();
-        for turn in &state.recent_turns {
-            dynamic.push_str("<|im_start|>user\n");
-            dynamic.push_str(&escape::vault_text(&turn.user));
-            dynamic.push_str("<|im_end|>\n<|im_start|>assistant\n");
-            dynamic.push_str(&escape::vault_text(&turn.assistant));
-            dynamic.push_str("<|im_end|>\n");
+        let include_history = chat_call.source.is_some() || !is_standalone_open_chat(user_text);
+        if include_history {
+            for turn in &state.recent_turns {
+                dynamic.push_str("<|im_start|>user\n");
+                dynamic.push_str(&escape::vault_text(&turn.user));
+                dynamic.push_str("<|im_end|>\n<|im_start|>assistant\n");
+                dynamic.push_str(&escape::vault_text(&turn.assistant));
+                dynamic.push_str("<|im_end|>\n");
+            }
         }
         dynamic.push_str("<|im_start|>user\n");
         let has_vision = vision.is_some();
@@ -2584,6 +2748,173 @@ fn carry_forward_non_date_filters(
     }
 }
 
+fn default_date_filter_key(kind: &str) -> &'static str {
+    match kind {
+        "event" | "workout" => "start",
+        "task" => "due",
+        "transaction" => "posted",
+        "daily_figure" => "day",
+        "photo" => "taken",
+        "budget" => "month",
+        _ => "created",
+    }
+}
+
+fn complete_event_interval_ends(calls: &mut [ActCall], grounded: &GroundedTurn) {
+    let date_vals: Vec<&crate::ground::ExtractedValue> = grounded
+        .values
+        .iter()
+        .filter(|v| v.kind == crate::ground::ValueKind::Date)
+        .collect();
+    if date_vals.len() < 2 {
+        return;
+    }
+    let first = &date_vals[0];
+    let second = &date_vals[1];
+    if first.normalized.len() < 16
+        || second.normalized.len() < 16
+        || first.normalized.as_bytes()[10] != b'T'
+        || second.normalized.as_bytes()[10] != b'T'
+        || first.normalized[..10] != second.normalized[..10]
+        || second.normalized <= first.normalized
+    {
+        return;
+    }
+    for call in calls {
+        if call.op == "event.propose"
+            && !call.slots.contains_key("ends")
+            && matches!(
+                call.slots.get("starts"),
+                Some(SlotValue::Handle(Handle::Date(h))) if h == &first.handle
+            )
+        {
+            call.slots.insert(
+                "ends".to_owned(),
+                SlotValue::Handle(Handle::Date(second.handle.clone())),
+            );
+        }
+    }
+}
+
+fn is_pronoun_only_delete(user_text: &str) -> bool {
+    let words = normalized_words(user_text);
+    !words.is_empty()
+        && words.len() <= 5
+        && words.iter().all(|w| {
+            matches!(
+                w.as_str(),
+                "delete"
+                    | "remove"
+                    | "trash"
+                    | "cancel"
+                    | "erase"
+                    | "drop"
+                    | "it"
+                    | "that"
+                    | "this"
+                    | "them"
+                    | "those"
+                    | "one"
+                    | "please"
+                    | "now"
+                    | "just"
+            )
+        })
+}
+
+fn is_explicit_health_topic_switch(user_text: &str) -> bool {
+    let lower = user_text.to_lowercase();
+    let has_anaphora = ["that", "this", "it", "them", "those", "him", "her", "same"]
+        .iter()
+        .any(|w| crate::ground::contains_whole_phrase(&lower, w));
+    if has_anaphora {
+        return false;
+    }
+    lower.contains("heart rate")
+        || lower.contains("resting heart")
+        || crate::ground::contains_whole_phrase(&lower, "rhr")
+        || crate::ground::contains_whole_phrase(&lower, "steps")
+        || crate::ground::contains_whole_phrase(&lower, "sleep")
+        || crate::ground::contains_whole_phrase(&lower, "slept")
+}
+
+fn is_standalone_open_chat(user_text: &str) -> bool {
+    let lower = user_text.to_lowercase();
+    let has_anaphora = [
+        "that", "this", "it", "them", "those", "earlier", "above", "again", "instead",
+    ]
+    .iter()
+    .any(|w| crate::ground::contains_whole_phrase(&lower, w));
+    if has_anaphora {
+        return false;
+    }
+    lower.contains("joke")
+        || lower.contains("help me with")
+        || lower.contains("what can you do")
+        || lower.contains("weather")
+}
+
+fn clause_domain_tag(clause: &str) -> Option<&'static str> {
+    let words = normalized_words(clause);
+    if words.len() < 3 {
+        return None;
+    }
+    let has_read_cue = words.iter().any(|w| {
+        matches!(
+            w.as_str(),
+            "what" | "whats" | "how" | "show" | "list" | "when" | "where" | "which" | "am" | "do"
+        )
+    });
+    if !has_read_cue {
+        return None;
+    }
+    if words.iter().any(|w| {
+        matches!(
+            w.as_str(),
+            "steps" | "sleep" | "slept" | "heart" | "resting" | "rhr" | "calories" | "weight"
+        )
+    }) {
+        return Some("health");
+    }
+    if words.iter().any(|w| {
+        matches!(
+            w.as_str(),
+            "due" | "overdue" | "task" | "tasks" | "reminder" | "reminders"
+        )
+    }) {
+        return Some("tasks");
+    }
+    if words.iter().any(|w| {
+        matches!(
+            w.as_str(),
+            "calendar" | "meeting" | "meetings" | "event" | "events" | "schedule"
+        )
+    }) {
+        return Some("calendar");
+    }
+    if words
+        .iter()
+        .any(|w| matches!(w.as_str(), "spend" | "spent" | "budget" | "transactions"))
+    {
+        return Some("money");
+    }
+    None
+}
+
+fn split_compound_read(user_text: &str) -> Option<(String, String)> {
+    let lower = user_text.to_lowercase();
+    let sep = " and ";
+    let pos = lower.find(sep)?;
+    let first = user_text[..pos].trim().trim_end_matches([',', ';']);
+    let second = user_text[pos + sep.len()..].trim();
+    let d1 = clause_domain_tag(first)?;
+    let d2 = clause_domain_tag(second)?;
+    if d1 == d2 {
+        return None;
+    }
+    Some((first.to_owned(), second.to_owned()))
+}
+
 fn is_date_only_followup(user_text: &str, grounded: &GroundedTurn) -> bool {
     let date_values: Vec<&str> = grounded
         .values
@@ -3353,8 +3684,33 @@ mod tests {
             ir: "do(entity.trash(id=find(task, status=open)))".to_owned(),
         };
         let door = MultiMatchDoor;
+        let mut bare_state = SessionState::default();
+        let bare_out = TurnEngine::compiled()
+            .run_turn(
+                &model,
+                &door,
+                &mut bare_state,
+                "Delete it",
+                &[],
+                None,
+                "UTC",
+                CancelFlag::new(),
+                &mut |_| {},
+            )
+            .expect("turn runs");
+        assert!(
+            matches!(
+                bare_out,
+                TurnOutcome::Answered {
+                    pending: None,
+                    ref chips,
+                    ref text,
+                    ..
+                } if chips.is_empty() && text.contains("Which item")
+            ),
+            "context-free Delete it must not surface unrelated choices: {bare_out:?}"
+        );
         for request in [
-            "Delete it",
             "Delete the reminder that repeats every Monday",
             "Delete the reminder to call all contacts",
             "Delete my all-day reminder",

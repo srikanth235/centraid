@@ -333,6 +333,15 @@ pub fn compile_provenance_gbnf_with_state(
     } else {
         rules.push("text-val ::= quoted-str".to_owned());
     }
+    if handles.allow_recurrence {
+        rules.push(
+            "rrule-day ::= \"MO\" | \"TU\" | \"WE\" | \"TH\" | \"FR\" | \"SA\" | \"SU\"".to_owned(),
+        );
+        rules.push(
+            "rrule-val ::= \"\\\"FREQ=\" (\"DAILY\" | \"WEEKLY\" | \"MONTHLY\" | \"YEARLY\") (\";\" (\"INTERVAL=\" [1-9] [0-9]* | \"BYDAY=\" rrule-day (\",\" rrule-day)* | \"COUNT=\" [1-9] [0-9]* | \"UNTIL=\" [0-9]+))* \"\\\"\""
+                .to_owned(),
+        );
+    }
     rules.push("bool-val ::= \"true\" | \"false\"".to_owned());
     rules.push("quoted-str ::= \"\\\"\" [^\"\\\\\\n]* \"\\\"\"".to_owned());
 
@@ -359,6 +368,41 @@ struct LiveHandles {
     ambiguous: Vec<(String, Vec<String>)>,
     sets: Vec<String>,
     has_reply: bool,
+    allow_recurrence: bool,
+}
+
+fn has_recurrence_cue(text: &str) -> bool {
+    if text.trim().is_empty() {
+        return true;
+    }
+    text.split(|c: char| !c.is_alphanumeric()).any(|raw| {
+        matches!(
+            raw.to_ascii_lowercase().as_str(),
+            "every"
+                | "daily"
+                | "weekly"
+                | "monthly"
+                | "yearly"
+                | "annually"
+                | "biweekly"
+                | "fortnightly"
+                | "repeat"
+                | "repeats"
+                | "repeating"
+                | "recurring"
+                | "recurrence"
+                | "weekdays"
+                | "weekends"
+                | "mondays"
+                | "tuesdays"
+                | "wednesdays"
+                | "thursdays"
+                | "fridays"
+                | "saturdays"
+                | "sundays"
+                | "rrule"
+        )
+    })
 }
 
 impl LiveHandles {
@@ -410,6 +454,11 @@ impl LiveHandles {
             .iter()
             .map(|s| s.handle.clone())
             .collect();
+        let pending_has_rule = state
+            .pending_calls()
+            .into_iter()
+            .flatten()
+            .any(|c| c.slots.contains_key("rule"));
 
         Self {
             money,
@@ -421,6 +470,7 @@ impl LiveHandles {
             ambiguous,
             sets,
             has_reply: state.last_reply.is_some(),
+            allow_recurrence: pending_has_rule || has_recurrence_cue(&grounded.user_text),
         }
     }
 
@@ -750,6 +800,12 @@ fn field_value_gbnf(
             }
         }
         FieldType::Bool => Some("bool-val".to_owned()),
+        FieldType::Text
+            if field.name == "rule"
+                && matches!(op_or_kind.split('.').next(), Some("task" | "event")) =>
+        {
+            handles.allow_recurrence.then(|| "rrule-val".to_owned())
+        }
         FieldType::Text => Some("text-val".to_owned()),
         FieldType::Enum(values) => enums.rule_for(values),
     }

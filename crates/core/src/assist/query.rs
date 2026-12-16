@@ -218,6 +218,120 @@ struct Hit {
     card: Card,
 }
 
+fn within_one_edit(a: &str, b: &str) -> bool {
+    let ab = a.as_bytes();
+    let bb = b.as_bytes();
+    if ab.len() < 4 || bb.len() < 4 || ab[0] != bb[0] {
+        return false;
+    }
+    let diff = ab.len().abs_diff(bb.len());
+    if diff > 1 {
+        return false;
+    }
+    let (mut i, mut j, mut edits) = (0usize, 0usize, 0usize);
+    while i < ab.len() && j < bb.len() {
+        if ab[i] == bb[j] {
+            i += 1;
+            j += 1;
+        } else {
+            edits += 1;
+            if edits > 1 {
+                return false;
+            }
+            if ab.len() == bb.len() {
+                if i + 1 < ab.len() && ab[i + 1] == bb[j] && ab[i] == bb[j + 1] {
+                    i += 2;
+                    j += 2;
+                } else {
+                    i += 1;
+                    j += 1;
+                }
+            } else if ab.len() > bb.len() {
+                i += 1;
+            } else {
+                j += 1;
+            }
+        }
+    }
+    if i < ab.len() || j < bb.len() {
+        edits += 1;
+    }
+    edits == 1
+}
+
+fn typo_fallback_query(
+    conn: &Connection,
+    q: &QueryCall,
+    state: &SessionState,
+    tz: &str,
+    now_ms: i64,
+) -> Result<Option<QueryResult>, String> {
+    if q.aggregate.is_some() || q.within.is_some() || !matches!(q.page, None | Some(0)) {
+        return Ok(None);
+    }
+    let Some(SlotValue::Text(raw_q)) = q.filters.get("query") else {
+        return Ok(None);
+    };
+    let Ok(kind) = catalog(&q.kind) else {
+        return Ok(None);
+    };
+    let normalized = compile::normalize_query_text(kind, raw_q).to_ascii_lowercase();
+    if normalized.contains(char::is_whitespace) || !normalized.is_ascii() || normalized.len() < 4 {
+        return Ok(None);
+    }
+    let mut probe = q.clone();
+    probe.filters.remove("query");
+    probe.page = Some(0);
+    let Ok(broad) = query_rows(conn, &probe, state, tz, now_ms) else {
+        return Ok(None);
+    };
+    let mut matched_word: Option<String> = None;
+    let check_title = |title: &str| -> Option<String> {
+        for word in title
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|w| w.len() >= 4)
+        {
+            let lw = word.to_ascii_lowercase();
+            if within_one_edit(&normalized, &lw) {
+                return Some(lw);
+            }
+        }
+        None
+    };
+    for card in &broad.cards {
+        if let Some(lw) = check_title(&card.title) {
+            matched_word = Some(lw);
+            break;
+        }
+    }
+    if matched_word.is_none() {
+        for id in broad
+            .working_set
+            .entity_ids
+            .iter()
+            .skip(broad.cards.len())
+            .take(58)
+        {
+            if let Ok(id_str) = centraid_vault::id::format_id_bytes(id)
+                && let Ok(Some(card)) = trusted_card(conn, &q.kind, &id_str)
+                && let Some(lw) = check_title(&card.title)
+            {
+                matched_word = Some(lw);
+                break;
+            }
+        }
+    }
+    let Some(corrected) = matched_word else {
+        return Ok(None);
+    };
+    let mut retry = q.clone();
+    retry
+        .filters
+        .insert("query".to_owned(), SlotValue::Text(corrected));
+    let res = query_rows(conn, &retry, state, tz, now_ms)?;
+    Ok((res.working_set.total_count > 0).then_some(res))
+}
+
 pub(super) fn run(
     conn: &Connection,
     q: &QueryCall,
@@ -226,10 +340,21 @@ pub(super) fn run(
     now_ms: i64,
 ) -> Result<QueryResult, String> {
     if !conn.is_autocommit() {
-        return query_rows(conn, q, state, tz, now_ms);
+        let result = query_rows(conn, q, state, tz, now_ms)?;
+        if result.working_set.total_count == 0
+            && let Some(fallback) = typo_fallback_query(conn, q, state, tz, now_ms)?
+        {
+            return Ok(fallback);
+        }
+        return Ok(result);
     }
     let transaction = conn.unchecked_transaction().map_err(|e| e.to_string())?;
-    let result = query_rows(&transaction, q, state, tz, now_ms)?;
+    let mut result = query_rows(&transaction, q, state, tz, now_ms)?;
+    if result.working_set.total_count == 0
+        && let Some(fallback) = typo_fallback_query(&transaction, q, state, tz, now_ms)?
+    {
+        result = fallback;
+    }
     transaction.commit().map_err(|e| e.to_string())?;
     Ok(result)
 }
@@ -1028,6 +1153,67 @@ pub(super) fn ground(
             "week",
             "month",
             "year",
+            "due",
+            "overdue",
+            "open",
+            "done",
+            "completed",
+            "cancelled",
+            "canceled",
+            "free",
+            "busy",
+            "spent",
+            "paid",
+            "schedule",
+            "book",
+            "remind",
+            "remember",
+            "steps",
+            "sleep",
+            "slept",
+            "resting",
+            "heart",
+            "rate",
+            "weight",
+            "monday",
+            "tuesday",
+            "wednesday",
+            "thursday",
+            "friday",
+            "saturday",
+            "sunday",
+            "mon",
+            "tue",
+            "wed",
+            "thu",
+            "fri",
+            "sat",
+            "sun",
+            "january",
+            "february",
+            "march",
+            "april",
+            "may",
+            "june",
+            "july",
+            "august",
+            "september",
+            "october",
+            "november",
+            "december",
+            "jan",
+            "feb",
+            "mar",
+            "apr",
+            "jun",
+            "jul",
+            "aug",
+            "sep",
+            "sept",
+            "oct",
+            "nov",
+            "dec",
+            "kal",
         ];
         let raw_words: Vec<String> = centraid_ontology::text::search_words(text)
             .into_iter()

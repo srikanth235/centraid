@@ -663,6 +663,38 @@ fn display_slot_value(val: &SlotValue, state: &SessionState) -> String {
     }
 }
 
+fn human_kind_label(kind: &str) -> &'static str {
+    match kind {
+        "task" => "Reminder",
+        "list" | "task_list" => "List",
+        "note" => "Note",
+        "event" => "Event",
+        "document" => "Document",
+        "person" => "Person",
+        "place" => "Place",
+        "photo" => "Photo",
+        "account" => "Account",
+        "transaction" | "txn" => "Transaction",
+        "category" => "Category",
+        _ => "Item",
+    }
+}
+
+fn ambiguous_candidates<'a>(
+    amb_handle: &str,
+    kind: &str,
+    field_name: &str,
+    grounded: Option<&'a GroundedTurn>,
+) -> Option<(&'a str, Vec<&'a crate::state::EntityHandle>)> {
+    let group = grounded.and_then(|g| g.ambiguous.iter().find(|a| a.handle == amb_handle))?;
+    let cands = group
+        .candidates
+        .iter()
+        .filter(|cand| !cand.deleted && reference_accepts(kind, field_name, &cand.kind))
+        .collect();
+    Some((group.surface.as_str(), cands))
+}
+
 fn ambiguous_prompt_and_options(
     step_idx: usize,
     field_name: &str,
@@ -675,24 +707,33 @@ fn ambiguous_prompt_and_options(
         Some(idx) => format!("{step_idx}:{field_name}[{idx}]"),
         None => format!("{step_idx}:{field_name}"),
     };
-    if let Some(group) = grounded.and_then(|g| g.ambiguous.iter().find(|a| a.handle == amb_handle))
-    {
-        let opts = group
-            .candidates
+    if let Some((surface, cands)) = ambiguous_candidates(amb_handle, kind, field_name, grounded) {
+        let opts = cands
             .iter()
-            .filter(|cand| !cand.deleted && reference_accepts(kind, field_name, &cand.kind))
-            .map(|cand| ProposalOption {
-                id: match list_idx {
-                    Some(idx) => {
-                        format!("resolve_{step_idx}_{field_name}_{idx}_{}", cand.entity_id)
-                    }
-                    None => format!("resolve_{step_idx}_{field_name}_{}", cand.entity_id),
-                },
-                label: cand.title.clone(),
-                value: format!("{slot_key}=entity:{}", cand.entity_id),
+            .map(|cand| {
+                let duplicate_title = cands
+                    .iter()
+                    .filter(|other| other.title.eq_ignore_ascii_case(&cand.title))
+                    .count()
+                    > 1;
+                let label = if duplicate_title && !cand.kind.is_empty() {
+                    format!("{} ({})", cand.title, human_kind_label(&cand.kind))
+                } else {
+                    cand.title.clone()
+                };
+                ProposalOption {
+                    id: match list_idx {
+                        Some(idx) => {
+                            format!("resolve_{step_idx}_{field_name}_{idx}_{}", cand.entity_id)
+                        }
+                        None => format!("resolve_{step_idx}_{field_name}_{}", cand.entity_id),
+                    },
+                    label,
+                    value: format!("{slot_key}=entity:{}", cand.entity_id),
+                }
             })
             .collect();
-        (format!("Which {} did you mean?", group.surface), opts)
+        (format!("Which {surface} did you mean?"), opts)
     } else {
         (slot_prompt(kind, field_name).to_owned(), Vec::new())
     }
@@ -740,6 +781,24 @@ pub fn resolve_partial_ir(
         for (key, val) in &call.slots {
             match val {
                 SlotValue::Handle(Handle::Ambiguous(amb_handle)) => {
+                    if matches!(
+                        key.as_str(),
+                        "parent_id"
+                            | "list_id"
+                            | "calendar_id"
+                            | "notebook_id"
+                            | "folder_id"
+                            | "album_id"
+                    ) && let Some((_, cands)) =
+                        ambiguous_candidates(amb_handle, kind, key, Some(grounded))
+                        && cands.len() == 1
+                    {
+                        new_slots.insert(
+                            key.clone(),
+                            SlotValue::Handle(Handle::Entity(cands[0].entity_id.clone())),
+                        );
+                        continue;
+                    }
                     missing_slots.push(format!("{step_idx}:{key}"));
                     let (q, opts) = ambiguous_prompt_and_options(
                         step_idx,
@@ -749,7 +808,9 @@ pub fn resolve_partial_ir(
                         kind,
                         Some(grounded),
                     );
-                    question_parts.push(q);
+                    if !question_parts.contains(&q) {
+                        question_parts.push(q);
+                    }
                     for opt in opts {
                         chips.push(Chip {
                             id: opt.id,

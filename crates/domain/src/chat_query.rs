@@ -466,8 +466,21 @@ pub fn normalize_query_text(kind: &ChatKind, raw: &str) -> String {
                     "doc" | "docs" | "document" | "documents"
                 )
             }
-            "event" => matches!(last_lower.as_str(), "event" | "events"),
-            "task" => matches!(last_lower.as_str(), "task" | "tasks"),
+            "event" => matches!(
+                last_lower.as_str(),
+                "event"
+                    | "events"
+                    | "appt"
+                    | "appts"
+                    | "appointment"
+                    | "appointments"
+                    | "meeting"
+                    | "meetings"
+            ),
+            "task" => matches!(
+                last_lower.as_str(),
+                "task" | "tasks" | "reminder" | "reminders"
+            ),
             _ => false,
         };
         if strip {
@@ -653,6 +666,22 @@ fn predicate_sql(
             }
             continue;
         }
+        if f.ty == "text" && matches!(base_name, "query" | "text") {
+            let normalized = normalize_query_text(kind, mapped);
+            let tokens: Vec<&str> = normalized.split_whitespace().take(4).collect();
+            if tokens.len() >= 2 {
+                let mut parts = Vec::with_capacity(tokens.len());
+                for tok in tokens {
+                    let p = bind(values, Bind::Text(tok.to_owned()));
+                    parts.push(format!("instr(lower({expr}),lower({p}))>0"));
+                }
+                clauses.push(format!("({})", parts.join(" AND ")));
+                continue;
+            }
+            let p = bind(values, Bind::Text(normalized));
+            clauses.push(format!("instr(lower({expr}),lower({p}))>0"));
+            continue;
+        }
         let arg = match f.ty {
             "number" => Bind::Real(
                 mapped
@@ -673,13 +702,7 @@ fn predicate_sql(
                 clauses.push(format!("{currency}={code_bind}"));
                 Bind::Int(minor_value(number, crate::money::minor_units(code))?)
             }
-            _ => {
-                if matches!(base_name, "query" | "text") {
-                    Bind::Text(normalize_query_text(kind, mapped))
-                } else {
-                    Bind::Text(mapped.into())
-                }
-            }
+            _ => Bind::Text(mapped.into()),
         };
         let p = bind(values, arg);
         let op = match cmp {

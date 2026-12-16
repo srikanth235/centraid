@@ -457,6 +457,7 @@ fn find_dates_and_times(
         ("this evening", 0i64),
         ("tomorrow", 1i64),
         ("tmrw", 1i64),
+        ("kal", 1i64),
         ("tonight", 0i64),
         ("yesterday", -1i64),
         ("today", 0i64),
