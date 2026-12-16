@@ -51,6 +51,8 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
+import dev.centraid.android.session.AppSession
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -1014,6 +1016,14 @@ internal fun RoomFilterSlot(
     var open by remember { mutableStateOf(false) }
     var sheetOpen by remember { mutableStateOf(false) }
     val opensSheetItself = filter.filters != null && filter.menu?.sections.isNullOrEmpty()
+    LaunchedEffect(Unit) {
+        AppSession.devShell.collect { name ->
+            if (name == "shell:filter") {
+                AppSession.devShell.value = null
+                if (opensSheetItself) sheetOpen = true else open = true
+            }
+        }
+    }
     Box(modifier) {
         Box(
             Modifier
@@ -1142,6 +1152,15 @@ internal fun RoomBandSlot(
         band.more != null -> ({ moreOpen = true })
         band.more_selector_id.isNotEmpty() -> ({ onTap(band.more_selector_id) })
         else -> null
+    }
+    val latestMore by rememberUpdatedState(onMore)
+    LaunchedEffect(Unit) {
+        AppSession.devShell.collect { name ->
+            if (name == "shell:more" && latestMore != null) {
+                AppSession.devShell.value = null
+                latestMore?.invoke()
+            }
+        }
     }
     CompositionLocalProvider(LocalBandSearchKey provides searchKey) {
         AppBand(

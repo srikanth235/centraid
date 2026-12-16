@@ -158,6 +158,9 @@ public class MainActivity : FragmentActivity() {
         if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             intent?.getStringExtra(DEBUG_FACTS_EXTRA)?.let { dev.centraid.android.kit.ChatDeviceFacts.debugText = it }
             intent?.getStringExtra(UI_TEST_RUN_EXTRA)?.let { AppSession.uiTestRun = it }
+            intent?.getStringExtra(DEV_ROOM_EXTRA)?.let { AppSession.devRoom = it }
+            AppSession.devEvents = intent?.getStringExtra(DEV_EVENTS_EXTRA).orEmpty()
+                .split(',').map(String::trim).filter(String::isNotEmpty)
             intent?.getStringExtra(MOCK_MODEL_EXTRA)?.let { android.system.Os.setenv("CENTRAID_MOCK_MODEL", it, true) }
             intent?.getStringExtra(MOCK_MODEL_PACE_EXTRA)?.let { android.system.Os.setenv("CENTRAID_MOCK_MODEL_PACE_MS", it, true) }
         }
@@ -262,6 +265,8 @@ public class MainActivity : FragmentActivity() {
         /** The launch extra a debug build reads its demo seed from. */
         const val DEV_SEED_EXTRA: String = "dev.centraid.DEV_SEED"
         const val UI_TEST_RUN_EXTRA: String = "centraidUiTestRun"
+        const val DEV_ROOM_EXTRA: String = "dev.centraid.DEV_ROOM"
+        const val DEV_EVENTS_EXTRA: String = "dev.centraid.DEV_EVENTS"
 
         /** The launch extra a debug build reads the chat's device facts from (`ChatDeviceFacts.debugText`). */
         const val DEBUG_FACTS_EXTRA: String = "dev.centraid.DEBUG_FACTS"

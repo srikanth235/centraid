@@ -229,6 +229,12 @@ final class RoomStore: ObservableObject {
                 if change.table == "shelf" || change.table == "vault" {
                     await self?.observeStoreAccess()
                 }
+                #if DEBUG
+                if change.table == "shelf", let self {
+                    self.devShelfBound = true
+                    self.resumeStateWaiters()
+                }
+                #endif
                 if change.table == "vault", let self {
                     self.clearWidgetSnapshots()
                     await Notifications.launch(core: self.core)
@@ -246,8 +252,74 @@ final class RoomStore: ObservableObject {
         let deepLinks = pendingDeepLinks
         pendingDeepLinks.removeAll()
         for link in deepLinks { await open(deepLink: link.url, ownerVaultId: link.ownerVaultId) }
+        #if DEBUG
+        if let key = ProcessInfo.processInfo.environment["CENTRAID_DEV_ROOM"], !key.isEmpty {
+            let events = (ProcessInfo.processInfo.environment["CENTRAID_DEV_EVENTS"] ?? "")
+                .split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            Task { await launchDevRoom(key: key, events: events) }
+        }
+        #endif
         await drainShareInbox()
     }
+
+    #if DEBUG
+    private var stateWaiters: [CheckedContinuation<Void, Never>] = []
+
+    private func resumeStateWaiters() {
+        let waiting = stateWaiters
+        stateWaiters.removeAll()
+        waiting.forEach { $0.resume() }
+    }
+
+    private var presentedRoom: Centraid_Core_V1_RoomShown? {
+        sheet ?? stage ?? drawer ?? topRoom
+    }
+
+    private func settled() async {
+        while true {
+            if let shown = presentedRoom, case .loading? = shown.room.state {
+                await withCheckedContinuation { stateWaiters.append($0) }
+            } else if presentedRoom != nil {
+                return
+            } else {
+                await withCheckedContinuation { stateWaiters.append($0) }
+            }
+        }
+    }
+
+    private var devShelfBound = false
+
+    /// `shell:more` and `shell:filter` reach the controls the shell draws itself, through the code a tap on them
+    /// runs: the view that owns the control takes the request, whenever it appears.
+    private func postShellEvent(_ name: String) async {
+        DevShell.shared.pending = name
+        for await pending in DevShell.shared.$pending.values where pending == nil { break }
+    }
+
+    /// The core rebuilds Home once the shelf binds the vault, which replaces anything pushed
+    /// before it: the shelf's first change is awaited, Home is rooted again, and then the room opens.
+    private func launchDevRoom(key: String, events: [String]) async {
+        while !devShelfBound { await withCheckedContinuation { stateWaiters.append($0) } }
+        await open(key: "home", tab: RustScreens.homeTab, root: true)
+        if key != "home" { await open(key: key) }
+        await settled()
+        if key != "home", presentedRoom.map({ $0.room.key == "home" || $0.room.key == "welcome" }) ?? true {
+            FileHandle.standardOutput.write(Data("centraid-dev-refused\n".utf8))
+        }
+        for id in events {
+            if id.hasPrefix("shell:") {
+                await postShellEvent(id)
+                continue
+            }
+            guard let target = presentedRoom else { break }
+            var tap = Centraid_Core_V1_RoomTap()
+            tap.selectorID = String(id.drop(while: { $0 == "#" }))
+            await sendRoomRequest(Self.roomSend(instance: target.instance, event: .tap(tap)), instance: target.instance)
+            await settled()
+        }
+        FileHandle.standardOutput.write(Data("centraid-dev-ready\n".utf8))
+    }
+    #endif
 
     func stop() {
         started = false
@@ -3842,6 +3914,9 @@ final class RoomStore: ObservableObject {
     }
 
     func apply(_ shown: Centraid_Core_V1_RoomShown) {
+        #if DEBUG
+        defer { resumeStateWaiters() }
+        #endif
         guard !shown.room.secure || shown.secureEpoch >= secureEpochFloor else { return }
         if shown.room.secure,
            let floor = secureRevisionFloorByInstance[shown.instance],
@@ -4054,3 +4129,11 @@ final class RoomStore: ObservableObject {
         }
     }
 }
+
+#if DEBUG
+@MainActor
+final class DevShell: ObservableObject {
+    static let shared = DevShell()
+    @Published var pending: String?
+}
+#endif

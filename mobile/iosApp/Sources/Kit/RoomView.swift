@@ -119,6 +119,31 @@ struct RoomView: View {
     @StateObject private var photoScroll = PhotoScrollState()
     @State private var photoHeaderInset = PhotoGridMath.headerInset
 
+    #if DEBUG
+    @ObservedObject private var devShell = DevShell.shared
+
+    private func takeDevShell() {
+        guard devShell.pending == "shell:more", store.topRoom?.instance == shown.instance, store.sheet == nil else { return }
+        devShell.pending = nil
+        openMore()
+    }
+    #endif
+
+    private func openMore() {
+        if bandFolded {
+            moreMenuPresented = true
+            return
+        }
+        switch RoomMoreRoute.resolve(hasBand: room.hasBand, band: room.band) {
+        case .menu:
+            moreMenuPresented = true
+        case let .selector(selectorID):
+            callbacks.tap(selectorID)
+        case .none:
+            break
+        }
+    }
+
     private var room: Centraid_Core_V1_Room { shown.room }
 
     private var plainGround: Bool { room.kind == .systemPlace || room.kind == .chat || room.plainPage }
@@ -380,6 +405,10 @@ struct RoomView: View {
                 .readableColumn()
         }
         .accessibilityHidden(moreMenuPresented)
+        #if DEBUG
+        .onChange(of: devShell.pending) { _, _ in takeDevShell() }
+        .onAppear { takeDevShell() }
+        #endif
         .sheet(isPresented: $moreMenuPresented) {
             if room.hasBand, room.band.hasMore || bandFolded {
                 OptionSheet(title: room.band.more.title.isEmpty ? KitWords.BAND_MORE : room.band.more.title) {
@@ -770,20 +799,7 @@ struct RoomView: View {
                     zoom: photoZoom,
                     onZoom: emitPhotoZoom,
                     onTap: callbacks.tap,
-                    onOpenMore: {
-                        if bandFolded {
-                            moreMenuPresented = true
-                            return
-                        }
-                        switch RoomMoreRoute.resolve(hasBand: room.hasBand, band: room.band) {
-                        case .menu:
-                            moreMenuPresented = true
-                        case let .selector(selectorID):
-                            callbacks.tap(selectorID)
-                        case .none:
-                            break
-                        }
-                    }
+                    onOpenMore: openMore
                 )
             }
         }
@@ -1274,10 +1290,22 @@ struct RoomFilterButton: View {
 
     private var opensSheetItself: Bool { filter.hasFilters && filter.menu.sections.isEmpty }
 
+    #if DEBUG
+    @ObservedObject private var devShell = DevShell.shared
+
+    private func takeDevShell() {
+        guard devShell.pending == "shell:filter" else { return }
+        devShell.pending = nil
+        open()
+    }
+    #endif
+
+    private func open() {
+        if opensSheetItself { sheetOpen = true } else { menuOpen = true }
+    }
+
     var body: some View {
-        Button {
-            if opensSheetItself { sheetOpen = true } else { menuOpen = true }
-        } label: {
+        Button(action: open) {
             CentraidIconView(
                 iconKey: "SortFilter",
                 tint: filter.filtering ? Theme.color("bg", scheme) : Theme.color("text", scheme),
@@ -1317,6 +1345,10 @@ struct RoomFilterButton: View {
             }
             .accessibilityIdentifier(filter.filters.selectorID)
         }
+        #if DEBUG
+        .onChange(of: devShell.pending) { _, _ in takeDevShell() }
+        .onAppear { takeDevShell() }
+        #endif
         .accessibilityIdentifier(filter.hasMenu ? filter.menu.selectorID : "room-filter-menu")
         .accessibilityLabel(filterAccessibilityLabel)
         .headerKeyTarget()

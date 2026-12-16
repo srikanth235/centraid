@@ -34,6 +34,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.channels.Channel
@@ -218,6 +219,44 @@ internal object AppSession {
     @Volatile
     var uiTestRun: String? = null
 
+    /** Debug builds only: a room key to open at launch, from the `dev.centraid.DEV_ROOM` extra. */
+    var devRoom: String? = null
+
+    /** Debug builds only: control ids tapped in order once [devRoom] is open, from the `dev.centraid.DEV_EVENTS` extra. */
+    var devEvents: List<String> = emptyList()
+
+    /** Debug builds only: `shell:more` or `shell:filter`, taken by the control the shell draws itself, which runs the code a tap on it runs. */
+    val devShell = MutableStateFlow<String?>(null)
+
+    /** The core rebuilds Home once the shelf binds the vault, which replaces anything pushed before it: Home is rooted again after the shelf's first change, then the room opens. */
+    private suspend fun launchDevRoom(rooms: RoomClient, key: String, shelfBound: CompletableDeferred<Unit>) {
+        shelfBound.await()
+        rooms.open(RoomClient.DEFAULT_TAB, tab = RoomClient.DEFAULT_TAB, root = true)
+        if (key != "home") rooms.open(key)
+        awaitPresentedState(rooms)
+        if (key != "home" && homeShown(rooms)) android.util.Log.i("CentraidDev", "refused")
+        for (id in devEvents) {
+            if (id.startsWith("shell:")) {
+                devShell.value = id
+                devShell.first { it == null }
+                continue
+            }
+            val target = rooms.tabs.value[rooms.activeTab.value] ?: break
+            rooms.tap(target.instance, id.trimStart('#'))
+            awaitPresentedState(rooms)
+        }
+        android.util.Log.i("CentraidDev", "ready")
+    }
+
+    private fun homeShown(rooms: RoomClient): Boolean {
+        val key = rooms.tabs.value[rooms.activeTab.value]?.room?.key
+        return key == "home" || key == "welcome"
+    }
+
+    private suspend fun awaitPresentedState(rooms: RoomClient) {
+        rooms.tabs.first { tabs -> tabs[rooms.activeTab.value]?.room?.let { it.loading == null } == true }
+    }
+
     suspend fun acquire(context: Context, devSeedHex: String? = null): Open? = withContext(serial) {
         lock.withLock {
             val open = state.value ?: open(context.applicationContext, devSeedHex)?.also { state.value = it }
@@ -328,6 +367,14 @@ internal object AppSession {
         damagedFlag.value = false
         if (restoring) restoreAskedFlag.value = true
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val shelfBound = CompletableDeferred<Unit>()
+        if (devRoom != null) {
+            scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                core.events.first { it.change?.table == "shelf" }
+                shelfBound.complete(Unit)
+            }
+        }
+        core.startReader()
         val screens = Screens(core, scope)
         screens.attach()
         val rooms = RoomClient(core, scope)
@@ -372,6 +419,7 @@ internal object AppSession {
         scope.launch {
             rooms.loadAppearance()
             rooms.open(RoomClient.DEFAULT_TAB, tab = RoomClient.DEFAULT_TAB, root = true)
+            devRoom?.let { key -> launch { launchDevRoom(rooms, key, shelfBound) } }
             drainShareInbox(context, rooms)
             Notify.replayPresses(context, core)
             open.refreshWidgets(refreshNotifications = true)
