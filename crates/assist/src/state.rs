@@ -370,7 +370,11 @@ impl SessionState {
     }
 
     pub fn push_salient(&mut self, entity: EntityHandle) {
-        if entity.kind == "locker" || entity.kind == "locker_item" {
+        if entity.kind == "locker"
+            || entity.kind == "locker_item"
+            || entity.kind == "daily_figure"
+            || entity.title.trim().is_empty()
+        {
             return;
         }
         self.salience_ring
@@ -385,7 +389,11 @@ impl SessionState {
     pub fn set_visible_entities(&mut self, visible: Vec<EntityHandle>) {
         let mut merged = Vec::with_capacity(SALIENCE_RING_CAP);
         for item in visible {
-            if item.kind == "locker" || item.kind == "locker_item" {
+            if item.kind == "locker"
+                || item.kind == "locker_item"
+                || item.kind == "daily_figure"
+                || item.title.trim().is_empty()
+            {
                 continue;
             }
             if !merged
@@ -552,6 +560,10 @@ impl SessionState {
             out.push_str(" FOCUS=");
             out.push_str(&vault_text(handle));
         }
+        if let Some(lq) = &self.last_query {
+            out.push_str(" LAST_QUERY=");
+            out.push_str(&vault_text(&render_last_query(lq)));
+        }
         if let Some(proposal) = &self.pending_proposal {
             let rendered: Vec<String> = proposal.calls.iter().map(render_pending_call).collect();
             out.push_str(" PENDING=");
@@ -613,6 +625,26 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
         text.to_owned()
     } else {
         text.chars().take(max_chars).collect()
+    }
+}
+
+fn render_last_query(lq: &LastQuery) -> String {
+    let mut parts = vec![lq.kind.clone()];
+    for (k, v) in &lq.filters {
+        parts.push(format!(
+            "{k}=\"{}\"",
+            truncate_chars(v, 32).replace('"', "'")
+        ));
+    }
+    let find_str = format!("find({})", parts.join(", "));
+    if let Some(agg) = &lq.aggregate {
+        if let Some(field) = &lq.agg_field {
+            format!("calc({find_str}, {agg}, {field})")
+        } else {
+            format!("calc({find_str}, {agg})")
+        }
+    } else {
+        find_str
     }
 }
 

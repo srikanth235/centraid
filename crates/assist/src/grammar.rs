@@ -371,6 +371,18 @@ struct LiveHandles {
     allow_recurrence: bool,
 }
 
+fn has_reply_reference(text: &str) -> bool {
+    if text.trim().is_empty() {
+        return true;
+    }
+    text.split(|c: char| !c.is_alphanumeric()).any(|raw| {
+        matches!(
+            raw.to_ascii_lowercase().as_str(),
+            "that" | "this" | "it" | "reply" | "answer" | "summary" | "above" | "previous" | "last"
+        )
+    })
+}
+
 fn has_recurrence_cue(text: &str) -> bool {
     if text.trim().is_empty() {
         return true;
@@ -469,7 +481,7 @@ impl LiveHandles {
             entities,
             ambiguous,
             sets,
-            has_reply: state.last_reply.is_some(),
+            has_reply: state.last_reply.is_some() && has_reply_reference(&grounded.user_text),
             allow_recurrence: pending_has_rule || has_recurrence_cue(&grounded.user_text),
         }
     }
@@ -538,8 +550,9 @@ fn find_kinds_for_op_field(op_or_kind: &str, field_name: &str) -> &'static [&'st
         ("task", "next_id") => &["task"],
         ("category", "parent_id") => &["category"],
         ("transaction" | "txn", "other_id") => &["transaction"],
-        ("person", "from") => &["person"],
-        ("place", "from") => &["place"],
+        ("person", "from" | "into") => &["person"],
+        ("place", "from" | "into") => &["place"],
+        ("workout", "with") => &["person"],
         _ => match field_name {
             "account_id" | "from_account_id" | "to_account_id" => &["account"],
             "category_id" => &["category"],
@@ -860,7 +873,21 @@ mod tests {
         assert!(grammar.contains("\"value=\" (text-val | phone-handle | email-handle)"));
         assert!(grammar.contains("\"posted_on=\" date-handle"));
         assert!(grammar.contains("\"amount_minor=\" money-handle"));
-        assert!(grammar.contains("text-val ::= \"@reply\" | quoted-str"));
+        assert!(grammar.contains("text-val ::= quoted-str"));
+        assert!(!grammar.contains("\"@reply\""));
+
+        let g_ref = PreGrounder::new().ground_with_catalog(
+            "Save that reply to my notes",
+            &[],
+            &state,
+            catalog,
+            &[],
+            None,
+            "UTC",
+            Some("2026-12-01T10:00"),
+        );
+        let grammar_ref = compile_provenance_gbnf_with_state(&g_ref, catalog, &state);
+        assert!(grammar_ref.contains("text-val ::= \"@reply\" | quoted-str"));
     }
 
     #[test]
@@ -952,7 +979,7 @@ mod tests {
 
         let catalog = compiled_manifest();
         let grounded = PreGrounder::new().ground_with_catalog(
-            "Had coffee with Alex Chen for $12.50 today",
+            "Had coffee with Alex Chen for $12.50 today, save that note",
             &[],
             &state,
             catalog,

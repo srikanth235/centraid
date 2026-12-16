@@ -193,6 +193,54 @@ fn infer_action_field(decl: &ActionDecl, field: &centraid_domain::action::Field)
             cue: Some("high(urgent,important)|medium(normal)|low|none".to_owned()),
         };
     }
+    if decl.kind == "workout" && name == "with" {
+        return FieldCard {
+            name: name.to_owned(),
+            field_type: FieldType::EntityRef,
+            required: field.required,
+            cue: None,
+        };
+    }
+    if matches!(decl.kind, "container" | "entity") && name == "parent" {
+        return FieldCard {
+            name: name.to_owned(),
+            field_type: FieldType::EntityRef,
+            required: field.required,
+            cue: None,
+        };
+    }
+    if matches!(decl.kind, "person" | "place") && name == "into" {
+        return FieldCard {
+            name: name.to_owned(),
+            field_type: FieldType::EntityRef,
+            required: field.required,
+            cue: None,
+        };
+    }
+    if decl.kind == "event" && name == "address" {
+        return FieldCard {
+            name: name.to_owned(),
+            field_type: FieldType::Email,
+            required: field.required,
+            cue: None,
+        };
+    }
+    if decl.kind == "workout" && name == "moving_s" {
+        return FieldCard {
+            name: name.to_owned(),
+            field_type: FieldType::Number,
+            required: field.required,
+            cue: Some("duration,minutes".to_owned()),
+        };
+    }
+    if decl.kind == "workout" && name == "distance_m" {
+        return FieldCard {
+            name: name.to_owned(),
+            field_type: FieldType::Number,
+            required: field.required,
+            cue: Some("distance,km,miles".to_owned()),
+        };
+    }
     let cues = enum_cues_for(decl.kind, name);
     let (field_type, cue) = match centraid_domain::action::semantic_type(decl, field) {
         centraid_domain::action::SemanticType::Enum(vals) => {
@@ -253,7 +301,7 @@ fn action_gloss(decl: &ActionDecl, op: &str) -> String {
 fn action_card_from_decl(decl: &ActionDecl, op: String) -> ActionCard {
     let has_id_slot = decl.input.iter().any(|f| !f.minted && f.name == "id");
     let has_ids_slot = decl.input.iter().any(|f| !f.minted && f.name == "ids");
-    let fields: Vec<FieldCard> = decl
+    let mut fields: Vec<FieldCard> = decl
         .input
         .iter()
         .filter(|f| {
@@ -269,6 +317,16 @@ fn action_card_from_decl(decl: &ActionDecl, op: String) -> ActionCard {
             card
         })
         .collect();
+    if matches!(op.as_str(), "event.propose" | "event.edit")
+        && !fields.iter().any(|f| f.name == "duration_min")
+    {
+        fields.push(FieldCard {
+            name: "duration_min".to_owned(),
+            field_type: FieldType::Number,
+            required: false,
+            cue: Some("minutes,duration".to_owned()),
+        });
+    }
 
     let destructive = matches!(decl.confirm, Confirm::Outlined | Confirm::Owner)
         || matches!(decl.inverse, Inverse::None)
@@ -329,11 +387,27 @@ fn read_card_from_kind(kind: &ChatKind) -> ReadCard {
             required: false,
             cue: before_cue,
         });
+        if base == "due" {
+            push_field(FieldCard {
+                name: "due_through".to_owned(),
+                field_type: FieldType::Date,
+                required: false,
+                cue: Some("on or before,through,by".to_owned()),
+            });
+        }
         push_field(FieldCard {
             name: format!("{base}_after"),
             field_type: FieldType::Date,
             required: false,
             cue: Some("after".to_owned()),
+        });
+    }
+    if kind.id == "transaction" {
+        push_field(FieldCard {
+            name: "flow".to_owned(),
+            field_type: FieldType::Enum(vec!["outflow".to_owned(), "inflow".to_owned()]),
+            required: false,
+            cue: Some("outflow(spent,expense)|inflow(income,salary)".to_owned()),
         });
     }
     if kind.name_source.0 == "entity" {

@@ -221,11 +221,12 @@ struct Hit {
 fn within_one_edit(a: &str, b: &str) -> bool {
     let ab = a.as_bytes();
     let bb = b.as_bytes();
-    if ab.len() < 4 || bb.len() < 4 || ab[0] != bb[0] {
+    let min_len = ab.len().min(bb.len());
+    if min_len < 3 || ab[0] != bb[0] {
         return false;
     }
     let diff = ab.len().abs_diff(bb.len());
-    if diff > 1 {
+    if diff > 1 || (min_len == 3 && diff == 0) {
         return false;
     }
     let (mut i, mut j, mut edits) = (0usize, 0usize, 0usize);
@@ -276,7 +277,20 @@ fn typo_fallback_query(
         return Ok(None);
     };
     let normalized = compile::normalize_query_text(kind, raw_q).to_ascii_lowercase();
-    if normalized.contains(char::is_whitespace) || !normalized.is_ascii() || normalized.len() < 4 {
+    if !normalized.is_ascii() {
+        return Ok(None);
+    }
+    let tokens: Vec<&str> = normalized
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|t| {
+            t.len() >= 3
+                && !matches!(
+                    *t,
+                    "the" | "and" | "for" | "with" | "from" | "about" | "this" | "that" | "into"
+                )
+        })
+        .collect();
+    if tokens.is_empty() || tokens.len() > 4 {
         return Ok(None);
     }
     let mut probe = q.clone();
@@ -285,26 +299,34 @@ fn typo_fallback_query(
     let Ok(broad) = query_rows(conn, &probe, state, tz, now_ms) else {
         return Ok(None);
     };
-    let mut matched_word: Option<String> = None;
     let check_title = |title: &str| -> Option<String> {
-        for word in title
+        let title_words: Vec<String> = title
             .split(|c: char| !c.is_ascii_alphanumeric())
-            .filter(|w| w.len() >= 4)
-        {
-            let lw = word.to_ascii_lowercase();
-            if within_one_edit(&normalized, &lw) {
-                return Some(lw);
+            .filter(|w| w.len() >= 3)
+            .map(str::to_ascii_lowercase)
+            .collect();
+        let mut corrected_tokens = Vec::with_capacity(tokens.len());
+        let mut any_fuzzy = false;
+        for tok in &tokens {
+            if let Some(exact) = title_words.iter().find(|w| w.as_str() == *tok) {
+                corrected_tokens.push(exact.clone());
+            } else if let Some(fuzzy) = title_words.iter().find(|w| within_one_edit(tok, w)) {
+                corrected_tokens.push(fuzzy.clone());
+                any_fuzzy = true;
+            } else {
+                return None;
             }
         }
-        None
+        any_fuzzy.then(|| corrected_tokens.join(" "))
     };
+    let mut matched_query: Option<String> = None;
     for card in &broad.cards {
-        if let Some(lw) = check_title(&card.title) {
-            matched_word = Some(lw);
+        if let Some(cq) = check_title(&card.title) {
+            matched_query = Some(cq);
             break;
         }
     }
-    if matched_word.is_none() {
+    if matched_query.is_none() {
         for id in broad
             .working_set
             .entity_ids
@@ -314,14 +336,14 @@ fn typo_fallback_query(
         {
             if let Ok(id_str) = centraid_vault::id::format_id_bytes(id)
                 && let Ok(Some(card)) = trusted_card(conn, &q.kind, &id_str)
-                && let Some(lw) = check_title(&card.title)
+                && let Some(cq) = check_title(&card.title)
             {
-                matched_word = Some(lw);
+                matched_query = Some(cq);
                 break;
             }
         }
     }
-    let Some(corrected) = matched_word else {
+    let Some(corrected) = matched_query else {
         return Ok(None);
     };
     let mut retry = q.clone();
@@ -390,6 +412,7 @@ fn run_aggregate(
     field_name: Option<String>,
     total: u64,
     now: &compile::Window,
+    metric_unit: Option<&'static str>,
 ) -> Result<String, String> {
     if op == "count" {
         return Ok(if total > WORKING_SET_ID_CAP as u64 {
@@ -406,7 +429,7 @@ fn run_aggregate(
     };
     let query = matched.aggregate(&reduction, now).map_err(|e| e.0)?;
     let named = query.window.clone();
-    let summary = read_totals(conn, query)?;
+    let summary = read_totals(conn, query, metric_unit)?;
     Ok(match named {
         Some(window) => match summary.strip_suffix('.') {
             Some(sentence) => format!("{sentence} {window}."),
@@ -416,7 +439,11 @@ fn run_aggregate(
     })
 }
 
-fn read_totals(conn: &Connection, query: compile::AggregateQuery) -> Result<String, String> {
+fn read_totals(
+    conn: &Connection,
+    query: compile::AggregateQuery,
+    metric_unit: Option<&'static str>,
+) -> Result<String, String> {
     let args = values(&query.compiled.binds);
     let mut stmt = conn
         .prepare_cached(&query.compiled.sql)
@@ -496,10 +523,11 @@ fn read_totals(conn: &Connection, query: compile::AggregateQuery) -> Result<Stri
             let val: Option<f64> = stmt
                 .query_row(params_from_iter(&args), |r| r.get(0))
                 .map_err(|e| e.to_string())?;
+            let effective_unit = unit.or(metric_unit);
             Ok(val.map_or_else(
                 || "No matching values.".into(),
                 |v| {
-                    if unit == Some("min")
+                    if effective_unit == Some("min")
                         && v >= 60.0
                         && let Some(dur) =
                             super::said::Said::human_duration_s((v * 60.0).round() as i64)
@@ -509,7 +537,7 @@ fn read_totals(conn: &Connection, query: compile::AggregateQuery) -> Result<Stri
                     format!(
                         "{} {}",
                         super::said::Said::format_number_clean(v),
-                        unit.unwrap_or("")
+                        effective_unit.unwrap_or("")
                     )
                     .trim_end()
                     .to_owned()
@@ -566,7 +594,27 @@ fn query_rows(
     };
     if let Some(op) = &q.aggregate {
         let field_name = q.filters.get("field").map(literal).transpose()?;
-        let summary = run_aggregate(conn, &matched, op, field_name, total, &window(tz, now_ms))?;
+        let metric_unit = pred
+            .fields
+            .iter()
+            .find(|f| f.name == "metric")
+            .and_then(|f| match f.value.as_str() {
+                "sleep_min" => Some("min"),
+                "steps" => Some("steps"),
+                "resting_hr_bpm" => Some("bpm"),
+                "active_cal" => Some("kcal"),
+                "weight_kg" => Some("kg"),
+                _ => None,
+            });
+        let summary = run_aggregate(
+            conn,
+            &matched,
+            op,
+            field_name,
+            total,
+            &window(tz, now_ms),
+            metric_unit,
+        )?;
         let mut current = base.cloned().unwrap_or(set);
         current.total_count = total;
         let said = super::said::Said::new(tz, now_ms);

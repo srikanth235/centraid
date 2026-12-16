@@ -255,6 +255,10 @@ fn field(kind: &ChatKind, key: &str, source: &Source) -> Result<Field> {
                     "coalesce({},'') || ' ' || coalesce((SELECT d.text FROM derivative d WHERE d.blob=t.blob AND d.variant='text'),'')",
                     source.title
                 ),
+                "transaction" => format!(
+                    "coalesce({},'') || ' ' || coalesce((SELECT group_concat(c.title, ' ') FROM txn_split s JOIN entity c ON c.id=s.category_id WHERE s.txn_id=t.id),'')",
+                    source.title
+                ),
                 _ => source.title.to_owned(),
             }
         };
@@ -535,8 +539,20 @@ fn predicate_sql(
             ));
             continue;
         }
+        if name == "flow" && kind.id == "transaction" {
+            match val.to_ascii_lowercase().as_str() {
+                "outflow" | "expense" | "spent" | "debit" => {
+                    clauses.push("(t.amount_minor<0)".into())
+                }
+                "inflow" | "income" | "credit" => clauses.push("(t.amount_minor>0)".into()),
+                _ => return Err(format!("Invalid flow filter {val}").into()),
+            }
+            continue;
+        }
         let (base_name, cmp) = if let Some(stem) = name.strip_suffix("_before") {
             (stem, Some('<'))
+        } else if let Some(stem) = name.strip_suffix("_through") {
+            (stem, Some('L'))
         } else if let Some(stem) = name.strip_suffix("_after") {
             (stem, Some('>'))
         } else {
@@ -561,6 +577,7 @@ fn predicate_sql(
                 let hi_b = bind(values, Bind::Int(hi));
                 match cmp {
                     Some('<') => clauses.push(format!("({expr}<{lo_b})")),
+                    Some('L') => clauses.push(format!("({expr}<{hi_b})")),
                     Some('>') => clauses.push(format!("({expr}>={hi_b})")),
                     _ => clauses.push(format!("({expr}>={lo_b} AND {expr}<{hi_b})")),
                 }
@@ -577,6 +594,15 @@ fn predicate_sql(
                                 let hi_env = bind(
                                     values,
                                     Bind::Text(format_wall_day(add_wall_days(lo_wall, 1))),
+                                );
+                                clauses.push(format!("(t.starts<{hi_env})"));
+                            }
+                        }
+                        Some('L') => {
+                            if let Some(hi_wall) = parse_wall_iso(&hi_excl_day) {
+                                let hi_env = bind(
+                                    values,
+                                    Bind::Text(format_wall_day(add_wall_days(hi_wall, 1))),
                                 );
                                 clauses.push(format!("(t.starts<{hi_env})"));
                             }
@@ -615,6 +641,7 @@ fn predicate_sql(
                         let e_b = bind(values, Bind::Text(end_day));
                         match cmp {
                             Some('<') => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000<{lo_b}) OR ({timing}!='zoned' AND substr({expr},1,10)<{s_b}))")),
+                            Some('L') => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000<{hi_b}) OR ({timing}!='zoned' AND substr({expr},1,10)<={e_b}))")),
                             Some('>') => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000>={hi_b}) OR ({timing}!='zoned' AND substr({expr},1,10)>{e_b}))")),
                             _ => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000>={lo_b} AND unixepoch({expr},'subsec')*1000<{hi_b}) OR ({timing}!='zoned' AND substr({expr},1,10)>={s_b} AND substr({expr},1,10)<={e_b}))")),
                         }
@@ -624,6 +651,7 @@ fn predicate_sql(
                         let m_b = bind(values, Bind::Text(prefix.into()));
                         match cmp {
                             Some('<') => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000<{lo_b}) OR ({timing}!='zoned' AND substr({expr},1,{text_prefix_len})<{m_b}))")),
+                            Some('L') => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000<{hi_b}) OR ({timing}!='zoned' AND substr({expr},1,{text_prefix_len})<={m_b}))")),
                             Some('>') => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000>={hi_b}) OR ({timing}!='zoned' AND substr({expr},1,{text_prefix_len})>{m_b}))")),
                             _ => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000>={lo_b} AND unixepoch({expr},'subsec')*1000<{hi_b}) OR ({timing}!='zoned' AND substr({expr},1,{text_prefix_len})={m_b}))")),
                         }
@@ -636,6 +664,7 @@ fn predicate_sql(
                         let hi_s = bind(values, Bind::Text(hi_excl_day));
                         match cmp {
                             Some('<') => clauses.push(format!("({expr}<{lo_s})")),
+                            Some('L') => clauses.push(format!("({expr}<{hi_s})")),
                             Some('>') => clauses.push(format!("({expr}>={hi_s})")),
                             _ => clauses.push(format!("({expr}>={lo_s} AND {expr}<{hi_s})")),
                         }
@@ -645,6 +674,7 @@ fn predicate_sql(
                         let hi_s = bind(values, Bind::Text(hi_excl_day));
                         match cmp {
                             Some('<') => clauses.push(format!("({expr}<{lo_s})")),
+                            Some('L') => clauses.push(format!("({expr}<{hi_s})")),
                             Some('>') => clauses.push(format!("({expr}>={hi_s})")),
                             _ => clauses.push(format!("({expr}>={lo_s} AND {expr}<{hi_s})")),
                         }
@@ -653,6 +683,7 @@ fn predicate_sql(
                         let m_b = bind(values, Bind::Text(mapped.into()));
                         let op = match cmp {
                             Some('<') => "<",
+                            Some('L') => "<=",
                             Some('>') => ">",
                             _ => "=",
                         };
@@ -669,17 +700,25 @@ fn predicate_sql(
         if f.ty == "text" && matches!(base_name, "query" | "text") {
             let normalized = normalize_query_text(kind, mapped);
             let tokens: Vec<&str> = normalized.split_whitespace().take(4).collect();
-            if tokens.len() >= 2 {
-                let mut parts = Vec::with_capacity(tokens.len());
-                for tok in tokens {
-                    let p = bind(values, Bind::Text(tok.to_owned()));
-                    parts.push(format!("instr(lower({expr}),lower({p}))>0"));
+            let token_match = |tok: &str, values: &mut Vec<Bind>| -> String {
+                let p = bind(values, Bind::Text(tok.to_owned()));
+                if tok.len() <= 3 && tok.bytes().all(|b| b.is_ascii_alphabetic()) {
+                    format!(
+                        "instr(' ' || lower(replace(replace(replace(replace(replace({expr}, '''', ' '), '’', ' '), ',', ' '), '-', ' '), '.', ' ')) || ' ', ' ' || lower({p}) || ' ')>0"
+                    )
+                } else {
+                    format!("instr(lower({expr}),lower({p}))>0")
                 }
+            };
+            if tokens.len() >= 2 {
+                let parts: Vec<String> = tokens
+                    .into_iter()
+                    .map(|tok| token_match(tok, values))
+                    .collect();
                 clauses.push(format!("({})", parts.join(" AND ")));
                 continue;
             }
-            let p = bind(values, Bind::Text(normalized));
-            clauses.push(format!("instr(lower({expr}),lower({p}))>0"));
+            clauses.push(token_match(&normalized, values));
             continue;
         }
         let arg = match f.ty {

@@ -170,15 +170,19 @@ pub fn generate_split_scaled(
         n_vision,
         n_s11,
         n_s12,
+        n_v11,
     ) = if smoke {
-        (1usize, 1usize, 70usize, 14, 27, 6, 6, 6, 8, 1, 4, 6, 4, 18)
+        (
+            1usize, 1usize, 70usize, 14, 27, 6, 6, 6, 8, 1, 4, 6, 4, 18, 10,
+        )
     } else {
         match split {
             Split::Train => (
                 30usize, 26usize, 3500usize, 680, 972, 220, 200, 220, 240, 32, 100, 680, 180, 432,
+                900,
             ),
             Split::Val | Split::Test => (
-                3usize, 3usize, 420usize, 84, 108, 28, 24, 24, 32, 4, 16, 90, 24, 54,
+                3usize, 3usize, 420usize, 84, 108, 28, 24, 24, 32, 4, 16, 90, 24, 54, 100,
             ),
         }
     };
@@ -198,6 +202,7 @@ pub fn generate_split_scaled(
     build_s10_vision(pool, n_vision, &mut rng, &mut raw_examples);
     build_s11_mutations(pool, base_catalog, n_s11, &mut raw_examples);
     build_s12_multiturn(pool, n_s12, &mut raw_examples);
+    build_v11_general_distributions(pool, n_v11, &mut raw_examples);
 
     let mut randomized = BTreeSet::new();
     if split == Split::Train {
@@ -3821,6 +3826,315 @@ fn build_s12_multiturn(pool: &SplitPool, count: usize, out: &mut Vec<RawExample>
     }
 }
 
+fn build_v11_general_distributions(pool: &SplitPool, count: usize, out: &mut Vec<RawExample>) {
+    for i in 0..count {
+        let arm = i % 10;
+        let cycle = i / 10;
+        let lead = pick(pool.leadins, i);
+        let qlead = question_lead(pool, i);
+        let person = pick(pool.people_a, i);
+        let event = pick(pool.events, i);
+        let task = capitalize_first(pick(pool.tasks, i));
+        let task2 = capitalize_first(pick(pool.tasks, i + 3));
+        let note = pick(pool.notes, i);
+        let cat = pick(pool.categories, i);
+        let cat2 = pick(pool.categories, i + 1);
+        let tag = pick(pool.tags, i);
+        let list_name = pick(pool.folders, i);
+        let ndate = pick(pool.natural_dates, i);
+        let tid = format!("v11-{}-{i}", pool.split_tag);
+
+        match arm {
+            // 0: Telegraphic / noun-phrase queries (no polite lead-in, no full sentence)
+            0 => match cycle % 5 {
+                0 => {
+                    let mut ex = RawExample::simple(
+                        Slice::S1,
+                        format!("{} when?", event.to_lowercase()),
+                        "find(event, id=@e1)".to_owned(),
+                    );
+                    ex.ceix_hits
+                        .push(hit(&format!("v11-ev-{i}"), "event", event, true));
+                    out.push(ex);
+                }
+                1 => {
+                    let mut ex = RawExample::simple(
+                        Slice::S1,
+                        format!("{} phone?", person.to_lowercase()),
+                        "find(person, id=@e1)".to_owned(),
+                    );
+                    ex.ceix_hits
+                        .push(hit(&format!("v11-pe-{i}"), "person", person, true));
+                    out.push(ex);
+                }
+                2 => out.push(RawExample::simple(
+                    Slice::S1,
+                    format!("{} spend {ndate}?", cat.to_lowercase()),
+                    format!(
+                        "calc(find(transaction, category=\"{}\", posted=@d1, flow=outflow), sum, amount)",
+                        escape_ir_str(cat)
+                    ),
+                )),
+                3 => out.push(RawExample::simple(
+                    Slice::S1,
+                    format!("steps {ndate}?"),
+                    "find(daily_figure, metric=steps, day=@d1)".to_owned(),
+                )),
+                _ => out.push(RawExample::simple(
+                    Slice::S1,
+                    format!("sleep {ndate}?"),
+                    "find(daily_figure, metric=sleep_min, day=@d1)".to_owned(),
+                )),
+            },
+            // 1: Inclusive due_through vs overdue due_before
+            1 => match cycle % 4 {
+                0 => out.push(RawExample::simple(
+                    Slice::S1,
+                    format!("{lead} open tasks due on or before {ndate}"),
+                    "find(task, status=open, due_through=@d1)".to_owned(),
+                )),
+                1 => out.push(RawExample::simple(
+                    Slice::S1,
+                    format!("{lead} reminders due through {ndate}"),
+                    "find(task, status=open, due_through=@d1)".to_owned(),
+                )),
+                2 => out.push(RawExample::simple(
+                    Slice::S1,
+                    format!("{qlead} which {tag} deadlines have passed as of {ndate}?"),
+                    format!(
+                        "find(task, status=open, due_before=@d1, tag=\"{}\")",
+                        escape_ir_str(tag)
+                    ),
+                )),
+                _ => out.push(RawExample::simple(
+                    Slice::S1,
+                    format!("{lead} overdue {tag} tasks as of {ndate}"),
+                    format!(
+                        "find(task, status=open, due_before=@d1, tag=\"{}\")",
+                        escape_ir_str(tag)
+                    ),
+                )),
+            },
+            // 2: Spending (flow=outflow) vs income (flow=inflow)
+            2 => match cycle % 3 {
+                0 => out.push(RawExample::simple(
+                    Slice::S1,
+                    format!("{cat} spending {ndate}"),
+                    format!(
+                        "calc(find(transaction, category=\"{}\", posted=@d1, flow=outflow), sum, amount)",
+                        escape_ir_str(cat)
+                    ),
+                )),
+                1 => out.push(RawExample::simple(
+                    Slice::S1,
+                    format!("{qlead} how much did I spend on {cat} {ndate}?"),
+                    format!(
+                        "calc(find(transaction, category=\"{}\", posted=@d1, flow=outflow), sum, amount)",
+                        escape_ir_str(cat)
+                    ),
+                )),
+                _ => out.push(RawExample::simple(
+                    Slice::S1,
+                    format!("{lead} total income {ndate}"),
+                    "calc(find(transaction, posted=@d1, flow=inflow), sum, amount)".to_owned(),
+                )),
+            },
+            // 3: LAST_QUERY slot-delta follow-ups (category swap / date swap)
+            3 => match cycle % 3 {
+                0 => {
+                    let mut filters = BTreeMap::new();
+                    filters.insert("category".to_owned(), cat.to_owned());
+                    filters.insert("posted".to_owned(), "2026-11".to_owned());
+                    filters.insert("flow".to_owned(), "outflow".to_owned());
+                    let st = SessionState {
+                        date_focus: Some("2026-11".to_owned()),
+                        last_query: Some(centraid_assist::state::LastQuery {
+                            kind: "transaction".to_owned(),
+                            filters,
+                            aggregate: Some("sum".to_owned()),
+                            agg_field: Some("amount".to_owned()),
+                        }),
+                        ..SessionState::default()
+                    };
+                    let mut ex = RawExample::simple(
+                        Slice::S12,
+                        format!("{qlead} what about {cat2} in the same month?"),
+                        format!(
+                            "calc(find(transaction, category=\"{}\", posted=@d1, flow=outflow), sum, amount)",
+                            escape_ir_str(cat2)
+                        ),
+                    );
+                    ex.thread_id = Some(tid);
+                    ex.turn_index = Some(1);
+                    ex.state = st;
+                    out.push(ex);
+                }
+                1 => {
+                    let mut filters = BTreeMap::new();
+                    filters.insert("metric".to_owned(), "steps".to_owned());
+                    filters.insert("day".to_owned(), "2026-12-15".to_owned());
+                    let st = SessionState {
+                        date_focus: Some("2026-12-15".to_owned()),
+                        last_query: Some(centraid_assist::state::LastQuery {
+                            kind: "daily_figure".to_owned(),
+                            filters,
+                            aggregate: None,
+                            agg_field: None,
+                        }),
+                        ..SessionState::default()
+                    };
+                    let mut ex = RawExample::simple(
+                        Slice::S12,
+                        format!("{lead} {ndate} instead"),
+                        "find(daily_figure, metric=steps, day=@d1)".to_owned(),
+                    );
+                    ex.thread_id = Some(tid);
+                    ex.turn_index = Some(1);
+                    ex.state = st;
+                    out.push(ex);
+                }
+                _ => {
+                    let mut filters = BTreeMap::new();
+                    filters.insert("metric".to_owned(), "resting_hr_bpm".to_owned());
+                    filters.insert("day".to_owned(), "2026-12-15".to_owned());
+                    let st = SessionState {
+                        date_focus: Some("2026-12-15".to_owned()),
+                        last_query: Some(centraid_assist::state::LastQuery {
+                            kind: "daily_figure".to_owned(),
+                            filters,
+                            aggregate: None,
+                            agg_field: None,
+                        }),
+                        ..SessionState::default()
+                    };
+                    let days_back = match pool.split_tag {
+                        "tr" => 3 + (cycle % 4),
+                        "va" => 7 + (cycle % 2),
+                        _ => 9 + (cycle % 2),
+                    };
+                    let mut ex = RawExample::simple(
+                        Slice::S12,
+                        format!("{lead} go back {days_back} days"),
+                        "find(daily_figure, metric=resting_hr_bpm, day=@d1)".to_owned(),
+                    );
+                    ex.thread_id = Some(tid);
+                    ex.turn_index = Some(1);
+                    ex.state = st;
+                    out.push(ex);
+                }
+            },
+            // 4: event.propose with duration_min
+            4 => {
+                let dur = [30, 45, 60, 90][cycle % 4];
+                out.push(RawExample::simple(
+                    Slice::S1,
+                    format!("{lead} schedule a {dur} minute {event} {ndate} at 10:30"),
+                    format!(
+                        "do(event.propose(title=\"{}\", starts=@d1, duration_min=@n1))",
+                        escape_ir_str(event)
+                    ),
+                ));
+            }
+            // 5: workout.log with moving_s, distance_m, and with=@e1
+            5 => match cycle % 3 {
+                0 => {
+                    let mut ex = RawExample::simple(
+                        Slice::S1,
+                        format!("{lead} log a 40 minute run of 5 km with {person} {ndate}"),
+                        "do(workout.log(type=\"run\", starts=@d1, moving_s=@n1, distance_m=@n2, with=@e1))"
+                            .to_owned(),
+                    );
+                    ex.ceix_hits
+                        .push(hit(&format!("v11-wp-{i}"), "person", person, true));
+                    out.push(ex);
+                }
+                1 => out.push(RawExample::simple(
+                    Slice::S1,
+                    format!("{lead} log a 35 minute walk {ndate}"),
+                    "do(workout.log(type=\"walk\", starts=@d1, moving_s=@n1))".to_owned(),
+                )),
+                _ => out.push(RawExample::simple(
+                    Slice::S1,
+                    format!("{lead} record a 45 minute yoga session {ndate}"),
+                    "do(workout.log(type=\"yoga\", starts=@d1, moving_s=@n1))".to_owned(),
+                )),
+            },
+            // 6: Long-thread topic switch (stale FOCUS + RECENT from another domain)
+            6 => {
+                let mut st = SessionState::default();
+                let stale = entity(&format!("v11-st-{i}"), "note", note, false, false);
+                st.focus_entity = Some(stale.clone());
+                st.push_salient(stale);
+                st.record_turn(
+                    &format!("show my {note} note"),
+                    &format!("Found 1 note: {note}."),
+                );
+                let (txt, ir) = match cycle % 3 {
+                    0 => (
+                        format!("{qlead} how many steps did I take {ndate}?"),
+                        "find(daily_figure, metric=steps, day=@d1)".to_owned(),
+                    ),
+                    1 => (
+                        format!("{qlead} what {tag} reminders are due before {ndate}?"),
+                        format!(
+                            "find(task, status=open, due_before=@d1, tag=\"{}\")",
+                            escape_ir_str(tag)
+                        ),
+                    ),
+                    _ => (
+                        format!("{lead} tell me a short story about {tag}"),
+                        "chat()".to_owned(),
+                    ),
+                };
+                let mut ex = RawExample::simple(Slice::S12, txt, ir);
+                ex.thread_id = Some(tid);
+                ex.turn_index = Some(2);
+                ex.state = st;
+                out.push(ex);
+            }
+            // 7: Multi-item list add
+            7 => {
+                let mut ex = RawExample::simple(
+                    Slice::S6,
+                    format!("{lead} add {task} and {task2} to my {list_name} list"),
+                    format!(
+                        "do(task.add(title=\"{}\", parent_id=@e1), task.add(title=\"{}\", parent_id=@e1))",
+                        escape_ir_str(&task),
+                        escape_ir_str(&task2)
+                    ),
+                );
+                ex.ceix_hits
+                    .push(hit(&format!("v11-ls-{i}"), "list", list_name, true));
+                out.push(ex);
+            }
+            // 8: task.edit moving date + part-of-day
+            8 => {
+                let mut ex = RawExample::simple(
+                    Slice::S1,
+                    format!("{lead} reschedule {task} to {ndate} evening"),
+                    "do(task.edit(id=@e1, due=@d1))".to_owned(),
+                );
+                ex.ceix_hits
+                    .push(hit(&format!("v11-tk-{i}"), "task", &task, true));
+                out.push(ex);
+            }
+            // 9: event.add_guest with grounded person handle
+            _ => {
+                let mut ex = RawExample::simple(
+                    Slice::S1,
+                    format!("{lead} invite {person} to {event}"),
+                    "do(event.add_guest(id=@e1, person_id=@e2))".to_owned(),
+                );
+                ex.ceix_hits
+                    .push(hit(&format!("v11-ge-{i}"), "event", event, true));
+                ex.ceix_hits
+                    .push(hit(&format!("v11-gp-{i}"), "person", person, true));
+                out.push(ex);
+            }
+        }
+    }
+}
+
 fn req_field(name: &str, field_type: FieldType) -> FieldCard {
     FieldCard {
         name: name.to_owned(),
@@ -3961,6 +4275,13 @@ fn sample_text_for_field(pool: &SplitPool, field_name: &str, app: &str, v: usize
         "type" | "kind" => ["personal", "work", "home", "general"][v % 4].to_owned(),
         "color" => ["amber", "sage", "cobalt", "coral"][v % 4].to_owned(),
         "role" => pick(pool.roles, v).to_owned(),
+        "rule" => [
+            "FREQ=DAILY",
+            "FREQ=WEEKLY;BYDAY=MO",
+            "FREQ=MONTHLY",
+            "FREQ=WEEKLY;BYDAY=TU,TH",
+        ][v % 4]
+            .to_owned(),
         "nickname" => pick(pool.nicknames, v).to_owned(),
         "met" => format!("in {}", pick(pool.places, v)),
         "external_ref" | "ref" | "code" => pick(pool.refs, v).to_owned(),
@@ -4040,6 +4361,7 @@ fn natural_text_phrase(field_name: &str, txt: &str, salt: usize) -> String {
                 }
             )
         }
+        "rule" => format!("repeat {txt}"),
         _ => format!("with {txt}"),
     }
 }
@@ -4066,8 +4388,9 @@ fn sample_entity_title(
             ("task.add", "parent_id") | ("task.reopen", "next_id") => "task",
             ("category.add", "parent_id") => "category",
             ("transaction.link_transfer", "other_id") => "transaction",
-            ("person.merge", "from") => "person",
-            ("place.merge", "from") => "place",
+            ("person.merge", "from" | "into") => "person",
+            ("place.merge", "from" | "into") => "place",
+            ("workout.log" | "workout.edit", "with") => "person",
             (_, "id") => {
                 let head = owner.split('.').next().unwrap_or(owner);
                 if matches!(

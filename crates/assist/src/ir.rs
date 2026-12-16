@@ -987,8 +987,9 @@ pub(crate) fn reference_accepts_op(op: &str, field: &str, candidate: &str) -> bo
         ("task", "next_id") => "task",
         ("category", "parent_id") => "category",
         ("transaction" | "txn", "other_id") => return matches!(candidate, "transaction" | "txn"),
-        ("person", "from") => "person",
-        ("place", "from") => "place",
+        ("person", "from" | "into") => "person",
+        ("place", "from" | "into") => "place",
+        ("workout", "with") => "person",
         _ => match field {
             "account_id" | "from_account_id" | "to_account_id" => "account",
             "category_id" => "category",

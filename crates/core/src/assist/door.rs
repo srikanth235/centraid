@@ -1231,6 +1231,73 @@ fn resolve_slots(
                 out.insert("guests".to_owned(), Value::Array(normalized));
             }
         }
+        if matches!(command, "event.propose" | "event.edit")
+            && let Some(raw_dur) = out.remove("duration_min")
+        {
+            let mins = raw_dur
+                .as_f64()
+                .or_else(|| raw_dur.as_str().and_then(|s| s.trim().parse::<f64>().ok()));
+            if let Some(m) = mins.filter(|m| m.is_finite() && *m > 0.0 && *m <= 1440.0)
+                && !out.contains_key("ends")
+                && let Some(starts_str) = out.get("starts").and_then(Value::as_str)
+                && let Some(ends_str) = add_minutes_iso(starts_str, m.round() as i64)
+            {
+                out.insert("ends".to_owned(), Value::String(ends_str));
+            }
+        }
+        if matches!(command, "workout.log" | "workout.edit")
+            && let Some(raw_with) = out.remove("with")
+        {
+            let ids: Vec<Value> = match raw_with {
+                Value::String(s) if !s.trim().is_empty() => vec![Value::String(s)],
+                Value::Array(arr) => arr
+                    .into_iter()
+                    .filter(|v| v.as_str().is_some_and(|s| !s.trim().is_empty()))
+                    .collect(),
+                _ => Vec::new(),
+            };
+            if !ids.is_empty() {
+                out.insert("with".to_owned(), Value::Array(ids));
+            }
+        }
+        if command == "event.add_guest"
+            && !out.contains_key("person_id")
+            && !out.contains_key("address")
+            && let Some(raw_name) = out
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        {
+            let mut filters = BTreeMap::new();
+            filters.insert("query".to_owned(), SlotValue::Text(raw_name.clone()));
+            let person_query = QueryCall {
+                kind: "person".to_owned(),
+                within: None,
+                exclude: Vec::new(),
+                filters,
+                aggregate: None,
+                page: Some(0),
+            };
+            let matches =
+                super::query::run(conn, &person_query, &SessionState::default(), "UTC", 0)
+                    .map(|res| res.cards)
+                    .unwrap_or_default();
+            if matches.len() == 1 {
+                out.insert("person_id".to_owned(), Value::String(matches[0].id.clone()));
+            } else if matches.is_empty() {
+                return Err(format!(
+                    "I couldn't find a person named \"{raw_name}\" in People. Give their email address or add them to People first."
+                ));
+            } else {
+                let names: Vec<&str> = matches.iter().take(4).map(|c| c.title.as_str()).collect();
+                return Err(format!(
+                    "Multiple people match \"{raw_name}\" ({}). Which one should I add?",
+                    names.join(", ")
+                ));
+            }
+        }
         for field in action.input {
             let Some(text) = out.get(field.name).and_then(Value::as_str) else {
                 continue;
@@ -1329,6 +1396,58 @@ fn split_qty_unit(raw: &str) -> Option<(f64, String)> {
     }
     let unit = trimmed[end_num..].trim().to_ascii_lowercase();
     Some((val, unit))
+}
+
+fn add_minutes_iso(starts: &str, add_mins: i64) -> Option<String> {
+    if starts.len() < 16 || starts.as_bytes().get(10) != Some(&b'T') {
+        return None;
+    }
+    let year: i32 = starts.get(0..4)?.parse().ok()?;
+    let month: u32 = starts.get(5..7)?.parse().ok()?;
+    let day: u32 = starts.get(8..10)?.parse().ok()?;
+    let hour: i64 = starts.get(11..13)?.parse().ok()?;
+    let min: i64 = starts.get(14..16)?.parse().ok()?;
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || !(0..24).contains(&hour)
+        || !(0..60).contains(&min)
+    {
+        return None;
+    }
+    let total_mins = hour * 60 + min + add_mins;
+    let day_delta = total_mins.div_euclid(1440);
+    let rem_mins = total_mins.rem_euclid(1440);
+    let (mut y, mut m, mut d) = (year, month, day);
+    let days_in_month = |yr: i32, mo: u32| -> u32 {
+        match mo {
+            1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+            4 | 6 | 9 | 11 => 30,
+            2 => {
+                if (yr % 4 == 0 && yr % 100 != 0) || yr % 400 == 0 {
+                    29
+                } else {
+                    28
+                }
+            }
+            _ => 30,
+        }
+    };
+    for _ in 0..day_delta {
+        d += 1;
+        if d > days_in_month(y, m) {
+            d = 1;
+            m += 1;
+            if m > 12 {
+                m = 1;
+                y += 1;
+            }
+        }
+    }
+    Some(format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}",
+        rem_mins / 60,
+        rem_mins % 60
+    ))
 }
 
 fn parse_duration_s(raw: &str, field_name: &str) -> Result<i64, String> {

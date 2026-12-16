@@ -56,9 +56,14 @@ pub(crate) fn extract_values(
             money_idx += 1;
         }
 
-        for (start, end, raw, norm) in
-            find_dates_and_times(text, anchor_dt, focus_date, event_dt, &consumed)
-        {
+        for (start, end, raw, norm) in find_dates_and_times(
+            text,
+            anchor_dt,
+            focus_date,
+            state.date_focus.as_deref(),
+            event_dt,
+            &consumed,
+        ) {
             consumed.push((start, end));
             out.push(ExtractedValue {
                 handle: format!("@d{date_idx}"),
@@ -400,6 +405,7 @@ fn find_dates_and_times(
     text: &str,
     anchor: DateTime,
     focus_date: Option<Date>,
+    focus_raw: Option<&str>,
     event_dt: Option<DateTime>,
     consumed: &[(usize, usize)],
 ) -> Vec<(usize, usize, String, String)> {
@@ -448,6 +454,32 @@ fn find_dates_and_times(
         })
     });
 
+    let kal_past = lower.split(|c: char| !c.is_alphanumeric()).any(|w| {
+        matches!(
+            w,
+            "tha"
+                | "the"
+                | "thi"
+                | "chale"
+                | "kiya"
+                | "gaya"
+                | "gayi"
+                | "hua"
+                | "steps"
+                | "slept"
+                | "spent"
+                | "था"
+                | "थे"
+                | "थी"
+                | "चले"
+                | "किया"
+                | "गया"
+                | "गई"
+                | "हुआ"
+        )
+    });
+    let kal_offset = if kal_past { -1i64 } else { 1i64 };
+
     for (phrase, days_offset) in [
         ("the next day", 1i64),
         ("next day", 1i64),
@@ -457,7 +489,10 @@ fn find_dates_and_times(
         ("this evening", 0i64),
         ("tomorrow", 1i64),
         ("tmrw", 1i64),
-        ("kal", 1i64),
+        ("kal", kal_offset),
+        ("कल", kal_offset),
+        ("aaj", 0i64),
+        ("आज", 0i64),
         ("tonight", 0i64),
         ("yesterday", -1i64),
         ("today", 0i64),
@@ -467,8 +502,14 @@ fn find_dates_and_times(
         while let Some(pos) = lower[search_from..].find(phrase) {
             let start = search_from + pos;
             let end = start + phrase.len();
-            let left_ok = start == 0 || !lower.as_bytes()[start - 1].is_ascii_alphanumeric();
-            let right_ok = end == lower.len() || !lower.as_bytes()[end].is_ascii_alphanumeric();
+            let left_ok = lower[..start]
+                .chars()
+                .next_back()
+                .is_none_or(|c| !c.is_alphanumeric());
+            let right_ok = lower[end..]
+                .chars()
+                .next()
+                .is_none_or(|c| !c.is_alphanumeric());
             if left_ok
                 && right_ok
                 && !overlaps(start, end, consumed)
@@ -491,6 +532,59 @@ fn find_dates_and_times(
                 }
             }
             search_from = end;
+        }
+    }
+
+    if let Some(raw_focus) = focus_raw {
+        let focus_month = (raw_focus.len() >= 7
+            && raw_focus.as_bytes().get(4) == Some(&b'-')
+            && raw_focus[..4].bytes().all(|b| b.is_ascii_digit())
+            && raw_focus[5..7].bytes().all(|b| b.is_ascii_digit()))
+        .then(|| raw_focus[..7].to_owned());
+        for (phrase, kind) in [
+            ("that same month", "month"),
+            ("same month", "month"),
+            ("that same day", "day"),
+            ("same day", "day"),
+            ("that same week", "week"),
+            ("same week", "week"),
+        ] {
+            let mut search_from = 0;
+            while let Some(pos) = lower[search_from..].find(phrase) {
+                let start = search_from + pos;
+                let end = start + phrase.len();
+                let left_ok = start == 0 || !lower.as_bytes()[start - 1].is_ascii_alphanumeric();
+                let right_ok = end == lower.len() || !lower.as_bytes()[end].is_ascii_alphanumeric();
+                if left_ok
+                    && right_ok
+                    && !overlaps(start, end, consumed)
+                    && !found.iter().any(|(s, e, _, _)| start < *e && end > *s)
+                {
+                    let norm = match kind {
+                        "month" => focus_month.clone(),
+                        "day" => focus_date.map(|d| d.to_string()),
+                        "week" => focus_date.map(|d| {
+                            let off = i64::from(match d.weekday() {
+                                Weekday::Monday => 0,
+                                Weekday::Tuesday => 1,
+                                Weekday::Wednesday => 2,
+                                Weekday::Thursday => 3,
+                                Weekday::Friday => 4,
+                                Weekday::Saturday => 5,
+                                Weekday::Sunday => 6,
+                            });
+                            let ws = d.checked_add((-off).days()).unwrap_or(d);
+                            let we = ws.checked_add(6i64.days()).unwrap_or(d);
+                            format!("{ws}..{we}")
+                        }),
+                        _ => None,
+                    };
+                    if let Some(n) = norm {
+                        found.push((start, end, text[start..end].to_owned(), n));
+                    }
+                }
+                search_from = end;
+            }
         }
     }
 
@@ -748,6 +842,104 @@ fn find_dates_and_times(
         }
     }
 
+    for (suffix, is_month, mult, use_ref) in [
+        ("days ago", false, -1i64, false),
+        ("day ago", false, -1i64, false),
+        ("weeks ago", false, -7i64, false),
+        ("week ago", false, -7i64, false),
+        ("months ago", true, -1i64, false),
+        ("month ago", true, -1i64, false),
+        ("days earlier", false, -1i64, true),
+        ("day earlier", false, -1i64, true),
+        ("days before", false, -1i64, true),
+        ("day before", false, -1i64, true),
+        ("weeks earlier", false, -7i64, true),
+        ("week earlier", false, -7i64, true),
+    ] {
+        let mut pos = 0;
+        while let Some(hit) = lower[pos..].find(suffix) {
+            let unit_start = pos + hit;
+            let unit_end = unit_start + suffix.len();
+            let right_ok =
+                unit_end == lower.len() || !lower.as_bytes()[unit_end].is_ascii_alphanumeric();
+            if right_ok && unit_start > 0 && lower.as_bytes()[unit_start - 1].is_ascii_whitespace()
+            {
+                let prefix = lower[..unit_start].trim_end();
+                let tok_start = prefix
+                    .rfind(|c: char| !c.is_ascii_alphanumeric())
+                    .map_or(0, |p| p + 1);
+                if tok_start < prefix.len()
+                    && let Some(n) = parse_small_count(&prefix[tok_start..])
+                    && !overlaps(tok_start, unit_end, consumed)
+                    && !found
+                        .iter()
+                        .any(|(s, e, _, _)| tok_start < *e && unit_end > *s)
+                {
+                    let base = if use_ref { ref_date } else { anchor.date() };
+                    let norm = if is_month {
+                        Some(shift_month_iso(base, (n * mult) as i32))
+                    } else {
+                        base.checked_add((n * mult).days())
+                            .ok()
+                            .map(|d| d.to_string())
+                    };
+                    if let Some(norm) = norm {
+                        found.push((
+                            tok_start,
+                            unit_end,
+                            text[tok_start..unit_end].to_owned(),
+                            norm,
+                        ));
+                    }
+                }
+            }
+            pos = unit_end;
+        }
+    }
+
+    for lead in ["go back ", "back "] {
+        let mut pos = 0;
+        while let Some(hit) = lower[pos..].find(lead) {
+            let start = pos + hit;
+            let left_ok = start == 0 || !lower.as_bytes()[start - 1].is_ascii_alphanumeric();
+            if left_ok {
+                let rest = &lower[start + lead.len()..];
+                let mut parts = rest.split_whitespace();
+                if let (Some(num_tok), Some(unit_raw)) = (parts.next(), parts.next())
+                    && let Some(n) = parse_small_count(num_tok)
+                {
+                    let unit_clean = unit_raw.trim_end_matches(|c: char| !c.is_ascii_alphabetic());
+                    let step = match unit_clean {
+                        "day" | "days" => Some((false, -n)),
+                        "week" | "weeks" => Some((false, -n * 7)),
+                        "month" | "months" => Some((true, -n)),
+                        _ => None,
+                    };
+                    if let Some((is_month, delta)) = step {
+                        let unit_ptr = unit_raw.as_ptr() as usize - lower.as_ptr() as usize;
+                        let end = unit_ptr + unit_clean.len();
+                        if !overlaps(start, end, consumed)
+                            && !found.iter().any(|(s, e, _, _)| start < *e && end > *s)
+                        {
+                            let norm = if is_month {
+                                Some(shift_month_iso(ref_date, delta as i32))
+                            } else {
+                                ref_date
+                                    .checked_add(delta.days())
+                                    .ok()
+                                    .map(|d| d.to_string())
+                            };
+                            if let Some(norm) = norm {
+                                found.push((start, end, text[start..end].to_owned(), norm));
+                            }
+                        }
+                    }
+                }
+            }
+            pos = start + lead.len();
+        }
+    }
+
     for (is_prefixed, name, wd) in [
         (true, "next monday", Weekday::Monday),
         (true, "next tuesday", Weekday::Tuesday),
@@ -969,7 +1161,60 @@ fn find_dates_and_times(
         }
         merged.push(item);
     }
+
+    // Attach trailing part-of-day ("Sunday evening", "tomorrow morning") to date-only items
+    // when no explicit clock time was already merged onto that date.
+    for item in &mut merged {
+        if item.3.len() != 10 {
+            continue;
+        }
+        let after = lower[item.1..].trim_start();
+        let ws_len = lower[item.1..].len() - after.len();
+        let next_word = after
+            .split(|c: char| !c.is_ascii_alphabetic())
+            .next()
+            .unwrap_or("");
+        let default_time = match next_word {
+            "morning" => Some((9i8, 0i8, 5..=11)),
+            "afternoon" => Some((14i8, 0i8, 12..=16)),
+            "evening" => Some((18i8, 0i8, 17..=21)),
+            "night" => Some((20i8, 0i8, 19..=23)),
+            _ => None,
+        };
+        if let Some((def_h, def_m, hour_range)) = default_time {
+            let end = item.1 + ws_len + next_word.len();
+            if !overlaps(item.1, end, consumed) {
+                let (h, m) = event_dt
+                    .filter(|dt| hour_range.contains(&dt.hour()))
+                    .map_or((def_h, def_m), |dt| (dt.hour(), dt.minute()));
+                item.1 = end;
+                item.2 = text[item.0..end].to_owned();
+                item.3 = format!("{}T{h:02}:{m:02}", item.3);
+            }
+        }
+    }
     merged
+}
+
+fn parse_small_count(word: &str) -> Option<i64> {
+    if let Ok(n) = word.parse::<i64>() {
+        return (1..=366).contains(&n).then_some(n);
+    }
+    match word {
+        "a" | "an" | "one" => Some(1),
+        "two" => Some(2),
+        "three" => Some(3),
+        "four" => Some(4),
+        "five" => Some(5),
+        "six" => Some(6),
+        "seven" => Some(7),
+        "eight" => Some(8),
+        "nine" => Some(9),
+        "ten" => Some(10),
+        "eleven" => Some(11),
+        "twelve" => Some(12),
+        _ => None,
+    }
 }
 
 fn preceded_by_naming_keyword(lower_prefix: &str) -> bool {
@@ -1485,5 +1730,58 @@ mod tests {
         );
         assert_eq!(dates_of("from last November"), vec!["2026-11"]);
         assert_eq!(dates_of("until next January"), vec!["2027-01"]);
+    }
+
+    #[test]
+    fn temporal_extractors_cover_hindi_ago_go_back_same_month_and_part_of_day() {
+        let state = SessionState {
+            date_focus: Some("2026-11".to_owned()),
+            ..SessionState::default()
+        };
+        let now = Some("2026-12-16T10:00:00");
+        let dates_of = |ask: &str, st: &SessionState, ev: Option<&str>| -> Vec<String> {
+            extract_values(ask, &[], st, "Asia/Kolkata", now, ev)
+                .into_iter()
+                .filter(|v| v.kind == ValueKind::Date)
+                .map(|v| v.normalized)
+                .collect()
+        };
+
+        assert_eq!(
+            dates_of("आज मेरे कैलेंडर में क्या है?", &state, None),
+            vec!["2026-12-16"]
+        );
+        assert_eq!(
+            dates_of("kal kitne steps chale the?", &state, None),
+            vec!["2026-12-15"]
+        );
+        assert_eq!(
+            dates_of("kal meeting set karo", &state, None),
+            vec!["2026-12-17"]
+        );
+        assert_eq!(
+            dates_of("three days ago instead", &state, None),
+            vec!["2026-12-13"]
+        );
+        assert_eq!(
+            dates_of("what about fuel that same month?", &state, None),
+            vec!["2026-11"]
+        );
+        assert_eq!(
+            dates_of(
+                "move reminder to Sunday evening",
+                &state,
+                Some("2026-12-19T18:30")
+            ),
+            vec!["2026-12-20T18:30"]
+        );
+        let day_state = SessionState {
+            date_focus: Some("2026-12-15".to_owned()),
+            ..SessionState::default()
+        };
+        assert_eq!(
+            dates_of("go back 2 days", &day_state, None),
+            vec!["2026-12-13"]
+        );
     }
 }

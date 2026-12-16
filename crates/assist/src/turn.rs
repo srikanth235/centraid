@@ -264,16 +264,57 @@ impl TurnEngine {
                 }
             }
         }
-        if ocr_lines.is_empty()
-            && vision.is_none()
-            && let Some(guide_id) = classify_locker_secret_request(user_text)
-        {
-            trace.selected_ir = Some(format!("open(\"{guide_id}\")"));
-            trace.guard_status = Some("locker_boundary".to_owned());
-            let outcome = self.locker_guide_outcome(guide_id);
-            finalize_trace(&mut trace, &outcome, None);
-            record_trace(state, trace);
-            return Ok(outcome);
+        if ocr_lines.is_empty() && vision.is_none() {
+            if let Some(guide_id) = classify_locker_secret_request(user_text) {
+                trace.selected_ir = Some(format!("open(\"{guide_id}\")"));
+                trace.guard_status = Some("locker_boundary".to_owned());
+                let outcome = self.locker_guide_outcome(guide_id);
+                finalize_trace(&mut trace, &outcome, None);
+                record_trace(state, trace);
+                return Ok(outcome);
+            }
+            if !is_compose_request(user_text) && is_external_send_request(user_text) {
+                trace.selected_ir = Some("chat()".to_owned());
+                trace.guard_status = Some("external_send_boundary".to_owned());
+                let outcome = TurnOutcome::Answered {
+                    text: EXTERNAL_SEND_BOUNDARY.to_owned(),
+                    cards: Vec::new(),
+                    chips: Vec::new(),
+                    guide: None,
+                    pending: None,
+                };
+                finalize_trace(&mut trace, &outcome, None);
+                record_trace(state, trace);
+                return Ok(outcome);
+            }
+            if is_live_weather_request(user_text) {
+                trace.selected_ir = Some("chat()".to_owned());
+                trace.guard_status = Some("weather_boundary".to_owned());
+                let outcome = TurnOutcome::Answered {
+                    text: WEATHER_BOUNDARY.to_owned(),
+                    cards: Vec::new(),
+                    chips: Vec::new(),
+                    guide: None,
+                    pending: None,
+                };
+                finalize_trace(&mut trace, &outcome, None);
+                record_trace(state, trace);
+                return Ok(outcome);
+            }
+            if is_gibberish_input(user_text) {
+                trace.selected_ir = Some("chat()".to_owned());
+                trace.guard_status = Some("gibberish_boundary".to_owned());
+                let outcome = TurnOutcome::Answered {
+                    text: GIBBERISH_BOUNDARY.to_owned(),
+                    cards: Vec::new(),
+                    chips: Vec::new(),
+                    guide: None,
+                    pending: None,
+                };
+                finalize_trace(&mut trace, &outcome, None);
+                record_trace(state, trace);
+                return Ok(outcome);
+            }
         }
         let (hits, focus) = match door.grounding(user_text, state) {
             Ok(context) => context,
@@ -606,6 +647,11 @@ impl TurnEngine {
             IntentIr::Find(_) | IntentIr::Calc(_) | IntentIr::More { .. }
         ) || matches!(&chosen.ir, IntentIr::Chat(c) if c.source.is_some());
         let is_more = matches!(&chosen.ir, IntentIr::More { .. });
+        let is_calc_set = matches!(
+            &chosen.ir,
+            IntentIr::Calc(c) if matches!(c.source, CalcSource::Set(_))
+        );
+        let prev_last_query = state.last_query.clone();
         let next_focus = grounded.date_anchor(&chosen.ir);
         if cancel.is_cancelled() {
             return Err(ModelError::Cancelled);
@@ -627,7 +673,7 @@ impl TurnEngine {
         }
         let executed_query = if is_more {
             trace.selected_ir.clone()
-        } else if ran_query {
+        } else if ran_query && (is_calc_set || state.last_query != prev_last_query) {
             state.last_query.as_ref().map(format_last_query)
         } else {
             None
@@ -925,6 +971,17 @@ impl TurnEngine {
                 {
                     return Ok(TurnOutcome::Answered {
                         text: EXTERNAL_SEND_BOUNDARY.to_owned(),
+                        cards: Vec::new(),
+                        chips: Vec::new(),
+                        guide: None,
+                        pending: None,
+                    });
+                }
+                if let Some(prompt) =
+                    ungrounded_destructive_singleton_prompt(&calls, user_text, grounded, state)
+                {
+                    return Ok(TurnOutcome::Answered {
+                        text: prompt,
                         cards: Vec::new(),
                         chips: Vec::new(),
                         guide: None,
@@ -1266,6 +1323,15 @@ impl TurnEngine {
                         count_overdue_as_due(&mut inner, grounded);
                         if inner.kind == "photo" {
                             decouple_photo_date_from_query(&mut inner, grounded);
+                        }
+                        if inner.kind == "transaction"
+                            && calc.op == crate::ir::CalcOp::Sum
+                            && !inner.filters.contains_key("flow")
+                            && is_spending_question(user_text)
+                        {
+                            inner
+                                .filters
+                                .insert("flow".to_owned(), SlotValue::Enum("outflow".to_owned()));
                         }
                         substitute_query_handles(&mut inner, grounded, state);
                         if is_date_only_followup(user_text, grounded)
@@ -1621,10 +1687,31 @@ impl TurnEngine {
                     pending: Some(Box::new(proposal)),
                 }
             }
-            Err(detail) => TurnOutcome::Refused {
-                reason: "savepoint_rejected".to_owned(),
-                detail,
-            },
+            Err(detail) => {
+                let clean = detail.trim();
+                if !clean.is_empty()
+                    && !clean.contains("SQLITE")
+                    && !clean.contains("constraint failed")
+                {
+                    let text = if clean.ends_with('.') || clean.ends_with('?') {
+                        clean.to_owned()
+                    } else {
+                        format!("Couldn't prepare that change: {clean}.")
+                    };
+                    TurnOutcome::Answered {
+                        text,
+                        cards: Vec::new(),
+                        chips: Vec::new(),
+                        guide: None,
+                        pending: None,
+                    }
+                } else {
+                    TurnOutcome::Refused {
+                        reason: "savepoint_rejected".to_owned(),
+                        detail,
+                    }
+                }
+            }
         }
     }
 
@@ -1738,9 +1825,10 @@ impl TurnEngine {
         cancel: CancelFlag,
         on_event: &mut dyn FnMut(TurnEvent),
     ) -> Result<TurnOutcome, ModelError> {
-        const GROUNDED_CHAT_PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist. Answer the member concisely using only the supplied vault records or image. Include concrete details such as times, end times, locations, numbers, and unchecked items when present, and never invent extra lists or facts not in the records. For availability or schedule questions, check start and end times carefully for overlaps and answer yes or no first, citing any conflicting events. If a requested detail is not in the supplied facts, say so briefly.\n<|im_end|>\n";
+        const GROUNDED_CHAT_PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist. Answer the member concisely using only the supplied vault records or image. Include concrete details such as times, end times, locations, numbers, and unchecked items when present, and never invent extra lists or facts not in the records. If a percentage or rate is given without a base amount in the records, say the base amount is missing and ask for it instead of assuming a number. For availability or schedule questions, check start and end times carefully for overlaps and cite any conflicting events. If a requested detail is not in the supplied facts, say so briefly. Use plain text without LaTeX markup.\n<|im_end|>\n";
+        const GROUNDED_COMPOSE_PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist. Draft the requested message directly and ready to use, grounding any dates, times, names, or facts in the supplied vault records. Never ask the member to write the message themselves, never claim you saved or sent it, and answer concisely with no preamble unless asked.\n<|im_end|>\n";
         const COMPOSE_CHAT_PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist. When the member asks you to draft, compose, rewrite, or translate text, produce the requested text directly and ready to use. Never ask the member to write or supply the message themselves, never claim you saved or sent it, and answer concisely with no preamble unless asked.\n<|im_end|>\n";
-        const OPEN_CHAT_PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist, a helpful, concise on-device assistant. Answer general questions, explain concepts, translate text, draft messages, or tell harmless jokes directly and naturally. When asked what you can help with, give one brief, non-repetitive list of your on-device vault apps (Calendar, Reminders, Notes, Documents, People, Photos, Money, and Health) and note that you work offline without sending external messages or uploading files. You have no live internet access for current weather, news, or prices, so never invent live forecasts or ask for dates or locations to look them up.\n<|im_end|>\n";
+        const OPEN_CHAT_PREFIX: &str = "<|im_start|>system\nYou are Centraid Assist, a helpful, concise on-device assistant. Answer general questions, explain concepts, tell stories or harmless jokes, translate text, or draft messages directly and naturally. When asked what you can help with, give one brief, non-repetitive list of your on-device vault apps (Calendar, Reminders, Notes, Documents, People, Photos, Money, and Health) and note that you work offline without sending external messages or uploading files. You have no live internet access for current weather, news, or prices, so never invent live forecasts or ask for dates or locations to look them up.\n<|im_end|>\n";
         if chat_call.source.is_none()
             && vision.is_none()
             && ocr.is_empty()
@@ -1756,9 +1844,21 @@ impl TurnEngine {
             });
         }
         let mut dynamic = String::new();
-        let include_history = chat_call.source.is_some() || !is_standalone_open_chat(user_text);
+        let is_continue = chat_call.source.is_none()
+            && vision.is_none()
+            && ocr.is_empty()
+            && is_continue_request(user_text)
+            && state
+                .last_reply
+                .as_deref()
+                .is_some_and(|r| !r.trim().is_empty());
+        let include_history =
+            chat_call.source.is_some() || is_continue || !is_standalone_open_chat(user_text);
         if include_history {
             for turn in &state.recent_turns {
+                if is_refusal_reply(&turn.assistant) {
+                    continue;
+                }
                 dynamic.push_str("<|im_start|>user\n");
                 dynamic.push_str(&escape::vault_text(&turn.user));
                 dynamic.push_str("<|im_end|>\n<|im_start|>assistant\n");
@@ -1778,6 +1878,7 @@ impl TurnEngine {
                 dynamic.push('\n');
             }
         }
+        let mut executed_find: Option<QueryCall> = None;
         let context_cards: Option<(Option<u64>, Vec<Card>)> = match &chat_call.source {
             Some(ChatSource::Handle(ctx)) => {
                 let rows = match door.grounded_cards(ctx, state, tz) {
@@ -1802,6 +1903,7 @@ impl TurnEngine {
                     decouple_photo_date_from_query(&mut query, grounded);
                 }
                 substitute_query_handles(&mut query, grounded, state);
+                executed_find = Some(query.clone());
                 match door.execute_scoped_query(&query, state, tz) {
                     Ok(res) => {
                         let total = res.working_set.total_count;
@@ -1818,6 +1920,26 @@ impl TurnEngine {
             }
             None => None,
         };
+
+        if let Some((Some(0), ref rows)) = context_cards
+            && rows.is_empty()
+            && !has_vision
+            && ocr.is_empty()
+        {
+            let reply = if let Some(q) = executed_find.as_ref() {
+                format_scoped_empty_message(q, &q.kind, None)
+            } else {
+                NOTHING_FOUND.to_owned()
+            };
+            on_event(TurnEvent::Token(reply.clone()));
+            return Ok(TurnOutcome::Answered {
+                text: reply,
+                cards: Vec::new(),
+                chips: Vec::new(),
+                guide: None,
+                pending: None,
+            });
+        }
 
         let mut source_cards = Vec::new();
         let has_context_cards = if let Some((total, rows)) = context_cards {
@@ -1880,15 +2002,28 @@ impl TurnEngine {
                 pending: None,
             });
         }
-        dynamic.push_str(&escape::vault_text(user_text));
+        if is_continue {
+            dynamic.push_str(
+                "Continue directly from where your previous answer stopped without restarting or repeating earlier points.",
+            );
+        } else {
+            dynamic.push_str(&escape::vault_text(user_text));
+        }
         dynamic.push_str(crate::state::ASSISTANT_START);
 
-        let prefix = if has_context_cards || has_vision || !ocr.is_empty() {
+        let prefix = if has_context_cards && is_compose_request(user_text) {
+            GROUNDED_COMPOSE_PREFIX
+        } else if has_context_cards || has_vision || !ocr.is_empty() {
             GROUNDED_CHAT_PREFIX
         } else if is_compose_request(user_text) {
             COMPOSE_CHAT_PREFIX
         } else {
             OPEN_CHAT_PREFIX
+        };
+        let max_tokens = if has_context_cards || has_vision || !ocr.is_empty() {
+            256
+        } else {
+            512
         };
 
         let req = GenerateRequest {
@@ -1898,14 +2033,18 @@ impl TurnEngine {
             lora_mode: LoraMode::Off,
             kv_cartridge: model.cartridge_key(prefix, LoraMode::Off),
             vision,
-            max_tokens: 256,
+            max_tokens,
             stop: vec!["<|im_end|>".to_owned()],
             cancel,
         };
         let out = model.generate(&req, &mut |tok| {
             on_event(TurnEvent::Token(tok.to_owned()));
         })?;
-        let reply = out.text.trim().to_owned();
+        let reply = if has_context_cards {
+            strip_latex_delimiters(out.text.trim())
+        } else {
+            out.text.trim().to_owned()
+        };
         if !source_cards.is_empty() {
             on_event(TurnEvent::Cards(source_cards.clone()));
         }
@@ -2854,18 +2993,9 @@ fn is_standalone_open_chat(user_text: &str) -> bool {
         || lower.contains("weather")
 }
 
-fn clause_domain_tag(clause: &str) -> Option<&'static str> {
+fn clause_domain_only(clause: &str) -> Option<&'static str> {
     let words = normalized_words(clause);
-    if words.len() < 3 {
-        return None;
-    }
-    let has_read_cue = words.iter().any(|w| {
-        matches!(
-            w.as_str(),
-            "what" | "whats" | "how" | "show" | "list" | "when" | "where" | "which" | "am" | "do"
-        )
-    });
-    if !has_read_cue {
+    if words.len() < 2 {
         return None;
     }
     if words.iter().any(|w| {
@@ -2887,18 +3017,55 @@ fn clause_domain_tag(clause: &str) -> Option<&'static str> {
     if words.iter().any(|w| {
         matches!(
             w.as_str(),
-            "calendar" | "meeting" | "meetings" | "event" | "events" | "schedule"
+            "calendar"
+                | "meeting"
+                | "meetings"
+                | "appointment"
+                | "appointments"
+                | "event"
+                | "events"
+                | "schedule"
         )
     }) {
         return Some("calendar");
     }
-    if words
-        .iter()
-        .any(|w| matches!(w.as_str(), "spend" | "spent" | "budget" | "transactions"))
-    {
+    if words.iter().any(|w| {
+        matches!(
+            w.as_str(),
+            "spend" | "spent" | "spending" | "budget" | "transactions"
+        )
+    }) {
         return Some("money");
     }
+    if words
+        .iter()
+        .any(|w| matches!(w.as_str(), "phone" | "email" | "contact" | "birthday"))
+    {
+        return Some("people");
+    }
     None
+}
+
+fn clause_has_read_cue(clause: &str) -> bool {
+    normalized_words(clause).iter().any(|w| {
+        matches!(
+            w.as_str(),
+            "what"
+                | "whats"
+                | "how"
+                | "show"
+                | "list"
+                | "give"
+                | "get"
+                | "find"
+                | "tell"
+                | "when"
+                | "where"
+                | "which"
+                | "am"
+                | "do"
+        )
+    })
 }
 
 fn split_compound_read(user_text: &str) -> Option<(String, String)> {
@@ -2907,12 +3074,20 @@ fn split_compound_read(user_text: &str) -> Option<(String, String)> {
     let pos = lower.find(sep)?;
     let first = user_text[..pos].trim().trim_end_matches([',', ';']);
     let second = user_text[pos + sep.len()..].trim();
-    let d1 = clause_domain_tag(first)?;
-    let d2 = clause_domain_tag(second)?;
+    if !clause_has_read_cue(first) {
+        return None;
+    }
+    let d1 = clause_domain_only(first)?;
+    let d2 = clause_domain_only(second)?;
     if d1 == d2 {
         return None;
     }
-    Some((first.to_owned(), second.to_owned()))
+    let second_query = if clause_has_read_cue(second) {
+        second.to_owned()
+    } else {
+        format!("Show {second}")
+    };
+    Some((first.to_owned(), second_query))
 }
 
 fn is_date_only_followup(user_text: &str, grounded: &GroundedTurn) -> bool {
@@ -3340,8 +3515,6 @@ fn is_compose_request(user_text: &str) -> bool {
                     | "invite"
                     | "invitation"
                     | "thank"
-                    | "story"
-                    | "poem"
             )
         }))
 }
@@ -3378,6 +3551,195 @@ fn is_external_send_request(user_text: &str) -> bool {
 }
 
 const EXTERNAL_SEND_BOUNDARY: &str = "Centraid runs privately on your phone and cannot send texts, emails, or external messages. I can help you draft the message or log a note of the conversation instead.";
+const WEATHER_BOUNDARY: &str =
+    "Centraid runs offline on your phone and doesn't have live weather forecasts.";
+const GIBBERISH_BOUNDARY: &str =
+    "I didn't understand that. Could you rephrase what you'd like to find or do?";
+
+fn is_live_weather_request(user_text: &str) -> bool {
+    let words = normalized_words(user_text);
+    let has_weather = words.iter().any(|w| {
+        matches!(
+            w.as_str(),
+            "weather" | "forecast" | "rain" | "raining" | "snow" | "snowing" | "humidity"
+        )
+    });
+    if !has_weather {
+        return false;
+    }
+    // Don't intercept vault queries like "show my notes about rain" or "add rain jacket".
+    !words.iter().any(|w| {
+        matches!(
+            w.as_str(),
+            "note"
+                | "notes"
+                | "photo"
+                | "photos"
+                | "task"
+                | "tasks"
+                | "reminder"
+                | "reminders"
+                | "add"
+                | "create"
+                | "save"
+                | "pack"
+                | "jacket"
+                | "umbrella"
+        )
+    })
+}
+
+fn is_gibberish_input(user_text: &str) -> bool {
+    let trimmed = user_text.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    // Allow non-ASCII scripts (e.g., Hindi/CJK/etc.) through.
+    if trimmed.chars().any(|c| c.is_alphabetic() && !c.is_ascii()) {
+        return false;
+    }
+    let alpha_words: Vec<&str> = trimmed
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .filter(|w| !w.is_empty())
+        .collect();
+    if alpha_words.is_empty() {
+        return true;
+    }
+    let has_pronounceable = alpha_words.iter().any(|w| {
+        let lw = w.to_ascii_lowercase();
+        if matches!(
+            lw.as_str(),
+            "hi" | "ok" | "no" | "yr" | "hr" | "pm" | "am" | "my"
+        ) {
+            return true;
+        }
+        let has_vowel = lw
+            .bytes()
+            .any(|b| matches!(b, b'a' | b'e' | b'i' | b'o' | b'u' | b'y'));
+        if !has_vowel {
+            return false;
+        }
+        // Reject obvious keyboard mashes like "asdfgh", "qwertyui", "zxcvbn".
+        let mash = lw.contains("asdf")
+            || lw.contains("sdfg")
+            || lw.contains("dfgh")
+            || lw.contains("zxcv")
+            || lw.contains("qwer");
+        !mash
+    });
+    !has_pronounceable
+}
+
+fn is_spending_question(user_text: &str) -> bool {
+    let words = normalized_words(user_text);
+    words.iter().any(|w| {
+        matches!(
+            w.as_str(),
+            "spend" | "spent" | "spending" | "expense" | "expenses" | "paid" | "cost" | "outflow"
+        )
+    })
+}
+
+fn is_refusal_reply(reply: &str) -> bool {
+    let lower = reply.to_ascii_lowercase();
+    lower.contains("do not have the capability")
+        || lower.contains("don't have the capability")
+        || lower.contains("cannot generate")
+        || lower.contains("can't generate")
+        || lower.contains("cannot create funny")
+        || lower.contains("unable to fulfill")
+}
+
+fn is_continue_request(user_text: &str) -> bool {
+    let words = normalized_words(user_text);
+    matches!(
+        words
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .as_slice(),
+        ["continue"]
+            | ["keep", "going"]
+            | ["go", "on"]
+            | ["more"]
+            | ["continue", "please"]
+            | ["keep", "going", "please"]
+    )
+}
+
+fn strip_latex_delimiters(text: &str) -> String {
+    text.replace("\\[", "")
+        .replace("\\]", "")
+        .replace("\\(", "")
+        .replace("\\)", "")
+        .replace("$$", "")
+        .replace("\\times", "×")
+        .replace("\\approx", "≈")
+        .trim()
+        .to_owned()
+}
+
+fn ungrounded_destructive_singleton_prompt(
+    calls: &[ActCall],
+    user_text: &str,
+    grounded: &GroundedTurn,
+    state: &SessionState,
+) -> Option<String> {
+    if calls.len() != 1 {
+        return None;
+    }
+    let call = &calls[0];
+    let is_destructive = call.op == "entity.trash"
+        || call.op.ends_with(".cancel")
+        || call.op.ends_with(".delete")
+        || call.op.ends_with(".remove");
+    if !is_destructive {
+        return None;
+    }
+    let Some(SlotValue::Handle(Handle::Entity(handle))) = call.slots.get("id") else {
+        return None;
+    };
+    let ent = grounded.entities.iter().find(|e| e.handle == *handle)?;
+    // Allow when the entity was explicitly named in the user text (exact match or shared content word).
+    if ent.exact {
+        return None;
+    }
+    let user_words = normalized_words(user_text);
+    let title_words = normalized_words(&ent.title);
+    let title_mentioned = title_words.iter().any(|tw| {
+        tw.len() >= 3
+            && !matches!(
+                tw.as_str(),
+                "the" | "and" | "for" | "with" | "task" | "note" | "event" | "reminder" | "list"
+            )
+            && user_words.iter().any(|uw| uw == tw)
+    });
+    if title_mentioned {
+        return None;
+    }
+    // Allow singular anaphora ("delete it", "cancel this") ONLY when the entity is the current focus.
+    let is_focus = state
+        .focus_entity
+        .as_ref()
+        .is_some_and(|f| f.entity_id == ent.entity_id);
+    let has_singular_anaphora = user_words
+        .iter()
+        .any(|w| matches!(w.as_str(), "it" | "this" | "that"));
+    if is_focus && has_singular_anaphora {
+        return None;
+    }
+    let kind_word = match ent.kind.as_str() {
+        "task" => "reminder",
+        "event" => "event",
+        "note" => "note",
+        "document" => "document",
+        "person" => "contact",
+        _ => "item",
+    };
+    Some(format!(
+        "Which {kind_word} did you want to remove? Please name it so I don't pick the wrong one."
+    ))
+}
 
 fn is_availability_question(user_text: &str) -> bool {
     let lower = user_text.to_ascii_lowercase();
@@ -3455,10 +3817,10 @@ fn format_availability_answer(q_hour: u16, q_min: u16, cards: &[crate::result::C
         }
     }
     if conflicts.is_empty() {
-        format!("Yes, you're free at {q_hour:02}:{q_min:02}.")
+        format!("You're free at {q_hour:02}:{q_min:02} — nothing is scheduled.")
     } else {
         format!(
-            "No, you're busy at {q_hour:02}:{q_min:02}: {}.",
+            "You're busy at {q_hour:02}:{q_min:02} with {}.",
             conflicts.join(", ")
         )
     }
@@ -4735,7 +5097,10 @@ mod tests {
         }
         let trace = state.last_trace.as_ref().expect("trace recorded");
         assert_eq!(trace.outcome_kind, "answered");
-        assert_eq!(trace.guard_status.as_deref(), Some("passed"));
+        assert_eq!(
+            trace.guard_status.as_deref(),
+            Some("external_send_boundary")
+        );
     }
 
     #[test]
@@ -4803,7 +5168,7 @@ mod tests {
                 assert_eq!(cards.len(), 2);
                 assert_eq!(
                     text,
-                    "No, you're busy at 12:00: Lunch with Ana (11:15–12:30), Lease call (11:45–12:45)."
+                    "You're busy at 12:00 with Lunch with Ana (11:15–12:30), Lease call (11:45–12:45)."
                 );
             }
             other => panic!("unexpected outcome: {other:?}"),
@@ -4825,7 +5190,7 @@ mod tests {
             .expect("free availability runs");
         match free {
             TurnOutcome::Answered { text, .. } => {
-                assert_eq!(text, "Yes, you're free at 16:00.");
+                assert_eq!(text, "You're free at 16:00 — nothing is scheduled.");
             }
             other => panic!("unexpected outcome: {other:?}"),
         }
