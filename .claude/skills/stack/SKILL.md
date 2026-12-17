@@ -1,22 +1,23 @@
 ---
 name: stack
-description: >-
-  Use for Rust, SwiftUI, Kotlin and Compose, Gradle, SQLite, Python, static sites, dependencies, tooling and repository coding conventions. Start with local constraints for the language.
+description: Use for Centraid coding conventions, Rust, SQLite, SwiftUI, Kotlin, Compose, Python, site scripts, dependencies and tool choices.
 ---
 
 # Stack
 
-Read the relevant Centraid page before writing code. Its decisions take precedence over outside advice in `general/`. Consult that material only for the question at hand. Keep source attribution and adjacent licences with imported guidance.
+Find the closest implementation and the test that defines its behaviour. Follow local constraints first. Use language references for a specific question. Keep versions, flags and dependency lists in their manifests.
 
-| Working on | Repository rules |
-| --- | --- |
-| Rust and Cargo | [Rust](rust/centraid.md) |
-| Schema, indexes and queries | [SQLite](sqlite/centraid.md) and [model changes](../change/vault-model.md) |
-| Apple shell | [Swift and SwiftUI](swift/centraid.md) |
-| Android shell or JVM binding | [Kotlin and Compose](kotlin/centraid.md) |
-| Python trainer | [Python](python/centraid.md) |
-| Home and docs builds | [Static sites](typescript/centraid.md) |
-| Dependencies, generators or checks | [Libraries](libraries.md) and [toolchain](toolchain.md) |
-| Trust boundaries, property tests, dependencies and CI | [Local review rules](security/centraid.md), then the relevant [imported reference](security/general/INDEX.md) |
+## What must survive a refactor?
 
-[Comment rules](conventions.md) apply across languages. Avoid comments by default. Keep only reasons the code cannot express. Design small intent-based APIs with invariants enforced inside. Obtain an owner ruling before adding dependencies. Use [verification by layer](../land/verification.md) and [mobile commands](../land/mobile-commands.md) for the affected platforms.
+- **Rust.** Keep invariants in types and failures explicit. Isolate blocking work and respect the [native boundary](rust/centraid.md).
+- **SQLite.** Preserve [identity, integrity and predictable work](sqlite/centraid.md). Read the founding schema before choosing representations.
+- **[SwiftUI](swift/centraid.md).** Preserve binding effects, view lifetimes and actor isolation.
+- **[Kotlin and Compose](kotlin/centraid.md).** Preserve cancellation, replay and delivery across lifecycle changes.
+- **[Python](python/centraid.md).** Keep training reproducible and evaluation independent.
+- **[Sites](typescript/centraid.md).** Keep builds static and reuse shared design roles.
+
+## What needs approval?
+
+Prefer capabilities already present in the [workspace](../../../Cargo.toml), [Android catalogue](../../../mobile/gradle/libs.versions.toml) and [Apple project](../../../mobile/iosApp/project.yml). Get an owner ruling before adding a dependency. Explain the need, alternatives and ongoing cost. Review licences, lockfiles and platform impact.
+
+Apply [shared conventions](conventions.md) and [verification by risk](../land/SKILL.md). External references, including the [security guidance](security/centraid.md), remain supplementary. Preserve their attribution and licences.

@@ -31,7 +31,7 @@ The v0 proofs live in these suites:
 | `core/tests/backup_volume.rs` | Five ignored nightly drills: 1 GiB SQLite restore, 1 GiB PDF with concurrent records, 1 GiB OS resume, 1,024-photo recovery, and 90k actual vault blob rows. |
 | Native `LibraryStreamTests`, `LibraryRollTest`, `CameraRollFollowReaderTest`, `CameraRollMetadataTest`, `StageReadTest` | Metadata-only pages, cursor boundaries, volume generations, permission limits, bounded streams and proof-checked resume. |
 
-The named tests for [#1191](https://github.com/srikanth235/centraid/issues/1191): one or more for every trust gap 1 to 8 and every durability gap D1 to D8, then the gate-level checks of the acceptance criteria. Written with the decisions now in the [backup skill](../../.claude/skills/backup/gateway.md) (cited as E1 to E14). Each line: `test_name` (crate, file), what the attacker does or what fault is caused and what must be observed, the checklist row that lands it. A test lands in the same pull request as its fix, so `main` is never red.
+The named tests for [#1191](https://github.com/srikanth235/centraid/issues/1191): one or more for every trust gap 1 to 8 and every durability gap D1 to D8, then the gate-level checks of the acceptance criteria. See [the backup contract](spec.md) for the current guarantees. Each line: `test_name` (crate, file), what the attacker does or what fault is caused and what must be observed, the checklist row that lands it. A test lands in the same pull request as its fix, so `main` is never red.
 
 The entries below preserve the existing signature, credential, takeover and durability guarantees. The engine's invariants and planted faults are exercised by `crates/vault/tests/suite/backup_sim.rs`; core recovery suites exercise the real gateway and the singleton restore flow.
 
@@ -91,7 +91,7 @@ Layout used below: `gateway/tests/` is `crates/gateway/tests/`, `gateway/conform
 
 - `a_photographer_cannot_squat_the_members_vault` (gateway, `gateway/conformance`: `pair_by_secret_needs_the_vault_signature`). The attacker has the QR's secret and the member's vault id (public) and signs with their own key. Observe: `UNAUTHORIZED`, the secret is not spent, the vault is not created. B6.
 - `a_pair_signature_is_bound_to_nonce_secret_and_gateway` (gateway, `gateway/conformance`: `pair_signature_binds_its_fields`). A signature reused with another secret, another gateway, a spent nonce. Observe: each `UNAUTHORIZED`. B6, B4.
-- `a_photographer_pairing_their_own_vault_is_visible` (gateway, `gateway/tests/pair_from_payload.rs`). The attacker pairs their own key first. Observe: the member's pair is `UNAUTHORIZED` (secret spent), and the serve console printed the stranger's safety number. This documents the residual in the [backup skill](../../.claude/skills/backup/gateway.md) ("Pairing by secret proves the vault key"). B6.
+- `a_photographer_pairing_their_own_vault_is_visible` (gateway, `gateway/tests/pair_from_payload.rs`). The attacker pairs their own key first. Observe: the member's pair is `UNAUTHORIZED` (secret spent), and the serve console printed the stranger's safety number. See [the remaining pairing risk](../../.claude/skills/backup/phone.md#credentials). B6.
 
 ### Gap 8: read grants and claims carry no nonce and can be replayed
 

@@ -1,22 +1,28 @@
 ---
 name: product
-description: >-
-  Use for scope, member promises, naming, new features, non-goals, product trade-offs and owner decisions. Includes identity, Locker, privacy, imports, search, deletion, scale and the nine apps.
+description: Use for Centraid scope, owner decisions, member promises, feature proposals, privacy, first use and app behaviour.
 ---
 
 # Product
 
-Build for one person, years of data, one phone and a gateway they control. The phone is the only writer. Work offline. Test the empty vault, first launch, year three and recovery after losing the phone. Keep failure, partial data and unchecked state visible.
+Centraid is for one person with years of data on one phone. They can work offline, take their data out in open formats and recover from a backup they control. No account, subscription or hosted service stands between them and their records.
 
-For scope, read [who it serves](vision.md), the [ten principles](principles.md) and [non-goals](non-goals.md). For existing behaviour, go directly to its ruling and the applicable [P1–P11 promises](promises.md). Use the [decision process and final checklist](decisions.md) when weighing a proposal. An unsettled product call goes to the owner with options, costs and a recommendation.
+## Decide what the member is owed
 
-| Question | Authority |
-| --- | --- |
-| Vault, identity, sensitive data | [Vault and privacy](rulings/keep-protect.md), [identity](rulings/identity.md), [Locker](rulings/locker.md) |
-| Bring data in or take it out | [Phone stores and bytes](rulings/arrive-take-out.md), [imports](rulings/imports.md), [exports](rulings/exports.md) |
-| Change, connect or find an item | [Trash, Undo, versions](rulings/change-safely.md), [links](rulings/links.md), [search](rulings/connect-find.md) |
-| Permissions, scale, units, time | [Truthful states](rulings/see-truthfully.md), [alerts and widgets](rulings/be-told-glance.md) |
-| Shell, first use and new apps | [Home](rulings/home.md), [courtyard, Welcome and recovery key](rulings/courtyard.md) |
-| Existing app | [Calendar and Reminders](rulings/calendar.md), [Notes, People and Docs](rulings/records.md), [Photos](rulings/photos.md), [Money](rulings/money.md), [Health](rulings/health.md), [Locker](rulings/locker.md) |
-| Specialist guarantees | [Backup and recovery](../backup/product.md), [assistant](../assistant/product.md) |
-| Behaviour and implementation | [Design](../design/SKILL.md), [reads and actions](../change/architecture.md) |
+1. Name the outcome in the member’s words. Check the [ten principles](principles.md) and [15 deliberate exclusions](non-goals.md). A narrower version of a ruled-out feature still needs a reversal.
+2. Apply the [shared promises](promises.md) and the relevant ruling below. Try the idea on first launch, after three years on a mid-range phone with 90,000 photos and 18,000 statement lines, offline and after losing the phone.
+3. Ask what the member could lose, what could leave the device and which claim could become false after failure. Prefer an existing mechanism and a result derived from real data. Every setting needs a consumer.
+4. Verify present behaviour in the [implementation](../change/SKILL.md). A gap cannot silently overturn a decision. Label unbuilt intent (target). Take unresolved trade-offs, reversals and new surfaces to the owner with options, costs and a recommendation. Record the decision with its source and exception here.
+
+## Find the relevant ruling
+
+- [Home and first use](rulings/home.md) and [the courtyard](rulings/courtyard.md)
+- [Identity, edits, drafts, history and deletion](rulings/change-safely.md)
+- [Phone stores, corrections, import and export](rulings/arrive-take-out.md)
+- [Links, mentions and search](rulings/connect-find.md)
+- [Time, alerts and widgets](rulings/be-told-glance.md)
+- [Calendar, Reminders, Notes, People, Docs, Health and Money](rulings/records.md)
+- [Photos and camera-roll deletion](rulings/photos.md) and [Locker privacy](rulings/locker.md)
+- [Backup and recovery](../backup/SKILL.md), [Chat](../assistant/SKILL.md) and [interaction design](../design/SKILL.md)
+
+A new app needs explicit owner approval, a reference product for depth, a distinct identity and a place in the shell. Demonstrate all shared promises at year-three volume.

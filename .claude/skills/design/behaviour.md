@@ -1,17 +1,33 @@
-# Design behaviour
+# Interaction decisions
 
-Pick the interaction being changed. [Shared foundations](principles.md) and [accessibility](accessibility.md) apply across patterns.
+## Where will Back go?
 
-| Interaction | Pattern |
-| --- | --- |
-| Room anatomy, back, tabs | [Navigation](patterns/navigation.md), [Home and Chat](patterns/shell.md), [app roots](patterns/app-roots.md) |
-| Field, toolbar, form, headings | [Forms](patterns/forms.md), [controls](patterns/controls.md), [type and spacing](foundations/layout.md) |
-| Long press, swipe, Select | [Selection](patterns/selection.md) |
-| Save, Undo, refusal, trash | [Status line](patterns/status-line.md), [confirmations](patterns/confirmations.md) |
-| Load or access | [Read states](patterns/empty-states.md), [permissions](patterns/permissions.md) |
-| Find or connect | [Search](patterns/search.md), [links](patterns/links.md), [tags](patterns/tags.md) |
-| Notes, Docs or Photos | [Prose](patterns/prose.md), [grids and media](patterns/media.md) |
-| Timed actions and recurring events | [Calendar and Reminders](patterns/calendar.md) |
-| Backup status and restore | [Backup](patterns/backup.md) |
+Use a root for a destination, a pushed page for drill-down, a compact sheet for a choice and an editor for focused work. The band returns Home. Back names the actual short parent and restores its state, even across apps. Remember the root’s view. Anchor time views to Today on cold launch (2026-12-04).
 
-[Implement the pattern](../change/app-plane.md) · [Change the board](mockups.md) · [Write the words](wording.md)
+Keep content and the band in a centred readable column on wide screens. Let Home widgets and the Photos and Calendar grids use the full width. Leave sheet sizing to the platform (rulings 26, 27 and 30).
+
+Keep the title in the top row (2026-11-09). Follow the shared [app frame](../../../design/mockups/AppFrame.dc.html) for action order (2026-12-10). Use one sort and filter key. Show an active filter as one removable chip. A sort or view change does not count as filtering (2026-12-01).
+
+Search opens in place from the band and restores the previous view on close. Explain an empty result with the query and offer Ask about except in Locker (#1097). Distinguish a failed read and incomplete indexing. Follow [search scope and recall](../product/rulings/connect-find.md). A refused permission gets a local path to Settings.
+
+## What will be saved?
+
+- Focus the primary input and inherit the place the member started from. Keep the field visible above the keyboard. Reuse one keyboard toolbar, attachment picker and inline Add pattern. Offer optional fields under More details. Keep empty subsections quiet. Give a genuinely empty page one useful next step. Use a menu for long or numerous choices (#1284, 2026-12-12).
+- Structured forms have Cancel and Save. Enable Save only after a change. Ask once before throwing edits away. A sheet’s Done can simply finish a choice. Preserve [draft and interruption rules](../product/rulings/change-safely.md).
+- Autosave prose. Edit text documents in place (2026-12-04). Render Markdown while editing Notes. Keep checklists interactive, continue a list on Return and end it on an empty item. Show session history as a timeline with changes and Restore.
+- A tag is a word. Edit chips inline with suggestions. Keep Notes chips and written tags in agreement. Headings and code are exempt. Removing a tag everywhere leaves items intact and offers Undo. No nesting, colour or trash for tags (#1284).
+- Use mentions in prose, outside titles and structured inputs. Separate manual links, mentions and unlinked suggestions. Removing a manual link offers Undo. Around this shows same-day context, including events spanning that day, without making links. Exclude existing links and Locker (#1219, 2026-12-03).
+
+## What needs confirmation?
+
+Long press offers shortcuts also available on detail. Swipe to trash an ordinary item. Selection replaces the band and offers only shared actions and one Undo (2026-11-25). Star marks importance. Archive hides without deleting.
+
+Use an outlined destructive confirmation sheet for irreversible actions. Show counts for non-empty holders and preserve [deletion boundaries](../product/rulings/change-safely.md). Every app supports restore, permanent deletion and emptying trash (#1185). Photos keeps a grid. Warn about unconfirmed originals on individual, selection and empty-trash decisions (#1209, 2026-11-23). [Chat writes](../assistant/SKILL.md) always require preview and a tap.
+
+## What stays visible?
+
+Use one status line with at most one action (#1219, #1284). Update it in place. Success fades with Undo where available. Let screen readers finish. A failure or refusal stays until action, dismissal or departure. Keep Undo reachable and name the affected item if the action left its page. A swipe or accessible Dismiss hides progress without stopping the work. No close icon or tap-away dismissal. Only an action that navigates carries its outcome to the receiving page (W-8).
+
+- **Chat** stays a shell destination. Keep the composer steady and the status line above it. Hide the band only for an onscreen keyboard. Distinguish setup from loading an installed model. Make Send or Stop primary. Show work alongside the answer and live items together. Put actions under the latest answer and allow editing the latest question. Say plainly when it was not understood. Keep earlier questions intact and return to the thread after inspecting a result. Confirm model removal and refuse while busy (2026-12-12, clarified 13 December in #1294).
+- **Backup** separates Records, Photo previews and Photos and files. Make Home agree with [what the gateway acknowledged](../backup/SKILL.md). Give different remedies for update, pairing and storage failures.
+- **Calendar** names events in Month and respects the phone’s hour setting (2026-12-09). Suggest a future local slot when creating an event today. Respect a chosen time or resumed draft. List alerts in firing order, longest lead first (2026-11-13). Respect [date-only reminders](../product/rulings/be-told-glance.md).

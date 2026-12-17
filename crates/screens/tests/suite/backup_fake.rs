@@ -2,7 +2,7 @@
 //! against a real phone core through the real pairing screen, and the Backup page read back. What
 //! the harness serves is the real gateway's rules and QUIC server (`server::fake`); the phone's
 //! answer to it is the screens crate's own, so a state that stops being reachable on a device
-//! fails here. `.claude/skills/backup/harness.md` is the member-facing list.
+//! fails here.
 
 use crate::backup_survives_restart::{Look, drain_when_free, launched, pair, status, until};
 use crate::vault_support::*;

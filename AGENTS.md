@@ -10,20 +10,20 @@ Centraid is a personal, local-first superapp: one shell wrapping many first-part
 
 ## Skills
 
-Start with the question and follow the matching row in the skill. Read only the relevant references.
+Use skills for product intent, constraints, exceptions and the reasons behind them. Read the current code, contracts and tests for implementation details.
 
 | Question | Start here |
 | --- | --- |
 | What do we owe the member? | [Product](.claude/skills/product/SKILL.md) owns scope, shared promises and owner rulings. |
 | What does it look like and say? | [Design](.claude/skills/design/SKILL.md) owns interaction, visuals and wording. |
-| How does a change travel through the layers? | [Change](.claude/skills/change/SKILL.md) maps tasks to architecture, registries and consumers. |
+| How does a change travel through the layers? | [Change](.claude/skills/change/SKILL.md) explains ownership and the boundaries a change crosses. |
 | How do I write this language here? | [Stack](.claude/skills/stack/SKILL.md) covers conventions, dependencies and tools. |
-| How do I prove it and ship it? | [Land](.claude/skills/land/SKILL.md) covers checks, CI and release evidence. |
-| How does the on-device assistant work? | [Assistant](.claude/skills/assistant/SKILL.md) covers Chat, safety, runtime and training. |
-| How do backup and the gateway work? | [Backup](.claude/skills/backup/SKILL.md) covers guarantees, storage, protocol, recovery and drills. |
+| How do I prove it and ship it? | [Land](.claude/skills/land/SKILL.md) explains what counts as verification and release evidence. |
+| How does the on-device assistant work? | [Assistant](.claude/skills/assistant/SKILL.md) covers Chat, consent, training and evaluation. |
+| How do backup and the gateway work? | [Backup](.claude/skills/backup/SKILL.md) covers custody, transfer, recovery and the evidence behind status claims. |
 | How do I direct other sessions? | [Orchestrate](.claude/skills/orchestrate/SKILL.md) applies only to the directing session. |
 
-When maintaining skills, link to the owning rule and the implementation that proves it. Use current code and tests for claims about what works today. Keep earlier owner decisions traceable and label unbuilt behaviour separately as (target). Check [selection and behaviour](scripts/skill-evals/README.md) and [implementation evidence](scripts/skill-evals/review.md).
+When maintaining skills, ask what a developer could get wrong even after reading the code. Record that decision once, with its rationale and source. Link to the implementation for fields, defaults, commands and procedures. Verify claims about current behaviour against code and tests. Preserve owner decisions and mark unbuilt intent (target). Review [selection and behaviour](scripts/skill-evals/README.md) and [implementation evidence](scripts/skill-evals/review.md).
 
 ## Conventions
 

@@ -1,24 +1,24 @@
 ---
 name: backup
-description: >-
-  Use for backup status, pairing, snapshot and transfer policy, gateway storage and protocol, restore, deletion, backup checks and failure drills. Start with the member guarantee, then follow the affected path.
+description: Use for backup status, gateway trust, pairing, transfer, recovery, deletion, freeing space and failure drills.
 ---
 
 # Backup
 
-The phone makes the decisions. A blind gateway holds sealed data. A claim on screen needs evidence for the current data under the same verified gateway history.
+Start with what the member could recover if they lost this phone now. A successful upload alone cannot answer that question.
 
-Start with [the relevant promise](product.md) and the [v0 contract](../../../contracts/backup/spec.md). The contract owns cardinality, formats and protocol. A new product trade-off goes to the [owner](../product/decisions.md).
+One phone writes one vault. It initiates contact with one member-controlled gateway, which holds only sealed data under opaque names. No vault listing, remote access to the phone, second destination or peer repair. Keep one pre-v0 format. These are [owner decisions of 2026-12-03, #1243](../../../contracts/backup/spec.md#owner-rulings-2026-12-03).
 
-| Change or symptom | Follow |
-| --- | --- |
-| Snapshot, page ranges, incremental work, local ledger | [Phone storage](phone.md) |
-| Slow or missing upload, cellular rule, Live Photo, discovery | [Transfer](transfer.md) → [scheduler](conductor.md) |
-| Pairing, takeover, authentication or signed operation | [Protocol](protocol.md) and [pairing](pairing.md) |
-| Gateway storage, operator commands or protocol change | [Gateway](gateway.md) and [operations](operations.md) |
-| Lost phone, recovery key, retention or failed check | [Recovery](recovery.md) → [recovery screens](custody.md) |
-| Status line, class totals, notices or refusal | [Status](screens.md) → [device states](states.md) |
-| Reproduce a failure or a restore board | [Harness](harness.md) → [board scenarios](scenarios.md) |
-| Schema change affecting the census | [Vault change](../change/vault-model.md) |
+## When can we say “Backed up”?
 
-For a changed status, identify the observation that permits it and the event that withdraws it. Exercise both, including missing evidence. For protocol changes, run conformance in memory and over the wire. Find the matching [proofs](../../../contracts/backup/tests.md) and [verification steps](../land/verification.md). Keep unbuilt behaviour marked (target).
+- Require acknowledgement of the latest records and confirmation of all included content. A pending camera-roll scan can still hide missing photos. Show exclusions. If records are safe but photos are waiting, say how many and why. New edits still waiting take priority over a device headline. With no acknowledgement say “Not backed up”.
+- Records can be protected while media is still arriving. A refusal stops the pass. Explain what failed and what the member can do. Offer Pair again on the status card when the gateway no longer knows this phone (#1202). Never promise uninterrupted background work.
+- A normal restart preserves proof only across verified continuity of the gateway's history (#1246). Rollback, damage or uncertainty withdraws it. Distinguish a successful restore check from a recent upload. Missing, stopped and unchecked results cannot pass.
+
+## Which bytes travel?
+
+Resolve inclusion across every use of the same bytes. “Include videos” only permits excluding standalone Photos videos. A Note, Document, revision or sealed Locker field can still require the bytes. A Live Photo counts once, motion follows the still and both halves must arrive.
+
+Metering is a separate decision. Default to Wi-Fi, allow cellular for photos by choice and respect manual backup. If any use is an unsealed video, even an attachment, those shared bytes wait for unmetered transfer. Live Photo motion follows the photo rule. A manual request can send records over cellular. Public relays can carry records and thumbnails while heavy originals wait. Check the [policy](../../../crates/vault/src/backup/files.rs) and [shared-content cases](../../../crates/vault/tests/suite/backup_owner_work.rs) for combinations.
+
+Read [custody and recovery](phone.md) before changing access or deleting anything. For a changed claim, [prove both when it appears and when it disappears](harness.md). Use the [contract](../../../contracts/backup/spec.md) for protocol details and the [gateway guide](../../../crates/gateway/README.md) for operations.

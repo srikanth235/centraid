@@ -1,5 +1,4 @@
-// The native wire of the app plane: rooms, blocks, four canvas slots, and the events back.
-// The meaning of every field is in `.claude/skills/change/app-plane.md`; this file states shape only.
+// Shared screen behaviour and native ownership are described in `.claude/skills/change/app-plane.md`.
 // Every interactive element carries a `selector_id`: the address an event names and a test taps.
 // A message states what a thing means (which block, what size class, what face, what state, what words), never how it looks.
 

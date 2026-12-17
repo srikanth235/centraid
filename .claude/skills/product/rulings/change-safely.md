@@ -1,13 +1,23 @@
-# Change safely
+# Keeping and changing data
 
-Trash, undo and history. The behaviour (words, rows, confirms) is in [design behaviour](../../design/patterns/confirmations.md#trash); the steps to adopt it are in [the kind registry](../../change/reference/kinds.md).
+## What belongs to whom?
 
-- **Deleting has a model.** Trash first, restorable until the launch pass empties it, then purged. A holder (notebook, folder, task list, account) takes its members with it and brings back only the ones it took, and its confirm names how many. A list and an album never take their members. A person takes only what is theirs: contact points, dates and touches; notes, workouts, events, photographs, documents, payments and Locker items stay. A photograph or document captured inside an item is filed with it: it goes to the trash with the item and comes back with it, and is never listed in Trash on its own. A purge that cannot proceed refuses with a sentence naming why.
-- **Trash is one rule in every app and never promises a destruction that does not exist.** Every app moves to trash, restores, deletes forever and empties its trash, behind the outlined confirm, in the kit's words ([design behaviour](../../design/patterns/confirmations.md#trash)); the vault's shared verbs destroy for every kind, so no app offers restore only.
-- **One or a hundred.** Every shared verb (trash, restore, move, tag, star, archive) takes one item or many. A bulk action is one commit and one Undo; Undo repeats the inverse over the same items, and a bulk move or categorise restores the earlier versions the commit wrote. A trailing swipe moves an ordinary row to trash without confirmation. Undo and trash cover it. Preserve the non-empty holder count and the [photo deletion warning](../../backup/custody.md).
-- **Select all lives in the selection's "…" menu, not on the bar (owner, 2026-12-02).** In every app, while selecting, the header carries a "…" key beside Done; its menu holds Select all. The floating bar holds the count and the verbs valid for the whole set, and nothing else. The shared selection draws it, so no app builds its own.
-- **Edits are one move, not a toggle.** Complete and reopen are separate commands. Prose (a note, a document's text) autosaves when typing stops; a structured form has Cancel and Save, and one "Discard changes?" sheet when dismissed with changes. A save that fails after the member left is told on Home, never logged and lost. A save checks what it replaces and says when it was stale.
-- **A note's and a document's history is one version for each editing session (owner, 2026-12-03).** History lists them newest first by day, each worded by what it changed (computed in Rust from a bounded line difference of the title and the words), and a version opens with its changes marked and Restore, which keeps its Undo. Other apps keep Earlier versions as they are.
-- **History stays bounded without `VACUUM` (`auto_vacuum = NONE`).** Launch tidy runs cursor-paged keyframe revision compaction (`history::compact_step` via `Vault::compact_revisions_step`) under `secure_delete = ON`: the newest window of revisions, periodic keyframes, the oldest revision, `history.keep_version` captures, and any stored `body` needed by an older kept elided-body note revision are preserved so `history.restore_version` and `history.undo` hold, while redundant older intermediate rows are zeroed in place and unreferenced `revision_blob` hashes become collectable.
-- **A new item that was never saved survives the app being killed (ruling 29, 2026-11-21, extended 2026-11-25).** Every explicit-save new-item editor holds what was typed as a draft in the phone's device store, never in the vault: it is not an item until Save, never filed, searched or backed up. The relaunch reopens the editor with it. A draft is one record per vault and kind, versioned JSON (`{"v":1,"kind":…, "fields":{…},"saved_at":…}`), never proto bytes. Save, a confirmed discard and a vault identity transition clear it. This includes internal foreground-child replacement and restore; it does not promise a user-visible vault picker. An edit of an existing item keeps no draft (its save names the revision it replaces). **Locker keeps none**: its unsealed values never reach disk. Room forms persist drafts through the trusted Core device bridge (`crates/core/src/rooms.rs`, `crates/core/src/device/mod.rs`); the registered device-key boundary is in `crates/core/src/device/registry.rs` and `store.rs`.
-- **A save that matters is told.** A create ends its sitting so a double-tap cannot create twice. A write that cannot land says so with what to do ("<title>. Try again.").
+A vault has one owner. The device key establishes full trust. No roles, password sessions or per-app grants. Keep the seed in secure device storage. Verify pairing by safety number. Show recovery words after the first backup, or at creation for a vault on its own key. Allow later review. Never quote words in an error (2026-11-18). See [custody](../../backup/phone.md).
+
+Keep appearance, units and lock-screen detail choices with the vault (2026-11-28). Identical files can be independent records. Preserve their separate identity, edits and history. Derive totals from the underlying facts. Keep no permanent journal of requests or deleted content.
+
+## What survives an interruption?
+
+- Quick add can act on unambiguous input. Preview ambiguity and wait for a decision. A double tap must never create two items.
+- Prose autosaves. Structured forms ask before discarding edits. Refuse stale saves. Surface failures even after leaving the page.
+- Preserve an unsaved new form locally across termination. It cannot appear in search, filing or backup. Clear it on save, confirmed discard, restore or vault change. Existing edits and Locker have no draft (ruling 29, 2026-11-21 and 2026-11-25).
+- Keep one version per editing session in Notes and Docs. Show changes newest first by day and make restoration undoable (2026-12-03). Preserve retained versions through bounded cleanup.
+
+## What goes to trash?
+
+Trash is restorable for 30 days. Permanent deletion and emptying trash need confirmation. Explain refusals and [backup retention](../../backup/phone.md). Bulk actions apply once to the same set and Undo restores the earlier values.
+
+- A notebook, folder, task list or account takes its contents. Confirm the count. Restore only what it took. A People list or photo album leaves its members alone.
+- Deleting a person takes their contact points, dates and touches. Independently owned records stay.
+- A capture filed inside an item follows that item through trash and restore. A link grants no ownership. Preserve [photo warnings](photos.md) and [category reassignment](records.md#money).
+- Put Select all in the selection menu. Offer only actions valid for the entire selection. Offer Top level when every selected item can leave its container (2026-12-02).

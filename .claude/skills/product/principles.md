@@ -4,9 +4,9 @@
 
 Most rulings are one of these applied to a domain.
 
-1. **The phone is the sole vault and sole writer.** A second writer is a conflict nobody can resolve for the member. So nothing queues for a gateway, nothing is "owner only" versus "member", and there is no peer to share with.
-2. **The gateway is blind.** It holds ciphertext under keyed names and learns nothing: not content, not schema, not which vaults belong together. Any feature that needs the gateway to read, list, recognise or relay is the wrong feature.
-3. **Local-first means working fully offline, not syncing well.** There is nothing to be offline from. Connectivity changes what is backed up, never what the member can do.
+1. **The phone is the sole vault and sole writer.** Keep every edit on the phone. A second writer would put the member’s records at risk of unresolved conflicts.
+2. **The gateway is blind.** It stores ciphertext under opaque names. Protect the contents, schema and links between vaults. Never rely on it to understand or distribute a record.
+3. **Work offline.** Creating, editing and searching local data must work without a connection. Explain when recovering a remote original requires the backup device.
 4. **One shell, many first-party apps, one trust boundary.** Every app is reviewed code in the release, drawn natively. Apps are not principals, hold no credentials, and cannot be granted or revoked.
 5. **One owner, one id space, one mechanism per job.** One supertype for every entity, one revision history, one search index, one recurrence engine, one hash (BLAKE3), one trash model. Two mechanisms for one job is how the quieter one goes stale.
 6. **Never store what you can derive.** Balances, counts, typicals, recurring charges, "backed up" are folded at read time from the real rows. A stored figure is a second truth that drifts.
@@ -15,4 +15,4 @@ Most rulings are one of these applied to a domain.
 9. **Calm, honest, concrete.** Short sentences, no exclamation, no apology, no jargon, no exception strings. The product says what happened and what to do, once, where the member first meets it.
 10. **A control that does nothing is a lie.** No setting without a consumer, no tab that opens onto nothing, no tile that is always loading, no field that nothing reads. Delete it.
 
-[Scope limits](non-goals.md) · [Apply the principles](decisions.md)
+[Scope limits](non-goals.md) · [Apply the principles](SKILL.md)

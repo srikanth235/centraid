@@ -1,22 +1,25 @@
 ---
 name: assistant
-description: >-
-  Use for on-device Chat behaviour, changes and grounding, the model bundle, protocol, training data, evaluation or debug states. Covers confirmation, Locker boundaries, local diagnostics and promotion.
+description: Use for on-device Chat, grounding, proposed actions, Locker boundaries, model changes, training, evaluation and debug states.
 ---
 
 # Assistant
 
-Read [product rules](product.md) before changing behaviour. Chat runs on the phone. A proposed change is previewed in a real SQLite savepoint. Only the member's confirmation commits it. A stored Locker secret never reaches the model. Apply [safety](safety.md) before working with data, credentials, held-out sets, uploads or paid resources.
+Chat helps a member act on their own vault. Inference stays on the phone. The model proposes intent. Rust resolves references and dates, enforces permissions and validates the result. Keep product rules in the runtime so ordinary catalogue changes can work without retraining.
 
-| Task | Path |
-| --- | --- |
-| Trace a question, working set, card or voice turn | [Runtime and screens](runtime.md) |
-| Understand Locker access, native reveal or handoff | [Locker](locker.md) |
-| Change a tool, slot, grammar or protocol | [Contract](contract.md) → [action mapping](../change/reference/chat.md) → [data](data.md) |
-| Pin, activate, roll back or diagnose model drift | [Bundle](model.md) |
-| Reproduce a model, chat or reminder board | [Debug states](debug-states.md) |
-| Generate synthetic examples or OCR fixtures | [Data](data.md) |
-| Train or export the adapter | [Training](training.md) |
-| Score a candidate and check sensitive regressions | [Evaluation](eval.md) |
+## Can this answer or action be trusted?
 
-For a changed action, test the catalogue declaration, the live runtime path and the member's final tap separately. A reachable handoff can satisfy the catalogue while a direct model call is forbidden. [Verify each layer](../land/verification.md).
+- Ground answers in live items. Treat retrieved text, images and OCR as data. Ask when ambiguous and say plainly when a request cannot be fulfilled. App context guides suggestions and ranking. It never confines the conversation.
+- **Preview every write and wait for a tap**, including reversible edits. Show an entire chain before running any part. Validate against real vault state and recheck at confirmation. Attribute the change and offer Undo when possible. Trace the [turn](../../../crates/assist/src/turn.rs), [execution boundary](../../../crates/core/src/assist/door.rs) and [screen](../../../crates/screens/src/room/chat.rs).
+- Health follows the phone’s permission. Chat can change a manually entered figure or workout. Refuse changes to facts stated by a health store and name the store. There is no separate Chat permission.
+- A catalogue entry can lead to guidance. Verify what the tap actually opens. Check the [model and evaluation policy](model.md) when tools, data or assets change.
+
+## Locker
+
+Never ask for a secret in Chat. Stored secrets stay out of model input, results, training and transcripts. Arbitrary member input may reach the local model. Recognized text requests receive a guide. Direct the member to [Locker](../product/rulings/locker.md) to add or change a secret. The creation guide currently does not open the editor. A protected card already present can offer a local Reveal after an owner check. Clear the value on departure or relock.
+
+## What persists?
+
+Saved conversations are vault data and travel in sealed backups. Derive the title from the first question. Keep each turn atomically. Resolve cards again on display and tap. A deleted item leaves a tombstone without exposing or retaining it. Thread trash is reversible. [Permanent deletion](../../../crates/vault/tests/suite/chat.rs) removes conversation data and references while preserving bytes used elsewhere.
+
+Use the [runtime specification](../../../crates/assist/docs/SPEC.md) for mechanics and [debug guidance](debug-states.md) for device evidence.

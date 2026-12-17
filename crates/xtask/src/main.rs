@@ -80,7 +80,9 @@ enum Command {
         #[command(subcommand)]
         sub: release::ReleaseCommand,
     },
-    /// Check relative Markdown links, anchors, repository paths and skill commands.
+    /// Check that every relative markdown link and in-repo anchor resolves —
+    /// the `doc-links` step on its own. See `crates/xtask/src/doc_links.rs`
+    /// for what it checks, what it skips and why.
     DocLinks,
     /// Write the Rust catalogue of every app's actions and queries from the
     /// manifests (`crates/screens/src/catalog.rs`), or with `--check` fail

@@ -181,7 +181,7 @@ Test: `the_backup_plane_doors_are_request_kinds_and_answer_an_unpaired_phone` (a
 
 ## 4h. The app plane's doors: rooms, notifications, the device store, follows and the share-in drain
 
-Six request kinds and two events, all on `centraid_call` and `centraid_next_event`; none adds a symbol. The meaning of each field is in [app-plane](../../.claude/skills/change/app-plane.md); this clause fixes how they behave across the boundary.
+Six request kinds and two events, all on `centraid_call` and `centraid_next_event`; none adds a symbol. See the [app boundary](../../.claude/skills/change/app-plane.md) for ownership and the [protocol](../api-proto/proto/centraid/core/v1/) for field definitions.
 
 **A room is shown by key and answered whole.** `RoomRequest.open{key, tab, root}` pushes the room named by `key` on `tab` (or, with `root`, replaces the tab's stack); `send{instance, event}` is one `RoomEvent` of the room on top. Both answer a `RoomResponse` of `RoomShown`s: the room now on top, its `depth` and how to move to it (`transition`). A scroll report, a stale selector or an edit the field already holds answers none. An unknown key or instance is `INVALID_REQUEST`. When a commit reaches a room's reads, Rust pushes the same `RoomShown` as `Event.room` (transition `RELOAD`); a reload never re-sends `restore`. A shell sends a tap on `header.back.selector_id` for back, and addresses nothing but selectors.
 

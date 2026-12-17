@@ -28,7 +28,7 @@ This crate is the pure-Rust compiler and runtime plane. It holds no SQLite conne
 | --- | --- |
 | No SQL in `crates/assist` | `sql-confinement` scans this crate; all vault reads and `SAVEPOINT` dry-runs cross `TurnDoor`. |
 | No writes without member confirmation | `act` runs real domain handlers inside `SAVEPOINT assist_preview` to capture diffs, validation errors, pre-image digests, and undo actions, then rolls back until `AssistConfirmRequest`. |
-| Locker isolation | Stored secrets stay out of model input and transcripts. Recognized text-only requests return a [Locker guide](../../.claude/skills/assistant/locker.md). The model cannot query Locker or commit a secret. |
+| Locker isolation | Stored secrets stay out of model input and transcripts. Recognized text-only requests return a [Locker guide](../../.claude/skills/assistant/SKILL.md#locker). The model cannot query Locker or commit a secret. |
 | Prompt-injection confinement | `tests/suite/injection.rs` and `tests/suite/model_record.rs` verify `escape::vault_text` breaks every special token of every pinned bundle in [`model.json`](model.json). |
 | Cadence-agnostic bundle pinning | `tests/suite/model_record.rs` verifies `protocol_hash == PROTOCOL_HASH`, commit-pinned Hugging Face URLs, valid SHA-256 digests, and `AdapterLineage` consistency. |
 

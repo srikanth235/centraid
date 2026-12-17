@@ -633,7 +633,7 @@ fn run_doc_links(ctx: &Ctx) -> Result<Outcome> {
     let report = doc_links::check(&ctx.root)?;
     if report.findings.is_empty() {
         return Ok(Outcome::Ok(format!(
-            "links and skill commands checked — {}",
+            "every link resolves — {}",
             report.summary()
         )));
     }
@@ -643,7 +643,7 @@ fn run_doc_links(ctx: &Ctx) -> Result<Outcome> {
     fs::write(dir.join("findings.txt"), &block)?;
     print!("{}", indent(&block));
     Ok(Outcome::Failed(format!(
-        "{} documentation finding(s) · artifact: {}",
+        "{} broken link(s) · artifact: {}",
         report.findings.len(),
         display_relative(&ctx.root, &dir)
     )))

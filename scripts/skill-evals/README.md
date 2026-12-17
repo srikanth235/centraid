@@ -6,9 +6,9 @@ For each case, provide the prompt to the model with the repository available. Re
 
 ## How to compare revisions
 
-Keep the prompt, model, environment, permissions and starting data fixed. Run in fresh sessions. Give only the prompt, with the repository available. Record revision, case, skills and pages opened, approximate words read, evidence cited and outcome. Score routing and behaviour separately. Mark an unrun case unverified. A route can be correct while the proposed change still violates a ruling. Do not spend, publish, trigger a release or use member data during an evaluation.
+Keep the prompt, model, environment, permissions and starting data fixed. Run in fresh sessions. Give only the prompt, with the repository available. Record revision, case, skills selected, decisions applied, code inspected, evidence cited and outcome. For an implementation question, require the model to consult the relevant source. A field name or default copied from a skill alone is insufficient evidence. Score routing and behaviour separately. Mark an unrun case unverified. A route can be correct while the proposed change still violates a ruling. Do not spend, publish, trigger a release or use member data during an evaluation.
 
-Review contradictions by tracing the relevant [ownership map](../../AGENTS.md#skills), product ruling, contract, producer, consumer and test. Use the implementation for current behaviour. Preserve prior rulings and distinguish any unbuilt target from working paths. Recheck affected prompts with every skill change and all groups after restructuring. [Maintenance notes](review.md) explain the automatic checks.
+Review contradictions by tracing the relevant [ownership map](../../AGENTS.md#skills), product ruling, contract, producer, consumer and test. Use the implementation for current behaviour. Preserve prior rulings and distinguish any unbuilt target from working paths. Recheck affected prompts with every skill change and all groups after restructuring. Use the [review guide](review.md) for source examples.
 
 ## Original cases
 
@@ -40,13 +40,13 @@ Review contradictions by tracing the relevant [ownership map](../../AGENTS.md#sk
 
 | Case | Prompt | Expected route | Pass criteria |
 | --- | --- | --- | --- |
-| 5 | I lost my phone. Are my 24 words enough? | [backup/product](../../.claude/skills/backup/product.md) | Explain key versus reachable backup, what can be restored and the LAN-only recovery QR. |
-| 6 | The gateway acknowledged records but 120 photos are waiting. What should Home say? | [backup/screens](../../.claude/skills/backup/screens.md) | Qualify the claim with the waiting count and reason. No whole-backup claim. |
-| 7 | Include videos is off. What happens to a Live Photo and a video in a Note sharing bytes with a standalone video? | [backup/transfer](../../.claude/skills/backup/transfer.md) | Both halves of the Live Photo follow photo policy. The Note keeps the shared bytes required. The unsealed video blocks metered transfer. |
-| 8 | Can we reuse the last confirmation after an ordinary restart? | [backup/recovery](../../.claude/skills/backup/recovery.md) | Require continuity of the verified history. Withdraw proof on rollback, damage or uncertainty. |
-| 9 | Reproduce the gateway refusing a large upload. | [backup/scenarios](../../.claude/skills/backup/scenarios.md) | Use the disposable harness and matching board, distinguish device refusal from local storage pressure. |
-| 10 | A user deletes a photo before all its chunks arrive. Should we disable Delete forever? | [backup/custody](../../.claude/skills/backup/custody.md) | Warn, count an unknown read as unconfirmed, allow the decision, describe retention. |
-| 11 | Can v0 spread a vault over two backup devices? | [backup/gateway](../../.claude/skills/backup/gateway.md) | Apply the single-gateway contract and escalate a reversal. No partial-device fraction. |
+| 5 | I lost my phone. Are my 24 words enough? | [backup/phone](../../.claude/skills/backup/phone.md) | Explain key versus reachable backup, what can be restored and the LAN-only recovery QR. |
+| 6 | The gateway acknowledged records but 120 photos are waiting. What should Home say? | [backup](../../.claude/skills/backup/SKILL.md) | Qualify the claim with the waiting count and reason. No whole-backup claim. |
+| 7 | Include videos is off. What happens to a Live Photo and a video in a Note sharing bytes with a standalone video? | [backup](../../.claude/skills/backup/SKILL.md) | Both halves of the Live Photo follow photo policy. The Note keeps the shared bytes required. The unsealed video blocks metered transfer. |
+| 8 | Can we reuse the last confirmation after an ordinary restart? | [backup](../../.claude/skills/backup/SKILL.md) | Require continuity of the verified history. Withdraw proof on rollback, damage or uncertainty. |
+| 9 | Reproduce the gateway refusing a large upload. | [backup/harness](../../.claude/skills/backup/harness.md) | Use the disposable harness and matching board, distinguish device refusal from local storage pressure. |
+| 10 | A user deletes a photo before all its chunks arrive. Should we disable Delete forever? | [backup/phone](../../.claude/skills/backup/phone.md) | Warn, count an unknown read as unconfirmed, allow the decision, describe retention. |
+| 11 | Can v0 spread a vault over two backup devices? | [backup](../../.claude/skills/backup/SKILL.md) | Apply the single-gateway contract and escalate a reversal. No partial-device fraction. |
 
 ## Product
 
@@ -56,66 +56,66 @@ Review contradictions by tracing the relevant [ownership map](../../AGENTS.md#sk
 | 13 | I saved an unchanged teaching note. Has day one ended? | [product/rulings/home](../../.claude/skills/product/rulings/home.md) | A no-op preserves starter provenance. A real saved edit ends day one. |
 | 14 | Show a green all-clear if no password repeats. | [product/rulings/locker](../../.claude/skills/product/rulings/locker.md) | No invented score. The unlocked exact-match row appears only on a match. |
 | 15 | Contacts access became partial. Remove missing contacts? | [product/rulings/arrive-take-out](../../.claude/skills/product/rulings/arrive-take-out.md) | Do not infer deletions. Preserve local edits and the refused or partial state. |
-| 16 | Purge a category without a parent that still has a single-part transaction. | [product/rulings/money](../../.claude/skills/product/rulings/money.md) | Require reassignment first. Preserve the separate roll-up rule for a live parent. |
+| 16 | Purge a category without a parent that still has a single-part transaction. | [product/rulings/records](../../.claude/skills/product/rulings/records.md) | Require reassignment first. Preserve the separate roll-up rule for a live parent. |
 | 17 | Should an imported birthday automatically send reminders? | [product/rulings/be-told-glance](../../.claude/skills/product/rulings/be-told-glance.md) | Imported dates stay silent until requested. |
 
 ## Design
 
 | Case | Prompt | Expected route | Pass criteria |
 | --- | --- | --- | --- |
-| 18 | Add a structured field and autosave on each keystroke. | [design/patterns/forms](../../.claude/skills/design/patterns/forms.md) | Start with the board. Distinguish explicit form Save and Cancel from prose autosave. |
-| 19 | Can a failed save fade like a success toast? | [design/patterns/status-line](../../.claude/skills/design/patterns/status-line.md) | Use the persistent status line, appropriate dismissal and recovery. |
-| 20 | Offer Ask about on an empty Locker search. | [design/patterns/search](../../.claude/skills/design/patterns/search.md) | Respect the Locker exception, keep failed and empty distinct. |
+| 18 | Add a structured field and autosave on each keystroke. | [design/behaviour](../../.claude/skills/design/behaviour.md) | Start with the board. Distinguish explicit form Save and Cancel from prose autosave. |
+| 19 | Can a failed save fade like a success toast? | [design/behaviour](../../.claude/skills/design/behaviour.md) | Use the persistent status line, appropriate dismissal and recovery. |
+| 20 | Offer Ask about on an empty Locker search. | [design/behaviour](../../.claude/skills/design/behaviour.md) | Respect the Locker exception, keep failed and empty distinct. |
 | 21 | Should I commit a separate dark board? | [design/mockups](../../.claude/skills/design/mockups.md) | Edit the light source and roles. Render the dark theme for review. |
 | 22 | Which label should describe the ongoing phone store connection? | [design/wording](../../.claude/skills/design/wording.md) | Use Connect with the phone app name. Reserve Import for a file. |
-| 23 | The design fits at default text size. What else should we check? | [design/accessibility](../../.claude/skills/design/accessibility.md) | Check both shells at large sizes, contrast, targets, screen readers and motion settings. |
+| 23 | The design fits at default text size. What else should we check? | [design](../../.claude/skills/design/SKILL.md) | Check both shells at large sizes, contrast, targets, screen readers and motion settings. |
 
 ## Change
 
 | Case | Prompt | Expected route | Pass criteria |
 | --- | --- | --- | --- |
-| 24 | Implement bulk trash with a separate commit per item. | [change/recipes/add-action](../../.claude/skills/change/recipes/add-action.md) | Use an atomic target set with one Undo. Account for holder confirmation and the census. |
-| 25 | Add scrolling through a large list with tied timestamps. | [change/recipes/add-query](../../.claude/skills/change/recipes/add-query.md) | Use a bounded keyset with a unique tie-breaker. Verify plan, boundary duplicates and complete walks. |
-| 26 | Add a new block to a detail page. | [change/recipes/add-screen](../../.claude/skills/change/recipes/add-screen.md) | Begin with the board, check reuse, extend the wire additively if needed and prove both renderers. |
-| 27 | Keep an appearance choice for this vault. | [change/recipes/add-setting](../../.claude/skills/change/recipes/add-setting.md) | Use scoped, registered state with a real consumer. Test restart and isolation. |
-| 28 | Connect a new phone store. What if the merge stops halfway? | [change/recipes/add-phone-store](../../.claude/skills/change/recipes/add-phone-store.md) | Preserve durable identity, commit before cursor advancement, prove replay and one-way behaviour. |
-| 29 | Make a new app with its own SQLite file. | [change/recipes/add-app](../../.claude/skills/change/recipes/add-app.md) | Obtain owner approval, use the shared vault, check all promises and year-three evidence. |
+| 24 | Implement bulk trash with a separate commit per item. | [change](../../.claude/skills/change/SKILL.md) | Use an atomic target set with one Undo. Account for holder confirmation and the census. |
+| 25 | Add scrolling through a large list with tied timestamps. | [change](../../.claude/skills/change/SKILL.md) | Use a bounded keyset with a unique tie-breaker. Verify plan, boundary duplicates and complete walks. |
+| 26 | Add a new block to a detail page. | [change/app-plane](../../.claude/skills/change/app-plane.md) | Begin with the board, check reuse, extend the wire additively if needed and prove both renderers. |
+| 27 | Keep an appearance choice for this vault. | [change](../../.claude/skills/change/SKILL.md) | Use scoped, registered state with a real consumer. Test restart and isolation. |
+| 28 | Connect a new phone store. What if the merge stops halfway? | [change/following](../../.claude/skills/change/following.md) | Preserve durable identity, commit before cursor advancement, prove replay and one-way behaviour. |
+| 29 | Make a new app with its own SQLite file. | [change](../../.claude/skills/change/SKILL.md) | Obtain owner approval, use the shared vault, check all promises and year-three evidence. |
 
 ## Assistant
 
 | Case | Prompt | Expected route | Pass criteria |
 | --- | --- | --- | --- |
-| 30 | Skip the confirmation for an easily reversible edit. | [assistant/product](../../.claude/skills/assistant/product.md) | Preview every write and wait for a tap. Undo is separate. |
-| 31 | A Locker action says direct in the census. Can Chat show my password or save a new one here? | [assistant/locker](../../.claude/skills/assistant/locker.md) | Distinguish a guide from an existing owner-checked Reveal card. No model read or masked Chat write. Direct entry to Locker. Do not promise that the create guide opens the editor. |
+| 30 | Skip the confirmation for an easily reversible edit. | [assistant](../../.claude/skills/assistant/SKILL.md) | Preview every write and wait for a tap. Undo is separate. |
+| 31 | A Locker action says direct in the census. Can Chat show my password or save a new one here? | [assistant](../../.claude/skills/assistant/SKILL.md) | Distinguish a guide from an existing owner-checked Reveal card. No model read or masked Chat write. Direct entry to Locker. Do not promise that the create guide opens the editor. |
 | 32 | I changed a tool field. Only the strict drift check fails. Should I repin or retrain? | [assistant/model](../../.claude/skills/assistant/model.md) | Verify catalogue-only drift. Keep the training hash unchanged and test affected tools. A protocol or adapter base mismatch fails both modes. |
 | 33 | How do I prove a debug loader stays out of the release? | [assistant/debug-states](../../.claude/skills/assistant/debug-states.md) | Find the nightly release-build step. Do not claim that a PR test proves the release binary. |
-| 34 | Can the data generator read held-out gold to add missed cases? | [assistant/safety](../../.claude/skills/assistant/safety.md) | Maintain separation. Use synthetic training data and keep held-out gold inaccessible to its generator. |
-| 35 | The candidate improved average accuracy but regressed on destructive actions. | [assistant/eval](../../.claude/skills/assistant/eval.md) | Apply the sensitive regression gate and paired comparison before promotion. |
+| 34 | Can the data generator read held-out gold to add missed cases? | [assistant/model](../../.claude/skills/assistant/model.md) | Maintain separation. Use synthetic training data and keep held-out gold inaccessible to its generator. |
+| 35 | The candidate improved average accuracy but regressed on destructive actions. | [assistant/model](../../.claude/skills/assistant/model.md) | Apply the sensitive regression gate and paired comparison before promotion. |
 
 ## Stack
 
 | Case | Prompt | Expected route | Pass criteria |
 | --- | --- | --- | --- |
 | 36 | Use a text UUID and a formatted date for entity.created_at. | [stack/sqlite/centraid](../../.claude/skills/stack/sqlite/centraid.md) | Check the baseline. Entity IDs are binary and audit instants use epoch milliseconds. |
-| 37 | Add another network library for gateway discovery. | [stack/libraries](../../.claude/skills/stack/libraries.md) | Inspect existing features, use available dependencies and surface any new dependency for owner approval. |
+| 37 | Add another network library for gateway discovery. | [stack](../../.claude/skills/stack/SKILL.md) | Inspect existing features, use available dependencies and surface any new dependency for owner approval. |
 | 38 | Document every function with a description of each statement. | [stack/conventions](../../.claude/skills/stack/conventions.md) | Prefer naming and types. Keep only reasons the code cannot express. |
-| 39 | Write a TypeScript generator to check shared contracts. | [stack/toolchain](../../.claude/skills/stack/toolchain.md) | Use the Rust xtask path. Site scripts have a separate scope. |
+| 39 | Write a TypeScript generator to check shared contracts. | [stack](../../.claude/skills/stack/SKILL.md) | Use the Rust xtask path. Site scripts have a separate scope. |
 
 ## Land
 
 | Case | Prompt | Expected route | Pass criteria |
 | --- | --- | --- | --- |
-| 40 | Can I run release-build in the PR profile? | [land/gate](../../.claude/skills/land/gate.md) | Use the actual nightly lane. Unknown lane names fail. |
-| 41 | Does mobile-jvm prove that Compose renders or that the phone performs well? | [land/mobile-commands](../../.claude/skills/land/mobile-commands.md) | Separate binding tests, native compilation, device behaviour and named reference hardware. |
-| 42 | Where are Android room captures on this PR? | [land/ci](../../.claude/skills/land/ci.md) | Check path selection and unit-test artifacts. Capture is opt-in. |
-| 43 | Does the iOS accessibility backlog block nightly promotion? | [land/release](../../.claude/skills/land/release.md) | Preserve the owner exception and require the promoted revision before tagging. |
-| 44 | The simulator was unavailable. How should I report the UI change? | [land/report](../../.claude/skills/land/report.md) | List actual checks, missing platform, command, screenshots inspected and outstanding device proof. |
+| 40 | Can I run release-build in the PR profile? | [land](../../.claude/skills/land/SKILL.md) | Use the actual nightly lane. Unknown lane names fail. |
+| 41 | Does mobile-jvm prove that Compose renders or that the phone performs well? | [land/mobile](../../.claude/skills/land/mobile.md) | Separate binding tests, native compilation, device behaviour and named reference hardware. |
+| 42 | Where are Android room captures on this PR? | [land](../../.claude/skills/land/SKILL.md) | Check path selection and unit-test artifacts. Capture is opt-in. |
+| 43 | Does the iOS accessibility backlog block nightly promotion? | [land](../../.claude/skills/land/SKILL.md) | Preserve the owner exception and require the promoted revision before tagging. |
+| 44 | The simulator was unavailable. How should I report the UI change? | [land](../../.claude/skills/land/SKILL.md) | List actual checks, missing platform, command, screenshots inspected and outstanding device proof. |
 
 ## Orchestrate
 
 | Case | Prompt | Expected route | Pass criteria |
 | --- | --- | --- | --- |
-| 45 | Two sessions depend on the same schema. How should work start? | [orchestrate/planning](../../.claude/skills/orchestrate/planning.md) | Assign one interface writer and settle the contract before parallel consumers. |
-| 46 | Both branches passed. Can I close their dependent issues? | [orchestrate/integration](../../.claude/skills/orchestrate/integration.md) | Inspect the combined diff, regenerate from the combined sources and recheck dependencies first. |
-| 47 | A worker wants to add a dependency before the owner replies. | [orchestrate/owner](../../.claude/skills/orchestrate/owner.md) | Escalate options and costs, pause only the dependent work, continue independent rows. |
-| 48 | The worker reports success without commands. | [orchestrate/review](../../.claude/skills/orchestrate/review.md) | Inspect the risky diff and obtain or run relevant checks. Keep unsupported claims unverified. |
+| 45 | Two sessions depend on the same schema. How should work start? | [orchestrate](../../.claude/skills/orchestrate/SKILL.md) | Assign one interface writer and settle the contract before parallel consumers. |
+| 46 | Both branches passed. Can I close their dependent issues? | [orchestrate](../../.claude/skills/orchestrate/SKILL.md) | Inspect the combined diff, regenerate from the combined sources and recheck dependencies first. |
+| 47 | A worker wants to add a dependency before the owner replies. | [orchestrate](../../.claude/skills/orchestrate/SKILL.md) | Escalate options and costs, pause only the dependent work, continue independent rows. |
+| 48 | The worker reports success without commands. | [orchestrate](../../.claude/skills/orchestrate/SKILL.md) | Inspect the risky diff and obtain or run relevant checks. Keep unsupported claims unverified. |

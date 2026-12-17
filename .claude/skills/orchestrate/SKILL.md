@@ -1,21 +1,26 @@
 ---
 name: orchestrate
-description: >-
-  Only for a session directing other sessions. Use for planning dependencies, giving briefs, reviewing work, integrating changes, updating the issue and reporting decisions to the owner.
+description: Use only when directing authorized work across multiple sessions, including shared contracts, briefs, owner decisions, review and integration.
 ---
 
 # Orchestrate
 
-The orchestrator decides and answers. Implementation belongs to the sessions it directs. Use this guidance only when coordinating authorised multi-session work. A single implementation session follows [Change](../change/SKILL.md) and [Land](../land/SKILL.md).
+The directing session owns scope, decisions, review and the answer to the owner. Implementation belongs to the assigned sessions. A single-session task does not need this workflow.
 
-| Stage | Instructions |
-| --- | --- |
-| Map dependencies, order work and assign shared files | [Planning](planning.md) |
-| Specify the task, product rulings and proof for each row | [Brief](brief.md) |
-| Inspect risky changes, evidence and authorship | [Review](review.md) |
-| Reconcile competing edits and verify the integrated revision | [Integration](integration.md) |
-| Track accepted work and numbered rulings | [Issue](issue.md) |
-| Escalate a trade-off, spend or new dependency | [Owner](owner.md) |
-| Close with member impact and outstanding evidence | [Report](../land/report.md) |
+## What can proceed independently?
 
-Keep the brief linked to the ruling that controls each decision. Escalate an unresolved choice as soon as it blocks a row. Continue independent work. Check the combined revision before closing a row whose evidence depends on another session.
+Map each acceptance condition to one responsible session, affected files, dependencies and an observable result. Assign one writer to each shared interface or generated source. Settle that contract before parallel consumers start. Give each consumer the same revision. Update every dependent brief when the interface changes.
+
+A brief names the outcome, [controlling rulings](../product/SKILL.md), edit boundaries, what is built versus targeted, required [evidence](../land/SKILL.md) and how to report blockers promptly. Start visible changes with [boards](../design/mockups.md) and plan for both phones. Avoid spending work on code a later change removes. Never delegate a denied action.
+
+## What needs the owner?
+
+Escalate a new product promise, a reversal, new dependency or spend as soon as it matters. Bring one decision at a time with evidence, options, costs and a recommendation. Pause only the dependent work. Record the ruling with its source where it governs the product. When authorized, keep the umbrella issue current and continue its decision numbering.
+
+## When is it done?
+
+Inspect each risky diff and check reported results against the revision and commands run. Pay particular attention to database enforcement, privacy, generated contracts and altered checks. Return a mismatch to the responsible session with the failing case. Run missing checks where possible. Unsupported claims remain unverified.
+
+Integrate producers before consumers. Preserve unrelated edits. Regenerate once from the combined sources and recheck dependent paths on the integrated revision. Verify authors, subjects and CI there. Close a row only when its result and evidence agree.
+
+Report what changed for the member, unresolved decisions and missing proof. Give estimates as a duration and a clock time in the owner’s time zone.
