@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -74,6 +76,7 @@ public fun CentraidRow(
     trailingNote: String = "",
     trailingTone: RoomTone = RoomTone.ROOM_TONE_UNSPECIFIED,
     chips: List<RoomChip> = emptyList(),
+    chipsInline: Boolean = false,
     hueKey: String = "",
     metaTone: RoomTone = RoomTone.ROOM_TONE_UNSPECIFIED,
     starred: Boolean = false,
@@ -111,9 +114,10 @@ public fun CentraidRow(
     val titleStyle = kitTextStyle(KitType.Row)
         .let { if (LocalRowGround.current != null) it.copy(fontWeight = FontWeight.Medium) else it }
         .let { if (titleMono) it.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace) else it }
+    val trailingChips = if (chipsInline) emptyList() else chips
     // A CHIP ALONE goes under the title too (#1202): beside it the subtitle was left a sliver and cut.
-    val stackTrailing = rememberLargestText() && (trailing.isNotEmpty() || pending || chips.isNotEmpty())
-    val chipUnderFigure = trailing.isNotEmpty() && chips.isNotEmpty()
+    val stackTrailing = rememberLargestText() && (trailing.isNotEmpty() || pending || trailingChips.isNotEmpty())
+    val chipUnderFigure = trailing.isNotEmpty() && trailingChips.isNotEmpty()
     // THE FIGURE with its chip and sub-label, the ends aligned to [align].
     @Composable
     fun ColumnScope.TrailingFigure(align: Alignment.Horizontal) {
@@ -140,7 +144,7 @@ public fun CentraidRow(
         }
         if (chipUnderFigure && !stackTrailing) {
             Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                chips.forEach { chip -> StatusChipView(chip) }
+                trailingChips.forEach { chip -> StatusChipView(chip) }
             }
         }
         val note = if (pending) pendingLabel else trailingNote
@@ -198,7 +202,12 @@ public fun CentraidRow(
                 }
                 // [metaRuns] is the same line with spans a machine marked (a
                 // search snippet's matches); it replaces [meta] when set.
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
                     if (metaGlyph.isNotEmpty()) CentraidIcon(metaGlyph, tint = metaInk, size = 12.dp)
                     if (metaRuns != null && metaRuns.isNotEmpty()) {
                         Text(
@@ -213,9 +222,10 @@ public fun CentraidRow(
                     } else if (meta.isNotEmpty()) {
                         KitText(meta, KitType.Meta, metaInk, maxLines = 4)
                     }
+                    if (chipsInline) chips.forEach { StatusChipView(it) }
                 }
                 if (stackTrailing) {
-                    chips.forEach { chip -> StatusChipView(chip, Modifier.padding(top = 4.dp)) }
+                    trailingChips.forEach { chip -> StatusChipView(chip, Modifier.padding(top = 4.dp)) }
                     Column(Modifier.padding(top = 2.dp), horizontalAlignment = Alignment.Start) {
                         TrailingFigure(Alignment.Start)
                     }
@@ -226,7 +236,7 @@ public fun CentraidRow(
             // title (#1202), so the figure keeps its width: beside it the title was left a few
             // letters wide and the figure was cut.
             if (!chipUnderFigure && !stackTrailing) {
-                chips.forEach { chip -> StatusChipView(chip, Modifier.align(Alignment.Top).padding(start = 8.dp, top = 2.dp)) }
+                trailingChips.forEach { chip -> StatusChipView(chip, Modifier.align(Alignment.Top).padding(start = 8.dp, top = 2.dp)) }
             }
             if (!stackTrailing && (trailing.isNotEmpty() || pending)) {
                 // THE FIGURE: right-aligned, with its sub-label under it.
@@ -396,23 +406,25 @@ public fun rememberFollowedText(value: String): EditorText {
     return editor
 }
 
-/**
- * A party hue to its colour. The state carries either the theme's colour role
- * itself (`cRose` — People) or a wheel key (`rose`), and both
- * draw the same role. An unknown value draws slate, the neutral for "no party".
- */
 @Composable
-public fun hueColor(key: String): Color {
-    val shared = when (key.removePrefix("app.")) {
+internal fun listColor(key: String): Color? {
+    val shared = when (key.lowercase()) {
         "blue" -> R.color.centraid_list_blue
-        "mustard" -> R.color.centraid_list_mustard
-        "petrol" -> R.color.centraid_list_petrol
         "graphite" -> R.color.centraid_list_graphite
-        "raspberry" -> R.color.centraid_list_raspberry
+        "indigo" -> R.color.centraid_list_indigo
+        "mustard" -> R.color.centraid_list_mustard
         "orchid" -> R.color.centraid_list_orchid
-        else -> null
+        "petrol" -> R.color.centraid_list_petrol
+        "raspberry" -> R.color.centraid_list_raspberry
+        "violet" -> R.color.centraid_list_violet
+        else -> return null
     }
-    if (shared != null) return centraidResource(shared)
+    return centraidResource(shared)
+}
+
+@Composable
+public fun hueColor(key: String, initials: Boolean = false): Color {
+    if (!initials || key !in PARTY_HUES) listColor(key.removePrefix("app."))?.let { return it }
     if (key == "red") return StateColor.Red.text
     if (key == "green") return StateColor.Green.text
     val app = key.removePrefix("app.")

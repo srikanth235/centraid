@@ -127,13 +127,19 @@ internal class NoteEditorState(
 
     private var lastSentSeq: Long = initialRev
 
-    fun onEdit(nextTitle: String, nextBody: String): Triple<String, String, Long>? {
-        if (nextTitle == title && nextBody == body) return null
+    fun onEdit(nextTitle: String, nextBody: TextFieldValue, baseRevisionId: String): RoomNoteEdited? {
+        if (nextTitle == title && nextBody.text == body) return null
         title = nextTitle
-        body = nextBody
+        body = nextBody.text
         seq += 1L
         lastSentSeq = seq
-        return Triple(title, body, seq)
+        return RoomNoteEdited(
+            title = title,
+            body = body,
+            seq = seq,
+            base_revision_id = baseRevisionId,
+            caret = nextBody.selection.min,
+        )
     }
 
     // Adopt Rust's document only when it differs and no local edit above Rust's rev is unsent.
@@ -162,8 +168,10 @@ internal fun detectNoteTrigger(body: String, cursor: Int): DetectedNoteTrigger? 
     val wikiIdx = line.lastIndexOf("[[")
     if (wikiIdx >= 0) {
         val after = line.substring(wikiIdx + 2)
-        if (!after.contains("]]")) {
-            return DetectedNoteTrigger(trigger = "[[", query = after)
+        if (after.length <= 64 && '[' !in after && ']' !in after) {
+            // A pick replaces only the typed prefix. Do not open suggestions inside a complete link.
+            val rest = body.substring(pos).takeWhile { it != '\n' && it != '[' }
+            if ("]]" !in rest) return DetectedNoteTrigger(trigger = "[[", query = after)
         }
     }
 
@@ -180,7 +188,7 @@ internal fun detectNoteTrigger(body: String, cursor: Int): DetectedNoteTrigger? 
     val atIdx = line.lastIndexOf('@')
     if (atIdx >= 0 && (atIdx == 0 || line[atIdx - 1].isWhitespace())) {
         val after = line.substring(atIdx + 1)
-        if (!after.contains(' ')) {
+        if (after.length <= 32 && after.none { it in ".,;:[]@" }) {
             return DetectedNoteTrigger(trigger = "@", query = after)
         }
     }
@@ -227,10 +235,12 @@ internal fun NoteEditorCanvas(
     val caretReveal = remember(selectorId) { BringIntoViewRequester() }
     var bodyLayout by remember(selectorId) { mutableStateOf<TextLayoutResult?>(null) }
     val mentionListOpen = !editor.read_only && (editor.suggest?.let { it.candidates.isNotEmpty() || it.unavailable.isNotEmpty() } == true)
-    LaunchedEffect(selectorId, bodyValue.selection, bodyValue.text, mentionListOpen) {
+    val caretRange = bodyValue.selection.min..bodyValue.selection.max
+    val bodyMarkup = remember(bodyValue.text, caretRange) { NoteMarkup(bodyValue.text, caretRange) }
+    val shownCaret = bodyMarkup.originalToTransformed(bodyValue.selection.min)
+    LaunchedEffect(selectorId, bodyLayout, shownCaret, mentionListOpen) {
         val layout = bodyLayout ?: return@LaunchedEffect
-        val end = bodyValue.selection.end.coerceIn(0, layout.layoutInput.text.length)
-        val caret = layout.getCursorRect(end)
+        val caret = layout.getCursorRect(shownCaret.coerceIn(0, layout.layoutInput.text.length))
         caretReveal.bringIntoView(caret.inflate(24f))
     }
     LaunchedEffect(selectorId, editor.focused) {
@@ -245,25 +255,14 @@ internal fun NoteEditorCanvas(
         }
     }
 
-    fun emitEdit(nextTitle: String, nextBody: String) {
-        controller.onEdit(if (bodyOnly) "" else nextTitle, nextBody)?.let { (t, b, seq) ->
-            onCanvas(
-                RoomCanvasEvent(
-                    selector_id = selectorId,
-                    note_edit = RoomNoteEdited(
-                        title = t,
-                        body = b,
-                        seq = seq,
-                        base_revision_id = editor.base_revision_id,
-                        caret = bodyValue.selection.start,
-                    ),
-                ),
-            )
-        }
+    fun emitEdit() {
+        val title = if (bodyOnly) "" else titleValue.text
+        val edit = controller.onEdit(title, bodyValue, editor.base_revision_id) ?: return
+        onCanvas(RoomCanvasEvent(selector_id = selectorId, note_edit = edit))
     }
 
     fun checkTrigger(value: TextFieldValue, afterEdit: Boolean) {
-        val detected = detectNoteTrigger(value.text, value.selection.end)
+        val detected = detectNoteTrigger(value.text, value.selection.min)
         // An edit closes the core's sheet, so an open trigger is sent again after every edit.
         if (detected != lastTrigger || (afterEdit && detected != null)) {
             lastTrigger = detected
@@ -306,7 +305,6 @@ internal fun NoteEditorCanvas(
     val accentTint = mention.tint ?: mention.wash(centraidDark())
     val surfaceFill = Surface.fill
 
-    val caretRange = bodyValue.selection.min..bodyValue.selection.max
     val markdownTransformation = remember(inkColor, metaColor, accentText, accentTint, surfaceFill, caretRange) {
         MarkdownHighlightTransformation(
             ink = inkColor,
@@ -317,7 +315,6 @@ internal fun NoteEditorCanvas(
             caret = caretRange,
         )
     }
-    val bodyMarkup = remember(bodyValue.text, caretRange) { NoteMarkup(bodyValue.text, caretRange) }
     val checkRing = centraidColor("lineStrong")
     val checkFill = notesAccent.fill
     val checkTick = centraidColor("onAccent")
@@ -364,7 +361,7 @@ internal fun NoteEditorCanvas(
                                 value = titleValue,
                                 onValueChange = { incoming ->
                                     titleValue = incoming
-                                    emitEdit(incoming.text, bodyValue.text)
+                                    emitEdit()
                                 },
                                 singleLine = true,
                                 textStyle = kitTextStyle(KitType.Hero).copy(color = Surface.ink),
@@ -396,7 +393,7 @@ internal fun NoteEditorCanvas(
                             val openSuggest = editor.suggest
                             if (!editor.read_only && openSuggest != null && suggestionListOpen(openSuggest)) {
                                 val cursor = bodyLayout?.let { layout ->
-                                    layout.getCursorRect(bodyValue.selection.end.coerceIn(0, layout.layoutInput.text.length))
+                                    layout.getCursorRect(shownCaret.coerceIn(0, layout.layoutInput.text.length))
                                 }
                                 NoteSuggestionAtCaret(openSuggest, cursor, onTap)
                             }
@@ -405,7 +402,7 @@ internal fun NoteEditorCanvas(
                                 onValueChange = { incoming ->
                                     val edited = incoming.text != bodyValue.text
                                     bodyValue = incoming
-                                    emitEdit(titleValue.text, incoming.text)
+                                    emitEdit()
                                     if (incoming.composition == null) {
                                         checkTrigger(incoming, afterEdit = edited)
                                     }
@@ -427,7 +424,7 @@ internal fun NoteEditorCanvas(
                                             val flipped = StringBuilder(bodyValue.text)
                                             flipped.setCharAt(check.from + 3, if (check.checked) ' ' else 'x')
                                             bodyValue = bodyValue.copy(text = flipped.toString())
-                                            emitEdit(titleValue.text, bodyValue.text)
+                                            emitEdit()
                                         },
                                     )
                                     .focusRequester(bodyFocus)
@@ -463,7 +460,7 @@ internal fun NoteEditorCanvas(
         }
 
         val mentionOpen = !editor.read_only && suggestionListOpen(editor.suggest)
-        if (noteMissingShown(editor, bodyValue.selection.start, mentionOpen)) {
+        if (noteMissingShown(editor, bodyValue.selection.min, mentionOpen)) {
             Row(
                 Modifier.fillMaxWidth().background(Surface.card).padding(horizontal = KitGeometry.GUTTER, vertical = 6.dp).testTag("$selectorId-missing"),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -481,9 +478,11 @@ internal fun NoteEditorCanvas(
                 actions = editor.toolbar,
                 onAction = { action ->
                     val next = applyMarkdownAction(bodyValue, action)
+                    val edited = next.text != bodyValue.text
                     bodyValue = next
-                    emitEdit(titleValue.text, next.text)
-                    checkTrigger(next, afterEdit = true)
+                    bodyEditing = true
+                    emitEdit()
+                    checkTrigger(next, afterEdit = edited)
                 },
             )
         }
@@ -578,7 +577,7 @@ private fun NoteSuggestionAtCaret(
     }
 }
 
-private enum class MarkdownFormatAction(val key: String, val label: String) {
+internal enum class MarkdownFormatAction(val key: String, val label: String) {
     HEADING("heading", KitWords.NOTE_FORMAT_HEADING),
     CHECKLIST("checklist", KitWords.NOTE_FORMAT_CHECKLIST),
     BULLET("bullet", KitWords.NOTE_FORMAT_BULLET_LIST),
@@ -679,51 +678,51 @@ internal fun KeyboardKey(
     }
 }
 
-private fun applyMarkdownAction(current: TextFieldValue, action: MarkdownFormatAction): TextFieldValue {
+internal fun applyMarkdownAction(current: TextFieldValue, action: MarkdownFormatAction): TextFieldValue {
     val text = current.text
-    val start = current.selection.min.coerceIn(0, text.length)
-    val end = current.selection.max.coerceIn(start, text.length)
-    val selected = text.substring(start, end)
+    val start = current.selection.min
+    val end = current.selection.max
+
+    fun wrap(open: String, placeholder: String, close: String = open): TextFieldValue {
+        val inner = if (start == end) placeholder else text.substring(start, end)
+        val space = if (start == end && text.getOrNull(start)?.isWhitespace() == false) " " else ""
+        val updated = text.replaceRange(start, end, open + inner + close + space)
+        val first = start + open.length
+        return TextFieldValue(updated, TextRange(first, first + inner.length))
+    }
+
+    fun prefixLines(prefix: String, existing: Regex? = null): TextFieldValue {
+        var line = text.lastIndexOf('\n', start - 1) + 1
+        var first = start
+        val updated = buildString {
+            var copied = 0
+            do {
+                if (!text.startsWith(prefix, line) && existing?.matchesAt(text, line) != true) {
+                    append(text, copied, line).append(prefix)
+                    copied = line
+                    if (line <= start) first += prefix.length
+                }
+                line = text.indexOf('\n', line) + 1
+            } while (line in 1 until end)
+            append(text, copied, text.length)
+        }
+        return TextFieldValue(updated, TextRange(first, end + updated.length - text.length))
+    }
 
     return when (action) {
-        MarkdownFormatAction.HEADING -> insertLinePrefix(text, start, "# ")
-        MarkdownFormatAction.CHECKLIST -> insertLinePrefix(text, start, "- [ ] ")
-        MarkdownFormatAction.BULLET -> insertLinePrefix(text, start, "- ")
-        MarkdownFormatAction.BOLD -> wrapSelection(text, start, end, selected, "**", "**")
-        MarkdownFormatAction.ITALIC -> wrapSelection(text, start, end, selected, "*", "*")
-        MarkdownFormatAction.CODE -> wrapSelection(text, start, end, selected, "`", "`")
-        MarkdownFormatAction.WIKI_LINK -> {
-            val inserted = if (selected.isEmpty()) "[[" else "[[$selected]]"
-            val updated = text.substring(0, start) + inserted + text.substring(end)
-            val cursor = start + inserted.length
-            TextFieldValue(updated, TextRange(cursor))
-        }
+        MarkdownFormatAction.HEADING -> prefixLines("# ", NOTE_HEADING)
+        MarkdownFormatAction.CHECKLIST -> prefixLines("- [ ] ", NOTE_CHECKLIST_MARK)
+        MarkdownFormatAction.BULLET -> prefixLines("- ")
+        MarkdownFormatAction.BOLD -> wrap("**", "text")
+        MarkdownFormatAction.ITALIC -> wrap("*", "text")
+        MarkdownFormatAction.CODE -> wrap("`", "code")
+        MarkdownFormatAction.WIKI_LINK -> wrap("[[", "link", "]]")
         MarkdownFormatAction.MENTION, MarkdownFormatAction.TAG -> {
-            val inserted = (if (action == MarkdownFormatAction.TAG) "#" else "@") + selected
-            val updated = text.substring(0, start) + inserted + text.substring(end)
-            val cursor = start + inserted.length
-            TextFieldValue(updated, TextRange(cursor))
+            val mark = if (action == MarkdownFormatAction.TAG) "#" else "@"
+            val inserted = if (text.getOrNull(start - 1)?.isWhitespace() == false) " $mark" else mark
+            TextFieldValue(text.replaceRange(start, start, inserted), TextRange(start + inserted.length))
         }
     }
-}
-
-private fun insertLinePrefix(text: String, cursor: Int, prefix: String): TextFieldValue {
-    val lineStart = text.lastIndexOf('\n', (cursor - 1).coerceAtLeast(0)).let { if (it < 0) 0 else it + 1 }
-    val updated = text.substring(0, lineStart) + prefix + text.substring(lineStart)
-    return TextFieldValue(updated, TextRange(cursor + prefix.length))
-}
-
-private fun wrapSelection(
-    text: String,
-    start: Int,
-    end: Int,
-    selected: String,
-    open: String,
-    close: String,
-): TextFieldValue {
-    val updated = text.substring(0, start) + open + selected + close + text.substring(end)
-    val nextCursor = if (selected.isEmpty()) start + open.length else end + open.length + close.length
-    return TextFieldValue(updated, TextRange(nextCursor))
 }
 
 @Composable
@@ -741,7 +740,7 @@ private fun NoteEditorTags(tags: RoomTags?, onTap: (String) -> Unit, onChange: (
     if (tags != null) RoomTagsBlock(tags, onTap, onChange, Modifier.testTag("note-editor-tags"), inset = false)
 }
 
-private class MarkdownHighlightTransformation(
+internal class MarkdownHighlightTransformation(
     private val ink: Color,
     private val meta: Color,
     private val accentText: Color,
@@ -759,7 +758,7 @@ private class MarkdownHighlightTransformation(
             var lineStart = 0
             raw.split("\n").forEach { line ->
                 val lineEnd = lineStart + line.length
-                if (line.startsWith("# ")) {
+                if (NOTE_HEADING.matchesAt(line, 0)) {
                     span(SpanStyle(fontWeight = FontWeight.Bold, color = ink), lineStart, lineEnd)
                 } else if (line.startsWith("- [x] ") || line.startsWith("- [X] ")) {
                     span(SpanStyle(color = meta), lineStart + 6, lineEnd)
@@ -772,9 +771,6 @@ private class MarkdownHighlightTransformation(
     }
 }
 
-private val BOLD_REGEX = Regex("\\*\\*[^*]+\\*\\*")
-private val CODE_REGEX = Regex("`[^`]+`")
-
 private fun AnnotatedString.Builder.applyMarkdownSpans(
     raw: String,
     accentText: Color,
@@ -785,10 +781,13 @@ private fun AnnotatedString.Builder.applyMarkdownSpans(
     mentionSpans(raw).forEach { range ->
         place(mentionStyle(accentText, accentTint), range.first, range.last + 1)
     }
-    BOLD_REGEX.findAll(raw).forEach { match ->
+    NOTE_BOLD.findAll(raw).forEach { match ->
         place(SpanStyle(fontWeight = FontWeight.Bold), match.range.first, match.range.last + 1)
     }
-    CODE_REGEX.findAll(raw).forEach { match ->
+    NOTE_ITALIC.findAll(raw).forEach { match ->
+        place(SpanStyle(fontStyle = FontStyle.Italic), match.range.first, match.range.last + 1)
+    }
+    NOTE_CODE.findAll(raw).forEach { match ->
         place(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg), match.range.first, match.range.last + 1)
     }
 }

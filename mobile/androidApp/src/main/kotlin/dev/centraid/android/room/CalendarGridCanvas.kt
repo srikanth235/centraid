@@ -12,6 +12,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -49,6 +50,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -68,7 +70,6 @@ import centraid.core.v1.RoomCalendarItemKind
 import centraid.core.v1.RoomCalendarPickDay
 import centraid.core.v1.RoomCalendarView
 import centraid.core.v1.RoomCanvasEvent
-import dev.centraid.android.R
 import dev.centraid.android.kit.CentraidIcon
 import dev.centraid.android.kit.HoldGridText
 import dev.centraid.android.kit.KitBadge
@@ -79,9 +80,9 @@ import dev.centraid.android.kit.KitType
 import dev.centraid.android.kit.StateColor
 import dev.centraid.android.kit.Surface
 import dev.centraid.android.kit.appAccent
-import dev.centraid.android.kit.centraidResource
 import dev.centraid.android.kit.kitCard
 import dev.centraid.android.kit.kitTextStyle
+import dev.centraid.android.kit.listColor
 import dev.centraid.android.kit.rememberLargestText
 import dev.centraid.design.KitWords
 import java.text.DateFormatSymbols
@@ -93,6 +94,7 @@ import kotlin.math.min
 private const val DEFAULT_START_HOUR = 8
 private const val DEFAULT_END_HOUR = 18
 private val HOUR_ROW_HEIGHT = 56.dp
+private val DAY_EVENT_MIN_HEIGHT = 30.dp
 private val COMPACT_HOUR_ROW_HEIGHT = 88.dp
 
 @Composable
@@ -473,7 +475,24 @@ private fun CalendarDayStrip(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+private fun Modifier.hourSlot(
+    day: RoomCalendarDay,
+    hour: Int,
+    mark: CalendarHourMark,
+    onCreateAt: (String, Int, Boolean) -> Unit,
+): Modifier {
+    val create = { onCreateAt(day.day, hour * 60, false) }
+    return pointerInput(day.day, hour, onCreateAt) {
+        detectTapGestures(onLongPress = { create() })
+    }.semantics {
+        contentDescription = slotTime(day, mark)
+        onLongClick(label = slotLabel(day, mark)) {
+            create()
+            true
+        }
+    }.testTag("calendar-slot-${day.day}-$hour")
+}
+
 @Composable
 private fun CalendarSingleDayTimeGrid(
     day: RoomCalendarDay,
@@ -486,7 +505,8 @@ private fun CalendarSingleDayTimeGrid(
 ) {
     val hours = (startHour until endHour).toList()
     val totalHeight = HOUR_ROW_HEIGHT * hours.size
-    val layouts = layoutTimedItems(timedItems)
+    val minimumMinutes = kotlin.math.ceil(DAY_EVENT_MIN_HEIGHT / HOUR_ROW_HEIGHT * 60).toInt()
+    val layouts = layoutTimedItems(timedItems, minimumMinutes)
     val hourMarks = rememberCalendarHourMarks()
 
     Row(
@@ -522,13 +542,7 @@ private fun CalendarSingleDayTimeGrid(
                         Modifier
                             .fillMaxWidth()
                             .height(HOUR_ROW_HEIGHT)
-                            .combinedClickable(
-                                onLongClick = { onCreateAt(day.day, hour * 60, false) },
-                                onClickLabel = slotLabel(day, hourMarks[hour]),
-                                onClick = { onCreateAt(day.day, hour * 60, false) },
-                            )
-                            .semantics { contentDescription = slotLabel(day, hourMarks[hour]) }
-                            .testTag("calendar-slot-${day.day}-$hour"),
+                            .hourSlot(day, hour, hourMarks[hour], onCreateAt),
                     ) {
                         RoomHairline()
                     }
@@ -538,7 +552,7 @@ private fun CalendarSingleDayTimeGrid(
             layouts.forEach { placed ->
                 val topDp = minuteToDp(placed.item.start_minute, startHour, HOUR_ROW_HEIGHT)
                 val durationMin = max(placed.item.end_minute - placed.item.start_minute, 30)
-                val heightDp = (HOUR_ROW_HEIGHT * (durationMin / 60f)).coerceAtLeast(30.dp)
+                val heightDp = (HOUR_ROW_HEIGHT * (durationMin / 60f)).coerceAtLeast(DAY_EVENT_MIN_HEIGHT)
                 val laneWidth = columnWidth / placed.laneCount
                 val leftDp = laneWidth * placed.lane
 
@@ -614,6 +628,9 @@ private fun CalendarWeekView(
                         allDay.take(2).forEach { item ->
                             CalendarCompactPill(item = item, onTap = onTap)
                         }
+                        if (day.more_label.isNotEmpty()) {
+                            KitText(day.more_label, KitType.Badge, Surface.meta)
+                        }
                     }
                 }
             }
@@ -654,13 +671,7 @@ private fun CalendarWeekView(
                                         Modifier
                                             .fillMaxWidth()
                                             .height(COMPACT_HOUR_ROW_HEIGHT)
-                                            .combinedClickable(
-                                                onClick = { onPickDay(day.day) },
-                                                onLongClickLabel = slotLabel(day, hourMarks[hour]),
-                                                onLongClick = { onCreateAt(day.day, hour * 60, false) },
-                                            )
-                                            .semantics { contentDescription = slotTime(day, hourMarks[hour]) }
-                                            .testTag("calendar-slot-${day.day}-$hour"),
+                                            .hourSlot(day, hour, hourMarks[hour], onCreateAt),
                                     ) {
                                         RoomHairline()
                                     }
@@ -752,7 +763,8 @@ private fun CalendarMonthView(
                                 .heightIn(min = if (namesEvents) 96.dp else 56.dp)
                                 .combinedClickable(
                                     onClick = { onPickDay(day.day) },
-                                    onLongClick = { onCreateAt(day.day, 9 * 60, false) },
+                                    onLongClickLabel = KitWords.createCalendarEvent(day.day),
+                                    onLongClick = { onCreateAt(day.day, 0, false) },
                                 )
                                 .testTag("calendar-day-${day.day}")
                                 .semantics(mergeDescendants = true) {
@@ -1258,32 +1270,34 @@ private fun CalendarNowLine(modifier: Modifier = Modifier, minute: Int? = null) 
     }
 }
 
-private data class PlacedCalendarItem(
+internal data class PlacedCalendarItem(
     val item: RoomCalendarItem,
     val lane: Int,
     val laneCount: Int,
 )
 
-private fun layoutTimedItems(items: List<RoomCalendarItem>): List<PlacedCalendarItem> {
-    if (items.isEmpty()) return emptyList()
-    val sorted = items.sortedWith(compareBy<RoomCalendarItem> { it.start_minute }.thenByDescending { it.end_minute })
+internal fun layoutTimedItems(items: List<RoomCalendarItem>, minimumMinutes: Int = 30): List<PlacedCalendarItem> {
+    val sorted = items.sortedWith(compareBy<RoomCalendarItem>({ it.start_minute }, { it.end_minute }, { it.selector_id }))
     val laneEnds = mutableListOf<Int>()
-    val assigned = mutableListOf<Pair<RoomCalendarItem, Int>>()
-
-    sorted.forEach { item ->
-        val end = max(item.end_minute, item.start_minute + 30)
-        var lane = laneEnds.indexOfFirst { it <= item.start_minute }
-        if (lane < 0) {
-            lane = laneEnds.size
-            laneEnds.add(end)
-        } else {
-            laneEnds[lane] = end
-        }
-        assigned.add(item to lane)
+    val cluster = mutableListOf<Pair<RoomCalendarItem, Int>>()
+    val placements = ArrayList<PlacedCalendarItem>(items.size)
+    var clusterEnd = 0
+    fun flush() {
+        for ((item, lane) in cluster) placements.add(PlacedCalendarItem(item, lane, laneEnds.size))
+        cluster.clear()
+        laneEnds.clear()
     }
 
-    val totalLanes = laneEnds.size.coerceAtLeast(1)
-    return assigned.map { (item, lane) -> PlacedCalendarItem(item, lane, totalLanes) }
+    for (item in sorted) {
+        if (item.start_minute >= clusterEnd) flush()
+        val end = max(item.end_minute, item.start_minute + minimumMinutes)
+        val lane = laneEnds.indexOfFirst { it <= item.start_minute }.takeIf { it >= 0 } ?: laneEnds.size
+        if (lane == laneEnds.size) laneEnds.add(end) else laneEnds[lane] = end
+        cluster.add(item to lane)
+        clusterEnd = max(clusterEnd, end)
+    }
+    flush()
+    return placements
 }
 
 private fun computeHourWindow(days: List<RoomCalendarDay>, nowMinute: Int): Pair<Int, Int> {
@@ -1436,15 +1450,7 @@ private fun resolveCalendarItemColor(item: RoomCalendarItem): Color {
 }
 
 @Composable
-internal fun resolveCanvasHueColor(hueKey: String, fallback: Color): Color = when (hueKey.lowercase()) {
-    "blue" -> centraidResource(R.color.centraid_list_blue)
-    "graphite" -> centraidResource(R.color.centraid_list_graphite)
-    "indigo" -> centraidResource(R.color.centraid_list_indigo)
-    "mustard" -> centraidResource(R.color.centraid_list_mustard)
-    "orchid" -> centraidResource(R.color.centraid_list_orchid)
-    "petrol" -> centraidResource(R.color.centraid_list_petrol)
-    "raspberry" -> centraidResource(R.color.centraid_list_raspberry)
-    "violet" -> centraidResource(R.color.centraid_list_violet)
+internal fun resolveCanvasHueColor(hueKey: String, fallback: Color): Color = listColor(hueKey) ?: when (hueKey.lowercase()) {
     "calendar" -> appAccent("calendar").fill
     "docs" -> appAccent("docs").fill
     "health" -> appAccent("health").fill

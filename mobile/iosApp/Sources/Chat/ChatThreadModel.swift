@@ -1,15 +1,14 @@
 import Foundation
 
-/// WHICH PART OF A CHAT IS DRAWN FOR WHICH STATE: the views draw what these lists say, in this order,
-/// so a test can read the decision without drawing anything.
-enum ChatMessagePart: Hashable {
+enum ChatMessagePart: String, Hashable {
     case question
     case editField
     case versions
     case work
     case answer
-    case change
+    case status
     case sources
+    case change
     case replyChips
     case ended
     case actions
@@ -19,14 +18,17 @@ enum ChatMessageParts {
     static func of(_ message: Centraid_Core_V1_RoomChatMessage) -> [ChatMessagePart] {
         if message.mine {
             var parts: [ChatMessagePart] = [message.hasEdit ? .editField : .question]
-            if message.hasVersions { parts.append(.versions) }
+            if message.hasVersions, !message.hasEdit { parts.append(.versions) }
             return parts
         }
         var parts: [ChatMessagePart] = []
         if message.hasWork { parts.append(.work) }
-        if !message.text.isEmpty || !message.parts.isEmpty { parts.append(.answer) }
-        if message.hasChange, ChatChangeDraw.of(message.change) != .nothing { parts.append(.change) }
+        if !message.text.isEmpty || !message.parts.isEmpty || (message.streaming && !message.hasWork) {
+            parts.append(.answer)
+        }
+        if !message.chips.isEmpty { parts.append(.status) }
         if !message.items.isEmpty { parts.append(.sources) }
+        if message.hasChange, ChatChangeDraw.of(message.change) != .nothing { parts.append(.change) }
         if !message.replyChips.isEmpty { parts.append(.replyChips) }
         if message.hasEnded { parts.append(.ended) }
         if !message.actions.isEmpty, !message.streaming { parts.append(.actions) }

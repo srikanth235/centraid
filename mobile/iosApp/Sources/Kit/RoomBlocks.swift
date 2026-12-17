@@ -212,7 +212,8 @@ private struct RoomInitialsMark: View {
     }
 
     var body: some View {
-        let hue: Color? = KitHue.color(initials.hueKey, scheme: scheme)
+        let hue = KitHue.role(initials.hueKey).map { Theme.color($0, scheme) }
+            ?? KitHue.color(initials.hueKey, scheme: scheme)
         let ground: Color = hue.map { $0.opacity(0.16) } ?? Surface.fill
         let letter: Color = KitHue.appId(initials.hueKey).map { AppAccent($0).text } ?? (hue == nil ? Surface.body : Surface.ink)
         Group {
@@ -1208,7 +1209,7 @@ extension EnvironmentValues {
     }
 }
 
-private struct RoomOptionalA11y: ViewModifier {
+struct RoomOptionalA11y: ViewModifier {
     let label: String
     func body(content: Content) -> some View {
         if label.isEmpty { content } else { content.accessibilityLabel(label) }
@@ -2204,7 +2205,7 @@ struct RoomMediaBlock: View {
                         .aspectRatio(ratio, contentMode: .fit)
                         .overlay {
                             CentraidIconView(iconKey: mediaIcon, tint: Surface.meta, size: 28)
-                            if !media.thumb.contentHash.isEmpty { DocPreviewView(thumb: media.thumb) }
+                            if !media.thumb.contentHash.isEmpty { DocPreviewView(thumb: media.thumb, fitPicture: true) }
                         }
                 }
                 if !media.durationLabel.isEmpty {

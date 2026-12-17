@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
@@ -61,14 +63,13 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.PairLaptopEvent
 import centraid.core.v1.PairLaptopState
-import dev.centraid.android.kit.ChoiceStack
+import dev.centraid.android.kit.InkButton
 import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.kit.KitSpinner
 import dev.centraid.android.kit.NoAutofill
-import dev.centraid.android.kit.OutlineButton
 import dev.centraid.android.kit.appAccent
 import dev.centraid.android.kit.TypedText
-import dev.centraid.android.screens.words.WordsControls
+import dev.centraid.android.screens.words.WordsTonalButton
 import dev.centraid.android.screens.words.WordsLink
 import dev.centraid.android.screens.words.WordsHead
 import dev.centraid.android.screens.words.WordsNotice
@@ -103,15 +104,37 @@ internal fun PairLaptopPage(
 ) {
     LaunchedEffect(state.finished) { if (state.finished) onDone() }
     NoAutofill()
-    WordsPage(testTag = "pair-laptop", description = state.accessibility_label) {
+    WordsPage(
+        testTag = "pair-laptop",
+        description = state.accessibility_label,
+        closeLabel = state.secondary_label,
+        closeTag = "pair-secondary",
+        onClose = { onEvent(PairLaptopEvent(secondary = PairLaptopEvent.Secondary())) },
+        footer = {
+            if (state.primary_label.isNotEmpty()) {
+                InkButton(label = state.primary_label, enabled = state.primary_enabled, testTag = "pair-primary") {
+                    onEvent(PairLaptopEvent(primary = PairLaptopEvent.Primary()))
+                }
+            }
+            if (state.scan_label.isNotEmpty()) {
+                WordsLink(state.scan_label, testTag = "pair-scan") {
+                    onEvent(PairLaptopEvent(scan = PairLaptopEvent.ScanTapped()))
+                }
+            }
+            if (state.words_label.isNotEmpty()) {
+                WordsTonalButton(state.words_label, testTag = "pair-words") {
+                    onEvent(PairLaptopEvent(words = PairLaptopEvent.WordsTapped()))
+                }
+            }
+        },
+    ) {
         val joined = state.joined
         if (joined != null) {
             PairJoin(joined, state.joined_device)
         } else {
-            CentraidIcon("Monitor", centraidColor("text"), size = 28.dp)
+            CentraidIcon(if (state.safety_groups.isEmpty()) "Monitor" else "Check", appAccent("").text, size = 28.dp)
         }
         WordsHead(state.title, state.body, hero = true)
-        // THE COMMAND TO RUN, drawn as the terminal line it is (PairDevice).
         if (state.command.isNotEmpty()) {
             Row(
                 Modifier
@@ -119,11 +142,22 @@ internal fun PairLaptopPage(
                     .background(centraidColor("stage"), RoundedCornerShape(KitGeometry.RADIUS))
                     .padding(16.dp)
                     .testTag("pair-command")
-                    .semantics(mergeDescendants = true) { },
+                    .clearAndSetSemantics { contentDescription = state.command },
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text("$", style = centraidType("mono"), color = Color.White.copy(alpha = 0.6f), modifier = Modifier.clearAndSetSemantics { })
-                Text(state.command, style = centraidType("mono"), color = Color.White)
+                val style = centraidType("mono")
+                Text("$", style = style, color = Color.White.copy(alpha = 0.6f))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    state.command.split(' ').forEach { token ->
+                        BasicText(
+                            token,
+                            style = style.copy(color = Color.White),
+                            maxLines = 1,
+                            softWrap = false,
+                            autoSize = TextAutoSize.StepBased(minFontSize = style.fontSize * 0.4f, maxFontSize = style.fontSize),
+                        )
+                    }
+                }
             }
         }
         if (state.after_command.isNotEmpty()) {
@@ -192,32 +226,6 @@ internal fun PairLaptopPage(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 KitSpinner(state.progress)
-            }
-        }
-        // THE PRIMARY, THEN THE QUIET WAYS ELSEWHERE: scan, the words door, the sheet's Cancel.
-        ChoiceStack {
-            WordsControls(
-                primary = state.primary_label,
-                primaryEnabled = state.primary_enabled,
-                secondary = "",
-                prefix = "pair",
-                onPrimary = { onEvent(PairLaptopEvent(primary = PairLaptopEvent.Primary())) },
-                onSecondary = { },
-            )
-            if (state.scan_label.isNotEmpty()) {
-                WordsLink(state.scan_label, testTag = "pair-scan") {
-                    onEvent(PairLaptopEvent(scan = PairLaptopEvent.ScanTapped()))
-                }
-            }
-            if (state.words_label.isNotEmpty()) {
-                OutlineButton(label = state.words_label, testTag = "pair-words") {
-                    onEvent(PairLaptopEvent(words = PairLaptopEvent.WordsTapped()))
-                }
-            }
-            if (state.secondary_label.isNotEmpty()) {
-                WordsLink(state.secondary_label, testTag = "pair-secondary", ink = Surface.meta) {
-                    onEvent(PairLaptopEvent(secondary = PairLaptopEvent.Secondary()))
-                }
             }
         }
     }

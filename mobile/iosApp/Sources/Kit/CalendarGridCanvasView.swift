@@ -640,8 +640,8 @@ struct CalendarGridCanvasView: View {
                             ForEach(Array(dayLayout.allDayItems.prefix(2).enumerated()), id: \.offset) { _, item in
                                 compactEventPill(item: item)
                             }
-                            if dayLayout.allDayItems.count > 2 {
-                                Text("+\(dayLayout.allDayItems.count - 2)")
+                            if !dayLayout.day.moreLabel.isEmpty {
+                                Text(dayLayout.day.moreLabel)
                                     .kitType(.badge)
                                     .kitHeld()
                                     .foregroundStyle(Surface.meta)
@@ -1036,10 +1036,10 @@ struct CalendarGridCanvasView: View {
             emitPickDay(day.day)
         }
         .onLongPressGesture(minimumDuration: 0.45) {
-            emitCreate(day: day.day, minute: 0, allDay: true)
+            emitCreate(day: day.day, minute: 0, allDay: false)
         }
         .accessibilityAction(named: Text(KitWords.createCalendarEvent(day: day.day))) {
-            emitCreate(day: day.day, minute: 0, allDay: true)
+            emitCreate(day: day.day, minute: 0, allDay: false)
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(day.selected ? [.isButton, .isSelected] : .isButton)

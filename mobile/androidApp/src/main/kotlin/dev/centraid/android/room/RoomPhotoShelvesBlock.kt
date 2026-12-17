@@ -127,10 +127,11 @@ private fun ShelfCard(shelf: RoomPhotoShelf, resolved: Map<String, String>, onTa
                 overflow = TextOverflow.Ellipsis,
             )
             Text(shelf.count_label, style = kitTextStyle(KitType.Meta), color = Surface.meta)
-            shelf.action?.let { action ->
+            shelf.action?.takeIf { it.label.isNotEmpty() }?.let { action ->
                 KitLink(
                     label = action.label,
                     onClick = { onTap(action.selector_id) },
+                    enabled = action.enabled,
                     dense = true,
                     modifier = Modifier.testTag(action.selector_id),
                 )

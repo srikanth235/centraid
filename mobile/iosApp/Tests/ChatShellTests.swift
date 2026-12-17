@@ -51,6 +51,63 @@ final class ChatShellTests: XCTestCase {
         return message
     }
 
+    func testDrawerKeepsTextTypedBeforeTheSearchFieldOpens() {
+        var draft = RoomSearchDraft()
+        var search = Centraid_Core_V1_RoomSearch()
+        search.selectorID = "search"
+        XCTAssertNil(draft.receive(search))
+        XCTAssertNil(draft.edit("L", in: search))
+        XCTAssertNil(draft.edit("Lis", in: search))
+        search.open = true
+        search.selectorID = "search/input/1"
+        search.acceptedSeq = 3
+        XCTAssertEqual(draft.receive(search), 4)
+        XCTAssertNil(draft.receive(search))
+        XCTAssertEqual(draft.term, "Lis")
+        search.term = "Lisbon"
+        search.acceptedSeq = 4
+        XCTAssertNil(draft.receive(search))
+        XCTAssertEqual(draft.term, "Lisbon")
+    }
+
+    func testBothShellsDrawTheSameMessagePartsInOrder() throws {
+        struct Fixture: Decodable {
+            let fields: Set<String>
+            let parts: [String]
+        }
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: root.appendingPathComponent("contracts/screens/chat-parts.json"))
+        let cases = try JSONDecoder().decode([Fixture].self, from: data)
+        XCTAssertFalse(cases.isEmpty)
+        for fixture in cases {
+            let fields = fixture.fields
+            var message = Centraid_Core_V1_RoomChatMessage()
+            message.mine = fields.contains("mine")
+            message.streaming = fields.contains("streaming")
+            if fields.contains("text") { message.text = "Lunch" }
+            if fields.contains("work") { message.work = .init() }
+            if fields.contains("edit") { message.edit = .init() }
+            if fields.contains("versions") { message.versions = .init() }
+            if fields.contains("chips") { message.chips = [.with { $0.label = "Truncated" }] }
+            if fields.contains("items") { message.items = [.init()] }
+            if fields.contains("change") { message.change = .with { $0.state = .proposed } }
+            if fields.contains("unspecified") { message.change = .init() }
+            if fields.contains("dismissed") { message.change = .with { $0.state = .dismissed } }
+            if fields.contains("done") {
+                message.change = .with {
+                    $0.state = .done
+                    $0.steps = [.with { $0.receipt = fields.contains("receipt") ? "Saved" : "" }]
+                }
+            }
+            if fields.contains("replyChips") { message.replyChips = [.init()] }
+            if fields.contains("ended") { message.ended = .init() }
+            if fields.contains("actions") { message.actions = [.init()] }
+            XCTAssertEqual(ChatMessageParts.of(message).map(\.rawValue), fixture.parts, String(describing: fields))
+        }
+    }
+
     func testAnAnswerDrawsItsPartsInOrderAndOnlyThoseItHas() {
         XCTAssertEqual(ChatMessageParts.of(answer { _ in }), [.answer])
 

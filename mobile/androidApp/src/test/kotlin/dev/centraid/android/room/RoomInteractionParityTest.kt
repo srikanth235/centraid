@@ -1,0 +1,284 @@
+package dev.centraid.android.room
+
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.unit.dp
+import centraid.core.v1.Room
+import centraid.core.v1.RoomBlock
+import centraid.core.v1.RoomChange
+import centraid.core.v1.RoomCheck
+import centraid.core.v1.RoomCheckState
+import centraid.core.v1.RoomChip
+import centraid.core.v1.RoomChoice
+import centraid.core.v1.RoomChoiceStyle
+import centraid.core.v1.RoomDot
+import centraid.core.v1.RoomFailed
+import centraid.core.v1.RoomField
+import centraid.core.v1.RoomKind
+import centraid.core.v1.RoomLoading
+import centraid.core.v1.RoomMark
+import centraid.core.v1.RoomMedia
+import centraid.core.v1.RoomMenu
+import centraid.core.v1.RoomMenuItem
+import centraid.core.v1.RoomMenuSection
+import centraid.core.v1.RoomMoment
+import centraid.core.v1.RoomMomentKind
+import centraid.core.v1.RoomOption
+import centraid.core.v1.RoomPhotoGrid
+import centraid.core.v1.RoomPhotoViewer
+import centraid.core.v1.RoomReady
+import centraid.core.v1.RoomRow
+import centraid.core.v1.RoomSearch
+import dev.centraid.android.R
+import dev.centraid.android.kit.KitWords
+import dev.centraid.android.kit.centraidResource
+import dev.centraid.android.kit.hueColor
+import dev.centraid.android.theme.CentraidTheme
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(qualifiers = "w411dp-h891dp-xhdpi", sdk = [34])
+class RoomInteractionParityTest {
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun movingAReminderOpensItsSectionChoicesAndDispatchesOnlyTheChosenChild() {
+        val taps = mutableListOf<String>()
+        val parent = RoomMenuItem(
+            label = "Move to section",
+            enabled = true,
+            submenu = listOf(
+                RoomMenuItem(selector_id = "work", label = "Work", checked = true, enabled = true),
+                RoomMenuItem(selector_id = "home", label = "Home", enabled = false),
+                RoomMenuItem(selector_id = "none", label = "No section", enabled = true),
+            ),
+        )
+        val menu = RoomMenu(sections = listOf(RoomMenuSection(items = listOf(parent))))
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                RoomRowBlock(RoomRow(selector_id = "task", title = "Pack", menu = menu), taps::add)
+            }
+        }
+        rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick))
+            .performSemanticsAction(SemanticsActions.OnLongClick)
+        rule.onNodeWithText("Move to section").performClick()
+        rule.onNodeWithTag("work").assertIsSelected()
+        rule.onNodeWithTag("home").assertIsNotEnabled()
+        rule.onNodeWithTag("none").performClick()
+        assertEquals(listOf("none"), taps)
+    }
+
+    @Test
+    fun cancellingTheTimeDialogDiscardsThePendingDay() {
+        val changes = mutableListOf<RoomChange>()
+        val due = mutableStateOf(
+            RoomMoment(
+                kind = RoomMomentKind.ROOM_MOMENT_KIND_DAY_TIME,
+                chips = true,
+                value_ = "2026-12-11T18:00",
+                day_label = "Friday 11 December",
+                time_label = "18:00",
+            ),
+        )
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                RoomFieldView(RoomField(selector_id = "due", label = "Due", moment = due.value), {}, changes::add)
+            }
+        }
+        rule.onNodeWithTag("due-day").performClick()
+        rule.onNodeWithText(KitWords.DONE).performClick()
+        rule.onNodeWithText(KitWords.CANCEL).performClick()
+        rule.runOnIdle { due.value = due.value.copy(value_ = "2026-12-12T18:00", day_label = "Saturday 12 December") }
+        rule.onNodeWithTag("due-time").performClick()
+        rule.onNodeWithText(KitWords.DONE).performClick()
+        assertEquals(listOf("2026-12-12T18:00"), changes.map { it.moment })
+    }
+
+    @Test
+    fun sheetsAndStagesShowLoadingAndRetryAndAHeaderlessStageCanClose() {
+        val taps = mutableListOf<String>()
+        val room = mutableStateOf(Room(kind = RoomKind.ROOM_KIND_SHEET, loading = RoomLoading()))
+        var dismissals = 0
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                RoomView(room.value, taps::add, {}, inlineSheet = true, onDismissed = { dismissals++ })
+            }
+        }
+        for (kind in listOf(RoomKind.ROOM_KIND_SHEET, RoomKind.ROOM_KIND_STAGE)) {
+            rule.runOnIdle { room.value = Room(kind = kind, loading = RoomLoading()) }
+            rule.onNodeWithTag("kit-skeleton").assertIsDisplayed()
+            rule.runOnIdle {
+                room.value = Room(kind = kind, failed = RoomFailed(sentence = "Unable to load", retry_selector_id = "retry"))
+            }
+            rule.onNodeWithText("Unable to load").assertIsDisplayed()
+            rule.onNodeWithTag("kit-retry").performClick()
+        }
+        rule.onNodeWithTag("stage-dismiss").performClick()
+        assertEquals(1, dismissals)
+        assertEquals(listOf("retry", "retry"), taps)
+    }
+
+    @Test
+    fun aSlideshowWithoutAHeaderHasALeadingExit() {
+        val viewer = RoomPhotoViewer(slideshow = true, count = 1)
+        val grid = RoomBlock(photo_grid = RoomPhotoGrid(viewer = viewer))
+        val room = Room(kind = RoomKind.ROOM_KIND_STAGE, ready = RoomReady(blocks = listOf(grid)))
+        var dismissals = 0
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                RoomView(room, {}, {}, onDismissed = { dismissals++ })
+            }
+        }
+        val stage = rule.onNodeWithTag("photo-viewer-slideshow").fetchSemanticsNode().boundsInRoot
+        val exit = rule.onNodeWithTag("stage-dismiss").assertIsDisplayed()
+        assertTrue(exit.fetchSemanticsNode().boundsInRoot.right < stage.center.x)
+        exit.performClick()
+        assertEquals(1, dismissals)
+    }
+
+    @Test
+    fun aLongSheetCanReachItsLastRow() {
+        val blocks = (1..12).map { RoomBlock(row = RoomRow(selector_id = "row/$it", title = "Row $it")) }
+        val room = Room(kind = RoomKind.ROOM_KIND_SHEET, ready = RoomReady(blocks = blocks))
+        val taps = mutableListOf<String>()
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                RoomSheetBody(room, taps::add, {}, modifier = Modifier.height(200.dp))
+            }
+        }
+        rule.onNodeWithTag("row/12").performScrollTo().assertIsDisplayed().performClick()
+        assertEquals(listOf("row/12"), taps)
+    }
+
+    @Test
+    fun aCalendarHasItsListColorAndCheckboxStateWithoutTaskWording() {
+        val mark = RoomCheck(selector_id = "calendar", square = true, state = RoomCheckState.ROOM_CHECK_STATE_ON)
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                assertEquals(centraidResource(R.color.centraid_list_indigo), hueColor("indigo"))
+                assertEquals(centraidResource(R.color.centraid_list_violet), hueColor("violet"))
+                assertEquals(hueColor("cIndigo"), hueColor("indigo", initials = true))
+                assertEquals(hueColor("cViolet"), hueColor("violet", initials = true))
+                Column {
+                    RoomMarkView(RoomMark(dot = RoomDot(hue_key = "indigo")), {})
+                    RoomMarkView(RoomMark(check = mark), {})
+                    RoomMarkView(RoomMark(check = mark.copy(selector_id = "task", square = false)), {})
+                }
+            }
+        }
+        rule.onNodeWithTag("room-dot").assertIsDisplayed()
+        rule.onNodeWithTag("calendar").assertIsOn().assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
+        rule.onNodeWithTag("task").assertIsOn().assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Completed"))
+    }
+
+    @Test
+    fun listStyleExposesSelectedColorAndTheEmptyGlyphChoice() {
+        val changes = mutableListOf<RoomChange>()
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                Column {
+                    RoomChoiceBlock(
+                        RoomChoice(
+                            selector_id = "pick",
+                            style = RoomChoiceStyle.ROOM_CHOICE_STYLE_SWATCHES,
+                            options = listOf(RoomOption(id = "indigo", label = "Indigo", selected = true)),
+                        ),
+                        changes::add,
+                    )
+                    RoomChoiceBlock(
+                        RoomChoice(
+                            selector_id = "icon",
+                            style = RoomChoiceStyle.ROOM_CHOICE_STYLE_GLYPHS,
+                            options = listOf(RoomOption(id = "", label = "None")),
+                        ),
+                        changes::add,
+                    )
+                }
+            }
+        }
+        rule.onNodeWithTag("pick-indigo").assertIsSelected()
+        rule.onNodeWithTag("icon-none").performClick()
+        assertEquals("", changes.single().option)
+    }
+
+    @Test
+    fun anInlineChipFollowsTheMetaTextEvenWhenThereIsATrailingFigure() {
+        val row = RoomRow(
+            title = "Lunch",
+            meta = "Cash",
+            chips = listOf(RoomChip(label = "No category")),
+            chips_inline = true,
+            trailing = "23.50",
+            trailing_figure = true,
+        )
+        rule.setContent { CentraidTheme(dark = false) { RoomRowBlock(row, {}) } }
+        val meta = rule.onNodeWithText("Cash", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val chip = rule.onNodeWithTag("kit-chip", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val amount = rule.onNodeWithText("23.50", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertTrue(meta.right <= chip.left && chip.right < amount.left)
+        assertEquals(meta.center.y, chip.center.y, 2f)
+    }
+
+    @Test
+    fun mediaUsesTheSuppliedPaperAspectAndAWideImageFallback() {
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                Column {
+                    RoomMediaBlock(RoomMedia(selector_id = "paper", aspect_milli = 843), {})
+                    RoomMediaBlock(RoomMedia(selector_id = "image"), {})
+                }
+            }
+        }
+        val paper = rule.onNodeWithTag("paper").fetchSemanticsNode().boundsInRoot
+        val image = rule.onNodeWithTag("image").fetchSemanticsNode().boundsInRoot
+        assertEquals(0.843f, paper.width / paper.height, 0.01f)
+        assertEquals(16f / 9f, image.width / image.height, 0.01f)
+    }
+
+    @Test
+    fun aCorrectionFollowsHomeSearchAndPrecedesInAppSearch() {
+        val home = mutableStateOf(true)
+        val search = RoomSearch(
+            selector_id = "query",
+            corrected = "Including results for sunscreen",
+            term = "suncreen",
+            close_selector_id = "close",
+        )
+        rule.setContent {
+            CentraidTheme(dark = false) { RoomSearchSlot(search, {}, {}, hintsBelow = home.value) }
+        }
+        rule.onNodeWithTag("search-clear").assertDoesNotExist()
+        rule.onNodeWithTag("close").assertIsDisplayed()
+        for (below in listOf(true, false)) {
+            rule.runOnIdle { home.value = below }
+            val query = rule.onNodeWithTag("query").fetchSemanticsNode().boundsInRoot
+            val hint = rule.onNodeWithTag("search-corrected").fetchSemanticsNode().boundsInRoot
+            assertTrue(if (below) hint.top >= query.bottom else hint.bottom <= query.top)
+        }
+    }
+}

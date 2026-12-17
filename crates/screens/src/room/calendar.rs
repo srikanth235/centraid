@@ -38,12 +38,25 @@ fn month_lines(items: usize, beyond: u32) -> (u32, String) {
         return (u32::try_from(items).unwrap_or(u32::MAX), String::new());
     }
     let shown = MONTH_CELL_LINES - 1;
-    let rest = total - shown;
     (
         u32::try_from(shown).unwrap_or(u32::MAX),
-        fill(&words::month_more(EN), &[("n", &rest.to_string())]),
+        more_label(total - shown),
     )
 }
+
+fn week_more_label(items: &[wire::RoomCalendarItem]) -> String {
+    let all_day = items.iter().filter(|item| item.all_day).count();
+    more_label(all_day.saturating_sub(2))
+}
+
+fn more_label(hidden: usize) -> String {
+    if hidden == 0 {
+        String::new()
+    } else {
+        fill(&words::month_more(EN), &[("n", &hidden.to_string())])
+    }
+}
+
 /// List's first window, and each page it grows by.
 const LIST_DAYS: i64 = 14;
 pub const TRASH: &str = "calendar/trash";
@@ -1622,6 +1635,8 @@ impl RoomScreen for CalendarRoot {
             let mut dot_hue_keys: Vec<String> = Vec::new();
             let (month_shown, more_label) = if lens == "month" {
                 month_lines(items.len(), more_count)
+            } else if lens == "week" {
+                (0, week_more_label(&items))
             } else {
                 (0, String::new())
             };
@@ -2046,6 +2061,9 @@ impl RoomScreen for CalendarRoot {
                     } else {
                         create.day.clone()
                     };
+                    if lens == "month" {
+                        return Outcome::push(&format!("calendar/new/{day}"));
+                    }
                     let slot = if create.all_day {
                         "all-day".to_owned()
                     } else {
@@ -6432,6 +6450,23 @@ mod occurrence_time_tests {
     use super::{Act, Door, Refused, event_segment, inherited_occurrence_end};
     use crate::room::door::Done;
     use centraid_domain::apps::calendar::EventSummary;
+
+    #[test]
+    fn week_overflow_counts_only_hidden_all_day_items() {
+        use super::{week_more_label, wire};
+        let all_day = wire::RoomCalendarItem {
+            all_day: true,
+            ..Default::default()
+        };
+        let mut items = vec![
+            all_day.clone(),
+            wire::RoomCalendarItem::default(),
+            all_day.clone(),
+        ];
+        assert_eq!(week_more_label(&items), "");
+        items.push(all_day);
+        assert_eq!(week_more_label(&items), "+1");
+    }
 
     #[test]
     fn suggested_event_times_respect_local_time_and_explicit_choices() {

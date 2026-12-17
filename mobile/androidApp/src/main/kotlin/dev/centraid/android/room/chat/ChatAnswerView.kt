@@ -158,9 +158,14 @@ internal fun ChatAnswer(message: RoomChatMessage, env: ChatEnv, menu: ChatMenuSt
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ChatStatus(chips: List<RoomChip>) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    FlowRow(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
         chips.forEach { chip ->
             if (chip.icon.isEmpty()) {
                 StatusChipView(chip)

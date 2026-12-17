@@ -8,7 +8,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.platform.LocalConfiguration
-import dev.centraid.android.kit.BandSearchKey
+import centraid.core.v1.BackupHomeEvent
 import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -127,9 +127,6 @@ internal class RustRoot {
         return nav.selected_tab.takeIf { selected -> nav.tabs.any { it.tab == selected } } ?: TAB
     }
 
-    private fun tabOf(instance: Long): String =
-        screens?.navigation?.value?.tabs?.firstOrNull { tab -> tab.entries.any { it.instance == instance } }?.tab ?: TAB
-
     fun push(route: Route) {
         // Backup is a band tab of its own; pushing it onto Home would lose the band.
         if (route.backup_home != null && route.backup_home!!.gateway_id.isEmpty()) {
@@ -143,10 +140,16 @@ internal class RustRoot {
         scope?.launch { runtime.navigate(NavEvent(push = NavPush(tab = tab, route = route))) }
     }
 
-    private fun pop(instance: Long) {
+    private fun pop(instance: Long, refreshBackup: Boolean = false) {
         val runtime = screens ?: return
-        val tab = tabOf(instance)
-        scope?.launch { runtime.navigate(NavEvent(popped = NavPopped(tab = tab, instance = instance))) }
+        val tab = runtime.navigation.value?.tabs?.firstOrNull { it.entries.lastOrNull()?.instance == instance } ?: return
+        scope?.launch {
+            runtime.navigate(NavEvent(popped = NavPopped(tab = tab.tab, instance = instance)))
+            if (refreshBackup) {
+                val backup = runtime.navigation.value?.tabs?.firstOrNull { it.tab == BACKUP_TAB }?.entries?.firstOrNull() ?: return@launch
+                runtime.send(backup.instance, ScreenEvent(backup_home = BackupHomeEvent(retry = BackupHomeEvent.Retry())))
+            }
+        }
     }
 
     private fun select(tab: String) {
@@ -233,7 +236,7 @@ internal class RustRoot {
         if (top.instance == root.instance) {
             Column(Modifier.fillMaxSize().background(Surface.page)) {
                 Box(Modifier.weight(1f)) { Page(runtime, view, top.instance) }
-                navigation?.band?.let { band -> HomeBand(band.tabs, ::select, searchKey = homeSearchKey()) }
+                navigation?.band?.let { band -> HomeBand(band.tabs, ::select) }
             }
         } else if (sheetDepth == entries.size - 1 && entries.size >= 2) {
             val under = entries[entries.size - 2]
@@ -251,18 +254,6 @@ internal class RustRoot {
             }
         } else {
             Page(runtime, view, top.instance)
-        }
-    }
-
-    @Composable
-    private fun homeSearchKey(): BandSearchKey? {
-        val roomClient = rooms ?: return null
-        val shown by roomClient.tabs.collectAsState()
-        val home = shown[TAB] ?: return null
-        val selector = home.room?.band?.search_selector_id.orEmpty().ifEmpty { return null }
-        return BandSearchKey(KitWords.SEARCH) {
-            select(TAB)
-            scope?.launch { roomClient.tap(home.instance, selector) }
         }
     }
 
@@ -447,6 +438,7 @@ internal class RustRoot {
             view.words_make != null -> VaultWordsScreen(
                 state = view.words_make!!,
                 onEvent = { send(ScreenEvent(words_make = it)) },
+                onDone = back,
             )
             view.words_enter != null -> WordsEnterPage(
                 state = view.words_enter!!,
@@ -456,6 +448,7 @@ internal class RustRoot {
             view.words_show != null -> WordsShowScreen(
                 state = view.words_show!!,
                 onEvent = { send(ScreenEvent(words_show = it)) },
+                onDone = { pop(instance, refreshBackup = true) },
             )
             view.pair_laptop != null -> PairLaptopPage(
                 state = view.pair_laptop!!,

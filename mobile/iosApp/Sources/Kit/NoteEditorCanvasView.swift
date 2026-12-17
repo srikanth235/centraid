@@ -31,6 +31,21 @@ struct NoteEditorSync: Equatable, Sendable {
         return lastSentSeq
     }
 
+    mutating func edit(
+        title: String,
+        body: String,
+        selection: NSRange,
+        editor: Centraid_Core_V1_RoomNoteEditor
+    ) -> Centraid_Core_V1_RoomNoteEdited {
+        var edited = Centraid_Core_V1_RoomNoteEdited()
+        edited.title = title
+        edited.body = body
+        edited.seq = nextSeq(after: editor.rev)
+        edited.baseRevisionID = editor.baseRevisionID
+        edited.caret = UInt32(clamping: selection.location)
+        return edited
+    }
+
     func shouldAdopt(
         remoteTitle: String,
         remoteBody: String,
@@ -84,8 +99,8 @@ enum NoteMarkup {
     private static let bold = regex(#"\*\*[^*\n]+\*\*"#)
     private static let italic = regex(#"(?<![*\w])\*[^*\n]+\*(?![*\w])"#)
     private static let code = regex(#"`[^`\n]+`"#)
-    private static let heading = regex(#"^#{1,3} "#)
-    private static let check = regex(#"^- \[( |x|X)\] "#)
+    fileprivate static let heading = regex(#"^(#{1,3} )[^\n]*"#)
+    fileprivate static let check = regex(#"^- \[( |x|X)\] "#)
 
     static func plan(for text: String, caret: NSRange) -> NoteMarkupPlan {
         let whole = NSRange(location: 0, length: (text as NSString).length)
@@ -115,8 +130,7 @@ enum NoteMarkup {
         for match in heading.matches(in: text, range: whole) {
             let line = source.lineRange(for: match.range)
             plan.headings.append(line)
-            let reveal = caret.location >= match.range.location && caret.location <= NSMaxRange(match.range)
-            if !reveal { plan.hidden.append(match.range) }
+            if !reaches(match.range) { plan.hidden.append(match.range(at: 1)) }
         }
         for match in check.matches(in: text, range: whole) {
             let line = source.lineRange(for: match.range)
@@ -160,8 +174,10 @@ enum NoteTriggerDetector {
 
         if let openRange = line.range(of: "[[", options: .backwards) {
             let after = line[openRange.upperBound...]
-            if !after.contains("]") && !after.contains("[") && after.count <= 64 {
-                return Match(trigger: "[[", query: String(after))
+            if !after.contains("]") && !after.contains("[") && after.utf16.count <= 64 {
+                // A pick replaces only the typed prefix. Do not open suggestions inside a complete link.
+                let rest = text[end...].prefix { !$0.isNewline && $0 != "[" }
+                if !rest.contains("]]") { return Match(trigger: "[[", query: String(after)) }
             }
         }
 
@@ -170,7 +186,7 @@ enum NoteTriggerDetector {
                 || line[line.index(before: hashIndex)].isWhitespace
                 || "(,".contains(line[line.index(before: hashIndex)])
             let after = line[line.index(after: hashIndex)...]
-            if atBoundary, after.count <= 60, after.allSatisfy({ $0.isLetter || $0.isNumber || "_-/".contains($0) }),
+            if atBoundary, after.utf16.count <= 60, after.allSatisfy({ $0.isLetter || $0.isNumber || "_-/".contains($0) }),
                after.first.map({ $0.isLetter || $0 == "_" }) ?? true {
                 return Match(trigger: "#", query: String(after))
             }
@@ -187,7 +203,7 @@ enum NoteTriggerDetector {
             if validBoundary {
                 let after = line[line.index(after: atIndex)...]
                 let invalidChars = ".,;:[]@"
-                if after.count <= 32 && after.allSatisfy({ !invalidChars.contains($0) }) {
+                if after.utf16.count <= 32 && after.allSatisfy({ !invalidChars.contains($0) }) {
                     return Match(trigger: "@", query: String(after))
                 }
             }
@@ -227,13 +243,13 @@ enum NoteMarkdownFormat {
         let length = min(max(selection.length, 0), source.length - location)
         let selectedRange = NSRange(location: location, length: length)
         switch action {
-        case .heading: return prefixLines("# ", in: body, selection: selectedRange)
-        case .checklist: return prefixLines("- [ ] ", in: body, selection: selectedRange)
+        case .heading: return prefixLines("# ", in: body, selection: selectedRange, existing: NoteMarkup.heading)
+        case .checklist: return prefixLines("- [ ] ", in: body, selection: selectedRange, existing: NoteMarkup.check)
         case .bullet: return prefixLines("- ", in: body, selection: selectedRange)
         case .bold: return wrap("**", around: source, selection: selectedRange, placeholder: "text")
         case .italic: return wrap("*", around: source, selection: selectedRange, placeholder: "text")
         case .code: return wrap("`", around: source, selection: selectedRange, placeholder: "code")
-        case .wikilink: return wrap("[[", around: source, selection: selectedRange, placeholder: "link", suffix: "]]" )
+        case .wikilink: return wrap("[[", around: source, selection: selectedRange, placeholder: "link", suffix: "]]")
         case .mention, .tag:
             let mark = action == .tag ? "#" : "@"
             let before = source.substring(to: location).last
@@ -263,36 +279,33 @@ enum NoteMarkdownFormat {
         return Edit(text: text, selection: NSRange(location: innerStart, length: innerLength))
     }
 
-    private static func prefixLines(_ prefix: String, in body: String, selection: NSRange) -> Edit {
+    private static func prefixLines(
+        _ prefix: String,
+        in body: String,
+        selection: NSRange,
+        existing: NSRegularExpression? = nil
+    ) -> Edit {
         let source = body as NSString
-        var starts: [Int] = []
-        let selectedEnd = selection.location + selection.length
-        var cursor = selection.location
-        while true {
-            let line = source.lineRange(for: NSRange(location: cursor, length: 0))
-            if starts.last != line.location { starts.append(line.location) }
-            if line.location + line.length >= selectedEnd || line.length == 0 { break }
-            cursor = line.location + line.length
-        }
-        var result = body
-        var insertedStarts: [Int] = []
-        for start in starts.reversed() {
-            let current = result as NSString
-            let prefixLength = (prefix as NSString).length
-            if current.length - start >= prefixLength,
-               current.substring(with: NSRange(location: start, length: prefixLength)) == prefix { continue }
-            result = current.replacingCharacters(in: NSRange(location: start, length: 0), with: prefix)
-            insertedStarts.append(start)
-        }
-        let insertedBefore = insertedStarts.filter { $0 <= selection.location }.count * (prefix as NSString).length
-        let insertedInSelection = insertedStarts.filter { $0 > selection.location && $0 < selectedEnd }.count * (prefix as NSString).length
-        return Edit(
-            text: result,
-            selection: NSRange(
-                location: selection.location + insertedBefore,
-                length: selection.length + insertedInSelection
-            )
-        )
+        let firstLine = source.lineRange(for: NSRange(location: selection.location, length: 0))
+        var start = firstLine.location
+        var result = source.substring(to: start)
+        var range = selection
+        repeat {
+            let line = source.lineRange(for: NSRange(location: start, length: 0))
+            let text = source.substring(with: line)
+            if !text.hasPrefix(prefix), existing?.firstMatch(in: body, options: .anchored, range: line) == nil {
+                result += prefix
+                if start <= selection.location {
+                    range.location += prefix.utf16.count
+                } else {
+                    range.length += prefix.utf16.count
+                }
+            }
+            result += text
+            start = NSMaxRange(line)
+        } while start < NSMaxRange(selection)
+        result += source.substring(from: start)
+        return Edit(text: result, selection: range)
     }
 }
 
@@ -521,7 +534,7 @@ struct NoteEditorCanvasView: View {
 
     @State private var localTitle: String
     @State private var localBody: String
-    @State private var bodySelection = NSRange(location: 0, length: 0)
+    @State private var bodySelection: NSRange
     @State private var lastEmittedTitle: String
     @State private var lastEmittedBody: String
     @State private var sync = NoteEditorSync()
@@ -543,6 +556,7 @@ struct NoteEditorCanvasView: View {
         self.callbacks = callbacks
         _localTitle = State(initialValue: editor.title)
         _localBody = State(initialValue: editor.body)
+        _bodySelection = State(initialValue: NSRange(location: editor.body.utf16.count, length: 0))
         _lastEmittedTitle = State(initialValue: editor.title)
         _lastEmittedBody = State(initialValue: editor.body)
     }
@@ -631,7 +645,6 @@ struct NoteEditorCanvasView: View {
                 if localTitle.isEmpty && !editor.bodyOnly {
                     focusedField = .title
                 } else {
-                    if editor.bodyOnly { bodySelection = NSRange(location: (localBody as NSString).length, length: 0) }
                     bodyEditing = true
                 }
             }
@@ -839,14 +852,8 @@ struct NoteEditorCanvasView: View {
         guard localTitle != lastEmittedTitle || localBody != lastEmittedBody else { return false }
         lastEmittedTitle = localTitle
         lastEmittedBody = localBody
-        let seq = sync.nextSeq(after: editor.rev)
         guard !editor.selectorID.isEmpty else { return false }
-        var edited = Centraid_Core_V1_RoomNoteEdited()
-        edited.title = localTitle
-        edited.body = localBody
-        edited.seq = seq
-        edited.baseRevisionID = editor.baseRevisionID
-        edited.caret = UInt32(clamping: bodySelection.location)
+        let edited = sync.edit(title: localTitle, body: localBody, selection: bodySelection, editor: editor)
         var event = Centraid_Core_V1_RoomCanvasEvent()
         event.selectorID = editor.selectorID
         event.kind = .noteEdit(edited)

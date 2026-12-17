@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import XCTest
 @testable import CentraidApp
 
@@ -439,43 +440,89 @@ final class CanvasTests: XCTestCase {
         XCTAssertEqual(NoteMarkup.toggled("- [x] a", prefixAt: 0), "- [ ] a")
     }
 
-    func testNoteMarkdownFormatActions() {
-        XCTAssertEqual(NoteMarkdownFormat.apply(.heading, to: ""), "# ")
-        XCTAssertEqual(NoteMarkdownFormat.apply(.checklist, to: "Intro"), "- [ ] Intro")
-        XCTAssertEqual(NoteMarkdownFormat.apply(.bullet, to: "Line\n"), "Line\n- ")
-        XCTAssertEqual(NoteMarkdownFormat.apply(.bold, to: ""), "**text**")
-        XCTAssertEqual(NoteMarkdownFormat.apply(.italic, to: ""), "*text*")
-        XCTAssertEqual(NoteMarkdownFormat.apply(.code, to: ""), "`code`")
-        XCTAssertEqual(NoteMarkdownFormat.apply(.wikilink, to: "See "), "See [[link]]")
-        XCTAssertEqual(NoteMarkdownFormat.apply(.mention, to: "Ask"), "Ask @")
-        XCTAssertEqual(NoteMarkdownFormat.apply(.mention, to: "Ask "), "Ask @")
-        XCTAssertEqual(NoteMarkdownFormat.apply(.tag, to: "Pack"), "Pack #")
-        XCTAssertEqual(NoteMarkdownFormat.apply(.tag, to: "Pack "), "Pack #")
+    func testNoteMarkdownFormatActions() throws {
+        let cases = try NoteFormattingFixture.load().edits
+        XCTAssertEqual(Set(cases.map(\.action)), Set(NoteMarkdownFormat.Action.allCases.map(\.rawValue)))
+        for row in cases {
+            let action = try XCTUnwrap(NoteMarkdownFormat.Action(rawValue: row.action))
+            let range = NSRange(location: row.start, length: row.end - row.start)
+            let output = NoteMarkdownFormat.apply(action, to: row.before, selection: range)
+            if row.start == row.end, row.end == row.before.utf16.count {
+                XCTAssertEqual(NoteMarkdownFormat.apply(action, to: row.before), row.after, row.name)
+            }
+            XCTAssertEqual(output.text, row.after, row.name)
+            XCTAssertEqual(output.selection, NSRange(location: row.newStart, length: row.newEnd - row.newStart), row.name)
+            let trigger = row.trigger.map { NoteTriggerDetector.Match(trigger: $0, query: "") }
+            XCTAssertEqual(NoteTriggerDetector.detect(in: output.text, cursor: output.selection.location), trigger, row.name)
+
+            guard row.before != output.text else { continue }
+            var sync = NoteEditorSync()
+            var editor = Centraid_Core_V1_RoomNoteEditor()
+            editor.rev = 7
+            editor.baseRevisionID = "base"
+            let edit = sync.edit(title: "", body: output.text, selection: output.selection, editor: editor)
+            XCTAssertEqual(edit.body, row.after, row.name)
+            XCTAssertEqual(Int(edit.caret), row.newStart, row.name)
+            XCTAssertEqual(edit.seq, 8, row.name)
+            XCTAssertEqual(edit.baseRevisionID, "base", row.name)
+        }
     }
 
-    func testNoteMarkdownFormatWrapsSelectionAtCaretAndFormatsSelectedLines() {
-        let inline = NoteMarkdownFormat.apply(
-            .bold,
-            to: "mid text end",
-            selection: NSRange(location: 4, length: 4)
-        )
-        XCTAssertEqual(inline.text, "mid **text** end")
-        XCTAssertEqual(inline.selection, NSRange(location: 6, length: 4))
+    func testNoteSuggestionsAtTheCaret() throws {
+        let cases = try NoteFormattingFixture.load().suggestions
+        XCTAssertFalse(cases.isEmpty)
+        for row in cases {
+            let expected = row.trigger.map { NoteTriggerDetector.Match(trigger: $0, query: row.query ?? "") }
+            XCTAssertEqual(NoteTriggerDetector.detect(in: row.body, cursor: row.caret), expected, row.body)
+        }
+    }
 
-        let inserted = NoteMarkdownFormat.apply(
-            .italic,
-            to: "left right",
-            selection: NSRange(location: 5, length: 0)
-        )
-        XCTAssertEqual(inserted.text, "left *text* right")
-        XCTAssertEqual(inserted.selection, NSRange(location: 6, length: 4))
+    func testNoteStyledTextAndHiddenMarkersAtTheCaret() throws {
+        let cases = try NoteFormattingFixture.load().markup
+        XCTAssertFalse(cases.isEmpty)
+        for row in cases {
+            let plan = NoteMarkup.plan(for: row.body, caret: NSRange(location: row.caret, length: 0))
+            let shown = NSMutableString(string: row.body)
+            for range in plan.hidden.sorted(by: { $0.location > $1.location }) {
+                shown.deleteCharacters(in: range)
+            }
+            XCTAssertEqual(shown as String, row.shown, row.body)
+            let italic = plan.italic.map {
+                (row.body as NSString).substring(with: NSRange(location: $0.location + 1, length: $0.length - 2))
+            }
+            XCTAssertEqual(italic, row.italic, row.body)
+        }
+    }
+}
 
-        let lines = NoteMarkdownFormat.apply(
-            .heading,
-            to: "alpha\nbeta",
-            selection: NSRange(location: 0, length: 10)
-        )
-        XCTAssertEqual(lines.text, "# alpha\n# beta")
-        XCTAssertEqual(lines.selection, NSRange(location: 2, length: 12))
+private struct NoteFormattingFixture: Decodable {
+    struct Edit: Decodable {
+        let name, action, before, after: String
+        let start, end, newStart, newEnd: Int
+        let trigger: String?
+    }
+
+    struct Markup: Decodable {
+        let body, shown: String
+        let caret: Int
+        let italic: [String]
+    }
+
+    struct Suggestion: Decodable {
+        let body: String
+        let caret: Int
+        let trigger, query: String?
+    }
+
+    let edits: [Edit]
+    let markup: [Markup]
+    let suggestions: [Suggestion]
+
+    static func load() throws -> Self {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: root.appending(path: "contracts/screens/note-formatting.json"))
+        return try JSONDecoder().decode(Self.self, from: data)
     }
 }

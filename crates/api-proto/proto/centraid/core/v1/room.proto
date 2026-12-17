@@ -1676,7 +1676,7 @@ message RoomCalendarDay {
   // Calendar colours that have something on this day: the dots under a week strip day.
   repeated string dot_hue_keys = 12;
   bool weekend = 13;
-  // Month: "+3" when the cell's lines cannot hold every item; the cell then draws `month_shown` items and this.
+  // Overflow such as "+3" after `month_shown` items in Month or two all-day items in Week.
   string more_label = 14;
   uint32 month_shown = 15;
 }
@@ -1787,6 +1787,7 @@ message RoomPhotoViewer {
   // ink. Both empty once the original is back.
   string original_note = 18;
   RoomAction original_load = 19;
+  uint32 slideshow_interval_ms = 20;
 }
 
 // The panel under the photo when Info is open: the caption field, the capture line with its

@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -78,7 +79,11 @@ private fun TransferRow(row: centraid.core.v1.TransferRow, busy: Boolean, onEven
                 .fillMaxWidth()
                 .heightIn(min = KitGeometry.ROW_MIN)
                 .then(
-                    if (row.tappable && !busy) Modifier.clickable { onEvent(TransferEvent(key = row.key)) } else Modifier,
+                    if (row.tappable) {
+                        Modifier.clickable(enabled = !busy, role = Role.Button) { onEvent(TransferEvent(key = row.key)) }
+                    } else {
+                        Modifier
+                    },
                 )
                 .padding(horizontal = 14.dp, vertical = 10.dp)
                 .testTag("transfer-row-${row.key}")

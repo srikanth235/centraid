@@ -1,0 +1,14 @@
+[
+  {"fields":["text","chips"],"parts":["answer","status"]},
+  {"fields":["chips"],"parts":["status"]},
+  {"fields":["work","text","chips","items","change","replyChips","ended","actions"],"parts":["work","answer","status","sources","change","replyChips","ended","actions"]},
+  {"fields":["chips","unspecified"],"parts":["status"]},
+  {"fields":["chips","dismissed"],"parts":["status"]},
+  {"fields":["items","done","ended"],"parts":["sources","ended"]},
+  {"fields":["items","done","receipt","ended"],"parts":["sources","change","ended"]},
+  {"fields":["mine","versions"],"parts":["question","versions"]},
+  {"fields":["mine","edit","versions"],"parts":["editField"]},
+  {"fields":["streaming"],"parts":["answer"]},
+  {"fields":["work","streaming","actions"],"parts":["work"]},
+  {"fields":["work","text","streaming","actions"],"parts":["work","answer"]}
+]

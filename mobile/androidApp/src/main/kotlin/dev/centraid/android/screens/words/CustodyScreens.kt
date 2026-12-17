@@ -1,8 +1,6 @@
 package dev.centraid.android.screens.words
 
 import centraid.core.v1.WordsDismissed
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.DisposableEffect
 import dev.centraid.android.kit.SecureWindow
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -74,14 +72,9 @@ import dev.centraid.android.kit.RowSkeleton
 internal fun WordsShowScreen(
     state: WordsShowState,
     onEvent: (WordsShowEvent) -> Unit,
+    onDone: () -> Unit,
 ) {
-    val latestState = rememberUpdatedState(state)
-    val latestEvent = rememberUpdatedState(onEvent)
-    DisposableEffect(Unit) {
-        onDispose {
-            if (!latestState.value.finished) latestEvent.value(WordsShowEvent(dismissed = WordsDismissed()))
-        }
-    }
+    WordsLifecycle(state.finished, onDone) { onEvent(WordsShowEvent(dismissed = WordsDismissed())) }
 
     if (state.check_now) return
     SecureWindow(state.secure)

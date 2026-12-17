@@ -2254,13 +2254,17 @@ impl RoomScreen for DocDetail {
                 media_type: doc.media_type.clone(),
                 text: String::new(),
             };
-            content.push(blocks::media_block(blocks::media(
+            let mut preview = blocks::media(
                 &mut b.sel,
                 "doc/preview",
                 media_kind,
                 thumb,
                 Handler::Tag("preview".to_owned()),
-            )));
+            );
+            if kind == super::doc_kind::Kind::Pdf {
+                preview.aspect_milli = 334 * 1_000 / 396;
+            }
+            content.push(blocks::media_block(preview));
         }
         let text_doc = doc.media_type.to_ascii_lowercase().starts_with("text/");
         let markdown = is_markdown(&doc.media_type, &doc.title);

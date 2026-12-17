@@ -42,10 +42,16 @@ struct ChatMessageView: View {
         case .answer:
             ChatAnswerBody(message: message, onTap: env.callbacks.tap)
                 .contextMenu { ChatMessageMenu(message: message, env: env) }
-        case .change:
-            ChatChangeView(change: message.change, onTap: env.callbacks.tap)
+        case .status:
+            KitWrapLayout(spacing: 6, lineSpacing: 4) {
+                ForEach(Array(message.chips.enumerated()), id: \.offset) { _, chip in
+                    RoomChipView(chip: chip, onTap: env.callbacks.tap)
+                }
+            }
         case .sources:
             ChatSourcesView(items: message.items, onTap: env.callbacks.tap)
+        case .change:
+            ChatChangeView(change: message.change, onTap: env.callbacks.tap)
         case .replyChips:
             ChatReplyChips(choices: message.replyChips, onTap: env.callbacks.tap)
         case .ended:

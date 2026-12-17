@@ -218,7 +218,7 @@ struct RoomView: View {
     private var searchResults: Centraid_Core_V1_RoomSearch? {
         guard room.hasSearch, room.search.open else { return nil }
         let search = room.search
-        return search.recent.isEmpty && search.containers.isEmpty && search.corrected.isEmpty && search.feedback.isEmpty
+        return search.recent.isEmpty && search.containers.isEmpty && !search.hasAsk
             ? nil : search
     }
 
@@ -423,7 +423,7 @@ struct RoomView: View {
     /// Chat's list of chats: search, New chat, the sections of chats and the foot, drawn in the panel
     /// the host slides over the chat.
     private var drawerRoom: some View {
-        ChatDrawerPanel(room: room, callbacks: callbacks, searching: searchResults != nil) {
+        ChatDrawerPanel(room: room, callbacks: callbacks) {
             roomBodyContent(readable: false, search: searchResults)
         }
     }
@@ -760,7 +760,7 @@ struct RoomView: View {
             } else if room.hasFoot {
                 roomFoot
             } else if room.hasSearch, room.search.open {
-                RoomSearchBar(search: room.search, callbacks: callbacks)
+                RoomSearchBar(search: room.search, callbacks: callbacks, hintsBelow: room.kind == .home)
                     .id(room.search.selectorID)
             } else if ChatBand.shown(hasBand: room.hasBand, isChat: room.kind == .chat, keyboardUp: keyboardUp) {
                 RoomBandBar(
@@ -898,6 +898,14 @@ private struct RoomReadyContent: View {
         }
     }
 
+    @ViewBuilder private var askRow: some View {
+        if let search, search.hasAsk {
+            RoomRowBlock(row: search.ask, onTap: callbacks.tap)
+                .kitCard()
+                .padding(.horizontal, CentraidGeometry.pageMargin)
+        }
+    }
+
     @ViewBuilder private var columnContent: some View {
         if let head { head }
         if let search { RoomSearchResultsHeader(search: search, onTap: callbacks.tap) }
@@ -921,6 +929,7 @@ private struct RoomReadyContent: View {
                     .id(anchor)
             }
         }
+        askRow
     }
 
     private func isCardedHead(_ block: Centraid_Core_V1_RoomBlock) -> Bool {
@@ -1010,6 +1019,7 @@ private struct RoomReadyContent: View {
                                 .readableColumn(readable)
                         }
                     }
+                    askRow.readableColumn(readable)
                 }
                 .frame(maxWidth: .infinity)
                 .frame(minHeight: geometry.size.height, alignment: .top)
@@ -1341,24 +1351,12 @@ struct RoomStatusLineView: View {
     }
 }
 
-private struct RoomSearchResultsHeader: View {
+struct RoomSearchResultsHeader: View {
     let search: Centraid_Core_V1_RoomSearch
     let onTap: (String) -> Void
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 4) {
-            if !search.corrected.isEmpty {
-                Text(search.corrected)
-                    .kitType(.meta)
-                    .foregroundStyle(Surface.meta)
-                    .padding(.horizontal, CentraidGeometry.pageMargin)
-                    .accessibilityIdentifier("search-corrected")
-            }
-            if !search.feedback.isEmpty {
-                Text(search.feedback).kitType(.meta).foregroundStyle(Surface.meta)
-                    .padding(.horizontal, CentraidGeometry.pageMargin)
-                    .accessibilityIdentifier("search-feedback")
-            }
             ForEach(search.recent, id: \.selectorID) { row in
                 RoomRowBlock(row: row, onTap: onTap)
             }
@@ -1369,21 +1367,102 @@ private struct RoomSearchResultsHeader: View {
     }
 }
 
+struct RoomSearchHints: View {
+    let search: Centraid_Core_V1_RoomSearch
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if !search.feedback.isEmpty {
+                Text(search.feedback).kitType(.meta).foregroundStyle(Surface.meta)
+                    .accessibilityIdentifier("search-feedback")
+            }
+            if !search.corrected.isEmpty {
+                Text(search.corrected).kitType(.meta).foregroundStyle(Surface.meta)
+                    .accessibilityIdentifier("search-corrected")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, CentraidGeometry.pageMargin)
+    }
+}
+
+struct RoomSearchDraft {
+    private(set) var term = ""
+    private var selector: String?
+    private var pending = false
+    private var sync = RoomTextSync()
+
+    mutating func edit(_ next: String, in search: Centraid_Core_V1_RoomSearch) -> UInt64? {
+        term = next
+        pending = !search.open
+        guard search.open, !sync.isEcho(next, remoteValue: search.term, acceptedSeq: search.acceptedSeq) else { return nil }
+        return sync.nextSeq()
+    }
+
+    mutating func receive(_ search: Centraid_Core_V1_RoomSearch) -> UInt64? {
+        if selector != search.selectorID {
+            selector = search.selectorID
+            sync = RoomTextSync()
+        }
+        sync.resume(after: search.acceptedSeq)
+        if pending { return edit(term, in: search) }
+        if sync.shouldAdopt(remoteValue: search.term, acceptedSeq: search.acceptedSeq, localText: term) {
+            term = search.term
+        }
+        return nil
+    }
+}
+
+struct RoomSearchInput: View {
+    let search: Centraid_Core_V1_RoomSearch
+    let callbacks: RoomCallbacks
+    let focused: FocusState<Bool>.Binding
+    @State private var draft = RoomSearchDraft()
+
+    private var text: Binding<String> {
+        Binding(get: { draft.term }, set: { next in
+            if let seq = draft.edit(next, in: search) { callbacks.change(search.selectorID, seq, .text(next)) }
+        })
+    }
+
+    var body: some View {
+        TextField(search.placeholder.isEmpty ? KitWords.SEARCH : search.placeholder, text: text)
+            .focused(focused)
+            .kitType(.row)
+            .foregroundStyle(Surface.ink)
+            .submitLabel(.search)
+            .textInputAutocapitalization(search.verbatim ? .never : nil)
+            .autocorrectionDisabled(search.verbatim)
+            .accessibilityIdentifier(search.selectorID)
+            .onChange(of: search, initial: true) { _, current in
+                if let seq = draft.receive(current) {
+                    callbacks.change(current.selectorID, seq, .text(draft.term))
+                }
+            }
+        if !draft.term.isEmpty, search.open, search.closeSelectorID.isEmpty {
+            Button { text.wrappedValue = "" } label: {
+                CentraidIconView(iconKey: "XCircle", tint: Surface.meta, size: 18)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(KitWords.CLEAR_SEARCH)
+            .accessibilityIdentifier("search-clear")
+        }
+    }
+}
+
 private struct RoomSearchBar: View {
     let search: Centraid_Core_V1_RoomSearch
     let callbacks: RoomCallbacks
-
-    @State private var typed = ""
-    @State private var sync = RoomTextSync()
+    let hintsBelow: Bool
     @FocusState private var focused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
-            if search.hasAsk, !search.ask.title.isEmpty {
-                RoomRowBlock(row: search.ask, onTap: callbacks.tap)
-                    .background(Surface.page)
-            }
+            if !hintsBelow { RoomSearchHints(search: search) }
             field
+            if hintsBelow { RoomSearchHints(search: search) }
         }
     }
 
@@ -1392,18 +1471,11 @@ private struct RoomSearchBar: View {
             HStack(spacing: 8) {
                 CentraidIconView(iconKey: "Search", tint: Surface.meta, size: BandMetrics.searchGlyph)
                     .accessibilityHidden(true)
-                TextField(search.placeholder.isEmpty ? KitWords.SEARCH : search.placeholder, text: $typed)
-                    .focused($focused)
-                    .kitType(.row)
-                    .foregroundStyle(Surface.ink)
-                    .submitLabel(.search)
-                    .textInputAutocapitalization(search.verbatim ? .never : nil)
-                    .autocorrectionDisabled(search.verbatim)
-                    .accessibilityIdentifier(search.selectorID)
                 if !search.scopeLabel.isEmpty {
                     Text(search.scopeLabel).kitType(.meta).foregroundStyle(Surface.meta)
                         .accessibilityIdentifier("search-scope")
                 }
+                RoomSearchInput(search: search, callbacks: callbacks, focused: $focused)
             }
             .padding(.horizontal, 12)
             .frame(height: BandMetrics.searchHeight)
@@ -1421,24 +1493,7 @@ private struct RoomSearchBar: View {
         .padding(.horizontal, BandMetrics.inset)
         .padding(.top, BandMetrics.topGap)
         .padding(.bottom, BandMetrics.floorPadding)
-        .onAppear {
-            typed = search.term
-            focused = true
-        }
-        .onChange(of: typed) { _, next in
-            let seq = sync.nextSeq()
-            callbacks.change(search.selectorID, seq, .text(next))
-        }
-        .onChange(of: search.term) { _, remote in
-            if sync.shouldAdopt(remoteValue: remote, acceptedSeq: search.acceptedSeq, localText: typed) {
-                typed = remote
-            }
-        }
-        .onChange(of: search.acceptedSeq) { _, _ in
-            if sync.shouldAdopt(remoteValue: search.term, acceptedSeq: search.acceptedSeq, localText: typed) {
-                typed = search.term
-            }
-        }
+        .onAppear { focused = true }
     }
 }
 

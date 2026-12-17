@@ -68,6 +68,7 @@ fn trashed_kind(b: &mut Build<'_>, id: &str) -> Result<Option<String>, super::do
 }
 
 const STRIP_REACH: usize = 7;
+const SLIDESHOW_INTERVAL_MS: u32 = 4_000;
 
 #[derive(Debug, PartialEq, Eq)]
 struct Position {
@@ -2069,6 +2070,7 @@ impl RoomScreen for PhotoViewer {
             original_load,
             details_open: self.details_open,
             slideshow: false,
+            slideshow_interval_ms: 0,
             toolbar,
             title: String::new(),
             subtitle: String::new(),
@@ -2378,6 +2380,7 @@ impl RoomScreen for SlideshowStage {
                 details: Vec::new(),
                 details_open: false,
                 slideshow: true,
+                slideshow_interval_ms: SLIDESHOW_INTERVAL_MS,
                 toolbar: Vec::new(),
                 title: String::new(),
                 subtitle: String::new(),

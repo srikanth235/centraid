@@ -148,19 +148,18 @@ import dev.centraid.android.theme.LocalCentraidTokens
 //    input connection is made. Autofill
 //    sees no field here: `ContentDataType.None` on every field.
 
-// ---------------------------------------------------------------------------
-// words.make — make a vault, and its 24 words
-// ---------------------------------------------------------------------------
+@Composable
+internal fun WordsLifecycle(finished: Boolean, onDone: () -> Unit, onDismiss: () -> Unit) {
+    val dismiss by rememberUpdatedState(if (finished) null else onDismiss)
+    LaunchedEffect(finished) { if (finished) onDone() }
+    DisposableEffect(Unit) {
+        onDispose { dismiss?.invoke() }
+    }
+}
 
 @Composable
-internal fun VaultWordsScreen(state: WordsMakeState, onEvent: (WordsMakeEvent) -> Unit) {
-    val latestState = rememberUpdatedState(state)
-    val latestEvent = rememberUpdatedState(onEvent)
-    DisposableEffect(Unit) {
-        onDispose {
-            if (!latestState.value.finished) latestEvent.value(WordsMakeEvent(dismissed = WordsDismissed()))
-        }
-    }
+internal fun VaultWordsScreen(state: WordsMakeState, onEvent: (WordsMakeEvent) -> Unit, onDone: () -> Unit) {
+    WordsLifecycle(state.finished, onDone) { onEvent(WordsMakeEvent(dismissed = WordsDismissed())) }
 
     SecureWindow(state.secure)
     NoAutofill()
@@ -887,32 +886,6 @@ internal fun WordsNotice(notice: String) {
     WordsCallout(notice, StateColor.Red, testTag = "words-notice")
 }
 
-@Composable
-internal fun WordsControls(
-    primary: String,
-    primaryEnabled: Boolean,
-    secondary: String,
-    prefix: String,
-    onPrimary: () -> Unit,
-    onSecondary: () -> Unit,
-) {
-    // NOTHING DRAWN WHEN THERE IS NOTHING TO DRAW: an empty column would still
-    // spend its top padding and a gap in whatever holds it.
-    if (primary.isEmpty() && secondary.isEmpty()) return
-    Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (primary.isNotEmpty()) {
-            InkButton(
-                label = primary,
-                testTag = "$prefix-primary",
-                enabled = primaryEnabled,
-                onPress = onPrimary,
-            )
-        }
-        if (secondary.isNotEmpty()) WordsLink(secondary, testTag = "$prefix-secondary", onPress = onSecondary)
-    }
-}
-
-/** A VERB THAT READS AS WORDS, in the shell's teal, centred. */
 @Composable
 internal fun WordsLink(label: String, testTag: String, ink: Color? = null, onPress: () -> Unit) {
     Box(
