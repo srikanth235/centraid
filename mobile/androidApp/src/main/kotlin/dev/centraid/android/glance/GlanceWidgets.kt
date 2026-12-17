@@ -78,7 +78,7 @@ internal object GlanceWidgets {
             Intent(ACTION_REFRESH).setClass(context, UpNextWidget::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val at = snapshot?.refreshAfterMs?.takeIf { it > now }
+        val at = snapshot?.nextRefresh(now)
         if (!placed || at == null) alarms.cancel(pending) else alarms.set(AlarmManager.RTC, at, pending)
     }
 

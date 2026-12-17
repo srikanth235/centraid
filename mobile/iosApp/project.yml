@@ -440,6 +440,7 @@ targets:
         SWIFT_VERSION: "6.0"
         ASSETCATALOG_COMPILER_APPICON_NAME: ""
     sources:
+      - path: Design/Words.swift
       - path: ShareExtension
         excludes:
           - Info.plist

@@ -243,6 +243,39 @@ class ShareInboxWriterTest {
     }
 
     @Test
+    fun failedItemsDoNotConsumeTheRemainingShareBudget() {
+        val app = RuntimeEnvironment.getApplication()
+        val inbox = tempInbox()
+        try {
+            val streams = arrayListOf<Uri>()
+            for (payload in listOf("abc", "def", "gh")) {
+                val uri = Uri.parse("content://sender/shared/$payload")
+                shadowOf(app.contentResolver).registerInputStream(uri, ByteArrayInputStream(payload.toByteArray()))
+                streams.add(uri)
+            }
+            val intent = Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, streams)
+            val result = ShareInReceiverActivity.ingestMultiple(app, intent, "", inbox, byteLimit = 5L)
+            assertEquals(ShareInIngestResult(2, 1), result)
+            assertEquals(listOf("abc", "gh"), inbox.listFiles().orEmpty().map { File(it, ShareInboxWriter.PAYLOAD_FILE).readText() }.sorted())
+        } finally {
+            inbox.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun blankTextCountsAsAFailureAlongsideSavedItems() {
+        val inbox = tempInbox()
+        try {
+            val intent = Intent(Intent.ACTION_SEND_MULTIPLE)
+                .putStringArrayListExtra(Intent.EXTRA_TEXT, arrayListOf("First", "  ", "https://centraid.dev", "Last"))
+            val result = ShareInReceiverActivity.ingestMultiple(RuntimeEnvironment.getApplication(), intent, "", inbox, byteLimit = 9L)
+            assertEquals(ShareInIngestResult(2, 2), result)
+        } finally {
+            inbox.deleteRecursively()
+        }
+    }
+
+    @Test
     fun oversizedTextItemIsReportedWithoutDroppingOtherItems() {
         val app = RuntimeEnvironment.getApplication()
         val inbox = tempInbox()

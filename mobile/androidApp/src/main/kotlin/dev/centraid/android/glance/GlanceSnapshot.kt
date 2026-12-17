@@ -1,7 +1,9 @@
 package dev.centraid.android.glance
 
 import android.content.Context
+import android.net.Uri
 import android.util.AtomicFile
+import dev.centraid.design.KitWords
 import java.io.File
 import java.io.IOException
 import org.json.JSONArray
@@ -12,6 +14,9 @@ internal data class GlanceLine(
     val text: String,
     val url: String,
     val kind: String,
+    val time: String,
+    val allDay: Boolean,
+    val atMs: Long?,
 )
 
 internal data class GlanceSnapshot(
@@ -20,10 +25,32 @@ internal data class GlanceSnapshot(
     val summary: String,
     val refreshAfterMs: Long,
     val staleSentence: String,
-    val quickAddUrl: String,
+    val quickAddUrl: String?,
     val lines: List<GlanceLine>,
+    val tomorrow: List<GlanceLine>,
+    val tomorrowLabel: String,
+    val nothingElse: String,
+    val reminders: List<GlanceLine>,
+    val reminderSummary: String,
+    val reminderCount: Int,
 ) {
     fun stale(nowMs: Long): Boolean = refreshAfterMs > 0L && nowMs >= refreshAfterMs
+
+    fun upcoming(nowMs: Long): List<GlanceLine> =
+        if (stale(nowMs)) emptyList() else lines.filter { it.allDay || it.atMs == null || it.atMs > nowMs }
+
+    fun next(nowMs: Long): GlanceLine? {
+        val ahead = upcoming(nowMs)
+        return ahead.firstOrNull { !it.allDay } ?: ahead.firstOrNull()
+    }
+
+    fun nextRefresh(nowMs: Long): Long? {
+        if (stale(nowMs)) return null
+        val deadline = refreshAfterMs.takeIf { it > nowMs }
+        return lines.asSequence().filterNot { it.allDay }.mapNotNull { it.atMs }
+            .filter { it > nowMs && (deadline == null || it < deadline) }
+            .minOrNull() ?: deadline
+    }
 
     companion object {
         const val VERSION: Int = 1
@@ -69,21 +96,44 @@ internal data class GlanceSnapshot(
                     summary = root.optString("summary"),
                     refreshAfterMs = root.optLong("refresh_after_ms", 0L),
                     staleSentence = root.optString("stale_sentence"),
-                    quickAddUrl = root.optString("quick_add_url"),
-                    lines = objects(root.optJSONArray("lines")).map { row ->
-                        GlanceLine(
-                            text = row.optString("text"),
-                            url = row.optString("url"),
-                            kind = row.optString("kind"),
-                        )
-                    },
+                    quickAddUrl = quickAdd(root),
+                    lines = lines(root.optJSONArray("lines")),
+                    tomorrow = lines(root.optJSONArray("tomorrow")),
+                    tomorrowLabel = root.optString("tomorrow_label"),
+                    nothingElse = root.optString("nothing_else", root.optString("summary")),
+                    reminders = lines(root.optJSONArray("reminders")),
+                    reminderSummary = root.optString("reminder_summary", KitWords.OPEN_DAY_PROMPT),
+                    reminderCount = root.optInt("reminder_count"),
                 )
             }
         } catch (_: JSONException) {
             null
         }
 
-        private fun objects(array: JSONArray?): List<JSONObject> =
-            if (array == null) emptyList() else (0 until array.length()).mapNotNull { array.optJSONObject(it) }
+        private fun quickAdd(root: JSONObject): String? {
+            val owner = root.optString("owner_vault_id").takeIf { it.isNotBlank() } ?: return null
+            val value = root.optString("quick_add_url")
+            val uri = Uri.parse(value)
+            return value.takeIf {
+                uri.scheme == "centraid" && uri.host == "open" &&
+                    uri.pathSegments == listOf("task", "new") &&
+                    uri.getQueryParameters("owner_vault_id") == listOf(owner)
+            }
+        }
+
+        private fun lines(array: JSONArray?): List<GlanceLine> {
+            if (array == null) return emptyList()
+            return (0 until array.length()).mapNotNull { index ->
+                val row = array.optJSONObject(index) ?: return@mapNotNull null
+                GlanceLine(
+                    text = row.optString("text"),
+                    url = row.optString("url"),
+                    kind = row.optString("kind"),
+                    time = row.optString("time"),
+                    allDay = row.optBoolean("all_day"),
+                    atMs = if (row.isNull("at_ms")) null else row.optLong("at_ms"),
+                )
+            }
+        }
     }
 }
