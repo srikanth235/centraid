@@ -115,7 +115,15 @@ fn validate_slot_type(
     let ok = match expected {
         FieldType::Money => matches!(actual, SlotValue::Handle(Handle::Money(_))),
         FieldType::Number => matches!(actual, SlotValue::Handle(Handle::Number(_))),
-        FieldType::Date => matches!(actual, SlotValue::Handle(Handle::Date(_))),
+        FieldType::Date => match actual {
+            SlotValue::Handle(Handle::Date(_)) => true,
+            SlotValue::HandleList(list)
+                if op == "daily_figure" && name == "day" && !list.is_empty() =>
+            {
+                list.iter().all(|h| matches!(h, Handle::Date(_)))
+            }
+            _ => false,
+        },
         FieldType::Phone => matches!(actual, SlotValue::Handle(Handle::Phone(_))),
         FieldType::Email => matches!(actual, SlotValue::Handle(Handle::Email(_))),
         FieldType::ContactValue => matches!(

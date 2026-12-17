@@ -298,6 +298,12 @@ pub fn compile_provenance_gbnf_with_state(
     }
     if !handles.dates.is_empty() {
         rules.push(format!("date-handle ::= {}", alt_literals(&handles.dates)));
+        if handles.dates.len() > 1 {
+            rules.push(
+                "date-handle-list ::= date-handle | \"[\" date-handle (\",\" \" \"? date-handle)* \"]\""
+                    .to_owned(),
+            );
+        }
     }
     if !handles.phones.is_empty() {
         rules.push(format!(
@@ -767,7 +773,13 @@ fn field_value_gbnf(
     match &field.field_type {
         FieldType::Money => (!handles.money.is_empty()).then(|| "money-handle".to_owned()),
         FieldType::Number => (!handles.numbers.is_empty()).then(|| "number-handle".to_owned()),
-        FieldType::Date => (!handles.dates.is_empty()).then(|| "date-handle".to_owned()),
+        FieldType::Date => (!handles.dates.is_empty()).then(|| {
+            if op_or_kind == "daily_figure" && field.name == "day" && handles.dates.len() > 1 {
+                "date-handle-list".to_owned()
+            } else {
+                "date-handle".to_owned()
+            }
+        }),
         FieldType::Phone => (!handles.phones.is_empty()).then(|| "phone-handle".to_owned()),
         FieldType::Email => (!handles.emails.is_empty()).then(|| "email-handle".to_owned()),
         FieldType::ContactValue => {

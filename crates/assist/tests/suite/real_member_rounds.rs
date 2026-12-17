@@ -738,3 +738,121 @@ fn round4_member_ux_cases_plate_next_duplicates_daily_count_caps_and_hallucinati
     };
     assert_no_member_leaks(&text);
 }
+
+#[test]
+fn multi_day_daily_figure_comparison_is_allowed_in_gbnf_and_resolves_comma_days() {
+    let catalog = centraid_assist::manifest::compiled_manifest();
+    let state = SessionState::default();
+    let grounded = PreGrounder::new().ground_with_catalog(
+        "did i get more steps in today or yesterday",
+        &[],
+        &state,
+        catalog,
+        &[],
+        None,
+        "Asia/Kolkata",
+        Some("2026-12-17T09:00"),
+    );
+    let gbnf =
+        centraid_assist::grammar::compile_provenance_gbnf_with_state(&grounded, catalog, &state);
+    assert!(
+        gbnf.contains("\"day=\" date-handle-list"),
+        "expected date-handle-list for daily_figure.day"
+    );
+
+    struct CaptureDoor {
+        seen_day: std::sync::Mutex<Option<String>>,
+    }
+    impl VaultDoor for CaptureDoor {
+        fn dry_run_savepoint(
+            &self,
+            _: &[ActCall],
+            _: &str,
+        ) -> Result<SavepointPreview, CheckError> {
+            Err(CheckError::Other("read-only".into()))
+        }
+        fn commit_pending(
+            &self,
+            _: &centraid_assist::state::Proposal,
+            _: &str,
+        ) -> Result<CommitOutcome, String> {
+            unreachable!()
+        }
+        fn execute_query(&self, q: &QueryCall, _tz: &str) -> Result<QueryResult, String> {
+            if let Some(centraid_assist::ir::SlotValue::Text(day)) = q.filters.get("day") {
+                *self.seen_day.lock().unwrap() = Some(day.clone());
+            }
+            let mut c1 = Card::new("health", "daily_figure", "d1", "Steps").subtitle("6,400");
+            c1.said = "2026-12-17: 6,400 steps".into();
+            let mut c2 = Card::new("health", "daily_figure", "d2", "Steps").subtitle("8,200");
+            c2.said = "2026-12-16: 8,200 steps".into();
+            Ok(QueryResult {
+                working_set: WorkingSet {
+                    handle: String::new(),
+                    kind: q.kind.clone(),
+                    predicate: q.kind.clone(),
+                    sort: "day DESC".into(),
+                    total_count: 2,
+                    cursor: None,
+                    entity_ids: vec![[1; 16], [2; 16]],
+                },
+                cards: vec![c1, c2],
+                has_more: false,
+                next_page_count: None,
+                summary: None,
+            })
+        }
+        fn note_body(&self, _: &str) -> Option<String> {
+            None
+        }
+        fn grounding(
+            &self,
+            _: &str,
+            _: &SessionState,
+        ) -> Result<
+            (
+                Vec<centraid_assist::ground::CeixHit>,
+                Option<centraid_assist::ground::ScreenFocus>,
+            ),
+            String,
+        > {
+            Ok((Vec::new(), None))
+        }
+        fn grounded_cards(
+            &self,
+            _: &Handle,
+            _: &SessionState,
+            _: &str,
+        ) -> Result<Vec<Card>, String> {
+            Ok(Vec::new())
+        }
+        fn revalidate_entities(&self, _: &mut [EntityHandle]) {}
+    }
+
+    let door = CaptureDoor {
+        seen_day: std::sync::Mutex::new(None),
+    };
+    let engine = TurnEngine::compiled();
+    let mut st = SessionState::default();
+    let out = engine
+        .run_turn(
+            &ScriptedPairModel::ir("find(daily_figure, metric=steps, day=[@d1,@d2])"),
+            &door,
+            &mut st,
+            "did i get more steps on 2026-12-17 or 2026-12-16",
+            &[],
+            None,
+            "Asia/Kolkata",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    let TurnOutcome::Answered { cards, .. } = out else {
+        panic!("expected Answered");
+    };
+    assert_eq!(cards.len(), 2);
+    assert_eq!(
+        door.seen_day.lock().unwrap().as_deref(),
+        Some("2026-12-17,2026-12-16")
+    );
+}

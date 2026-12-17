@@ -2571,6 +2571,29 @@ fn substitute_query_handles(query: &mut QueryCall, grounded: &GroundedTurn, stat
         match value {
             SlotValue::Handle(h) => *value = substitute_handle(h, grounded, state),
             SlotValue::HandleList(list) => {
+                if list.iter().any(|h| matches!(h, Handle::Date(_))) {
+                    let days: Vec<String> = list
+                        .iter()
+                        .filter_map(|h| match substitute_handle(h, grounded, state) {
+                            SlotValue::Text(s) => {
+                                let day = if s.len() >= 10
+                                    && s.as_bytes()[4] == b'-'
+                                    && s.as_bytes()[7] == b'-'
+                                {
+                                    &s[..10]
+                                } else {
+                                    s.as_str()
+                                };
+                                Some(day.to_owned())
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    if !days.is_empty() {
+                        *value = SlotValue::Text(days.join(","));
+                    }
+                    continue;
+                }
                 *list = list
                     .iter()
                     .flat_map(|h| match h {

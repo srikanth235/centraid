@@ -173,18 +173,20 @@ pub fn generate_split_scaled(
         n_v11,
         n_v12,
         n_v13,
+        n_v14,
     ) = if smoke {
         (
-            1usize, 1usize, 70usize, 14, 27, 6, 6, 6, 8, 1, 4, 6, 4, 18, 10, 16, 6,
+            1usize, 1usize, 70usize, 14, 27, 6, 6, 6, 8, 1, 4, 6, 4, 18, 10, 16, 6, 8usize,
         )
     } else {
         match split {
             Split::Train => (
                 30usize, 26usize, 3500usize, 680, 972, 220, 200, 220, 240, 32, 100, 680, 180, 432,
-                900, 800, 480,
+                900, 800, 480, 600usize,
             ),
             Split::Val | Split::Test => (
                 3usize, 3usize, 420usize, 84, 108, 28, 24, 24, 32, 4, 16, 90, 24, 54, 100, 80, 48,
+                60usize,
             ),
         }
     };
@@ -207,6 +209,7 @@ pub fn generate_split_scaled(
     build_v11_general_distributions(pool, n_v11, &mut raw_examples);
     build_v12_general_distributions(pool, n_v12, &mut raw_examples);
     build_v13_general_distributions(pool, n_v13, &mut raw_examples);
+    build_v14_general_distributions(pool, n_v14, &mut raw_examples);
 
     let mut randomized = BTreeSet::new();
     if split == Split::Train {
@@ -4729,6 +4732,373 @@ fn build_v13_general_distributions(pool: &SplitPool, count: usize, out: &mut Vec
                 };
                 out.push(RawExample::simple(Slice::S1, txt, ir));
             }
+        }
+    }
+}
+
+fn build_v14_general_distributions(pool: &SplitPool, count: usize, out: &mut Vec<RawExample>) {
+    let is_train = pool.split_tag == "tr";
+    let is_val = pool.split_tag == "va";
+
+    let weather_items = if is_train {
+        &[
+            "an umbrella",
+            "a raincoat",
+            "sunglasses",
+            "a sweater",
+            "boots",
+            "a scarf",
+        ][..]
+    } else if is_val {
+        &["a hat", "gloves", "a coat"][..]
+    } else {
+        &["a jacket", "a poncho", "sunscreen"][..]
+    };
+    let check_days = if is_train {
+        &["tomorrow", "friday", "tonight", "today"][..]
+    } else if is_val {
+        &["saturday", "sunday"][..]
+    } else {
+        &["monday", "tuesday"][..]
+    };
+    let task_items = if is_train {
+        &["umbrella", "raincoat", "sunglasses", "sweater"][..]
+    } else if is_val {
+        &["hat", "gloves"][..]
+    } else {
+        &["jacket", "poncho"][..]
+    };
+    let rel_weeks = if is_train {
+        &["this week", "last week"][..]
+    } else if is_val {
+        &["past week", "this week"][..]
+    } else {
+        &["last 7 days", "last week"][..]
+    };
+    let part_days = if is_train {
+        &["tomorrow morning", "saturday morning", "friday afternoon"][..]
+    } else if is_val {
+        &["tomorrow afternoon", "sunday morning"][..]
+    } else {
+        &["tomorrow evening", "monday morning"][..]
+    };
+
+    for i in 0..count {
+        let family = i % 7;
+        let cycle = i / 7;
+        let note = pool.notes[i % pool.notes.len()];
+        let doc = pool.docs[i % pool.docs.len()];
+        let merchant = pool.merchants[i % pool.merchants.len()];
+        let category = pool.categories[i % pool.categories.len()];
+        let folder = pool.folders[i % pool.folders.len()];
+        let w_item = weather_items[cycle % weather_items.len()];
+        let t_item = task_items[cycle % task_items.len()];
+        let w_day = check_days[cycle % check_days.len()];
+        let win = rel_weeks[cycle % rel_weeks.len()];
+        let p_day = part_days[cycle % part_days.len()];
+        let d_a = pool.dates[cycle % pool.dates.len()];
+        let d_b = pool.dates[(cycle + 1) % pool.dates.len()];
+
+        match family {
+            // 0 (#45): Question about world/advice -> chat(), contrasted with explicit task command
+            0 => {
+                if cycle % 2 == 0 {
+                    let txt = if is_train {
+                        match (cycle / 2) % 4 {
+                            0 => format!("do i need {w_item} {w_day}?"),
+                            1 => format!("should i carry {w_item} {w_day}?"),
+                            2 => format!("will it rain {w_day}?"),
+                            _ => format!("how cold will it be on {w_day}?"),
+                        }
+                    } else if is_val {
+                        if (cycle / 2).is_multiple_of(2) {
+                            format!("am i going to need {w_item} on {w_day}?")
+                        } else {
+                            format!("is it going to rain on {w_day}?")
+                        }
+                    } else if (cycle / 2).is_multiple_of(2) {
+                        format!("might i need {w_item} {w_day}?")
+                    } else {
+                        format!("what is the weather like on {w_day}?")
+                    };
+                    let mut ex = RawExample::simple(Slice::S2, txt, "chat()".to_owned());
+                    if cycle % 4 == 0 {
+                        ex.ceix_hits
+                            .push(hit(&format!("v14-wdoc-{i}"), "document", doc, false));
+                    }
+                    out.push(ex);
+                } else {
+                    let txt = if is_train {
+                        format!("remind me to pack {t_item} {w_day}")
+                    } else if is_val {
+                        format!("add bring {t_item} to my tasks for {w_day}")
+                    } else {
+                        format!("set a reminder to carry {t_item} on {w_day}")
+                    };
+                    out.push(RawExample::simple(
+                        Slice::S1,
+                        txt,
+                        format!("do(task.add(title=\"bring {t_item}\", due=@d1))"),
+                    ));
+                }
+            }
+            // 1 (#10): Two-day comparison on daily_figure using day=[@d1,@d2]
+            1 => {
+                let (d1_txt, d2_txt) = if cycle.is_multiple_of(2) && is_train {
+                    ("today", "yesterday")
+                } else {
+                    (d_a, d_b)
+                };
+                if d1_txt == d2_txt {
+                    continue;
+                }
+                let (txt, metric) = match cycle % 3 {
+                    0 => {
+                        let q = if is_train {
+                            format!("did i get more steps in {d1_txt} or {d2_txt}?")
+                        } else if is_val {
+                            format!("compare my step counts on {d1_txt} and {d2_txt}")
+                        } else {
+                            format!("more steps on {d1_txt} vs {d2_txt}?")
+                        };
+                        (q, "steps")
+                    }
+                    1 => {
+                        let q = if is_train {
+                            format!("did i sleep longer on {d1_txt} or {d2_txt}?")
+                        } else if is_val {
+                            format!("compare sleep between {d1_txt} and {d2_txt}")
+                        } else {
+                            format!("more sleep on {d1_txt} or {d2_txt}?")
+                        };
+                        (q, "sleep_min")
+                    }
+                    _ => {
+                        let q = if is_train {
+                            format!("did i work out more {d1_txt} or {d2_txt}?")
+                        } else if is_val {
+                            format!("compare exercise minutes on {d1_txt} and {d2_txt}")
+                        } else {
+                            format!("higher workout minutes on {d1_txt} vs {d2_txt}?")
+                        };
+                        (q, "exercise_min")
+                    }
+                };
+                out.push(RawExample::simple(
+                    Slice::S1,
+                    txt,
+                    format!("find(daily_figure, metric={metric}, day=[@d1,@d2])"),
+                ));
+            }
+            // 2 (#32): sum vs count on daily_figure
+            2 => {
+                if cycle % 3 == 2 {
+                    let txt = if is_train {
+                        format!("how many days did i log steps {win}?")
+                    } else if is_val {
+                        format!("count the days with recorded steps {win}")
+                    } else {
+                        format!("number of days with step logs in {win}?")
+                    };
+                    out.push(RawExample::simple(
+                        Slice::S1,
+                        txt,
+                        "calc(find(daily_figure, metric=steps, day=@d1), count)".to_owned(),
+                    ));
+                } else {
+                    let (metric, txt) = if cycle.is_multiple_of(2) {
+                        let q = if is_train {
+                            format!("how many steps have i taken {win} in total?")
+                        } else if is_val {
+                            format!("what are my combined steps for {win}?")
+                        } else {
+                            format!("overall step total over {win}?")
+                        };
+                        ("steps", q)
+                    } else {
+                        let q = if is_train {
+                            format!("total exercise minutes logged {win}?")
+                        } else if is_val {
+                            format!("add up my workout minutes for {win}")
+                        } else {
+                            format!("combined active minutes during {win}?")
+                        };
+                        ("exercise_min", q)
+                    };
+                    out.push(RawExample::simple(
+                        Slice::S1,
+                        txt,
+                        format!("calc(find(daily_figure, metric={metric}, day=@d1), sum, value)"),
+                    ));
+                }
+            }
+            // 3 (#37): First/soonest open task without inventing query="due_before"
+            3 => {
+                let txt = if is_train {
+                    match cycle % 3 {
+                        0 => "which reminder is due first?",
+                        1 => "what open task is coming up soonest?",
+                        _ => "show my earliest due reminder",
+                    }
+                } else if is_val {
+                    if cycle.is_multiple_of(2) {
+                        "what is my next due task?"
+                    } else {
+                        "which task is due earliest?"
+                    }
+                } else if cycle.is_multiple_of(2) {
+                    "which reminder has the soonest deadline?"
+                } else {
+                    "next open task on my list?"
+                };
+                out.push(RawExample::simple(
+                    Slice::S1,
+                    txt.to_owned(),
+                    "find(task, status=open)".to_owned(),
+                ));
+            }
+            // 4 (#7): Merchant spending with query= vs real category=
+            4 => {
+                if cycle % 3 == 2 {
+                    let txt = if is_train {
+                        format!("how much have i spent on {category} this month?")
+                    } else if is_val {
+                        format!("total {category} expenses this month?")
+                    } else {
+                        format!("what did i spend in {category} this month?")
+                    };
+                    out.push(RawExample::simple(
+                        Slice::S1,
+                        txt,
+                        format!(
+                            "calc(find(transaction, category=\"{}\", posted=@d1, flow=outflow), sum, amount)",
+                            escape_ir_str(category)
+                        ),
+                    ));
+                } else {
+                    let txt = if is_train {
+                        format!("how much have i spent on {merchant} this month?")
+                    } else if is_val {
+                        format!("total spending at {merchant} this month?")
+                    } else {
+                        format!("how much went to {merchant} this month?")
+                    };
+                    let mut ex = RawExample::simple(
+                        Slice::S1,
+                        txt,
+                        format!(
+                            "calc(find(transaction, query=\"{}\", posted=@d1, flow=outflow), sum, amount)",
+                            escape_ir_str(merchant)
+                        ),
+                    );
+                    if cycle.is_multiple_of(2) {
+                        ex.ceix_hits.push(hit(
+                            &format!("v14-tx-{i}"),
+                            "transaction",
+                            merchant,
+                            true,
+                        ));
+                    }
+                    out.push(ex);
+                }
+            }
+            // 5 (#5/#6): Checklist note "still left"/"unchecked" vs tasks
+            5 => {
+                if cycle % 3 == 2 {
+                    let txt = if is_train {
+                        "which tasks are still open?"
+                    } else if is_val {
+                        "what reminders do i still need to finish?"
+                    } else {
+                        "show all remaining open tasks"
+                    };
+                    out.push(RawExample::simple(
+                        Slice::S1,
+                        txt.to_owned(),
+                        "find(task, status=open)".to_owned(),
+                    ));
+                } else {
+                    let txt = if is_train {
+                        match cycle % 2 {
+                            0 => format!("what do i still need from {note}?"),
+                            _ => format!("which items on the {note} note are unchecked?"),
+                        }
+                    } else if is_val {
+                        format!("what is still left on {note}?")
+                    } else {
+                        format!("show unchecked items in my {note} note")
+                    };
+                    let mut ex =
+                        RawExample::simple(Slice::S1, txt, "find(note, id=@e1)".to_owned());
+                    ex.ceix_hits
+                        .push(hit(&format!("v14-nt-{i}"), "note", note, true));
+                    ex.ceix_hits
+                        .push(hit(&format!("v14-dc-{i}"), "document", doc, false));
+                    out.push(ex);
+                }
+            }
+            // 6 (#13/#22/#36/#41): Weekend / past-week / part-of-day windows & folder/doc
+            _ => match cycle % 4 {
+                0 => {
+                    let txt = if is_train {
+                        "what's due this weekend?"
+                    } else if is_val {
+                        "anything due over this weekend?"
+                    } else {
+                        "show reminders due this weekend"
+                    };
+                    out.push(RawExample::simple(
+                        Slice::S1,
+                        txt.to_owned(),
+                        "find(task, status=open, due=@d1)".to_owned(),
+                    ));
+                }
+                1 => {
+                    let txt = if is_train {
+                        format!("which day did i walk the most over the {win}?")
+                    } else if is_val {
+                        format!("highest step day during {win}?")
+                    } else {
+                        format!("busiest walking day in the {win}?")
+                    };
+                    out.push(RawExample::simple(
+                        Slice::S1,
+                        txt,
+                        "find(daily_figure, metric=steps, day=@d1)".to_owned(),
+                    ));
+                }
+                2 => {
+                    let txt = if is_train {
+                        format!("am i busy {p_day}?")
+                    } else if is_val {
+                        format!("anything scheduled for {p_day}?")
+                    } else {
+                        format!("what is on my calendar {p_day}?")
+                    };
+                    out.push(RawExample::simple(
+                        Slice::S1,
+                        txt,
+                        "find(event, start=@d1)".to_owned(),
+                    ));
+                }
+                _ => {
+                    let txt = if is_train {
+                        format!("do i have anything about {folder} saved?")
+                    } else if is_val {
+                        format!("any documents saved under {folder}?")
+                    } else {
+                        format!("find saved files related to {folder}")
+                    };
+                    let mut ex = RawExample::simple(
+                        Slice::S1,
+                        txt,
+                        format!("find(document, query=\"{}\")", escape_ir_str(folder)),
+                    );
+                    ex.ceix_hits
+                        .push(hit(&format!("v14-fl-{i}"), "folder", folder, true));
+                    out.push(ex);
+                }
+            },
         }
     }
 }
