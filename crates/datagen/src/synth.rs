@@ -172,18 +172,19 @@ pub fn generate_split_scaled(
         n_s12,
         n_v11,
         n_v12,
+        n_v13,
     ) = if smoke {
         (
-            1usize, 1usize, 70usize, 14, 27, 6, 6, 6, 8, 1, 4, 6, 4, 18, 10, 16,
+            1usize, 1usize, 70usize, 14, 27, 6, 6, 6, 8, 1, 4, 6, 4, 18, 10, 16, 6,
         )
     } else {
         match split {
             Split::Train => (
                 30usize, 26usize, 3500usize, 680, 972, 220, 200, 220, 240, 32, 100, 680, 180, 432,
-                900, 800,
+                900, 800, 480,
             ),
             Split::Val | Split::Test => (
-                3usize, 3usize, 420usize, 84, 108, 28, 24, 24, 32, 4, 16, 90, 24, 54, 100, 80,
+                3usize, 3usize, 420usize, 84, 108, 28, 24, 24, 32, 4, 16, 90, 24, 54, 100, 80, 48,
             ),
         }
     };
@@ -205,6 +206,7 @@ pub fn generate_split_scaled(
     build_s12_multiturn(pool, n_s12, &mut raw_examples);
     build_v11_general_distributions(pool, n_v11, &mut raw_examples);
     build_v12_general_distributions(pool, n_v12, &mut raw_examples);
+    build_v13_general_distributions(pool, n_v13, &mut raw_examples);
 
     let mut randomized = BTreeSet::new();
     if split == Split::Train {
@@ -4503,6 +4505,223 @@ fn build_v12_general_distributions(pool: &SplitPool, count: usize, out: &mut Vec
                     let (txt, ir) = multilingual_days[(cycle / 2) % multilingual_days.len()];
                     out.push(RawExample::simple(Slice::S1, txt.to_owned(), ir.to_owned()));
                 }
+            }
+        }
+    }
+}
+
+fn build_v13_general_distributions(pool: &SplitPool, count: usize, out: &mut Vec<RawExample>) {
+    let is_train = pool.split_tag == "tr";
+    let is_val = pool.split_tag == "va";
+    let weekdays = if is_train {
+        &["monday", "tuesday", "friday", "saturday"][..]
+    } else if is_val {
+        &["wednesday", "sunday"][..]
+    } else {
+        &["thursday"][..]
+    };
+    let durations = if is_train {
+        &["for an hour", "for half an hour", "for 45 minutes"][..]
+    } else if is_val {
+        &["for 30 minutes", "for two hours"][..]
+    } else {
+        &["for 15 minutes"][..]
+    };
+    let bare_hours = if is_train {
+        &["at 9", "at 10", "at 2", "at 4"][..]
+    } else if is_val {
+        &["at 11", "at 3"][..]
+    } else {
+        &["at 5"][..]
+    };
+
+    for i in 0..count {
+        let family = i % 5;
+        let cycle = i / 5;
+        let note = pool.notes[i % pool.notes.len()];
+        let doc = pool.docs[i % pool.docs.len()];
+        let task = pool.tasks[i % pool.tasks.len()];
+        let event = pool.events[i % pool.events.len()];
+        let merchant = pool.merchants[i % pool.merchants.len()];
+        let item = pick(pool.append_items, i);
+        let wd = weekdays[cycle % weekdays.len()];
+        let hr = bare_hours[cycle % bare_hours.len()];
+        let dur = durations[cycle % durations.len()];
+        let tid = format!("v13-{}-{i}", pool.split_tag);
+
+        match family {
+            // 0: English time-and-duration + reminder phrasing (no non-English writes)
+            0 => {
+                let (txt, ir) = match cycle % 3 {
+                    0 => (
+                        format!("schedule {event} on {wd} {hr} {dur}"),
+                        format!(
+                            "do(event.propose(title=\"{}\", starts=@d1, duration_min=@n1))",
+                            escape_ir_str(event)
+                        ),
+                    ),
+                    1 => (
+                        format!("book {event} {wd} {hr}"),
+                        format!(
+                            "do(event.propose(title=\"{}\", starts=@d1))",
+                            escape_ir_str(event)
+                        ),
+                    ),
+                    _ => (
+                        format!("remind me {wd} {hr} to {task}"),
+                        format!("do(task.add(title=\"{}\", due=@d1))", escape_ir_str(task)),
+                    ),
+                };
+                out.push(RawExample::simple(Slice::S1, txt, ir));
+            }
+            // 1: Create-vs-append note contrastives (even with a distractor document)
+            1 => {
+                if cycle % 3 == 0 {
+                    out.push(RawExample::simple(
+                        Slice::S1,
+                        format!("create a new note called {item}"),
+                        format!("do(note.create(title=\"{}\"))", escape_ir_str(item)),
+                    ));
+                } else {
+                    let txt = if cycle % 3 == 1 {
+                        format!("add {item} to my {note}")
+                    } else {
+                        format!("put {item} on the {note} note")
+                    };
+                    let mut ex = RawExample::simple(
+                        Slice::S1,
+                        txt,
+                        format!("do(note.edit(id=@e1, append=\"{}\"))", escape_ir_str(item)),
+                    );
+                    ex.ceix_hits
+                        .push(hit(&format!("v13-nt-{i}"), "note", note, true));
+                    ex.ceix_hits
+                        .push(hit(&format!("v13-dc-{i}"), "document", doc, false));
+                    out.push(ex);
+                }
+            }
+            // 2: Fresh-date / fresh-merchant @s1-override contrastives
+            2 => {
+                let mut st = SessionState::default();
+                st.register_working_set(WorkingSet {
+                    handle: "@s1".to_owned(),
+                    kind: "transaction".to_owned(),
+                    predicate: r#"{"kind":"transaction","fields":[{"name":"posted","value":"2026-12","zone":"UTC"}]}"#.to_owned(),
+                    sort: "updated_at DESC".to_owned(),
+                    total_count: 18,
+                    cursor: None,
+                    entity_ids: Vec::new(),
+                });
+                let mut f = BTreeMap::new();
+                f.insert("posted".to_owned(), "2026-12".to_owned());
+                f.insert("flow".to_owned(), "outflow".to_owned());
+                st.last_query = Some(centraid_assist::state::LastQuery {
+                    kind: "transaction".to_owned(),
+                    filters: f,
+                    aggregate: Some("min".to_owned()),
+                    agg_field: Some("amount".to_owned()),
+                });
+                st.record_turn(
+                    "what was the cheapest thing i bought this month?",
+                    "₹310.00",
+                );
+                let spend_override = if is_train {
+                    [
+                        "what did i spend yesterday overall?",
+                        "total spending yesterday please",
+                        "how much went out on 2026-12-16?",
+                    ]
+                } else if is_val {
+                    [
+                        "give me yesterday's total expenses",
+                        "sum of yesterday's spending",
+                        "all outflows yesterday",
+                    ]
+                } else {
+                    [
+                        "how much did i pay yesterday in total?",
+                        "yesterday's total spend",
+                        "count yesterday's outflows",
+                    ]
+                };
+                let avg_follow = if is_train {
+                    "and what is the average of those?"
+                } else if is_val {
+                    "what's the mean of that set?"
+                } else {
+                    "average amount across those?"
+                };
+                let (txt, ir, with_merchant) = match cycle % 3 {
+                    0 => (
+                        spend_override[(cycle / 3) % spend_override.len()].to_owned(),
+                        "calc(find(transaction, posted=@d1, flow=outflow), sum, amount)".to_owned(),
+                        false,
+                    ),
+                    1 => (
+                        format!("how much have i spent at {merchant}?"),
+                        format!(
+                            "calc(find(transaction, query=\"{}\", flow=outflow), sum, amount)",
+                            escape_ir_str(merchant)
+                        ),
+                        true,
+                    ),
+                    _ => (
+                        avg_follow.to_owned(),
+                        "calc(@s1, avg, amount)".to_owned(),
+                        false,
+                    ),
+                };
+                let mut ex = RawExample::simple(Slice::S12, txt, ir);
+                if with_merchant {
+                    ex.ceix_hits
+                        .push(hit(&format!("v13-tx-{i}"), "transaction", merchant, true));
+                }
+                ex.thread_id = Some(tid);
+                ex.turn_index = Some(2);
+                ex.state = st;
+                out.push(ex);
+            }
+            // 3: Bare "at <hour>" + word-form duration -> event.propose with starts=@d1, duration_min=@n1
+            3 => {
+                out.push(RawExample::simple(
+                    Slice::S1,
+                    format!("put {event} on {wd} {hr} {dur}"),
+                    format!(
+                        "do(event.propose(title=\"{}\", starts=@d1, duration_min=@n1))",
+                        escape_ir_str(event)
+                    ),
+                ));
+            }
+            // 4: "last night" -> sleep_min / steps (split-disjoint phrasing)
+            _ => {
+                let (sleep_ask, steps_ask) = if is_train {
+                    (
+                        "how long did i sleep last night?",
+                        "how many steps did i take last night?",
+                    )
+                } else if is_val {
+                    (
+                        "what was my sleep duration last night?",
+                        "step count from last night?",
+                    )
+                } else {
+                    (
+                        "check my sleep for last night",
+                        "steps recorded last night?",
+                    )
+                };
+                let (txt, ir) = if cycle % 2 == 0 {
+                    (
+                        sleep_ask.to_owned(),
+                        "find(daily_figure, metric=sleep_min, day=@d1)".to_owned(),
+                    )
+                } else {
+                    (
+                        steps_ask.to_owned(),
+                        "find(daily_figure, metric=steps, day=@d1)".to_owned(),
+                    )
+                };
+                out.push(RawExample::simple(Slice::S1, txt, ir));
             }
         }
     }

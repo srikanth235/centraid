@@ -1160,7 +1160,7 @@ fn find_dates_and_times(
             let after_dot = bytes.get(p) == Some(&b'.');
             let preceded_by_at = before_num.ends_with('@')
                 || (before_num.len() >= 2
-                    && before_num[before_num.len() - 2..].eq_ignore_ascii_case("at")
+                    && before_num.as_bytes()[before_num.len() - 2..].eq_ignore_ascii_case(b"at")
                     && (before_num.len() == 2
                         || !before_num.as_bytes()[before_num.len() - 3].is_ascii_alphanumeric()));
             let bare_at_hour = if !has_colon && ampm.is_none() && !after_dot && preceded_by_at {
@@ -2057,5 +2057,6 @@ mod tests {
             vec!["2026-12-15T20:00"]
         );
         assert!(dates_of("looking at 10 photos").is_empty());
+        assert!(dates_of("I spent ₹10").is_empty());
     }
 }
