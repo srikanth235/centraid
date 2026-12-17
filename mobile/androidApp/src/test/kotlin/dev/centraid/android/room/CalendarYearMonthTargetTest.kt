@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.semantics.SemanticsActions
@@ -23,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Density
 import centraid.core.v1.RoomCalendarDay
 import centraid.core.v1.RoomCalendarGrid
+import centraid.core.v1.RoomCalendarItem
 import centraid.core.v1.RoomCalendarView
 import centraid.core.v1.RoomChange
 import centraid.core.v1.RoomChoice
@@ -33,6 +35,7 @@ import dev.centraid.android.theme.CentraidTheme
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -63,11 +66,77 @@ class CalendarYearMonthTargetTest {
         val semantics = slot.fetchSemanticsNode().config
         val description = semantics[SemanticsProperties.ContentDescription].single()
         assertTrue(description.contains(day.label) && description.contains("10"))
+        assertFalse(SemanticsActions.OnClick in semantics)
         assertTrue(semantics[SemanticsActions.OnLongClick].label.orEmpty().contains(day.label))
         slot.performSemanticsAction(SemanticsActions.OnLongClick)
         val created = requireNotNull(emitted.single().calendar_create)
         assertEquals(day.day, created.day)
         assertEquals(600, created.minute)
+    }
+
+    @Test
+    fun dayHourOnlyCreatesOnHold() {
+        val day = RoomCalendarDay(day = "2026-11-02", label = "Monday November 2", in_scope = true)
+        val emitted = mutableListOf<RoomCanvasEvent>()
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                CalendarGridCanvas(
+                    grid = RoomCalendarGrid(view = RoomCalendarView.ROOM_CALENDAR_VIEW_DAY, days = listOf(day)),
+                    onTap = {},
+                    onCanvas = emitted::add,
+                )
+            }
+        }
+        val slot = rule.onNodeWithTag("calendar-slot-2026-11-02-10")
+        assertFalse(SemanticsActions.OnClick in slot.fetchSemanticsNode().config)
+        slot.performSemanticsAction(SemanticsActions.OnLongClick)
+        val created = requireNotNull(emitted.single().calendar_create)
+        assertEquals(day.day, created.day)
+        assertEquals(600, created.minute)
+        assertFalse(created.all_day)
+    }
+
+    @Test
+    fun monthHoldLetsRustSuggestTheTime() {
+        val day = RoomCalendarDay(day = "2026-11-02", label = "Monday November 2", in_scope = true)
+        val emitted = mutableListOf<RoomCanvasEvent>()
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                CalendarGridCanvas(
+                    grid = RoomCalendarGrid(view = RoomCalendarView.ROOM_CALENDAR_VIEW_MONTH, days = listOf(day)),
+                    onTap = {},
+                    onCanvas = emitted::add,
+                )
+            }
+        }
+        rule.onNodeWithTag("calendar-day-2026-11-02").performSemanticsAction(SemanticsActions.OnLongClick)
+        val created = requireNotNull(emitted.single().calendar_create)
+        assertEquals(day.day, created.day)
+        assertEquals(0, created.minute)
+        assertFalse(created.all_day)
+    }
+
+    @Test
+    fun weekShowsTwoAllDayEventsAndTheOverflowLabel() {
+        val day = RoomCalendarDay(
+            day = "2026-11-02",
+            label = "Monday November 2",
+            items = List(3) { RoomCalendarItem(title = "Item $it", selector_id = "item/$it", all_day = true) },
+            more_label = "+1",
+        )
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                CalendarGridCanvas(
+                    grid = RoomCalendarGrid(view = RoomCalendarView.ROOM_CALENDAR_VIEW_WEEK, days = listOf(day)),
+                    onTap = {},
+                    onCanvas = {},
+                )
+            }
+        }
+        rule.onNodeWithTag("item/0").assertIsDisplayed()
+        rule.onNodeWithTag("item/1").assertIsDisplayed()
+        assertEquals(0, rule.onAllNodesWithTag("item/2").fetchSemanticsNodes().size)
+        rule.onNodeWithText("+1", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test

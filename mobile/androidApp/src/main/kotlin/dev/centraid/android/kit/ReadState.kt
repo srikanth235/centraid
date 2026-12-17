@@ -124,7 +124,7 @@ public fun ReadStateView(
 
 /** [content] in the dark scheme when [stage]: a state drawn on the full-bleed dark stage reads dark. */
 @Composable
-private fun StageScheme(stage: Boolean, content: @Composable () -> Unit) {
+internal fun StageScheme(stage: Boolean, content: @Composable () -> Unit) {
     if (stage) {
         CompositionLocalProvider(LocalCentraidTokens provides CentraidTokens.dark) { content() }
     } else {

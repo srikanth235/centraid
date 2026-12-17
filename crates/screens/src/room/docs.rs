@@ -1,7 +1,8 @@
+use super::mint_uuid_v7;
+use super::screen::LastPage;
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::{docs as reads, entity as entity_reads};
-use centraid_domain::read::{Answer, Args, Read};
-use rand::RngCore as _;
+use centraid_domain::read::{Args, Read};
 use serde_json::json;
 
 use super::blocks::{self, Confirm, glyph};
@@ -802,7 +803,12 @@ impl RoomScreen for DocsList {
             .find(|(id, _)| b.ui.is_filtered(&format!("{LABEL_FILTER}{id}")))
             .map(|(id, _)| id.clone())
             .unwrap_or_default();
-        let answer = match load_pages(b, self.sort.read(), &filters.args(), self.loaded) {
+        let answer = match b.pages(
+            self.sort.read(),
+            &filters.args(),
+            self.loaded,
+            LastPage::Trim,
+        ) {
             Ok(answer) => answer,
             Err(err) => {
                 return room(wire::RoomKind::AppPlace, DOCS)
@@ -963,7 +969,7 @@ impl RoomScreen for StarredList {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let answer = match load_pages(b, &reads::STARRED, &Args::new(), self.loaded) {
+        let answer = match b.pages(&reads::STARRED, &Args::new(), self.loaded, LastPage::Trim) {
             Ok(answer) => answer,
             Err(err) => {
                 return room(wire::RoomKind::AppPlace, STARRED)
@@ -1169,7 +1175,7 @@ impl RoomScreen for FoldersList {
                     .build();
             }
         };
-        let loose = match load_pages(b, &reads::TOP_LEVEL, &Args::new(), self.loaded) {
+        let loose = match b.pages(&reads::TOP_LEVEL, &Args::new(), self.loaded, LastPage::Trim) {
             Ok(answer) => answer,
             Err(err) => {
                 return room(wire::RoomKind::AppPlace, FOLDERS)
@@ -1281,11 +1287,11 @@ impl RoomScreen for FolderDetail {
             .run(&reads::SUBFOLDERS, &Args::new().text("folder", &self.id))
             .map(|a| a.rows)
             .unwrap_or_default();
-        let docs = match load_pages(
-            b,
+        let docs = match b.pages(
             &reads::IN_FOLDER,
             &Args::new().text("folder", &self.id),
             self.loaded,
+            LastPage::Trim,
         ) {
             Ok(answer) => answer,
             Err(err) => {
@@ -1393,29 +1399,6 @@ impl RoomScreen for FolderDetail {
     }
 }
 
-fn load_pages<R: 'static>(
-    b: &mut Build<'_>,
-    read: &Read<R>,
-    args: &Args,
-    loaded: usize,
-) -> Result<Answer<R>, super::door::Refused> {
-    let mut rows = Vec::new();
-    let mut next: Option<String> = None;
-    while rows.len() < loaded {
-        let page_args = next
-            .as_ref()
-            .map_or_else(|| args.clone(), |cursor| args.clone().after(cursor.clone()));
-        let page = b.run(read, &page_args)?;
-        rows.extend(page.rows);
-        next = page.next;
-        if next.is_none() {
-            break;
-        }
-    }
-    rows.truncate(loaded);
-    Ok(Answer { rows, next })
-}
-
 #[must_use]
 pub fn registry() -> Registry {
     Registry::new()
@@ -1468,39 +1451,6 @@ pub fn registry() -> Registry {
             }
             None
         }))
-}
-
-fn mint_uuid_v7(now_ms: i64) -> String {
-    let mut bytes = [0u8; 16];
-    let ts = u64::try_from(now_ms.max(0)).unwrap_or(0);
-    bytes[0] = ((ts >> 40) & 0xff) as u8;
-    bytes[1] = ((ts >> 32) & 0xff) as u8;
-    bytes[2] = ((ts >> 24) & 0xff) as u8;
-    bytes[3] = ((ts >> 16) & 0xff) as u8;
-    bytes[4] = ((ts >> 8) & 0xff) as u8;
-    bytes[5] = (ts & 0xff) as u8;
-    rand::rng().fill_bytes(&mut bytes[6..]);
-    bytes[6] = (bytes[6] & 0x0f) | 0x70;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    format!(
-        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-        bytes[0],
-        bytes[1],
-        bytes[2],
-        bytes[3],
-        bytes[4],
-        bytes[5],
-        bytes[6],
-        bytes[7],
-        bytes[8],
-        bytes[9],
-        bytes[10],
-        bytes[11],
-        bytes[12],
-        bytes[13],
-        bytes[14],
-        bytes[15],
-    )
 }
 
 fn draft_key(door: &dyn Door, kind: &str) -> Option<String> {
@@ -2304,13 +2254,17 @@ impl RoomScreen for DocDetail {
                 media_type: doc.media_type.clone(),
                 text: String::new(),
             };
-            content.push(blocks::media_block(blocks::media(
+            let mut preview = blocks::media(
                 &mut b.sel,
                 "doc/preview",
                 media_kind,
                 thumb,
                 Handler::Tag("preview".to_owned()),
-            )));
+            );
+            if kind == super::doc_kind::Kind::Pdf {
+                preview.aspect_milli = 334 * 1_000 / 396;
+            }
+            content.push(blocks::media_block(preview));
         }
         let text_doc = doc.media_type.to_ascii_lowercase().starts_with("text/");
         let markdown = is_markdown(&doc.media_type, &doc.title);
@@ -2683,7 +2637,7 @@ impl RoomScreen for DocsTrash {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let answer = match load_pages(b, &reads::TRASH, &Args::new(), self.loaded) {
+        let answer = match b.pages(&reads::TRASH, &Args::new(), self.loaded, LastPage::Trim) {
             Ok(answer) => answer,
             Err(err) => {
                 return room(wire::RoomKind::PushedPage, TRASH)

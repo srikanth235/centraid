@@ -8,9 +8,9 @@ use centraid_domain::read::Args;
 use super::super::blocks::{self, glyph};
 use super::super::door::Refused;
 use super::super::frame::room;
-use super::super::screen::{Build, Event, Input, Outcome, RoomScreen};
+use super::super::screen::{Build, Event, Input, LastPage, Outcome, RoomScreen};
 use super::super::selector::Handler;
-use super::{EN, build_photo_sections, reload_pages};
+use super::{EN, build_photo_sections};
 use crate::kit::civil;
 use crate::strings::{photos as words, shared};
 
@@ -27,7 +27,7 @@ fn photos_on(b: &mut Build<'_>, day: &str) -> Result<Vec<reads::PhotoTile>, Refu
     let args = Args::new()
         .int("from", (epoch_day - 1) * DAY_MS)
         .int("to", (epoch_day + 2) * DAY_MS);
-    let page = reload_pages(b, &reads::TAKEN_BETWEEN, args, DAY_ROWS)?;
+    let page = b.pages(&reads::TAKEN_BETWEEN, &args, DAY_ROWS, LastPage::Keep)?;
     Ok(page
         .rows
         .into_iter()

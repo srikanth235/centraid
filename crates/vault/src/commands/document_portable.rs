@@ -240,30 +240,6 @@ pub fn live_documents(connection: &Connection) -> Result<Vec<DocumentRow>> {
 /// A document to write: its title, its blob's hash, the folder it is in, and its media type.
 pub type DocumentRow = (String, String, Option<String>, String);
 
-fn extension_for_media_type(media_type: &str) -> Option<&'static str> {
-    let base = media_type.split(';').next().unwrap_or_default().trim();
-    Some(match base.to_ascii_lowercase().as_str() {
-        "application/pdf" => "pdf",
-        "text/plain" => "txt",
-        "text/markdown" | "text/x-markdown" => "md",
-        "text/csv" => "csv",
-        "application/json" => "json",
-        "image/jpeg" => "jpg",
-        "image/png" => "png",
-        "image/heic" => "heic",
-        "image/gif" => "gif",
-        "image/webp" => "webp",
-        "audio/mpeg" => "mp3",
-        "audio/mp4" | "audio/x-m4a" => "m4a",
-        "video/mp4" => "mp4",
-        "video/quicktime" => "mov",
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => "xlsx",
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => "docx",
-        "application/vnd.openxmlformats-officedocument.presentationml.presentation" => "pptx",
-        _ => return None,
-    })
-}
-
 fn export_file_name(title: &str, media_type: &str) -> String {
     let safe = file_name(title);
     let has_extension = safe.rsplit_once('.').is_some_and(|(stem, extension)| {
@@ -274,7 +250,7 @@ fn export_file_name(title: &str, media_type: &str) -> String {
     if has_extension {
         return safe;
     }
-    match extension_for_media_type(media_type) {
+    match crate::blob::extension_for(media_type) {
         Some(ext) => file_name(&format!("{title}.{ext}")),
         None => safe,
     }

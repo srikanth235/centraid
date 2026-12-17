@@ -128,13 +128,23 @@ final class PhotoGridTests: XCTestCase {
         XCTAssertEqual(PhotoGridMath.nextPageIndex(current: 0, delta: 1, count: 3), 1)
         XCTAssertNil(PhotoGridMath.nextPageIndex(current: 2, delta: 1, count: 3))
 
+        XCTAssertNil(PhotoGridMath.slideshowNextIndex(current: 0, count: 0))
         XCTAssertNil(PhotoGridMath.slideshowNextIndex(current: 0, count: 1))
         XCTAssertEqual(PhotoGridMath.slideshowNextIndex(current: 0, count: 3), 1)
         XCTAssertEqual(PhotoGridMath.slideshowNextIndex(current: 2, count: 3), 0)
-        XCTAssertNotEqual(
-            PhotoGridMath.slideshowTaskID(enabled: true, index: 0),
-            PhotoGridMath.slideshowTaskID(enabled: true, index: 1)
-        )
+        var viewer = Centraid_Core_V1_RoomPhotoViewer()
+        viewer.slideshow = true
+        viewer.slideshowIntervalMs = 750
+        viewer.count = 2
+        let initial = PhotoGridMath.slideshowTaskID(viewer)
+        viewer.index = 1
+        XCTAssertNotEqual(initial, PhotoGridMath.slideshowTaskID(viewer))
+        viewer.index = 0
+        viewer.count = 3
+        XCTAssertNotEqual(initial, PhotoGridMath.slideshowTaskID(viewer))
+        viewer.count = 2
+        viewer.slideshowIntervalMs = 0
+        XCTAssertNotEqual(initial, PhotoGridMath.slideshowTaskID(viewer))
     }
 
     @MainActor
@@ -158,7 +168,7 @@ final class PhotoGridTests: XCTestCase {
             photoScope: "slideshow-test"
         )
         let sleep: PhotoSlideshowSleep = { duration in
-            _ = duration
+            XCTAssertEqual(duration, .milliseconds(750))
             try await clock.sleep()
         }
         let grid = slideshowGrid(enabled: true, index: 0)
@@ -301,6 +311,7 @@ private func slideshowGrid(enabled: Bool, index: UInt32) -> Centraid_Core_V1_Roo
             viewer.index = index
             viewer.count = 2
             viewer.slideshow = enabled
+            viewer.slideshowIntervalMs = 750
         }
     }
 }

@@ -61,6 +61,8 @@ public data class KitRowAction(
     val fullSwipe: Boolean = false,
     /** The glyph drawn above the label on the swipe key; empty draws the label alone. */
     val icon: String = "",
+    val enabled: Boolean = true,
+    val opensSubmenu: Boolean = false,
     val onPress: () -> Unit,
 ) {
     public enum class Tone {
@@ -158,7 +160,7 @@ public fun KitSwipeRow(
                 .offset { IntOffset(offset.value.roundToInt(), 0) }
                 .background(LocalRowGround.current ?: Surface.card)
                 // EVERY ACTION BY NAME FOR A SCREEN READER: the swipe is a gesture it does not make.
-                .semantics { customActions = actions.map { action -> CustomAccessibilityAction(action.label) { action.onPress(); true } } }
+                .semantics { customActions = actions.filter { it.enabled }.map { action -> CustomAccessibilityAction(action.label) { action.onPress(); true } } }
                 .draggable(
                     orientation = Orientation.Horizontal,
                     enabled = swipeActions.isNotEmpty(),
@@ -214,9 +216,17 @@ public fun KitSwipeRow(
                         text = {
                             Text(
                                 action.label,
-                                color = if (action.tone == KitRowAction.Tone.Red) StateColor.Red.text else Surface.ink,
+                                color = when {
+                                    !action.enabled -> Surface.meta
+                                    action.tone == KitRowAction.Tone.Red -> StateColor.Red.text
+                                    else -> Surface.ink
+                                },
                             )
                         },
+                        enabled = action.enabled,
+                        trailingIcon = if (action.opensSubmenu) {
+                            { CentraidIcon("ChevronRight", tint = Surface.meta, size = 16.dp) }
+                        } else null,
                         onClick = {
                             menu = false
                             action.onPress()

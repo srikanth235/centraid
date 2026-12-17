@@ -34,7 +34,7 @@ fn a_malformed_amount_stays_in_the_new_transaction_form_and_is_not_posted() {
     ));
     assert!(text(&typed).contains("correctly grouped digits"));
 
-    let _save = tap(&handle, typed.instance, "save");
+    let _save = tap(&handle, typed.instance, "form/save");
     let rows = reader(&handle)
         .run(
             &reads::TXN_ACTIVITY_FILTERED,
@@ -52,4 +52,118 @@ fn a_malformed_amount_stays_in_the_new_transaction_form_and_is_not_posted() {
         rows.is_empty(),
         "an invalid amount must not create a transaction"
     );
+}
+
+#[test]
+fn the_credit_card_choice_saves_the_vault_account_type() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let handle = phone(dir.path(), "money-credit-card");
+    let form = open(&handle, "money/account/new", false);
+    let named = first(change_text(
+        &handle,
+        form.instance,
+        "field/title",
+        "My card",
+    ));
+    let picked = first(change_option(
+        &handle,
+        named.instance,
+        "field/type/choice",
+        "credit_card",
+    ));
+    let _save = tap(&handle, picked.instance, "form/save");
+    let rows = reader(&handle)
+        .run(&reads::ACCOUNTS, &Args::new())
+        .expect("accounts")
+        .rows;
+    assert!(
+        rows.iter()
+            .any(|row| row.title == "My card" && row.account_type == "credit_card")
+    );
+}
+
+#[test]
+fn clearing_a_saved_monthly_target_replaces_the_previous_amount_with_zero() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let handle = phone(dir.path(), "money-clear-target");
+    let category = command(&handle, "category.add", json!({"title": "Books"}), "books");
+    let id = category["id"].as_str().unwrap();
+    for (month, text) in [("2026-04", ""), ("2026-05", "-")] {
+        command(
+            &handle,
+            "budget.set",
+            json!({"month": month, "category_id": id, "amount_minor": 12345}),
+            month,
+        );
+        let target = open(&handle, &format!("money/target/{id}/{month}"), false);
+        let cleared = first(change_text(&handle, target.instance, "field/amount", text));
+        let _save = tap(&handle, cleared.instance, "form/save");
+        let rows = reader(&handle)
+            .run(&reads::BUDGETS_FOR_MONTH, &Args::new().text("month", month))
+            .expect("monthly targets")
+            .rows;
+        let saved = rows.iter().find(|row| row.category_id == id).unwrap();
+        assert_eq!(saved.amount_minor, 0, "cleared with {text:?}");
+    }
+}
+
+#[test]
+fn malformed_edits_block_save_until_that_field_is_corrected() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let handle = phone(dir.path(), "money-invalid-fields");
+    let account = command(
+        &handle,
+        "account.add",
+        json!({"title": "Cash", "type": "checking", "currency": "USD"}),
+        "cash",
+    );
+    let account = account["id"].as_str().unwrap();
+    let category = command(&handle, "category.add", json!({"title": "Books"}), "books");
+    let category = category["id"].as_str().unwrap();
+    for (route, field) in [
+        (format!("money/target/{category}/2026-01"), "amount"),
+        (format!("money/account/{account}/checkpoint"), "balance"),
+        ("money/budgets".to_owned(), "amount"),
+        ("money/new".to_owned(), "split_amt_0"),
+    ] {
+        let id = open(&handle, &route, false).instance;
+        if route == "money/budgets" {
+            change_option(&handle, id, "field/category/choice", category);
+        }
+        if route == "money/new" {
+            change_option(&handle, id, "field/account/choice", account);
+            tap(&handle, id, "repeat/splits/add");
+            change_text(&handle, id, "field/amount", "20");
+        }
+        let selector = format!("field/{field}");
+        let edit = |seq, value| {
+            text(&first(super::room_support::change_text_seq(
+                &handle, id, &selector, seq, value,
+            )))
+        };
+        let valid = edit(1, "10");
+        assert!(!valid.contains("save_disabled"), "{route}: {valid}");
+        for (seq, malformed) in [(2, "1x2"), (3, "−5"), (4, "1,234,56")] {
+            let invalid = edit(seq, malformed);
+            assert!(
+                invalid.contains("correctly grouped digits") && invalid.contains("save_disabled"),
+                "{route}: {invalid}"
+            );
+        }
+        if route == "money/new" {
+            let other = first(super::room_support::change_text_seq(
+                &handle,
+                id,
+                "field/amount",
+                2,
+                "30",
+            ));
+            assert!(text(&other).contains("save_disabled"));
+        }
+        let corrected = edit(5, "25");
+        assert!(
+            !corrected.contains("correctly grouped digits") && !corrected.contains("save_disabled"),
+            "{route}: {corrected}"
+        );
+    }
 }

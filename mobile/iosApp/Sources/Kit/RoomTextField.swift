@@ -343,16 +343,9 @@ struct RoomMoneyField: View {
             if focusedOnAppear { isFocused = true }
         }
         .onChange(of: typed) { _, next in
-            let cleaned = String(next.enumerated().filter { index, character in
-                character.isNumber || character == "." || character == "," || (character == "-" && index == 0)
-            }.map(\.element))
-            if cleaned != next {
-                typed = cleaned
-                return
-            }
-            guard cleaned != lastSent else { return }
-            lastSent = cleaned
-            onEntry(sync.nextSeq(), cleaned)
+            guard next != lastSent else { return }
+            lastSent = next
+            onEntry(sync.nextSeq(), next)
         }
     }
 

@@ -41,6 +41,10 @@ impl centraid_core::device::widget::Words for English {
         format!("{events} events, {tasks} tasks")
     }
 
+    fn reminders(&self, count: u64) -> String {
+        format!("{count} today")
+    }
+
     fn health_nothing_yet(&self) -> String {
         "Nothing yet today".to_owned()
     }
@@ -1554,6 +1558,15 @@ fn notify_launch_writes_both_widget_snapshots_with_no_commit() {
     .unwrap();
     assert_eq!(health["title"], "Health");
     assert!(store.get("widget.today").unwrap().is_some());
+    let mut wakes = 0;
+    while let Some(event) = world.handle.next_event(std::time::Duration::ZERO).unwrap() {
+        if let Some(wire::event::Kind::Change(change)) = event.kind
+            && change.table == "widget.snapshots"
+        {
+            wakes += 1;
+        }
+    }
+    assert_eq!(wakes, 1);
 }
 
 #[test]
@@ -1671,4 +1684,39 @@ fn the_up_next_widget_carries_times_and_tomorrow() {
         })
         .collect();
     assert_eq!(tomorrow, [("09:30", "Dentist"), ("All day", "Holiday")]);
+}
+
+#[test]
+fn reminders_are_counted_independently_of_up_next_and_quick_add_belongs_to_the_vault() {
+    use centraid_core::device::open_url;
+    let world = World::new();
+    for n in 0..6 {
+        world.event(720 + n, "2026-11-26T11:00:00.000Z");
+        world.task(730 + n, "2026-11-26T12:00:00.000Z");
+    }
+    assert!(refresh_widget(&world));
+    let snapshot = widget(&world);
+    assert!(
+        snapshot["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|line| line["kind"] == "event")
+    );
+    assert_eq!(snapshot["reminder_count"], 6);
+    assert_eq!(snapshot["reminder_summary"], "6 today");
+    let rows = snapshot["reminders"].as_array().unwrap();
+    assert_eq!(rows.len(), 4);
+    assert!(
+        rows.iter()
+            .all(|line| line["kind"] == "task" && line["time"] == "12:00")
+    );
+    let target = open_url::parse(snapshot["quick_add_url"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        target.owner_vault_id.as_deref(),
+        snapshot["owner_vault_id"].as_str()
+    );
+    assert_eq!(target.route_key().unwrap(), "reminders/inbox/new");
+    let unowned = open_url::parse("centraid://open/task/new").unwrap();
+    assert_eq!(unowned.route_key(), Err(open_url::Refused::BadOwner));
 }

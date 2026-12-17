@@ -18,6 +18,7 @@ use crate::commands::event::moved_end;
 use crate::commands::ical::{self, Writer};
 use crate::commands::{CommandCtx, CommandDefinition, Idempotency, note_portable};
 use crate::error::Result;
+use crate::lookups::{EventStatus, GuestRole, GuestStatus};
 use crate::time::recurrence::{Semantics, parse_instant_ms};
 use crate::time::rrule;
 use crate::time::zone::{FireZone, add_wall_days, parse_wall_iso};
@@ -130,16 +131,16 @@ fn guests(connection: &Connection, id: &str) -> Result<Vec<Guest>> {
         .map(|(address, guest)| Guest {
             name: guest.name,
             address: format!("mailto:{address}"),
-            answer: match guest.status.as_str() {
-                "accepted" => "ACCEPTED",
-                "declined" => "DECLINED",
-                "tentative" => "TENTATIVE",
-                _ => "NEEDS-ACTION",
+            answer: match GuestStatus::parse(&guest.status) {
+                Some(GuestStatus::Accepted) => "ACCEPTED",
+                Some(GuestStatus::Declined) => "DECLINED",
+                Some(GuestStatus::Tentative) => "TENTATIVE",
+                Some(GuestStatus::NeedsAction) | None => "NEEDS-ACTION",
             },
-            role: match guest.role.as_str() {
-                "optional" => "OPT-PARTICIPANT",
-                "non-participant" => "NON-PARTICIPANT",
-                _ => "REQ-PARTICIPANT",
+            role: match GuestRole::parse(&guest.role) {
+                Some(GuestRole::Optional) => "OPT-PARTICIPANT",
+                Some(GuestRole::NonParticipant) => "NON-PARTICIPANT",
+                Some(GuestRole::Required) | None => "REQ-PARTICIPANT",
             },
             organizer: guest.organizer,
         })
@@ -230,10 +231,10 @@ fn write_day(writer: &mut Writer, exdates: &[(String, String)], day: &Day<'_>) {
     }
     writer.line(&format!(
         "STATUS:{}",
-        match event.status.as_str() {
-            "tentative" => "TENTATIVE",
-            "cancelled" => "CANCELLED",
-            _ => "CONFIRMED",
+        match EventStatus::parse(&event.status) {
+            Some(EventStatus::Tentative) => "TENTATIVE",
+            Some(EventStatus::Cancelled) => "CANCELLED",
+            Some(EventStatus::Confirmed) | None => "CONFIRMED",
         }
     ));
     writer.line(if event.busy {

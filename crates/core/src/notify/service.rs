@@ -239,6 +239,7 @@ impl HandleState {
                         tracing::warn!(key, %reason, "could not clear an unowned widget snapshot");
                     }
                 }
+                self.widget_snapshots_changed();
                 return;
             }
             Err(error) => {
@@ -262,13 +263,33 @@ impl HandleState {
                 .map_err(Into::into)
         });
         match refresh {
-            Ok(Ok(_)) => {}
+            Ok(Ok(false)) => return,
+            Ok(Ok(true)) => {}
             Ok(Err(error)) => {
                 tracing::warn!(%error, "widget snapshot refresh failed");
             }
             Err(error) => {
                 tracing::warn!(%error, "widget snapshot refresh could not read the vault");
+                return;
             }
+        }
+        self.widget_snapshots_changed();
+    }
+
+    fn widget_snapshots_changed(&self) {
+        const TABLE: &str = "widget.snapshots";
+        let events = self.events();
+        let change = wire::Event {
+            kind: Some(wire::event::Kind::Change(wire::ChangeEvent {
+                table: TABLE.to_owned(),
+                pk_set: Vec::new(),
+            })),
+        };
+        // This can run on the queue consumer itself, so a full queue must drain before retrying.
+        if !events.push(change) {
+            std::thread::spawn(move || {
+                crate::events::ChangeFeed::new(events).tables_changed(&[TABLE.to_owned()]);
+            });
         }
     }
 

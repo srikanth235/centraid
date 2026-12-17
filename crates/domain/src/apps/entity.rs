@@ -195,19 +195,45 @@ pub const HELD_COUNTS: Read<Held> = read(
     Held::of,
 );
 
+macro_rules! live_member_rows {
+    () => {
+        "FROM entity e INDEXED BY entity_live_kind \
+         LEFT JOIN note n ON e.kind = 'note' AND n.id = e.id \
+         WHERE e.deleted_at IS NULL \
+           AND NOT (e.kind = 'person' AND e.id = (SELECT self_id FROM vault WHERE id = 1)) \
+           AND NOT (e.kind = 'note' AND n.teaching_starter = 1)"
+    };
+}
+
+pub const HAS_LIVE_MEMBER_ITEM: Read<bool> = read(
+    ReadDecl {
+        name: "entity.has_live_member_item",
+        shape: Shape::Aggregate,
+        sql: concat!(
+            "SELECT count(*) > 0 FROM (SELECT 1 ",
+            live_member_rows!(),
+            " AND e.kind = :kind LIMIT 1)"
+        ),
+        params: &[param("kind", ParamTy::Text)],
+        reads: &["entity", "note"],
+        across: &["vault"],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get(0),
+);
+
 /// The live member-owned counts Home shows, across every parent. The founding person and trusted
 /// teaching notes are excluded by their stored provenance, never by title.
 pub const LIVE_COUNTS_BY_KIND: Read<Held> = read(
     ReadDecl {
         name: "entity.live_counts_by_kind",
         shape: Shape::Aggregate,
-        sql: "SELECT e.kind AS kind, count(*) AS count \
-              FROM entity e INDEXED BY entity_live_kind \
-              LEFT JOIN note n ON e.kind = 'note' AND n.id = e.id \
-              WHERE e.deleted_at IS NULL AND e.kind > '' \
-                AND NOT (e.kind = 'person' AND e.id = (SELECT self_id FROM vault WHERE id = 1)) \
-                AND NOT (e.kind = 'note' AND n.teaching_starter = 1) \
-              GROUP BY e.kind",
+        sql: concat!(
+            "SELECT e.kind AS kind, count(*) AS count ",
+            live_member_rows!(),
+            " AND e.kind > '' GROUP BY e.kind"
+        ),
         params: &[],
         reads: &["entity", "note"],
         across: &["vault"],
@@ -1048,6 +1074,7 @@ pub const READS: &[ReadDecl] = &[
     IN_HOME.decl,
     HELD_COUNTS.decl,
     LIVE_COUNTS_BY_KIND.decl,
+    HAS_LIVE_MEMBER_ITEM.decl,
     LAST_IMPORTS.decl,
     HELD.decl,
     VAULT_INFO.decl,

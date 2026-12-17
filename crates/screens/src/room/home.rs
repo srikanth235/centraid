@@ -64,7 +64,7 @@ pub(super) fn route_for_entity(kind: &str, id: &str) -> String {
         "thread" => format!("chat/{id}"),
         "place" => format!("photos/place/{id}"),
         "locker_item" => format!("locker/item/{id}"),
-        "notebook" | "folder" | "album" | "calendar" | "task_list" | "list" => {
+        _ if centraid_vault::lookups::CONTAINER_KIND.contains(&kind) => {
             route_for_container(kind, id)
         }
         _ => HOME.to_owned(),

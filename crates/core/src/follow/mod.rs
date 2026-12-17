@@ -16,53 +16,20 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use centraid_api_proto::core_v1 as wire;
+pub use centraid_vault::lookups::DeviceStore as Store;
+use centraid_vault::lookups::HEALTH_METRICS;
 use serde_json::{Value, json};
 
 use crate::error::{CoreError, Result};
 
-/// A store the phone keeps that the vault follows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Store {
-    Contacts,
-    Calendar,
-    Reminders,
-    Files,
-    Health,
-    CameraRoll,
-}
-
-/// The types Health follows until the member chooses others.
-pub const HEALTH_TYPES: [&str; 29] = [
-    "steps",
-    "sleep_min",
-    "sleep_core_min",
-    "sleep_deep_min",
-    "sleep_rem_min",
-    "sleep_awake_min",
-    "sleep_in_bed_min",
-    "active_energy_kcal",
-    "basal_energy_kcal",
-    "exercise_min",
-    "stand_hours",
-    "flights_climbed",
-    "distance_walk_run_m",
-    "resting_hr_bpm",
-    "lowest_hr_bpm",
-    "highest_hr_bpm",
-    "hrv_sdnn_ms",
-    "spo2_pct",
-    "respiratory_rate_bpm",
-    "vo2_max",
-    "weight_kg",
-    "height_cm",
-    "bmi",
-    "body_fat_pct",
-    "lean_body_mass_kg",
-    "blood_pressure",
-    "glucose_mmol",
-    "body_temp_c",
-    "workouts",
-];
+pub const HEALTH_TYPES: [&str; HEALTH_METRICS.len() + 1] = {
+    let mut types = ["workouts"; HEALTH_METRICS.len() + 1];
+    types
+        .split_at_mut(HEALTH_METRICS.len())
+        .0
+        .copy_from_slice(&HEALTH_METRICS);
+    types
+};
 
 /// The calendar window an ask places around the shell's clock.
 pub const CALENDAR_DAYS_BACK: u32 = 7;
@@ -107,74 +74,28 @@ struct FilesAnswer {
     incomplete: bool,
 }
 
-impl Store {
-    pub const ALL: [Store; 6] = [
-        Store::Contacts,
-        Store::Calendar,
-        Store::Reminders,
-        Store::Files,
-        Store::Health,
-        Store::CameraRoll,
-    ];
+trait StoreWire {
+    fn key(self) -> &'static str;
+    fn command(self) -> &'static str;
+}
 
-    /// The wire's `system`, and the device key's suffix.
-    #[must_use]
-    pub const fn key(self) -> &'static str {
+impl StoreWire for Store {
+    fn key(self) -> &'static str {
         match self {
-            Store::Contacts => "contacts",
-            Store::Calendar => "calendar",
-            Store::Reminders => "reminders",
-            Store::Files => "files",
-            Store::Health => "health",
-            Store::CameraRoll => "camera_roll",
+            Store::PhoneReminders => "reminders",
+            other => other.as_str(),
         }
     }
 
-    #[must_use]
-    pub fn of_key(key: &str) -> Option<Store> {
-        Store::ALL.into_iter().find(|store| store.key() == key)
-    }
-
-    /// The vault's `origin.system` for the store.
-    #[must_use]
-    pub const fn origin_system(self) -> &'static str {
-        match self {
-            Store::Reminders => "phone_reminders",
-            other => other.key(),
-        }
-    }
-
-    /// The vault command a pass runs (Health has a second, for its readings).
-    #[must_use]
-    pub const fn command(self) -> &'static str {
+    fn command(self) -> &'static str {
         match self {
             Store::Contacts => "follow.contacts",
             Store::Calendar => "follow.calendar",
-            Store::Reminders => "follow.reminders",
+            Store::PhoneReminders => "follow.reminders",
             Store::Files => "follow.files",
             Store::Health => "follow.health",
             Store::CameraRoll => "follow.camera_roll",
         }
-    }
-
-    /// Whether the OS announces a change to the store while the app runs.
-    #[must_use]
-    pub const fn watched(self) -> bool {
-        matches!(
-            self,
-            Store::Contacts
-                | Store::Calendar
-                | Store::Reminders
-                | Store::Files
-                | Store::Health
-                | Store::CameraRoll
-        )
-    }
-
-    /// The device key that says this device enrolled the store.
-    #[must_use]
-    pub fn habit_key(self) -> String {
-        format!("follow.{}", self.key())
     }
 }
 
@@ -242,7 +163,7 @@ impl crate::handle::HandleState {
     fn follow_enrolled(&self, store: Store) -> bool {
         self.device()
             .ok()
-            .and_then(|device| device.get(&store.habit_key()).ok().flatten())
+            .and_then(|device| device.get(store.command()).ok().flatten())
             .and_then(|text| serde_json::from_str::<Value>(&text).ok())
             .and_then(|value| value.get("on").and_then(Value::as_bool))
             .unwrap_or(false)
@@ -256,9 +177,9 @@ impl crate::handle::HandleState {
             } else {
                 json!({ "v": 1, "on": true })
             };
-            let _ = device.put(&store.habit_key(), &value.to_string());
+            let _ = device.put(store.command(), &value.to_string());
         } else {
-            let _ = device.delete(&store.habit_key());
+            let _ = device.delete(store.command());
         }
     }
 
@@ -306,7 +227,7 @@ impl crate::handle::HandleState {
         };
         let Ok(origins) = reader.run(
             &centraid_domain::apps::entity::FOLLOWED_STORES,
-            &centraid_domain::read::Args::new().text("system", store.origin_system()),
+            &centraid_domain::read::Args::new().text("system", store.as_str()),
         ) else {
             return String::new();
         };
@@ -379,7 +300,7 @@ impl crate::handle::HandleState {
         let origins = reader
             .run(
                 &centraid_domain::apps::entity::FOLLOWED_STORES,
-                &centraid_domain::read::Args::new().text("system", Store::Files.origin_system()),
+                &centraid_domain::read::Args::new().text("system", Store::Files.as_str()),
             )
             .map_err(|error| refused(error.to_string()))?;
         let mut refs = Vec::new();
@@ -528,7 +449,7 @@ impl crate::handle::HandleState {
             .reader_for_follow()?
             .run(
                 &centraid_domain::apps::entity::FOLLOWED_STORES,
-                &centraid_domain::read::Args::new().text("system", Store::Files.origin_system()),
+                &centraid_domain::read::Args::new().text("system", Store::Files.as_str()),
             )
             .map_err(|error| refused(error.to_string()))?;
         let active_refs: BTreeSet<String> = active_origins
@@ -875,9 +796,6 @@ impl crate::handle::HandleState {
     }
 
     fn follow_watch(&self, store: Store, on: bool) {
-        if !store.watched() {
-            return;
-        }
         {
             let mut inner = self.follower.lock();
             let changed = if on {
@@ -914,7 +832,7 @@ impl crate::handle::HandleState {
         reader
             .run(
                 &centraid_domain::apps::entity::FOLLOWED_STORES,
-                &centraid_domain::read::Args::new().text("system", Store::Files.origin_system()),
+                &centraid_domain::read::Args::new().text("system", Store::Files.as_str()),
             )
             .map(|result| {
                 result
@@ -955,7 +873,9 @@ impl crate::handle::HandleState {
         let verb =
             wire::FollowVerb::try_from(request.verb).unwrap_or(wire::FollowVerb::Unspecified);
         let store = |system: &str| {
-            Store::of_key(system)
+            Store::ALL
+                .into_iter()
+                .find(|store| store.key() == system)
                 .ok_or_else(|| refused(format!("`{system}` is not a followed store")))
         };
         let _camera = (request.system == "camera_roll"
@@ -1433,7 +1353,7 @@ impl crate::handle::HandleState {
         let nonce = self.follower.lock().launch_nonce;
         self.command(
             "follow.mark_read",
-            &json!({ "system": store.origin_system() }),
+            &json!({ "system": store.as_str() }),
             &format!("follow:{}:{nonce}:{ask_id}:read", store.key()),
         )?;
         Ok(())
@@ -1501,7 +1421,10 @@ impl crate::handle::HandleState {
                 }
                 passes.push((command, input));
             }
-        } else if matches!(store, Store::Calendar | Store::Files | Store::Reminders) {
+        } else if matches!(
+            store,
+            Store::Calendar | Store::Files | Store::PhoneReminders
+        ) {
             if let Some(snapshots) = snapshot.get("snapshots").and_then(Value::as_array) {
                 passes.extend(
                     snapshots
@@ -1637,7 +1560,7 @@ impl crate::handle::HandleState {
         let origins = reader
             .run(
                 &centraid_domain::apps::entity::FOLLOWED_STORES,
-                &centraid_domain::read::Args::new().text("system", store.origin_system()),
+                &centraid_domain::read::Args::new().text("system", store.as_str()),
             )
             .map_err(|error| refused(error.to_string()))?;
         let mut stopped = 0u32;

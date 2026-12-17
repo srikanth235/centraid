@@ -36,6 +36,7 @@ pub trait Words {
     fn stale_sentence(&self) -> String;
     /// "3 events · 2 tasks".
     fn counts(&self, events: u64, tasks: u64) -> String;
+    fn reminders(&self, count: u64) -> String;
     /// Health is connected, but no steps have been recorded on the current day.
     fn health_nothing_yet(&self) -> String;
     /// Up next, once today's last item has started: "Nothing else today".
@@ -89,8 +90,7 @@ pub fn today(
     let tomorrow_day = centraid_domain::civil::shift_day(&day, 1).unwrap_or_else(|| day.clone());
     let tomorrow = day_items(connection, &zone, &tomorrow_day, tomorrow_from, tomorrow_to)?;
     let (event_count, task_count) = (held.events.len() as u64, held.tasks.len() as u64);
-    let mut lines = merged(held, &zone, &day);
-    lines.truncate(MOST_TODAY);
+    let lines = merged(held, &zone, &day);
     let mut tomorrow = merged(tomorrow, &zone, &tomorrow_day);
     tomorrow.truncate(MOST_TODAY);
     let summary = if lines.is_empty() {
@@ -123,7 +123,11 @@ pub fn today(
         "summary": summary,
         "nothing_else": words.nothing_else(),
         "tomorrow_label": words.tomorrow(),
-        "lines": lines.iter().map(line).collect::<Vec<_>>(),
+        "lines": lines.iter().take(MOST_TODAY).map(line).collect::<Vec<_>>(),
+        "reminders": lines.iter().filter(|row| row.kind == "task").take(4).map(line).collect::<Vec<_>>(),
+        "reminder_count": task_count,
+        "reminder_summary": words.reminders(task_count),
+        "quick_add_url": open_url::link_owned("task", "new", owner_vault_id),
         "tomorrow": tomorrow.iter().map(line).collect::<Vec<_>>(),
     }))
 }
@@ -546,6 +550,9 @@ mod tests {
             format!("{events} events, {tasks} tasks")
         }
 
+        fn reminders(&self, count: u64) -> String {
+            format!("{count} today")
+        }
         fn health_nothing_yet(&self) -> String {
             "Nothing yet today".to_owned()
         }

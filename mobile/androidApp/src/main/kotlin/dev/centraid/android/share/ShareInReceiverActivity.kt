@@ -77,7 +77,7 @@ public class ShareInReceiverActivity : Activity() {
             val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
                 ?: intent.getStringExtra(Intent.EXTRA_TEXT)
                 ?: return ShareInIngestResult(0, 0)
-            if (text.isBlank()) return ShareInIngestResult(0, 0)
+            if (text.isBlank()) return ShareInIngestResult(0, 1)
             val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty()
             return runCatching {
                 ShareInboxWriter.writeTextOrUrl(
@@ -91,44 +91,46 @@ public class ShareInReceiverActivity : Activity() {
             }.getOrElse { ShareInIngestResult(0, 1) }
         }
 
-        private fun ingestMultiple(context: Context, intent: Intent, fromApp: String, inboxDir: File): ShareInIngestResult {
+        fun ingestMultiple(
+            context: Context,
+            intent: Intent,
+            fromApp: String,
+            inboxDir: File,
+            byteLimit: Long = ShareInboxWriter.MAX_FILE_BYTES,
+        ): ShareInIngestResult {
             val streams = IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
             if (!streams.isNullOrEmpty()) {
-                var written = 0
-                var failed = (streams.size - MAX_SHARE_ITEMS).coerceAtLeast(0)
-                var bytesRemaining = ShareInboxWriter.MAX_FILE_BYTES
-                for (uri in streams.take(MAX_SHARE_ITEMS)) {
-                    val size = runCatching {
-                        writeStream(context, uri, intent.type.orEmpty(), fromApp, inboxDir, bytesRemaining)
-                    }.getOrNull()
-                    if (size != null) {
-                        written += 1
-                        bytesRemaining -= size
-                    } else {
-                        failed += 1
-                    }
+                return ingestItems(streams, byteLimit) { uri, remaining ->
+                    writeStream(context, uri, intent.type.orEmpty(), fromApp, inboxDir, remaining)
                 }
-                return ShareInIngestResult(written, failed)
             }
             val texts = intent.getStringArrayListExtra(Intent.EXTRA_TEXT)
                 ?: intent.getCharSequenceArrayListExtra(Intent.EXTRA_TEXT)?.map(CharSequence::toString)
                 ?: listOfNotNull(intent.getStringExtra(Intent.EXTRA_TEXT))
             val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty()
-            var written = 0
-            var failed = (texts.size - MAX_SHARE_ITEMS).coerceAtLeast(0)
-            for (text in texts.take(MAX_SHARE_ITEMS)) {
-                if (text.isBlank()) continue
-                runCatching {
-                    ShareInboxWriter.writeTextOrUrl(
-                        inboxDir = inboxDir,
-                        text = text,
-                        fromApp = fromApp,
-                        name = subject,
-                        mime = intent.type.orEmpty(),
-                    )
-                }.onSuccess { written += 1 }.onFailure { failed += 1 }
+            return ingestItems(texts, byteLimit) { text, remaining ->
+                if (text.isBlank()) return@ingestItems null
+                ShareInboxWriter.writeTextOrUrl(
+                    inboxDir = inboxDir,
+                    text = text,
+                    fromApp = fromApp,
+                    name = subject,
+                    mime = intent.type.orEmpty(),
+                    maxBytes = remaining,
+                )
             }
-            return ShareInIngestResult(written, failed)
+        }
+
+        private fun <T> ingestItems(items: List<T>, byteLimit: Long, write: (T, Long) -> File?): ShareInIngestResult {
+            var remaining = byteLimit.coerceIn(0L, ShareInboxWriter.MAX_FILE_BYTES)
+            var written = 0
+            for (item in items.take(MAX_SHARE_ITEMS)) {
+                if (remaining == 0L) break
+                val saved = runCatching { write(item, remaining) }.getOrNull() ?: continue
+                remaining -= File(saved, ShareInboxWriter.PAYLOAD_FILE).length()
+                written += 1
+            }
+            return ShareInIngestResult(written, items.size - written)
         }
 
         private fun writeStream(
@@ -138,7 +140,7 @@ public class ShareInReceiverActivity : Activity() {
             fromApp: String,
             inboxDir: File,
             maxBytes: Long,
-        ): Long? {
+        ): File? {
             // Shares arrive through content grants. A file URI could point into our own private
             // cache and must never be treated as an externally granted import.
             if (!uri.scheme.equals("content", ignoreCase = true)) return null
@@ -146,7 +148,7 @@ public class ShareInReceiverActivity : Activity() {
             val mime = resolver.getType(uri)?.takeIf { it.isNotBlank() } ?: fallbackMime
             val name = queryDisplayName(context, uri)
             val stream = resolver.openInputStream(uri) ?: return null
-            val item = stream.use { input ->
+            return stream.use { input ->
                 ShareInboxWriter.writeFile(
                     inboxDir = inboxDir,
                     source = input,
@@ -156,7 +158,6 @@ public class ShareInReceiverActivity : Activity() {
                     maxBytes = maxBytes,
                 )
             }
-            return File(item, ShareInboxWriter.PAYLOAD_FILE).length()
         }
 
         private fun queryDisplayName(context: Context, uri: Uri): String {

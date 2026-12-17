@@ -854,29 +854,41 @@ fn edit_occurrence(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
 // The catalogue
 // ---------------------------------------------------------------------------
 
-const ADD_GUEST_SCHEMA: &str = r#"{ "type": "object", "required": ["id"], "additionalProperties": false,
+const ADD_GUEST_SCHEMA: &str = concat!(
+    r#"{ "type": "object", "required": ["id"], "additionalProperties": false,
   "description": "One guest is a person or an address: a person with no email is a guest too.",
   "properties": {
     "id": { "type": "string", "minLength": 1 },
     "address": { "type": "string", "minLength": 1 },
     "person_id": { "type": "string", "minLength": 1 },
     "name": { "type": ["string", "null"] },
-    "role": { "type": "string", "enum": ["required", "optional", "non-participant"] },
-    "status": { "type": "string", "enum": ["needs-action", "accepted", "declined", "tentative"] },
-    "organizer": { "type": "boolean" } } }"#;
+    "role": { "type": "string", "enum": "#,
+    crate::lookups::vocab_json!(event_guest_role),
+    r#" },
+    "status": { "type": "string", "enum": "#,
+    crate::lookups::vocab_json!(event_guest_status),
+    r#" },
+    "organizer": { "type": "boolean" } } }"#
+);
 
 macro_rules! guests_schema {
     () => {
-        r#"{ "type": ["array", "null"],
+        concat!(
+            r#"{ "type": ["array", "null"],
       "description": "The whole list: a guest left out is taken off, one already invited keeps their answer unless this states it. A guest is a person or an address.",
       "items": { "type": "object", "additionalProperties": false,
         "properties": {
           "address": { "type": "string", "minLength": 1, "description": "An email address: a guest's identity on the event, in People or not." },
           "name": { "type": ["string", "null"] },
-          "role": { "type": "string", "enum": ["required", "optional", "non-participant"] },
-          "status": { "type": "string", "enum": ["needs-action", "accepted", "declined", "tentative"] },
+          "role": { "type": "string", "enum": "#,
+            $crate::lookups::vocab_json!(event_guest_role),
+            r#" },
+          "status": { "type": "string", "enum": "#,
+            $crate::lookups::vocab_json!(event_guest_status),
+            r#" },
           "organizer": { "type": "boolean" },
           "person_id": { "type": "string", "minLength": 1 } } } }"#
+        )
     };
 }
 
@@ -926,9 +938,13 @@ const PROPOSE_SCHEMA: &str = concat!(
     "attachments": "#,
     attachments_schema!(),
     r#",
-    "status": { "type": "string", "enum": ["confirmed", "tentative", "cancelled"] },
+    "status": { "type": "string", "enum": "#,
+    crate::lookups::vocab_json!(event_status),
+    r#" },
     "busy": { "type": "boolean" },
-    "availability": { "type": "string", "enum": ["busy", "free", "tentative"] },
+    "availability": { "type": "string", "enum": "#,
+    crate::lookups::vocab_json!(event_availability),
+    r#" },
     "#,
     crate::commands::arrival::arrived_property!(),
     r#"
@@ -972,9 +988,13 @@ macro_rules! edit_schema {
     "attachments": "#,
             attachments_schema!(),
             r#",
-    "status": { "type": "string", "enum": ["confirmed", "tentative", "cancelled"] },
+    "status": { "type": "string", "enum": "#,
+            $crate::lookups::vocab_json!(event_status),
+            r#" },
     "busy": { "type": "boolean" },
-    "availability": { "type": "string", "enum": ["busy", "free", "tentative"] },
+    "availability": { "type": "string", "enum": "#,
+            $crate::lookups::vocab_json!(event_availability),
+            r#" },
     "expected_rev": { "type": "integer", "minimum": 0 }
   }
 }"#
@@ -1139,12 +1159,16 @@ pub fn definitions() -> Vec<CommandDefinition> {
         CommandDefinition::plain(
             "event.respond",
             "event",
-            r#"{ "type": "object", "required": ["id", "status"], "additionalProperties": false,
+            status_schema!(
+                r#"{ "type": "object", "required": ["id", "status"], "additionalProperties": false,
                  "properties": {
                    "id": { "type": "string", "minLength": 1 },
                    "address": { "type": "string", "minLength": 1 },
                    "person_id": { "type": "string", "minLength": 1 },
-                   "status": { "type": "string", "enum": ["accepted", "declined", "tentative"] } } }"#,
+                   "status": { "type": "string", "enum": "#,
+                crate::lookups::GUEST_RESPONSE,
+                r#" } } }"#
+            ),
             Idempotency::Idempotent,
             RESPOND,
             respond,

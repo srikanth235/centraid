@@ -1,7 +1,8 @@
+use super::mint_uuid_v7;
+use super::screen::LastPage;
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::{entity as entity_reads, notes as reads};
-use centraid_domain::read::{Answer, Args, Read};
-use rand::RngCore as _;
+use centraid_domain::read::Args;
 use serde_json::json;
 use std::collections::BTreeMap;
 
@@ -32,29 +33,6 @@ const FILTER_ABOUT_PEOPLE: &str = "filter/about-people";
 const FILTER_ABOUT_EVENTS: &str = "filter/about-events";
 const SORT_UPDATED: &str = "sort/updated";
 const SORT_TITLE: &str = "sort/title";
-
-fn load_pages<R: 'static>(
-    b: &mut Build<'_>,
-    read: &Read<R>,
-    args: &Args,
-    loaded: usize,
-) -> Result<Answer<R>, super::door::Refused> {
-    let mut rows = Vec::new();
-    let mut next: Option<String> = None;
-    while rows.len() < loaded {
-        let page_args = next
-            .as_ref()
-            .map_or_else(|| args.clone(), |cursor| args.clone().after(cursor.clone()));
-        let page = b.run(read, &page_args)?;
-        rows.extend(page.rows);
-        next = page.next;
-        if next.is_none() {
-            break;
-        }
-    }
-    rows.truncate(loaded);
-    Ok(Answer { rows, next })
-}
 
 fn picked_name(name: &str) -> String {
     let leaf = name.rsplit(['/', '\\']).next().unwrap_or_default().trim();
@@ -161,54 +139,6 @@ pub fn registry() -> Registry {
             }
             None
         }))
-}
-
-fn mint_uuid_v7(now_ms: i64) -> String {
-    let mut bytes = [0u8; 16];
-    let ts = u64::try_from(now_ms.max(0)).unwrap_or(0);
-    bytes[0] = ((ts >> 40) & 0xff) as u8;
-    bytes[1] = ((ts >> 32) & 0xff) as u8;
-    bytes[2] = ((ts >> 24) & 0xff) as u8;
-    bytes[3] = ((ts >> 16) & 0xff) as u8;
-    bytes[4] = ((ts >> 8) & 0xff) as u8;
-    bytes[5] = (ts & 0xff) as u8;
-    rand::rng().fill_bytes(&mut bytes[6..]);
-    bytes[6] = (bytes[6] & 0x0f) | 0x70;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    format!(
-        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-        bytes[0],
-        bytes[1],
-        bytes[2],
-        bytes[3],
-        bytes[4],
-        bytes[5],
-        bytes[6],
-        bytes[7],
-        bytes[8],
-        bytes[9],
-        bytes[10],
-        bytes[11],
-        bytes[12],
-        bytes[13],
-        bytes[14],
-        bytes[15],
-    )
-}
-
-fn today_iso(now_ms: i64) -> String {
-    let days = now_ms.div_euclid(86_400_000);
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = (yoe as i64) + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = y + i64::from(m <= 2);
-    format!("{year:04}-{m:02}-{d:02}")
 }
 
 fn draft_key(door: &dyn Door, kind: &str) -> Option<String> {
@@ -1016,22 +946,32 @@ impl RoomScreen for NotesList {
         let term = b.ui.search_term().trim().to_owned();
 
         let answer = if let Some(kind) = about_kind {
-            load_pages(
-                b,
+            b.pages(
                 &reads::ABOUT_KIND,
                 &Args::new().text("kind", kind),
                 self.loaded,
+                LastPage::Trim,
             )
         } else if only_starred {
             if self.sort == SORT_TITLE {
-                load_pages(b, &reads::STARRED_BY_TITLE, &Args::new(), self.loaded)
+                b.pages(
+                    &reads::STARRED_BY_TITLE,
+                    &Args::new(),
+                    self.loaded,
+                    LastPage::Trim,
+                )
             } else {
-                load_pages(b, &reads::STARRED, &Args::new(), self.loaded)
+                b.pages(&reads::STARRED, &Args::new(), self.loaded, LastPage::Trim)
             }
         } else if self.sort == SORT_TITLE {
-            load_pages(b, &reads::LIST_BY_TITLE, &Args::new(), self.loaded)
+            b.pages(
+                &reads::LIST_BY_TITLE,
+                &Args::new(),
+                self.loaded,
+                LastPage::Trim,
+            )
         } else {
-            load_pages(b, &reads::LIST, &Args::new(), self.loaded)
+            b.pages(&reads::LIST, &Args::new(), self.loaded, LastPage::Trim)
         };
         let answer = match answer {
             Ok(answer) => answer,
@@ -1163,7 +1103,6 @@ impl RoomScreen for NotesList {
                 .collect();
             content.push(
                 blocks::section(&mut b.sel, "section/starters", &words::section_starters(EN))
-                    .style(wire::RoomSectionStyle::Eyebrow)
                     .style(wire::RoomSectionStyle::Eyebrow)
                     .blocks(starters)
                     .into_block(),
@@ -1443,11 +1382,11 @@ impl RoomScreen for NotebookDetail {
                 .build();
         };
 
-        let answer = match load_pages(
-            b,
+        let answer = match b.pages(
             &reads::IN_NOTEBOOK,
             &Args::new().text("notebook", &self.id),
             self.loaded,
+            LastPage::Trim,
         ) {
             Ok(answer) => answer,
             Err(err) => {
@@ -1756,7 +1695,7 @@ impl RoomScreen for JournalList {
             return page;
         }
         let notebooks = notebook_titles(b);
-        let answer = match load_pages(b, &reads::JOURNAL, &Args::new(), self.loaded) {
+        let answer = match b.pages(&reads::JOURNAL, &Args::new(), self.loaded, LastPage::Trim) {
             Ok(answer) => answer,
             Err(err) => {
                 return room(wire::RoomKind::AppPlace, JOURNAL)
@@ -1766,7 +1705,7 @@ impl RoomScreen for JournalList {
             }
         };
 
-        let today = today_iso(b.door.now_ms());
+        let today = crate::kit::civil::civil_day_of(b.door.now_ms().div_euclid(86_400_000));
         let new_today = format!("notes/new/journal/{today}");
         let count_str = words::entries_count(EN, answer.rows.len() as u64);
         let mut content = Vec::new();
@@ -3027,11 +2966,11 @@ impl RoomScreen for TagDetail {
                 )])
                 .build();
         };
-        let notes = match load_pages(
-            b,
+        let notes = match b.pages(
             &reads::BY_TAG,
             &Args::new().text("tag", &self.id),
             self.loaded,
+            LastPage::Trim,
         ) {
             Ok(answer) => answer,
             Err(err) => {
@@ -3391,7 +3330,7 @@ impl RoomScreen for NotesTrash {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let answer = match load_pages(b, &reads::TRASH, &Args::new(), self.loaded) {
+        let answer = match b.pages(&reads::TRASH, &Args::new(), self.loaded, LastPage::Trim) {
             Ok(answer) => answer,
             Err(err) => {
                 return room(wire::RoomKind::PushedPage, TRASH)

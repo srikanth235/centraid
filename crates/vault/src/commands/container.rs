@@ -16,25 +16,9 @@ use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempoten
 use crate::error::{Result, VaultError};
 use crate::model::Kind;
 
-/// The eight list colours: the `[list]` palette of `design/tokens.toml`, which a list or a calendar
-/// wears by key. A test holds this equal to the file.
-pub const LIST_COLORS: [&str; 8] = [
-    "blue",
-    "mustard",
-    "violet",
-    "petrol",
-    "indigo",
-    "graphite",
-    "raspberry",
-    "orchid",
-];
-
-/// The party-wheel hues a followed phone calendar wears, as keys of the `palette` table (J1): the
-/// phone's own colour, mapped to the nearest hue. A calendar the member makes wears a
-/// [`LIST_COLORS`] key.
-pub const PHONE_CALENDAR_COLORS: [&str; 8] = [
-    "rose", "amber", "ochre", "forest", "teal", "slate", "indigo", "violet",
-];
+pub use crate::lookups::PHONE_CALENDAR_COLORS;
+pub const LIST_COLORS: [&str; crate::lookups::ListColor::ALL.len()] =
+    crate::lookups::ListColor::CODES;
 
 /// The icons a list or a calendar may wear: keys of `design/icons.toml`, curated to the ones that
 /// read as a place to put things. A test holds every key in the file.
@@ -263,21 +247,25 @@ pub fn definitions() -> Vec<CommandDefinition> {
         CommandDefinition::plain(
             "container.create",
             "container",
-            r#"{
+            concat!(
+                r#"{
               "type": "object",
               "required": ["kind", "title"],
               "additionalProperties": false,
               "properties": {
                 "id": { "type": "string", "minLength": 1 },
                 "kind": { "type": "string",
-                          "enum": ["notebook", "folder", "album", "list", "task_list", "calendar"] },
+                          "enum": "#,
+                crate::lookups::vocab_json!(container_kind),
+                r#" },
                 "title": { "type": "string", "maxLength": 1000 },
                 "parent": { "type": ["string", "null"] },
                 "color": { "type": ["string", "null"] },
                 "icon": { "type": ["string", "null"] },
                 "position": { "type": ["number", "null"] }
               }
-            }"#,
+            }"#
+            ),
             Idempotency::Once,
             &[CommandCondition {
                 predicate: "container_has_a_name_and_a_place",

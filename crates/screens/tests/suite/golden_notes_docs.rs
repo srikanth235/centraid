@@ -38,6 +38,66 @@ fn status_sentence(response: &wire::RoomResponse) -> String {
 }
 
 #[test]
+fn notes_and_home_agree_on_starters_after_saves_and_same_title_creates() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "notes-starters");
+    let registry = centraid_vault::commands::Registry::with_system_commands().unwrap();
+    let owner = centraid_vault::Principal::owner("founding");
+    let written = handle
+        .with_vault(|vault| Ok(centraid_core::starters::write(vault, &registry, &owner)))
+        .unwrap();
+    assert!(written.is_whole());
+    let check = |expected| {
+        let counts = read(&handle, &entity_reads::LIVE_COUNTS_BY_KIND, &Args::new());
+        let notes = counts
+            .iter()
+            .find(|row| row.kind == "note")
+            .map_or(0, |row| row.count);
+        assert_eq!(notes, expected);
+        let list = rendered(&open(&handle, "notes"));
+        assert_eq!(
+            list.contains("section #section/starters"),
+            expected == 0,
+            "{list}"
+        );
+        assert_eq!(
+            list.contains("section #section/notes"),
+            expected > 0,
+            "{list}"
+        );
+    };
+    check(0);
+    let (title, body) = centraid_core::starters::NOTES[0];
+    let starter = read(&handle, &centraid_domain::apps::notes::LIST, &Args::new())
+        .into_iter()
+        .find(|row| row.title == title)
+        .unwrap();
+    command(
+        &handle,
+        "note.edit",
+        json!({"id":starter.id,"body":body}),
+        "unchanged",
+    );
+    check(0);
+    let own = command(
+        &handle,
+        "note.create",
+        json!({"title":title,"body":body}),
+        "mine",
+    );
+    check(1);
+    command(&handle, "entity.trash", json!({"ids":[own["id"]]}), "trash");
+    check(0);
+    command(
+        &handle,
+        "note.edit",
+        json!({"id":starter.id,"body":"My words"}),
+        "edit-body",
+    );
+    check(1);
+}
+
+#[test]
 fn note_history_back_names_the_note() {
     for (seed, title, shown) in [
         ("history-short", "Lisbon trip", "Lisbon trip"),

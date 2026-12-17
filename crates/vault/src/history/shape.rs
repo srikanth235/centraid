@@ -46,7 +46,20 @@ const LOOKUP: Role = Role::Outside("a lookup: written only by a migration rung")
 
 /// Every table of the vault, classified. A table not named here fails
 /// `every_table_is_classified`.
-pub const TABLES: &[(&str, Role)] = &[
+pub const TABLES: &[(&str, Role)] = &{
+    use crate::lookups::LOOKUP_TABLES;
+    let mut tables = [("", LOOKUP); NON_LOOKUPS.len() + LOOKUP_TABLES.len()];
+    let (members, lookups) = tables.split_at_mut(NON_LOOKUPS.len());
+    members.copy_from_slice(NON_LOOKUPS);
+    let mut i = 0;
+    while i < lookups.len() {
+        lookups[i].0 = LOOKUP_TABLES[i];
+        i += 1;
+    }
+    tables
+};
+
+const NON_LOOKUPS: &[(&str, Role)] = &[
     ("entity", Role::Entity),
     // The kind rows.
     ("person", Role::Host),
@@ -232,20 +245,6 @@ pub const TABLES: &[(&str, Role)] = &[
         Role::Outside("a chat's transcript is appended, never edited"),
     ),
     ("locker_key", Role::Outside("custody's own bookkeeping")),
-    ("entity_kind", LOOKUP),
-    ("home_shape", LOOKUP),
-    ("vocab", LOOKUP),
-    ("concept_kind", LOOKUP),
-    ("arrival_via_kind", LOOKUP),
-    ("origin_system", LOOKUP),
-    ("source_shape", LOOKUP),
-    ("derivative_variant", LOOKUP),
-    ("person_date_kind", LOOKUP),
-    ("relation_inverse", LOOKUP),
-    ("reminder_target", LOOKUP),
-    ("health_metric", LOOKUP),
-    ("edge_shape", LOOKUP),
-    ("locker_builtin_field", LOOKUP),
 ];
 
 /// The columns of the tables above that are not kept, with the reason. Everything else is.

@@ -124,6 +124,18 @@ impl centraid_core::device::widget::Words for Catalogue {
         .join(" · ")
     }
 
+    fn reminders(&self, count: u64) -> String {
+        use crate::strings::home;
+        if count == 0 {
+            home::tile_reminders_none(self.locale)
+        } else {
+            fill(
+                &home::tile_reminders_count(self.locale),
+                &[("n", &count.to_string())],
+            )
+        }
+    }
+
     fn health_nothing_yet(&self) -> String {
         crate::strings::health::summary_today_nothing(self.locale)
     }

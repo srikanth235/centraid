@@ -131,6 +131,10 @@ import dev.centraid.android.kit.rememberHighTextContrast
 import dev.centraid.android.kit.RowSkeleton
 import dev.centraid.android.kit.SecureWindow
 import dev.centraid.android.kit.SheetRoom
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.rememberUpdatedState
+import dev.centraid.android.kit.StageScheme
 import dev.centraid.android.kit.StageKey
 import dev.centraid.android.kit.StateColor
 import dev.centraid.android.kit.UndoPill
@@ -185,6 +189,22 @@ private fun rememberSearchPhotoPaths(room: Room): Map<String, String> {
 }
 
 @Composable
+internal fun RoomPlaceholder(room: Room, onTap: (String) -> Unit) {
+    when {
+        room.loading != null -> RowSkeleton()
+        room.failed != null -> {
+            val failed = room.failed!!
+            FailureView(
+                sentence = failed.sentence,
+                remedy = "",
+                onRetry = failed.retry_selector_id.takeIf { it.isNotEmpty() }?.let { id -> { onTap(id) } },
+                retryLabel = failed.retry_label.ifEmpty { KitWords.RETRY },
+            )
+        }
+    }
+}
+
+@Composable
 internal fun RoomView(
     room: Room,
     onTap: (String) -> Unit,
@@ -215,7 +235,7 @@ internal fun RoomView(
         BackHandler(enabled = backSelector != null) { backSelector?.let(onTap) }
 
         when (room.kind) {
-            RoomKind.ROOM_KIND_STAGE -> RoomStageLayout(room, onTap, onChange, onCanvas, modifier)
+            RoomKind.ROOM_KIND_STAGE -> RoomStageLayout(room, onTap, onChange, onCanvas, modifier, onDismissed)
             RoomKind.ROOM_KIND_CHAT -> RoomChatLayout(room, onTap, onChange, modifier)
             RoomKind.ROOM_KIND_DRAWER -> RoomChatDrawer(room, onTap, onChange, onDismissed)
             RoomKind.ROOM_KIND_SHEET -> if (inlineSheet) {
@@ -377,16 +397,7 @@ private fun RoomStandardLayout(
                 .then(if (fullWidthCanvas) Modifier else Modifier.readableColumn()),
         ) {
             when {
-                room.loading != null -> RowSkeleton()
-                room.failed != null -> {
-                    val failed = room.failed!!
-                    FailureView(
-                        sentence = failed.sentence,
-                        remedy = "",
-                        onRetry = failed.retry_selector_id.takeIf { it.isNotEmpty() }?.let { id -> { onTap(id) } },
-                        retryLabel = failed.retry_label.ifEmpty { KitWords.RETRY },
-                    )
-                }
+                room.ready == null -> RoomPlaceholder(room, onTap)
                 else -> {
                     LazyColumn(
                         state = listState,
@@ -554,7 +565,12 @@ private fun RoomStandardLayout(
                 }
                 when {
                     room.selection?.on == true -> RoomSelectionSlot(room.selection!!, onTap)
-                    room.search?.open_ == true -> RoomSearchSlot(room.search!!, onTap, onChange)
+                    room.search?.open_ == true -> RoomSearchSlot(
+                        room.search!!,
+                        onTap,
+                        onChange,
+                        hintsBelow = room.kind == RoomKind.ROOM_KIND_HOME,
+                    )
                     room.foot != null -> RoomFoot(room, onTap)
                     room.action_bar != null -> RoomActionBarSlot(room.action_bar!!, onTap)
                     showBand -> {
@@ -580,9 +596,13 @@ private fun RoomStageLayout(
     onChange: (RoomChange) -> Unit,
     onCanvas: (RoomCanvasEvent) -> Unit,
     modifier: Modifier,
+    onDismissed: () -> Unit,
 ) {
-    val closeSelector = room.header_?.back?.selector_id
-        ?: room.header_?.keys?.firstOrNull()?.selector_id.orEmpty()
+    val closeSelector = room.header_?.back?.selector_id.orEmpty()
+    val close by rememberUpdatedState<() -> Unit> {
+        if (closeSelector.isEmpty()) onDismissed() else onTap(closeSelector)
+    }
+    BackHandler(enabled = appRoomBackSelector(room) == null, onBack = close)
     Box(
         modifier
             .fillMaxSize()
@@ -591,9 +611,10 @@ private fun RoomStageLayout(
                 var drag = 0f
                 detectVerticalDragGestures(
                     onDragEnd = {
-                        if (drag > 120f && closeSelector.isNotEmpty()) onTap(closeSelector)
+                        if (drag > 120f) close()
                         drag = 0f
                     },
+                    onDragCancel = { drag = 0f },
                     onVerticalDrag = { _, delta -> drag += delta },
                 )
             }
@@ -604,6 +625,7 @@ private fun RoomStageLayout(
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            if (room.ready == null) StageScheme(true) { RoomPlaceholder(room, onTap) }
             room.ready?.blocks?.forEach { block ->
                 RoomBlockView(
                     block,
@@ -615,13 +637,17 @@ private fun RoomStageLayout(
             }
         }
         // The photo viewer has its own bar; a second close key would sit on its menu.
-        val viewerBar = room.ready?.blocks.orEmpty().any { it.photo_grid?.viewer?.title?.isNotEmpty() == true }
-        if (closeSelector.isNotEmpty() && !viewerBar) {
+        val viewer = room.ready?.blocks?.firstNotNullOfOrNull { it.photo_grid?.viewer }
+        if (viewer?.title.isNullOrEmpty()) {
             StageKey(
                 iconKey = "X",
                 label = KitWords.DISMISS,
-                onClick = { onTap(closeSelector) },
-                modifier = Modifier.align(Alignment.TopEnd).padding(12.dp).testTag(closeSelector),
+                onClick = close,
+                modifier = Modifier
+                    .align(if (viewer?.slideshow == true) Alignment.TopStart else Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(12.dp)
+                    .testTag(closeSelector.ifEmpty { "stage-dismiss" }),
             )
         }
     }
@@ -715,9 +741,16 @@ internal fun RoomSheetBody(
                 }
             }
         }
-        CompositionLocalProvider(LocalSaveInHeader provides (sheetSave != null)) {
-            room.ready?.blocks?.forEach { block ->
-                RoomBlockView(block, onTap = onTap, onChange = onChange, onCanvas = onCanvas)
+        val scroll = if (blocks.any { it.photo_grid != null || fillsPage(it) }) Modifier else Modifier.verticalScroll(rememberScrollState())
+        Column(
+            Modifier.weight(1f, fill = false).then(scroll),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (room.ready == null) RoomPlaceholder(room, onTap)
+            CompositionLocalProvider(LocalSaveInHeader provides (sheetSave != null)) {
+                blocks.forEach { block ->
+                    RoomBlockView(block, onTap = onTap, onChange = onChange, onCanvas = onCanvas)
+                }
             }
         }
         RoomFoot(room, onTap)
@@ -1168,11 +1201,29 @@ internal fun RoomStatusLineSlot(
 }
 
 @Composable
+internal fun RoomSearchHints(search: RoomSearch) {
+    if (search.feedback.isNotEmpty()) {
+        KitText(search.feedback, KitType.Meta, Surface.meta, Modifier.padding(start = 12.dp).testTag("search-feedback"))
+    }
+    if (search.corrected.isNotEmpty()) {
+        KitText(
+            search.corrected,
+            KitType.Meta,
+            Surface.meta,
+            Modifier
+                .padding(start = 12.dp)
+                .testTag("search-corrected"),
+        )
+    }
+}
+
+@Composable
 internal fun RoomSearchSlot(
     search: RoomSearch,
     onTap: (String) -> Unit,
     onChange: (RoomChange) -> Unit,
     modifier: Modifier = Modifier,
+    hintsBelow: Boolean = false,
 ) {
     val textState = remember(search.selector_id) { RoomTextState(search.term, search.accepted_seq) }
     var term by remember(search.selector_id) { mutableStateOf(search.term) }
@@ -1191,19 +1242,7 @@ internal fun RoomSearchSlot(
             .testTag("room-search"),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        if (search.feedback.isNotEmpty()) {
-            KitText(search.feedback, KitType.Meta, Surface.meta, Modifier.padding(start = 12.dp).testTag("search-feedback"))
-        }
-        if (search.corrected.isNotEmpty()) {
-            KitText(
-                search.corrected,
-                KitType.Meta,
-                Surface.meta,
-                Modifier
-                    .padding(start = 12.dp)
-                    .testTag("search-corrected"),
-            )
-        }
+        if (!hintsBelow) RoomSearchHints(search)
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1250,7 +1289,7 @@ internal fun RoomSearchSlot(
                             .testTag(search.selector_id.ifEmpty { "room-search-field" }),
                     )
                 }
-                if (term.isNotEmpty()) {
+                if (term.isNotEmpty() && search.close_selector_id.isEmpty()) {
                     IconKey("X", KitWords.CLEAR_SEARCH, "search-clear", bordered = false) {
                         term = ""
                         textState.onEdit("")?.let { (text, seq) ->
@@ -1268,6 +1307,7 @@ internal fun RoomSearchSlot(
                 )
             }
         }
+        if (hintsBelow) RoomSearchHints(search)
     }
 }
 

@@ -5,6 +5,8 @@ import dev.centraid.android.kit.StateColor
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -41,33 +43,34 @@ import dev.centraid.design.KitWords
 internal fun VaultDamagedScreen(onRestore: () -> Unit) {
     Column(
         Modifier.fillMaxSize().background(Surface.page).verticalScroll(rememberScrollState()).padding(horizontal = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+        verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
-            Modifier.size(64.dp).background(StateColor.Amber.text.copy(alpha = 0.14f), CircleShape),
+            Modifier.size(64.dp).background(StateColor.Amber.tint, CircleShape),
             contentAlignment = Alignment.Center,
         ) { CentraidIcon("AlertCircle", StateColor.Amber.text, size = 32.dp) }
         Text(
             KitWords.VAULT_DAMAGED_TITLE,
-            modifier = Modifier.semantics { heading() }.testTag("vault-damaged-title"),
+            modifier = Modifier.padding(top = 16.dp).semantics { heading() }.testTag("vault-damaged-title"),
             color = centraidResource(R.color.centraid_text_ink),
             fontSize = TITLE_SP.sp,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.SemiBold,
             textAlign = TextAlign.Center,
         )
         Text(
             KitWords.VAULT_DAMAGED_LINE,
-            modifier = Modifier.testTag("vault-damaged-line"),
+            modifier = Modifier.padding(top = 8.dp).testTag("vault-damaged-line"),
             color = centraidResource(R.color.centraid_text_meta),
             fontSize = tokenSp(R.dimen.centraid_text_row),
             textAlign = TextAlign.Center,
         )
+        Spacer(Modifier.height(16.dp))
         WordsCallout(KitWords.VAULT_DAMAGED_SAFE, StateColor.Amber, testTag = "vault-damaged-safe")
         KitPillButton(
             label = KitWords.VAULT_DAMAGED_RESTORE,
             onPress = onRestore,
-            modifier = Modifier.padding(top = 12.dp),
+            modifier = Modifier.padding(top = 24.dp),
             testTag = "vault-damaged-restore",
         )
     }

@@ -18,6 +18,7 @@ use centraid_api_proto::core_v1 as wire;
 use centraid_search::{Answer as Found, Principal, Search, SearchError, SearchRequest};
 use centraid_vault::Vault;
 use centraid_vault::chat::{StoredAttachment, StoredCard, StoredMessage, ThreadRow};
+use centraid_vault::lookups::MessageNotice;
 
 use super::{RecordingSearch, SearchFailure, corrected_search, filled, settle};
 use crate::error::{CoreError, Result};
@@ -44,23 +45,11 @@ fn row_to_wire(row: ThreadRow) -> wire::ChatThreadRow {
     }
 }
 
-/// A stored refusal word as the plane's reason. The words are the schema's
-/// CHECK list, so a word this does not know is a build that is older than its
-/// file, and it reads as the generic failure rather than as nothing.
 pub(crate) fn refusal_of(word: &str) -> wire::AssistRefusalReason {
-    use wire::AssistRefusalReason as R;
-    match word {
-        "no_tool_fits" => R::NoToolFits,
-        "query_failed" => R::QueryFailed,
-        "unparsable" => R::Unparsable,
-        "model_absent" => R::ModelAbsent,
-        "model_failed" => R::ModelFailed,
-        "vision_absent" => R::VisionAbsent,
-        "attachment_unsupported" => R::AttachmentUnsupported,
-        "attachment_unreadable" => R::AttachmentUnreadable,
-        "attachment_too_large" => R::AttachmentTooLarge,
-        _ => R::Unspecified,
-    }
+    centraid_vault::lookups::MessageRefusal::parse(word).map_or(
+        wire::AssistRefusalReason::Unspecified,
+        crate::assist::store::wire_reason,
+    )
 }
 
 /// A stored outcome word as the wire's. The words are the schema's CHECK list (a proposal's five
@@ -95,9 +84,12 @@ fn message_to_wire(message: StoredMessage) -> wire::ChatStoredMessage {
             .map_or(wire::AssistRefusalReason::Unspecified, refusal_of) as i32,
         notices: message
             .notice
-            .iter()
-            .filter(|word| word.as_str() == "doc_truncated")
-            .map(|_| wire::AssistNotice::DocTruncated as i32)
+            .as_deref()
+            .and_then(MessageNotice::parse)
+            .into_iter()
+            .map(|notice| match notice {
+                MessageNotice::DocTruncated => wire::AssistNotice::DocTruncated as i32,
+            })
             .collect(),
         cards: message.cards.into_iter().map(card_to_wire).collect(),
         attachments: message
@@ -284,17 +276,11 @@ mod tests {
 
     #[test]
     fn every_refusal_word_the_schema_allows_has_a_reason() {
-        for word in [
-            "no_tool_fits",
-            "query_failed",
-            "unparsable",
-            "model_absent",
-            "model_failed",
-            "vision_absent",
-            "attachment_unsupported",
-            "attachment_unreadable",
-            "attachment_too_large",
-        ] {
+        for word in centraid_vault::lookups::MessageRefusal::CODES {
+            assert_eq!(
+                crate::assist::store::refusal_word(refusal_of(word)),
+                Some(word)
+            );
             assert_ne!(
                 refusal_of(word),
                 wire::AssistRefusalReason::Unspecified,

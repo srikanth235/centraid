@@ -66,33 +66,9 @@ use crate::commands::{
 use crate::error::Result;
 use crate::model::{Kind, Rel, fold_label};
 
-/// What the bytes are, as the library draws them: the `photo_form` lookup's rows, held equal to
-/// the table by `tests/lookups.rs`. Whether a value is one is the table's (the column's key); this
-/// is only how a media type reads.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Form {
-    /// A still picture.
-    Photo,
-    /// A film.
-    Video,
-    /// A page scanned or photographed as a document.
-    Scan,
-}
+pub use crate::lookups::PhotoForm as Form;
 
 impl Form {
-    /// Every form, in the order of the lookup's codes.
-    pub const ALL: [Self; 3] = [Self::Photo, Self::Scan, Self::Video];
-
-    /// The `photo_form.code`.
-    #[must_use]
-    pub const fn code(self) -> &'static str {
-        match self {
-            Self::Photo => "photo",
-            Self::Video => "video",
-            Self::Scan => "scan",
-        }
-    }
-
     /// What a media type is shown as; `None` for what is not a picture at all (sound is a
     /// document).
     #[must_use]
@@ -359,8 +335,8 @@ fn add(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let form = input
         .form
         .as_deref()
-        .or_else(|| Form::of(&input.media_type).map(Form::code))
-        .unwrap_or_else(|| Form::Scan.code());
+        .or_else(|| Form::of(&input.media_type).map(Form::as_str))
+        .unwrap_or_else(|| Form::Scan.as_str());
     let exif = input
         .exif
         .filter(Json::is_object)
@@ -979,7 +955,7 @@ fn roll_shape(
     let form = Form::of(media_type).ok_or_else(|| "sound is kept in Docs".to_owned())?;
     fields
         .entry("form")
-        .or_insert_with(|| Json::String(form.code().to_owned()));
+        .or_insert_with(|| Json::String(form.as_str().to_owned()));
     if let Some(size) = fields.remove("motion_size").and_then(|size| size.as_i64())
         && let Some(hash) = fields.get("motion_blob").and_then(Json::as_str)
     {

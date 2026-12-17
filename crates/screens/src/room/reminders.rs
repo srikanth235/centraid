@@ -1,6 +1,7 @@
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::{entity as entity_reads, reminders as reads};
 use centraid_domain::read::Args;
+use centraid_vault::lookups::ListColor;
 use serde_json::{Map, Value, json};
 
 use super::blocks::{self, Confirm, glyph};
@@ -2087,20 +2088,27 @@ impl RoomScreen for NewSectionForm {
     }
 }
 
-/// The list colours the ListStyle board offers, in its order.
 /// A word the catalogue spells for a locale.
 pub(super) type Word = fn(Locale) -> String;
 
-pub(super) const LIST_COLORS: [(&str, Word); 8] = [
-    ("blue", words::color_blue),
-    ("mustard", words::color_mustard),
-    ("violet", words::color_violet),
-    ("petrol", words::color_petrol),
-    ("indigo", words::color_indigo),
-    ("graphite", words::color_graphite),
-    ("raspberry", words::color_raspberry),
-    ("orchid", words::color_orchid),
-];
+pub(super) fn color_options(selected: &str) -> Vec<wire::RoomOption> {
+    ListColor::ALL
+        .into_iter()
+        .map(|color| {
+            let label = match color {
+                ListColor::Blue => words::color_blue(EN),
+                ListColor::Mustard => words::color_mustard(EN),
+                ListColor::Violet => words::color_violet(EN),
+                ListColor::Petrol => words::color_petrol(EN),
+                ListColor::Indigo => words::color_indigo(EN),
+                ListColor::Graphite => words::color_graphite(EN),
+                ListColor::Raspberry => words::color_raspberry(EN),
+                ListColor::Orchid => words::color_orchid(EN),
+            };
+            blocks::option(color.as_str(), &label, selected == color.as_str())
+        })
+        .collect()
+}
 
 /// The list icons the ListStyle board offers, in its order.
 pub(super) const LIST_ICONS: [(&str, Word); 31] = [
@@ -2224,7 +2232,7 @@ impl ListStyleForm {
             text("glyph").clone_into(&mut self.mark);
             self.drafted = true;
         }
-        if !LIST_COLORS.iter().any(|(key, _)| *key == self.color) {
+        if ListColor::parse(&self.color).is_none() {
             "blue".clone_into(&mut self.color);
         }
         Ok(())
@@ -2297,10 +2305,7 @@ impl RoomScreen for ListStyleForm {
             "color",
             &words::field_color(EN),
             wire::RoomChoiceStyle::Swatches,
-            LIST_COLORS
-                .iter()
-                .map(|(key, label)| blocks::option(key, &label(EN), self.color == *key))
-                .collect(),
+            color_options(&self.color),
         );
         let mut icons = vec![blocks::option(
             "",

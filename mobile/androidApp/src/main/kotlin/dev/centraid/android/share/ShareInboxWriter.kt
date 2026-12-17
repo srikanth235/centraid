@@ -91,12 +91,14 @@ internal object ShareInboxWriter {
         mime: String = "",
         receivedAtMs: Long = System.currentTimeMillis(),
         uuid: String = newUuidV7(receivedAtMs),
+        maxBytes: Long = MAX_FILE_BYTES,
     ): File {
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        require(bytes.size <= MAX_TEXT_BYTES && bytes.size <= maxBytes) { "shared text is too large" }
         val type = classifyText(text)
         val effectiveMime = mime.ifBlank {
             if (type == TYPE_URL) "text/uri-list" else "text/plain"
         }
-        require(text.toByteArray(Charsets.UTF_8).size <= MAX_TEXT_BYTES) { "shared text is too large" }
         return writeItem(
             inboxDir = inboxDir,
             uuid = uuid,
@@ -106,7 +108,7 @@ internal object ShareInboxWriter {
             fromApp = fromApp,
             receivedAtMs = receivedAtMs,
         ) { out ->
-            out.write(text.toByteArray(Charsets.UTF_8))
+            out.write(bytes)
         }
     }
 

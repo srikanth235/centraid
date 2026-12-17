@@ -115,8 +115,7 @@ enum Command {
         #[arg(long, requires = "check")]
         render: bool,
     },
-    /// Write the lists the gateway and the phone must agree on (#1191, L1): the `edge_shape` seed
-    /// the vault's trigger test holds against, generated from the schema. `--check` compares.
+    /// Generate vault lookups, the edge fixture and palette keys from SQL and design tokens.
     Lists {
         /// Compare instead of write.
         #[arg(long)]

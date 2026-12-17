@@ -1,12 +1,8 @@
-//! The founded file's vocabularies (#1214): the lookup tables are fixed (K2), every Rust enum that
-//! mirrors one equals its rows (K3), and a vault is founded with its index file beside it (K1).
-
 use crate::common;
 
 use std::collections::BTreeSet;
 
 use centraid_vault::lookups::{LOOKUP_TABLES, REFUSAL};
-use centraid_vault::model::{Kind, Rel};
 
 fn words(scratch: &common::Scratch, sql: &str) -> BTreeSet<String> {
     scratch
@@ -113,60 +109,6 @@ fn nothing_writes_a_lookup_table_after_founding() {
         }
     }
 }
-
-// ---------------------------------------------------------------------------------------------
-// K3: every enum that mirrors a lookup equals its rows
-// ---------------------------------------------------------------------------------------------
-
-#[test]
-fn kind_is_the_entity_kind_lookup_and_its_attributes() {
-    let scratch = common::Scratch::empty("lookups_kind").expect("a vault");
-    assert_eq!(
-        words(&scratch, "SELECT code FROM entity_kind"),
-        rust_words(Kind::ALL.map(Kind::as_str))
-    );
-    assert_eq!(
-        words(&scratch, "SELECT code FROM entity_kind WHERE linkable = 1"),
-        rust_words(Kind::LINK_ENDS.map(Kind::as_str)),
-        "`link_end` is `entity_kind.linkable`"
-    );
-    assert_eq!(
-        words(&scratch, "SELECT code FROM concept_kind"),
-        rust_words(Kind::CONCEPTS.map(Kind::as_str))
-    );
-    assert_eq!(
-        words(
-            &scratch,
-            "SELECT code FROM vocab WHERE domain = 'container_kind'"
-        ),
-        rust_words(Kind::CONTAINERS.map(Kind::as_str))
-    );
-}
-
-#[test]
-fn rel_is_the_set_of_relations_edge_shape_holds() {
-    let scratch = common::Scratch::empty("lookups_rel").expect("a vault");
-    assert_eq!(
-        words(&scratch, "SELECT DISTINCT rel FROM edge_shape"),
-        rust_words(Rel::ALL.map(Rel::as_str))
-    );
-}
-
-#[test]
-fn a_photo_form_is_the_photo_form_lookup() {
-    let scratch = common::Scratch::empty("lookups_photo_form").expect("a vault");
-    assert_eq!(
-        words(
-            &scratch,
-            "SELECT code FROM vocab WHERE domain = 'photo_form'"
-        ),
-        rust_words(centraid_vault::commands::photo::Form::ALL.map(|form| form.code()))
-    );
-}
-
-// ---------------------------------------------------------------------------------------------
-// K1: a vault is founded with its index file
-// ---------------------------------------------------------------------------------------------
 
 #[test]
 fn a_founded_vault_has_its_index_file_attached_and_its_tables_are_not_the_vaults() {

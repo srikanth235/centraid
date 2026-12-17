@@ -260,11 +260,8 @@ pub fn reminders_held(connection: &Connection, id: &str) -> Result<Vec<i64>> {
 /// The vocabulary of `event.timing`, held equal to the CHECK by a test.
 pub const TIMINGS: [Semantics; 3] = [Semantics::Zoned, Semantics::Floating, Semantics::AllDay];
 
-/// The vocabulary of `event.status`, held equal to the CHECK by a test.
-pub const STATUSES: [&str; 3] = ["confirmed", "tentative", "cancelled"];
-
-/// The vocabulary of `event_guest.status`, held equal to the CHECK by a test.
-pub const ANSWERS: [&str; 4] = ["needs-action", "accepted", "declined", "tentative"];
-
-/// The vocabulary of `event_guest.role`, held equal to the CHECK by a test.
-pub const ROLES: [&str; 3] = ["required", "optional", "non-participant"];
+pub const STATUSES: [&str; crate::lookups::EventStatus::ALL.len()] =
+    crate::lookups::EventStatus::CODES;
+pub const ROLES: [&str; crate::lookups::GuestRole::ALL.len()] = crate::lookups::GuestRole::CODES;
+pub const ANSWERS: [&str; crate::lookups::GuestStatus::ALL.len()] =
+    crate::lookups::GuestStatus::CODES;

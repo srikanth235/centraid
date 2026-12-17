@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::mint_uuid_v7;
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::people as reads;
 use centraid_domain::apps::{chat as chat_reads, entity as entity_reads};
 use centraid_domain::read::{Args, Read};
-use rand::RngCore as _;
 use serde_json::{Map, Value, json};
 
 use super::blocks::{self, Confirm, glyph};
@@ -226,39 +226,6 @@ pub fn registry() -> Registry {
             }
             None
         }))
-}
-
-fn mint_uuid_v7(now_ms: i64) -> String {
-    let mut bytes = [0u8; 16];
-    let ts = u64::try_from(now_ms.max(0)).unwrap_or(0);
-    bytes[0] = ((ts >> 40) & 0xff) as u8;
-    bytes[1] = ((ts >> 32) & 0xff) as u8;
-    bytes[2] = ((ts >> 24) & 0xff) as u8;
-    bytes[3] = ((ts >> 16) & 0xff) as u8;
-    bytes[4] = ((ts >> 8) & 0xff) as u8;
-    bytes[5] = (ts & 0xff) as u8;
-    rand::rng().fill_bytes(&mut bytes[6..]);
-    bytes[6] = (bytes[6] & 0x0f) | 0x70;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    format!(
-        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-        bytes[0],
-        bytes[1],
-        bytes[2],
-        bytes[3],
-        bytes[4],
-        bytes[5],
-        bytes[6],
-        bytes[7],
-        bytes[8],
-        bytes[9],
-        bytes[10],
-        bytes[11],
-        bytes[12],
-        bytes[13],
-        bytes[14],
-        bytes[15],
-    )
 }
 
 fn draft_key_for(door: &dyn Door, kind: &str) -> Option<String> {
@@ -1706,10 +1673,11 @@ fn fact_kind(kind: &str) -> wire::RoomFactKind {
 }
 
 fn date_kind_label(kind: &str) -> String {
-    match kind {
-        "birthday" => words::date_birthday(EN),
-        "anniversary" => words::date_anniversary(EN),
-        _ => words::date_other(EN),
+    use centraid_vault::lookups::PersonDateKind;
+    match PersonDateKind::parse(kind) {
+        Some(PersonDateKind::Birthday) => words::date_birthday(EN),
+        Some(PersonDateKind::Anniversary) => words::date_anniversary(EN),
+        Some(PersonDateKind::Other) | None => words::date_other(EN),
     }
 }
 
@@ -3456,7 +3424,7 @@ impl RoomScreen for PersonForm {
         let mut date_groups = Vec::new();
         for dt in &self.dates {
             let slot = dt.slot;
-            let kind_opts = ["birthday", "anniversary", "other"]
+            let kind_opts = centraid_vault::lookups::PersonDateKind::CODES
                 .into_iter()
                 .map(|k| blocks::option(k, &date_kind_label(k), dt.kind == k))
                 .collect();

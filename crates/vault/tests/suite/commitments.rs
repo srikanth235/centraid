@@ -10,7 +10,7 @@
 //! | no sealed value reaches any index, word list, derived blob, revision, notification or disk file | `locker_plaintext_gate.rs`, `locker_search.rs`, `index_past.rs` |
 //! | no blob an earlier version names is collected while its entity lives | `blob_release.rs` (`earlier_bytes_are_kept_while_the_entity_lives_and_a_purge_frees_them`) |
 //! | no CHECK or trigger names a value that lives in a lookup table | `no_check_or_trigger_names_a_value_a_lookup_table_holds` |
-//! | the lookup seeds equal every Rust enum that mirrors them | `lookups.rs` and `the_lookup_seeds_equal_the_rust_lists_that_mirror_them` |
+//! | the reminder, follow, palette and Locker declarations agree with the seed | `the_lookup_seeds_equal_the_rust_lists_that_mirror_them` |
 //! | every blob column is a `revision_blob` slot, `OMITTED`, or in `RENTERS` | `every_blob_column_is_a_slot_or_omitted_and_has_a_renter` (and `history.rs`, `blob_release.rs`) |
 //! | every text column is findable, sealed or argued out | `every_text_column_is_findable_sealed_or_argued_out` (`TEXT`) |
 //!
@@ -626,8 +626,6 @@ fn words(w: &World, sql: &str) -> BTreeSet<String> {
     w.strings(sql, &[]).into_iter().collect()
 }
 
-/// `lookups.rs` holds the kinds, concepts, containers, relations, photo forms and label colours.
-/// What it does not: the alerts' target kinds, and the followed stores the engine has a map for.
 #[test]
 fn the_lookup_seeds_equal_the_rust_lists_that_mirror_them() {
     let w = World::new("commit_mirrors");

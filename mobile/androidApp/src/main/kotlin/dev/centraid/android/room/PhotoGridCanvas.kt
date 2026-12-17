@@ -5,7 +5,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,8 +19,10 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -37,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.saveable.SaveableStateHolder
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +56,12 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import kotlin.math.abs
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalConfiguration
@@ -106,6 +116,14 @@ import kotlinx.coroutines.flow.map
 private val GRID_GAP = 2.dp
 private const val PHOTO_DISMISS_PULL_PX = 300f
 private const val PHOTO_TILE_MAX_DIMENSION = 512
+
+internal suspend fun RoomPhotoViewer.runSlideshow(pageTo: (Int) -> Unit) {
+    if (!slideshow || slideshow_interval_ms <= 0 || count < 2) return
+    while (currentCoroutineContext().isActive) {
+        delay(slideshow_interval_ms.toLong())
+        pageTo((index + 1) % count)
+    }
+}
 
 internal fun thumbnailRows(first: Int?, last: Int?, size: Int): IntRange {
     if (first == null || last == null || size == 0) return IntRange.EMPTY
@@ -747,6 +765,16 @@ private fun PhotoViewerCanvas(
         }
     }
 
+    if (viewer.slideshow && viewer.count > 1) {
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        val advance by rememberUpdatedState(pageTo)
+        LaunchedEffect(lifecycle, viewerSelectorId, viewer.index, viewer.count, viewer.slideshow_interval_ms) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                viewer.runSlideshow { advance(it) }
+            }
+        }
+    }
+
     val toggleDetails: () -> Unit = { viewer.current?.let { onTap(it.selector_id) } }
 
     // The details are read on the page's own ground, so the black stage never sits behind them.
@@ -780,19 +808,18 @@ private fun PhotoViewerCanvas(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (viewer.slideshow) {
-            Row(
+            Box(
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .statusBarsPadding()
+                    .padding(horizontal = KitGeometry.GUTTER, vertical = 12.dp)
+                    .heightIn(min = KitGeometry.ROW_MIN),
+                contentAlignment = Alignment.Center,
             ) {
                 if (viewer.count > 0) {
                     KitText("${viewer.index + 1} / ${viewer.count}", KitType.Meta, Color.White)
-                } else {
-                    Spacer(Modifier.width(1.dp))
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.align(Alignment.CenterEnd), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (viewer.index > 0) {
                         StageKey("ChevronLeft", KitWords.PHOTO_PREVIOUS, onClick = { pageTo(viewer.index - 1) })
                     }
@@ -886,13 +913,13 @@ private fun PhotoViewerCanvas(
                         },
                     )
                 }
-                .pointerInput(viewerSelectorId, viewer.index) {
-                    detectTransformGestures { _, panChange, zoomChange, _ ->
-                        val nextScale = (scale * zoomChange).coerceIn(1f, 4f)
-                        scale = nextScale
-                        pan = if (nextScale > 1.02f) pan + panChange else Offset.Zero
-                    }
-                }
+                .transformable(
+                    state = rememberTransformableState { zoomChange, panChange, _ ->
+                        scale = (scale * zoomChange).coerceIn(1f, 4f)
+                        pan = if (scale > 1.02f) pan + panChange else Offset.Zero
+                    },
+                    canPan = { scale > 1.02f },
+                )
                 .pointerInput(viewerSelectorId, viewer.index, viewer.count) {
                     var dragX = 0f
                     detectHorizontalDragGestures(
@@ -907,18 +934,19 @@ private fun PhotoViewerCanvas(
                         onHorizontalDrag = { _, delta -> dragX += delta },
                     )
                 }
-                .pointerInput(viewerSelectorId, detailsOpen, viewer.info != null) {
+                .pointerInput(viewerSelectorId, detailsOpen, viewer.info != null, viewer.slideshow) {
+                    if (viewer.slideshow) return@pointerInput
                     var dragY = 0f
                     detectVerticalDragGestures(
                         onDragStart = { dragY = 0f },
                         onDragEnd = {
                             val pulled = pull
                             pull = 0f
-                            if (!viewer.slideshow && viewer.info != null) {
+                            if (viewer.info != null) {
                                 if (dragY < -70f && !detailsOpen) toggleDetails()
                                 else if (dragY > 70f && detailsOpen) toggleDetails()
                             }
-                            if (pulled > PHOTO_DISMISS_PULL_PX && !detailsOpen && !viewer.slideshow &&
+                            if (pulled > PHOTO_DISMISS_PULL_PX && !detailsOpen &&
                                 viewer.close_selector_id.isNotEmpty() && scale <= 1.02f
                             ) {
                                 onTap(viewer.close_selector_id)
@@ -928,7 +956,7 @@ private fun PhotoViewerCanvas(
                         onDragCancel = { pull = 0f },
                         onVerticalDrag = { _, delta ->
                             dragY += delta
-                            if (!viewer.slideshow && !detailsOpen && scale <= 1.02f) pull = dragY.coerceAtLeast(0f)
+                            if (!detailsOpen && scale <= 1.02f) pull = dragY.coerceAtLeast(0f)
                         },
                     )
                 }
@@ -1057,6 +1085,7 @@ private fun PhotoViewerToolbar(verbs: List<RoomPhotoVerb>, onTap: (String) -> Un
 private fun ToolbarKey(verb: RoomPhotoVerb, onTap: (String) -> Unit, modifier: Modifier = Modifier) {
     val action = verb.action ?: return
     val tint = when {
+        !action.enabled -> centraidColor("textDisabled")
         action.destructive -> StateColor.Red.text
         verb.on -> appAccent("photos").text
         else -> Surface.ink
@@ -1065,7 +1094,7 @@ private fun ToolbarKey(verb: RoomPhotoVerb, onTap: (String) -> Unit, modifier: M
         modifier
             .size(52.dp)
             .clip(CircleShape)
-            .clickable { onTap(action.selector_id) }
+            .clickable(enabled = action.enabled) { onTap(action.selector_id) }
             .semantics {
                 contentDescription = action.label
                 selected = verb.on

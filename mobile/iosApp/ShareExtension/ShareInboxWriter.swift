@@ -53,6 +53,7 @@ struct ShareInboxWriter: Sendable {
         let uuid: String
         let directory: URL
         let manifest: Manifest
+        let payloadBytes: Int64
     }
 
     enum Failure: Error, Equatable, Sendable {
@@ -65,8 +66,17 @@ struct ShareInboxWriter: Sendable {
 
     let inboxDirectory: URL
 
-    init(inboxDirectory: URL) {
+    private(set) var remainingBytes: Int64
+    private(set) var savedCount = 0
+
+    init(inboxDirectory: URL, byteLimit: Int64 = ShareInboxWriter.maxFileBytes) {
         self.inboxDirectory = inboxDirectory
+        self.remainingBytes = min(max(byteLimit, 0), Self.maxFileBytes)
+    }
+
+    mutating func record(_ item: WrittenItem) {
+        remainingBytes -= item.payloadBytes
+        savedCount += 1
     }
 
     static func inboxDirectoryURL(fileManager: FileManager = .default) -> URL? {
@@ -186,7 +196,7 @@ struct ShareInboxWriter: Sendable {
     ) throws -> WrittenItem {
         guard !data.isEmpty else { throw Failure.emptyPayload }
         let limit: Int64 = kind == .file ? Self.maxFileBytes : Int64(Self.maxTextBytes)
-        guard Int64(data.count) <= limit else { throw Failure.payloadTooLarge }
+        guard Int64(data.count) <= min(remainingBytes, limit) else { throw Failure.payloadTooLarge }
         let manifest = Manifest(
             type: kind,
             utiOrMime: utiOrMime,
@@ -215,6 +225,7 @@ struct ShareInboxWriter: Sendable {
         guard maxBytes >= 0, maxBytes <= Self.maxFileBytes else {
             throw Failure.payloadTooLarge
         }
+        let maxBytes = min(maxBytes, remainingBytes)
         let sourceSize = try fileSize(at: sourceURL)
         guard sourceSize <= maxBytes else {
             throw Failure.payloadTooLarge
@@ -290,6 +301,8 @@ struct ShareInboxWriter: Sendable {
             do {
                 let payloadURL = stagingDir.appendingPathComponent(Self.payloadFileName, isDirectory: false)
                 try writePayload(payloadURL)
+                let payloadBytes = try fileSize(at: payloadURL)
+                guard payloadBytes <= remainingBytes else { throw Failure.payloadTooLarge }
                 excludeFromBackup(payloadURL)
 
                 let encoder = JSONEncoder()
@@ -307,7 +320,7 @@ struct ShareInboxWriter: Sendable {
                     try fileManager.removeItem(at: finalDir)
                 }
                 try fileManager.moveItem(at: stagingDir, to: finalDir)
-                return WrittenItem(uuid: cleanUUID, directory: finalDir, manifest: manifest)
+                return WrittenItem(uuid: cleanUUID, directory: finalDir, manifest: manifest, payloadBytes: payloadBytes)
             } catch {
                 try? fileManager.removeItem(at: stagingDir)
                 throw error

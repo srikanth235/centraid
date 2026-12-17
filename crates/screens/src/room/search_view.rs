@@ -594,10 +594,7 @@ pub(super) fn decorate(
 }
 
 pub(super) fn is_container(kind: &str) -> bool {
-    matches!(
-        kind,
-        "notebook" | "folder" | "album" | "calendar" | "task_list" | "list" | "account"
-    )
+    kind == "account" || centraid_vault::lookups::CONTAINER_KIND.contains(&kind)
 }
 
 pub(super) fn unavailable() -> String {

@@ -63,3 +63,28 @@ pub use rooms::{Move, Refusal, Rooms, Shown};
 pub use screen::{Build, Event, Input, Nav, Outcome, Registry, RoomScreen, Status};
 pub use selector::{Act, Handler, HandlerMap, RoomError, Sel};
 pub use ui::{Place, Scroll, Ui};
+
+fn mint_uuid_v7(now_ms: i64) -> String {
+    use rand::RngCore as _;
+    let mut bytes = [0u8; 16];
+    bytes[..6].copy_from_slice(&now_ms.max(0).to_be_bytes()[2..]);
+    rand::rng().fill_bytes(&mut bytes[6..]);
+    bytes[6] = (bytes[6] & 0x0f) | 0x70;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    centraid_vault::id::format_id_bytes(&bytes).expect("a sixteen-byte UUID")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mint_uuid_v7;
+
+    #[test]
+    fn room_ids_carry_the_supplied_time_and_uuid_version() {
+        for ms in [-1_i64, 0, 1_795_687_200_000] {
+            let id = centraid_vault::id::parse_id_bytes(&mint_uuid_v7(ms)).unwrap();
+            assert_eq!(id[..6], ms.max(0).to_be_bytes()[2..]);
+            assert_eq!(id[6] >> 4, 7);
+            assert_eq!(id[8] >> 6, 2);
+        }
+    }
+}

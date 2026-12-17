@@ -216,8 +216,8 @@ enum PhotoGridMath {
         return (current + 1) % count
     }
 
-    static func slideshowTaskID(enabled: Bool, index: UInt32) -> String {
-        "\(enabled)-\(index)"
+    static func slideshowTaskID(_ viewer: Centraid_Core_V1_RoomPhotoViewer) -> String {
+        "\(viewer.tileSelectorID)-\(viewer.index)-\(viewer.count)-\(viewer.slideshow)-\(viewer.slideshowIntervalMs)"
     }
 
     static func unresolvedPhotoReferences(_ references: [String], resolved: Set<String>) -> [String] {
@@ -737,6 +737,8 @@ private struct PhotoViewerView: View {
     @State private var chromeHidden = false
     @State private var video: PhotoVideoModel?
 
+    @State private var slideshowPaused = false
+
     private var currentRef: String {
         viewer.hasCurrent && viewer.current.hasThumb ? viewer.current.thumb.ref : ""
     }
@@ -819,11 +821,15 @@ private struct PhotoViewerView: View {
             .onDisappear { releaseVideo() }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
                 video?.pause()
+                slideshowPaused = true
             }
-            .task(id: PhotoGridMath.slideshowTaskID(enabled: viewer.slideshow, index: viewer.index)) {
-                guard viewer.slideshow, viewer.count > 1 else { return }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                slideshowPaused = false
+            }
+            .task(id: slideshowPaused ? nil : PhotoGridMath.slideshowTaskID(viewer)) {
+                guard viewer.slideshow, viewer.slideshowIntervalMs > 0, !slideshowPaused, viewer.count > 1 else { return }
                 while !Task.isCancelled {
-                    try? await slideshowSleep(.seconds(4))
+                    try? await slideshowSleep(.milliseconds(Int64(viewer.slideshowIntervalMs)))
                     if Task.isCancelled { break }
                     if let next = PhotoGridMath.slideshowNextIndex(current: viewer.index, count: viewer.count) {
                         emitPage(next)
@@ -1091,11 +1097,17 @@ private struct PhotoViewerView: View {
             ? StateColor.red.text
             : (verb.on ? AppAccent("photos").text : Surface.ink)
         return Button { callbacks.tap(verb.action.selectorID) } label: {
-            CentraidIconView(iconKey: verb.action.icon, tint: tint, size: 22, solid: verb.on && verb.action.icon == "Star")
+            CentraidIconView(
+                iconKey: verb.action.icon,
+                tint: verb.action.enabled ? tint : Theme.color("textDisabled", scheme),
+                size: 22,
+                solid: verb.on && verb.action.icon == "Star"
+            )
                 .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .disabled(!verb.action.enabled)
         .accessibilityLabel(verb.action.label)
         .accessibilityAddTraits(verb.on ? .isSelected : [])
         .accessibilityIdentifier(verb.action.selectorID)

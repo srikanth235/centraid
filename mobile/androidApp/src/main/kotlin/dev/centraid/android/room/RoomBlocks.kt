@@ -55,6 +55,8 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.LinkAnnotation
@@ -296,7 +298,7 @@ internal fun RoomMarkView(
         }
         mark.initials != null -> {
             val initials = mark.initials!!
-            val hue = if (initials.hue_key.isEmpty()) null else hueColor(initials.hue_key)
+            val hue = if (initials.hue_key.isEmpty()) null else hueColor(initials.hue_key, initials = true)
             val ground = hue?.copy(alpha = 0.16f) ?: if (initials.round) Surface.border else Surface.tile
             val appInk = if (initials.hue_key.removePrefix("app.") in APP_IDS) dev.centraid.android.kit.appAccent(initials.hue_key.removePrefix("app.")).text else null
             val letter = appInk ?: hue ?: if (initials.round) Surface.body else Color.White
@@ -319,6 +321,9 @@ internal fun RoomMarkView(
                     maxLines = 1,
                 )
             }
+        }
+        mark.dot != null -> Box(modifier.size(size).testTag("room-dot"), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(12.dp).background(hueColor(mark.dot!!.hue_key), CircleShape))
         }
         mark.check != null -> RoomCheckView(mark.check!!, onTap, modifier, description)
     }
@@ -343,11 +348,18 @@ private fun RoomCheckView(
             .semantics {
                 role = Role.Checkbox
                 if (description.isNotEmpty()) contentDescription = description
-                stateDescription = when (check.state) {
-                    RoomCheckState.ROOM_CHECK_STATE_ON -> "Completed"
-                    RoomCheckState.ROOM_CHECK_STATE_MIXED -> "Partially completed"
-                    RoomCheckState.ROOM_CHECK_STATE_PARTIAL -> "Partially completed"
-                    else -> "Not completed"
+                val state = when (check.state) {
+                    RoomCheckState.ROOM_CHECK_STATE_ON -> ToggleableState.On
+                    RoomCheckState.ROOM_CHECK_STATE_MIXED, RoomCheckState.ROOM_CHECK_STATE_PARTIAL -> ToggleableState.Indeterminate
+                    else -> ToggleableState.Off
+                }
+                toggleableState = state
+                if (!check.square) {
+                    stateDescription = when (state) {
+                        ToggleableState.On -> "Completed"
+                        ToggleableState.Indeterminate -> "Partially completed"
+                        ToggleableState.Off -> "Not completed"
+                    }
                 }
             },
         contentAlignment = Alignment.Center,
@@ -675,6 +687,7 @@ internal fun RoomRowBlock(
     chevron: Boolean = false,
     lift: RowLift? = null,
 ) {
+    var submenu by remember(row.menu) { mutableStateOf<RoomMenuItem?>(null) }
     val swipeActions = buildList {
         row.swipe_before.forEachIndexed { index, swipe ->
             add(
@@ -703,11 +716,15 @@ internal fun RoomRowBlock(
             section.items.filterNot { item -> any { it.label == item.label } }.forEach { item ->
                 add(
                     KitRowAction(
-                        id = item.selector_id,
+                        id = item.selector_id.ifEmpty { item.label },
                         label = item.label,
                         tone = if (item.destructive) KitRowAction.Tone.Red else KitRowAction.Tone.Neutral,
                         menuOnly = true,
-                        onPress = { if (item.enabled) onTap(item.selector_id) },
+                        enabled = item.enabled,
+                        opensSubmenu = item.submenu.isNotEmpty(),
+                        onPress = {
+                            if (item.submenu.isNotEmpty()) submenu = item else onTap(item.selector_id)
+                        },
                     ),
                 )
             }
@@ -752,6 +769,7 @@ internal fun RoomRowBlock(
                 trailingFigure = row.trailing_figure,
                 trailingTone = row.trailing_tone,
                 chips = row.chips,
+                chipsInline = row.chips_inline,
                 dimmed = row.dimmed,
                 destructive = row.destructive,
                 adds = row.add,
@@ -855,13 +873,24 @@ internal fun RoomRowBlock(
     }
     CompositionLocalProvider(LocalRowGround provides (ground ?: LocalRowGround.current)) {
         if (swipeActions.isNotEmpty()) {
-            KitSwipeRow(
-                actions = swipeActions,
-                onTap = tap,
-                modifier = modifier.fillMaxWidth(),
-                lift = lift,
-                content = withInline,
-            )
+            Box(modifier.fillMaxWidth()) {
+                KitSwipeRow(
+                    actions = swipeActions,
+                    onTap = tap,
+                    modifier = Modifier.fillMaxWidth(),
+                    lift = lift,
+                    content = withInline,
+                )
+                submenu?.let { parent ->
+                    RoomDropdownMenu(
+                        menu = row.menu!!,
+                        expanded = true,
+                        onDismiss = { submenu = null },
+                        initialSubmenu = parent,
+                        onTap = { id -> submenu = null; onTap(id) },
+                    )
+                }
+            }
         } else {
             Box(modifier.fillMaxWidth()) { withInline() }
         }
@@ -1165,29 +1194,6 @@ internal fun RoomChoiceBlock(
             KitText(choice.label, KitType.Meta, Surface.meta)
         }
         when (choice.style) {
-            RoomChoiceStyle.ROOM_CHOICE_STYLE_SWATCHES, RoomChoiceStyle.ROOM_CHOICE_STYLE_GLYPHS -> {
-                val colours = choice.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_SWATCHES
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    choice.options.forEach { option ->
-                        Box(
-                            Modifier
-                                .size(KitGeometry.ROW_MIN)
-                                .clip(CircleShape)
-                                .border(2.dp, if (option.selected) Surface.ink else Color.Transparent, CircleShape)
-                                .selectable(selected = option.selected, role = Role.RadioButton) { pick(option.id) }
-                                .semantics { contentDescription = option.label }
-                                .testTag("${choice.selector_id}-${option.id}"),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            when {
-                                colours -> Box(Modifier.size(32.dp).clip(CircleShape).background(hueColor(option.id)))
-                                option.id.isEmpty() -> KitText(option.label, KitType.Badge, Surface.meta, maxLines = 1)
-                                else -> CentraidIcon(option.id, tint = Surface.ink, size = 20.dp)
-                            }
-                        }
-                    }
-                }
-            }
             RoomChoiceStyle.ROOM_CHOICE_STYLE_SEGMENTED -> {
                 val selected = choice.options.firstOrNull { it.selected }?.id.orEmpty()
                 if (rememberLargestText()) {
@@ -1777,7 +1783,7 @@ internal fun RoomMediaBlock(
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val ratio = (media.aspect_milli.takeIf { it > 0 } ?: 1500) / 1000f
+    val ratio = if (media.aspect_milli > 0) media.aspect_milli / 1000f else 16f / 9f
     val path = rememberResolvedPath(media.thumb?.ref)
     val docPreview = rememberDocPreview(media.thumb)
     val icon = when (media.kind) {
@@ -2212,9 +2218,10 @@ internal fun RoomDropdownMenu(
     menu: RoomMenu,
     expanded: Boolean,
     onDismiss: () -> Unit,
+    initialSubmenu: RoomMenuItem? = null,
     onTap: (String) -> Unit,
 ) {
-    var activeSubmenu by remember(expanded) { mutableStateOf<RoomMenuItem?>(null) }
+    var activeSubmenu by remember(expanded, initialSubmenu) { mutableStateOf(initialSubmenu) }
     if (menu.sheet) {
         if (expanded) {
             SheetRoom(title = menu.title, onDismiss = onDismiss, expanded = true) {

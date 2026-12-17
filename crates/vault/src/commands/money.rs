@@ -27,10 +27,10 @@ use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value as Json, json};
 
 use crate::commands::entity::{STALE_GUARD, with_rev};
-use crate::commands::txn_portable::exponent;
 use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempotency};
 use crate::error::Result;
 use crate::model::{Kind, fold_label};
+use centraid_ontology::money::minor_units;
 
 // ---------------------------------------------------------------------------
 // Small helpers. SQL lives in `crates/vault` by construction.
@@ -329,8 +329,8 @@ fn scale(connection: &Connection, id: &str, currency: &str) -> Result<Option<(bo
         [crate::id::parse_id_bytes(id)?],
         |row| row.get(0),
     )?;
-    let (old, new) = (exponent(&held), exponent(currency));
-    let factor = 10_i64.pow(old.abs_diff(new));
+    let (old, new) = (minor_units(&held), minor_units(currency));
+    let factor = 10_i64.pow(u32::from(old.abs_diff(new)));
     Ok((old != new).then_some((new > old, factor)))
 }
 
@@ -1411,34 +1411,19 @@ pub fn definitions() -> Vec<CommandDefinition> {
         CommandDefinition::plain(
             "account.remember_layout",
             "account",
-            r#"{
+            concat!(
+                r#"{
               "type": "object",
               "required": ["id", "layout"],
               "additionalProperties": false,
               "properties": {
                 "id": { "type": "string", "minLength": 1 },
-                "layout": {
-                  "type": ["object", "null"],
-                  "required": ["header_fingerprint", "delimiter", "date_order", "sign_mode", "date_col", "desc_col"],
-                  "additionalProperties": false,
-                  "properties": {
-                    "header_fingerprint": { "type": "string", "minLength": 1, "maxLength": 200 },
-                    "delimiter": { "type": "string", "minLength": 1, "maxLength": 1 },
-                    "skip_lines": { "type": "integer", "minimum": 0, "maximum": 1000 },
-                    "date_order": { "enum": ["mdy", "dmy", "ymd"] },
-                    "sign_mode": { "enum": ["signed", "debit_credit", "indicator", "flip"] },
-                    "date_col": { "type": "integer", "minimum": 0 },
-                    "amount_col": { "type": ["integer", "null"], "minimum": 0 },
-                    "debit_col": { "type": ["integer", "null"], "minimum": 0 },
-                    "credit_col": { "type": ["integer", "null"], "minimum": 0 },
-                    "desc_col": { "type": "integer", "minimum": 0 },
-                    "memo_col": { "type": ["integer", "null"], "minimum": 0 },
-                    "indicator_col": { "type": ["integer", "null"], "minimum": 0 },
-                    "indicator_out_value": { "type": ["string", "null"] }
-                  }
-                }
+                "layout": "#,
+                crate::commands::txn_import::layout_schema!(),
+                r#"
               }
-            }"#,
+            }"#
+            ),
             Idempotency::Idempotent,
             LAYOUT,
             remember_layout,

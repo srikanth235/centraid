@@ -961,31 +961,15 @@ pub fn definitions() -> Vec<CommandDefinition> {
         CommandDefinition::plain(
             "history.restore_many",
             "history",
-            r##"{
+            concat!(
+                r##"{
               "type": "object",
             "required": [],
               "additionalProperties": false,
               "$defs": {
-                "statement_layout": {
-                  "type": ["object", "null"],
-                  "required": ["header_fingerprint", "delimiter", "date_order", "sign_mode", "date_col", "desc_col"],
-                  "additionalProperties": false,
-                  "properties": {
-                    "header_fingerprint": { "type": "string", "minLength": 1, "maxLength": 200 },
-                    "delimiter": { "type": "string", "minLength": 1, "maxLength": 1 },
-                    "skip_lines": { "type": "integer", "minimum": 0, "maximum": 1000 },
-                    "date_order": { "enum": ["mdy", "dmy", "ymd"] },
-                    "sign_mode": { "enum": ["signed", "debit_credit", "indicator", "flip"] },
-                    "date_col": { "type": "integer", "minimum": 0 },
-                    "amount_col": { "type": ["integer", "null"], "minimum": 0 },
-                    "debit_col": { "type": ["integer", "null"], "minimum": 0 },
-                    "credit_col": { "type": ["integer", "null"], "minimum": 0 },
-                    "desc_col": { "type": "integer", "minimum": 0 },
-                    "memo_col": { "type": ["integer", "null"], "minimum": 0 },
-                    "indicator_col": { "type": ["integer", "null"], "minimum": 0 },
-                    "indicator_out_value": { "type": ["string", "null"] }
-                  }
-                },
+                "statement_layout": "##,
+                crate::commands::txn_import::layout_schema!(),
+                r##",
                 "budget_state": {
                   "oneOf": [
                     { "type": "null" },
@@ -1095,7 +1079,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
                   }
                 }
               }
-            }"##,
+            }"##
+            ),
             Idempotency::Idempotent,
             RESTORE_MANY,
             restore_many,

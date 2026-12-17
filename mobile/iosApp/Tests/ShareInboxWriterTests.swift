@@ -12,6 +12,27 @@ final class ShareInboxWriterTests: XCTestCase {
         return dir
     }
 
+    func testShareBatchCountsOnlyCommittedBytesAndKeepsGoodItemsAfterRefusal() throws {
+        let inbox = try makeTempDir()
+        let file = inbox.appendingPathComponent("item")
+        try Data([1, 2, 3]).write(to: file)
+        var writer = ShareInboxWriter(inboxDirectory: inbox, byteLimit: 5)
+        let first = try writer.writeFile(at: file, utiOrMime: "image/png")
+        writer.record(first)
+        XCTAssertEqual(writer.remainingBytes, 2)
+        XCTAssertThrowsError(try writer.writeFile(at: file, utiOrMime: "image/png"))
+        XCTAssertThrowsError(try writer.writeData(Data([4, 5, 6]), kind: .file, utiOrMime: "image/png"))
+        let url = try XCTUnwrap(URL(string: "https://centraid.dev"))
+        XCTAssertThrowsError(try writer.writeURL(url))
+        XCTAssertThrowsError(try writer.writeText("abc"))
+        let last = try writer.writeText("ok")
+        writer.record(last)
+        XCTAssertEqual(writer.remainingBytes, 0)
+        XCTAssertEqual(writer.savedCount, 2)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: first.directory.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: last.directory.path))
+    }
+
     func testWriteTextAndURLFollowD2ManifestContract() throws {
         let inbox = try makeTempDir()
         let writer = ShareInboxWriter(inboxDirectory: inbox)

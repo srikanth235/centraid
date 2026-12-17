@@ -17,6 +17,19 @@ struct TodayGlanceSnapshot: Codable, Equatable, Sendable {
     var nothingElse: String?
     var tomorrowLabel: String?
     var tomorrow: [Line]?
+    var reminders: [Line]?
+    var reminderCount: Int?
+    var reminderSummary: String?
+    var quickAddUrl: String?
+
+    var quickAdd: URL? {
+        guard let quickAddUrl, let url = URL(string: quickAddUrl),
+              let parsed = Self.parseOpenURL(url), parsed.kind == "task", parsed.id == "new",
+              let ownerVaultId, !ownerVaultId.isEmpty,
+              let owners = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.filter({ $0.name == "owner_vault_id" }),
+              owners.count == 1, owners[0].value == ownerVaultId else { return nil }
+        return url
+    }
 
     struct Line: Codable, Equatable, Sendable, Identifiable {
         var text: String
@@ -35,7 +48,8 @@ struct TodayGlanceSnapshot: Codable, Equatable, Sendable {
 
     /// Today's lines still ahead at `now`: all-day lines, and timed lines not yet started.
     func upcoming(now: Date) -> [Line] {
-        lines.filter { line in
+        guard !isStale(now: now) else { return [] }
+        return lines.filter { line in
             line.allDay == true || (line.startDate.map { $0 > now } ?? true)
         }
     }

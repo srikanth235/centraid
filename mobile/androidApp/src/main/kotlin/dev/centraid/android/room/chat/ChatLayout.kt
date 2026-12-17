@@ -52,16 +52,14 @@ import centraid.core.v1.RoomKey
 import centraid.core.v1.RoomKeyRole
 import dev.centraid.android.kit.CentraidIcon
 import dev.centraid.android.kit.ChatDictation
-import dev.centraid.android.kit.FailureView
 import dev.centraid.android.kit.IconKey
 import dev.centraid.android.kit.KitGeometry
-import dev.centraid.android.kit.KitWords
-import dev.centraid.android.kit.RowSkeleton
 import dev.centraid.android.kit.Surface
 import dev.centraid.android.kit.bandStrip
 import dev.centraid.android.kit.readableColumn
 import dev.centraid.android.room.RoomBandSlot
 import dev.centraid.android.room.RoomDropdownMenu
+import dev.centraid.android.room.RoomPlaceholder
 import dev.centraid.android.room.RoomStatusLineSlot
 
 /**
@@ -99,16 +97,7 @@ internal fun RoomChatLayout(room: Room, onTap: (String) -> Unit, onChange: (Room
         var statusPx by remember { mutableIntStateOf(0) }
         Box(Modifier.weight(1f).fillMaxWidth().readableColumn()) {
             when {
-                room.loading != null -> RowSkeleton()
-                room.failed != null -> {
-                    val failed = room.failed!!
-                    FailureView(
-                        sentence = failed.sentence,
-                        remedy = "",
-                        onRetry = failed.retry_selector_id.takeIf { it.isNotEmpty() }?.let { id -> { onTap(id) } },
-                        retryLabel = failed.retry_label.ifEmpty { KitWords.RETRY },
-                    )
-                }
+                room.ready == null -> RoomPlaceholder(room, onTap)
                 thread != null -> ChatTranscript(thread, env, latestLift = if (room.status_line != null) with(LocalDensity.current) { statusPx.toDp() } else 0.dp)
             }
             room.status_line?.let { line ->

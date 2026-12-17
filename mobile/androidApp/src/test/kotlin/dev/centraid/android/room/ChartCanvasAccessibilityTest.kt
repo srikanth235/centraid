@@ -7,6 +7,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import dev.centraid.design.KitWords
 import centraid.core.v1.RoomChart
+import centraid.core.v1.RoomChartMark
 import centraid.core.v1.RoomChartPoint
 import centraid.core.v1.RoomChartSeries
 import dev.centraid.android.theme.CentraidTheme
@@ -24,6 +25,27 @@ import org.robolectric.annotation.GraphicsMode
 @Config(qualifiers = "w411dp-h891dp-xhdpi", sdk = [34])
 class ChartCanvasAccessibilityTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun equalTimeBarsAreHitAtTheirPlottedHeightWithSeparatePositiveAndNegativeStacks() {
+        fun bar(id: String, value: Double) = RoomChartSeries(
+            mark = RoomChartMark.ROOM_CHART_MARK_BAR,
+            stack = "total",
+            points = listOf(RoomChartPoint(id = id, x = 1.0, y = value)),
+        )
+        val chart = RoomChart(series = listOf(bar("base", 8.0), bar("debit", -8.0), bar("top", 2.0), bar("bottom", -2.0)))
+        val domain = computeDomain(chart)
+        fun at(value: Double) = findNearestPoint(
+            chart, domain,
+            touchX = 50f, touchY = (1f - domain.yFraction(value)) * 100f,
+            widthPx = 100f, heightPx = 100f,
+            insetPx = 0f, vPadPx = 0f,
+        )
+        assertEquals("base", at(8.0))
+        assertEquals("top", at(10.0))
+        assertEquals("debit", at(-8.0))
+        assertEquals("bottom", at(-10.0))
+    }
 
     @Test
     fun chartActionsMoveBetweenPointsAndAnnounceMonthSeriesAndAmount() {

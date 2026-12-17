@@ -32,6 +32,10 @@ impl Open {
             "person" => "person",
             "event" => "calendar/event",
             "calendar" => "calendar/calendar",
+            "task" if self.id == "new" => {
+                self.owner_vault_id.as_ref().ok_or(Refused::BadOwner)?;
+                return Ok("reminders/inbox/new".to_owned());
+            }
             "task" => "reminders/task",
             "task_list" => "reminders/list",
             "txn" => "money/txn",

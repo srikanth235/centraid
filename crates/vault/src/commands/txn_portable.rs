@@ -62,21 +62,10 @@ struct Line {
     entered: String,
 }
 
-/// The ISO 4217 minor-unit exponent of the codes the product reaches (two unless listed).
-pub(crate) fn exponent(currency: &str) -> u32 {
-    match currency {
-        "BIF" | "CLP" | "DJF" | "GNF" | "ISK" | "JPY" | "KMF" | "KRW" | "PYG" | "RWF" | "UGX"
-        | "UYI" | "VND" | "VUV" | "XAF" | "XOF" | "XPF" => 0,
-        "BHD" | "IQD" | "JOD" | "KWD" | "LYD" | "OMR" | "TND" => 3,
-        "CLF" | "UYW" => 4,
-        _ => 2,
-    }
-}
-
 /// Minor units as a plain decimal, whole-number arithmetic only: `-1234` in two places is
 /// `-12.34`, `5` is `0.05`.
 fn decimal(minor: i64, currency: &str) -> String {
-    let places = exponent(currency);
+    let places = u32::from(centraid_ontology::money::minor_units(currency));
     let sign = if minor < 0 { "-" } else { "" };
     let magnitude = minor.unsigned_abs();
     if places == 0 {

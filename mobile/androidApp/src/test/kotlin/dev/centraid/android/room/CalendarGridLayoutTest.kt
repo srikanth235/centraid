@@ -10,6 +10,31 @@ import org.junit.Test
 
 class CalendarGridLayoutTest {
     @Test
+    fun overlappingEventsReuseLanesAndUnrelatedEventsRegainFullWidth() {
+        val layout = layoutTimedItems(
+            listOf(
+                RoomCalendarItem(selector_id = "d", start_minute = 720, end_minute = 780),
+                RoomCalendarItem(selector_id = "b", start_minute = 570, end_minute = 660),
+                RoomCalendarItem(selector_id = "c", start_minute = 600, end_minute = 660),
+                RoomCalendarItem(selector_id = "a", start_minute = 540, end_minute = 600),
+            ),
+        )
+        assertEquals(listOf("a", "b", "c", "d"), layout.map { it.item.selector_id })
+        assertEquals(listOf(0, 1, 0, 0), layout.map { it.lane })
+        assertEquals(listOf(2, 2, 2, 1), layout.map { it.laneCount })
+    }
+
+    @Test
+    fun minimumDrawnHeightKeepsShortEventsFromCoveringTheirNeighbours() {
+        val items = listOf(
+            RoomCalendarItem(start_minute = 900, end_minute = 930),
+            RoomCalendarItem(start_minute = 930, end_minute = 990),
+        )
+        assertEquals(listOf(1, 1), layoutTimedItems(items, minimumMinutes = 30).map { it.laneCount })
+        assertEquals(listOf(2, 2), layoutTimedItems(items, minimumMinutes = 44).map { it.laneCount })
+    }
+
+    @Test
     fun november2026PadsBeforeSundayAndAfterMondayWithoutInventingDates() {
         val days = (1..30).map { day ->
             val date = "2026-11-${day.toString().padStart(2, '0')}"

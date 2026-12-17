@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -39,6 +40,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
@@ -54,15 +56,15 @@ import centraid.core.v1.Room
 import centraid.core.v1.RoomChange
 import centraid.core.v1.RoomSearch
 import dev.centraid.android.kit.CentraidIcon
-import dev.centraid.android.kit.FailureView
 import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.kit.KitWords
-import dev.centraid.android.kit.RowSkeleton
 import dev.centraid.android.kit.Surface
 import dev.centraid.android.kit.rememberReducedMotion
 import dev.centraid.android.room.RoomBlockView
 import dev.centraid.android.room.RoomRowBlock
 import dev.centraid.android.room.RoomDropdownMenu
+import dev.centraid.android.room.RoomPlaceholder
+import dev.centraid.android.room.RoomSearchHints
 import centraid.core.v1.RoomAction
 import centraid.core.v1.RoomRow
 import centraid.core.v1.RoomSection
@@ -74,7 +76,6 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
-import androidx.compose.runtime.mutableStateOf
 import dev.centraid.android.room.RoomTextState
 
 private val DRAWER_WIDTH = 320.dp
@@ -124,7 +125,10 @@ internal fun RoomChatDrawer(room: Room, onTap: (String) -> Unit, onChange: (Room
                     },
             )
             Box(Modifier.padding(top = 12.dp))
-            room.search?.let { DrawerSearch(it, onTap, onChange) }
+            room.search?.let { search ->
+                DrawerSearch(search, onTap, onChange)
+                if (search.open_) RoomSearchHints(search)
+            }
             DrawerList(room, onTap, onChange)
         }
     }
@@ -133,16 +137,7 @@ internal fun RoomChatDrawer(room: Room, onTap: (String) -> Unit, onChange: (Room
 @Composable
 private fun DrawerList(room: Room, onTap: (String) -> Unit, onChange: (RoomChange) -> Unit) {
     when {
-        room.loading != null -> RowSkeleton()
-        room.failed != null -> {
-            val failed = room.failed!!
-            FailureView(
-                sentence = failed.sentence,
-                remedy = "",
-                onRetry = failed.retry_selector_id.takeIf { it.isNotEmpty() }?.let { id -> { onTap(id) } },
-                retryLabel = failed.retry_label.ifEmpty { KitWords.RETRY },
-            )
-        }
+        room.ready == null -> RoomPlaceholder(room, onTap)
         else -> {
             val blocks = room.ready?.blocks.orEmpty()
             val search = room.search?.takeIf { it.open_ }
@@ -151,12 +146,13 @@ private fun DrawerList(room: Room, onTap: (String) -> Unit, onChange: (RoomChang
             val footIndex = if (lastActions > firstActions) lastActions else -1
             Column(Modifier.fillMaxSize().testTag("drawer-list")) {
                 LazyColumn(Modifier.weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 8.dp)) {
+                    items(search?.recent.orEmpty()) { RoomRowBlock(it, onTap, hairline = false) }
                     items(search?.containers.orEmpty()) { RoomRowBlock(it, onTap, hairline = false) }
                     itemsIndexed(blocks) { index, block ->
                         when {
                             index == footIndex -> Unit
                             block.actions != null -> block.actions!!.actions.forEach { DrawerAction(it, bold = true, onTap) }
-                            block.section != null -> DrawerSection(block.section!!, onTap)
+                            block.section != null && search?.term.isNullOrBlank() -> DrawerSection(block.section!!, onTap)
                             else -> RoomBlockView(block, onTap, onChange)
                         }
                     }
@@ -242,11 +238,19 @@ private fun DrawerRow(row: RoomRow, onTap: (String) -> Unit) {
 @Composable
 private fun DrawerSearch(search: RoomSearch, onTap: (String) -> Unit, onChange: (RoomChange) -> Unit) {
     val state = remember(search.selector_id) { RoomTextState(search.term, search.accepted_seq) }
-    var term by remember(search.selector_id) { mutableStateOf(search.term) }
+    var term by remember { mutableStateOf(search.term) }
+    fun edit(next: String) {
+        state.onEdit(next)?.let { (text, seq) ->
+            onChange(RoomChange(selector_id = search.selector_id, seq = seq, text = text))
+        }
+    }
+    LaunchedEffect(search.open_) {
+        if (search.open_) edit(term) else term = search.term
+    }
     LaunchedEffect(search.term, search.accepted_seq) {
         if (state.onRustUpdate(search.term, search.accepted_seq)) term = state.value
     }
-    val field = remember { FocusRequester() }
+    val focus = LocalFocusManager.current
     Row(
         Modifier
             .fillMaxWidth()
@@ -265,21 +269,21 @@ private fun DrawerSearch(search: RoomSearch, onTap: (String) -> Unit, onChange: 
                 value = term,
                 onValueChange = { next ->
                     term = next
-                    state.onEdit(next)?.let { (text, seq) -> onChange(RoomChange(selector_id = search.selector_id, seq = seq, text = text)) }
+                    if (search.open_) edit(next)
                 },
                 singleLine = true,
+                keyboardOptions = if (search.verbatim) KeyboardOptions(autoCorrectEnabled = false) else KeyboardOptions.Default,
                 textStyle = TextStyle(color = Surface.ink, fontSize = 16.sp),
                 cursorBrush = SolidColor(Surface.ink),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .focusRequester(field)
                     .onFocusChanged { if (it.isFocused && !search.open_) onTap(search.selector_id) }
                     .testTag(search.selector_id.ifEmpty { "drawer-search" }),
             )
         }
         if (search.open_ && search.close_selector_id.isNotEmpty()) {
             ChatGlyphKey("X", KitWords.CLOSE_SEARCH, search.close_selector_id, Surface.meta, glyph = 16.dp) {
-                term = ""
+                focus.clearFocus()
                 onTap(search.close_selector_id)
             }
         }

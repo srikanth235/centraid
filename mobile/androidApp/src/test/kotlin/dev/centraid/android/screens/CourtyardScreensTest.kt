@@ -1,22 +1,35 @@
 package dev.centraid.android.screens
 
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import centraid.core.v1.CourtyardMark
+import centraid.core.v1.PairLaptopEvent
 import centraid.core.v1.PairLaptopState
+import centraid.core.v1.TransferRow
+import centraid.core.v1.TransferView
+import centraid.core.v1.WordsMakeState
 import centraid.core.v1.WordCell
 import centraid.core.v1.WordsEnterState
 import centraid.core.v1.WordsGroup
 import centraid.core.v1.WordsRestoreStep
 import centraid.core.v1.WordsShowState
 import dev.centraid.android.kit.CourtyardRooms
+import dev.centraid.android.kit.TransferScreen
+import dev.centraid.android.screens.words.VaultWordsScreen
 import dev.centraid.android.screens.pairing.PairLaptopPage
 import dev.centraid.android.screens.words.WordsEntryScreen
 import dev.centraid.android.screens.words.WordsShowScreen
 import dev.centraid.android.theme.CentraidTheme
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -48,6 +61,7 @@ class CourtyardScreensTest {
                 WordsShowScreen(
                     WordsShowState(title = "Your recovery key", words = groups().flatMap { it.words }, groups = groups()),
                     onEvent = {},
+                    onDone = {},
                 )
             }
         }
@@ -91,5 +105,92 @@ class CourtyardScreensTest {
             }
         }
         rule.onNodeWithTag("pair-joined").assertIsDisplayed()
+    }
+
+    @Test
+    fun completedRecoveryKeyClosesOnceAndDoesNotReportDismissal() {
+        val state = mutableStateOf<WordsShowState?>(WordsShowState(title = "Recovery key"))
+        var closed = 0
+        var dismissed = 0
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                state.value?.let { current ->
+                    WordsShowScreen(
+                        current,
+                        onEvent = { if (it.dismissed != null) dismissed++ },
+                        onDone = { closed++ },
+                    )
+                }
+            }
+        }
+        rule.runOnIdle {
+            assertEquals(0, closed)
+            state.value = WordsShowState(finished = true)
+        }
+        rule.runOnIdle {
+            assertEquals(1, closed)
+            state.value = WordsShowState(title = "Updated", finished = true)
+        }
+        rule.runOnIdle { state.value = null }
+        rule.runOnIdle {
+            assertEquals(1, closed)
+            assertEquals(0, dismissed)
+        }
+    }
+
+    @Test
+    fun alreadyFinishedVaultCreationClosesOnFirstDraw() {
+        var closed = 0
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                VaultWordsScreen(WordsMakeState(finished = true), onEvent = {}, onDone = { closed++ })
+            }
+        }
+        rule.runOnIdle { assertEquals(1, closed) }
+    }
+
+    @Test
+    fun pairingReadsTheWholeCommandAndDispatchesCancelFromTheHeader() {
+        val events = mutableListOf<PairLaptopEvent>()
+        val command = "centraid-gateway pair"
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                PairLaptopPage(
+                    PairLaptopState(title = "Pair", command = command, secondary_label = "Cancel", primary_label = "Pair"),
+                    onEvent = { events.add(it) },
+                    onDone = {},
+                )
+            }
+        }
+        rule.onNodeWithContentDescription(command).assertIsDisplayed()
+        rule.onNodeWithTag("pair-primary").assertIsNotEnabled()
+        rule.onNodeWithTag("pair-secondary").assertIsDisplayed().performClick()
+        rule.runOnIdle { assertEquals(PairLaptopEvent(secondary = PairLaptopEvent.Secondary()), events.single()) }
+    }
+
+    @Test
+    fun exportRowIsDisabledWhileBusyAndKeepsItsAction() {
+        val busy = mutableStateOf(true)
+        val keys = mutableListOf<String>()
+        rule.setContent {
+            CentraidTheme(dark = false) {
+                TransferScreen(
+                    view = TransferView(
+                        title = "Export",
+                        back_label = "Settings",
+                        busy = busy.value,
+                        rows = listOf(TransferRow(key = "all", label = "All", tappable = true, accessibility_label = "All")),
+                    ),
+                    onEvent = { keys.add(it.key) },
+                    onBack = {},
+                )
+            }
+        }
+        val row = rule.onNodeWithTag("transfer-row-all")
+        row.assertIsNotEnabled()
+        assertEquals(Role.Button, row.fetchSemanticsNode().config[SemanticsProperties.Role])
+        rule.runOnIdle { busy.value = false }
+        row.assertIsEnabled().performClick()
+        rule.runOnIdle { assertEquals(listOf("all"), keys) }
     }
 }
