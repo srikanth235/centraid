@@ -1,7 +1,7 @@
+use super::mint_uuid_v7;
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::{entity as entity_reads, locker as reads};
 use centraid_domain::read::Args;
-use rand::RngCore as _;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use zeroize::Zeroizing;
@@ -13,7 +13,8 @@ use super::frame::{self, room};
 use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen};
 use super::selector::{Act, Handler, Sel};
 use crate::strings::{Locale, fill, home as home_words, locker as words, shared};
-use centraid_vault::commands::locker::schema::BuiltIn;
+use centraid_vault::commands::locker::{BuiltIn, FIELD_KINDS, ITEM_TYPES, URL_MATCH_MODES};
+use centraid_vault::lookups::LockerType;
 
 pub const LOCKER: &str = "locker";
 pub const NEW_ITEM: &str = "locker/new";
@@ -23,11 +24,6 @@ pub const EXPORT: &str = "locker/export";
 
 const EN: Locale = Locale::En;
 const MAX_TEXT: usize = 200;
-
-use centraid_vault::commands::locker::schema::ITEM_TYPES;
-use centraid_vault::lookups::LockerType;
-
-const FIELD_KINDS: [&str; 5] = ["text", "url", "date", "sealed", "otp"];
 
 fn committed_pop(done: super::door::Done, sentence: &str) -> Outcome {
     if !done.supersedes_undo {
@@ -97,39 +93,6 @@ pub fn registry() -> Registry {
         }))
 }
 
-fn mint_uuid_v7(now_ms: i64) -> String {
-    let mut bytes = [0u8; 16];
-    let ts = u64::try_from(now_ms.max(0)).unwrap_or(0);
-    bytes[0] = ((ts >> 40) & 0xff) as u8;
-    bytes[1] = ((ts >> 32) & 0xff) as u8;
-    bytes[2] = ((ts >> 24) & 0xff) as u8;
-    bytes[3] = ((ts >> 16) & 0xff) as u8;
-    bytes[4] = ((ts >> 8) & 0xff) as u8;
-    bytes[5] = (ts & 0xff) as u8;
-    rand::rng().fill_bytes(&mut bytes[6..]);
-    bytes[6] = (bytes[6] & 0x0f) | 0x70;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    format!(
-        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-        bytes[0],
-        bytes[1],
-        bytes[2],
-        bytes[3],
-        bytes[4],
-        bytes[5],
-        bytes[6],
-        bytes[7],
-        bytes[8],
-        bytes[9],
-        bytes[10],
-        bytes[11],
-        bytes[12],
-        bytes[13],
-        bytes[14],
-        bytes[15],
-    )
-}
-
 fn type_label(code: &str) -> String {
     match LockerType::parse(code) {
         Some(LockerType::Login) => words::type_login(EN),
@@ -175,18 +138,10 @@ fn match_mode_label(mode: &str) -> String {
 
 fn match_mode_options(current: Option<&str>) -> Vec<wire::RoomOption> {
     let selected = current.unwrap_or("");
-    [
-        ("", words::match_mode_default(EN)),
-        ("domain", words::match_mode_domain(EN)),
-        ("host", words::match_mode_host(EN)),
-        ("starts_with", words::match_mode_starts_with(EN)),
-        ("exact", words::match_mode_exact(EN)),
-        ("regex", words::match_mode_regex(EN)),
-        ("never", words::match_mode_never(EN)),
-    ]
-    .into_iter()
-    .map(|(code, label)| blocks::option(code, &label, selected == code))
-    .collect()
+    std::iter::once("")
+        .chain(URL_MATCH_MODES)
+        .map(|code| blocks::option(code, &match_mode_label(code), selected == code))
+        .collect()
 }
 
 /// The address a login's website opens at: `https://` unless it names its own web scheme.
@@ -2423,8 +2378,9 @@ impl RoomScreen for AddFieldForm {
             self.loaded = true;
         }
         let kind_options: Vec<wire::RoomOption> = FIELD_KINDS
-            .iter()
-            .map(|kind| blocks::option(kind, &field_kind_label(kind), *kind == self.kind))
+            .into_iter()
+            .filter(|kind| *kind != "file")
+            .map(|kind| blocks::option(kind, &field_kind_label(kind), kind == self.kind))
             .collect();
         let kind_choice = blocks::choice_block(blocks::choice(
             &mut b.sel,

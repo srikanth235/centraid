@@ -86,30 +86,7 @@ pub fn extension_of(name: &str) -> Option<&str> {
     kind_from_extension(ext).map(|_| ext)
 }
 
-#[must_use]
-pub fn extension_for(media_type: &str) -> Option<&'static str> {
-    let t = media_type.split(';').next().unwrap_or_default().trim();
-    Some(match t.to_ascii_lowercase().as_str() {
-        "application/pdf" => "pdf",
-        "text/plain" => "txt",
-        "text/markdown" | "text/x-markdown" => "md",
-        "text/csv" => "csv",
-        "application/json" => "json",
-        "image/jpeg" => "jpg",
-        "image/png" => "png",
-        "image/heic" => "heic",
-        "image/gif" => "gif",
-        "image/webp" => "webp",
-        "audio/mpeg" => "mp3",
-        "audio/mp4" | "audio/x-m4a" => "m4a",
-        "video/mp4" => "mp4",
-        "video/quicktime" => "mov",
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => "xlsx",
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => "docx",
-        "application/vnd.openxmlformats-officedocument.presentationml.presentation" => "pptx",
-        _ => return None,
-    })
-}
+pub use centraid_vault::blob::extension_for;
 
 fn kind_from_name(name: &str) -> Option<Kind> {
     kind_from_extension(extension_of(name)?)

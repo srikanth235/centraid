@@ -115,7 +115,7 @@ enum Command {
         #[arg(long, requires = "check")]
         render: bool,
     },
-    /// Generate the vault lookup mirrors and edge trigger fixture from the SQL baseline.
+    /// Generate vault lookups, the edge fixture and palette keys from SQL and design tokens.
     Lists {
         /// Compare instead of write.
         #[arg(long)]

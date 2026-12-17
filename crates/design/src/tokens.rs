@@ -41,20 +41,10 @@ pub const APP_IDS: [&str; 9] = [
 /// The three state colours (`[state.*]`).
 pub const STATE_IDS: [&str; 3] = ["red", "amber", "green"];
 
-/// The eight list colours (`[list]`).
 /// The four colours of the app mark, clockwise from the top.
 pub const BRAND_IDS: [&str; 4] = ["teal", "violet", "gold", "rose"];
 
-pub const LIST_IDS: [&str; 8] = [
-    "blue",
-    "mustard",
-    "violet",
-    "petrol",
-    "indigo",
-    "graphite",
-    "raspberry",
-    "orchid",
-];
+pub use crate::palette::LIST_IDS;
 
 /// Every colour role the native shells look up by string, in both schemes.
 ///
@@ -510,6 +500,7 @@ pub struct Tokens {
     pub app: BTreeMap<String, Accent>,
     pub state: BTreeMap<String, Accent>,
     pub list: BTreeMap<String, String>,
+    pub identity_hues: Vec<(String, f64)>,
     /// The four brand colours of the app mark (teal, violet, gold, rose). Not app keys.
     pub brand: BTreeMap<String, String>,
     /// The app icon's tiles and its tinted and themed colours (`[icon]`).

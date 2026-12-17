@@ -42,6 +42,7 @@ use crate::commands::{
 };
 use crate::error::{Result, VaultError};
 use crate::links;
+use crate::lookups::PersonDateKind;
 use crate::model::{Kind, Rel, fold_label};
 
 const MAX_CADENCE_DAYS: i64 = 36_500;
@@ -2362,13 +2363,13 @@ fn adds_of(known: &Known, person: &str, card: &Card) -> Adds {
                 let has_kind = known
                     .dates
                     .iter()
-                    .any(|(who, kind, _)| who == person && kind == date.kind);
+                    .any(|(who, kind, _)| who == person && kind == date.kind.as_str());
                 let same = known.dates.contains(&(
                     person.to_owned(),
-                    date.kind.to_owned(),
+                    date.kind.as_str().to_owned(),
                     date.date.clone(),
                 ));
-                !(same || (known.singles.contains(date.kind) && has_kind))
+                !(same || (known.singles.contains(date.kind.as_str()) && has_kind))
             })
             .map(|(index, _)| index)
             .collect(),
@@ -2433,7 +2434,7 @@ fn merge_repeats(cards: Vec<Card>) -> (Vec<Card>, usize) {
         first.org = first.org.take().or(card.org);
         first.role = first.role.take().or(card.role);
         for date in card.dates {
-            let single = date.kind == "birthday";
+            let single = date.kind == PersonDateKind::Birthday;
             let held = first
                 .dates
                 .iter()
@@ -2491,11 +2492,17 @@ fn write_dates(
         let date = &dates[index];
         let known: bool = ctx.connection().query_row(
             "SELECT EXISTS (SELECT 1 FROM person_date_kind WHERE code = ?1)",
-            [date.kind],
+            [date.kind.as_str()],
             |row| row.get(0),
         )?;
         if known {
-            person_date::put(ctx, person, date.kind, date.label.as_deref(), &date.date)?;
+            person_date::put(
+                ctx,
+                person,
+                date.kind.as_str(),
+                date.label.as_deref(),
+                &date.date,
+            )?;
         }
     }
     Ok(())
@@ -2545,7 +2552,7 @@ fn import_cards(ctx: &CommandCtx<'_, '_>, parsed: Vec<Card>) -> Result<Json> {
                         let date = &card.dates[*index];
                         known.dates.insert((
                             person.clone(),
-                            date.kind.to_owned(),
+                            date.kind.as_str().to_owned(),
                             date.date.clone(),
                         ));
                     }
@@ -2853,11 +2860,7 @@ fn cards_of(
         card.dates = person_date::of_person(connection, &id)?
             .into_iter()
             .map(|date| CardDate {
-                kind: match date.kind.as_str() {
-                    "birthday" => "birthday",
-                    "anniversary" => "anniversary",
-                    _ => "other",
-                },
+                kind: PersonDateKind::parse(&date.kind).unwrap_or(PersonDateKind::Other),
                 date: date.date,
                 label: date.label,
             })

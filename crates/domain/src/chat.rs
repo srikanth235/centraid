@@ -148,7 +148,7 @@ pub const KINDS: &[ChatKind] = &[
                 kind: "enum",
                 source: ("event", "status"),
                 unit: None,
-                values: &verbatim(centraid_vault::lookups::EVENT_STATUS),
+                values: &verbatim(centraid_vault::lookups::EventStatus::CODES),
             },
             ChatField {
                 name: "duration",
@@ -532,7 +532,7 @@ pub const KINDS: &[ChatKind] = &[
                 kind: "enum",
                 source: ("txn", "status"),
                 unit: None,
-                values: &[("pending", "pending"), ("posted", "posted")],
+                values: &verbatim(centraid_vault::lookups::TXN_INPUT_STATUS),
             },
         ],
         links: &[],
@@ -649,7 +649,7 @@ pub const KINDS: &[ChatKind] = &[
                 kind: "enum",
                 source: ("account", "type"),
                 unit: None,
-                values: &verbatim(centraid_vault::lookups::ACCOUNT_TYPE),
+                values: &verbatim(centraid_vault::lookups::AccountType::CODES),
             },
             ChatField {
                 name: "currency",

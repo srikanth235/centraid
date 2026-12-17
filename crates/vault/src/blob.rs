@@ -97,6 +97,40 @@ pub fn base_media_type(media_type: &str) -> String {
         .to_ascii_lowercase()
 }
 
+#[must_use]
+pub fn extension_for(media_type: &str) -> Option<&'static str> {
+    Some(match base_media_type(media_type).as_str() {
+        "application/pdf" => "pdf",
+        "text/plain" => "txt",
+        "text/markdown" | "text/x-markdown" => "md",
+        "text/csv" => "csv",
+        "application/json" => "json",
+        "image/jpeg" => "jpg",
+        "image/png" => "png",
+        "image/heic" => "heic",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "audio/mpeg" => "mp3",
+        "audio/mp4" | "audio/x-m4a" => "m4a",
+        "video/mp4" => "mp4",
+        "video/quicktime" => "mov",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" => "xlsx",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => "docx",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation" => "pptx",
+        _ => return None,
+    })
+}
+
+#[test]
+fn extensions_normalize_parameters_and_aliases() {
+    assert_eq!(
+        extension_for(" Text/X-Markdown ; charset=UTF-8"),
+        Some("md")
+    );
+    assert_eq!(extension_for("audio/x-m4a"), Some("m4a"));
+    assert_eq!(extension_for("application/octet-stream"), None);
+}
+
 /// Whether this media type may ever be served inline.
 #[must_use]
 pub fn may_serve_inline(media_type: &str) -> bool {

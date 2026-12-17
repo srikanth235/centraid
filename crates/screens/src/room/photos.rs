@@ -6,10 +6,11 @@ mod when;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::mint_uuid_v7;
+use super::screen::LastPage;
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::{entity as entity_reads, photos as reads};
-use centraid_domain::read::{Args, Read};
-use rand::RngCore as _;
+use centraid_domain::read::Args;
 use serde_json::{Value, json};
 
 use super::blocks::{self, Confirm, glyph};
@@ -40,32 +41,6 @@ const FREE_SPACE_BATCH: u64 = 100;
 const EMPTY_TRASH_COUNTED: usize = 2_000;
 
 const EN: Locale = Locale::En;
-
-fn reload_pages<R: 'static>(
-    b: &mut Build<'_>,
-    read: &Read<R>,
-    base: Args,
-    loaded: usize,
-) -> Result<centraid_domain::read::Answer<R>, super::door::Refused> {
-    let mut args = base.clone();
-    let mut rows = Vec::new();
-    let mut next = None;
-    let mut previous_cursor: Option<String> = None;
-    while rows.len() < loaded {
-        let answer = b.run(read, &args)?;
-        rows.extend(answer.rows);
-        next = answer.next;
-        let Some(cursor) = next.clone() else {
-            break;
-        };
-        if previous_cursor.as_deref() == Some(cursor.as_str()) {
-            return Err(super::door::Refused(shared::read_failed(EN)));
-        }
-        previous_cursor = Some(cursor.clone());
-        args = base.clone().after(cursor);
-    }
-    Ok(centraid_domain::read::Answer { rows, next })
-}
 
 fn trashed_kind(b: &mut Build<'_>, id: &str) -> Result<Option<String>, super::door::Refused> {
     const MAX_TRASH_ROWS: usize = 100_000;
@@ -325,39 +300,6 @@ pub fn registry() -> Registry {
             }
             None
         }))
-}
-
-fn mint_uuid_v7(now_ms: i64) -> String {
-    let mut bytes = [0u8; 16];
-    let ts = u64::try_from(now_ms.max(0)).unwrap_or(0);
-    bytes[0] = ((ts >> 40) & 0xff) as u8;
-    bytes[1] = ((ts >> 32) & 0xff) as u8;
-    bytes[2] = ((ts >> 24) & 0xff) as u8;
-    bytes[3] = ((ts >> 16) & 0xff) as u8;
-    bytes[4] = ((ts >> 8) & 0xff) as u8;
-    bytes[5] = (ts & 0xff) as u8;
-    rand::rng().fill_bytes(&mut bytes[6..]);
-    bytes[6] = (bytes[6] & 0x0f) | 0x70;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    format!(
-        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-        bytes[0],
-        bytes[1],
-        bytes[2],
-        bytes[3],
-        bytes[4],
-        bytes[5],
-        bytes[6],
-        bytes[7],
-        bytes[8],
-        bytes[9],
-        bytes[10],
-        bytes[11],
-        bytes[12],
-        bytes[13],
-        bytes[14],
-        bytes[15],
-    )
 }
 
 fn committed_pop(done: super::door::Done, sentence: &str) -> Outcome {
@@ -623,7 +565,7 @@ fn delete_entry(e: &mut Event<'_>, ids: &[String], replace: bool) -> Outcome {
 
 /// The live photographs the phone's camera roll no longer holds: id, title, blob.
 fn roll_gone_rows(b: &mut Build<'_>) -> Vec<centraid_domain::apps::photos::RollGone> {
-    reload_pages(b, &reads::ROLL_GONE, Args::new(), 100)
+    b.pages(&reads::ROLL_GONE, &Args::new(), 100, LastPage::Keep)
         .map(|answer| answer.rows)
         .unwrap_or_default()
 }
@@ -1282,9 +1224,14 @@ impl RoomScreen for LibraryPage {
         let term = b.ui.search_term().trim().to_owned();
 
         let answer = if only_starred {
-            reload_pages(b, &reads::STARRED, Args::new(), self.loaded)
+            b.pages(&reads::STARRED, &Args::new(), self.loaded, LastPage::Keep)
         } else {
-            reload_pages(b, &reads::LIBRARY_GRID, Args::new(), self.loaded)
+            b.pages(
+                &reads::LIBRARY_GRID,
+                &Args::new(),
+                self.loaded,
+                LastPage::Keep,
+            )
         };
         let answer = match answer {
             Ok(answer) => answer,
@@ -2660,11 +2607,11 @@ impl RoomScreen for AlbumDetail {
                 )])
                 .build();
         };
-        let members = match reload_pages(
-            b,
+        let members = match b.pages(
             &reads::ALBUM_MEMBERS,
-            Args::new().text("album", &self.id),
+            &Args::new().text("album", &self.id),
             self.loaded,
+            LastPage::Keep,
         ) {
             Ok(answer) => answer,
             Err(err) => {
@@ -2800,7 +2747,12 @@ impl RoomScreen for AddPhotosToAlbum {
             .map(|meta| meta.title)
             .unwrap_or_default();
         let title = fill(&words::picker_title(EN), &[("title", &album_title)]);
-        let library = match reload_pages(b, &reads::LIBRARY_GRID, Args::new(), self.loaded) {
+        let library = match b.pages(
+            &reads::LIBRARY_GRID,
+            &Args::new(),
+            self.loaded,
+            LastPage::Keep,
+        ) {
             Ok(answer) => answer,
             Err(err) => {
                 return room(wire::RoomKind::Sheet, &self.key())
@@ -3298,24 +3250,24 @@ impl RoomScreen for ShelfPage {
         let (title, answer) = match self.shelf {
             Shelf::Starred => (
                 words::filter_starred(EN),
-                reload_pages(b, &reads::STARRED, Args::new(), self.loaded),
+                b.pages(&reads::STARRED, &Args::new(), self.loaded, LastPage::Keep),
             ),
             Shelf::Archived => (
                 words::shelf_archived(EN),
-                reload_pages(b, &reads::ARCHIVED, Args::new(), self.loaded),
+                b.pages(&reads::ARCHIVED, &Args::new(), self.loaded, LastPage::Keep),
             ),
             Shelf::Videos => (
                 words::filter_videos(EN),
-                reload_pages(
-                    b,
+                b.pages(
                     &reads::BY_FORM,
-                    Args::new().text("form", "video"),
+                    &Args::new().text("form", "video"),
                     self.loaded,
+                    LastPage::Keep,
                 ),
             ),
             Shelf::Unplaced => (
                 words::unplaced_title(EN),
-                reload_pages(b, &reads::UNPLACED, Args::new(), self.loaded),
+                b.pages(&reads::UNPLACED, &Args::new(), self.loaded, LastPage::Keep),
             ),
         };
         let back = if matches!(self.shelf, Shelf::Unplaced) {
@@ -3393,15 +3345,17 @@ impl RoomScreen for PlacesList {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let read = reload_pages(b, &reads::PLACES, Args::new(), self.loaded).and_then(|places| {
-            let tallies = b.run(&reads::PLACE_COUNTS, &Args::new())?;
-            let unplaced = b.run(&reads::UNPLACED_COUNT, &Args::new())?;
-            Ok((
-                places,
-                tallies.rows,
-                unplaced.rows.first().map_or(0, |row| row.count),
-            ))
-        });
+        let read = b
+            .pages(&reads::PLACES, &Args::new(), self.loaded, LastPage::Keep)
+            .and_then(|places| {
+                let tallies = b.run(&reads::PLACE_COUNTS, &Args::new())?;
+                let unplaced = b.run(&reads::UNPLACED_COUNT, &Args::new())?;
+                Ok((
+                    places,
+                    tallies.rows,
+                    unplaced.rows.first().map_or(0, |row| row.count),
+                ))
+            });
         let (answer, tallies, unplaced) = match read {
             Ok(read) => read,
             Err(err) => {
@@ -4654,7 +4608,7 @@ impl RoomScreen for PhotosTrash {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let answer = match reload_pages(b, &reads::TRASH, Args::new(), self.loaded) {
+        let answer = match b.pages(&reads::TRASH, &Args::new(), self.loaded, LastPage::Keep) {
             Ok(answer) => answer,
             Err(err) => {
                 return room(wire::RoomKind::PushedPage, TRASH)
@@ -4843,7 +4797,12 @@ impl RoomScreen for EmptyTrashConfirm {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let photos = reload_pages(b, &reads::TRASH_PHOTOS, Args::new(), EMPTY_TRASH_COUNTED);
+        let photos = b.pages(
+            &reads::TRASH_PHOTOS,
+            &Args::new(),
+            EMPTY_TRASH_COUNTED,
+            LastPage::Keep,
+        );
         let (title, body, confirm_label, warning) = match photos {
             Ok(answer) => {
                 let warning = if answer.next.is_some() {

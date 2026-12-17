@@ -66,26 +66,45 @@ pub(super) struct FieldIn {
     pub changed: Option<bool>,
 }
 
-/// The JSON schema of one field, spelled once for every command that takes fields.
-macro_rules! field_schema {
-    () => {
-        r#"{
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "field_id": { "type": "string", "minLength": 1, "maxLength": 96 },
+macro_rules! field_properties {
+    ($kinds:expr, [$($mode:literal),+]) => {
+        concat!(
+            r#""field_id": { "type": "string", "minLength": 1, "maxLength": 96 },
             "field_key": { "type": "string", "minLength": 1, "maxLength": 64 },
             "section": { "type": "string", "maxLength": 200 },
             "label": { "type": "string", "maxLength": 200 },
-            "kind": { "type": "string", "enum": ["text", "sealed", "url", "date", "otp", "file"] },
+            "kind": { "type": "string", "enum": "#,
+            stringify!($kinds),
+            r#" },
             "value": { "type": "string" },
-            "match_mode": { "type": ["string", "null"], "enum": ["domain", "host", "starts_with", "exact", "regex", "never", null] },
+            "match_mode": { "type": ["string", "null"], "enum": "#,
+            stringify!([$($mode,)+ null]),
+            r#" },
             "blob": { "type": "string", "minLength": 64, "maxLength": 64 },
             "position": { "type": "number" },
             "key_id": { "type": "string", "minLength": 1 },
-            "changed": { "type": "boolean" }
+            "changed": { "type": "boolean" }"#
+        )
+    };
+}
+pub(super) use field_properties;
+
+/// The JSON schema of one field, spelled once for every command that takes fields.
+macro_rules! field_schema {
+    () => {
+        concat!(
+            r#"{
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "#,
+            $crate::commands::locker::schema::field_choices!(
+                $crate::commands::locker::fields::field_properties
+            ),
+            r#"
           }
         }"#
+        )
     };
 }
 pub(super) use field_schema;
@@ -676,25 +695,19 @@ pub(super) fn set_field() -> CommandDefinition {
     ];
     let mut definition = definition(
         "locker.set_field",
-        r#"{
+        concat!(
+            r#"{
           "type": "object",
           "required": ["item_id"],
           "additionalProperties": false,
           "properties": {
             "item_id": { "type": "string", "minLength": 1 },
-            "field_id": { "type": "string", "minLength": 1, "maxLength": 96 },
-            "field_key": { "type": "string", "minLength": 1, "maxLength": 64 },
-            "section": { "type": "string", "maxLength": 200 },
-            "label": { "type": "string", "maxLength": 200 },
-            "kind": { "type": "string", "enum": ["text", "sealed", "url", "date", "otp", "file"] },
-            "value": { "type": "string" },
-            "match_mode": { "type": ["string", "null"], "enum": ["domain", "host", "starts_with", "exact", "regex", "never", null] },
-            "blob": { "type": "string", "minLength": 64, "maxLength": 64 },
-            "position": { "type": "number" },
-            "key_id": { "type": "string", "minLength": 1 },
-            "changed": { "type": "boolean" }
+            "#,
+            super::schema::field_choices!(field_properties),
+            r#"
           }
-        }"#,
+        }"#
+        ),
         Idempotency::Idempotent,
         PRE,
         NONE,

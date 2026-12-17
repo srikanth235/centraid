@@ -87,7 +87,7 @@ fn amount_entry(minor: i64, exponent: u32) -> String {
     if minor == 0 {
         return String::new();
     }
-    let text = crate::kit::money::amount_text(minor, exponent);
+    let text = centraid_domain::money::amount_text(minor, exponent);
     match text.split_once('.') {
         Some((whole, fraction)) if fraction.bytes().all(|b| b == b'0') => whole.to_owned(),
         _ => text,

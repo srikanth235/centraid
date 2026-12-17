@@ -53,3 +53,31 @@ fn a_malformed_amount_stays_in_the_new_transaction_form_and_is_not_posted() {
         "an invalid amount must not create a transaction"
     );
 }
+
+#[test]
+fn the_credit_card_choice_saves_the_vault_account_type() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let handle = phone(dir.path(), "money-credit-card");
+    let form = open(&handle, "money/account/new", false);
+    let named = first(change_text(
+        &handle,
+        form.instance,
+        "field/title",
+        "My card",
+    ));
+    let picked = first(change_option(
+        &handle,
+        named.instance,
+        "field/type/choice",
+        "credit_card",
+    ));
+    let _save = tap(&handle, picked.instance, "save");
+    let rows = reader(&handle)
+        .run(&reads::ACCOUNTS, &Args::new())
+        .expect("accounts")
+        .rows;
+    assert!(
+        rows.iter()
+            .any(|row| row.title == "My card" && row.account_type == "credit_card")
+    );
+}

@@ -1554,6 +1554,15 @@ fn notify_launch_writes_both_widget_snapshots_with_no_commit() {
     .unwrap();
     assert_eq!(health["title"], "Health");
     assert!(store.get("widget.today").unwrap().is_some());
+    let mut wakes = 0;
+    while let Some(event) = world.handle.next_event(std::time::Duration::ZERO).unwrap() {
+        if let Some(wire::event::Kind::Change(change)) = event.kind
+            && change.table == "widget.snapshots"
+        {
+            wakes += 1;
+        }
+    }
+    assert_eq!(wakes, 1);
 }
 
 #[test]

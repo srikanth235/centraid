@@ -42,10 +42,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
-private val WIDGET_REFRESH_TABLES = setOf(
-    "event", "task", "entity", "vault", "measurement", "workout", "reading", "shelf",
-)
-
 /**
  * THE PROCESS'S ONE CORE AND ITS SCREEN RUNTIME, WHOEVER ARRIVES FIRST (#1080; #1135).
  *
@@ -369,12 +365,11 @@ internal object AppSession {
                         Notify.applyAndReport(context, core, schedule) {
                             effects.ui?.ask(Manifest.permission.POST_NOTIFICATIONS)
                         }
-                        open.refreshWidgets(refreshNotifications = false)
                     }
                 }
-                val changedTable = event.change?.table
-                if (changedTable in WIDGET_REFRESH_TABLES) {
-                    open.refreshWidgets(refreshNotifications = changedTable == "shelf")
+                when (event.change?.table) {
+                    "widget.snapshots" -> open.refreshWidgets(refreshNotifications = false)
+                    "shelf" -> open.refreshWidgets(refreshNotifications = true)
                 }
             }
         }

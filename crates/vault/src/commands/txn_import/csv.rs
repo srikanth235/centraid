@@ -29,7 +29,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use super::csv_reader as kit_csv;
-use crate::commands::txn_portable::exponent as minor_units;
+use centraid_ontology::money::minor_units;
 use serde::{Deserialize, Serialize};
 
 use super::amount::{self, AmountError};
@@ -631,7 +631,7 @@ fn detect_profile(
     delimiter: char,
     options: &CsvOptions<'_>,
 ) -> Result<(CsvProfile, bool), Refusal> {
-    let exponent = minor_units(options.currency) as u8;
+    let exponent = minor_units(options.currency);
     let header_at = find_header(records);
     let skip_rows = header_at.unwrap_or(0);
     let first_data = header_at.map_or(0, |at| at + 1);
@@ -916,7 +916,7 @@ fn build(
             }
         }
     }
-    let exponent = minor_units(options.currency) as u8;
+    let exponent = minor_units(options.currency);
     let mut ordinals = Ordinals::default();
     let rows = data
         .iter()

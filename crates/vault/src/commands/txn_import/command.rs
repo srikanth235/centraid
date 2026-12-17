@@ -151,7 +151,7 @@ fn pre_import(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
         if row
             .status
             .as_deref()
-            .is_some_and(|status| !matches!(status, "posted" | "pending"))
+            .is_some_and(|status| !crate::lookups::TXN_INPUT_STATUS.contains(&status))
         {
             return Ok(Some(format!(
                 "Statement row {number} has an invalid status."
@@ -345,7 +345,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
     vec![CommandDefinition::plain(
         "txn.import",
         "txn",
-        r#"{
+        concat!(
+            r#"{
           "type": "object",
           "required": ["account_id", "rows"],
           "additionalProperties": false,
@@ -366,32 +367,17 @@ pub fn definitions() -> Vec<CommandDefinition> {
                   "check_number":{"type":["string","null"], "maxLength":1000},
                   "bank_type":{"type":["string","null"], "maxLength":1000},
                   "source":{"type":"string", "enum":["csv","ofx"]},
-                  "status":{"type":["string","null"], "enum":["posted","pending",null]},
+                  "status":{"type":["string","null"], "enum":"#,
+            crate::lookups::vocab_json!(import_status),
+            r#"},
                   "original_amount_minor":{"type":["integer","null"]},
                   "original_currency":{"type":["string","null"], "maxLength":3}
                 }
               }
             },
-            "layout": {
-              "type": ["object", "null"],
-              "required": ["header_fingerprint", "delimiter", "date_order", "sign_mode", "date_col", "desc_col"],
-              "additionalProperties": false,
-              "properties": {
-                "header_fingerprint": { "type": "string", "minLength": 1, "maxLength": 200 },
-                "delimiter": { "type": "string", "minLength": 1, "maxLength": 1 },
-                "skip_lines": { "type": "integer", "minimum": 0, "maximum": 1000 },
-                "date_order": { "enum": ["mdy", "dmy", "ymd"] },
-                "sign_mode": { "enum": ["signed", "debit_credit", "indicator", "flip"] },
-                "date_col": { "type": "integer", "minimum": 0 },
-                "amount_col": { "type": ["integer", "null"], "minimum": 0 },
-                "debit_col": { "type": ["integer", "null"], "minimum": 0 },
-                "credit_col": { "type": ["integer", "null"], "minimum": 0 },
-                "desc_col": { "type": "integer", "minimum": 0 },
-                "memo_col": { "type": ["integer", "null"], "minimum": 0 },
-                "indicator_col": { "type": ["integer", "null"], "minimum": 0 },
-                "indicator_out_value": { "type": ["string", "null"] }
-              }
-            },
+            "layout": "#,
+            crate::commands::txn_import::layout_schema!(),
+            r#",
             "checkpoint": {
               "type": ["object", "null"],
               "required": ["as_of", "balance_minor"],
@@ -402,7 +388,8 @@ pub fn definitions() -> Vec<CommandDefinition> {
               }
             }
           }
-        }"#,
+        }"#
+        ),
         Idempotency::Idempotent,
         &[CommandCondition {
             predicate: "the statement and every row are valid before mutation",
@@ -410,4 +397,43 @@ pub fn definitions() -> Vec<CommandDefinition> {
         }],
         import,
     )]
+}
+
+#[test]
+fn statement_layouts_validate_identically_for_import_remember_and_restore() {
+    let registry = crate::commands::Registry::with_system_commands().unwrap();
+    let valid = json!({
+        "header_fingerprint":"sample", "delimiter":",", "date_order":"dmy",
+        "sign_mode":"signed", "date_col":0, "desc_col":1, "amount_col":2,
+    });
+    let mut invalid = valid.clone();
+    invalid["amount_col"] = json!(-1);
+    for (layout, accepted) in [(valid, true), (Json::Null, true), (invalid, false)] {
+        for (name, input) in [
+            (
+                "txn.import",
+                json!({"account_id":"a", "layout":layout, "rows":[{
+                    "external_id":"x", "posted_on":"2026-01-01", "amount_minor":100,
+                    "description":"test", "source":"csv"
+                }]}),
+            ),
+            (
+                "account.remember_layout",
+                json!({"id":"a", "layout":layout}),
+            ),
+            (
+                "history.restore_many",
+                json!({"statement_layouts":[{
+                    "account_id":"a", "expected_layout":layout, "restore_layout":layout
+                }]}),
+            ),
+        ] {
+            let schema = registry.get(name).unwrap().schema();
+            assert_eq!(
+                jsonschema::is_valid(schema, &input),
+                accepted,
+                "{name} {layout}"
+            );
+        }
+    }
 }

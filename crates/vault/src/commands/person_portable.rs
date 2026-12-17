@@ -17,6 +17,7 @@
 //! charset it names (UTF-8 when it names none, windows-1252 when the bytes are not that).
 
 use crate::decode;
+use crate::lookups::PersonDateKind;
 
 /// The most contact points one card keeps: a card with a million `TEL` lines is not a person.
 pub const MAX_POINTS: usize = 50;
@@ -34,7 +35,7 @@ pub struct Point {
 /// `--MM-DD` with no year) and, for an `other`, the words the card gave it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CardDate {
-    pub kind: &'static str,
+    pub kind: PersonDateKind,
     pub date: String,
     pub label: Option<String>,
 }
@@ -362,12 +363,17 @@ pub fn parse(text: &str) -> Vec<Card> {
             "BDAY" | "ANNIVERSARY" | "X-ABDATE" => {
                 if let Some(date) = day_of(value) {
                     let (kind, label) = match property.as_str() {
-                        "BDAY" => ("birthday", None),
-                        "ANNIVERSARY" => ("anniversary", None),
-                        _ => ("other", date_label(&params)),
+                        "BDAY" => (PersonDateKind::Birthday, None),
+                        "ANNIVERSARY" => (PersonDateKind::Anniversary, None),
+                        _ => (PersonDateKind::Other, date_label(&params)),
                     };
                     // A card with two birthdays says the first.
-                    if kind != "birthday" || !card.dates.iter().any(|d| d.kind == "birthday") {
+                    if kind != PersonDateKind::Birthday
+                        || !card
+                            .dates
+                            .iter()
+                            .any(|d| d.kind == PersonDateKind::Birthday)
+                    {
                         card.dates.push(CardDate { kind, date, label });
                     }
                 }
@@ -521,9 +527,9 @@ pub fn write(card: &Card) -> String {
     }
     for date in &card.dates {
         let property = match date.kind {
-            "birthday" => "BDAY".to_owned(),
-            "anniversary" => "ANNIVERSARY".to_owned(),
-            _ => match &date.label {
+            PersonDateKind::Birthday => "BDAY".to_owned(),
+            PersonDateKind::Anniversary => "ANNIVERSARY".to_owned(),
+            PersonDateKind::Other => match &date.label {
                 Some(label) => {
                     format!("X-ABDATE;LABEL={}", label.replace([';', ':', ',', '"'], ""))
                 }
@@ -611,7 +617,7 @@ fn csv_row(cells: &[String]) -> String {
 pub fn csv_write(cards: &[Card]) -> String {
     let mut out = csv_row(&CSV_HEADER.map(str::to_owned));
     for card in cards {
-        let dates = |kind: &str| {
+        let dates = |kind: PersonDateKind| {
             card.dates
                 .iter()
                 .filter(|date| date.kind == kind)
@@ -630,7 +636,7 @@ pub fn csv_write(cards: &[Card]) -> String {
         let other = card
             .dates
             .iter()
-            .filter(|date| date.kind != "birthday" && date.kind != "anniversary")
+            .filter(|date| date.kind == PersonDateKind::Other)
             .map(|date| match &date.label {
                 Some(label) => format!("{label}={}", date.date),
                 None => date.date.clone(),
@@ -663,8 +669,8 @@ pub fn csv_write(cards: &[Card]) -> String {
             card.nickname.clone().unwrap_or_default(),
             card.org.clone().unwrap_or_default(),
             card.role.clone().unwrap_or_default(),
-            dates("birthday"),
-            dates("anniversary"),
+            dates(PersonDateKind::Birthday),
+            dates(PersonDateKind::Anniversary),
             other,
             points("phone"),
             points("email"),
@@ -808,10 +814,13 @@ pub fn csv_parse(text: &str) -> Vec<Card> {
                 "birthday" => {
                     if let Some(date) =
                         day_of(cell).or_else(|| crate::commands::person_date::normalize(cell))
-                        && !card.dates.iter().any(|d| d.kind == "birthday")
+                        && !card
+                            .dates
+                            .iter()
+                            .any(|d| d.kind == PersonDateKind::Birthday)
                     {
                         card.dates.push(CardDate {
-                            kind: "birthday",
+                            kind: PersonDateKind::Birthday,
                             date,
                             label: None,
                         });
@@ -823,7 +832,7 @@ pub fn csv_parse(text: &str) -> Vec<Card> {
                             day_of(value).or_else(|| crate::commands::person_date::normalize(value))
                         {
                             card.dates.push(CardDate {
-                                kind: "anniversary",
+                                kind: PersonDateKind::Anniversary,
                                 date,
                                 label: None,
                             });
@@ -837,7 +846,7 @@ pub fn csv_parse(text: &str) -> Vec<Card> {
                             day_of(day).or_else(|| crate::commands::person_date::normalize(day))
                         {
                             card.dates.push(CardDate {
-                                kind: "other",
+                                kind: PersonDateKind::Other,
                                 date,
                                 label: Some(label.trim().to_owned()).filter(|l| !l.is_empty()),
                             });
@@ -903,7 +912,7 @@ mod tests {
         assert_eq!(
             maya.dates
                 .iter()
-                .map(|d| (d.kind, d.date.as_str()))
+                .map(|d| (d.kind.as_str(), d.date.as_str()))
                 .collect::<Vec<_>>(),
             [("birthday", "1990-05-17"), ("anniversary", "--06-01")]
         );
@@ -952,7 +961,7 @@ mod tests {
         let text = "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Ed\r\nBDAY:1980-01-02\r\nBDAY:1981-01-02\r\nX-ABDATE;LABEL=Graduation Day:2005-07-07\r\nEND:VCARD\r\n";
         let cards = parse(text);
         assert_eq!(cards[0].dates.len(), 2);
-        assert_eq!(cards[0].dates[1].kind, "other");
+        assert_eq!(cards[0].dates[1].kind.as_str(), "other");
         assert_eq!(cards[0].dates[1].label.as_deref(), Some("Graduation Day"));
         assert_eq!(parse(&write(&cards[0])), cards);
     }

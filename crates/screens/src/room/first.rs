@@ -32,25 +32,6 @@ const ADDED_KINDS: &[&str] = &[
     "locker_item",
 ];
 
-/// Whether `kind` holds something the member added or imported: the founding person is not
-/// theirs, nor are the starter notes. `None` when the vault cannot be read.
-fn read_holds(b: &mut Build<'_>, kind: &str) -> Option<bool> {
-    let ans = b
-        .run(
-            &entity_reads::BY_KIND_RECENT,
-            &Args::new().text("kind", kind),
-        )
-        .ok()?;
-    Some(match kind {
-        "person" => ans.rows.len() > 1,
-        "note" => ans
-            .rows
-            .iter()
-            .any(|row| row.title != "This note is yours" && row.title != "Link with [["),
-        _ => !ans.rows.is_empty(),
-    })
-}
-
 /// Live, member-owned Home counts across every parent, from one bounded aggregate read.
 pub fn counts(b: &mut Build<'_>) -> Option<BTreeMap<String, usize>> {
     let answer = b
@@ -66,7 +47,11 @@ pub fn counts(b: &mut Build<'_>) -> Option<BTreeMap<String, usize>> {
 }
 
 pub fn holds(b: &mut Build<'_>, kind: &str) -> bool {
-    read_holds(b, kind).unwrap_or(false)
+    b.run(
+        &entity_reads::HAS_LIVE_MEMBER_ITEM,
+        &Args::new().text("kind", kind),
+    )
+    .is_ok_and(|answer| answer.rows == [true])
 }
 
 /// Day one ends at the first thing the member adds or imports. A vault that cannot be read is

@@ -1,5 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::mint_uuid_v7;
+use super::screen::LastPage;
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::{entity as entity_reads, money as reads};
 use centraid_domain::money as fmt_money;
@@ -8,7 +10,7 @@ use centraid_vault::commands::txn_import::{
     self as statement_import, ImportRow, SignChoice, csv as statement_csv, date::DateOrder,
     ofx as statement_ofx,
 };
-use rand::RngCore as _;
+use centraid_vault::lookups::AccountType;
 use serde_json::{Map, Value, json};
 
 use super::Ui;
@@ -29,24 +31,7 @@ fn read_all_currency_pages<R: 'static>(
     base: Args,
 ) -> Result<Vec<R>, super::door::Refused> {
     const MAX_CURRENCIES: usize = 26 * 26 * 26;
-
-    let mut rows = Vec::new();
-    let mut args = base.clone();
-    let mut seen = BTreeSet::new();
-    loop {
-        let answer = b.run(read, &args)?;
-        rows.extend(answer.rows);
-        if rows.len() > MAX_CURRENCIES {
-            return Err(super::door::Refused(shared::read_failed(EN)));
-        }
-        let Some(next) = answer.next else {
-            return Ok(rows);
-        };
-        if !seen.insert(next.clone()) {
-            return Err(super::door::Refused(shared::read_failed(EN)));
-        }
-        args = base.clone().after(next);
-    }
+    read_all_up_to(b, read, &base, MAX_CURRENCIES)
 }
 
 type CategoryTotals = BTreeMap<String, BTreeMap<String, i64>>;
@@ -93,49 +78,20 @@ fn read_all_pages<R: 'static>(
     base: Args,
 ) -> Result<Vec<R>, super::door::Refused> {
     const MAX_ROWS: usize = 100_000;
-
-    let mut rows = Vec::new();
-    let mut args = base.clone();
-    let mut seen = BTreeSet::new();
-    loop {
-        let answer = b.run(read, &args)?;
-        rows.extend(answer.rows);
-        if rows.len() > MAX_ROWS {
-            return Err(super::door::Refused(shared::read_failed(EN)));
-        }
-        let Some(next) = answer.next else {
-            return Ok(rows);
-        };
-        if !seen.insert(next.clone()) {
-            return Err(super::door::Refused(shared::read_failed(EN)));
-        }
-        args = base.clone().after(next);
-    }
+    read_all_up_to(b, read, &base, MAX_ROWS)
 }
 
-fn reload_pages<R: 'static>(
+fn read_all_up_to<R: 'static>(
     b: &mut Build<'_>,
     read: &Read<R>,
-    base: Args,
-    loaded: usize,
-) -> Result<centraid_domain::read::Answer<R>, super::door::Refused> {
-    let mut args = base.clone();
-    let mut rows = Vec::new();
-    let mut next = None;
-    let mut seen = BTreeSet::new();
-    while rows.len() < loaded {
-        let answer = b.run(read, &args)?;
-        rows.extend(answer.rows);
-        next = answer.next;
-        let Some(cursor) = next.clone() else {
-            break;
-        };
-        if !seen.insert(cursor.clone()) {
-            return Err(super::door::Refused(shared::read_failed(EN)));
-        }
-        args = base.clone().after(cursor);
+    args: &Args,
+    max: usize,
+) -> Result<Vec<R>, super::door::Refused> {
+    let answer = b.pages(read, args, max + 1, LastPage::Keep)?;
+    if answer.rows.len() > max {
+        return Err(super::door::Refused(shared::read_failed(EN)));
     }
-    Ok(centraid_domain::read::Answer { rows, next })
+    Ok(answer.rows)
 }
 
 pub const MONEY: &str = "money";
@@ -281,39 +237,6 @@ pub fn registry() -> Registry {
         .merge(super::money_metrics::registry())
 }
 
-fn mint_uuid_v7(now_ms: i64) -> String {
-    let mut bytes = [0u8; 16];
-    let ts = u64::try_from(now_ms.max(0)).unwrap_or(0);
-    bytes[0] = ((ts >> 40) & 0xff) as u8;
-    bytes[1] = ((ts >> 32) & 0xff) as u8;
-    bytes[2] = ((ts >> 24) & 0xff) as u8;
-    bytes[3] = ((ts >> 16) & 0xff) as u8;
-    bytes[4] = ((ts >> 8) & 0xff) as u8;
-    bytes[5] = (ts & 0xff) as u8;
-    rand::rng().fill_bytes(&mut bytes[6..]);
-    bytes[6] = (bytes[6] & 0x0f) | 0x70;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    format!(
-        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-        bytes[0],
-        bytes[1],
-        bytes[2],
-        bytes[3],
-        bytes[4],
-        bytes[5],
-        bytes[6],
-        bytes[7],
-        bytes[8],
-        bytes[9],
-        bytes[10],
-        bytes[11],
-        bytes[12],
-        bytes[13],
-        bytes[14],
-        bytes[15],
-    )
-}
-
 fn draft_key_for(door: &dyn Door, kind: &str) -> Option<String> {
     let vault = door.vault_id();
     if vault.is_empty() {
@@ -348,10 +271,7 @@ fn save_last_used_account(door: &dyn Door, account_id: &str) {
 
 pub(super) fn fmt_minor(minor: i64, currency: &str) -> String {
     let exp = u32::from(fmt_money::minor_units(currency));
-    crate::kit::money::display(
-        &crate::kit::money::Amount::new(minor, currency, exp),
-        LOCALE_TAG,
-    )
+    crate::kit::money::display(&fmt_money::Amount::new(minor, currency, exp), LOCALE_TAG)
 }
 
 fn activity_row(
@@ -636,18 +556,11 @@ fn day_words(day: &str) -> String {
 fn entered_minor(input: &Input, currency: &str) -> Option<i64> {
     match input {
         Input::Integer(minor) => Some(*minor),
-        Input::Text(text) => {
-            let text = text.trim();
-            if text.is_empty() || text == "-" {
-                return Some(0);
-            }
-            let (sign, magnitude) = match text.strip_prefix('-') {
-                Some(rest) => (-1, rest),
-                None => (1, text),
-            };
-            let exponent = u32::from(fmt_money::minor_units(currency));
-            crate::kit::money::parse(magnitude, exponent).map(|minor| sign * minor)
-        }
+        Input::Text(text) => fmt_money::parse_signed(
+            text,
+            u32::from(fmt_money::minor_units(currency)),
+            LOCALE_TAG,
+        ),
         _ => None,
     }
 }
@@ -677,25 +590,7 @@ fn printed_account(index: usize, printed: &statement_ofx::OfxStatement) -> Strin
 
 fn fmt_minor_signed(minor: i64, currency: &str) -> String {
     let exp = u32::from(fmt_money::minor_units(currency));
-    crate::kit::money::display_signed(
-        &crate::kit::money::Amount::new(minor, currency, exp),
-        LOCALE_TAG,
-    )
-}
-
-fn epoch_ms_to_ymd(ms: i64) -> (i32, u32, u32) {
-    let days = ms.div_euclid(86_400_000);
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = (yoe as i64) + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = y + i64::from(m <= 2);
-    (year as i32, m as u32, d as u32)
+    crate::kit::money::display_signed(&fmt_money::Amount::new(minor, currency, exp), LOCALE_TAG)
 }
 
 fn valid_civil_day(day: &str) -> bool {
@@ -703,7 +598,7 @@ fn valid_civil_day(day: &str) -> bool {
 }
 
 fn current_ym(now_ms: i64) -> (i32, u32) {
-    let (y, m, _) = epoch_ms_to_ymd(now_ms);
+    let (y, m, _) = crate::kit::civil::epoch_ms_to_ymd(now_ms);
     (y, m)
 }
 
@@ -755,7 +650,7 @@ pub(super) fn month_spend(b: &mut Build<'_>, now_ms: i64) -> Result<Option<Strin
         return Ok(None);
     }
     Ok(Some(crate::kit::money::compact(
-        &crate::kit::money::Amount::new(
+        &fmt_money::Amount::new(
             outflow,
             &currency,
             u32::from(fmt_money::minor_units(&currency)),
@@ -778,15 +673,21 @@ fn try_vault_currency(b: &mut Build<'_>) -> Result<String, super::door::Refused>
         .ok_or_else(|| super::door::Refused(shared::read_failed(EN)))
 }
 
+fn account_type_word(kind: AccountType) -> Option<String> {
+    Some(match kind {
+        AccountType::Checking => words::type_checking(EN),
+        AccountType::Savings => words::type_savings(EN),
+        AccountType::CreditCard => words::type_credit(EN),
+        AccountType::Cash => words::type_cash(EN),
+        AccountType::Investment => words::type_investment(EN),
+        AccountType::Asset | AccountType::Loan => return None,
+    })
+}
+
 fn account_type_label(code: &str) -> String {
-    match code {
-        "checking" => words::type_checking(EN),
-        "savings" => words::type_savings(EN),
-        "credit" | "credit_card" => words::type_credit(EN),
-        "cash" => words::type_cash(EN),
-        "investment" => words::type_investment(EN),
-        other => crate::strings::enum_words(other),
-    }
+    AccountType::parse(code)
+        .and_then(account_type_word)
+        .unwrap_or_else(|| crate::strings::enum_words(code))
 }
 
 pub(super) fn money_band(sel: &mut Sel, active_tab: &str) -> wire::RoomBand {
@@ -5240,7 +5141,7 @@ impl Default for NewAccountForm {
     fn default() -> Self {
         Self {
             fields: Fields::default(),
-            account_type: "checking".to_owned(),
+            account_type: AccountType::Checking.as_str().to_owned(),
             default_currency: String::new(),
             loaded: false,
             dirty: false,
@@ -5262,7 +5163,7 @@ impl NewAccountForm {
             .trim()
             .to_uppercase();
         let meaningful = !title.is_empty()
-            || self.account_type != "checking"
+            || self.account_type != AccountType::Checking.as_str()
             || currency != self.default_currency;
         if !meaningful {
             let _ = door.device_delete(&key);
@@ -5323,14 +5224,15 @@ impl RoomScreen for NewAccountForm {
                     self.fields.set_str("currency", currency);
                 }
                 if let Some(account_type) = fields.get("account_type").and_then(Value::as_str)
-                    && ["checking", "savings", "credit", "cash", "investment"]
-                        .contains(&account_type)
+                    && AccountType::parse(account_type)
+                        .and_then(account_type_word)
+                        .is_some()
                 {
                     self.account_type = account_type.to_owned();
                 }
                 self.drafted = self.fields.get("title").is_some()
                     || self.fields.get("currency").is_some()
-                    || self.account_type != "checking";
+                    || self.account_type != AccountType::Checking.as_str();
                 self.dirty = self.drafted;
             }
         }
@@ -5350,29 +5252,17 @@ impl RoomScreen for NewAccountForm {
             "type",
             &words::field_account_type(EN),
             wire::RoomChoiceStyle::Menu,
-            vec![
-                blocks::option(
-                    "checking",
-                    &words::type_checking(EN),
-                    self.account_type == "checking",
-                ),
-                blocks::option(
-                    "savings",
-                    &words::type_savings(EN),
-                    self.account_type == "savings",
-                ),
-                blocks::option(
-                    "credit",
-                    &words::type_credit(EN),
-                    self.account_type == "credit",
-                ),
-                blocks::option("cash", &words::type_cash(EN), self.account_type == "cash"),
-                blocks::option(
-                    "investment",
-                    &words::type_investment(EN),
-                    self.account_type == "investment",
-                ),
-            ],
+            AccountType::ALL
+                .into_iter()
+                .filter_map(|kind| {
+                    let code = kind.as_str();
+                    Some(blocks::option(
+                        code,
+                        &account_type_word(kind)?,
+                        self.account_type == code,
+                    ))
+                })
+                .collect(),
         );
         let currency = form::text(
             &mut b.sel,
@@ -8047,7 +7937,12 @@ impl RoomScreen for MoneyTrash {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
-        let answer = match reload_pages(b, &reads::TRASH, Args::new(), self.loaded.max(50)) {
+        let answer = match b.pages(
+            &reads::TRASH,
+            &Args::new(),
+            self.loaded.max(50),
+            LastPage::Keep,
+        ) {
             Ok(ans) => ans,
             Err(refused) => {
                 return room(wire::RoomKind::PushedPage, TRASH)

@@ -36,6 +36,11 @@
 
 # Surfaces. Two page colours (pages of cards, plain lists) and white cards.
 # `line` is the 1px rule between rows inside a card; `border` is a card's edge.
+identity_hues = [
+  ["rose", 0.0], ["amber", 28.0], ["ochre", 70.0], ["forest", 150.0],
+  ["teal", 210.0], ["slate", 255.0], ["indigo", 290.0], ["violet", 320.0],
+]
+
 [surface.light]
 page = "#F4F2EE"
 plain_page = "#FBFAF8"

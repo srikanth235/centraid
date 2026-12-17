@@ -229,11 +229,11 @@ final class RoomStore: ObservableObject {
                 if change.table == "shelf" || change.table == "vault" {
                     await self?.observeStoreAccess()
                 }
-                if Self.widgetSnapshotTables.contains(change.table) {
-                    if change.table == "vault", let self {
-                        self.clearWidgetSnapshots()
-                        await Notifications.launch(core: self.core)
-                    }
+                if change.table == "vault", let self {
+                    self.clearWidgetSnapshots()
+                    await Notifications.launch(core: self.core)
+                    await self.refreshWidgetSnapshots()
+                } else if change.table == "widget.snapshots" {
                     await self?.refreshWidgetSnapshots()
                 }
             }
@@ -612,10 +612,6 @@ final class RoomStore: ObservableObject {
         else { return nil }
         return answer.value
     }
-
-    private static let widgetSnapshotTables: Set<String> = [
-        "event", "task", "entity", "vault", "measurement", "workout", "reading",
-    ]
 
     func refreshWidgetSnapshots() async {
         widgetSyncGeneration &+= 1
@@ -3128,15 +3124,6 @@ final class RoomStore: ObservableObject {
         let scale: Double
     }
 
-    private static let allHealthTypes: Set<String> = [
-        "steps", "sleep_min", "sleep_core_min", "sleep_deep_min", "sleep_rem_min",
-        "sleep_awake_min", "sleep_in_bed_min", "active_energy_kcal", "basal_energy_kcal",
-        "exercise_min", "stand_hours", "flights_climbed", "distance_walk_run_m",
-        "resting_hr_bpm", "lowest_hr_bpm", "highest_hr_bpm", "hrv_sdnn_ms", "spo2_pct",
-        "respiratory_rate_bpm", "vo2_max", "weight_kg", "height_cm", "bmi", "body_fat_pct",
-        "lean_body_mass_kg", "blood_pressure", "glucose_mmol", "body_temp_c", "workouts",
-    ]
-
     private static let healthTotalSpecs: [HealthTotalSpec] = [
         HealthTotalSpec(code: "steps", identifier: .stepCount, unit: .count(), option: .cumulativeSum),
         HealthTotalSpec(code: "active_energy_kcal", identifier: .activeEnergyBurned, unit: .kilocalorie(), option: .cumulativeSum),
@@ -3182,7 +3169,7 @@ final class RoomStore: ObservableObject {
         guard HKHealthStore.isHealthDataAvailable() else { return (.unavailable, "") }
         let health = HKHealthStore()
         let workoutType = HKObjectType.workoutType()
-        let allowed = chosen.isEmpty ? allHealthTypes : Set(chosen)
+        let allowed = Set(chosen)
 
         let selectedTotals = healthTotalSpecs.filter { allowed.contains($0.code) }
         let selectedReadings = healthReadingSpecs.filter { allowed.contains($0.code) }

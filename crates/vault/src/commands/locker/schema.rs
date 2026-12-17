@@ -9,11 +9,23 @@ pub const ITEM_TYPES: [&str; LockerType::ALL.len()] = LockerType::CODES;
 /// alone**, which is what lets an edit form exist without ever holding the secret (#293).
 pub const SEALED_PLACEHOLDER: &str = "«sealed»";
 
-/// The field kinds the file stores (`locker_item_field.kind`).
-pub const FIELD_KINDS: [&str; 6] = ["text", "sealed", "url", "date", "otp", "file"];
+macro_rules! field_choices {
+    ($($emit:tt)+) => {
+        $($emit)+! {
+            ["text", "url", "date", "sealed", "otp", "file"],
+            ["domain", "host", "starts_with", "exact", "regex", "never"]
+        }
+    };
+}
+pub(super) use field_choices;
 
-/// The address matching rules a `url` field may carry (`locker_item_field.match_mode`).
-pub const URL_MATCH_MODES: [&str; 6] = ["domain", "host", "starts_with", "exact", "regex", "never"];
+macro_rules! allowed {
+    ($kinds:expr, $modes:expr) => {
+        pub const FIELD_KINDS: [&str; $kinds.len()] = $kinds;
+        pub const URL_MATCH_MODES: [&str; $modes.len()] = $modes;
+    };
+}
+field_choices!(allowed);
 
 /// Whether a kind keeps its value sealed under `K`: the ones the file gives `value_sealed` and
 /// `key_id` (a one-time-code seed and a sealed file's name and media type included).

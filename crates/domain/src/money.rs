@@ -106,7 +106,12 @@ fn symbol(currency: &str) -> Option<&'static str> {
 }
 
 /// The digits of `minor` at `exponent`, grouped; the sign is the caller's.
-fn digits(minor: i64, exponent: u32, style: &Style) -> String {
+#[must_use]
+pub fn grouped_digits(amount: &Amount, locale: &str) -> String {
+    let style = style(locale);
+    let Amount {
+        minor, exponent, ..
+    } = *amount;
     let magnitude = minor.unsigned_abs();
     let scale = 10u64.pow(exponent);
     let (whole, fraction) = (magnitude / scale, magnitude % scale);
@@ -137,7 +142,7 @@ pub fn format(amount: &Amount, locale: &str) -> String {
         return String::new();
     }
     let style = style(locale);
-    let body = digits(amount.minor, amount.exponent, &style);
+    let body = grouped_digits(amount, locale);
     let sign = if amount.minor < 0 { "-" } else { "" };
     match symbol(&amount.currency) {
         Some(sym) if style.suffix => format!("{sign}{body}\u{a0}{sym}"),
@@ -158,26 +163,22 @@ pub fn format_signed(amount: &Amount, locale: &str) -> String {
     }
 }
 
-/// Parse what a member typed into minor units at `exponent`: digits with at
-/// most `exponent` decimals, a `.` or `,` as the point (the last one is the
-/// point when it leaves no more places than the currency keeps, the others are
-/// grouping), no sign, never a float. `None` when it is not an amount.
 #[must_use]
-pub fn parse(text: &str, exponent: u32) -> Option<i64> {
-    i64::try_from(parse_magnitude(text, exponent)?).ok()
+pub fn parse(text: &str, exponent: u32, locale: &str) -> Option<i64> {
+    i64::try_from(parse_magnitude(text.trim(), exponent, locale)?).ok()
 }
 
 /// Parse a signed amount into minor units without a floating-point conversion. Unlike [`parse`],
 /// this accepts an optional leading sign and the full signed `i64` range, including `i64::MIN`.
 #[must_use]
-pub fn parse_signed(text: &str, exponent: u32) -> Option<i64> {
+pub fn parse_signed(text: &str, exponent: u32, locale: &str) -> Option<i64> {
     let text = text.trim();
     let (negative, unsigned) = match text.as_bytes().first()? {
         b'-' => (true, &text[1..]),
         b'+' => (false, &text[1..]),
         _ => (false, text),
     };
-    let magnitude = parse_magnitude(unsigned, exponent)?;
+    let magnitude = parse_magnitude(unsigned, exponent, locale)?;
     if negative {
         if magnitude == (i64::MAX as u64) + 1 {
             Some(i64::MIN)
@@ -189,51 +190,43 @@ pub fn parse_signed(text: &str, exponent: u32) -> Option<i64> {
     }
 }
 
-fn parse_magnitude(text: &str, exponent: u32) -> Option<u64> {
-    let cleaned: String = text
-        .trim()
-        .chars()
-        .filter(|c| !matches!(c, ' ' | '\u{a0}'))
-        .collect();
-    if cleaned.is_empty() {
-        return None;
-    }
-    let digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
-    let grouped_integer = |s: &str| {
-        if digits(s) {
-            return true;
-        }
-        let groups: Vec<&str> = s.split(['.', ',']).collect();
-        groups.len() > 1
-            && (1..=3).contains(&groups[0].len())
-            && digits(groups[0])
-            && groups[1..]
-                .iter()
-                .all(|group| group.len() == 3 && digits(group))
-    };
-    let point = cleaned.rfind(['.', ',']);
-    let (whole, fraction) = match point {
-        Some(at) if exponent > 0 && cleaned.len() - at - 1 <= exponent as usize => {
-            let whole = cleaned[..at].to_owned();
-            (whole, cleaned[at + 1..].to_owned())
-        }
-        Some(_) if exponent == 0 => (cleaned.clone(), String::new()),
+fn parse_magnitude(text: &str, exponent: u32, locale: &str) -> Option<u64> {
+    let style = style(locale);
+    let (whole, fraction) = match text.split_once(style.decimal) {
+        Some((whole, fraction)) if !fraction.is_empty() => (whole, fraction),
         Some(_) => return None,
-        None => (cleaned, String::new()),
+        None => (text, ""),
     };
-    if (whole.is_empty() && fraction.is_empty())
-        || (!whole.is_empty() && !grouped_integer(&whole))
-        || (!fraction.is_empty() && !digits(&fraction))
-    {
+    if text.is_empty() || fraction.len() > exponent as usize {
         return None;
     }
-    let padded = format!("{fraction:0<width$}", width = exponent as usize);
-    let whole_digits = if whole.is_empty() {
-        "0".to_owned()
-    } else {
-        whole.chars().filter(|c| !matches!(c, '.' | ',')).collect()
-    };
-    format!("{whole_digits}{padded}").parse().ok()
+    let groups: Vec<_> = whole.split(style.group).collect();
+    if groups.len() > 1 {
+        let (last, head) = groups.split_last()?;
+        let width = if style.group == "," && head.len() > 1 && head[1].len() == 2 {
+            2
+        } else {
+            3
+        };
+        if last.len() != 3
+            || !(1..=width).contains(&head[0].len())
+            || head[1..].iter().any(|part| part.len() != width)
+        {
+            return None;
+        }
+    }
+    let mut value = 0_u64;
+    for byte in groups
+        .iter()
+        .flat_map(|part| part.bytes())
+        .chain(fraction.bytes())
+    {
+        if !byte.is_ascii_digit() {
+            return None;
+        }
+        value = value.checked_mul(10)?.checked_add(u64::from(byte - b'0'))?;
+    }
+    value.checked_mul(10_u64.checked_pow(exponent - u32::try_from(fraction.len()).ok()?)?)
 }
 
 /// A minor amount as a member types it: `231.40`, `4250` for a currency with no
@@ -296,34 +289,55 @@ mod tests {
     }
 
     #[test]
-    fn parsing_keeps_the_exponent() {
-        assert_eq!(parse("12.34", 2), Some(1234));
-        assert_eq!(parse("12,34", 2), Some(1234));
-        assert_eq!(parse("1,234.5", 2), Some(123_450));
-        assert_eq!(parse("1.234,50", 2), Some(123_450));
-        assert_eq!(parse("12.345", 2), None);
-        assert_eq!(parse("12.34.56", 2), None);
-        assert_eq!(parse("1,2,3", 2), None);
-        assert_eq!(parse("1.2.3", 2), None);
-        assert_eq!(parse("1,234.56", 2), Some(123_456));
-        assert_eq!(parse("1.234,56", 2), Some(123_456));
-        assert_eq!(parse("500", 0), Some(500));
-        assert_eq!(parse("1,500", 0), Some(1500));
-        assert_eq!(parse("-5", 2), None);
-        assert_eq!(parse("abc", 2), None);
-        assert_eq!(parse("", 2), None);
-        assert_eq!(parse(".5", 2), Some(50));
+    fn typed_amounts_use_the_display_separators_and_valid_groups() {
+        for (locale, text, places, expected) in [
+            ("en-US", "12.34", 2, Some(1234)),
+            ("de-DE", "12,34", 2, Some(1234)),
+            ("en-US", "1,234.5", 2, Some(123_450)),
+            ("de-DE", "1.234,50", 2, Some(123_450)),
+            ("en-US", "1,234.56", 2, Some(123_456)),
+            ("de-DE", "1.234,56", 2, Some(123_456)),
+            ("fr-FR", "1\u{202f}234,56", 2, Some(123_456)),
+            ("en-IN", "1,23,456.78", 2, Some(12_345_678)),
+            ("en-IN", "1,23,456", 2, Some(12_345_600)),
+            ("en-US", "123,456,789.00", 2, Some(12_345_678_900)),
+            ("en-US", "1,234,56", 2, None),
+            ("en-IN", "123,45,678", 2, None),
+            ("en-US", "12.345", 2, None),
+            ("en-US", "12.34.56", 2, None),
+            ("en-US", "12.3.4", 2, None),
+            ("en-US", "1,23.4,5", 2, None),
+            ("en-US", "1,2,3", 2, None),
+            ("en-US", "1.2.3", 2, None),
+            ("en-US", "1 2", 2, None),
+            ("en-US", "500", 0, Some(500)),
+            ("en-US", "1,500", 0, Some(1500)),
+            ("en-US", "-5", 2, None),
+            ("en-US", "abc", 2, None),
+            ("en-US", "", 2, None),
+            ("en-US", ".", 2, None),
+            ("en-US", ",", 2, None),
+            ("en-US", ".5", 2, Some(50)),
+        ] {
+            assert_eq!(parse(text, places, locale), expected, "{locale} {text}");
+        }
     }
 
     #[test]
     fn signed_parsing_covers_the_full_i64_range_without_float_rounding() {
-        assert_eq!(parse_signed("-92233720368547758.08", 2), Some(i64::MIN));
-        assert_eq!(parse_signed("92233720368547758.07", 2), Some(i64::MAX));
-        assert_eq!(parse_signed("-1.00", 2), Some(-100));
-        assert_eq!(parse_signed("+1,234.56", 2), Some(123_456));
-        assert_eq!(parse_signed("92233720368547758.08", 2), None);
-        assert_eq!(parse_signed("-92233720368547758.09", 2), None);
-        assert_eq!(parse_signed("-1.005", 2), None);
+        assert_eq!(
+            parse_signed("-92233720368547758.08", 2, "en-US"),
+            Some(i64::MIN)
+        );
+        assert_eq!(
+            parse_signed("92233720368547758.07", 2, "en-US"),
+            Some(i64::MAX)
+        );
+        assert_eq!(parse_signed("-1.00", 2, "en-US"), Some(-100));
+        assert_eq!(parse_signed("+1,234.56", 2, "en-US"), Some(123_456));
+        assert_eq!(parse_signed("92233720368547758.08", 2, "en-US"), None);
+        assert_eq!(parse_signed("-92233720368547758.09", 2, "en-US"), None);
+        assert_eq!(parse_signed("-1.005", 2, "en-US"), None);
     }
 
     #[test]
@@ -331,7 +345,7 @@ mod tests {
         assert_eq!(amount_text(23_140, 2), "231.40");
         assert_eq!(amount_text(5, 2), "0.05");
         assert_eq!(amount_text(4250, 0), "4250");
-        assert_eq!(parse(&amount_text(123_456, 2), 2), Some(123_456));
+        assert_eq!(parse(&amount_text(123_456, 2), 2, "en-US"), Some(123_456));
     }
 
     #[test]
