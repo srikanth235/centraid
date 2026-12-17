@@ -280,25 +280,20 @@ impl<'conn> CommandCtx<'_, 'conn> {
                 detail: "an id is a lowercase UUIDv7".to_owned(),
             });
         }
-        let (may_be_top, may_be_named, may_be_unnamed): (bool, bool, bool) =
-            self.connection().query_row(
-                "SELECT may_be_top, may_be_named, may_be_unnamed FROM entity_kind WHERE code = ?1",
-                [kind.as_str()],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-            )?;
-        if parent.is_none() && !may_be_top {
+        let spec = kind.spec();
+        if parent.is_none() && !spec.may_be_top {
             return Err(VaultError::InvalidInput {
                 name: "parent_id".to_owned(),
                 detail: format!("a {} must sit in a home", kind.noun()),
             });
         }
-        if !title.is_empty() && !may_be_named {
+        if !title.is_empty() && !spec.may_be_named {
             return Err(VaultError::InvalidInput {
                 name: "title".to_owned(),
                 detail: format!("a {} cannot carry a title", kind.noun()),
             });
         }
-        if title.trim().is_empty() && !may_be_unnamed {
+        if title.trim().is_empty() && !spec.may_be_unnamed {
             return Err(VaultError::InvalidInput {
                 name: "title".to_owned(),
                 detail: format!("a {} needs a title", kind.noun()),

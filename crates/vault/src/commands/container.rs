@@ -263,21 +263,25 @@ pub fn definitions() -> Vec<CommandDefinition> {
         CommandDefinition::plain(
             "container.create",
             "container",
-            r#"{
+            concat!(
+                r#"{
               "type": "object",
               "required": ["kind", "title"],
               "additionalProperties": false,
               "properties": {
                 "id": { "type": "string", "minLength": 1 },
                 "kind": { "type": "string",
-                          "enum": ["notebook", "folder", "album", "list", "task_list", "calendar"] },
+                          "enum": "#,
+                crate::lookups::vocab_json!(container_kind),
+                r#" },
                 "title": { "type": "string", "maxLength": 1000 },
                 "parent": { "type": ["string", "null"] },
                 "color": { "type": ["string", "null"] },
                 "icon": { "type": ["string", "null"] },
                 "position": { "type": ["number", "null"] }
               }
-            }"#,
+            }"#
+            ),
             Idempotency::Once,
             &[CommandCondition {
                 predicate: "container_has_a_name_and_a_place",

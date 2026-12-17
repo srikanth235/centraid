@@ -391,12 +391,7 @@ pub(crate) fn home_refusal(
     parent: Option<&str>,
 ) -> Result<Option<String>> {
     let Some(parent_id) = parent else {
-        let may_be_top: bool = connection.query_row(
-            "SELECT may_be_top FROM entity_kind WHERE code = ?1",
-            [kind.as_str()],
-            |row| row.get(0),
-        )?;
-        if may_be_top {
+        if kind.spec().may_be_top {
             return Ok(None);
         }
         let homes: Vec<String> = connection
@@ -1099,12 +1094,7 @@ fn pre_retitle(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     } else {
         ctx.required_str("title")?.trim().to_owned()
     };
-    // A kind that carries no title (a reading's is empty: the screen formats the figure).
-    let may_be_named: bool = ctx.connection().query_row(
-        "SELECT may_be_named FROM entity_kind WHERE code = ?1",
-        [found.kind.as_str()],
-        |row| row.get(0),
-    )?;
+    let may_be_named = found.kind.spec().may_be_named;
     if !may_be_named && !title.is_empty() {
         return Ok(Some(format!("a {} has no name", found.kind.noun())));
     }
@@ -1249,7 +1239,7 @@ fn pre_restore(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     // A photograph or document captured inside an item comes back only with the item: alone it
     // would land in the library, where it never was.
     if let Some(title) = trashed_home(ctx.connection(), &found.id)?
-        && !may_be_top(ctx.connection(), found.kind)?
+        && !found.kind.spec().may_be_top
     {
         return Ok(Some(format!(
             "“{}” is in “{title}”, which is in the trash; restore “{title}” first",
@@ -1295,14 +1285,6 @@ fn trashed_home(connection: &Connection, id: &str) -> Result<Option<String>> {
             |row| row.get(0),
         )
         .optional()?)
-}
-
-fn may_be_top(connection: &Connection, kind: Kind) -> Result<bool> {
-    Ok(connection.query_row(
-        "SELECT may_be_top FROM entity_kind WHERE code = ?1",
-        [kind.as_str()],
-        |row| row.get(0),
-    )?)
 }
 
 /// Bring one entity back from the trash, and what its trash took with it: the rows that name it

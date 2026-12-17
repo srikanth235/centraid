@@ -1,111 +1,315 @@
-//! THE GENERATED LISTS (#1191, L1): a list that lives in SQL and is also read by tests is written
-//! once and generated from it.
-//!
-//! `cargo xtask lists` writes `crates/vault/tests/common/edge_shapes.rs` from the `edge_shape`
-//! seed in `contracts/migrations/001_baseline.sql`; `--check` compares it. The rule
-//! `generated-lists-are-fresh` (`cargo xtask rules`) is the same comparison.
-//!
-//! (Protocol limits no longer need generation: `centraid-vault` imports `centraid_gateway::rules::limits`
-//! directly with `default-features = false`.)
+//! `cargo xtask lists` generates vault lookups and the edge trigger fixture from the SQL baseline.
+//! `--check` and `generated-lists-are-fresh` compare both files with the same output.
 
+use std::fmt::Write as _;
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, ensure};
+use rusqlite::Connection;
 
 use crate::rules::RuleReport;
 
 const NAME: &str = "generated-lists-are-fresh";
-/// The alias the generated list names its rows by, in the shape rustfmt leaves it.
-const SHAPE_TYPE: &str = "/// One shape: (rel, from kind, to kind, label kind, ordered, anchored).\npub type Shape = (\n    &'static str,\n    &'static str,\n    &'static str,\n    Option<&'static str>,\n    bool,\n    bool,\n);\n";
-
 const BASELINE: &str = "contracts/migrations/001_baseline.sql";
 const SHAPES_OUTPUT: &str = "crates/vault/tests/common/edge_shapes.rs";
+const LOOKUPS_OUTPUT: &str = "crates/vault/src/lookups/generated.rs";
 
-/// Write (or, with `check`, compare) the generated files.
 pub fn run(root: &Path, check: bool) -> Result<()> {
-    let wanted = render_shapes(root)?;
-    let path = root.join(SHAPES_OUTPUT);
-    if check {
-        let held = fs::read_to_string(&path).unwrap_or_default();
-        if held != wanted {
-            bail!("{SHAPES_OUTPUT} is stale: run `cargo xtask lists`");
+    let baseline = fs::read_to_string(root.join(BASELINE))?;
+    let db = Connection::open_in_memory()?;
+    // Only this scratch copy needs rowids to retain seed order for discriminants and UI choices.
+    db.execute_batch(&baseline.replace(", WITHOUT ROWID", ""))
+        .with_context(|| format!("loading {BASELINE}"))?;
+    for (file, source) in [
+        (SHAPES_OUTPUT, render_shapes(&db)?),
+        (LOOKUPS_OUTPUT, render_lookups(&db)?),
+    ] {
+        let path = root.join(file);
+        let wanted = formatted(&source)?;
+        if check {
+            ensure!(
+                fs::read_to_string(&path).unwrap_or_default() == wanted,
+                "{file} is stale: run `cargo xtask lists`"
+            );
+        } else {
+            fs::create_dir_all(path.parent().expect("output directory"))?;
+            fs::write(&path, wanted).with_context(|| format!("writing {file}"))?;
         }
-    } else {
-        fs::write(&path, wanted).with_context(|| format!("writing {SHAPES_OUTPUT}"))?;
     }
     Ok(())
 }
 
-/// The shapes the baseline seeds `edge_shape` with, as a test's oracle: `(relation, from, to)`.
-fn render_shapes(root: &Path) -> Result<String> {
-    let baseline =
-        fs::read_to_string(root.join(BASELINE)).with_context(|| format!("reading {BASELINE}"))?;
-    let at = baseline
-        .find("INSERT INTO edge_shape")
-        .ok_or_else(|| anyhow!("{BASELINE} seeds no edge_shape"))?;
-    let block = &baseline[at..];
-    let block = &block[..block
-        .find(';')
-        .ok_or_else(|| anyhow!("the seed does not end"))?];
-    let code: String = block
-        .lines()
-        .map(|line| line.split("--").next().unwrap_or(""))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let mut rows = Vec::new();
-    let mut rest = code.split_once("VALUES").map_or("", |(_, rows)| rows);
-    while let Some(open) = rest.find('(') {
-        let close = rest[open..]
-            .find(')')
-            .ok_or_else(|| anyhow!("a seed row does not close"))?
-            + open;
-        let parts: Vec<&str> = rest[open + 1..close]
-            .split(',')
-            .map(|part| part.trim().trim_matches('\''))
-            .collect();
-        let [rel, from, to, label, ordered, anchored] = parts.as_slice() else {
-            bail!(
-                "an edge_shape row is not six values (rel, from, to, label kind, ordered, anchored): {}",
-                &rest[open..=close]
-            );
-        };
-        let label = if *label == "NULL" {
-            "None".to_owned()
-        } else {
-            format!("Some(\"{label}\")")
-        };
-        let (ordered, anchored) = (*ordered == "1", *anchored == "1");
-        let one = format!("(\"{rel}\", \"{from}\", \"{to}\", {label}, {ordered}, {anchored})");
-        // rustfmt keeps an array element on one line up to 60 characters, and breaks a longer one.
-        if one.len() <= 60 {
-            rows.push(format!("    {one},\n"));
-        } else {
-            rows.push(format!(
-                "    (\n        \"{rel}\",\n        \"{from}\",\n        \"{to}\",\n        {label},\n        {ordered},\n        {anchored},\n    ),\n"
-            ));
-        }
-        rest = &rest[close + 1..];
-    }
+fn formatted(source: &str) -> Result<String> {
+    use std::io::{Seek, Write};
+    let mut input = tempfile::tempfile()?;
+    input.write_all(source.as_bytes())?;
+    input.rewind()?;
+    let result = Command::new("rustfmt")
+        .args(["--edition", "2024"])
+        .stdin(input)
+        .output()?;
+    ensure!(
+        result.status.success(),
+        "rustfmt: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    Ok(String::from_utf8(result.stdout)?)
+}
+
+fn render_shapes(db: &Connection) -> Result<String> {
+    let mut statement = db.prepare("SELECT rel, from_kind, to_kind, label_kind, ordered, anchored FROM edge_shape ORDER BY rowid")?;
+    let rows = statement
+        .query_map([], |row| {
+            let (rel, from, to, label, ordered, anchored): (
+                String,
+                String,
+                String,
+                Option<String>,
+                bool,
+                bool,
+            ) = row.try_into()?;
+            Ok(format!(
+                "({rel:?}, {from:?}, {to:?}, {label:?}, {ordered}, {anchored}),\n"
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    ensure!(!rows.is_empty(), "no edge shapes");
     Ok(format!(
         "//! GENERATED by `cargo xtask lists` from the `edge_shape` seed in `{BASELINE}`: do not edit.\n\
          //!\n\
          //! The shapes the baseline seeds `edge_shape` with, for a test to hold the trigger and the\n\
          //! commands against (#1191, L1).\n\n\
-         {SHAPE_TYPE}\n\
+         /// One shape: (rel, from kind, to kind, label kind, ordered, anchored).\n\
+         pub type Shape = (&'static str,&'static str,&'static str,Option<&'static str>,bool,bool);\n\n\
          pub const SHAPES: [Shape; {}] = [\n{}];\n",
         rows.len(),
         rows.concat()
     ))
 }
 
-/// The `generated-lists-are-fresh` rule.
+fn column(db: &Connection, sql: &str) -> Result<Vec<String>> {
+    let words = db
+        .prepare(sql)?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    ensure!(!words.is_empty(), "empty lookup for {sql}");
+    Ok(words)
+}
+
+fn variant(code: &str) -> String {
+    code.split(['_', '-'])
+        .filter(|word| !word.is_empty())
+        .map(|word| {
+            let mut word = word.to_owned();
+            word[..1].make_ascii_uppercase();
+            word
+        })
+        .collect()
+}
+
+fn codes(out: &mut String, name: &str, words: &[String]) -> Result<()> {
+    writeln!(out, "\ncodes! {{ {name}, {};", words.len())?;
+    for word in words {
+        writeln!(out, "    {} => {word:?},", variant(word))?;
+    }
+    writeln!(out, "}}")?;
+    Ok(())
+}
+
+fn strings(out: &mut String, name: &str, words: &[String]) -> Result<()> {
+    writeln!(
+        out,
+        "\npub const {name}: [&str; {}] = {words:?};",
+        words.len()
+    )?;
+    Ok(())
+}
+
+fn render_lookups(db: &Connection) -> Result<String> {
+    let mut out = format!(
+        "//! GENERATED by `cargo xtask lists` from `{BASELINE}`: do not edit.\n\nuse crate::model::{{KindGroup,KindSpec}};\n"
+    );
+    let mut tables = Vec::new();
+    for table in column(
+        db,
+        "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT GLOB 'sqlite_*' AND name NOT IN ('entity','grouping') ORDER BY name",
+    )? {
+        let sql = format!(
+            "SELECT EXISTS (SELECT 1 FROM \"{}\")",
+            table.replace('"', "\"\"")
+        );
+        if db.query_row(&sql, [], |r| r.get::<_, bool>(0))? {
+            tables.push(table);
+        }
+    }
+    strings(&mut out, "LOOKUP_TABLES", &tables)?;
+    codes(
+        &mut out,
+        "Kind",
+        &column(db, "SELECT code FROM entity_kind ORDER BY rowid")?,
+    )?;
+    writeln!(
+        out,
+        "\npub const KIND_SPECS: [KindSpec; Kind::ALL.len()] = ["
+    )?;
+    let mut kinds = db.prepare(
+        "SELECT code, linkable, may_be_top, may_be_named, may_be_unnamed,
+        code IN (SELECT code FROM concept_kind),
+        code IN (SELECT code FROM vocab WHERE domain='container_kind')
+        FROM entity_kind ORDER BY rowid",
+    )?;
+    let mut rows = kinds.query([])?;
+    while let Some(row) = rows.next()? {
+        let (word, link, top, named, unnamed, concept, container): (
+            String,
+            bool,
+            bool,
+            bool,
+            bool,
+            bool,
+            bool,
+        ) = row.try_into()?;
+        ensure!(
+            !(concept && container),
+            "{word} is both a concept and a container"
+        );
+        let group = if concept {
+            "Concept"
+        } else if container {
+            "Container"
+        } else {
+            "Own"
+        };
+        writeln!(
+            out,
+            "KindSpec::new(Kind::{}, KindGroup::{group}, {link}, {top}, {named}, {unnamed}),",
+            variant(&word)
+        )?;
+    }
+    writeln!(out, "];")?;
+    codes(
+        &mut out,
+        "Rel",
+        &column(
+            db,
+            "SELECT rel FROM edge_shape GROUP BY rel ORDER BY min(rowid)",
+        )?,
+    )?;
+    strings(
+        &mut out,
+        "TARGET_KINDS",
+        &column(db, "SELECT kind FROM reminder_target ORDER BY rowid")?,
+    )?;
+    codes(
+        &mut out,
+        "PersonDateKind",
+        &column(db, "SELECT code FROM person_date_kind ORDER BY rowid")?,
+    )?;
+    strings(
+        &mut out,
+        "HEALTH_METRICS",
+        &column(db, "SELECT code FROM health_metric ORDER BY rowid")?,
+    )?;
+    codes(
+        &mut out,
+        "DeviceStore",
+        &column(
+            db,
+            "SELECT code FROM origin_system WHERE on_device = 1 ORDER BY rowid",
+        )?,
+    )?;
+    vocab(db, &mut out)?;
+    locker(db, &mut out)?;
+    Ok(out)
+}
+
+fn vocab(db: &Connection, out: &mut String) -> Result<()> {
+    let read = |domain: &str| {
+        column(
+            db,
+            &format!("SELECT code FROM vocab WHERE domain='{domain}' ORDER BY rowid"),
+        )
+    };
+    codes(
+        out,
+        "PhotoForm",
+        &column(
+            db,
+            "SELECT code FROM vocab WHERE domain='photo_form' ORDER BY code",
+        )?,
+    )?;
+    codes(out, "MessageRefusal", &read("message_refusal")?)?;
+    codes(out, "MessageNotice", &read("message_notice")?)?;
+    let mut json = String::from("\nmacro_rules! vocab_json {\n");
+    for domain in [
+        "arrival_via",
+        "container_kind",
+        "event_availability",
+        "event_guest_role",
+        "event_guest_status",
+        "event_status",
+        "locker_type",
+        "note_format",
+        "rule_match_mode",
+        "rule_scope",
+        "task_anchor",
+    ] {
+        let words = read(domain)?;
+        match domain {
+            "task_anchor" => codes(out, "RecurrenceAnchor", &words)?,
+            "event_guest_status" => codes(out, "GuestStatus", &words)?,
+            "locker_type" => codes(out, "LockerType", &words)?,
+            "rule_match_mode" => codes(out, "RuleMatchMode", &words)?,
+            _ => strings(out, &domain.to_uppercase(), &words)?,
+        }
+        writeln!(json, "    ({domain}) => {{ r#\"{words:?}\"# }};")?;
+    }
+    out.push_str(&json);
+    out.push_str("}\npub(crate) use vocab_json;\n");
+    strings(out, "ACCOUNT_TYPE", &read("account_type")?)?;
+    Ok(())
+}
+
+fn locker(db: &Connection, out: &mut String) -> Result<()> {
+    codes(
+        out,
+        "FieldKey",
+        &column(
+            db,
+            "SELECT DISTINCT field_key FROM locker_builtin_field ORDER BY field_key",
+        )?,
+    )?;
+    writeln!(
+        out,
+        "\npub(crate) fn locker_fields(item: LockerType) -> &'static [(FieldKey, &'static str, bool)] {{ match item {{"
+    )?;
+    let mut fields = db.prepare(
+        "SELECT field_key,kind,single FROM locker_builtin_field WHERE item_type=?1 ORDER BY rowid",
+    )?;
+    for item in column(
+        db,
+        "SELECT code FROM vocab WHERE domain='locker_type' ORDER BY rowid",
+    )? {
+        writeln!(out, "LockerType::{} => &[", variant(&item))?;
+        let mut rows = fields.query([item])?;
+        while let Some(row) = rows.next()? {
+            let (key, kind, single): (String, String, bool) = row.try_into()?;
+            writeln!(out, "(FieldKey::{}, {kind:?}, {single}),", variant(&key))?;
+        }
+        writeln!(out, "],")?;
+    }
+    writeln!(out, "}} }}")?;
+    Ok(())
+}
+
 pub fn all(root: &Path) -> Vec<RuleReport> {
     let findings = match run(root, true) {
         Ok(()) => Vec::new(),
         Err(error) => vec![format!("{error:#}")],
     };
-    vec![RuleReport::applied(NAME, 1, findings)]
+    vec![RuleReport::applied(NAME, 2, findings)]
 }
 
 #[cfg(test)]
@@ -113,29 +317,48 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_generated_file_is_what_the_generator_writes_and_an_edit_is_seen() {
-        let root = crate::testing::fixture_dir("lists-fresh");
-        fs::create_dir_all(root.join("crates/vault/tests/common")).unwrap();
-        fs::create_dir_all(root.join("contracts/migrations")).unwrap();
-        fs::write(
-            root.join(BASELINE),
-            "INSERT INTO edge_shape (rel, from_kind, to_kind, label_kind, ordered, anchored) VALUES\n  ('contains', 'album', 'photo', NULL, 1, 0),\n  -- a note\n  ('tagged', '*', 'tag', NULL, 0, 0);\n",
+    fn shapes_keep_seed_order_and_nullable_labels() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            "CREATE TABLE edge_shape(rel, from_kind, to_kind, label_kind, ordered, anchored);
+             INSERT INTO edge_shape VALUES ('contains','album','photo',NULL,1,0);
+             -- a second statement
+             INSERT INTO edge_shape VALUES ('about','note','*','tag',0,1);",
         )
         .unwrap();
-        assert!(run(&root, true).is_err(), "nothing written yet is stale");
+        let shapes = render_shapes(&db).unwrap();
+        assert!(shapes.contains(
+            r#"("contains", "album", "photo", None, true, false),
+("about", "note", "*", Some("tag"), false, true),"#
+        ));
+    }
+
+    #[test]
+    fn edits_to_either_output_or_the_seed_are_seen() {
+        let root = crate::testing::fixture_dir("lists-fresh");
+        fs::create_dir_all(root.join("contracts/migrations")).unwrap();
+        let baseline = include_str!("../../../contracts/migrations/001_baseline.sql");
+        fs::write(root.join(BASELINE), baseline).unwrap();
+        assert!(run(&root, true).is_err());
         run(&root, false).unwrap();
         run(&root, true).unwrap();
-        assert!(all(&root)[0].findings.is_empty());
-        let path = root.join(SHAPES_OUTPUT);
-        let text = fs::read_to_string(&path).unwrap();
-        assert!(
-            text.contains("(\"contains\", \"album\", \"photo\", None, true, false)"),
-            "{text}"
-        );
-        fs::write(&path, text.replace("photo", "other")).unwrap();
-        assert!(
-            !all(&root)[0].findings.is_empty(),
-            "an edited generated file is seen"
-        );
+        for file in [SHAPES_OUTPUT, LOOKUPS_OUTPUT] {
+            let path = root.join(file);
+            let original = fs::read(&path).unwrap();
+            fs::write(&path, "edited").unwrap();
+            assert!(all(&root)[0].findings[0].contains(file));
+            fs::write(&path, original).unwrap();
+        }
+        fs::write(
+            root.join(BASELINE),
+            format!(
+                "{baseline}\nINSERT INTO vocab (domain,code) VALUES ('photo_form','panorama');"
+            ),
+        )
+        .unwrap();
+        assert!(all(&root)[0].findings[0].contains(LOOKUPS_OUTPUT));
+        run(&root, false).unwrap();
+        let generated = fs::read_to_string(root.join(LOOKUPS_OUTPUT)).unwrap();
+        assert!(generated.contains(r#"Panorama => "panorama""#));
     }
 }

@@ -1134,7 +1134,7 @@ fn in_your_vault_lists_what_a_person_is_linked_to_a_locker_item_like_any_other()
 }
 
 #[test]
-fn multi_org_relation_inverse_and_e164_phone_reach_key() {
+fn multi_org_reciprocal_relation_and_e164_phone_reach_key() {
     let w = World::new("people_lane_d");
     assert_eq!(
         centraid_vault::commands::contact_point::reach_key("phone", "tel:+1 (555) 010-0100"),

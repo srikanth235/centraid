@@ -1,38 +1,9 @@
-//! Locker's item types and their built-in fields, held in Rust.
-//!
-//! **The database knows a field's SHAPE, not its name** (#1214, I2): a `locker_item_field` row's
-//! `kind` says which columns it fills (`text`, `url` and `date` fill `value_text`; `sealed` and
-//! `otp` fill `value_sealed` and `key_id`; `file` fills `value_blob`, `value_sealed` and `key_id`),
-//! and nothing in the DDL lists a key, so a sixteenth type is a seed row in `locker_type` and a
-//! table here, never a rebuild. **Which key is which kind is this file's**, and the plaintext gate
-//! (`tests/locker_plaintext_gate.rs`) walks [`secret_keys`] so a secret key added here
-//! is hunted for in every door the moment it exists.
-//!
-//! A built-in field is identified by its stable `field_key` (`password`, `card_number`,
-//! `passport_number`), never by its English label: the label is a default the screen may translate,
-//! and a custom field has a label and no key. A type is a set of built-in fields; a row exists only
-//! while the field holds a value (a sealed field cannot be empty, the file refuses it), so a
-//! template is what the screen draws and the rows are what the member filled.
+//! Built-in keys, kinds and multiplicity come from the same seed the vault enforces.
+//! Presentation and alias ownership are Locker policy.
 
-/// The fifteen item types, the `locker_type` lookup's own rows (`tests/lookups.rs` and this
-/// module's unit test hold the two equal).
-pub const ITEM_TYPES: [&str; 15] = [
-    "login",
-    "card",
-    "note",
-    "identity",
-    "wifi",
-    "password",
-    "ssh_key",
-    "api_credential",
-    "passport",
-    "bank_account",
-    "driving_licence",
-    "software_licence",
-    "crypto_wallet",
-    "membership",
-    "document",
-];
+use crate::lookups::{FieldKey, LockerType, locker_fields};
+
+pub const ITEM_TYPES: [&str; LockerType::ALL.len()] = LockerType::CODES;
 
 /// The vault's placeholder. Round-tripped in a field's `value`, it means **leave the secret
 /// alone**, which is what lets an edit form exist without ever holding the secret (#293).
@@ -69,216 +40,153 @@ pub struct BuiltIn {
     pub claimed: bool,
 }
 
-const fn one(
-    key: &'static str,
-    section: &'static str,
-    label: &'static str,
-    kind: &'static str,
-) -> BuiltIn {
-    BuiltIn {
-        key,
-        section,
-        label,
-        kind,
-        single: true,
-        claimed: false,
+fn presentation(item: LockerType, key: FieldKey) -> (&'static str, &'static str) {
+    use FieldKey::*;
+    match key {
+        AccountHolder => ("Account", "Account holder"),
+        AccountNumber => ("Account", "Account number"),
+        AccountType => ("Account", "Account type"),
+        Address => ("", "Address"),
+        AddressLineTwo => ("", "Address line 2"),
+        AdminPassword => ("", "Admin password"),
+        AdminUsername => ("", "Admin username"),
+        Alias => ("", "Alias"),
+        ApiKeyId => ("Credential", "Key id"),
+        Bank => ("Bank", "Bank"),
+        Bic => ("Bank", "BIC or SWIFT"),
+        BillingAddress => ("", "Billing address"),
+        BranchAddress => ("Bank", "Branch address"),
+        BranchPhone => ("Bank", "Branch phone"),
+        Brand => ("", "Brand"),
+        CardNumber => ("", "Card number"),
+        Cardholder => ("", "Cardholder"),
+        City => ("", "City"),
+        Classes => ("Licence", "Classes"),
+        Company => ("", "Company"),
+        Content => ("", "Content"),
+        Country => ("", "Country"),
+        Cvv => ("", "CVV"),
+        DateOfBirth => match item {
+            LockerType::Identity => ("", "Date of birth"),
+            _ => ("Holder", "Date of birth"),
+        },
+        Email => ("", "Email"),
+        Endpoint => ("Service", "Endpoint"),
+        Environment => ("Service", "Environment"),
+        Expires => match item {
+            LockerType::ApiCredential => ("Service", "Expires"),
+            LockerType::DrivingLicence | LockerType::SoftwareLicence => ("Licence", "Expires"),
+            LockerType::Membership => ("Membership", "Expires"),
+            _ => ("Document", "Expires"),
+        },
+        Expiry => ("", "Expiry"),
+        Fingerprint => ("Key", "Fingerprint"),
+        FirstName => ("", "First name"),
+        FullName => match item {
+            LockerType::Identity => ("", "Full name"),
+            _ => ("Holder", "Full name"),
+        },
+        Honorific => ("", "Title"),
+        Host => ("Host", "Host"),
+        Iban => ("Account", "IBAN"),
+        Issued => match item {
+            LockerType::DrivingLicence => ("Licence", "Issued"),
+            _ => ("Document", "Issued"),
+        },
+        IssuedBy => ("Document", "Issued by"),
+        IssuingAuthority => ("Licence", "Issuing authority"),
+        IssuingBank => ("", "Issuing bank"),
+        KeyPassphrase => ("Key", "Key passphrase"),
+        LastName => ("", "Last name"),
+        LicenceKey => ("Licence", "Licence key"),
+        LicenceNumber => match item {
+            LockerType::DrivingLicence => ("Licence", "Licence number"),
+            _ => ("", "Licence number"),
+        },
+        MemberNumber => ("Membership", "Member number"),
+        MemberSince => ("Membership", "Member since"),
+        MiddleName => ("", "Middle name"),
+        NationalId => ("", "National ID"),
+        Nationality => ("Holder", "Nationality"),
+        Network => match item {
+            LockerType::CryptoWallet => ("Wallet", "Network"),
+            _ => ("", "Network"),
+        },
+        Notes => ("", "Notes"),
+        OrderReference => ("Purchase", "Order reference"),
+        Organisation => ("Membership", "Organisation"),
+        OtpSeed => ("", "One-time code"),
+        PassportNumber => match item {
+            LockerType::Passport => ("Document", "Passport number"),
+            _ => ("", "Passport number"),
+        },
+        Password => ("", "Password"),
+        Phone => ("", "Phone"),
+        Pin => match item {
+            LockerType::BankAccount => ("Account", "PIN"),
+            LockerType::Membership => ("Access", "PIN"),
+            _ => ("", "PIN"),
+        },
+        PlaceOfIssue => ("Document", "Place of issue"),
+        PostalCode => ("", "Postal code"),
+        PrivateKey => match item {
+            LockerType::CryptoWallet => ("Keys", "Private key"),
+            _ => ("Key", "Private key"),
+        },
+        Product => ("Product", "Product"),
+        PublicAddress => ("Wallet", "Public address"),
+        PublicKey => ("Key", "Public key"),
+        Purchased => ("Purchase", "Purchased"),
+        RecoveryCodes => ("", "Recovery codes"),
+        RecoveryPhrase => ("Recovery", "Recovery phrase"),
+        Reference => ("Document", "Reference"),
+        RegisteredTo => ("Licence", "Registered to"),
+        RoutingNumber => ("Account", "Routing number"),
+        Secret => ("Credential", "Secret"),
+        Security => ("", "Security"),
+        SortCode => ("Account", "Sort code or routing number"),
+        State => ("", "State or province"),
+        Tier => ("Membership", "Tier"),
+        Url => ("", "Website"),
+        User => ("Host", "User"),
+        Username => ("", "Username"),
+        ValidFrom => ("", "Valid from"),
+        Version => ("Product", "Version"),
+        WalletPassphrase => ("Keys", "Wallet passphrase"),
+        WalletSoftware => ("Wallet", "Wallet software"),
     }
 }
 
-/// What every type may carry: more than one address (a login's sites, a membership's website), a
-/// memo, and the aliases a connector finds the item by.
-const EVERY_TYPE: [BuiltIn; 3] = [
-    BuiltIn {
-        key: "url",
-        section: "",
-        label: "Website",
-        kind: "url",
-        single: false,
-        claimed: false,
-    },
-    one("notes", "", "Notes", "sealed"),
-    BuiltIn {
-        key: "alias",
-        section: "",
-        label: "Alias",
-        kind: "text",
-        single: false,
-        claimed: true,
-    },
-];
-
-const LOGIN: [BuiltIn; 4] = [
-    one("username", "", "Username", "text"),
-    one("password", "", "Password", "sealed"),
-    one("otp_seed", "", "One-time code", "otp"),
-    one("recovery_codes", "", "Recovery codes", "sealed"),
-];
-const CARD: [BuiltIn; 9] = [
-    one("cardholder", "", "Cardholder", "text"),
-    one("card_number", "", "Card number", "sealed"),
-    // Held as `YYYY-MM` (`2027-08` for 08/27) without an invented day, so alerts resolve to the
-    // month's last day while screens show `MM/YY` ([`expiry_display`]).
-    one("expiry", "", "Expiry", "date"),
-    one("cvv", "", "CVV", "sealed"),
-    one("brand", "", "Brand", "text"),
-    one("pin", "", "PIN", "sealed"),
-    one("valid_from", "", "Valid from", "date"),
-    one("issuing_bank", "", "Issuing bank", "text"),
-    one("billing_address", "", "Billing address", "text"),
-];
-const NOTE: [BuiltIn; 1] = [one("content", "", "Content", "sealed")];
-const IDENTITY: [BuiltIn; 19] = [
-    one("full_name", "", "Full name", "text"),
-    one("honorific", "", "Title", "text"),
-    one("first_name", "", "First name", "text"),
-    one("middle_name", "", "Middle name", "text"),
-    one("last_name", "", "Last name", "text"),
-    one("username", "", "Username", "text"),
-    one("company", "", "Company", "text"),
-    one("date_of_birth", "", "Date of birth", "date"),
-    one("email", "", "Email", "text"),
-    one("phone", "", "Phone", "text"),
-    one("address", "", "Address", "text"),
-    one("address_line_two", "", "Address line 2", "text"),
-    one("city", "", "City", "text"),
-    one("state", "", "State or province", "text"),
-    one("postal_code", "", "Postal code", "text"),
-    one("country", "", "Country", "text"),
-    one("national_id", "", "National ID", "sealed"),
-    one("passport_number", "", "Passport number", "sealed"),
-    one("licence_number", "", "Licence number", "sealed"),
-];
-const WIFI: [BuiltIn; 5] = [
-    one("network", "", "Network", "text"),
-    one("password", "", "Password", "sealed"),
-    one("security", "", "Security", "text"),
-    one("admin_username", "", "Admin username", "text"),
-    one("admin_password", "", "Admin password", "sealed"),
-];
-const PASSWORD: [BuiltIn; 1] = [one("password", "", "Password", "sealed")];
-const SSH_KEY: [BuiltIn; 6] = [
-    one("private_key", "Key", "Private key", "sealed"),
-    one("key_passphrase", "Key", "Key passphrase", "sealed"),
-    one("public_key", "Key", "Public key", "text"),
-    one("fingerprint", "Key", "Fingerprint", "text"),
-    one("host", "Host", "Host", "text"),
-    one("user", "Host", "User", "text"),
-];
-const API_CREDENTIAL: [BuiltIn; 5] = [
-    one("api_key_id", "Credential", "Key id", "text"),
-    one("secret", "Credential", "Secret", "sealed"),
-    one("endpoint", "Service", "Endpoint", "url"),
-    one("environment", "Service", "Environment", "text"),
-    one("expires", "Service", "Expires", "date"),
-];
-const PASSPORT: [BuiltIn; 7] = [
-    one("passport_number", "Document", "Passport number", "sealed"),
-    one("full_name", "Holder", "Full name", "text"),
-    one("nationality", "Holder", "Nationality", "text"),
-    one("date_of_birth", "Holder", "Date of birth", "date"),
-    one("issued", "Document", "Issued", "date"),
-    one("expires", "Document", "Expires", "date"),
-    one("place_of_issue", "Document", "Place of issue", "text"),
-];
-const BANK_ACCOUNT: [BuiltIn; 11] = [
-    one("account_holder", "Account", "Account holder", "text"),
-    one("account_number", "Account", "Account number", "sealed"),
-    one(
-        "sort_code",
-        "Account",
-        "Sort code or routing number",
-        "sealed",
-    ),
-    one("iban", "Account", "IBAN", "sealed"),
-    one("bic", "Bank", "BIC or SWIFT", "text"),
-    one("bank", "Bank", "Bank", "text"),
-    one("account_type", "Account", "Account type", "text"),
-    one("routing_number", "Account", "Routing number", "text"),
-    one("pin", "Account", "PIN", "sealed"),
-    one("branch_address", "Bank", "Branch address", "text"),
-    one("branch_phone", "Bank", "Branch phone", "text"),
-];
-const DRIVING_LICENCE: [BuiltIn; 7] = [
-    one("licence_number", "Licence", "Licence number", "sealed"),
-    one("full_name", "Holder", "Full name", "text"),
-    one("date_of_birth", "Holder", "Date of birth", "date"),
-    one("issued", "Licence", "Issued", "date"),
-    one("expires", "Licence", "Expires", "date"),
-    one("issuing_authority", "Licence", "Issuing authority", "text"),
-    one("classes", "Licence", "Classes", "text"),
-];
-const SOFTWARE_LICENCE: [BuiltIn; 7] = [
-    one("licence_key", "Licence", "Licence key", "sealed"),
-    one("product", "Product", "Product", "text"),
-    one("version", "Product", "Version", "text"),
-    one("registered_to", "Licence", "Registered to", "text"),
-    one("purchased", "Purchase", "Purchased", "date"),
-    one("expires", "Licence", "Expires", "date"),
-    one("order_reference", "Purchase", "Order reference", "text"),
-];
-const CRYPTO_WALLET: [BuiltIn; 6] = [
-    one("recovery_phrase", "Recovery", "Recovery phrase", "sealed"),
-    one("private_key", "Keys", "Private key", "sealed"),
-    one("wallet_passphrase", "Keys", "Wallet passphrase", "sealed"),
-    one("public_address", "Wallet", "Public address", "text"),
-    one("network", "Wallet", "Network", "text"),
-    one("wallet_software", "Wallet", "Wallet software", "text"),
-];
-const MEMBERSHIP: [BuiltIn; 6] = [
-    one("member_number", "Membership", "Member number", "text"),
-    one("organisation", "Membership", "Organisation", "text"),
-    one("tier", "Membership", "Tier", "text"),
-    one("member_since", "Membership", "Member since", "date"),
-    one("expires", "Membership", "Expires", "date"),
-    one("pin", "Access", "PIN", "sealed"),
-];
-const DOCUMENT: [BuiltIn; 4] = [
-    one("reference", "Document", "Reference", "text"),
-    one("issued_by", "Document", "Issued by", "text"),
-    one("issued", "Document", "Issued", "date"),
-    one("expires", "Document", "Expires", "date"),
-];
-
-/// The built-in fields a type has of its own, in the order a screen draws them (not the
-/// [`EVERY_TYPE`] ones).
-fn own(item_type: &str) -> &'static [BuiltIn] {
-    match item_type {
-        "login" => &LOGIN,
-        "card" => &CARD,
-        "note" => &NOTE,
-        "identity" => &IDENTITY,
-        "wifi" => &WIFI,
-        "password" => &PASSWORD,
-        "ssh_key" => &SSH_KEY,
-        "api_credential" => &API_CREDENTIAL,
-        "passport" => &PASSPORT,
-        "bank_account" => &BANK_ACCOUNT,
-        "driving_licence" => &DRIVING_LICENCE,
-        "software_licence" => &SOFTWARE_LICENCE,
-        "crypto_wallet" => &CRYPTO_WALLET,
-        "membership" => &MEMBERSHIP,
-        "document" => &DOCUMENT,
-        _ => &[],
-    }
+fn fields(item: LockerType) -> impl Iterator<Item = BuiltIn> {
+    locker_fields(item).iter().map(move |&(key, kind, single)| {
+        let (section, label) = presentation(item, key);
+        BuiltIn {
+            key: key.as_str(),
+            section,
+            label,
+            kind,
+            single,
+            claimed: key == FieldKey::Alias,
+        }
+    })
 }
 
-/// Every built-in field of `item_type`: its own, then the ones every type carries. Empty for a
-/// type this build does not know.
+fn all_fields() -> impl Iterator<Item = BuiltIn> {
+    LockerType::ALL.into_iter().flat_map(fields)
+}
+
 #[must_use]
 pub fn built_ins(item_type: &str) -> Vec<BuiltIn> {
-    let own = own(item_type);
-    if own.is_empty() {
-        return Vec::new();
-    }
-    own.iter().chain(EVERY_TYPE.iter()).copied().collect()
+    LockerType::parse(item_type)
+        .into_iter()
+        .flat_map(fields)
+        .collect()
 }
 
 /// The built-in field `key` of `item_type`.
 #[must_use]
 pub fn built_in(item_type: &str, key: &str) -> Option<BuiltIn> {
-    built_ins(item_type)
-        .into_iter()
-        .find(|field| field.key == key)
+    fields(LockerType::parse(item_type)?).find(|field| field.key == key)
 }
 
 /// Where a built-in field sits in its type's template: its row's `position`.
@@ -305,21 +213,14 @@ pub fn field_id_of(item_id: &str, field_key: &str) -> String {
 /// single key of any type): such an id belongs to that item's built-in field, never to a custom one.
 #[must_use]
 pub fn is_derived_field_id(id: &str) -> bool {
-    id.rsplit_once(':').is_some_and(|(_, key)| {
-        ITEM_TYPES
-            .iter()
-            .flat_map(|item_type| own(item_type).iter().chain(EVERY_TYPE.iter()))
-            .any(|field| field.single && field.key == key)
-    })
+    id.rsplit_once(':')
+        .is_some_and(|(_, key)| all_fields().any(|field| field.single && field.key == key))
 }
 
 /// Whether `id` matches the derived UUID of any single-instance built-in field of `item_id`.
 #[must_use]
 pub fn is_derived_field_id_for(item_id: &str, id: &str) -> bool {
-    ITEM_TYPES
-        .iter()
-        .flat_map(|item_type| own(item_type).iter().chain(EVERY_TYPE.iter()))
-        .any(|field| field.single && field_id_of(item_id, field.key) == id)
+    all_fields().any(|field| field.single && field_id_of(item_id, field.key) == id)
 }
 
 /// Whether `id` is the derived id of a single-instance built-in field of ANY Locker item the vault
@@ -345,9 +246,7 @@ pub fn is_derived_field_id_of_any_item(
 /// Every built-in key that holds a secret (`sealed`, `otp` or `file`) in any type, each once.
 #[must_use]
 pub fn secret_keys() -> Vec<&'static str> {
-    let mut keys: Vec<&'static str> = ITEM_TYPES
-        .iter()
-        .flat_map(|item_type| built_ins(item_type).into_iter())
+    let mut keys: Vec<&'static str> = all_fields()
         .filter(|field| is_sealed_kind(field.kind))
         .map(|field| field.key)
         .collect();
@@ -435,26 +334,6 @@ pub fn expiry_display(date: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_type_list_is_the_lookup() {
-        let dir = centraid_ontology::scratch::scratch_dir();
-        std::fs::create_dir_all(&dir).expect("a directory");
-        let vault = crate::Vault::create(dir.join("vault.db")).expect("a vault");
-        let declared: Vec<String> = vault
-            .read(|connection| {
-                Ok(connection
-                    .prepare("SELECT code FROM vocab WHERE domain = 'locker_type' ORDER BY code")?
-                    .query_map([], |row| row.get::<_, String>(0))?
-                    .collect::<rusqlite::Result<_>>()?)
-            })
-            .expect("the lookup reads");
-        let mut held = ITEM_TYPES.map(str::to_owned).to_vec();
-        held.sort();
-        assert_eq!(declared, held);
-        drop(vault);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 
     #[test]
     fn every_type_has_stable_unique_keys_of_a_known_kind() {

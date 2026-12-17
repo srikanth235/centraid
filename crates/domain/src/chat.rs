@@ -51,6 +51,16 @@ pub struct ChatKind {
     pub search: Option<&'static str>,
 }
 
+const fn verbatim<const N: usize>(codes: [&'static str; N]) -> [(&'static str, &'static str); N] {
+    let mut values = [("", ""); N];
+    let mut i = 0;
+    while i < N {
+        values[i] = (codes[i], codes[i]);
+        i += 1;
+    }
+    values
+}
+
 /// The kinds the model names, in the order the kind card lists them.
 pub const KINDS: &[ChatKind] = &[
     ChatKind {
@@ -138,11 +148,7 @@ pub const KINDS: &[ChatKind] = &[
                 kind: "enum",
                 source: ("event", "status"),
                 unit: None,
-                values: &[
-                    ("confirmed", "confirmed"),
-                    ("tentative", "tentative"),
-                    ("cancelled", "cancelled"),
-                ],
+                values: &verbatim(centraid_vault::lookups::EVENT_STATUS),
             },
             ChatField {
                 name: "duration",
@@ -376,23 +382,7 @@ pub const KINDS: &[ChatKind] = &[
                 kind: "enum",
                 source: ("locker_item", "type"),
                 unit: None,
-                values: &[
-                    ("login", "login"),
-                    ("card", "card"),
-                    ("note", "note"),
-                    ("identity", "identity"),
-                    ("wifi", "wifi"),
-                    ("password", "password"),
-                    ("ssh_key", "ssh_key"),
-                    ("api_credential", "api_credential"),
-                    ("passport", "passport"),
-                    ("bank_account", "bank_account"),
-                    ("driving_licence", "driving_licence"),
-                    ("software_licence", "software_licence"),
-                    ("crypto_wallet", "crypto_wallet"),
-                    ("membership", "membership"),
-                    ("document", "document"),
-                ],
+                values: &verbatim(centraid_vault::lookups::LockerType::CODES),
             },
             ChatField {
                 name: "username",
@@ -659,15 +649,7 @@ pub const KINDS: &[ChatKind] = &[
                 kind: "enum",
                 source: ("account", "type"),
                 unit: None,
-                values: &[
-                    ("checking", "checking"),
-                    ("savings", "savings"),
-                    ("credit_card", "credit_card"),
-                    ("cash", "cash"),
-                    ("loan", "loan"),
-                    ("investment", "investment"),
-                    ("asset", "asset"),
-                ],
+                values: &verbatim(centraid_vault::lookups::ACCOUNT_TYPE),
             },
             ChatField {
                 name: "currency",

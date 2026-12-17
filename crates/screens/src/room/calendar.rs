@@ -783,12 +783,13 @@ fn calendar_hue_key(id: &str, color: Option<&str>) -> String {
 }
 
 fn guest_status(status: &str) -> String {
-    match status {
-        "needs-action" => words::guest_invited(EN),
-        "accepted" => words::guest_accepted(EN),
-        "declined" => words::guest_declined(EN),
-        "tentative" => words::guest_tentative(EN),
-        _ => words::guest_status_unknown(EN),
+    use centraid_vault::lookups::GuestStatus;
+    match GuestStatus::parse(status) {
+        Some(GuestStatus::NeedsAction) => words::guest_invited(EN),
+        Some(GuestStatus::Accepted) => words::guest_accepted(EN),
+        Some(GuestStatus::Declined) => words::guest_declined(EN),
+        Some(GuestStatus::Tentative) => words::guest_tentative(EN),
+        None => words::guest_status_unknown(EN),
     }
 }
 

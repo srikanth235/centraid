@@ -587,9 +587,9 @@ fn remove_relation_pair(
         "DELETE FROM edge WHERE from_id = ?1 AND rel = 'related' AND to_id = ?2 AND label_id = ?3",
         rusqlite::params![person_bytes, target_bytes, label_bytes.as_slice()],
     )?;
-    let reciprocal_kind = reciprocal_relation(connection, &held.kind)?;
+    let reciprocal_kind = reciprocal_relation(&held.kind);
     if let Some(rec_label_id) =
-        crate::commands::tag::find_concept(connection, Kind::Relation, &reciprocal_kind)?
+        crate::commands::tag::find_concept(connection, Kind::Relation, reciprocal_kind)?
     {
         let rec_bytes = crate::id::parse_label_id_bytes(&rec_label_id)?;
         connection.execute(
@@ -639,11 +639,11 @@ fn put_relation_pair(
             )?,
         };
         let label = ensure_concept(ctx, Kind::Relation, kind)?;
-        let reciprocal_kind = reciprocal_relation(ctx.connection(), kind)?;
+        let reciprocal_kind = reciprocal_relation(kind);
         let reciprocal_label = if reciprocal_kind.eq_ignore_ascii_case(kind.trim()) {
             label.clone()
         } else {
-            ensure_concept(ctx, Kind::Relation, &reciprocal_kind)?
+            ensure_concept(ctx, Kind::Relation, reciprocal_kind)?
         };
         changed |= edge::put(
             ctx,
@@ -1796,13 +1796,20 @@ struct AddRelationshipInput {
     pet: Option<String>,
 }
 
-fn reciprocal_relation(connection: &Connection, kind: &str) -> Result<String> {
-    let key = kind.trim().to_ascii_lowercase();
-    let found: Option<String> = connection
-        .prepare_cached("SELECT inverse FROM relation_inverse WHERE code = ?1")?
-        .query_row([key.as_str()], |row| row.get(0))
-        .optional()?;
-    Ok(found.unwrap_or_else(|| kind.to_owned()))
+fn reciprocal_relation(kind: &str) -> &str {
+    match kind.trim().to_ascii_lowercase().as_str() {
+        "parent" => "child",
+        "child" => "parent",
+        "manager" => "report",
+        "report" => "manager",
+        "mentor" => "mentee",
+        "mentee" => "mentor",
+        "partner" => "partner",
+        "spouse" => "spouse",
+        "sibling" => "sibling",
+        "friend" => "friend",
+        _ => kind,
+    }
 }
 
 /// A `related` edge from the person to a relative, labelled by what the relative is to them,
@@ -1825,11 +1832,11 @@ fn add_relationship(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
         )?,
     };
     let label = ensure_concept(ctx, Kind::Relation, &input.kind)?;
-    let reciprocal_kind = reciprocal_relation(ctx.connection(), &input.kind)?;
+    let reciprocal_kind = reciprocal_relation(&input.kind);
     let reciprocal_label = if reciprocal_kind.eq_ignore_ascii_case(input.kind.trim()) {
         label.clone()
     } else {
-        ensure_concept(ctx, Kind::Relation, &reciprocal_kind)?
+        ensure_concept(ctx, Kind::Relation, reciprocal_kind)?
     };
     edge::put(
         ctx,
@@ -3446,4 +3453,23 @@ fn remove_org(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     ctx.touch(&input.id)?;
     ctx.mark_for_index(&input.id);
     with_rev(ctx, &input.id, json!({ "id": input.org_id }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reciprocal_relation;
+
+    #[test]
+    fn reciprocal_labels_round_trip_and_keep_custom_spelling() {
+        for (left, right) in [
+            ("parent", "child"),
+            ("manager", "report"),
+            ("mentor", "mentee"),
+        ] {
+            assert_eq!(reciprocal_relation(left), right);
+            assert_eq!(reciprocal_relation(right), left);
+        }
+        assert_eq!(reciprocal_relation("  PARTNER "), "partner");
+        assert_eq!(reciprocal_relation("  Co-Author "), "  Co-Author ");
+    }
 }

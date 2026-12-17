@@ -58,8 +58,7 @@ const EXPAND_AT_MOST: usize = 4_000;
 /// How many entities one [`advance`] moves on.
 pub const ADVANCE_BATCH: usize = 200;
 
-/// The kinds a reminder may be on, and the other half of what `reminder_target` holds.
-pub const TARGET_KINDS: [&str; 5] = ["event", "task", "document", "person", "locker_item"];
+pub use crate::lookups::TARGET_KINDS;
 
 /// An event's alerts as the member meets them: the LONGEST lead first, so the first alert is the
 /// one that fires first (1440 then 60; 30 then 10). Every reader that hands an event's alerts on

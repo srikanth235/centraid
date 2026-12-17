@@ -1168,12 +1168,6 @@ CREATE TABLE reading (
   FOREIGN KEY (metric, cadence, has_value2) REFERENCES health_metric(code, cadence, has_value2) ON DELETE NO ACTION
 ) STRICT;
 
--- table relation_inverse on relation_inverse
-CREATE TABLE relation_inverse (
-  code    TEXT PRIMARY KEY CHECK (length(trim(code)) > 0),
-  inverse TEXT NOT NULL CHECK (length(trim(inverse)) > 0)
-) STRICT, WITHOUT ROWID;
-
 -- table reminder on reminder
 CREATE TABLE reminder (
   id            BLOB PRIMARY KEY CHECK (length(id) = 16),

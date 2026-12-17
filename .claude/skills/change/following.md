@@ -10,7 +10,7 @@ The phone's own stores (contacts, calendars, reminders, a picked folder, the hea
 
 ## The follower
 
-- `Store` is the list: `contacts`, `calendar`, `reminders`, `files`, `health`, `camera_roll`. `key()` is the wire's `system` and the device key's suffix; `origin_system()` is the vault's (`reminders` is `phone_reminders`); `command()` is `follow.<system>` (Health also runs `follow.health_readings`).
+- Run `cargo xtask lists` after changing the `origin_system` seed. Its on-device rows generate `Store`. The vault uses `as_str()` and the wire uses `key()` (`phone_reminders` becomes `reminders`). The command and device key are `follow.<system>`. Health also runs `follow.health_readings`.
 - Enrolment is a device key, `follow.<store>` (app-plane D13), set when the OS grants the member's tap and deleted by a stop. A pass asks it first and asks nothing of a store this device did not enrol.
 - Requests, all `FollowRequest` through `centraid_call` (the five symbols are untouched):
   - `ENROL` (a room's tap): one `store_read` effect with `ask_permission` true. The only place the OS is asked.

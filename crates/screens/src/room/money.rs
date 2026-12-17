@@ -6506,7 +6506,7 @@ impl RulesRoom {
             self.fields.set_str("display", display);
         }
         if let Some(matcher) = fields.get("match").and_then(Value::as_str)
-            && ["contains", "is", "matches"].contains(&matcher)
+            && centraid_vault::lookups::RuleMatchMode::CODES.contains(&matcher)
         {
             self.match_kind = matcher.to_owned();
         }
@@ -6533,19 +6533,7 @@ impl RulesRoom {
             "match",
             &words::field_rule_match(EN),
             wire::RoomChoiceStyle::Menu,
-            vec![
-                blocks::option(
-                    "contains",
-                    &words::match_contains(EN),
-                    self.match_kind == "contains",
-                ),
-                blocks::option("is", &words::match_is(EN), self.match_kind == "is"),
-                blocks::option(
-                    "matches",
-                    &words::match_matches(EN),
-                    self.match_kind == "matches",
-                ),
-            ],
+            match_options(&self.match_kind),
         );
         let text_field = form::text(
             &mut b.sel,
@@ -6607,13 +6595,31 @@ impl RulesRoom {
     }
 }
 
+fn match_options(selected: &str) -> Vec<wire::RoomOption> {
+    use centraid_vault::lookups::RuleMatchMode;
+    let mut modes = RuleMatchMode::ALL;
+    modes.sort_by_key(|mode| *mode != RuleMatchMode::Contains);
+    modes
+        .into_iter()
+        .map(|mode| {
+            let label = match mode {
+                RuleMatchMode::Contains => words::match_contains(EN),
+                RuleMatchMode::Is => words::match_is(EN),
+                RuleMatchMode::Matches => words::match_matches(EN),
+            };
+            blocks::option(mode.as_str(), &label, selected == mode.as_str())
+        })
+        .collect()
+}
+
 /// "contains · files under Groceries · shown as Market Fresh · amount limits": the rule in words,
 /// after its bank text.
 fn rule_meta(rule: &reads::RuleRow) -> String {
-    let mut parts = vec![match rule.match_mode.as_str() {
-        "is" => words::rule_mode_is(EN),
-        "matches" => words::rule_mode_matches(EN),
-        _ => words::rule_mode_contains(EN),
+    use centraid_vault::lookups::RuleMatchMode;
+    let mut parts = vec![match RuleMatchMode::parse(&rule.match_mode) {
+        Some(RuleMatchMode::Is) => words::rule_mode_is(EN),
+        Some(RuleMatchMode::Matches) => words::rule_mode_matches(EN),
+        Some(RuleMatchMode::Contains) | None => words::rule_mode_contains(EN),
     }];
     if let Some(category_title) = rule.category_title.as_deref() {
         parts.push(fill(
@@ -7286,7 +7292,7 @@ impl RoomScreen for RuleEditForm {
                     .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
                     .build();
             };
-            if !["contains", "is", "matches"].contains(&rule.match_mode.as_str()) {
+            if !centraid_vault::lookups::RuleMatchMode::CODES.contains(&rule.match_mode.as_str()) {
                 return room(wire::RoomKind::Editor, &self.key())
                     .title(&words::rule_edit_title(EN))
                     .back(&mut b.sel, &words::rules_title(EN))
@@ -7319,19 +7325,7 @@ impl RoomScreen for RuleEditForm {
             "rule-match",
             &words::field_rule_match(EN),
             wire::RoomChoiceStyle::Menu,
-            vec![
-                blocks::option(
-                    "contains",
-                    &words::match_contains(EN),
-                    self.match_kind == "contains",
-                ),
-                blocks::option("is", &words::match_is(EN), self.match_kind == "is"),
-                blocks::option(
-                    "matches",
-                    &words::match_matches(EN),
-                    self.match_kind == "matches",
-                ),
-            ],
+            match_options(&self.match_kind),
         );
         let text = form::text(
             &mut b.sel,

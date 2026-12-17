@@ -35,11 +35,8 @@ use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempoten
 use crate::error::Result;
 use crate::model::Kind;
 
-/// The words a pattern's `match` takes.
-pub const MATCH_KINDS: [&str; 3] = ["is", "contains", "matches"];
-
-/// The entity scopes a rule can target.
-pub const SCOPES: [&str; 6] = ["txn", "note", "document", "task", "event", "photo"];
+pub use crate::lookups::RULE_SCOPE as SCOPES;
+use crate::lookups::RuleMatchMode;
 
 /// A description as a rule sees it: trimmed, runs of whitespace collapsed to one
 /// space, ASCII upper-cased (anything else is left as written). Whitespace is
@@ -106,10 +103,10 @@ impl Rule {
     /// bound, the upper bound and the account that is set.
     #[must_use]
     pub fn specificity(&self) -> i64 {
-        let kind = match self.kind.as_str() {
-            "is" => 3,
-            "matches" => 2,
-            _ => 1,
+        let kind = match RuleMatchMode::parse(&self.kind) {
+            Some(RuleMatchMode::Is) => 3,
+            Some(RuleMatchMode::Matches) => 2,
+            Some(RuleMatchMode::Contains) | None => 1,
         };
         kind + i64::from(self.min.is_some())
             + i64::from(self.max.is_some())
@@ -126,10 +123,10 @@ impl Rule {
         account_id: &str,
         currency: &str,
     ) -> bool {
-        let text_ok = match self.kind.as_str() {
-            "is" => normalised == self.text,
-            "contains" => normalised.contains(&self.text),
-            _ => wildcard_matches(&self.text, normalised),
+        let text_ok = match RuleMatchMode::parse(&self.kind) {
+            Some(RuleMatchMode::Is) => normalised == self.text,
+            Some(RuleMatchMode::Contains) => normalised.contains(&self.text),
+            Some(RuleMatchMode::Matches) | None => wildcard_matches(&self.text, normalised),
         };
         text_ok
             && self.min.is_none_or(|min| magnitude >= min)
@@ -1026,9 +1023,14 @@ pub(crate) fn name_new_line(ctx: &CommandCtx<'_, '_>, id: &str) -> Result<()> {
 /// The properties a rule's commands share, written once.
 macro_rules! rule_properties {
     () => {
-        r#""scope": { "enum": ["txn", "note", "document", "task", "event", "photo"] },
+        concat!(
+            r#""scope": { "enum": "#,
+            $crate::lookups::vocab_json!(rule_scope),
+            r#" },
         "enabled": { "type": "boolean" },
-        "match": { "enum": ["is", "contains", "matches"] },
+        "match": { "enum": "#,
+            $crate::lookups::vocab_json!(rule_match_mode),
+            r#" },
         "text": { "type": "string", "minLength": 1, "maxLength": 200 },
         "min": { "type": ["integer", "null"], "minimum": 0 },
         "max": { "type": ["integer", "null"], "minimum": 0 },
@@ -1037,6 +1039,7 @@ macro_rules! rule_properties {
         "display_name": { "type": ["string", "null"], "maxLength": 80 },
         "action_json": { "type": ["object", "null"] },
         "position": { "type": "number", "minimum": 0 }"#
+        )
     };
 }
 
@@ -1056,9 +1059,13 @@ const EDIT_SCHEMA: &str = concat!(
           "type": "object", "required": ["match_mode", "match_text", "category_id", "display_name", "position"],
           "additionalProperties": false,
           "properties": {
-            "scope": { "enum": ["txn", "note", "document", "task", "event", "photo"] },
+            "scope": { "enum": "#,
+    crate::lookups::vocab_json!(rule_scope),
+    r#" },
             "enabled": { "type": "boolean" },
-            "match_mode": { "enum": ["is", "contains", "matches"] },
+            "match_mode": { "enum": "#,
+    crate::lookups::vocab_json!(rule_match_mode),
+    r#" },
             "match_text": { "type": "string", "minLength": 1 },
             "min_minor": { "type": ["integer", "null"], "minimum": 0 },
             "max_minor": { "type": ["integer", "null"], "minimum": 0 },
@@ -1089,15 +1096,19 @@ pub fn definitions() -> Vec<CommandDefinition> {
     let mut apply_rules = CommandDefinition::plain(
         "rule.apply",
         "rule",
-        r#"{
+        concat!(
+            r#"{
           "type": "object",
           "additionalProperties": false,
           "properties": {
             "id": { "type": "string", "minLength": 1 },
-            "scope": { "enum": ["txn", "note", "document", "task", "event", "photo"] },
+            "scope": { "enum": "#,
+            crate::lookups::vocab_json!(rule_scope),
+            r#" },
             "overwrite": { "type": "boolean" }
           }
-        }"#,
+        }"#
+        ),
         Idempotency::Idempotent,
         APPLY,
         apply,

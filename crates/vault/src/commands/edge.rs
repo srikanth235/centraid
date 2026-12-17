@@ -385,7 +385,7 @@ fn link_end_refusal(ctx: &CommandCtx<'_, '_>, key: &str) -> Result<Option<String
         Ok(found) => found,
         Err(sentence) => return Ok(Some(sentence)),
     };
-    links::end_refusal(ctx.connection(), &found.title, found.kind)
+    Ok(links::end_refusal(&found.title, found.kind))
 }
 
 fn pre_link(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {

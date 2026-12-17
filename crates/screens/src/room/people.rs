@@ -1706,10 +1706,11 @@ fn fact_kind(kind: &str) -> wire::RoomFactKind {
 }
 
 fn date_kind_label(kind: &str) -> String {
-    match kind {
-        "birthday" => words::date_birthday(EN),
-        "anniversary" => words::date_anniversary(EN),
-        _ => words::date_other(EN),
+    use centraid_vault::lookups::PersonDateKind;
+    match PersonDateKind::parse(kind) {
+        Some(PersonDateKind::Birthday) => words::date_birthday(EN),
+        Some(PersonDateKind::Anniversary) => words::date_anniversary(EN),
+        Some(PersonDateKind::Other) | None => words::date_other(EN),
     }
 }
 
@@ -3456,7 +3457,7 @@ impl RoomScreen for PersonForm {
         let mut date_groups = Vec::new();
         for dt in &self.dates {
             let slot = dt.slot;
-            let kind_opts = ["birthday", "anniversary", "other"]
+            let kind_opts = centraid_vault::lookups::PersonDateKind::CODES
                 .into_iter()
                 .map(|k| blocks::option(k, &date_kind_label(k), dt.kind == k))
                 .collect();

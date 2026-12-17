@@ -24,23 +24,8 @@ pub const EXPORT: &str = "locker/export";
 const EN: Locale = Locale::En;
 const MAX_TEXT: usize = 200;
 
-const ITEM_TYPES: [&str; 15] = [
-    "login",
-    "card",
-    "note",
-    "identity",
-    "wifi",
-    "password",
-    "ssh_key",
-    "api_credential",
-    "passport",
-    "bank_account",
-    "driving_licence",
-    "software_licence",
-    "crypto_wallet",
-    "membership",
-    "document",
-];
+use centraid_vault::commands::locker::schema::ITEM_TYPES;
+use centraid_vault::lookups::LockerType;
 
 const FIELD_KINDS: [&str; 5] = ["text", "url", "date", "sealed", "otp"];
 
@@ -146,23 +131,23 @@ fn mint_uuid_v7(now_ms: i64) -> String {
 }
 
 fn type_label(code: &str) -> String {
-    match code {
-        "login" => words::type_login(EN),
-        "card" => words::type_card(EN),
-        "note" => words::type_note(EN),
-        "identity" => words::type_identity(EN),
-        "wifi" => words::type_wifi(EN),
-        "password" => words::type_password(EN),
-        "ssh_key" => words::type_ssh_key(EN),
-        "api_credential" => words::type_api_credential(EN),
-        "passport" => words::type_passport(EN),
-        "bank_account" => words::type_bank_account(EN),
-        "driving_licence" => words::type_driving_licence(EN),
-        "software_licence" => words::type_software_licence(EN),
-        "crypto_wallet" => words::type_crypto_wallet(EN),
-        "membership" => words::type_membership(EN),
-        "document" => words::type_document(EN),
-        other => other.to_owned(),
+    match LockerType::parse(code) {
+        Some(LockerType::Login) => words::type_login(EN),
+        Some(LockerType::Card) => words::type_card(EN),
+        Some(LockerType::Note) => words::type_note(EN),
+        Some(LockerType::Identity) => words::type_identity(EN),
+        Some(LockerType::Wifi) => words::type_wifi(EN),
+        Some(LockerType::Password) => words::type_password(EN),
+        Some(LockerType::SshKey) => words::type_ssh_key(EN),
+        Some(LockerType::ApiCredential) => words::type_api_credential(EN),
+        Some(LockerType::Passport) => words::type_passport(EN),
+        Some(LockerType::BankAccount) => words::type_bank_account(EN),
+        Some(LockerType::DrivingLicence) => words::type_driving_licence(EN),
+        Some(LockerType::SoftwareLicence) => words::type_software_licence(EN),
+        Some(LockerType::CryptoWallet) => words::type_crypto_wallet(EN),
+        Some(LockerType::Membership) => words::type_membership(EN),
+        Some(LockerType::Document) => words::type_document(EN),
+        None => code.to_owned(),
     }
 }
 

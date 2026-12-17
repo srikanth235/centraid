@@ -96,9 +96,7 @@ use crate::time::{rrule, temporal};
 /// The vocabulary of `task.status`, held equal to the CHECK by a test.
 pub const STATUSES: [&str; 3] = ["open", "done", "cancelled"];
 
-/// The vocabulary of `task.anchor`, held equal to the CHECK by a test.
-pub const ANCHORS: [RecurrenceAnchor; 2] =
-    [RecurrenceAnchor::Scheduled, RecurrenceAnchor::Completion];
+pub const ANCHORS: [RecurrenceAnchor; RecurrenceAnchor::ALL.len()] = RecurrenceAnchor::ALL;
 
 /// The vocabulary of `task.due_timing`, held equal to the CHECK by a test.
 pub const TIMINGS: [&str; 3] = ["zoned", "floating", "all-day"];
@@ -1367,7 +1365,9 @@ const ADD_SCHEMA: &str = concat!(
     "reminders": { "type": "array", "maxItems": 20, "items": { "type": "integer", "minimum": 0, "maximum": 525600 },
       "description": "Minutes before the due, each once. Omitted: a timed due alerts at its time." },
     "rule": { "type": ["string", "null"], "description": "An RFC 5545 recurrence rule." },
-    "anchor": { "type": "string", "enum": ["scheduled", "completion"] },
+    "anchor": { "type": "string", "enum": "#,
+    crate::lookups::vocab_json!(task_anchor),
+    r#" },
     "parent_id": { "type": ["string", "null"], "description": "Its home: a task list or a parent task." },
     "position": { "type": "number" },
     "url": { "type": ["string", "null"], "maxLength": 2048, "description": "A link the task points at." },
@@ -1411,16 +1411,20 @@ const EDIT_SCHEMA: &str = concat!(
 }"#
 );
 
-const ORGANIZE_SCHEMA: &str = r#"{
+const ORGANIZE_SCHEMA: &str = concat!(
+    r#"{
   "type": "object", "required": ["id"], "additionalProperties": false,
   "properties": {
     "id": { "type": "string", "minLength": 1 },
     "position": { "type": "number" },
-    "anchor": { "type": "string", "enum": ["scheduled", "completion"] },
+    "anchor": { "type": "string", "enum": "#,
+    crate::lookups::vocab_json!(task_anchor),
+    r#" },
     "zone": { "type": ["string", "null"] },
     "expected_rev": { "type": "integer", "minimum": 0 }
   }
-}"#;
+}"#
+);
 
 const BY_ID: &str = r#"{ "type": "object", "required": ["id"], "additionalProperties": false,
   "properties": { "id": { "type": "string", "minLength": 1 } } }"#;

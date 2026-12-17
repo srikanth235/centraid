@@ -270,12 +270,9 @@ pub(super) fn add_item() -> CommandDefinition {
           "additionalProperties": false,
           "properties": {
             "item_id": { "type": "string", "minLength": 1, "maxLength": 64 },
-            "type": { "type": "string", "enum": [
-              "login", "card", "note", "identity", "wifi", "password",
-              "ssh_key", "api_credential", "passport", "bank_account",
-              "driving_licence", "software_licence", "crypto_wallet",
-              "membership", "document"
-            ] },
+            "type": { "type": "string", "enum": "#,
+            crate::lookups::vocab_json!(locker_type),
+            r#" },
             "title": { "type": "string", "maxLength": 1000 },
             "compromised": { "type": "boolean" },
             "reprompt": { "type": "boolean" },
@@ -433,11 +430,9 @@ pub(super) fn edit_item() -> CommandDefinition {
           "properties": {
             "item_id": { "type": "string", "minLength": 1 },
             "expected_rev": { "type": "integer", "minimum": 0 },
-            "type": { "type": "string", "enum": [
-              "login", "card", "note", "identity", "wifi", "password",
-              "ssh_key", "api_credential", "passport", "bank_account",
-              "driving_licence", "software_licence", "crypto_wallet",
-              "membership", "document"],
+            "type": { "type": "string", "enum": "#,
+            crate::lookups::vocab_json!(locker_type),
+            r#",
               "description": "A new type for the item. A field the new type does not define stays on the item as an extra field." },
             "title": { "type": "string", "maxLength": 1000 },
             "compromised": { "type": "boolean" },

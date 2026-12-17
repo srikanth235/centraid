@@ -566,33 +566,12 @@ pub struct NextOccurrenceInput<'a> {
     pub anchor: RecurrenceAnchor,
 }
 
-/// `schedule_task.recurrence_anchor` — what the next occurrence is measured
-/// from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum RecurrenceAnchor {
-    /// From the schedule: "the 1st of every month", whenever it was ticked.
-    #[default]
-    Scheduled,
-    /// From the completion: "every 30 days after I last did it".
-    Completion,
-}
+pub use crate::lookups::RecurrenceAnchor;
 
 impl RecurrenceAnchor {
     #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Scheduled => "scheduled",
-            Self::Completion => "completion",
-        }
-    }
-
-    #[must_use]
     pub fn from_stored(value: Option<&str>) -> Self {
-        if value == Some("completion") {
-            Self::Completion
-        } else {
-            Self::Scheduled
-        }
+        value.and_then(Self::parse).unwrap_or(Self::Scheduled)
     }
 }
 
