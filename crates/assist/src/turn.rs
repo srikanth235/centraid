@@ -464,10 +464,49 @@ impl TurnEngine {
             return Ok(outcome);
         }
 
-        if let Some(clarify) =
+        let stale_set_note = grounded
+            .date_ignored_by_reused_set(&chosen.ir)
+            .map(|date| {
+                (
+                    "stale_set",
+                    format!(
+                        "That would reuse the earlier results and ignore \"{}\". Could you ask it as a full question?",
+                        date.raw
+                    ),
+                )
+            });
+        let chat_target_note = match &chosen.ir {
+            IntentIr::Chat(chat) => match &chat.source {
+                Some(ChatSource::Handle(Handle::Entity(h))) => grounded
+                    .entities
+                    .iter()
+                    .find(|e| e.handle == *h)
+                    .and_then(|target| {
+                        exact_title_over(target, &grounded, |_| true).map(|named| {
+                            (
+                                "chat_target",
+                                format!(
+                                    "Did you mean \"{}\" or \"{}\"?",
+                                    named.title, target.title
+                                ),
+                            )
+                        })
+                    }),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some((status, clarify)) =
             low_margin_write_clarification(&chosen.ir, chosen_prob, runner_up.as_ref())
+                .map(|text| ("low_margin_write", text))
+                .or_else(|| {
+                    ungrounded_destructive_set_clarification(&chosen.ir, &grounded)
+                        .map(|text| ("ungrounded_destructive_set", text))
+                })
+                .or(stale_set_note)
+                .or(chat_target_note)
         {
-            trace.guard_status = Some("low_margin_write".to_owned());
+            trace.guard_status = Some(status.to_owned());
             let outcome = TurnOutcome::Answered {
                 text: clarify,
                 cards: Vec::new(),
@@ -599,6 +638,7 @@ impl TurnEngine {
         tz: &str,
         on_event: &mut dyn FnMut(TurnEvent),
     ) -> TurnOutcome {
+        let (field_name, value) = split_option_value(field_name, value);
         let mut staged = state.clone();
         let outcome =
             self.apply_proposal_field_inner(field_name, value, door, &mut staged, tz, on_event);
@@ -935,6 +975,8 @@ impl TurnEngine {
                 }
             }
             IntentIr::Find(mut query) => {
+                let avail_target = availability_target(&query, grounded);
+                apply_upcoming_event_sort(&mut query, user_text);
                 count_overdue_as_due(&mut query, grounded);
                 substitute_query_handles(&mut query, grounded, state);
                 if let Err(err) = crate::check::check_query_coherence(&query) {
@@ -946,8 +988,8 @@ impl TurnEngine {
                         pending: None,
                     });
                 }
-                if query.kind == "document"
-                    && let Some(SlotValue::Text(doc_id)) = query.filters.get("id").cloned()
+                if matches!(query.kind.as_str(), "document" | "note")
+                    && let Some(SlotValue::Text(record_id)) = query.filters.get("id").cloned()
                 {
                     let explicit_q = query
                         .filters
@@ -958,26 +1000,21 @@ impl TurnEngine {
                             _ => None,
                         });
                     let question = explicit_q.unwrap_or(user_text);
-                    if let Ok(Some(blocks)) = door.answer_from_document(&doc_id, question) {
-                        let card_res = door.execute_query(&query, tz).ok();
-                        let cards = card_res
-                            .as_ref()
-                            .map(|r| r.cards.clone())
-                            .unwrap_or_default();
-                        let doc_title = cards
-                            .first()
-                            .map(|c| c.title.clone())
-                            .unwrap_or_else(|| "that document".to_owned());
-                        let text = if blocks.is_empty() {
-                            format!("I didn't find that in {doc_title}. You can open it below.")
-                        } else {
-                            format!("From {doc_title}:\n\n{}", blocks.join("\n\n"))
-                        };
+                    let mut cards = Vec::new();
+                    if let Some(text) =
+                        record_answer(&query.kind, &record_id, door, question, || {
+                            cards = door
+                                .execute_query(&query, tz)
+                                .map(|r| r.cards)
+                                .unwrap_or_default();
+                            cards.first().map(|c| c.title.clone()).unwrap_or_default()
+                        })
+                    {
                         state.last_reply = Some(text.clone());
                         if let Some(card) = cards.first() {
                             state.push_salient(EntityHandle {
                                 handle: String::new(),
-                                kind: "document".to_owned(),
+                                kind: query.kind.clone(),
                                 entity_id: card.id.clone(),
                                 title: card.title.clone(),
                                 exact: true,
@@ -994,7 +1031,17 @@ impl TurnEngine {
                         });
                     }
                 }
-                let outcome = self.run_query(&query, door, state, tz, on_event);
+                let mut outcome = self.run_query(&query, door, state, tz, on_event);
+                if let Some(target_wall) = avail_target
+                    && let TurnOutcome::Answered {
+                        ref mut text,
+                        ref cards,
+                        ..
+                    } = outcome
+                    && let Some(verdict) = format_availability_verdict(&target_wall, cards, tz)
+                {
+                    *text = verdict;
+                }
                 if matches!(&outcome, TurnOutcome::Answered { .. }) {
                     state.last_query = Some(snapshot_query(&query, &query.kind, None, None));
                 }
@@ -1054,6 +1101,17 @@ impl TurnEngine {
                         calc_snapshot_query = Some(inner.clone());
                         match door.execute_scoped_query(&inner, state, tz) {
                             Ok(res) => {
+                                if res.working_set.total_count == 0
+                                    && let Some(summary) = res.summary
+                                {
+                                    return Ok(TurnOutcome::Answered {
+                                        text: summary,
+                                        cards: Vec::new(),
+                                        chips: Vec::new(),
+                                        guide: None,
+                                        pending: None,
+                                    });
+                                }
                                 let handle = state.register_working_set(res.working_set);
                                 Handle::Set(handle)
                             }
@@ -1402,6 +1460,9 @@ impl TurnEngine {
                 }
             }
             Err(detail) => {
+                if trace_enabled() {
+                    eprintln!("ASSIST_TRACE_SAVEPOINT_ERROR {detail:?}");
+                }
                 let classified = crate::check::classify_savepoint_error(&detail);
                 TurnOutcome::Answered {
                     text: classified.member_message(),
@@ -1628,6 +1689,26 @@ impl TurnEngine {
             return Ok(TurnOutcome::Answered {
                 text: reply,
                 cards: Vec::new(),
+                chips: Vec::new(),
+                guide: None,
+                pending: None,
+            });
+        }
+
+        if !has_vision
+            && ocr.is_empty()
+            && !is_compose_request(user_text)
+            && let Some((_, rows)) = context_cards.as_ref()
+            && let [card] = rows.as_slice()
+            && let Some(reply) = record_answer(&card.entity, &card.id, door, user_text, || {
+                card.title.clone()
+            })
+        {
+            on_event(TurnEvent::Token(reply.clone()));
+            on_event(TurnEvent::Cards(rows.clone()));
+            return Ok(TurnOutcome::Answered {
+                text: reply,
+                cards: rows.clone(),
                 chips: Vec::new(),
                 guide: None,
                 pending: None,
@@ -2342,8 +2423,12 @@ fn format_last_query(q: &crate::state::LastQuery) -> String {
     }
 }
 
+fn trace_enabled() -> bool {
+    std::env::var_os("CENTRAID_ASSIST_TRACE").is_some_and(|v| !v.is_empty() && v != "0")
+}
+
 fn record_trace(state: &mut SessionState, trace: TurnTrace) {
-    if std::env::var_os("CENTRAID_ASSIST_TRACE").is_some_and(|v| !v.is_empty() && v != "0")
+    if trace_enabled()
         && let Ok(json) = serde_json::to_string(&trace)
     {
         eprintln!("ASSIST_TRACE {json}");
@@ -2500,6 +2585,7 @@ fn is_external_send_request(user_text: &str) -> bool {
 const EXTERNAL_SEND_BOUNDARY: &str = "Centraid runs privately on your phone and cannot send texts, emails, or external messages. I can help you draft the message or log a note of the conversation instead.";
 
 const LOW_MARGIN_WRITE_PROB: f32 = 0.65;
+const LOW_MARGIN_DESTRUCTIVE_PROB: f32 = 0.80;
 const LOW_MARGIN_READ_PROB: f32 = 0.70;
 
 fn human_metric_or_kind(q: &QueryCall) -> String {
@@ -2559,31 +2645,314 @@ fn human_op_label(op: &str) -> String {
     op.replace(['.', '_'], " ")
 }
 
+fn split_option_value<'a>(field_name: &'a str, value: &'a str) -> (&'a str, &'a str) {
+    let base = |s: &'a str| -> &'a str {
+        let s = s.rsplit_once(':').map_or(s, |(_, n)| n);
+        s.split_once('[').map_or(s, |(n, _)| n)
+    };
+    match value.split_once('=') {
+        Some((spec, rest))
+            if spec
+                .split_once(':')
+                .is_some_and(|(step, _)| step.parse::<usize>().is_ok())
+                && base(spec) == base(field_name) =>
+        {
+            (spec, rest)
+        }
+        _ => (field_name, value),
+    }
+}
+
+fn is_destructive_op(op: &str) -> bool {
+    matches!(op, "entity.trash" | "entity.empty_trash")
+        || op.ends_with(".cancel")
+        || op.ends_with(".delete")
+        || op.ends_with(".remove")
+}
+
+fn human_ops_label(calls: &[ActCall]) -> String {
+    calls
+        .iter()
+        .map(|c| human_op_label(&c.op))
+        .collect::<Vec<_>>()
+        .join(" and then ")
+}
+
+fn slot_uses_result_set(val: &SlotValue) -> bool {
+    match val {
+        SlotValue::Handle(Handle::Set(_)) => true,
+        SlotValue::HandleList(list) => list.iter().any(|h| matches!(h, Handle::Set(_))),
+        SlotValue::Find(q) => matches!(q.within, Some(Handle::Set(_))),
+        _ => false,
+    }
+}
+
+fn ungrounded_destructive_set_clarification(
+    chosen: &IntentIr,
+    grounded: &GroundedTurn,
+) -> Option<String> {
+    let IntentIr::Do(calls) = chosen else {
+        return None;
+    };
+    let uses_prev_set = calls
+        .iter()
+        .any(|c| is_destructive_op(&c.op) && c.slots.values().any(slot_uses_result_set));
+    if !uses_prev_set {
+        return None;
+    }
+    let has_fresh_value = grounded.values.iter().any(|v| !v.from_prior_reply);
+    let has_exact_entity = grounded.entities.iter().any(|e| !e.deleted && e.exact);
+    if has_fresh_value || has_exact_entity {
+        return None;
+    }
+    Some(
+        "I'm not sure what you want to delete from the earlier results. Please name what you'd like removed."
+            .to_owned(),
+    )
+}
+
+fn is_part_of_day_raw(raw: &str) -> bool {
+    let lower = raw.trim().to_ascii_lowercase();
+    !lower.bytes().any(|b| b.is_ascii_digit())
+        && (lower.ends_with("morning")
+            || lower.ends_with("afternoon")
+            || lower.ends_with("evening")
+            || lower.ends_with("night")
+            || lower == "tonight")
+}
+
+fn availability_target(query: &QueryCall, grounded: &GroundedTurn) -> Option<String> {
+    if query.kind != "event" || query.within.is_some() {
+        return None;
+    }
+    if query.filters.keys().any(|k| {
+        matches!(
+            k.as_str(),
+            "start_after"
+                | "start_before"
+                | "start_through"
+                | "date_after"
+                | "date_before"
+                | "date_through"
+                | "sort"
+                | "limit"
+                | "query"
+                | "text"
+                | "title"
+                | "id"
+        )
+    }) {
+        return None;
+    }
+    let raw_val = query
+        .filters
+        .get("start")
+        .or_else(|| query.filters.get("date"))?;
+    let wall = match raw_val {
+        SlotValue::Handle(Handle::Date(h)) => {
+            let val = grounded
+                .values
+                .iter()
+                .find(|v| v.kind == ValueKind::Date && v.handle == *h)?;
+            if is_part_of_day_raw(&val.raw) {
+                return None;
+            }
+            val.normalized.as_str()
+        }
+        SlotValue::Text(s) => s.as_str(),
+        _ => return None,
+    };
+    (wall.len() >= 16 && wall.as_bytes()[10] == b'T').then(|| wall[..16].to_owned())
+}
+
+fn to_local_minute(raw: &str, tz: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.ends_with('Z') {
+        let ts: jiff::Timestamp = trimmed.parse().ok()?;
+        let zone = jiff::tz::TimeZone::get(if tz.is_empty() { "UTC" } else { tz }).ok()?;
+        let dt = ts.to_zoned(zone).datetime();
+        return Some(format!(
+            "{:04}-{:02}-{:02}T{:02}:{:02}",
+            dt.year(),
+            dt.month(),
+            dt.day(),
+            dt.hour(),
+            dt.minute()
+        ));
+    }
+    if trimmed.len() >= 16 && trimmed.as_bytes()[10] == b'T' {
+        return Some(trimmed[..16].to_owned());
+    }
+    None
+}
+
+fn apply_upcoming_event_sort(query: &mut QueryCall, user_text: &str) {
+    if query.kind != "event" || query.within.is_some() {
+        return;
+    }
+    if query.filters.keys().any(|k| {
+        matches!(
+            k.as_str(),
+            "start"
+                | "date"
+                | "start_after"
+                | "start_before"
+                | "start_through"
+                | "date_after"
+                | "date_before"
+                | "date_through"
+                | "sort"
+                | "id"
+        )
+    }) {
+        return;
+    }
+    let words = normalized_words(user_text);
+    if !words
+        .iter()
+        .any(|w| matches!(w.as_str(), "next" | "nxt" | "upcoming"))
+    {
+        return;
+    }
+    if let Some(SlotValue::Text(q)) = query.filters.get("query") {
+        let q_words = normalized_words(q);
+        if q_words.iter().all(|w| {
+            matches!(
+                w.as_str(),
+                "next" | "nxt" | "upcoming" | "meeting" | "event" | "appointment" | "appt"
+            )
+        }) {
+            query.filters.remove("query");
+        }
+    }
+    query
+        .filters
+        .insert("sort".to_owned(), SlotValue::Enum("upcoming".to_owned()));
+}
+
+fn format_availability_verdict(target_wall: &str, cards: &[Card], tz: &str) -> Option<String> {
+    let hhmm = target_wall.get(11..16)?;
+    if cards.is_empty() {
+        return Some(format!(
+            "Yes, you're free at {hhmm} — nothing scheduled on that day."
+        ));
+    }
+    let mut parsed_any = false;
+    let mut conflicts = Vec::new();
+    let mut others = Vec::new();
+    for card in cards {
+        let mut parts = card.subtitle.split_whitespace();
+        let Some(span) = parts.next() else {
+            continue;
+        };
+        let status = parts.next().unwrap_or("");
+        let (raw_start, raw_end) = span
+            .split_once('–')
+            .map_or((span, None), |(s, e)| (s, Some(e)));
+        let start_m = to_local_minute(raw_start, tz);
+        if start_m.is_none() && raw_start.len() != 10 {
+            continue;
+        }
+        parsed_any = true;
+        if status == "cancelled" {
+            continue;
+        }
+        let overlaps = if let Some(s_m) = start_m {
+            let e_m = raw_end.and_then(|e| to_local_minute(e, tz));
+            match e_m {
+                Some(end_m) => s_m.as_str() <= target_wall && target_wall < end_m.as_str(),
+                None => s_m.as_str() == target_wall,
+            }
+        } else {
+            false
+        };
+        if overlaps {
+            conflicts.push(summarize_card(card));
+        } else {
+            others.push(summarize_card(card));
+        }
+    }
+    if !parsed_any {
+        return None;
+    }
+    if !conflicts.is_empty() {
+        return Some(format!(
+            "No, you're busy at {hhmm}: {}.",
+            conflicts.join(", ")
+        ));
+    }
+    if others.is_empty() {
+        Some(format!(
+            "Yes, you're free at {hhmm} — nothing active on that day."
+        ))
+    } else {
+        let preview: Vec<_> = others.into_iter().take(3).collect();
+        Some(format!(
+            "Yes, you're free at {hhmm} (other events that day: {}).",
+            preview.join(", ")
+        ))
+    }
+}
+
 fn low_margin_write_clarification(
     chosen: &IntentIr,
     chosen_prob: f32,
     runner_up: Option<&ParsedTurn>,
 ) -> Option<String> {
-    if chosen_prob <= 0.0 || chosen_prob >= LOW_MARGIN_WRITE_PROB {
-        return None;
-    }
     let IntentIr::Do(primary_calls) = chosen else {
         return None;
     };
-    let primary_op = primary_calls.first()?.op.as_str();
-    let alt = runner_up?;
-    let alt_op = match &alt.ir {
-        IntentIr::Do(alt_calls) => alt_calls.first().map(|c| c.op.as_str()),
-        _ => None,
-    }?;
-    if primary_op == alt_op {
+    if primary_calls.len() > 1 && primary_calls.iter().any(|c| c.op == "entity.empty_trash") {
+        return Some(
+            "Emptying the Trash can't be undone, so I only do it on its own. Ask me to empty the Trash separately if you want that."
+                .to_owned(),
+        );
+    }
+    if chosen_prob <= 0.0 {
         return None;
     }
-    Some(format!(
-        "I'm not sure whether you meant to {} or {}. Which one should I do?",
-        human_op_label(primary_op),
-        human_op_label(alt_op)
-    ))
+    let ops = |calls: &[ActCall]| calls.iter().map(|c| c.op.clone()).collect::<Vec<_>>();
+    if chosen_prob < LOW_MARGIN_WRITE_PROB
+        && let Some(IntentIr::Do(alt_calls)) = runner_up.map(|r| &r.ir)
+        && ops(primary_calls) != ops(alt_calls)
+    {
+        return Some(format!(
+            "I'm not sure whether you meant to {} or {}. Which one should I do?",
+            human_ops_label(primary_calls),
+            human_ops_label(alt_calls)
+        ));
+    }
+    if chosen_prob < LOW_MARGIN_DESTRUCTIVE_PROB
+        && primary_calls.iter().any(|c| is_destructive_op(&c.op))
+    {
+        return Some(format!(
+            "I'm not confident I understood. Did you mean to {}? Tell me again with the item's name if so.",
+            human_ops_label(primary_calls)
+        ));
+    }
+    None
+}
+
+fn exact_title_over<'a>(
+    target: &EntityHandle,
+    grounded: &'a GroundedTurn,
+    accepts: impl Fn(&EntityHandle) -> bool,
+) -> Option<&'a EntityHandle> {
+    if target.exact {
+        return None;
+    }
+    grounded
+        .entities
+        .iter()
+        .filter(|e| {
+            e.exact
+                && !e.deleted
+                && e.entity_id != target.entity_id
+                && !e.title.trim().is_empty()
+                && !matches!(e.kind.as_str(), "person" | "place")
+        })
+        .filter(|e| accepts(e))
+        .max_by_key(|e| e.title.len())
 }
 
 fn promote_ambiguous_write_target(
@@ -2604,6 +2973,26 @@ fn promote_ambiguous_write_target(
         .find(|e| !e.deleted && e.handle == *target_handle)?;
     let target_title_lower = target.title.trim().to_lowercase();
     let user_lower = user_text.to_lowercase();
+    let op_kind = call.op.split('.').next().unwrap_or_default();
+    if let Some(named) = exact_title_over(target, grounded, |e| {
+        crate::ir::reference_accepts(op_kind, "id", &e.kind)
+    }) {
+        let next_idx = grounded.ambiguous.len() + 1;
+        let amb_handle = format!("@?{next_idx}");
+        let mut amb_call = call.clone();
+        amb_call.slots.insert(
+            "id".to_owned(),
+            SlotValue::Handle(Handle::Ambiguous(amb_handle.clone())),
+        );
+        return Some((
+            vec![amb_call],
+            crate::ground::AmbiguousGroup {
+                handle: amb_handle,
+                surface: named.title.clone(),
+                candidates: vec![named.clone(), target.clone()],
+            },
+        ));
+    }
 
     let mut siblings: Vec<EntityHandle> = grounded
         .entities
@@ -2661,6 +3050,69 @@ fn promote_ambiguous_write_target(
             candidates,
         },
     ))
+}
+
+fn record_answer(
+    kind: &str,
+    id: &str,
+    door: &dyn VaultDoor,
+    question: &str,
+    title: impl FnOnce() -> String,
+) -> Option<String> {
+    let named = |t: String, fallback: &str| {
+        if t.trim().is_empty() {
+            fallback.to_owned()
+        } else {
+            t
+        }
+    };
+    match kind {
+        "document" => {
+            let blocks = door.answer_from_document(id, question).ok()??;
+            let title = named(title(), "that document");
+            Some(if blocks.is_empty() {
+                format!("I didn't find that in {title}. You can open it below.")
+            } else {
+                format!("From {title}:\n\n{}", blocks.join("\n\n"))
+            })
+        }
+        "note" => {
+            let body = door.note_body(id)?;
+            let (open, done) = checklist_items(&body)?;
+            let title = named(title(), "That list");
+            let total = open.len() + done.len();
+            Some(if open.is_empty() {
+                format!("Everything on {title} is ticked off ({total} items).")
+            } else if done.is_empty() {
+                format!("{title}: {}.", open.join(", "))
+            } else {
+                format!(
+                    "{title}: {} of {total} still to do: {}. Done: {}.",
+                    open.len(),
+                    open.join(", "),
+                    done.join(", ")
+                )
+            })
+        }
+        _ => None,
+    }
+}
+
+fn checklist_items(body: &str) -> Option<(Vec<String>, Vec<String>)> {
+    let (mut open, mut done) = (Vec::new(), Vec::new());
+    for line in body.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        if let Some(item) = line.strip_prefix("- [ ] ") {
+            open.push(item.trim().to_owned());
+        } else if let Some(item) = line
+            .strip_prefix("- [x] ")
+            .or_else(|| line.strip_prefix("- [X] "))
+        {
+            done.push(item.trim().to_owned());
+        } else if !line.starts_with('#') {
+            return None;
+        }
+    }
+    (!open.is_empty() || !done.is_empty()).then_some((open, done))
 }
 
 fn strip_latex_delimiters(text: &str) -> String {
@@ -3697,6 +4149,165 @@ mod tests {
         assert!(
             low_margin_write_clarification(&primary_write.ir, 0.92, Some(&alt_write)).is_none()
         );
+
+        let bundled = parse_ir("do(event.cancel(id=@e1), entity.empty_trash())").unwrap();
+        let bundled_alt = parse_ir("do(event.cancel(id=@e1), entity.trash(id=@e1))").unwrap();
+        let held = low_margin_write_clarification(&bundled.ir, 0.99, Some(&bundled_alt))
+            .expect("empty trash never rides along with another change");
+        assert!(held.contains("Trash"));
+
+        let second_step = parse_ir("do(task.complete(id=@e1), task.add(title=$1))").unwrap();
+        let second_alt = parse_ir("do(task.complete(id=@e1), note.create(title=$1))").unwrap();
+        assert!(
+            low_margin_write_clarification(&second_step.ir, 0.40, Some(&second_alt))
+                .is_some_and(|ask| ask.contains("note create"))
+        );
+
+        let carried_trash = parse_ir("do(entity.trash(id=@s1))").unwrap();
+        assert!(low_margin_write_clarification(&carried_trash.ir, 0.69, None).is_some());
+        assert!(low_margin_write_clarification(&carried_trash.ir, 0.95, None).is_none());
+        let soft_add = parse_ir("do(task.add(title=\"Call mom\"))").unwrap();
+        assert!(low_margin_write_clarification(&soft_add.ir, 0.69, None).is_none());
+
+        let ungrounded_set_trash =
+            parse_ir("do(entity.trash(id=find(task, within=@s1, tag=\"lemons\")))").unwrap();
+        let empty_grounded = GroundedTurn::default();
+        assert!(
+            ungrounded_destructive_set_clarification(&ungrounded_set_trash.ir, &empty_grounded)
+                .is_some(),
+            "ungrounded destructive write over @s1 must ask even at 100% confidence"
+        );
+        let dated_grounded = GroundedTurn {
+            values: vec![crate::ground::ExtractedValue {
+                handle: "@d1".to_owned(),
+                kind: ValueKind::Date,
+                raw: "yesterday".to_owned(),
+                normalized: "2026-12-16".to_owned(),
+                from_prior_reply: false,
+            }],
+            ..GroundedTurn::default()
+        };
+        assert!(
+            ungrounded_destructive_set_clarification(&ungrounded_set_trash.ir, &dated_grounded)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn guards_catch_stale_set_chat_target_exact_title_and_availability() {
+        let g_stale = GroundedTurn {
+            values: vec![crate::ground::ExtractedValue {
+                handle: "@d1".to_owned(),
+                kind: ValueKind::Date,
+                raw: "yesterday".to_owned(),
+                normalized: "2026-12-16".to_owned(),
+                from_prior_reply: false,
+            }],
+            ..GroundedTurn::default()
+        };
+        let reused_ir = parse_ir("calc(@s1, min, amount)").unwrap();
+        assert_eq!(
+            g_stale
+                .date_ignored_by_reused_set(&reused_ir.ir)
+                .map(|v| v.raw.as_str()),
+            Some("yesterday")
+        );
+        let fresh_ir =
+            parse_ir("calc(find(transaction, posted=@d1, flow=outflow), sum, amount)").unwrap();
+        assert!(g_stale.date_ignored_by_reused_set(&fresh_ir.ir).is_none());
+
+        let mixed_grounded = GroundedTurn {
+            user_text: "tick off rain jacket in the packing list note".to_owned(),
+            entities: vec![
+                EntityHandle {
+                    handle: "@e1".to_owned(),
+                    kind: "note".to_owned(),
+                    entity_id: "n-pack".to_owned(),
+                    title: "Packing list".to_owned(),
+                    exact: true,
+                    last_committed: false,
+                    deleted: false,
+                },
+                EntityHandle {
+                    handle: "@e3".to_owned(),
+                    kind: "note".to_owned(),
+                    entity_id: "n-lisbon".to_owned(),
+                    title: "Lisbon trip".to_owned(),
+                    exact: false,
+                    last_committed: false,
+                    deleted: false,
+                },
+            ],
+            ..GroundedTurn::default()
+        };
+        let wrong_note_call = vec![ActCall {
+            op: "note.edit".to_owned(),
+            slots: BTreeMap::from([(
+                "id".to_owned(),
+                SlotValue::Handle(Handle::Entity("@e3".to_owned())),
+            )]),
+        }];
+        let promoted = promote_ambiguous_write_target(
+            &wrong_note_call,
+            &mixed_grounded,
+            &mixed_grounded.user_text,
+        )
+        .expect("exact-named entity over non-exact target promotes to Choice");
+        assert_eq!(promoted.1.candidates[0].entity_id, "n-pack");
+        assert_eq!(promoted.1.candidates[1].entity_id, "n-lisbon");
+        assert!(
+            exact_title_over(&mixed_grounded.entities[1], &mixed_grounded, |_| true)
+                .is_some_and(|e| e.entity_id == "n-pack")
+        );
+
+        let mut overlapping = Card::new("calendar", "event", "e1", "Design review");
+        overlapping.subtitle = "2026-12-18T13:30–2026-12-18T14:30 confirmed".to_owned();
+        overlapping.said = "tomorrow 13:30–14:30".to_owned();
+        let mut earlier = Card::new("calendar", "event", "e2", "Standup");
+        earlier.subtitle = "2026-12-18T10:00–2026-12-18T11:00 confirmed".to_owned();
+        earlier.said = "tomorrow 10:00–11:00".to_owned();
+        let mut cancelled = Card::new("calendar", "event", "e3", "Cancelled sync");
+        cancelled.subtitle = "2026-12-18T14:00–2026-12-18T15:00 cancelled".to_owned();
+
+        let busy =
+            format_availability_verdict("2026-12-18T14:00", &[overlapping, earlier.clone()], "UTC")
+                .expect("busy verdict");
+        assert!(busy.starts_with("No, you're busy at 14:00"));
+        assert!(busy.contains("Design review"));
+
+        let free_with_other =
+            format_availability_verdict("2026-12-18T14:00", &[earlier, cancelled], "UTC")
+                .expect("free verdict");
+        assert!(free_with_other.starts_with("Yes, you're free at 14:00"));
+        assert!(free_with_other.contains("Standup"));
+
+        let free_empty =
+            format_availability_verdict("2026-12-18T14:00", &[], "UTC").expect("empty verdict");
+        assert!(free_empty.starts_with("Yes, you're free at 14:00"));
+
+        let items = checklist_items("# Packing list\n- [x] Passport\n- [ ] Charger\n- [ ] Jacket")
+            .expect("checklist parsed");
+        assert_eq!(items.0, vec!["Charger", "Jacket"]);
+        assert_eq!(items.1, vec!["Passport"]);
+        assert!(checklist_items("Just prose notes\n- [ ] One item").is_none());
+
+        let mut next_ev = QueryCall {
+            kind: "event".to_owned(),
+            within: None,
+            exclude: Vec::new(),
+            filters: BTreeMap::from([(
+                "query".to_owned(),
+                SlotValue::Text("next meeting".to_owned()),
+            )]),
+            aggregate: None,
+            page: None,
+        };
+        apply_upcoming_event_sort(&mut next_ev, "wats my nxt meeting");
+        assert_eq!(
+            next_ev.filters.get("sort"),
+            Some(&SlotValue::Enum("upcoming".to_owned()))
+        );
+        assert!(!next_ev.filters.contains_key("query"));
     }
 
     #[test]

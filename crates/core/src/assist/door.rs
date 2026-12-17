@@ -555,7 +555,12 @@ impl CoreDoor {
                     }
                     let when = when_parts.join(" · ");
                     verbs.push(verb.clone());
-                    summary_lines.push(summary.clone());
+                    let summary_line = if when.is_empty() {
+                        summary.clone()
+                    } else {
+                        format!("{summary} · {when}")
+                    };
+                    summary_lines.push(summary_line);
                     steps.push(wire::AssistPendingStep {
                         verb,
                         kind,
@@ -1255,35 +1260,75 @@ fn resolve_slots(
                 out.insert("guests".to_owned(), Value::Array(normalized));
             }
         }
-        if command == "event.edit"
-            && let Some(new_starts) = out
-                .get("starts")
+        let args = |id: &str| centraid_domain::read::Args::new().text("id", id);
+        let existing_wall = |id: &str| -> Option<String> {
+            use centraid_domain::read::door::run_on;
+            match command {
+                "event.edit" => run_on(
+                    conn,
+                    &centraid_domain::apps::calendar::EVENT_START,
+                    &args(id),
+                )
+                .ok()?
+                .rows
+                .into_iter()
+                .next(),
+                "task.edit" => run_on(conn, &centraid_domain::apps::reminders::TASK_DUE, &args(id))
+                    .ok()?
+                    .rows
+                    .into_iter()
+                    .next()
+                    .flatten(),
+                _ => None,
+            }
+        };
+        let date_field = match command {
+            "event.edit" => Some("starts"),
+            "task.edit" => Some("due"),
+            _ => None,
+        };
+        if let Some(field) = date_field
+            && let Some(new_day) = out
+                .get(field)
                 .and_then(Value::as_str)
                 .filter(|s| s.len() == 10 && !s.contains('T'))
                 .map(str::to_owned)
             && let Some(id) = out.get("id").and_then(Value::as_str)
-            && let Ok(answer) = centraid_domain::read::door::run_on(
-                conn,
-                &centraid_domain::apps::calendar::EVENT_START,
-                &centraid_domain::read::Args::new().text("id", id),
-            )
-            && let Some(existing_starts) = answer.rows.into_iter().next()
-            && let Some(time_part) = existing_starts.get(10..16).filter(|t| t.starts_with('T'))
+            && let Some(existing) = existing_wall(id)
+            && let Some(time_part) = existing.get(10..16).filter(|t| t.starts_with('T'))
         {
             out.insert(
-                "starts".to_owned(),
-                Value::String(format!("{new_starts}{time_part}")),
+                field.to_owned(),
+                Value::String(format!("{new_day}{time_part}")),
             );
         }
         if matches!(command, "event.propose" | "event.edit")
             && let Some(raw_dur) = out.remove("duration_min")
         {
+            let resolved_start = out
+                .get("starts")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .or_else(|| {
+                    (command == "event.edit")
+                        .then(|| {
+                            out.get("id")
+                                .and_then(Value::as_str)
+                                .and_then(existing_wall)
+                        })
+                        .flatten()
+                });
+            if resolved_start.as_deref().is_none_or(|s| !s.contains('T')) {
+                return Err(
+                    "A duration needs a start time on the wall clock, YYYY-MM-DDTHH:MM.".to_owned(),
+                );
+            }
             let mins = raw_dur
                 .as_f64()
-                .or_else(|| raw_dur.as_str().and_then(|s| s.trim().parse::<f64>().ok()));
+                .or_else(|| raw_dur.as_str().and_then(parse_duration_min));
             if let Some(m) = mins.filter(|m| m.is_finite() && *m > 0.0 && *m <= 1440.0)
                 && !out.contains_key("ends")
-                && let Some(starts_str) = out.get("starts").and_then(Value::as_str)
+                && let Some(starts_str) = resolved_start.as_deref()
                 && let Some(ends_str) = add_minutes_iso(starts_str, m.round() as i64)
             {
                 out.insert("ends".to_owned(), Value::String(ends_str));
@@ -1605,6 +1650,17 @@ fn add_minutes_iso(starts: &str, add_mins: i64) -> Option<String> {
         rem_mins / 60,
         rem_mins % 60
     ))
+}
+
+fn parse_duration_min(raw: &str) -> Option<f64> {
+    let (val, unit) = split_qty_unit(raw)?;
+    let mult = match unit.as_str() {
+        "" | "m" | "min" | "mins" | "minute" | "minutes" => 1.0,
+        "h" | "hr" | "hrs" | "hour" | "hours" => 60.0,
+        "s" | "sec" | "secs" | "second" | "seconds" => 1.0 / 60.0,
+        _ => return None,
+    };
+    Some(val * mult)
 }
 
 fn parse_duration_s(raw: &str, field_name: &str) -> Result<i64, String> {
@@ -2382,6 +2438,105 @@ mod tests {
             detailed_ev.steps[0].when.contains("17:30"),
             "expected preserved 17:30 in when, got: {}",
             detailed_ev.steps[0].when
+        );
+
+        let create_task = vec![ActCall {
+            op: "task.add".to_owned(),
+            slots: BTreeMap::from([
+                (
+                    "title".to_owned(),
+                    SlotValue::Text("Electricity bill".to_owned()),
+                ),
+                (
+                    "due".to_owned(),
+                    SlotValue::Text("2026-12-17T09:00".to_owned()),
+                ),
+            ]),
+        }];
+        let pt0 = door
+            .dry_run_savepoint(&create_task, "Asia/Kolkata")
+            .unwrap();
+        let CommitOutcome::Applied {
+            committed_entities: task_ents,
+            ..
+        } = door.commit_pending(&pt0.proposal, "Asia/Kolkata").unwrap()
+        else {
+            panic!("expected task commit");
+        };
+        let task_id = task_ents[0].entity_id.clone();
+
+        let move_task = vec![ActCall {
+            op: "task.edit".to_owned(),
+            slots: BTreeMap::from([
+                ("id".to_owned(), SlotValue::Handle(Handle::Entity(task_id))),
+                ("due".to_owned(), SlotValue::Text("2026-12-21".to_owned())),
+            ]),
+        }];
+        let detailed_task = door
+            .dry_run_savepoint_detailed(&move_task, "Asia/Kolkata")
+            .unwrap();
+        assert!(
+            detailed_task.steps[0].when.contains("09:00"),
+            "expected preserved 09:00 in task when, got: {}",
+            detailed_task.steps[0].when
+        );
+        assert!(
+            !detailed_task.steps[0].changes.contains("timing"),
+            "must not leak internal timing field in diff: {}",
+            detailed_task.steps[0].changes
+        );
+
+        let dateless_dur = vec![ActCall {
+            op: "event.propose".to_owned(),
+            slots: BTreeMap::from([
+                (
+                    "title".to_owned(),
+                    SlotValue::Text("Coffee with Leo".to_owned()),
+                ),
+                (
+                    "starts".to_owned(),
+                    SlotValue::Text("2026-12-19".to_owned()),
+                ),
+                (
+                    "duration_min".to_owned(),
+                    SlotValue::Text("60 min".to_owned()),
+                ),
+            ]),
+        }];
+        let err = door
+            .dry_run_savepoint_detailed(&dateless_dur, "Asia/Kolkata")
+            .unwrap_err();
+        assert!(err.contains("wall clock"), "unexpected error: {err}");
+
+        let timed_dur = vec![ActCall {
+            op: "event.propose".to_owned(),
+            slots: BTreeMap::from([
+                (
+                    "title".to_owned(),
+                    SlotValue::Text("Coffee with Leo".to_owned()),
+                ),
+                (
+                    "starts".to_owned(),
+                    SlotValue::Text("2026-12-19T10:00".to_owned()),
+                ),
+                (
+                    "duration_min".to_owned(),
+                    SlotValue::Text("60 min".to_owned()),
+                ),
+            ]),
+        }];
+        let timed_preview = door
+            .dry_run_savepoint_detailed(&timed_dur, "Asia/Kolkata")
+            .unwrap();
+        assert!(
+            timed_preview.steps[0].when.contains("10:00–11:00"),
+            "expected time+duration span in when, got: {}",
+            timed_preview.steps[0].when
+        );
+        assert!(
+            timed_preview.preview.summary_lines[0].contains("10:00–11:00"),
+            "expected time+duration in summary_lines, got: {}",
+            timed_preview.preview.summary_lines[0]
         );
     }
 }

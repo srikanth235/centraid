@@ -169,7 +169,7 @@ impl Source {
             }
             "photo" => "t.media_type || coalesce(' · ' || t.taken_at,'')",
             "person" => {
-                "ltrim(coalesce(nullif(t.role,''),'') || coalesce(' · ' || (SELECT group_concat(CASE WHEN cp.label IS NOT NULL AND cp.label!='' THEN cp.kind || ' (' || cp.label || '): ' || cp.value ELSE cp.kind || ': ' || cp.value END, ', ') FROM contact_point cp WHERE cp.person_id=t.id),'') || coalesce(' · ' || (SELECT group_concat(coalesce(pd.label,pd.kind) || ': ' || pd.date, ', ') FROM person_date pd WHERE pd.person_id=t.id),''),' ·')"
+                "ltrim(coalesce(nullif(t.role,''),'') || coalesce(' · ' || (SELECT group_concat(CASE WHEN cp.label IS NOT NULL AND cp.label!='' THEN cp.kind || ' (' || cp.label || '): ' || cp.value ELSE cp.kind || ': ' || cp.value END, ', ') FROM contact_point cp WHERE cp.person_id=t.id),'') || coalesce(' · ' || (SELECT group_concat(coalesce(pd.label,pd.kind) || ': ' || pd.date, ', ') FROM person_date pd WHERE pd.person_id=t.id),'') || coalesce(' · last contact: ' || nullif(t.last_touch_at,''),''),' ·')"
             }
             "workout" => "t.starts || ' · ' || coalesce(t.moving_s,0) || ' seconds'",
             "account" => "t.currency || ' · ' || t.type",
@@ -544,7 +544,32 @@ fn predicate_sql(
         if matches!(name.as_str(), "query" | "text") && kind.id == "photo" {
             let p = bind(values, Bind::Text(normalize_query_text(kind, val)));
             clauses.push(format!(
-                "(instr(lower(e.title),lower({p}))>0 OR EXISTS (SELECT 1 FROM edge tx JOIN entity te ON te.id=tx.to_id AND te.deleted_at IS NULL WHERE tx.from_id=e.id AND tx.rel='tagged' AND instr(lower(te.title),lower({p}))>0) OR EXISTS (SELECT 1 FROM entity pe WHERE pe.id=t.place_id AND pe.deleted_at IS NULL AND (instr(lower(pe.title),lower({p}))>0 OR EXISTS (SELECT 1 FROM place pl WHERE pl.id=pe.id AND (instr(lower(coalesce(pl.locality,'')),lower({p}))>0 OR instr(lower(coalesce(pl.address,'')),lower({p}))>0)))) OR EXISTS (SELECT 1 FROM edge ax INDEXED BY edge_reverse JOIN entity ae ON ae.id=ax.from_id AND ae.deleted_at IS NULL WHERE ax.to_id=e.id AND ax.rel='contains' AND instr(lower(ae.title),lower({p}))>0))"
+                "(instr(lower(e.title),lower({p}))>0 OR EXISTS (SELECT 1 FROM derivative d WHERE d.blob=t.blob AND d.variant IN ('caption','text') AND instr(lower(d.text),lower({p}))>0) OR EXISTS (SELECT 1 FROM edge tx JOIN entity te ON te.id=tx.to_id AND te.deleted_at IS NULL WHERE tx.from_id=e.id AND tx.rel='tagged' AND instr(lower(te.title),lower({p}))>0) OR EXISTS (SELECT 1 FROM entity pe WHERE pe.id=t.place_id AND pe.deleted_at IS NULL AND (instr(lower(pe.title),lower({p}))>0 OR EXISTS (SELECT 1 FROM place pl WHERE pl.id=pe.id AND (instr(lower(coalesce(pl.locality,'')),lower({p}))>0 OR instr(lower(coalesce(pl.address,'')),lower({p}))>0)))) OR EXISTS (SELECT 1 FROM edge ax INDEXED BY edge_reverse JOIN entity ae ON ae.id=ax.from_id AND ae.deleted_at IS NULL WHERE ax.to_id=e.id AND ax.rel='contains' AND instr(lower(ae.title),lower({p}))>0))"
+            ));
+            continue;
+        }
+        if name == "upcoming"
+            && kind.id == "event"
+            && val.len() >= 16
+            && val.as_bytes()[10] == b'T'
+            && let Some(day_wall) = parse_wall_iso(&val[..10])
+            && let (Ok(hh), Ok(mm)) = (val[11..13].parse::<u8>(), val[14..16].parse::<u8>())
+            && hh < 24
+            && mm < 60
+        {
+            let mut wall = day_wall;
+            wall.hour = i64::from(hh);
+            wall.minute = i64::from(mm);
+            let timezone = FireZone::named(if zone.is_empty() { "UTC" } else { zone })
+                .map_err(|_| "Unknown time zone")?;
+            let now_ms = centraid_vault::clock::parse_iso_ms(
+                &timezone.resolve_wall_time_forward(wall).instant,
+            )
+            .ok_or_else(|| QueryError::from("Date is out of range."))?;
+            let now_b = bind(values, Bind::Int(now_ms));
+            let wall_b = bind(values, Bind::Text(val[..16].to_owned()));
+            clauses.push(format!(
+                "((t.timing='zoned' AND unixepoch(t.starts,'subsec')*1000>={now_b}) OR (t.timing!='zoned' AND t.starts>={wall_b})) AND t.status!='cancelled'"
             ));
             continue;
         }
@@ -701,6 +726,24 @@ fn predicate_sql(
                     }
                 }
             } else {
+                let sleep_next_day = kind.id == "daily_figure"
+                    && base_name == "day"
+                    && cmp.is_none()
+                    && pred
+                        .fields
+                        .iter()
+                        .any(|pf| pf.name == "metric" && pf.value == "sleep_min")
+                    && mapped.len() >= 16
+                    && mapped.as_bytes()[10] == b'T'
+                    && mapped
+                        .get(11..13)
+                        .and_then(|h| h.parse::<u8>().ok())
+                        .is_some_and(|h| h >= 18);
+                let sleep_shifted = sleep_next_day
+                    .then(|| {
+                        parse_wall_iso(&mapped[..10]).map(|d| format_wall_day(add_wall_days(d, 1)))
+                    })
+                    .flatten();
                 match hi_incl_text {
                     Some(_) => {
                         let lo_s = bind(values, Bind::Text(lo_day));
@@ -723,7 +766,10 @@ fn predicate_sql(
                         }
                     }
                     None => {
-                        let m_b = bind(values, Bind::Text(mapped.into()));
+                        let prefix = sleep_shifted
+                            .as_deref()
+                            .unwrap_or_else(|| mapped.get(..text_prefix_len).unwrap_or(mapped));
+                        let m_b = bind(values, Bind::Text(prefix.into()));
                         let op = match cmp {
                             Some('<') => "<",
                             Some('L') => "<=",
@@ -851,7 +897,8 @@ pub fn matched(predicate: &Predicate) -> Result<Matched> {
             || named("start_before")
             || named("start_after")
             || named("date_before")
-            || named("date_after"));
+            || named("date_after")
+            || named("upcoming"));
     if by_due {
         source.stamp = "t.due";
         source.tie = "t.id";
@@ -1272,5 +1319,80 @@ mod tests {
         assert!(page.sql.contains("substr(t.starts,1,10)="), "{}", page.sql);
         assert!(page.binds.contains(&Bind::Text("2026-12-15".into())));
         assert!(!page.binds.contains(&Bind::Text("2026-12-15T12:00".into())));
+    }
+
+    #[test]
+    fn sleep_last_night_evening_timestamp_reads_wake_day() {
+        let sleep = matched(&Predicate {
+            kind: "daily_figure".into(),
+            fields: vec![
+                Filter {
+                    name: "metric".into(),
+                    value: "sleep_min".into(),
+                    zone: "Asia/Kolkata".into(),
+                },
+                Filter {
+                    name: "day".into(),
+                    value: "2026-12-16T20:00".into(),
+                    zone: "Asia/Kolkata".into(),
+                },
+            ],
+            ..Default::default()
+        })
+        .unwrap();
+        let sleep_page = sleep.page(None, Sort::NewestFirst, 6).unwrap();
+        assert!(sleep_page.binds.contains(&Bind::Text("2026-12-17".into())));
+
+        let steps = matched(&Predicate {
+            kind: "daily_figure".into(),
+            fields: vec![
+                Filter {
+                    name: "metric".into(),
+                    value: "steps".into(),
+                    zone: "Asia/Kolkata".into(),
+                },
+                Filter {
+                    name: "day".into(),
+                    value: "2026-12-16T20:00".into(),
+                    zone: "Asia/Kolkata".into(),
+                },
+            ],
+            ..Default::default()
+        })
+        .unwrap();
+        let steps_page = steps.page(None, Sort::NewestFirst, 6).unwrap();
+        assert!(steps_page.binds.contains(&Bind::Text("2026-12-16".into())));
+    }
+
+    #[test]
+    fn photo_query_searches_captions_and_upcoming_orders_chronologically() {
+        let photo = matched(&Predicate {
+            kind: "photo".into(),
+            fields: vec![Filter {
+                name: "query".into(),
+                value: "food".into(),
+                zone: "UTC".into(),
+            }],
+            ..Default::default()
+        })
+        .unwrap();
+        let photo_page = photo.page(None, Sort::NewestFirst, 6).unwrap();
+        assert!(photo_page.sql.contains("derivative"));
+        assert!(photo_page.sql.contains("caption"));
+
+        let upcoming = matched(&Predicate {
+            kind: "event".into(),
+            fields: vec![Filter {
+                name: "upcoming".into(),
+                value: "2026-12-17T09:00".into(),
+                zone: "Asia/Kolkata".into(),
+            }],
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(upcoming.prefers_oldest_first());
+        let up_page = upcoming.page(None, Sort::OldestFirst, 6).unwrap();
+        assert!(up_page.sql.contains("t.status!='cancelled'"));
+        assert!(up_page.sql.contains("ORDER BY t.starts ASC"));
     }
 }

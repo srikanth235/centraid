@@ -67,7 +67,7 @@ pub struct GroundedTurn {
 }
 
 impl GroundedTurn {
-    pub(crate) fn date_anchor(&self, ir: &crate::ir::IntentIr) -> Option<String> {
+    fn date_refs(ir: &crate::ir::IntentIr) -> BTreeSet<String> {
         use crate::ir::{CalcSource, ChatSource, Handle, IntentIr, QueryCall, SlotValue};
         let mut refs = BTreeSet::new();
         fn add_slot(v: &SlotValue, refs: &mut BTreeSet<String>) {
@@ -109,6 +109,11 @@ impl GroundedTurn {
             | IntentIr::Undo
             | IntentIr::Cancel => {}
         }
+        refs
+    }
+
+    pub(crate) fn date_anchor(&self, ir: &crate::ir::IntentIr) -> Option<String> {
+        let refs = Self::date_refs(ir);
         if refs.is_empty() {
             return None;
         }
@@ -119,6 +124,28 @@ impl GroundedTurn {
             .map(|v| v.normalized.as_str());
         let first = dates.next()?;
         dates.all(|date| date == first).then(|| first.to_owned())
+    }
+
+    pub(crate) fn date_ignored_by_reused_set(
+        &self,
+        ir: &crate::ir::IntentIr,
+    ) -> Option<&ExtractedValue> {
+        use crate::ir::{CalcSource, ChatSource, Handle, IntentIr};
+        let reuses_set = match ir {
+            IntentIr::Calc(calc) => matches!(calc.source, CalcSource::Set(_)),
+            IntentIr::Find(q) => matches!(q.within, Some(Handle::Set(_))),
+            IntentIr::Chat(chat) => {
+                matches!(chat.source, Some(ChatSource::Handle(Handle::Set(_))))
+            }
+            _ => false,
+        };
+        if !reuses_set {
+            return None;
+        }
+        let refs = Self::date_refs(ir);
+        self.values
+            .iter()
+            .find(|v| v.kind == ValueKind::Date && !v.from_prior_reply && !refs.contains(&v.handle))
     }
 }
 

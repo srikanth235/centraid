@@ -42,8 +42,9 @@ impl CheckError {
             }
             Self::DuplicateItem { item } => format!("\"{item}\" is already on that list."),
             Self::MissingItem { item } => format!("\"{item}\" isn't on that list."),
-            Self::ImpossibleWindow { detail } => {
-                format!("That date range doesn't overlap ({detail}). Try a single day or a valid range.")
+            Self::ImpossibleWindow { .. } => {
+                "Those dates contradict each other, so nothing could match. Which day or range did you mean?"
+                    .to_owned()
             }
             Self::AmbiguousTarget { count } => {
                 format!("Found {count} matches. Which one did you mean?")
@@ -104,44 +105,37 @@ fn filter_str<'a>(query: &'a QueryCall, key: &str) -> Option<&'a str> {
     }
 }
 
+fn day_bounds(value: &str) -> Option<(String, String)> {
+    let day = |s: &str| {
+        (s.len() == 10 && s.as_bytes()[4] == b'-' && s.as_bytes()[7] == b'-').then(|| s.to_owned())
+    };
+    if let Some((lo, hi)) = value.split_once("..") {
+        return Some((day(lo)?, day(hi)?));
+    }
+    if value.len() >= 16 && value.as_bytes()[10] == b'T' {
+        let d = day(&value[..10])?;
+        return Some((d.clone(), d));
+    }
+    if value.len() == 7 && value.as_bytes()[4] == b'-' {
+        return Some((format!("{value}-01"), format!("{value}-31")));
+    }
+    day(value).map(|d| (d.clone(), d))
+}
+
 pub fn check_query_coherence(query: &QueryCall) -> Result<(), CheckError> {
     for stem in ["day", "start", "due", "posted", "taken", "occurred"] {
-        let eq_val = filter_str(query, stem);
-        let after_key = format!("{stem}_after");
-        let before_key = format!("{stem}_before");
-        let through_key = format!("{stem}_through");
-        let after_val = filter_str(query, &after_key);
-        let before_val = filter_str(query, &before_key);
-        let through_val = filter_str(query, &through_key);
-
-        if let (Some(eq), Some(after)) = (eq_val, after_val)
-            && !eq.contains(',')
-            && after >= eq
-        {
+        let bounds = |key: &str| filter_str(query, key).and_then(day_bounds);
+        let eq = bounds(stem);
+        let after = bounds(&format!("{stem}_after"));
+        let before = bounds(&format!("{stem}_before"));
+        let through = bounds(&format!("{stem}_through"));
+        let impossible = matches!((&eq, &after), (Some(e), Some(a)) if e.1 <= a.1)
+            || matches!((&eq, &before), (Some(e), Some(b)) if e.0 >= b.0)
+            || matches!((&after, &before), (Some(a), Some(b)) if b.0 <= a.1)
+            || matches!((&after, &through), (Some(a), Some(t)) if t.1 <= a.1);
+        if impossible {
             return Err(CheckError::ImpossibleWindow {
-                detail: format!("{eq} and after {after}"),
-            });
-        }
-        if let (Some(eq), Some(before)) = (eq_val, before_val)
-            && !eq.contains(',')
-            && before <= eq
-        {
-            return Err(CheckError::ImpossibleWindow {
-                detail: format!("{eq} and before {before}"),
-            });
-        }
-        if let (Some(after), Some(before)) = (after_val, before_val)
-            && after >= before
-        {
-            return Err(CheckError::ImpossibleWindow {
-                detail: format!("after {after} and before {before}"),
-            });
-        }
-        if let (Some(after), Some(through)) = (after_val, through_val)
-            && after >= through
-        {
-            return Err(CheckError::ImpossibleWindow {
-                detail: format!("after {after} and through {through}"),
+                detail: stem.to_owned(),
             });
         }
     }
@@ -195,8 +189,30 @@ mod tests {
             aggregate: None,
             page: None,
         };
+        let err = check_query_coherence(&q).unwrap_err();
+        assert!(matches!(err, CheckError::ImpossibleWindow { .. }));
+        let msg = err.member_message();
+        assert!(!msg.contains("2026-"), "must not leak ISO dates: {msg}");
+
+        let range_conflict = QueryCall {
+            kind: "daily_figure".to_owned(),
+            within: None,
+            exclude: Vec::new(),
+            filters: BTreeMap::from([
+                (
+                    "day".to_owned(),
+                    SlotValue::Text("2026-12-07..2026-12-13".to_owned()),
+                ),
+                (
+                    "day_after".to_owned(),
+                    SlotValue::Text("2026-12-07..2026-12-13".to_owned()),
+                ),
+            ]),
+            aggregate: None,
+            page: None,
+        };
         assert!(matches!(
-            check_query_coherence(&q),
+            check_query_coherence(&range_conflict),
             Err(CheckError::ImpossibleWindow { .. })
         ));
     }

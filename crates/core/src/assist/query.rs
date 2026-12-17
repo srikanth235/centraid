@@ -756,6 +756,25 @@ fn query_rows(
         pred.fields.retain(|f| f.name != "due_reconnect");
         pred.only = Some(ids);
     }
+    if kind.id == "event"
+        && q.filters
+            .get("sort")
+            .and_then(|v| literal(v).ok())
+            .as_deref()
+            == Some("upcoming")
+        && !pred.fields.iter().any(|f| f.name == "upcoming")
+    {
+        let zone =
+            centraid_vault::time::zone::FireZone::named(if tz.is_empty() { "UTC" } else { tz })
+                .or_else(|_| centraid_vault::time::zone::FireZone::named("UTC"))
+                .map_err(|e| e.to_string())?;
+        let now_wall = centraid_domain::civil::civil_minute(zone.zoned_parts(now_ms));
+        pred.fields.push(Filter {
+            name: "upcoming".to_owned(),
+            value: now_wall,
+            zone: tz.to_owned(),
+        });
+    }
     let matched = compile::matched(&pred.compiled()?).map_err(|e| e.0)?;
     let count = matched.count(WORKING_SET_ID_CAP + 1);
     let count: i64 = conn
@@ -772,6 +791,11 @@ fn query_rows(
         total_count: total,
         cursor: None,
         entity_ids: Vec::new(),
+    };
+    let empty_filter_summary = if total == 0 {
+        unknown_taxonomy_summary(conn, kind.id, &pred)
+    } else {
+        None
     };
     if let Some(op) = &q.aggregate {
         let field_name = q.filters.get("field").map(literal).transpose()?;
@@ -917,7 +941,7 @@ fn query_rows(
         cards,
         has_more,
         next_page_count,
-        summary: None,
+        summary: empty_filter_summary,
     })
 }
 
@@ -1208,6 +1232,9 @@ pub(super) fn full_record_text(
                     .unwrap_or(&d.kind);
                 lines.push(format!("{label}: {}", d.date));
             }
+            if let Some(last) = p.last_touch.as_deref().filter(|s| !s.trim().is_empty()) {
+                lines.push(format!("Last contact: {last}"));
+            }
             if let Some(notes) = p.notes.as_deref().filter(|s| !s.trim().is_empty()) {
                 lines.push(format!("Notes: {notes}"));
             }
@@ -1215,6 +1242,54 @@ pub(super) fn full_record_text(
         }
         _ => Ok(None),
     }
+}
+
+fn unknown_taxonomy_summary(conn: &Connection, kind_id: &str, pred: &Predicate) -> Option<String> {
+    let check_missing = |entity_kind: &str, val: &str, label: &str| -> Option<String> {
+        let trimmed = val.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        let mut available = Vec::new();
+        let mut args = Args::new().text("kind", entity_kind);
+        loop {
+            let ans = run_on(conn, &entity::TITLES_BY_KIND_PAGE, &args).ok()?;
+            for row in ans.rows {
+                if row.title.eq_ignore_ascii_case(trimmed) {
+                    return None;
+                }
+                if available.len() < 12 {
+                    available.push(row.title);
+                }
+            }
+            let Some(next) = ans.next else {
+                break;
+            };
+            args = Args::new().text("kind", entity_kind).after(next);
+        }
+        if available.is_empty() {
+            Some(format!(
+                "No {label} named \"{trimmed}\" exists in your vault."
+            ))
+        } else {
+            Some(format!(
+                "No {label} named \"{trimmed}\" in your vault. Available {label}s: {}.",
+                available.join(", ")
+            ))
+        }
+    };
+    if kind_id == "transaction"
+        && let Some(cat) = pred.fields.iter().find(|f| f.name == "category")
+        && let Some(msg) = check_missing("category", &cat.value, "category")
+    {
+        return Some(msg);
+    }
+    if let Some(tag) = pred.fields.iter().find(|f| f.name == "tag")
+        && let Some(msg) = check_missing("tag", &tag.value, "tag")
+    {
+        return Some(msg);
+    }
+    None
 }
 
 pub(super) fn trashed_match(

@@ -490,6 +490,7 @@ fn find_dates_and_times(
         ("tomorrow", 1),
         ("tmrw", 1),
         ("tonight", 0),
+        ("last night", -1),
         ("yesterday", -1),
         ("today", 0),
         ("overdue", 0),
@@ -531,7 +532,7 @@ fn find_dates_and_times(
                         "this morning" => format!("{resolved}T09:00"),
                         "this afternoon" => format!("{resolved}T14:00"),
                         "this evening" => format!("{resolved}T18:00"),
-                        "tonight" => format!("{resolved}T20:00"),
+                        "tonight" | "last night" => format!("{resolved}T20:00"),
                         _ => resolved.to_string(),
                     };
                     found.push((start, end, text[start..end].to_owned(), norm));
@@ -1155,7 +1156,75 @@ fn find_dates_and_times(
                     p = ampm_p + 2;
                 }
             }
-            if (has_colon || ampm.is_some())
+            let before_num = text[..start].trim_end();
+            let after_dot = bytes.get(p) == Some(&b'.');
+            let preceded_by_at = before_num.ends_with('@')
+                || (before_num.len() >= 2
+                    && before_num[before_num.len() - 2..].eq_ignore_ascii_case("at")
+                    && (before_num.len() == 2
+                        || !before_num.as_bytes()[before_num.len() - 3].is_ascii_alphanumeric()));
+            let bare_at_hour = if !has_colon && ampm.is_none() && !after_dot && preceded_by_at {
+                let mut ws = p;
+                while ws < bytes.len() && bytes[ws] == b' ' {
+                    ws += 1;
+                }
+                let mut wend = ws;
+                while wend < bytes.len()
+                    && (bytes[wend].is_ascii_alphabetic() || bytes[wend] == b'%')
+                {
+                    wend += 1;
+                }
+                let next_tok = text[ws..wend].to_ascii_lowercase();
+                let blocked_next = matches!(
+                    next_tok.as_str(),
+                    "%" | "percent"
+                        | "min"
+                        | "mins"
+                        | "minute"
+                        | "minutes"
+                        | "sec"
+                        | "secs"
+                        | "second"
+                        | "seconds"
+                        | "hr"
+                        | "hrs"
+                        | "hour"
+                        | "hours"
+                        | "day"
+                        | "days"
+                        | "week"
+                        | "weeks"
+                        | "month"
+                        | "months"
+                        | "year"
+                        | "years"
+                        | "km"
+                        | "mi"
+                        | "mile"
+                        | "miles"
+                        | "m"
+                        | "meter"
+                        | "meters"
+                        | "kg"
+                        | "lb"
+                        | "lbs"
+                        | "items"
+                        | "photos"
+                        | "tasks"
+                        | "notes"
+                        | "events"
+                        | "people"
+                        | "dollars"
+                        | "rupees"
+                        | "euros"
+                        | "pounds"
+                        | "degrees"
+                );
+                !blocked_next && !text[ws..].starts_with(['$', '€', '£'])
+            } else {
+                false
+            };
+            if (has_colon || ampm.is_some() || bare_at_hour)
                 && let Ok(mut hour) = hour_str.parse::<i8>()
             {
                 if let Some(tag) = ampm {
@@ -1163,6 +1232,14 @@ fn find_dates_and_times(
                         hour += 12;
                     } else if tag == "am" && hour == 12 {
                         hour = 0;
+                    }
+                } else if bare_at_hour {
+                    if !(1..=23).contains(&hour) {
+                        ti = p.max(ti + 1);
+                        continue;
+                    }
+                    if (1..=6).contains(&hour) {
+                        hour += 12;
                     }
                 }
                 if (0..=23).contains(&hour)
@@ -1713,6 +1790,46 @@ fn find_numbers(text: &str, consumed: &[(usize, usize)]) -> Vec<(usize, usize, S
             i += 1;
         }
     }
+    let lower = text.to_ascii_lowercase();
+    for (phrase, norm) in [
+        ("half an hour", "30 min"),
+        ("a half hour", "30 min"),
+        ("half hour", "30 min"),
+        ("an hour", "60 min"),
+        ("one hour", "60 min"),
+        ("two hours", "120 min"),
+        ("three hours", "180 min"),
+        ("a minute", "1 min"),
+        ("one minute", "1 min"),
+        ("fifteen minutes", "15 min"),
+        ("thirty minutes", "30 min"),
+        ("forty five minutes", "45 min"),
+        ("forty-five minutes", "45 min"),
+    ] {
+        let mut pos = 0;
+        while let Some(hit) = lower[pos..].find(phrase) {
+            let start = pos + hit;
+            let end = start + phrase.len();
+            let left_ok = start == 0 || !bytes[start - 1].is_ascii_alphanumeric();
+            let right_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
+            let next_word = lower[end..]
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .trim_end_matches(|c: char| !c.is_ascii_alphabetic());
+            let time_offset_suffix = matches!(next_word, "ago" | "later" | "earlier" | "before");
+            if left_ok
+                && right_ok
+                && !time_offset_suffix
+                && !overlaps(start, end, consumed)
+                && !found.iter().any(|(s, e, _, _)| start < *e && end > *s)
+            {
+                found.push((start, end, text[start..end].to_owned(), norm.to_owned()));
+            }
+            pos = end;
+        }
+    }
+    found.sort_by_key(|(s, _, _, _)| *s);
     found
 }
 
@@ -1909,5 +2026,36 @@ mod tests {
         );
         assert_eq!(dates_of("submit invoice by the 20th"), vec!["2026-12-20"]);
         assert!(dates_of("meet on the 1st floor").is_empty());
+
+        let m1_vals = extract_values(
+            "put coffee with leo on saturday at 10 for an hour",
+            &[],
+            &state,
+            "Asia/Kolkata",
+            now,
+            None,
+        );
+        let m1_dates: Vec<&str> = m1_vals
+            .iter()
+            .filter(|v| v.kind == ValueKind::Date)
+            .map(|v| v.normalized.as_str())
+            .collect();
+        let m1_nums: Vec<&str> = m1_vals
+            .iter()
+            .filter(|v| v.kind == ValueKind::Number)
+            .map(|v| v.normalized.as_str())
+            .collect();
+        assert_eq!(m1_dates, vec!["2026-12-19T10:00"]);
+        assert_eq!(m1_nums, vec!["60 min"]);
+
+        assert_eq!(
+            dates_of("schedule lunch tomorrow at 2"),
+            vec!["2026-12-17T14:00"]
+        );
+        assert_eq!(
+            dates_of("how much did i sleep last night"),
+            vec!["2026-12-15T20:00"]
+        );
+        assert!(dates_of("looking at 10 photos").is_empty());
     }
 }

@@ -402,7 +402,10 @@ pub(super) fn describe(before: &Value, after: &Value) -> String {
                 .flat_map(|m| m.keys())
                 .collect();
             for key in keys {
-                if matches!(key.as_str(), "version" | "kind" | "id") {
+                if matches!(
+                    key.as_str(),
+                    "version" | "kind" | "id" | "timing" | "due_timing"
+                ) {
                     continue;
                 }
                 walk(lines, key, &a[key], &b[key]);
