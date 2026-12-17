@@ -102,6 +102,11 @@ impl Said {
                         && let Some(formatted) = Self::human_iso_date(clean)
                     {
                         out.push(token.replace(clean, &formatted));
+                    } else if clean.len() >= 10
+                        && clean.bytes().all(|b| b.is_ascii_digit())
+                        && let Some(formatted) = self.when(clean)
+                    {
+                        out.push(token.replace(clean, &formatted));
                     } else {
                         out.push(token.to_owned());
                     }
@@ -116,7 +121,7 @@ impl Said {
         parts.join(", ")
     }
 
-    fn human_iso_date(day: &str) -> Option<String> {
+    pub(super) fn human_iso_date(day: &str) -> Option<String> {
         let year: u16 = day.get(0..4)?.parse().ok()?;
         let month: u8 = day.get(5..7)?.parse().ok()?;
         let d: u8 = day.get(8..10)?.parse().ok()?;

@@ -4189,33 +4189,39 @@ fn build_v12_general_distributions(pool: &SplitPool, count: usize, out: &mut Vec
             "show contacts I should follow up with soon",
         ]
     };
-    let multilingual_days: &[(&str, &str)] = if is_train {
+    let english_window_days: &[(&str, &str)] = if is_train {
         &[
-            ("¿qué tengo mañana?", "find(event, start=@d1)"),
-            ("¿qué hay en mi calendario hoy?", "find(event, start=@d1)"),
-            ("¿qué tareas tengo hoy?", "find(task, due=@d1)"),
-            ("was steht morgen im kalender?", "find(event, start=@d1)"),
-            ("welche aufgaben habe ich heute?", "find(task, due=@d1)"),
+            ("what do i have tomorrow morning?", "find(event, start=@d1)"),
+            ("anything on my calendar today?", "find(event, start=@d1)"),
+            ("what tasks are due today?", "find(task, due=@d1)"),
             (
-                "qu'ai-je demain dans mon agenda ?",
+                "what is on my schedule this weekend?",
                 "find(event, start=@d1)",
             ),
-            ("mes tâches aujourd'hui ?", "find(task, due=@d1)"),
-            ("aaj kya hai calendar mein?", "find(event, start=@d1)"),
-            ("कल कौन से इवेंट हैं?", "find(event, start=@d1)"),
-            ("आज के काम दिखाओ", "find(task, due=@d1)"),
+            ("which tasks are due this weekend?", "find(task, due=@d1)"),
+            (
+                "anything planned tomorrow afternoon?",
+                "find(event, start=@d1)",
+            ),
+            ("my reminders tomorrow?", "find(task, due=@d1)"),
+            ("what did i have yesterday?", "find(event, start=@d1)"),
+            ("events next friday?", "find(event, start=@d1)"),
+            ("show today's tasks", "find(task, due=@d1)"),
         ]
     } else if is_val {
         &[
-            ("¿qué citas tengo mañana?", "find(event, start=@d1)"),
-            ("was habe ich heute geplant?", "find(event, start=@d1)"),
-            ("कल का शेड्यूल क्या है?", "find(event, start=@d1)"),
+            (
+                "what meetings do i have this weekend?",
+                "find(event, start=@d1)",
+            ),
+            ("what is planned today?", "find(event, start=@d1)"),
+            ("what is tomorrow's schedule?", "find(event, start=@d1)"),
         ]
     } else {
         &[
-            ("¿tengo algún evento hoy?", "find(event, start=@d1)"),
-            ("mes rendez-vous demain ?", "find(event, start=@d1)"),
-            ("आज मेरा कैलेंडर दिखाओ", "find(event, start=@d1)"),
+            ("any events today?", "find(event, start=@d1)"),
+            ("my appointments tomorrow?", "find(event, start=@d1)"),
+            ("show my calendar this weekend", "find(event, start=@d1)"),
         ]
     };
     for i in 0..count {
@@ -4502,7 +4508,7 @@ fn build_v12_general_distributions(pool: &SplitPool, count: usize, out: &mut Vec
                         ),
                     ));
                 } else {
-                    let (txt, ir) = multilingual_days[(cycle / 2) % multilingual_days.len()];
+                    let (txt, ir) = english_window_days[(cycle / 2) % english_window_days.len()];
                     out.push(RawExample::simple(Slice::S1, txt.to_owned(), ir.to_owned()));
                 }
             }

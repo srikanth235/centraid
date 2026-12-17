@@ -405,10 +405,17 @@ fn colloquial_dates_times_and_money_extract_cleanly() {
     for (utterance, expected_norm) in [
         ("dont let me forget to call mom tmrw", "2026-12-09"),
         ("move orthodontist to thurs at 3pm", "2026-12-10T15:00"),
-        ("remind me to pay rent next friday", "2026-12-11"),
+        ("remind me to pay rent next friday", "2026-12-18"),
+        ("remind me to pay rent this friday", "2026-12-11"),
         ("gotta pick up my prescription tonight", "2026-12-08T20:00"),
-        ("called ben this morning", "2026-12-08T09:00"),
-        ("remind me this afternoon to check in", "2026-12-08T14:00"),
+        (
+            "called ben this morning",
+            "2026-12-08T06:00..2026-12-08T12:00",
+        ),
+        (
+            "remind me this afternoon to check in",
+            "2026-12-08T12:00..2026-12-08T17:00",
+        ),
         ("bump sprint demo to mon", "2026-12-14"),
         ("any meetings on tues?", "2026-12-15"),
         ("mail card on wed", "2026-12-09"),

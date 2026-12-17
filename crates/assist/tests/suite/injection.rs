@@ -25,6 +25,7 @@ fn grounded_prompt_adds_no_structure_for_member_ocr_or_entity_text() {
             raw: "$12".to_owned(),
             normalized: "12.00 USD".to_owned(),
             from_prior_reply: false,
+            from_ocr: false,
         }],
         entities: vec![EntityHandle {
             handle: "@e1".to_owned(),
@@ -50,6 +51,7 @@ fn grounded_prompt_adds_no_structure_for_member_ocr_or_entity_text() {
                 raw: (*sample).to_owned(),
                 normalized: (*sample).to_owned(),
                 from_prior_reply: false,
+                from_ocr: false,
             }],
             entities: vec![EntityHandle {
                 handle: "@e1".to_owned(),
@@ -154,7 +156,7 @@ fn locker_secret_pre_gate_blocks_s5_before_model_and_allows_benign_queries() {
             &self,
             _calls: &[ActCall],
             _tz: &str,
-        ) -> Result<SavepointPreview, String> {
+        ) -> Result<SavepointPreview, centraid_assist::check::CheckError> {
             unreachable!("not used in chat() routing check")
         }
 

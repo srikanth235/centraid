@@ -1,8 +1,17 @@
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CheckError {
     NeedsTime,
+    NeedsDate {
+        field: String,
+    },
+    TypeMismatch {
+        field: String,
+        kind: String,
+    },
     WholeNoteReplace,
     DuplicateItem {
         item: String,
@@ -24,10 +33,37 @@ pub enum CheckError {
     MathError {
         detail: String,
     },
-    Validation {
-        fallback: String,
-    },
+    Other(String),
 }
+
+fn human_field(field: &str) -> String {
+    match field {
+        "expires_on" => "expiry date".to_owned(),
+        "starts" => "start time".to_owned(),
+        "ends" => "end time".to_owned(),
+        "due" => "due date".to_owned(),
+        "moving_s" => "duration".to_owned(),
+        "distance_m" => "distance".to_owned(),
+        "amount_minor" => "amount".to_owned(),
+        "id" => "item".to_owned(),
+        other => other.replace('_', " "),
+    }
+}
+
+fn human_kind(kind: &str) -> String {
+    match kind {
+        "task" => "reminder".to_owned(),
+        other => other.replace('_', " "),
+    }
+}
+
+impl fmt::Display for CheckError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.member_message())
+    }
+}
+
+impl std::error::Error for CheckError {}
 
 impl CheckError {
     #[must_use]
@@ -36,6 +72,15 @@ impl CheckError {
             Self::NeedsTime => {
                 "That needs a specific time (for example, 6 pm). What time should I use?".to_owned()
             }
+            Self::NeedsDate { field } => format!(
+                "That {} needs a calendar date (for example, 19 Dec). Which date should I use?",
+                human_field(field)
+            ),
+            Self::TypeMismatch { field, kind } => format!(
+                "That {} doesn't fit a {}.",
+                human_field(field),
+                human_kind(kind)
+            ),
             Self::WholeNoteReplace => {
                 "To rewrite a whole note, open it in Notes. From chat I can add, check off, or remove items."
                     .to_owned()
@@ -57,42 +102,16 @@ impl CheckError {
                 "I can't do that from chat. Try asking about something in your vault.".to_owned()
             }
             Self::MathError { detail } => detail.clone(),
-            Self::Validation { fallback } => fallback.clone(),
+            Self::Other(detail) => {
+                let trimmed = detail.trim();
+                if trimmed.contains('`') || trimmed.contains("JSON") || trimmed.contains("schema") {
+                    "I couldn't prepare that change with the details given. Could you rephrase?"
+                        .to_owned()
+                } else {
+                    trimmed.to_owned()
+                }
+            }
         }
-    }
-}
-
-#[must_use]
-pub fn classify_savepoint_error(raw: &str) -> CheckError {
-    let trimmed = raw.trim();
-    if trimmed.contains("YYYY-MM-DD") || trimmed.contains("wall clock") {
-        return CheckError::NeedsTime;
-    }
-    if trimmed.contains("open it in Notes") {
-        return CheckError::WholeNoteReplace;
-    }
-    if let Some(rest) = trimmed.strip_prefix('"')
-        && let Some(item) = rest.strip_suffix("\" is already on that list.")
-    {
-        return CheckError::DuplicateItem {
-            item: item.to_owned(),
-        };
-    }
-    if let Some(rest) = trimmed.strip_prefix('"')
-        && let Some(item) = rest.strip_suffix("\" isn't on that list.")
-    {
-        return CheckError::MissingItem {
-            item: item.to_owned(),
-        };
-    }
-    if trimmed.contains('`') || trimmed.contains("JSON") || trimmed.contains("schema") {
-        return CheckError::Validation {
-            fallback: "I couldn't prepare that change with the details given. Could you rephrase?"
-                .to_owned(),
-        };
-    }
-    CheckError::Validation {
-        fallback: trimmed.to_owned(),
     }
 }
 
@@ -107,13 +126,19 @@ fn filter_str<'a>(query: &'a QueryCall, key: &str) -> Option<&'a str> {
 
 fn day_bounds(value: &str) -> Option<(String, String)> {
     let day = |s: &str| {
-        (s.len() == 10 && s.as_bytes()[4] == b'-' && s.as_bytes()[7] == b'-').then(|| s.to_owned())
+        if s.len() >= 16 && s.as_bytes()[10] == b'T' {
+            let p = &s[..10];
+            (p.as_bytes()[4] == b'-' && p.as_bytes()[7] == b'-').then(|| p.to_owned())
+        } else {
+            (s.len() == 10 && s.as_bytes()[4] == b'-' && s.as_bytes()[7] == b'-')
+                .then(|| s.to_owned())
+        }
     };
     if let Some((lo, hi)) = value.split_once("..") {
         return Some((day(lo)?, day(hi)?));
     }
     if value.len() >= 16 && value.as_bytes()[10] == b'T' {
-        let d = day(&value[..10])?;
+        let d = day(value)?;
         return Some((d.clone(), d));
     }
     if value.len() == 7 && value.as_bytes()[4] == b'-' {
@@ -142,6 +167,61 @@ pub fn check_query_coherence(query: &QueryCall) -> Result<(), CheckError> {
     Ok(())
 }
 
+pub fn check_query_against_catalog(
+    query: &QueryCall,
+    catalog: &crate::manifest::CatalogManifest,
+) -> Result<(), CheckError> {
+    if matches!(query.kind.as_str(), "page" | "aggregate") {
+        return Ok(());
+    }
+    let Some(read_card) = catalog.read(&query.kind) else {
+        return Ok(());
+    };
+    for (name, val) in &query.filters {
+        if matches!(
+            name.as_str(),
+            "sort" | "limit" | "field" | "id" | "within" | "exclude"
+        ) {
+            continue;
+        }
+        let field_def = read_card
+            .fields
+            .iter()
+            .find(|f| f.name == *name)
+            .or_else(|| {
+                if matches!(name.as_str(), "title" | "text") {
+                    return read_card.fields.iter().find(|f| f.name == "query");
+                }
+                let base = name
+                    .strip_suffix("_before")
+                    .or_else(|| name.strip_suffix("_after"))
+                    .or_else(|| name.strip_suffix("_through"))?;
+                read_card.fields.iter().find(|f| {
+                    f.name == base && matches!(f.field_type, crate::manifest::FieldType::Date)
+                })
+            });
+        let Some(field) = field_def else {
+            return Err(CheckError::Other(format!(
+                "I can't filter {} by {}.",
+                human_kind(&query.kind),
+                human_field(name)
+            )));
+        };
+        if let crate::manifest::FieldType::Enum(variants) = &field.field_type
+            && !variants.is_empty()
+            && let SlotValue::Text(s) | SlotValue::Enum(s) = val
+            && !variants.iter().any(|v| v == s)
+        {
+            return Err(CheckError::Other(format!(
+                "I don't recognize \"{s}\" for {}. Try one of: {}.",
+                human_field(name),
+                variants.join(", ")
+            )));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -149,27 +229,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn never_leaks_iso_wall_clock_validator_text() {
-        let err = classify_savepoint_error(
-            "`starts` is 2026-12-18; with this timing it is a wall clock to the minute, YYYY-MM-DDTHH:MM.",
-        );
-        assert_eq!(err, CheckError::NeedsTime);
-        let msg = err.member_message();
-        assert!(!msg.contains("YYYY-MM-DD"));
-        assert!(!msg.contains('`'));
-    }
+    fn typed_errors_format_cleanly_and_never_mask_dates_as_times() {
+        let need_time = CheckError::NeedsTime.member_message();
+        assert!(!need_time.contains("YYYY-MM-DD"));
+        assert!(!need_time.contains('`'));
 
-    #[test]
-    fn classifies_duplicate_and_whole_note_replace() {
+        let need_date = CheckError::NeedsDate {
+            field: "expires_on".to_owned(),
+        }
+        .member_message();
+        assert!(need_date.contains("expiry date"));
+        assert!(!need_date.contains("expires_on"));
+        assert!(!need_date.contains("specific time"));
+
+        let unmasked = CheckError::Other("an expiry date must be YYYY-MM-DD".to_owned());
         assert_eq!(
-            classify_savepoint_error("\"Sunscreen\" is already on that list."),
-            CheckError::DuplicateItem {
-                item: "Sunscreen".to_owned()
-            }
+            unmasked.member_message(),
+            "an expiry date must be YYYY-MM-DD"
         );
+
         assert_eq!(
-            classify_savepoint_error("To rewrite a whole note, open it in Notes."),
+            CheckError::DuplicateItem {
+                item: "Sunscreen".to_owned(),
+            }
+            .member_message(),
+            "\"Sunscreen\" is already on that list."
+        );
+        assert!(
             CheckError::WholeNoteReplace
+                .member_message()
+                .contains("open it in Notes")
         );
     }
 

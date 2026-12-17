@@ -1892,8 +1892,8 @@ mod tests {
             .expect("checklist turn");
         match checklist_out {
             TurnOutcome::Answered { text, .. } => {
-                assert!(text.contains("1 of 2 still to do: Charger"), "{text}");
-                assert!(text.contains("Done: Passport"), "{text}");
+                assert_eq!(text, "Still unchecked in Packing list: Charger.");
+                assert!(!text.contains("Passport"), "{text}");
             }
             other => panic!("unexpected: {other:?}"),
         }

@@ -29,7 +29,8 @@ pub(crate) fn extract_values(
     let focus_date = state.date_focus.as_deref().and_then(parse_iso_date_prefix);
     let event_dt = event_anchor.and_then(parse_iso_datetime_or_date);
 
-    for text in texts {
+    for (text_idx, text) in texts.into_iter().enumerate() {
+        let from_ocr = text_idx > 0;
         let mut consumed: Vec<(usize, usize)> = Vec::new();
 
         for (start, end, raw) in find_emails(text) {
@@ -40,6 +41,7 @@ pub(crate) fn extract_values(
                 raw: raw.to_owned(),
                 normalized: raw.to_ascii_lowercase(),
                 from_prior_reply: false,
+                from_ocr,
             });
             email_idx += 1;
         }
@@ -52,6 +54,7 @@ pub(crate) fn extract_values(
                 raw,
                 normalized: norm,
                 from_prior_reply: false,
+                from_ocr,
             });
             money_idx += 1;
         }
@@ -71,6 +74,7 @@ pub(crate) fn extract_values(
                 raw,
                 normalized: norm,
                 from_prior_reply: false,
+                from_ocr,
             });
             date_idx += 1;
         }
@@ -83,6 +87,7 @@ pub(crate) fn extract_values(
                 raw,
                 normalized: norm,
                 from_prior_reply: false,
+                from_ocr,
             });
             phone_idx += 1;
         }
@@ -95,6 +100,7 @@ pub(crate) fn extract_values(
                 raw,
                 normalized: norm,
                 from_prior_reply: false,
+                from_ocr,
             });
             num_idx += 1;
         }
@@ -107,6 +113,7 @@ pub(crate) fn extract_values(
             raw: prev.clone(),
             normalized: prev.clone(),
             from_prior_reply: true,
+            from_ocr: false,
         });
         money_idx += 1;
     }
@@ -454,33 +461,7 @@ fn find_dates_and_times(
         })
     });
 
-    let kal_past = lower.split(|c: char| !c.is_alphanumeric()).any(|w| {
-        matches!(
-            w,
-            "tha"
-                | "the"
-                | "thi"
-                | "chale"
-                | "kiya"
-                | "gaya"
-                | "gayi"
-                | "hua"
-                | "steps"
-                | "slept"
-                | "spent"
-                | "था"
-                | "थे"
-                | "थी"
-                | "चले"
-                | "किया"
-                | "गया"
-                | "गई"
-                | "हुआ"
-        )
-    });
-    let kal_offset = if kal_past { -1i64 } else { 1i64 };
-
-    let mut rel_phrases: Vec<(&str, i64)> = vec![
+    let rel_phrases: Vec<(&str, i64)> = vec![
         ("the next day", 1),
         ("next day", 1),
         ("that day", 0),
@@ -489,20 +470,13 @@ fn find_dates_and_times(
         ("this evening", 0),
         ("tomorrow", 1),
         ("tmrw", 1),
+        ("tmr", 1),
         ("tonight", 0),
         ("last night", -1),
         ("yesterday", -1),
         ("today", 0),
         ("overdue", 0),
     ];
-    for (word, offset) in super::locales::relative_day_entries() {
-        let effective = if word == "kal" || word == "कल" {
-            kal_offset
-        } else {
-            *offset
-        };
-        rel_phrases.push((word.as_str(), effective));
-    }
 
     for (phrase, days_offset) in rel_phrases {
         let mut search_from = 0;
@@ -529,9 +503,9 @@ fn find_dates_and_times(
                 };
                 if let Ok(resolved) = base.checked_add(days_offset.days()) {
                     let norm = match phrase {
-                        "this morning" => format!("{resolved}T09:00"),
-                        "this afternoon" => format!("{resolved}T14:00"),
-                        "this evening" => format!("{resolved}T18:00"),
+                        "this morning" => format!("{resolved}T06:00..{resolved}T12:00"),
+                        "this afternoon" => format!("{resolved}T12:00..{resolved}T17:00"),
+                        "this evening" => format!("{resolved}T17:00..{resolved}T21:00"),
                         "tonight" | "last night" => format!("{resolved}T20:00"),
                         _ => resolved.to_string(),
                     };
@@ -708,7 +682,12 @@ fn find_dates_and_times(
             .unwrap_or(week_end);
         format!("{s}..{e}")
     };
-    let period_phrases: [(&str, String); 6] = [
+    let sat = week_start.checked_add(5i64.days()).unwrap_or(today);
+    let sun = week_start.checked_add(6i64.days()).unwrap_or(today);
+    let next_sat = sat.checked_add(7i64.days()).unwrap_or(sat);
+    let next_sun = sun.checked_add(7i64.days()).unwrap_or(sun);
+    let past_week_start = today.checked_add((-6i64).days()).unwrap_or(today);
+    let period_phrases: [(&str, String); 12] = [
         ("last month", shift_month_iso(today, -1)),
         (
             "this month",
@@ -718,6 +697,12 @@ fn find_dates_and_times(
         ("last week", week_range(-1)),
         ("this week", week_range(0)),
         ("next week", week_range(1)),
+        ("the past week", format!("{past_week_start}..{today}")),
+        ("past week", format!("{past_week_start}..{today}")),
+        ("next weekend", format!("{next_sat}..{next_sun}")),
+        ("this weekend", format!("{sat}..{sun}")),
+        ("the weekend", format!("{sat}..{sun}")),
+        ("weekend", format!("{sat}..{sun}")),
     ];
     for (phrase, norm) in period_phrases {
         let mut search_from = 0;
@@ -726,8 +711,12 @@ fn find_dates_and_times(
             let end = start + phrase.len();
             let left_ok = start == 0 || !lower.as_bytes()[start - 1].is_ascii_alphanumeric();
             let right_ok = end == lower.len() || !lower.as_bytes()[end].is_ascii_alphanumeric();
+            let bare_weekend_title = phrase == "weekend"
+                && (preceded_by_naming_keyword(&lower[..start])
+                    || lower[end..].trim_start().starts_with("in "));
             if left_ok
                 && right_ok
+                && !bare_weekend_title
                 && !overlaps(start, end, consumed)
                 && !found.iter().any(|(s, e, _, _)| start < *e && end > *s)
             {
@@ -760,7 +749,7 @@ fn find_dates_and_times(
                     cursor += 1;
                 }
                 let rest = &lower[cursor..];
-                for unit in ["nights", "night", "days", "day"] {
+                for unit in ["nights", "night", "days", "day", "weeks", "week"] {
                     if rest.starts_with(unit) {
                         let end = cursor + unit.len();
                         let right_ok = end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
@@ -768,8 +757,13 @@ fn find_dates_and_times(
                             && !overlaps(start, end, consumed)
                             && !found.iter().any(|(s, e, _, _)| start < *e && end > *s)
                         {
+                            let span_days = if unit.starts_with("week") {
+                                i64::from(n) * 7
+                            } else {
+                                i64::from(n)
+                            };
                             let begin = today
-                                .checked_add((-(i64::from(n) - 1)).days())
+                                .checked_add((-(span_days - 1)).days())
                                 .unwrap_or(today);
                             found.push((
                                 start,
@@ -1039,58 +1033,65 @@ fn find_dates_and_times(
         }
     }
 
-    for (is_prefixed, name, wd) in [
-        (true, "next monday", Weekday::Monday),
-        (true, "next tuesday", Weekday::Tuesday),
-        (true, "next wednesday", Weekday::Wednesday),
-        (true, "next thursday", Weekday::Thursday),
-        (true, "next friday", Weekday::Friday),
-        (true, "next saturday", Weekday::Saturday),
-        (true, "next sunday", Weekday::Sunday),
-        (true, "next thurs", Weekday::Thursday),
-        (true, "next thur", Weekday::Thursday),
-        (true, "next tues", Weekday::Tuesday),
-        (true, "next mon", Weekday::Monday),
-        (true, "next tue", Weekday::Tuesday),
-        (true, "next wed", Weekday::Wednesday),
-        (true, "next thu", Weekday::Thursday),
-        (true, "next fri", Weekday::Friday),
-        (true, "next sat", Weekday::Saturday),
-        (true, "next sun", Weekday::Sunday),
-        (true, "this monday", Weekday::Monday),
-        (true, "this tuesday", Weekday::Tuesday),
-        (true, "this wednesday", Weekday::Wednesday),
-        (true, "this thursday", Weekday::Thursday),
-        (true, "this friday", Weekday::Friday),
-        (true, "this saturday", Weekday::Saturday),
-        (true, "this sunday", Weekday::Sunday),
-        (true, "this thurs", Weekday::Thursday),
-        (true, "this thur", Weekday::Thursday),
-        (true, "this tues", Weekday::Tuesday),
-        (true, "this mon", Weekday::Monday),
-        (true, "this tue", Weekday::Tuesday),
-        (true, "this wed", Weekday::Wednesday),
-        (true, "this thu", Weekday::Thursday),
-        (true, "this fri", Weekday::Friday),
-        (true, "this sat", Weekday::Saturday),
-        (true, "this sun", Weekday::Sunday),
-        (false, "monday", Weekday::Monday),
-        (false, "tuesday", Weekday::Tuesday),
-        (false, "wednesday", Weekday::Wednesday),
-        (false, "thursday", Weekday::Thursday),
-        (false, "friday", Weekday::Friday),
-        (false, "saturday", Weekday::Saturday),
-        (false, "sunday", Weekday::Sunday),
-        (false, "thurs", Weekday::Thursday),
-        (false, "thur", Weekday::Thursday),
-        (false, "tues", Weekday::Tuesday),
-        (false, "mon", Weekday::Monday),
-        (false, "tue", Weekday::Tuesday),
-        (false, "wed", Weekday::Wednesday),
-        (false, "thu", Weekday::Thursday),
-        (false, "fri", Weekday::Friday),
-        (false, "sat", Weekday::Saturday),
-        (false, "sun", Weekday::Sunday),
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum WdMode {
+        NextWeek,
+        ThisWeek,
+        Bare,
+    }
+    let next_week_start = week_start.checked_add(7i64.days()).unwrap_or(today);
+    for (mode, name, wd) in [
+        (WdMode::NextWeek, "next monday", Weekday::Monday),
+        (WdMode::NextWeek, "next tuesday", Weekday::Tuesday),
+        (WdMode::NextWeek, "next wednesday", Weekday::Wednesday),
+        (WdMode::NextWeek, "next thursday", Weekday::Thursday),
+        (WdMode::NextWeek, "next friday", Weekday::Friday),
+        (WdMode::NextWeek, "next saturday", Weekday::Saturday),
+        (WdMode::NextWeek, "next sunday", Weekday::Sunday),
+        (WdMode::NextWeek, "next thurs", Weekday::Thursday),
+        (WdMode::NextWeek, "next thur", Weekday::Thursday),
+        (WdMode::NextWeek, "next tues", Weekday::Tuesday),
+        (WdMode::NextWeek, "next mon", Weekday::Monday),
+        (WdMode::NextWeek, "next tue", Weekday::Tuesday),
+        (WdMode::NextWeek, "next wed", Weekday::Wednesday),
+        (WdMode::NextWeek, "next thu", Weekday::Thursday),
+        (WdMode::NextWeek, "next fri", Weekday::Friday),
+        (WdMode::NextWeek, "next sat", Weekday::Saturday),
+        (WdMode::NextWeek, "next sun", Weekday::Sunday),
+        (WdMode::ThisWeek, "this monday", Weekday::Monday),
+        (WdMode::ThisWeek, "this tuesday", Weekday::Tuesday),
+        (WdMode::ThisWeek, "this wednesday", Weekday::Wednesday),
+        (WdMode::ThisWeek, "this thursday", Weekday::Thursday),
+        (WdMode::ThisWeek, "this friday", Weekday::Friday),
+        (WdMode::ThisWeek, "this saturday", Weekday::Saturday),
+        (WdMode::ThisWeek, "this sunday", Weekday::Sunday),
+        (WdMode::ThisWeek, "this thurs", Weekday::Thursday),
+        (WdMode::ThisWeek, "this thur", Weekday::Thursday),
+        (WdMode::ThisWeek, "this tues", Weekday::Tuesday),
+        (WdMode::ThisWeek, "this mon", Weekday::Monday),
+        (WdMode::ThisWeek, "this tue", Weekday::Tuesday),
+        (WdMode::ThisWeek, "this wed", Weekday::Wednesday),
+        (WdMode::ThisWeek, "this thu", Weekday::Thursday),
+        (WdMode::ThisWeek, "this fri", Weekday::Friday),
+        (WdMode::ThisWeek, "this sat", Weekday::Saturday),
+        (WdMode::ThisWeek, "this sun", Weekday::Sunday),
+        (WdMode::Bare, "monday", Weekday::Monday),
+        (WdMode::Bare, "tuesday", Weekday::Tuesday),
+        (WdMode::Bare, "wednesday", Weekday::Wednesday),
+        (WdMode::Bare, "thursday", Weekday::Thursday),
+        (WdMode::Bare, "friday", Weekday::Friday),
+        (WdMode::Bare, "saturday", Weekday::Saturday),
+        (WdMode::Bare, "sunday", Weekday::Sunday),
+        (WdMode::Bare, "thurs", Weekday::Thursday),
+        (WdMode::Bare, "thur", Weekday::Thursday),
+        (WdMode::Bare, "tues", Weekday::Tuesday),
+        (WdMode::Bare, "mon", Weekday::Monday),
+        (WdMode::Bare, "tue", Weekday::Tuesday),
+        (WdMode::Bare, "wed", Weekday::Wednesday),
+        (WdMode::Bare, "thu", Weekday::Thursday),
+        (WdMode::Bare, "fri", Weekday::Friday),
+        (WdMode::Bare, "sat", Weekday::Saturday),
+        (WdMode::Bare, "sun", Weekday::Sunday),
     ] {
         let mut search_from = 0;
         while let Some(pos) = lower[search_from..].find(name) {
@@ -1102,17 +1103,33 @@ fn find_dates_and_times(
                 && right_ok
                 && !overlaps(start, end, consumed)
                 && !found.iter().any(|(s, e, _, _)| start < *e && end > *s)
-                && (is_prefixed || !preceded_by_naming_keyword(&lower[..start]))
+                && (mode != WdMode::Bare || !preceded_by_naming_keyword(&lower[..start]))
             {
-                let mut d = anchor.date();
-                for step in 1..=7i64 {
-                    if let Ok(cand) = d.checked_add(step.days())
-                        && cand.weekday() == wd
-                    {
-                        d = cand;
-                        break;
+                let d = if mode == WdMode::NextWeek {
+                    let wd_offset = i64::from(match wd {
+                        Weekday::Monday => 0,
+                        Weekday::Tuesday => 1,
+                        Weekday::Wednesday => 2,
+                        Weekday::Thursday => 3,
+                        Weekday::Friday => 4,
+                        Weekday::Saturday => 5,
+                        Weekday::Sunday => 6,
+                    });
+                    next_week_start
+                        .checked_add(wd_offset.days())
+                        .unwrap_or(today)
+                } else {
+                    let mut upcoming = anchor.date();
+                    for step in 1..=7i64 {
+                        if let Ok(cand) = upcoming.checked_add(step.days())
+                            && cand.weekday() == wd
+                        {
+                            upcoming = cand;
+                            break;
+                        }
                     }
-                }
+                    upcoming
+                };
                 found.push((start, end, text[start..end].to_owned(), d.to_string()));
             }
             search_from = end;
@@ -1334,11 +1351,46 @@ fn find_dates_and_times(
                 item.3 = format!("{}{}", &prev.3[..10], &item.3[10..]);
             }
         }
+        if item.3.len() == 10
+            && let Some(prev) = merged.last_mut()
+            && bare_time_starts.contains(&prev.0)
+            && prev.3.len() == 16
+            && prev.3.as_bytes().get(10) == Some(&b'T')
+            && prev.1 <= item.0
+        {
+            let between_raw = lower[prev.1..item.0].trim();
+            let between_after_comma = between_raw.trim_start_matches(',').trim();
+            if matches!(between_raw, "" | "on" | "for" | ",")
+                || matches!(between_after_comma, "on" | "for")
+            {
+                bare_time_starts.retain(|&s| s != prev.0);
+                let prev_start = prev.0;
+                prev.1 = item.1;
+                prev.2 = text[prev.0..item.1].to_owned();
+                prev.3 = format!("{}{}", item.3, &prev.3[10..]);
+                if merged.len() >= 2 {
+                    let paired_idx = merged.len() - 2;
+                    if bare_time_starts.contains(&merged[paired_idx].0)
+                        && merged[paired_idx].3.len() == 16
+                        && merged[paired_idx].3.as_bytes().get(10) == Some(&b'T')
+                        && merged[paired_idx].1 <= prev_start
+                        && matches!(
+                            lower[merged[paired_idx].1..prev_start].trim(),
+                            "to" | "-" | "–" | "—" | "until" | "til" | "till" | "through" | "thru"
+                        )
+                    {
+                        bare_time_starts.retain(|&s| s != merged[paired_idx].0);
+                        merged[paired_idx].3 = format!("{}{}", item.3, &merged[paired_idx].3[10..]);
+                    }
+                }
+                continue;
+            }
+        }
         merged.push(item);
     }
 
     // Attach trailing part-of-day ("Sunday evening", "tomorrow morning") to date-only items
-    // when no explicit clock time was already merged onto that date.
+    // as a time window unless an anchored event time matches that part of day.
     for item in &mut merged {
         if item.3.len() != 10 {
             continue;
@@ -1349,22 +1401,24 @@ fn find_dates_and_times(
             .split(|c: char| !c.is_ascii_alphabetic())
             .next()
             .unwrap_or("");
-        let default_time = match next_word {
-            "morning" => Some((9i8, 0i8, 5..=11)),
-            "afternoon" => Some((14i8, 0i8, 12..=16)),
-            "evening" => Some((18i8, 0i8, 17..=21)),
-            "night" => Some((20i8, 0i8, 19..=23)),
+        let window_spec = match next_word {
+            "morning" => Some(("06:00", "12:00", 5..=11)),
+            "afternoon" => Some(("12:00", "17:00", 12..=16)),
+            "evening" => Some(("17:00", "21:00", 17..=21)),
+            "night" => Some(("20:00", "23:59", 19..=23)),
             _ => None,
         };
-        if let Some((def_h, def_m, hour_range)) = default_time {
+        if let Some((start_hm, end_hm, hour_range)) = window_spec {
             let end = item.1 + ws_len + next_word.len();
             if !overlaps(item.1, end, consumed) {
-                let (h, m) = event_dt
-                    .filter(|dt| hour_range.contains(&dt.hour()))
-                    .map_or((def_h, def_m), |dt| (dt.hour(), dt.minute()));
                 item.1 = end;
                 item.2 = text[item.0..end].to_owned();
-                item.3 = format!("{}T{h:02}:{m:02}", item.3);
+                item.3 = if let Some(dt) = event_dt.filter(|dt| hour_range.contains(&dt.hour())) {
+                    format!("{}T{:02}:{:02}", item.3, dt.hour(), dt.minute())
+                } else {
+                    let day = item.3.clone();
+                    format!("{day}T{start_hm}..{day}T{end_hm}")
+                };
             }
         }
     }
@@ -1963,18 +2017,6 @@ mod tests {
         };
 
         assert_eq!(
-            dates_of("आज मेरे कैलेंडर में क्या है?", &state, None),
-            vec!["2026-12-16"]
-        );
-        assert_eq!(
-            dates_of("kal kitne steps chale the?", &state, None),
-            vec!["2026-12-15"]
-        );
-        assert_eq!(
-            dates_of("kal meeting set karo", &state, None),
-            vec!["2026-12-17"]
-        );
-        assert_eq!(
             dates_of("three days ago instead", &state, None),
             vec!["2026-12-13"]
         );
@@ -2001,7 +2043,7 @@ mod tests {
     }
 
     #[test]
-    fn multilingual_relative_dates_and_bare_ordinals_extract_cleanly() {
+    fn english_relative_dates_and_bare_ordinals_extract_cleanly() {
         let state = SessionState::default();
         let now = Some("2026-12-16T10:00:00");
         let dates_of = |ask: &str| -> Vec<String> {
@@ -2013,13 +2055,8 @@ mod tests {
         };
 
         assert_eq!(dates_of("what is tomorrow?"), vec!["2026-12-17"]);
-        assert_eq!(dates_of("¿qué tengo mañana?"), vec!["2026-12-17"]);
-        assert_eq!(dates_of("¿qué hay hoy?"), vec!["2026-12-16"]);
-        assert_eq!(dates_of("ayer caminé mucho"), vec!["2026-12-15"]);
-        assert_eq!(dates_of("rendez-vous demain"), vec!["2026-12-17"]);
-        assert_eq!(dates_of("was steht morgen an?"), vec!["2026-12-17"]);
-        assert_eq!(dates_of("कल क्या है"), vec!["2026-12-17"]);
-        assert_eq!(dates_of("आज क्या है"), vec!["2026-12-16"]);
+        assert_eq!(dates_of("anything tmr?"), vec!["2026-12-17"]);
+        assert_eq!(dates_of("what about today?"), vec!["2026-12-16"]);
         assert_eq!(
             dates_of("remind me to pay rent on the 1st"),
             vec!["2027-01-01"]
@@ -2058,5 +2095,56 @@ mod tests {
         );
         assert!(dates_of("looking at 10 photos").is_empty());
         assert!(dates_of("I spent ₹10").is_empty());
+    }
+
+    #[test]
+    fn round4_composition_merges_time_then_day_windows_weekends_and_next_weekday() {
+        let state = SessionState::default();
+        // Thursday 2026-12-17
+        let now = Some("2026-12-17T09:00:00");
+        let dates_of = |ask: &str| -> Vec<String> {
+            extract_values(ask, &[], &state, "Asia/Kolkata", now, None)
+                .into_iter()
+                .filter(|v| v.kind == ValueKind::Date)
+                .map(|v| v.normalized)
+                .collect()
+        };
+
+        assert_eq!(
+            dates_of("is 3pm tomorrow open on my calendar"),
+            vec!["2026-12-18T15:00"]
+        );
+        assert_eq!(
+            dates_of("move yoga to 8am on saturday"),
+            vec!["2026-12-19T08:00"]
+        );
+        assert_eq!(
+            dates_of("am i busy saturday morning"),
+            vec!["2026-12-19T06:00..2026-12-19T12:00"]
+        );
+        assert_eq!(
+            dates_of("what's due this weekend"),
+            vec!["2026-12-19..2026-12-20"]
+        );
+        assert_eq!(
+            dates_of("next weekend plans"),
+            vec!["2026-12-26..2026-12-27"]
+        );
+        assert_eq!(
+            dates_of("which weekday did i walk the most steps over the past week"),
+            vec!["2026-12-11..2026-12-17"]
+        );
+        assert_eq!(
+            dates_of("set up lunch with priya next friday at 1pm"),
+            vec!["2026-12-25T13:00"]
+        );
+        assert_eq!(
+            dates_of("set up lunch with priya this friday at 1pm"),
+            vec!["2026-12-18T13:00"]
+        );
+        assert_eq!(
+            dates_of("shift the dentist call reminder to next wednesday"),
+            vec!["2026-12-23"]
+        );
     }
 }

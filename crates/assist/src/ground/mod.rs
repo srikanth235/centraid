@@ -1,5 +1,4 @@
 mod extract;
-pub mod locales;
 mod prompt;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -31,6 +30,8 @@ pub struct ExtractedValue {
     pub normalized: String,
     #[serde(default)]
     pub from_prior_reply: bool,
+    #[serde(default)]
+    pub from_ocr: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,12 +69,34 @@ pub struct GroundedTurn {
 
 impl GroundedTurn {
     fn date_refs(ir: &crate::ir::IntentIr) -> BTreeSet<String> {
+        Self::collect_value_refs(ir)
+            .into_iter()
+            .filter(|h| h.starts_with("@d"))
+            .collect()
+    }
+
+    pub(crate) fn collect_value_refs(ir: &crate::ir::IntentIr) -> BTreeSet<String> {
         use crate::ir::{CalcSource, ChatSource, Handle, IntentIr, QueryCall, SlotValue};
         let mut refs = BTreeSet::new();
+        fn add_handle(h: &Handle, refs: &mut BTreeSet<String>) {
+            match h {
+                Handle::Date(s)
+                | Handle::Money(s)
+                | Handle::Number(s)
+                | Handle::Phone(s)
+                | Handle::Email(s) => {
+                    refs.insert(s.clone());
+                }
+                _ => {}
+            }
+        }
         fn add_slot(v: &SlotValue, refs: &mut BTreeSet<String>) {
             match v {
-                SlotValue::Handle(Handle::Date(h)) => {
-                    refs.insert(h.clone());
+                SlotValue::Handle(h) => add_handle(h, refs),
+                SlotValue::HandleList(list) => {
+                    for h in list {
+                        add_handle(h, refs);
+                    }
                 }
                 SlotValue::Find(q) => add_query(q, refs),
                 _ => {}
@@ -103,13 +126,201 @@ impl GroundedTurn {
                     add_query(q, &mut refs);
                 }
             }
-            IntentIr::More { .. }
-            | IntentIr::Math(_)
-            | IntentIr::Open(_)
-            | IntentIr::Undo
-            | IntentIr::Cancel => {}
+            IntentIr::Math(math) => {
+                for tok in math
+                    .expr
+                    .split(|c: char| !(c.is_alphanumeric() || c == '@'))
+                {
+                    if tok.starts_with('@') {
+                        refs.insert(tok.to_owned());
+                    }
+                }
+            }
+            IntentIr::More { .. } | IntentIr::Open(_) | IntentIr::Undo | IntentIr::Cancel => {}
         }
         refs
+    }
+
+    pub(crate) fn collect_entity_refs(ir: &crate::ir::IntentIr) -> BTreeSet<String> {
+        use crate::ir::{CalcSource, ChatSource, Handle, IntentIr, QueryCall, SlotValue};
+        let mut refs = BTreeSet::new();
+        fn add_slot(v: &SlotValue, refs: &mut BTreeSet<String>) {
+            match v {
+                SlotValue::Handle(Handle::Entity(h) | Handle::Ambiguous(h)) => {
+                    refs.insert(h.clone());
+                }
+                SlotValue::HandleList(list) => {
+                    for h in list {
+                        if let Handle::Entity(id) | Handle::Ambiguous(id) = h {
+                            refs.insert(id.clone());
+                        }
+                    }
+                }
+                SlotValue::Find(q) => add_query(q, refs),
+                _ => {}
+            }
+        }
+        fn add_query(q: &QueryCall, refs: &mut BTreeSet<String>) {
+            for v in q.filters.values() {
+                add_slot(v, refs);
+            }
+        }
+        match ir {
+            IntentIr::Do(calls) => {
+                for call in calls {
+                    for v in call.slots.values() {
+                        add_slot(v, &mut refs);
+                    }
+                }
+            }
+            IntentIr::Find(q) => add_query(q, &mut refs),
+            IntentIr::Calc(c) => {
+                if let CalcSource::Find(q) = &c.source {
+                    add_query(q, &mut refs);
+                }
+            }
+            IntentIr::Chat(c) => match &c.source {
+                Some(ChatSource::Handle(Handle::Entity(h))) => {
+                    refs.insert(h.clone());
+                }
+                Some(ChatSource::Find(q)) => add_query(q, &mut refs),
+                _ => {}
+            },
+            _ => {}
+        }
+        refs
+    }
+
+    fn collect_text_literals(ir: &crate::ir::IntentIr) -> Vec<String> {
+        use crate::ir::{CalcSource, ChatSource, IntentIr, QueryCall, SlotValue};
+        let mut out = Vec::new();
+        fn add_slot(v: &SlotValue, out: &mut Vec<String>) {
+            match v {
+                SlotValue::Text(s) | SlotValue::Enum(s) => out.push(s.to_lowercase()),
+                SlotValue::Find(q) => add_query(q, out),
+                _ => {}
+            }
+        }
+        fn add_query(q: &QueryCall, out: &mut Vec<String>) {
+            for v in q.filters.values() {
+                add_slot(v, out);
+            }
+        }
+        match ir {
+            IntentIr::Do(calls) => {
+                for call in calls {
+                    for v in call.slots.values() {
+                        add_slot(v, &mut out);
+                    }
+                }
+            }
+            IntentIr::Find(q) => add_query(q, &mut out),
+            IntentIr::Calc(c) => {
+                if let CalcSource::Find(q) = &c.source {
+                    add_query(q, &mut out);
+                }
+            }
+            IntentIr::Chat(c) => {
+                if let Some(ChatSource::Find(q)) = &c.source {
+                    add_query(q, &mut out);
+                }
+            }
+            _ => {}
+        }
+        out
+    }
+
+    pub(crate) fn reuses_prior_set(ir: &crate::ir::IntentIr) -> bool {
+        use crate::ir::{CalcSource, ChatSource, Handle, IntentIr};
+        match ir {
+            IntentIr::Calc(calc) => matches!(calc.source, CalcSource::Set(_)),
+            IntentIr::Find(q) => matches!(q.within, Some(Handle::Set(_))),
+            IntentIr::Chat(chat) => {
+                matches!(chat.source, Some(ChatSource::Handle(Handle::Set(_))))
+            }
+            IntentIr::Do(calls) => calls.iter().any(|c| {
+                c.slots.values().any(|v| match v {
+                    crate::ir::SlotValue::Handle(Handle::Set(_)) => true,
+                    crate::ir::SlotValue::Find(q) => matches!(q.within, Some(Handle::Set(_))),
+                    _ => false,
+                })
+            }),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn unused_grounded_values(
+        &self,
+        ir: &crate::ir::IntentIr,
+        catalog: &CatalogManifest,
+    ) -> Vec<&ExtractedValue> {
+        use crate::ir::{CalcSource, ChatSource, IntentIr};
+        use crate::manifest::FieldType;
+
+        let reuses_set = Self::reuses_prior_set(ir);
+        let used = Self::collect_value_refs(ir);
+        let used_entities = Self::collect_entity_refs(ir);
+        let text_literals = Self::collect_text_literals(ir);
+        let referenced_titles: Vec<String> = self
+            .entities
+            .iter()
+            .filter(|e| used_entities.contains(&e.handle))
+            .map(|e| e.title.to_lowercase())
+            .collect();
+
+        let (check_dates, check_numbers) = if reuses_set {
+            (true, true)
+        } else {
+            match ir {
+                IntentIr::Find(_)
+                | IntentIr::Chat(crate::ir::ChatCall {
+                    source: Some(ChatSource::Find(_)),
+                    ..
+                }) => (true, false),
+                IntentIr::Calc(c) => (true, matches!(c.source, CalcSource::Set(_))),
+                IntentIr::Math(_) => (false, true),
+                IntentIr::Do(calls) => {
+                    let wants_date = calls.iter().any(|c| {
+                        catalog.action(&c.op).is_some_and(|a| {
+                            a.fields.iter().any(|f| f.field_type == FieldType::Date)
+                        })
+                    });
+                    let wants_num = calls.iter().any(|c| {
+                        catalog.action(&c.op).is_some_and(|a| {
+                            a.fields.iter().any(|f| {
+                                matches!(f.field_type, FieldType::Number | FieldType::Money)
+                            })
+                        })
+                    });
+                    (wants_date, wants_num)
+                }
+                _ => (false, false),
+            }
+        };
+
+        self.values
+            .iter()
+            .filter(|v| !v.from_prior_reply && !v.from_ocr && !used.contains(&v.handle))
+            .filter(|v| match v.kind {
+                ValueKind::Date if check_dates => {
+                    let raw_l = v.raw.to_lowercase();
+                    !referenced_titles.iter().any(|t| t.contains(&raw_l))
+                }
+                ValueKind::Number if check_numbers => {
+                    let has_unit = v.normalized.contains(' ')
+                        || v.raw.trim().ends_with('%')
+                        || matches!(ir, IntentIr::Math(_))
+                        || reuses_set;
+                    if !has_unit {
+                        return false;
+                    }
+                    let raw_l = v.raw.to_lowercase();
+                    !text_literals.iter().any(|t| t.contains(&raw_l))
+                        && !referenced_titles.iter().any(|t| t.contains(&raw_l))
+                }
+                _ => false,
+            })
+            .collect()
     }
 
     pub(crate) fn date_anchor(&self, ir: &crate::ir::IntentIr) -> Option<String> {
@@ -124,28 +335,6 @@ impl GroundedTurn {
             .map(|v| v.normalized.as_str());
         let first = dates.next()?;
         dates.all(|date| date == first).then(|| first.to_owned())
-    }
-
-    pub(crate) fn date_ignored_by_reused_set(
-        &self,
-        ir: &crate::ir::IntentIr,
-    ) -> Option<&ExtractedValue> {
-        use crate::ir::{CalcSource, ChatSource, Handle, IntentIr};
-        let reuses_set = match ir {
-            IntentIr::Calc(calc) => matches!(calc.source, CalcSource::Set(_)),
-            IntentIr::Find(q) => matches!(q.within, Some(Handle::Set(_))),
-            IntentIr::Chat(chat) => {
-                matches!(chat.source, Some(ChatSource::Handle(Handle::Set(_))))
-            }
-            _ => false,
-        };
-        if !reuses_set {
-            return None;
-        }
-        let refs = Self::date_refs(ir);
-        self.values
-            .iter()
-            .find(|v| v.kind == ValueKind::Date && !v.from_prior_reply && !refs.contains(&v.handle))
     }
 }
 

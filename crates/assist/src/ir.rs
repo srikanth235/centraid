@@ -758,7 +758,8 @@ fn ambiguous_prompt_and_options(
                     .filter(|other| other.title.eq_ignore_ascii_case(&cand.title))
                     .count()
                     > 1;
-                let label = if duplicate_title && !cand.kind.is_empty() {
+                let mixed_kinds = cands.iter().any(|other| other.kind != cand.kind);
+                let label = if (duplicate_title || mixed_kinds) && !cand.kind.is_empty() {
                     format!("{} ({})", cand.title, human_kind_label(&cand.kind))
                 } else {
                     cand.title.clone()
@@ -1015,7 +1016,8 @@ pub(crate) fn substitute_handle(
     }
 }
 
-pub(crate) fn reference_accepts(kind: &str, field: &str, candidate: &str) -> bool {
+#[must_use]
+pub fn reference_accepts(kind: &str, field: &str, candidate: &str) -> bool {
     reference_accepts_op(kind, field, candidate)
 }
 
@@ -1796,6 +1798,7 @@ mod tests {
                 raw: "today".to_owned(),
                 normalized: "2026-12-01".to_owned(),
                 from_prior_reply: false,
+                from_ocr: false,
             }],
             ambiguous: vec![AmbiguousGroup {
                 handle: "@?1".to_owned(),
@@ -1938,6 +1941,7 @@ mod tests {
                 raw: "$12".into(),
                 normalized: "12.00 USD".into(),
                 from_prior_reply: false,
+                from_ocr: false,
             }],
             ..GroundedTurn::default()
         };
@@ -2006,6 +2010,7 @@ mod tests {
                 raw: "tomorrow".into(),
                 normalized: "2026-12-12".into(),
                 from_prior_reply: false,
+                from_ocr: false,
             }],
             ..GroundedTurn::default()
         };

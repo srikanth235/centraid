@@ -115,7 +115,11 @@ impl StubDoor {
 }
 
 impl VaultDoor for StubDoor {
-    fn dry_run_savepoint(&self, calls: &[ActCall], _tz: &str) -> Result<SavepointPreview, String> {
+    fn dry_run_savepoint(
+        &self,
+        calls: &[ActCall],
+        _tz: &str,
+    ) -> Result<SavepointPreview, centraid_assist::check::CheckError> {
         *self.last_preview_calls.lock().unwrap() = calls.to_vec();
         let summary_lines = vec![format!("Preview {}", calls[0].op)];
         Ok(SavepointPreview {

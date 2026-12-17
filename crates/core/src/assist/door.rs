@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use centraid_api_proto::core_v1 as wire;
+use centraid_assist::check::CheckError;
 use centraid_assist::ground::{CeixHit, ScreenFocus};
 use centraid_assist::ir::{ActCall, Handle, QueryCall, SlotValue};
 use centraid_assist::result::{CARD_CAP, Card};
@@ -323,20 +324,50 @@ impl CoreDoor {
         expanded: &[ActCall],
         changes: &ChangeFeed,
         mode: &mut ExecutionMode<'_>,
-    ) -> Result<Option<String>, centraid_vault::VaultError> {
+    ) -> Result<Option<CheckError>, centraid_vault::VaultError> {
         let mut cursor = 0;
         let mut chain_ids: Vec<String> = Vec::new();
         let mut created_in_chain: BTreeSet<String> = BTreeSet::new();
 
         for (idx, call) in expanded.iter().enumerate() {
             if is_locker_op(&call.op) {
-                return Ok(Some("Locker changes must be made in Locker.".to_owned()));
+                return Ok(Some(CheckError::Other(
+                    "Locker changes must be made in Locker.".to_owned(),
+                )));
             }
             let (app, action_name, command) = resolve_op(&call.op);
             if needs_owner_confirmation(&command, &action_name) {
-                return Ok(Some(
+                return Ok(Some(CheckError::Other(
                     "This action requires owner confirmation in its app.".to_owned(),
-                ));
+                )));
+            }
+
+            let target_id_hint = match call.slots.get("id") {
+                Some(SlotValue::Handle(h)) => resolve_handle(h, &chain_ids)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_owned)),
+                Some(SlotValue::Text(s)) => Some(s.clone()),
+                _ => None,
+            };
+            let pre_entity = if let Some(target_id) = target_id_hint.as_deref()
+                && !target_id.is_empty()
+                && !created_in_chain.contains(target_id)
+            {
+                super::query::trusted_entity(outer.connection(), target_id)
+                    .ok()
+                    .flatten()
+            } else {
+                None
+            };
+            let op_kind = call.op.split('.').next().unwrap_or_default();
+            if let Some(ent) = &pre_entity
+                && !matches!(op_kind, "entity" | "flag" | "tag")
+                && !centraid_assist::ir::reference_accepts(op_kind, "id", &ent.kind)
+            {
+                return Ok(Some(CheckError::TypeMismatch {
+                    field: "id".to_owned(),
+                    kind: op_kind.to_owned(),
+                }));
             }
 
             let mut input_map = match resolve_slots(
@@ -351,18 +382,6 @@ impl CoreDoor {
             };
 
             super::changes::protect_measurement(outer.connection(), &command, &input_map)?;
-
-            let pre_entity = if matches!(mode, ExecutionMode::Preview { .. })
-                && let Some(target_id) = input_map.get("id").and_then(Value::as_str)
-                && !target_id.is_empty()
-                && !created_in_chain.contains(target_id)
-            {
-                super::query::trusted_entity(outer.connection(), target_id)
-                    .ok()
-                    .flatten()
-            } else {
-                None
-            };
 
             if let ExecutionMode::Preview { pre_images, .. } = mode
                 && let Some(target_id) = input_map.get("id").and_then(Value::as_str)
@@ -424,7 +443,7 @@ impl CoreDoor {
 
             let answer = match answer {
                 Ok(ans) => ans,
-                Err(err) => return Ok(Some(format!("{command}: {err}"))),
+                Err(err) => return Ok(Some(CheckError::Other(format!("{command}: {err}")))),
             };
             if answer.status != wire::ActStatus::Executed as i32 {
                 let reason = if answer.reason.is_empty() {
@@ -432,7 +451,7 @@ impl CoreDoor {
                 } else {
                     answer.reason
                 };
-                return Ok(Some(reason));
+                return Ok(Some(CheckError::Other(reason)));
             }
 
             let out_json: Value = serde_json::from_slice(&answer.output).unwrap_or(Value::Null);
@@ -483,24 +502,33 @@ impl CoreDoor {
                         if !diff.is_empty() {
                             row_changes.push(format!("{title}\n{diff}"));
                         }
-                        if command == "note.edit" {
-                            if let Some(SlotValue::Text(item)) = call.slots.get("append") {
-                                row_changes.push(format!("Adds to note: \"{}\"", item.trim()));
-                            }
-                            if let Some(SlotValue::Text(item)) = call.slots.get("remove_item") {
-                                row_changes.push(format!("Removes from note: \"{}\"", item.trim()));
-                            }
-                            if let Some(SlotValue::Text(item)) = call.slots.get("toggle_item") {
-                                row_changes.push(format!("Toggles on note: \"{}\"", item.trim()));
-                            }
-                        }
                         Ok(())
                     })?;
+                    if command == "note.edit" {
+                        if let Some(SlotValue::Text(item)) = call.slots.get("append") {
+                            row_changes.push(format!("Adds to note: \"{}\"", item.trim()));
+                        }
+                        if let Some(SlotValue::Text(item)) = call.slots.get("remove_item") {
+                            row_changes.push(format!("Removes from note: \"{}\"", item.trim()));
+                        }
+                        if let Some(SlotValue::Text(item)) = call.slots.get("toggle_item") {
+                            row_changes.push(format!("Toggles on note: \"{}\"", item.trim()));
+                        }
+                    }
                     let destructive = is_destructive_op(&command);
                     **any_destructive |= destructive;
-                    let verb = command.split('.').nth(1).unwrap_or(&command).to_owned();
+                    let is_undo = command == "history.restore_many";
+                    let verb = if is_undo {
+                        "undo".to_owned()
+                    } else {
+                        command.split('.').nth(1).unwrap_or(&command).to_owned()
+                    };
                     let raw_kind = command.split('.').next().unwrap_or("item");
-                    let kind = if matches!(raw_kind, "entity" | "flag" | "tag")
+                    let kind = if is_undo {
+                        pre_entity
+                            .as_ref()
+                            .map_or_else(|| "change".to_owned(), |e| e.kind.clone())
+                    } else if matches!(raw_kind, "entity" | "flag" | "tag")
                         && let Some(ent) = &pre_entity
                     {
                         ent.kind.clone()
@@ -516,11 +544,40 @@ impl CoreDoor {
                         .or_else(|| (!observed_title.is_empty()).then_some(observed_title))
                         .or_else(|| pre_entity.as_ref().map(|e| e.title.clone()))
                         .unwrap_or_default();
-                    let summary = if title.is_empty() {
+                    let summary = if is_undo {
+                        if title.is_empty() {
+                            "Undo last change".to_owned()
+                        } else {
+                            format!("Undo last change on \"{title}\"")
+                        }
+                    } else if command == "note.edit"
+                        && let Some(SlotValue::Text(item)) = call.slots.get("append")
+                    {
+                        if title.is_empty() {
+                            format!("add \"{}\"", item.trim())
+                        } else {
+                            format!("add \"{}\" to \"{title}\"", item.trim())
+                        }
+                    } else if command == "note.edit"
+                        && let Some(SlotValue::Text(item)) = call.slots.get("remove_item")
+                    {
+                        if title.is_empty() {
+                            format!("remove \"{}\"", item.trim())
+                        } else {
+                            format!("remove \"{}\" from \"{title}\"", item.trim())
+                        }
+                    } else if title.is_empty() {
                         format!("{verb} {kind}")
                     } else {
                         format!("{verb} {kind} \"{title}\"")
                     };
+                    if is_undo && row_changes.is_empty() {
+                        if input_map.contains_key("trash_items") {
+                            row_changes.push("Moves the newly created item to Trash.".to_owned());
+                        } else {
+                            row_changes.push("Restores the previous state.".to_owned());
+                        }
+                    }
                     let said = super::said::Said::new(tz, vault.clock().now_ms());
                     let mut when_parts = Vec::new();
                     if command.starts_with("event.") {
@@ -622,9 +679,9 @@ impl CoreDoor {
         &self,
         calls: &[ActCall],
         tz: &str,
-    ) -> Result<DetailedPreview, String> {
+    ) -> Result<DetailedPreview, CheckError> {
         if calls.is_empty() {
-            return Err("no actions to preview".to_owned());
+            return Err(CheckError::Other("no actions to preview".to_owned()));
         }
 
         let _locker_guard = self
@@ -642,7 +699,7 @@ impl CoreDoor {
         let mut verbs: Vec<String> = Vec::new();
         let mut summary_lines: Vec<String> = Vec::new();
         let mut any_destructive = false;
-        let mut dry_run_error: Option<String> = None;
+        let mut dry_run_error: Option<CheckError> = None;
         let mut resolved_calls = Vec::new();
         let mut observed = BTreeMap::new();
 
@@ -700,7 +757,8 @@ impl CoreDoor {
                 Err(err) => Err(err.to_string()),
                 Ok(_) => Err("The preview did not roll back".into()),
             }
-        })?;
+        })
+        .map_err(CheckError::Other)?;
 
         if let Some(err) = dry_run_error {
             return Err(err);
@@ -790,7 +848,7 @@ impl CoreDoor {
                     {
                         Ok(expanded) => expanded,
                         Err(err) => {
-                            refused_reason = Some(err);
+                            refused_reason = Some(err.member_message());
                             return Err(atomic_abort());
                         }
                     };
@@ -809,7 +867,7 @@ impl CoreDoor {
                 if let Some(reason) =
                     self.execute_steps(vault, outer, &expanded, &changes, &mut mode)?
                 {
-                    refused_reason = Some(reason);
+                    refused_reason = Some(reason.member_message());
                     return Err(atomic_abort());
                 }
 
@@ -866,7 +924,11 @@ impl CoreDoor {
 }
 
 impl VaultDoor for CoreDoor {
-    fn dry_run_savepoint(&self, calls: &[ActCall], tz: &str) -> Result<SavepointPreview, String> {
+    fn dry_run_savepoint(
+        &self,
+        calls: &[ActCall],
+        tz: &str,
+    ) -> Result<SavepointPreview, CheckError> {
         let detailed = self.dry_run_savepoint_detailed(calls, tz)?;
         *self.pending.lock().unwrap_or_else(PoisonError::into_inner) = Some(wire::AssistPending {
             pending_id: detailed.preview.proposal.id.clone(),
@@ -952,8 +1014,13 @@ impl VaultDoor for CoreDoor {
 
     fn full_record_text(&self, kind: &str, id: &str) -> Option<String> {
         self.with(|v| {
-            v.read(|conn| Ok(super::query::full_record_text(conn, kind, id)))
-                .map_err(|e| e.to_string())?
+            let now_ms = v.clock().now_ms();
+            v.read(|conn| {
+                Ok(super::query::full_record_text(
+                    conn, kind, id, "UTC", now_ms,
+                ))
+            })
+            .map_err(|e| e.to_string())?
         })
         .ok()
         .flatten()
@@ -990,8 +1057,13 @@ impl VaultDoor for CoreDoor {
 
     fn answer_from_document(&self, id: &str, query: &str) -> Result<Option<Vec<String>>, String> {
         self.with(|v| {
+            let now_ms = v.clock().now_ms();
             let body = v
-                .read(|conn| Ok(super::query::full_record_text(conn, "document", id)))
+                .read(|conn| {
+                    Ok(super::query::full_record_text(
+                        conn, "document", id, "UTC", now_ms,
+                    ))
+                })
                 .map_err(|e| e.to_string())??;
             let Some(text) = body else {
                 return Ok(None);
@@ -1050,9 +1122,9 @@ fn resolve_set_ids(
     sets: &[WorkingSet],
     tz: &str,
     now_ms: i64,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<String>, CheckError> {
     let Some(set) = sets.iter().find(|s| s.handle == set_handle) else {
-        return Err("That result set has expired.".to_owned());
+        return Err(CheckError::Other("That result set has expired.".to_owned()));
     };
     if !set.entity_ids.is_empty() {
         let ids: Vec<String> = set
@@ -1076,7 +1148,7 @@ fn resolve_set_ids(
         aggregate: None,
         page: None,
     };
-    let res = super::query::run(conn, &query, &state, tz, now_ms)?;
+    let res = super::query::run(conn, &query, &state, tz, now_ms).map_err(CheckError::Other)?;
     Ok(extract_query_ids(&res))
 }
 
@@ -1086,7 +1158,7 @@ fn expand_bulk_calls(
     sets: &[WorkingSet],
     tz: &str,
     now_ms: i64,
-) -> Result<Vec<ActCall>, String> {
+) -> Result<Vec<ActCall>, CheckError> {
     let state = SessionState {
         working_sets: sets.to_vec(),
         ..SessionState::default()
@@ -1104,10 +1176,13 @@ fn expand_bulk_calls(
             })
             .collect();
         for (key, query) in non_id_finds {
-            let res = super::query::run(conn, &query, &state, tz, now_ms)?;
+            let res =
+                super::query::run(conn, &query, &state, tz, now_ms).map_err(CheckError::Other)?;
             let ids = extract_query_ids(&res);
             if ids.is_empty() {
-                return Err(centraid_assist::turn::NOTHING_FOUND.to_owned());
+                return Err(CheckError::Other(
+                    centraid_assist::turn::NOTHING_FOUND.to_owned(),
+                ));
             }
             let bound = if ids.len() == 1 {
                 SlotValue::Handle(Handle::Entity(ids[0].clone()))
@@ -1139,10 +1214,13 @@ fn expand_bulk_calls(
                     continue;
                 }
                 Some(SlotValue::Find(inner)) => {
-                    let res = super::query::run(conn, &inner, &state, tz, now_ms)?;
+                    let res = super::query::run(conn, &inner, &state, tz, now_ms)
+                        .map_err(CheckError::Other)?;
                     let ids = extract_query_ids(&res);
                     if ids.is_empty() {
-                        return Err(centraid_assist::turn::NOTHING_FOUND.to_owned());
+                        return Err(CheckError::Other(
+                            centraid_assist::turn::NOTHING_FOUND.to_owned(),
+                        ));
                     }
                     for id in ids {
                         let mut single = call.clone();
@@ -1157,7 +1235,9 @@ fn expand_bulk_calls(
                 Some(SlotValue::Handle(Handle::Set(set_handle))) => {
                     let ids = resolve_set_ids(conn, &set_handle, sets, tz, now_ms)?;
                     if ids.is_empty() {
-                        return Err(centraid_assist::turn::NOTHING_FOUND.to_owned());
+                        return Err(CheckError::Other(
+                            centraid_assist::turn::NOTHING_FOUND.to_owned(),
+                        ));
                     }
                     for id in ids {
                         let mut single = call.clone();
@@ -1175,7 +1255,9 @@ fn expand_bulk_calls(
         out.push(call);
     }
     if out.len() > MAX_ATOMIC_STEPS {
-        return Err("action chain exceeds maximum step limit".to_owned());
+        return Err(CheckError::Other(
+            "action chain exceeds maximum step limit".to_owned(),
+        ));
     }
     Ok(out)
 }
@@ -1195,23 +1277,25 @@ fn resolve_slots(
     command: &str,
     slots: &BTreeMap<String, SlotValue>,
     chain_ids: &[String],
-) -> Result<Map<String, Value>, String> {
+) -> Result<Map<String, Value>, CheckError> {
     let mut out = Map::new();
     for (key, value) in slots {
         let resolved = match value {
             SlotValue::Text(s) | SlotValue::Enum(s) => Value::String(s.clone()),
             SlotValue::Bool(b) => Value::Bool(*b),
             SlotValue::Json(json) => json.clone(),
-            SlotValue::Handle(h) => resolve_handle(h, chain_ids)?,
+            SlotValue::Handle(h) => resolve_handle(h, chain_ids).map_err(CheckError::Other)?,
             SlotValue::HandleList(list) => {
                 let mut arr = Vec::with_capacity(list.len());
                 for h in list {
-                    arr.push(resolve_handle(h, chain_ids)?);
+                    arr.push(resolve_handle(h, chain_ids).map_err(CheckError::Other)?);
                 }
                 Value::Array(arr)
             }
             SlotValue::Find(_) => {
-                return Err("Nested find must be expanded before execution.".to_owned());
+                return Err(CheckError::Other(
+                    "Nested find must be expanded before execution.".to_owned(),
+                ));
             }
         };
         out.insert(key.clone(), resolved);
@@ -1282,6 +1366,26 @@ fn resolve_slots(
                 _ => None,
             }
         };
+        for field in ["starts", "due", "ends"] {
+            if let Some(raw) = out.get(field).and_then(Value::as_str)
+                && let Some((lo, hi)) = raw.split_once("..")
+                && lo.len() == 16
+                && hi.len() == 16
+                && lo.as_bytes()[10] == b'T'
+            {
+                let hm = match (&lo[11..16], &hi[11..16]) {
+                    ("06:00", "12:00") => "T09:00",
+                    ("12:00", "17:00") => "T14:00",
+                    ("17:00", "21:00") => "T18:00",
+                    ("20:00", "23:59") => "T20:00",
+                    _ => &lo[10..16],
+                };
+                out.insert(
+                    field.to_owned(),
+                    Value::String(format!("{}{hm}", &lo[..10])),
+                );
+            }
+        }
         let date_field = match command {
             "event.edit" => Some("starts"),
             "task.edit" => Some("due"),
@@ -1319,9 +1423,7 @@ fn resolve_slots(
                         .flatten()
                 });
             if resolved_start.as_deref().is_none_or(|s| !s.contains('T')) {
-                return Err(
-                    "A duration needs a start time on the wall clock, YYYY-MM-DDTHH:MM.".to_owned(),
-                );
+                return Err(CheckError::NeedsTime);
             }
             let mins = raw_dur
                 .as_f64()
@@ -1334,16 +1436,41 @@ fn resolve_slots(
                 out.insert("ends".to_owned(), Value::String(ends_str));
             }
         }
+        if matches!(command, "document.edit" | "document.create")
+            && let Some(exp) = out.get("expires_on").and_then(Value::as_str)
+            && !is_iso_day(exp)
+        {
+            return Err(CheckError::NeedsDate {
+                field: "expires_on".to_owned(),
+            });
+        }
+        if matches!(command, "event.propose" | "event.edit") {
+            let timing = out.get("timing").and_then(Value::as_str);
+            for field in ["starts", "ends"] {
+                if let Some(val) = out.get(field).and_then(Value::as_str) {
+                    if timing == Some("all_day") && val.contains('T') {
+                        return Err(CheckError::NeedsDate {
+                            field: field.to_owned(),
+                        });
+                    }
+                    if timing == Some("floating") && !val.contains('T') {
+                        return Err(CheckError::NeedsTime);
+                    }
+                }
+            }
+        }
         if command == "note.edit" {
             let raw_append = out.remove("append");
             let raw_remove = out.remove("remove_item");
             let raw_toggle = out.remove("toggle_item");
             let has_patch = raw_append.is_some() || raw_remove.is_some() || raw_toggle.is_some();
             if out.contains_key("body") && !has_patch {
-                return Err("To rewrite a whole note, open it in Notes.".to_owned());
+                return Err(CheckError::WholeNoteReplace);
             }
             if has_patch && let Some(id) = out.get("id").and_then(Value::as_str) {
-                let mut current = super::query::note_body(conn, id)?.unwrap_or_default();
+                let mut current = super::query::note_body(conn, id)
+                    .map_err(CheckError::Other)?
+                    .unwrap_or_default();
                 let strip_marker = |line: &str| -> String {
                     line.trim()
                         .trim_start_matches("- [ ] ")
@@ -1362,7 +1489,9 @@ fn resolve_slots(
                 {
                     let item_lower = item.to_lowercase();
                     if current.lines().any(|line| strip_marker(line) == item_lower) {
-                        return Err(format!("\"{item}\" is already on that list."));
+                        return Err(CheckError::DuplicateItem {
+                            item: item.to_owned(),
+                        });
                     }
                     let is_checklist = current.contains("- [ ] ")
                         || current.contains("- [x] ")
@@ -1400,7 +1529,9 @@ fn resolve_slots(
                         })
                         .collect();
                     if !removed {
-                        return Err(format!("\"{item}\" isn't on that list."));
+                        return Err(CheckError::MissingItem {
+                            item: item.to_owned(),
+                        });
                     }
                     current = kept.join("\n");
                 }
@@ -1440,7 +1571,9 @@ fn resolve_slots(
                         })
                         .collect();
                     if !toggled {
-                        return Err(format!("\"{item}\" isn't on that list."));
+                        return Err(CheckError::MissingItem {
+                            item: item.to_owned(),
+                        });
                     }
                     current = lines.join("\n");
                 }
@@ -1489,15 +1622,15 @@ fn resolve_slots(
             if matches.len() == 1 {
                 out.insert("person_id".to_owned(), Value::String(matches[0].id.clone()));
             } else if matches.is_empty() {
-                return Err(format!(
+                return Err(CheckError::Other(format!(
                     "I couldn't find a person named \"{raw_name}\" in People. Give their email address or add them to People first."
-                ));
+                )));
             } else {
                 let names: Vec<&str> = matches.iter().take(4).map(|c| c.title.as_str()).collect();
-                return Err(format!(
+                return Err(CheckError::Other(format!(
                     "Multiple people match \"{raw_name}\" ({}). Which one should I add?",
                     names.join(", ")
-                ));
+                )));
             }
         }
         for field in action.input {
@@ -1507,8 +1640,9 @@ fn resolve_slots(
             use centraid_domain::action::Ty;
             let typed = match field.ty {
                 Ty::Int if field.name.ends_with("_minor") && text.contains(' ') => {
-                    let (amount, code) =
-                        text.split_once(' ').ok_or("Use one currency per amount.")?;
+                    let (amount, code) = text
+                        .split_once(' ')
+                        .ok_or_else(|| CheckError::Other("Use one currency per amount.".into()))?;
                     let named = |key: &str| {
                         out.get(key)
                             .and_then(Value::as_str)
@@ -1526,7 +1660,7 @@ fn resolve_slots(
                                 .text("account", named("account_id"))
                                 .text("id", named("id")),
                         )
-                        .map_err(|e| e.to_string())?
+                        .map_err(|e| CheckError::Other(e.to_string()))?
                         .rows
                         .into_iter()
                         .next()
@@ -1534,14 +1668,17 @@ fn resolve_slots(
                         .unwrap_or_default()
                     };
                     if actual != code {
-                        return Err(format!(
+                        return Err(CheckError::Other(format!(
                             "The amount is in {code}, but this record uses {actual}."
-                        ));
+                        )));
                     }
-                    Value::from(super::query::minor_value(
-                        amount,
-                        centraid_domain::money::minor_units(code),
-                    )?)
+                    Value::from(
+                        super::query::minor_value(
+                            amount,
+                            centraid_domain::money::minor_units(code),
+                        )
+                        .map_err(CheckError::Other)?,
+                    )
                 }
                 Ty::Int if action.kind == "task" && field.name == "priority" => {
                     Value::from(match text.trim().to_ascii_lowercase().as_str() {
@@ -1549,33 +1686,40 @@ fn resolve_slots(
                         "medium" | "normal" => 5i64,
                         "low" => 7i64,
                         "none" => 0i64,
-                        other => other
-                            .parse::<i64>()
-                            .map_err(|_| format!("{} needs a whole number.", field.name))?,
+                        other => other.parse::<i64>().map_err(|_| CheckError::TypeMismatch {
+                            field: field.name.to_owned(),
+                            kind: action.kind.to_owned(),
+                        })?,
                     })
                 }
                 Ty::Int if field.name == "moving_s" => {
-                    Value::from(parse_duration_s(text, field.name)?)
+                    Value::from(parse_duration_s(text, field.name).map_err(CheckError::Other)?)
                 }
                 Ty::Num if field.name == "distance_m" => Value::Number(
-                    serde_json::Number::from_f64(parse_distance_m(text, field.name)?)
-                        .ok_or("The number must be finite.")?,
-                ),
-                Ty::Int => Value::from(
-                    text.parse::<i64>()
-                        .map_err(|_| format!("{} needs a whole number.", field.name))?,
-                ),
-                Ty::Num => Value::Number(
                     serde_json::Number::from_f64(
-                        text.parse()
-                            .map_err(|_| format!("{} needs a number.", field.name))?,
+                        parse_distance_m(text, field.name).map_err(CheckError::Other)?,
                     )
-                    .ok_or("The number must be finite.")?,
+                    .ok_or_else(|| CheckError::Other("The number must be finite.".into()))?,
                 ),
-                Ty::Bool => Value::Bool(
-                    text.parse()
-                        .map_err(|_| format!("{} needs true or false.", field.name))?,
+                Ty::Int => {
+                    Value::from(text.parse::<i64>().map_err(|_| CheckError::TypeMismatch {
+                        field: field.name.to_owned(),
+                        kind: action.kind.to_owned(),
+                    })?)
+                }
+                Ty::Num => Value::Number(
+                    serde_json::Number::from_f64(text.parse().map_err(|_| {
+                        CheckError::TypeMismatch {
+                            field: field.name.to_owned(),
+                            kind: action.kind.to_owned(),
+                        }
+                    })?)
+                    .ok_or_else(|| CheckError::Other("The number must be finite.".into()))?,
                 ),
+                Ty::Bool => Value::Bool(text.parse().map_err(|_| CheckError::TypeMismatch {
+                    field: field.name.to_owned(),
+                    kind: action.kind.to_owned(),
+                })?),
                 _ => continue,
             };
             out.insert(field.name.into(), typed);
@@ -1650,6 +1794,16 @@ fn add_minutes_iso(starts: &str, add_mins: i64) -> Option<String> {
         rem_mins / 60,
         rem_mins % 60
     ))
+}
+
+fn is_iso_day(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    bytes.len() == 10
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && text[0..4].parse::<i32>().is_ok()
+        && matches!(text[5..7].parse::<u32>(), Ok(1..=12))
+        && matches!(text[8..10].parse::<u32>(), Ok(1..=31))
 }
 
 fn parse_duration_min(raw: &str) -> Option<f64> {
@@ -2327,8 +2481,8 @@ mod tests {
             .dry_run_savepoint(&dup_call, "Asia/Kolkata")
             .unwrap_err();
         assert!(
-            err.contains("already on that list"),
-            "unexpected err: {err}"
+            matches!(err, CheckError::DuplicateItem { ref item } if item.eq_ignore_ascii_case("headlamp")),
+            "unexpected err: {err:?}"
         );
 
         let replace_call = vec![ActCall {
@@ -2344,7 +2498,7 @@ mod tests {
         let err = door
             .dry_run_savepoint(&replace_call, "Asia/Kolkata")
             .unwrap_err();
-        assert!(err.contains("open it in Notes"), "unexpected err: {err}");
+        assert_eq!(err, CheckError::WholeNoteReplace);
 
         let toggle_call = vec![ActCall {
             op: "note.edit".to_owned(),
@@ -2506,7 +2660,55 @@ mod tests {
         let err = door
             .dry_run_savepoint_detailed(&dateless_dur, "Asia/Kolkata")
             .unwrap_err();
-        assert!(err.contains("wall clock"), "unexpected error: {err}");
+        assert_eq!(err, CheckError::NeedsTime);
+
+        let bad_doc_expiry = vec![ActCall {
+            op: "document.edit".to_owned(),
+            slots: BTreeMap::from([
+                (
+                    "id".to_owned(),
+                    SlotValue::Text("01900000-0000-7000-8000-000000000202".to_owned()),
+                ),
+                (
+                    "expires_on".to_owned(),
+                    SlotValue::Text("2026-12-17T08:00".to_owned()),
+                ),
+            ]),
+        }];
+        let err = door
+            .dry_run_savepoint_detailed(&bad_doc_expiry, "Asia/Kolkata")
+            .unwrap_err();
+        assert_eq!(
+            err,
+            CheckError::NeedsDate {
+                field: "expires_on".to_owned(),
+            }
+        );
+        assert!(err.member_message().contains("expiry date"));
+
+        let wrong_kind = vec![ActCall {
+            op: "document.edit".to_owned(),
+            slots: BTreeMap::from([
+                (
+                    "id".to_owned(),
+                    SlotValue::Handle(Handle::Entity(note_id.clone())),
+                ),
+                (
+                    "expires_on".to_owned(),
+                    SlotValue::Text("2026-12-19".to_owned()),
+                ),
+            ]),
+        }];
+        let err = door
+            .dry_run_savepoint_detailed(&wrong_kind, "Asia/Kolkata")
+            .unwrap_err();
+        assert_eq!(
+            err,
+            CheckError::TypeMismatch {
+                field: "id".to_owned(),
+                kind: "document".to_owned(),
+            }
+        );
 
         let timed_dur = vec![ActCall {
             op: "event.propose".to_owned(),
@@ -2537,6 +2739,57 @@ mod tests {
             timed_preview.preview.summary_lines[0].contains("10:00–11:00"),
             "expected time+duration in summary_lines, got: {}",
             timed_preview.preview.summary_lines[0]
+        );
+
+        let note_edit = vec![ActCall {
+            op: "note.edit".to_owned(),
+            slots: BTreeMap::from([
+                (
+                    "id".to_owned(),
+                    SlotValue::Handle(Handle::Entity(note_id.clone())),
+                ),
+                (
+                    "append".to_owned(),
+                    SlotValue::Text("sunglasses".to_owned()),
+                ),
+            ]),
+        }];
+        let note_prev = door
+            .dry_run_savepoint_detailed(&note_edit, "Asia/Kolkata")
+            .unwrap();
+        assert!(
+            note_prev.preview.summary_lines[0].contains("sunglasses"),
+            "expected appended item on note card summary: {}",
+            note_prev.preview.summary_lines[0]
+        );
+        assert!(
+            note_prev.steps[0].changes.contains("sunglasses"),
+            "expected appended item in step changes: {}",
+            note_prev.steps[0].changes
+        );
+
+        let fresh_task = vec![ActCall {
+            op: "task.add".to_owned(),
+            slots: BTreeMap::from([("title".to_owned(), SlotValue::Text("Buy stamps".to_owned()))]),
+        }];
+        let fresh_prev = door.dry_run_savepoint(&fresh_task, "Asia/Kolkata").unwrap();
+        let fresh_commit = door
+            .commit_pending_detailed(&fresh_prev.proposal, "Asia/Kolkata")
+            .unwrap();
+        let undo_calls = super::super::inverse_calls(&fresh_commit.undo);
+        assert!(!undo_calls.is_empty(), "expected real inverse calls");
+        let undo_prev = door
+            .dry_run_savepoint_detailed(&undo_calls, "Asia/Kolkata")
+            .unwrap();
+        assert!(
+            !undo_prev.preview.summary_lines[0].contains("restore_many")
+                && undo_prev.preview.summary_lines[0].contains("Undo"),
+            "undo card must never leak restore_many: {:?}",
+            undo_prev.preview.summary_lines
+        );
+        assert!(
+            !undo_prev.steps[0].changes.is_empty(),
+            "undo card must explain what changes"
         );
     }
 }

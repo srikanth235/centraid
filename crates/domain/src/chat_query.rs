@@ -331,42 +331,95 @@ fn format_wall_day(day: centraid_vault::time::zone::WallTime) -> String {
     format!("{:04}-{:02}-{:02}", day.year, day.month, day.day)
 }
 
-fn parse_date_window(mapped: &str) -> Option<(String, String, usize, Option<String>)> {
+struct DateWindow {
+    lo_day: String,
+    hi_excl_day: String,
+    text_prefix_len: usize,
+    hi_incl_text: Option<String>,
+    time_window: Option<(String, String)>,
+}
+
+fn parse_wall_minute(s: &str) -> Option<centraid_vault::time::zone::WallTime> {
+    if s.len() != 16 || s.as_bytes()[10] != b'T' {
+        return None;
+    }
+    let mut wall = parse_wall_iso(&s[..10])?;
+    let hh: u8 = s.get(11..13)?.parse().ok()?;
+    let mm: u8 = s.get(14..16)?.parse().ok()?;
+    if hh >= 24 || mm >= 60 {
+        return None;
+    }
+    wall.hour = i64::from(hh);
+    wall.minute = i64::from(mm);
+    Some(wall)
+}
+
+fn wall_minute_bounds(lo_wall: &str, hi_wall: &str, tz: &str) -> Result<(i64, i64)> {
+    let lo_w = parse_wall_minute(lo_wall).ok_or("Invalid time window.")?;
+    let hi_w = parse_wall_minute(hi_wall).ok_or("Invalid time window.")?;
+    let timezone =
+        FireZone::named(if tz.is_empty() { "UTC" } else { tz }).map_err(|_| "Unknown time zone")?;
+    let resolve = |w| {
+        centraid_vault::clock::parse_iso_ms(&timezone.resolve_wall_time_forward(w).instant)
+            .ok_or_else(|| QueryError::from("Date is out of range."))
+    };
+    Ok((resolve(lo_w)?, resolve(hi_w)?))
+}
+
+fn parse_date_window(mapped: &str) -> Option<DateWindow> {
+    if let Some((start_str, end_str)) = mapped.split_once("..") {
+        if start_str.len() == 10
+            && end_str.len() == 10
+            && parse_wall_iso(start_str).is_some()
+            && let Some(end_day) = parse_wall_iso(end_str)
+        {
+            return Some(DateWindow {
+                lo_day: start_str.to_owned(),
+                hi_excl_day: format_wall_day(add_wall_days(end_day, 1)),
+                text_prefix_len: 10,
+                hi_incl_text: Some(end_str.to_owned()),
+                time_window: None,
+            });
+        }
+        if start_str.is_ascii()
+            && end_str.is_ascii()
+            && parse_wall_minute(start_str).is_some()
+            && parse_wall_minute(end_str).is_some()
+            && let Some(end_day) = parse_wall_iso(&end_str[..10])
+        {
+            return Some(DateWindow {
+                lo_day: start_str[..10].to_owned(),
+                hi_excl_day: format_wall_day(add_wall_days(end_day, 1)),
+                text_prefix_len: 10,
+                hi_incl_text: Some(end_str[..10].to_owned()),
+                time_window: Some((start_str.to_owned(), end_str.to_owned())),
+            });
+        }
+        return None;
+    }
     if mapped.len() == 10
         && let Some(day) = parse_wall_iso(mapped)
     {
-        return Some((
-            mapped.to_owned(),
-            format_wall_day(add_wall_days(day, 1)),
-            10,
-            None,
-        ));
+        return Some(DateWindow {
+            lo_day: mapped.to_owned(),
+            hi_excl_day: format_wall_day(add_wall_days(day, 1)),
+            text_prefix_len: 10,
+            hi_incl_text: None,
+            time_window: None,
+        });
     }
     if mapped.is_ascii()
         && mapped.len() >= 16
         && mapped.as_bytes()[10] == b'T'
         && let Some(day) = parse_wall_iso(&mapped[..10])
     {
-        return Some((
-            mapped[..10].to_owned(),
-            format_wall_day(add_wall_days(day, 1)),
-            10,
-            None,
-        ));
-    }
-    if mapped.len() == 22
-        && let Some((start_str, end_str)) = mapped.split_once("..")
-        && start_str.len() == 10
-        && end_str.len() == 10
-        && parse_wall_iso(start_str).is_some()
-        && let Some(end_day) = parse_wall_iso(end_str)
-    {
-        return Some((
-            start_str.to_owned(),
-            format_wall_day(add_wall_days(end_day, 1)),
-            10,
-            Some(end_str.to_owned()),
-        ));
+        return Some(DateWindow {
+            lo_day: mapped[..10].to_owned(),
+            hi_excl_day: format_wall_day(add_wall_days(day, 1)),
+            text_prefix_len: 10,
+            hi_incl_text: None,
+            time_window: None,
+        });
     }
     if mapped.len() == 7 && mapped.as_bytes()[4] == b'-' {
         let year: i32 = mapped[0..4].parse().ok()?;
@@ -377,12 +430,13 @@ fn parse_date_window(mapped: &str) -> Option<(String, String, usize, Option<Stri
             } else {
                 (year, month + 1)
             };
-            return Some((
-                format!("{year:04}-{month:02}-01"),
-                format!("{next_y:04}-{next_m:02}-01"),
-                7,
-                None,
-            ));
+            return Some(DateWindow {
+                lo_day: format!("{year:04}-{month:02}-01"),
+                hi_excl_day: format!("{next_y:04}-{next_m:02}-01"),
+                text_prefix_len: 7,
+                hi_incl_text: None,
+                time_window: None,
+            });
         }
     }
     None
@@ -635,8 +689,13 @@ fn predicate_sql(
             .and_then(|f| f.values.iter().find(|(m, _)| *m == val))
             .map_or(val.as_str(), |(_, v)| *v);
         if matches!(f.ty, "epoch" | "temporal" | "date")
-            && let Some((lo_day, hi_excl_day, text_prefix_len, hi_incl_text)) =
-                parse_date_window(mapped)
+            && let Some(DateWindow {
+                lo_day,
+                hi_excl_day,
+                text_prefix_len,
+                hi_incl_text,
+                time_window,
+            }) = parse_date_window(mapped)
         {
             let lo = day_bounds(&lo_day, zone)?.0;
             let hi = day_bounds(&hi_excl_day, zone)?.0;
@@ -701,11 +760,35 @@ fn predicate_sql(
                         }
                     }
                 }
+                if cmp.is_none()
+                    && let Some((lo_wall, hi_wall)) = time_window
+                {
+                    let (lo_ms, hi_ms) = wall_minute_bounds(&lo_wall, &hi_wall, zone)?;
+                    let lo_ms_b = bind(values, Bind::Int(lo_ms));
+                    let hi_ms_b = bind(values, Bind::Int(hi_ms));
+                    let lo_w_b = bind(values, Bind::Text(lo_wall));
+                    let hi_w_b = bind(values, Bind::Text(hi_wall));
+                    let s_b = bind(values, Bind::Text(lo_day.clone()));
+                    let e_b = bind(
+                        values,
+                        Bind::Text(hi_incl_text.clone().unwrap_or_else(|| lo_day.clone())),
+                    );
+                    if kind.id == "event" && matches!(base_name, "start" | "date") {
+                        clauses.push(format!(
+                            "(({timing}='all_day' AND substr(t.starts,1,10)>={s_b} AND substr(t.starts,1,10)<={e_b}) OR ({timing}='zoned' AND unixepoch(t.starts,'subsec')*1000<{hi_ms_b} AND coalesce(unixepoch(t.ends,'subsec')*1000,unixepoch(t.starts,'subsec')*1000+1)>{lo_ms_b}) OR ({timing}='floating' AND t.starts<{hi_w_b} AND coalesce(nullif(t.ends,''),t.starts || '~')>{lo_w_b}))"
+                        ));
+                    } else {
+                        clauses.push(format!(
+                            "(({timing}='all_day' AND substr({expr},1,10)>={s_b} AND substr({expr},1,10)<={e_b}) OR ({timing}='zoned' AND unixepoch({expr},'subsec')*1000>={lo_ms_b} AND unixepoch({expr},'subsec')*1000<{hi_ms_b}) OR ({timing}='floating' AND substr({expr},1,16)>={lo_w_b} AND substr({expr},1,16)<{hi_w_b}))"
+                        ));
+                    }
+                    continue;
+                }
                 let lo_b = bind(values, Bind::Int(lo));
                 let hi_b = bind(values, Bind::Int(hi));
                 match hi_incl_text {
                     Some(end_day) => {
-                        let s_b = bind(values, Bind::Text(mapped[..10].into()));
+                        let s_b = bind(values, Bind::Text(lo_day));
                         let e_b = bind(values, Bind::Text(end_day));
                         match cmp {
                             Some('<') => clauses.push(format!("(({timing}='zoned' AND unixepoch({expr},'subsec')*1000<{lo_b}) OR ({timing}!='zoned' AND substr({expr},1,10)<{s_b}))")),

@@ -81,7 +81,7 @@ impl Predicate {
 }
 use serde::{Deserialize, Serialize};
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 struct Predicate {
     kind: String,
     fields: Vec<Filter>,
@@ -91,7 +91,7 @@ struct Predicate {
     except: Vec<Self>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Filter {
     name: String,
     value: String,
@@ -775,14 +775,14 @@ fn query_rows(
             zone: tz.to_owned(),
         });
     }
-    let matched = compile::matched(&pred.compiled()?).map_err(|e| e.0)?;
+    let mut matched = compile::matched(&pred.compiled()?).map_err(|e| e.0)?;
     let count = matched.count(WORKING_SET_ID_CAP + 1);
     let count: i64 = conn
         .query_row(&count.sql, params_from_iter(values(&count.binds)), |row| {
             row.get(0)
         })
         .map_err(|e| e.to_string())?;
-    let total = u64::try_from(count).map_err(|e| e.to_string())?;
+    let mut total = u64::try_from(count).map_err(|e| e.to_string())?;
     let mut set = WorkingSet {
         handle: String::new(),
         kind: kind.id.into(),
@@ -792,12 +792,56 @@ fn query_rows(
         cursor: None,
         entity_ids: Vec::new(),
     };
-    let empty_filter_summary = if total == 0 {
+    let mut empty_filter_summary = if total == 0 {
         unknown_taxonomy_summary(conn, kind.id, &pred)
     } else {
         None
     };
+    if total == 0
+        && empty_filter_summary.is_some()
+        && kind.id == "transaction"
+        && pred.fields.iter().any(|f| f.name == "category")
+        && !pred.fields.iter().any(|f| f.name == "query")
+    {
+        let mut fallback_pred = pred.clone();
+        for f in &mut fallback_pred.fields {
+            if f.name == "category" {
+                f.name = "query".to_owned();
+            }
+        }
+        if let Ok(compiled) = fallback_pred.compiled()
+            && let Ok(fb_matched) = compile::matched(&compiled)
+        {
+            let fb_count_q = fb_matched.count(WORKING_SET_ID_CAP + 1);
+            if let Ok(fb_count) = conn.query_row(
+                &fb_count_q.sql,
+                params_from_iter(values(&fb_count_q.binds)),
+                |row| row.get::<_, i64>(0),
+            ) && let Ok(fb_total) = u64::try_from(fb_count)
+                && fb_total > 0
+            {
+                pred = fallback_pred;
+                matched = fb_matched;
+                total = fb_total;
+                set.predicate = serde_json::to_string(&pred).map_err(|e| e.to_string())?;
+                set.total_count = total;
+                empty_filter_summary = None;
+            }
+        }
+    }
     if let Some(op) = &q.aggregate {
+        if kind.id == "account" && op != "count" {
+            let (summary, cards) = aggregate_account_balances(conn, &matched, op)?;
+            let mut current = base.cloned().unwrap_or(set);
+            current.total_count = total;
+            return Ok(QueryResult {
+                working_set: current,
+                cards,
+                has_more: false,
+                next_page_count: None,
+                summary: Some(summary),
+            });
+        }
         let field_name = q.filters.get("field").map(literal).transpose()?;
         let metric_unit = pred
             .fields
@@ -1028,6 +1072,11 @@ fn fetch_page_cards(
             } else {
                 compact_meta(&words)
             };
+            let subtitle = if kind.id == "note" {
+                strip_wiki_links(&fact)
+            } else {
+                fact
+            };
             let id_str = if compile::key_is_id(kind) {
                 centraid_vault::id::format_id_bytes(&id).unwrap_or_default()
             } else {
@@ -1039,7 +1088,7 @@ fn fetch_page_cards(
                     key: hex::encode(&id),
                 },
                 card: Card::new(kind.app, kind.id, id_str, title)
-                    .subtitle(fact)
+                    .subtitle(subtitle)
                     .meta(meta)
                     .said(words),
             })
@@ -1106,14 +1155,37 @@ fn bounded_text(text: &str, cap: usize) -> String {
     }
 }
 
+fn strip_wiki_links(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find("[[") {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 2..];
+        if let Some(close) = after.find("]]") {
+            let inner = &after[..close];
+            let shown = inner.split_once('|').map_or(inner, |(_, label)| label);
+            out.push_str(shown);
+            rest = &after[close + 2..];
+        } else {
+            out.push_str("[[");
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 pub(super) fn full_record_text(
     conn: &Connection,
     kind: &str,
     id: &str,
+    tz: &str,
+    now_ms: i64,
 ) -> Result<Option<String>, String> {
     if kind.starts_with("locker") || id.is_empty() {
         return Ok(None);
     }
+    let said = super::said::Said::new(tz, now_ms);
     let canon = catalog(kind).map_or(kind, |c| c.id);
     match canon {
         "note" => Ok(one(
@@ -1121,7 +1193,7 @@ pub(super) fn full_record_text(
             &centraid_domain::apps::notes::BY_ID,
             &Args::new().text("id", id),
         )?
-        .map(|n| bounded_text(&n.body, 4000))),
+        .map(|n| bounded_text(&strip_wiki_links(&n.body), 4000))),
         "document" => Ok(one(
             conn,
             &centraid_domain::apps::docs::BY_ID,
@@ -1139,10 +1211,13 @@ pub(super) fn full_record_text(
         )?
         .map(|e| {
             let mut lines = vec![e.title];
-            let span = match e.ends.as_deref().filter(|s| !s.is_empty()) {
-                Some(end) if end != e.starts => format!("{} – {end}", e.starts),
-                _ => e.starts,
-            };
+            let span = said
+                .as_ref()
+                .and_then(|s| s.event_span(&e.starts, e.ends.as_deref()))
+                .unwrap_or_else(|| match e.ends.as_deref().filter(|s| !s.is_empty()) {
+                    Some(end) if end != e.starts => format!("{} – {end}", e.starts),
+                    _ => e.starts,
+                });
             lines.push(format!("When: {span}"));
             if !e.status.is_empty() {
                 lines.push(format!("Status: {}", e.status));
@@ -1151,7 +1226,8 @@ pub(super) fn full_record_text(
                 lines.push(format!("Location: {loc}"));
             }
             if let Some(rule) = e.rule.as_deref().filter(|s| !s.trim().is_empty()) {
-                lines.push(format!("Rule: {rule}"));
+                let r = super::said::Said::human_rule(rule).unwrap_or_else(|| rule.to_owned());
+                lines.push(format!("Repeats: {r}"));
             }
             if let Some(desc) = e.description.as_deref().filter(|s| !s.trim().is_empty()) {
                 lines.push(format!("Description: {desc}"));
@@ -1169,13 +1245,18 @@ pub(super) fn full_record_text(
                 lines.push(format!("Status: {}", t.status));
             }
             if let Some(due) = t.due.as_deref().filter(|s| !s.trim().is_empty()) {
-                lines.push(format!("Due: {due}"));
+                let formatted = said
+                    .as_ref()
+                    .and_then(|s| s.when(due))
+                    .unwrap_or_else(|| due.to_owned());
+                lines.push(format!("Due: {formatted}"));
             }
             if t.priority != 0 {
                 lines.push(format!("Priority: {}", t.priority));
             }
             if let Some(rule) = t.rule.as_deref().filter(|s| !s.trim().is_empty()) {
-                lines.push(format!("Rule: {rule}"));
+                let r = super::said::Said::human_rule(rule).unwrap_or_else(|| rule.to_owned());
+                lines.push(format!("Repeats: {r}"));
             }
             if let Some(loc) = t.location_name.as_deref().filter(|s| !s.trim().is_empty()) {
                 lines.push(format!("Location: {loc}"));
@@ -1230,10 +1311,18 @@ pub(super) fn full_record_text(
                     .as_deref()
                     .filter(|s| !s.is_empty())
                     .unwrap_or(&d.kind);
-                lines.push(format!("{label}: {}", d.date));
+                let formatted = super::said::Said::human_iso_date(&d.date)
+                    .or_else(|| said.as_ref().and_then(|s| s.when(&d.date)))
+                    .unwrap_or_else(|| d.date.clone());
+                lines.push(format!("{label}: {formatted}"));
             }
             if let Some(last) = p.last_touch.as_deref().filter(|s| !s.trim().is_empty()) {
-                lines.push(format!("Last contact: {last}"));
+                let formatted = said
+                    .as_ref()
+                    .and_then(|s| s.when(last))
+                    .or_else(|| super::said::Said::human_iso_date(last))
+                    .unwrap_or_else(|| last.to_owned());
+                lines.push(format!("Last contact: {formatted}"));
             }
             if let Some(notes) = p.notes.as_deref().filter(|s| !s.trim().is_empty()) {
                 lines.push(format!("Notes: {notes}"));
@@ -1267,13 +1356,18 @@ fn unknown_taxonomy_summary(conn: &Connection, kind_id: &str, pred: &Predicate) 
             };
             args = Args::new().text("kind", entity_kind).after(next);
         }
+        let plural = if label == "category" {
+            "categories".to_owned()
+        } else {
+            format!("{label}s")
+        };
         if available.is_empty() {
             Some(format!(
                 "No {label} named \"{trimmed}\" exists in your vault."
             ))
         } else {
             Some(format!(
-                "No {label} named \"{trimmed}\" in your vault. Available {label}s: {}.",
+                "No {label} named \"{trimmed}\" in your vault. Available {plural}: {}.",
                 available.join(", ")
             ))
         }
@@ -1290,6 +1384,88 @@ fn unknown_taxonomy_summary(conn: &Connection, kind_id: &str, pred: &Predicate) 
         return Some(msg);
     }
     None
+}
+
+fn aggregate_account_balances(
+    conn: &Connection,
+    matched: &compile::Matched,
+    op: &str,
+) -> Result<(String, Vec<Card>), String> {
+    let Some(ids_q) = matched.ids(WORKING_SET_ID_CAP) else {
+        return Ok(("No matching accounts.".to_owned(), Vec::new()));
+    };
+    let mut stmt = conn.prepare_cached(&ids_q.sql).map_err(|e| e.to_string())?;
+    let raw_ids: Vec<[u8; 16]> = stmt
+        .query_map(params_from_iter(values(&ids_q.binds)), |r| {
+            r.get::<_, [u8; 16]>(0)
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<_, _>>()
+        .map_err(|e| e.to_string())?;
+
+    let mut entries = Vec::new();
+    for raw_id in raw_ids {
+        let Ok(id_str) = centraid_vault::id::format_id_bytes(&raw_id) else {
+            continue;
+        };
+        let Some(acc) = one(
+            conn,
+            &centraid_domain::apps::money::ACCOUNT_BY_ID,
+            &Args::new().text("id", &id_str),
+        )?
+        else {
+            continue;
+        };
+        let opened = acc.opening_on.clone().unwrap_or_default();
+        let since_open = one(
+            conn,
+            &centraid_domain::apps::money::ACCOUNT_BALANCE,
+            &Args::new()
+                .text("account", &acc.id)
+                .text("after_day", &opened),
+        )?
+        .map_or(0, |b| b.total_minor);
+        let balance = acc.opening_minor.saturating_add(since_open);
+        let exponent = u32::from(centraid_domain::money::minor_units(&acc.currency));
+        let formatted = centraid_domain::money::format(
+            &centraid_domain::money::Amount::new(balance, &acc.currency, exponent),
+            "en",
+        );
+        let card = trusted_card(conn, "account", &acc.id)?
+            .unwrap_or_else(|| Card::new("money", "account", &acc.id, &acc.title))
+            .meta(formatted.clone());
+        entries.push((acc, balance, formatted, card));
+    }
+    if entries.is_empty() {
+        return Ok(("No matching accounts.".to_owned(), Vec::new()));
+    }
+    match op {
+        "min" | "max" => {
+            let best = if op == "min" {
+                entries.into_iter().min_by_key(|(_, b, _, _)| *b)
+            } else {
+                entries.into_iter().max_by_key(|(_, b, _, _)| *b)
+            };
+            let Some((acc, _, formatted, card)) = best else {
+                return Ok(("No matching accounts.".to_owned(), Vec::new()));
+            };
+            Ok((format!("{} ({formatted})", acc.title), vec![card]))
+        }
+        _ => {
+            let mut totals: BTreeMap<String, (i64, i64)> = BTreeMap::new();
+            let mut cards = Vec::new();
+            for (acc, bal, _, card) in entries {
+                let entry = totals.entry(acc.currency).or_default();
+                entry.0 = entry.0.saturating_add(bal);
+                entry.1 += 1;
+                if cards.len() < CARD_CAP {
+                    cards.push(card);
+                }
+            }
+            let summary = sum_per_currency(totals, op == "avg", false);
+            Ok((summary, cards))
+        }
+    }
 }
 
 pub(super) fn trashed_match(
@@ -1601,13 +1777,65 @@ pub(super) fn ground(
             "push",
             "set",
             "log",
+            "to",
+            "on",
+            "in",
+            "at",
+            "by",
+            "of",
+            "is",
+            "am",
+            "pm",
+            "do",
+            "be",
+            "go",
+            "me",
+            "my",
+            "it",
+            "up",
+            "no",
+            "or",
+            "as",
+            "so",
+            "we",
+            "us",
+            "if",
+            "an",
+            "he",
+            "anything",
+            "something",
+            "nothing",
+            "weekend",
+            "weekends",
+            "weekday",
+            "weekdays",
+            "past",
+            "upcoming",
+            "busy",
+            "available",
+            "minutes",
+            "minute",
+            "mins",
+            "hours",
+            "hour",
+            "hrs",
         ];
+        let is_clock_or_small_num = |w: &str| {
+            let b = w.as_bytes();
+            if b.len() <= 2 && b.iter().all(u8::is_ascii_digit) {
+                return true;
+            }
+            (b.len() == 3 || b.len() == 4)
+                && b[..b.len() - 2].iter().all(u8::is_ascii_digit)
+                && (w.ends_with("am") || w.ends_with("pm"))
+        };
         let raw_words: Vec<String> = centraid_ontology::text::search_words(text)
             .into_iter()
             .filter(|w| {
                 (w.chars().count() >= centraid_search::MIN_WORD_LETTERS
                     || w.chars().any(centraid_ontology::text::segmented))
                     && !FUNCTION_WORDS.contains(&w.as_str())
+                    && !is_clock_or_small_num(w)
             })
             .take(16)
             .collect();
@@ -1631,7 +1859,20 @@ pub(super) fn ground(
         } else {
             non_kind_words
         };
-        let query = content_words.join(" ");
+        let mut fts_terms = Vec::new();
+        for w in &content_words {
+            if !fts_terms.contains(w) {
+                fts_terms.push(w.clone());
+            }
+            let stem = stem_en(w);
+            if stem.len() >= 3 && stem != w.as_str() {
+                let s = stem.to_owned();
+                if !fts_terms.contains(&s) {
+                    fts_terms.push(s);
+                }
+            }
+        }
+        let query = fts_terms.join(" ");
         if !query.is_empty() {
             let request = SearchRequest::across(kinds.clone(), &query, 80).any_words();
             let answer = match search.query(&Principal::Owner, &request) {
@@ -1675,7 +1916,7 @@ pub(super) fn ground(
                         .collect();
                 let matched_title_words: Vec<&String> = content_words
                     .iter()
-                    .filter(|w| title_words.iter().any(|tw| tw == *w))
+                    .filter(|w| title_words.iter().any(|tw| stems_match(tw, w)))
                     .collect();
                 let content_hits = matched_title_words.len();
                 let max_matched_len = matched_title_words
@@ -1700,10 +1941,14 @@ pub(super) fn ground(
                             || (content_hits * 2 >= title_words.len()
                                 && (content_words.len() <= 2 || max_matched_len >= 5))));
                 let snippet_admitted = if !title_admitted && content_words.len() >= 2 {
-                    let snip_words = centraid_ontology::text::search_index_words(&t.snippet);
+                    let snip_words: Vec<String> =
+                        centraid_ontology::text::search_index_words(&t.snippet)
+                            .into_iter()
+                            .filter(|w| !FUNCTION_WORDS.contains(&w.as_str()))
+                            .collect();
                     let matched_words = content_words
                         .iter()
-                        .filter(|w| snip_words.iter().any(|sw| sw == *w))
+                        .filter(|w| snip_words.iter().any(|sw| stems_match(sw, w)))
                         .collect::<BTreeSet<_>>()
                         .len();
                     matched_words >= 2 && (kind_match || priors.is_empty())
@@ -1797,6 +2042,52 @@ fn contains_whole_phrase(haystack_lower: &str, needle_lower: &str) -> bool {
         start = s + 1;
     }
     false
+}
+
+fn stem_en(word: &str) -> &str {
+    if !word.is_ascii() || word.len() < 4 {
+        return word;
+    }
+    if let Some(base) = word.strip_suffix("ing")
+        && base.len() >= 3
+    {
+        let b = base.as_bytes();
+        if b.len() >= 4
+            && b[b.len() - 1] == b[b.len() - 2]
+            && matches!(
+                b[b.len() - 1],
+                b'b' | b'd' | b'g' | b'm' | b'n' | b'p' | b'r' | b't'
+            )
+        {
+            return &base[..base.len() - 1];
+        }
+        return base;
+    }
+    if let Some(base) = word.strip_suffix("ed")
+        && base.len() >= 3
+    {
+        return base;
+    }
+    if let Some(base) = word.strip_suffix("es")
+        && base.len() >= 3
+        && (base.ends_with('s')
+            || base.ends_with('x')
+            || base.ends_with("ch")
+            || base.ends_with("sh"))
+    {
+        return base;
+    }
+    if let Some(base) = word.strip_suffix('s')
+        && !base.ends_with('s')
+        && base.len() >= 3
+    {
+        return base;
+    }
+    word
+}
+
+fn stems_match(a: &str, b: &str) -> bool {
+    a == b || stem_en(a) == stem_en(b)
 }
 
 pub(super) fn grounded_cards(
@@ -2619,5 +2910,308 @@ mod tests {
             max_res.cards[0].title, "Nature's Basket",
             "biggest expense must exclude linked transfers and pending holds"
         );
+    }
+
+    #[test]
+    fn round4_grounding_stemming_and_time_window_filters() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle = crate::Core::open(crate::CoreConfig::new(dir.path().join("vault.db")))
+            .expect("core opens");
+        handle
+            .with_vault(|vault| Ok(vault.found("Test", "Owner")?))
+            .expect("vault founded");
+
+        handle
+            .command(
+                "event.propose",
+                &serde_json::json!({
+                    "title": "Yoga with Hana",
+                    "starts": "2026-12-19T07:00",
+                    "ends": "2026-12-19T08:00",
+                    "timing": "floating"
+                }),
+                "seed-yoga",
+            )
+            .unwrap();
+        handle
+            .command(
+                "event.propose",
+                &serde_json::json!({
+                    "title": "Coffee with Leo",
+                    "starts": "2026-12-19T16:30",
+                    "ends": "2026-12-19T17:30",
+                    "timing": "floating"
+                }),
+                "seed-coffee",
+            )
+            .unwrap();
+        handle
+            .command(
+                "note.create",
+                &serde_json::json!({
+                    "title": "Packing list",
+                    "body": "- [ ] Rain jacket\n- [ ] Sunglasses"
+                }),
+                "seed-packing",
+            )
+            .unwrap();
+        handle
+            .command(
+                "note.create",
+                &serde_json::json!({
+                    "title": "Trip plan",
+                    "body": "Go to Lisbon on Saturday"
+                }),
+                "seed-trip-plan",
+            )
+            .unwrap();
+
+        let door = handle.assist_door();
+        let state = crate::assist::SessionState::default();
+
+        let (yoga_hits, _) = door
+            .grounding("move yoga to 8am on saturday", &state)
+            .unwrap();
+        assert!(
+            yoga_hits.iter().any(|h| h.title == "Yoga with Hana"),
+            "expected Yoga with Hana to ground cleanly, got: {yoga_hits:?}"
+        );
+        assert!(
+            !yoga_hits.iter().any(|h| h.title == "Trip plan"),
+            "function words to/on must not admit unrelated Trip plan: {yoga_hits:?}"
+        );
+
+        let (pack_hits, _) = door
+            .grounding("what do i still need to pack for the trip", &state)
+            .unwrap();
+        assert!(
+            pack_hits.iter().any(|h| h.title == "Packing list"),
+            "expected stemmed pack -> Packing list, got: {pack_hits:?}"
+        );
+
+        let morning_res = door
+            .execute_query(
+                &QueryCall {
+                    kind: "event".to_owned(),
+                    within: None,
+                    exclude: Vec::new(),
+                    filters: BTreeMap::from([(
+                        "start".to_owned(),
+                        SlotValue::Text("2026-12-19T06:00..2026-12-19T12:00".to_owned()),
+                    )]),
+                    aggregate: None,
+                    page: None,
+                },
+                "Asia/Kolkata",
+            )
+            .unwrap();
+        let titles: Vec<&str> = morning_res.cards.iter().map(|c| c.title.as_str()).collect();
+        assert_eq!(titles, vec!["Yoga with Hana"]);
+    }
+
+    #[test]
+    fn round4_core_balance_category_fallback_epoch_and_wiki_links() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let handle = crate::Core::open(crate::CoreConfig::new(dir.path().join("vault.db")))
+            .expect("core opens");
+        handle
+            .with_vault(|vault| Ok(vault.found("Test", "Owner")?))
+            .expect("vault founded");
+
+        handle
+            .command(
+                "category.add",
+                &serde_json::json!({"title": "Eating out"}),
+                "cat-eat",
+            )
+            .unwrap();
+        let acc_out = handle
+            .command(
+                "account.add",
+                &serde_json::json!({
+                    "title": "HDFC Savings",
+                    "type": "savings",
+                    "currency": "INR",
+                    "opening_minor": 10000000,
+                    "opening_on": "2026-12-01"
+                }),
+                "acc-savings",
+            )
+            .unwrap();
+        let acc_id = acc_out.output["id"].as_str().unwrap().to_owned();
+        handle
+            .command(
+                "txn.add",
+                &serde_json::json!({
+                    "title": "Swiggy",
+                    "amount_minor": -50000,
+                    "posted_on": "2026-12-10",
+                    "account_id": acc_id
+                }),
+                "txn-swiggy",
+            )
+            .unwrap();
+
+        let person_out = handle
+            .command(
+                "person.add",
+                &serde_json::json!({
+                    "title": "Leo Fischer"
+                }),
+                "person-leo",
+            )
+            .unwrap();
+        let person_id = person_out.output["id"].as_str().unwrap().to_owned();
+        let _ = handle.command(
+            "touch.log",
+            &serde_json::json!({
+                "person_id": person_id,
+                "kind": "call",
+                "at": "2026-11-28T10:00:00Z"
+            }),
+            "touch-leo",
+        );
+
+        handle
+            .command(
+                "note.create",
+                &serde_json::json!({
+                    "title": "Flights",
+                    "body": "Booked via [[Lisbon trip|Lisbon itinerary]] and [[Passport]]."
+                }),
+                "note-flights",
+            )
+            .unwrap();
+
+        let door = handle.assist_door();
+        let mut state = crate::assist::SessionState::default();
+
+        // #7: category="Swiggy" isn't a real category -> retries as merchant query="Swiggy".
+        let swiggy_set_res = door
+            .execute_scoped_query(
+                &QueryCall {
+                    kind: "transaction".to_owned(),
+                    within: None,
+                    exclude: Vec::new(),
+                    filters: BTreeMap::from([(
+                        "category".to_owned(),
+                        SlotValue::Text("Swiggy".to_owned()),
+                    )]),
+                    aggregate: None,
+                    page: None,
+                },
+                &state,
+                "Asia/Kolkata",
+            )
+            .unwrap();
+        assert_eq!(
+            swiggy_set_res.working_set.total_count, 1,
+            "summary={:?}",
+            swiggy_set_res.summary
+        );
+
+        // #7: completely unknown category shows "categories" (never "categorys").
+        let empty_cat = door
+            .execute_scoped_query(
+                &QueryCall {
+                    kind: "transaction".to_owned(),
+                    within: None,
+                    exclude: Vec::new(),
+                    filters: BTreeMap::from([(
+                        "category".to_owned(),
+                        SlotValue::Text("NoSuchPlace".to_owned()),
+                    )]),
+                    aggregate: None,
+                    page: None,
+                },
+                &state,
+                "Asia/Kolkata",
+            )
+            .unwrap();
+        let cat_msg = empty_cat.summary.unwrap_or_default();
+        assert!(cat_msg.contains("Available categories:"), "{cat_msg}");
+        assert!(!cat_msg.contains("categorys"), "{cat_msg}");
+
+        // #33: savings account balance computed from opening_minor + posted txns.
+        let acc_res = door
+            .execute_scoped_query(
+                &QueryCall {
+                    kind: "account".to_owned(),
+                    within: None,
+                    exclude: Vec::new(),
+                    filters: BTreeMap::from([(
+                        "type".to_owned(),
+                        SlotValue::Enum("savings".to_owned()),
+                    )]),
+                    aggregate: None,
+                    page: None,
+                },
+                &state,
+                "Asia/Kolkata",
+            )
+            .unwrap();
+        let ws_h = state.register_working_set(acc_res.working_set);
+        let bal_res = door
+            .execute_scoped_query(
+                &QueryCall {
+                    kind: "aggregate".to_owned(),
+                    within: Some(centraid_assist::ir::Handle::Set(ws_h)),
+                    exclude: Vec::new(),
+                    filters: BTreeMap::from([(
+                        "field".to_owned(),
+                        SlotValue::Enum("amount".to_owned()),
+                    )]),
+                    aggregate: Some("sum".to_owned()),
+                    page: None,
+                },
+                &state,
+                "Asia/Kolkata",
+            )
+            .unwrap();
+        let bal_summary = bal_res.summary.unwrap_or_default();
+        assert!(
+            bal_summary.contains("99,500"),
+            "expected ₹99,500.00 real savings balance (100,000 - 500), got: {bal_summary}"
+        );
+
+        // #16 & #40: epoch timestamps formatted cleanly in Said::of and full_record_text.
+        let said = super::super::said::Said::new("Asia/Kolkata", 1_795_890_600_000).unwrap();
+        let person_words = said.of("person", "last contact: 1795804200000");
+        assert!(!person_words.contains("1795804200000"), "{person_words}");
+        let leo_full = door
+            .full_record_text("person", &person_id)
+            .unwrap_or_default();
+        assert!(!leo_full.contains("1795804200000"), "{leo_full}");
+
+        // #43: wiki links stripped from note cards and full_record_text.
+        let notes_res = door
+            .execute_scoped_query(
+                &QueryCall {
+                    kind: "note".to_owned(),
+                    within: None,
+                    exclude: Vec::new(),
+                    filters: BTreeMap::from([(
+                        "query".to_owned(),
+                        SlotValue::Text("Flights".to_owned()),
+                    )]),
+                    aggregate: None,
+                    page: None,
+                },
+                &state,
+                "Asia/Kolkata",
+            )
+            .unwrap();
+        assert_eq!(notes_res.cards.len(), 1);
+        assert!(
+            !notes_res.cards[0].subtitle.contains("[["),
+            "{}",
+            notes_res.cards[0].subtitle
+        );
+        assert!(notes_res.cards[0].subtitle.contains("Lisbon itinerary"));
+        let full_note = door
+            .full_record_text("note", &notes_res.cards[0].id)
+            .unwrap_or_default();
+        assert!(!full_note.contains("[["), "{full_note}");
+        assert!(full_note.contains("Lisbon itinerary and Passport"));
     }
 }
