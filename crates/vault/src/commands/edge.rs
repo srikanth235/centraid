@@ -379,21 +379,16 @@ fn move_edge(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     Ok(serde_json::json!({ "position": input.position }))
 }
 
-/// A sentence when this entity is not an end a link joins, from `entity_kind.linkable`.
-fn link_end_refusal(ctx: &CommandCtx<'_, '_>, key: &str) -> Result<Option<String>> {
-    let found = match lookup_live(ctx.connection(), ctx.required_str(key)?)? {
-        Ok(found) => found,
-        Err(sentence) => return Ok(Some(sentence)),
-    };
-    Ok(links::end_refusal(&found.title, found.kind))
-}
-
 fn pre_link(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if ctx.required_str("a")? == ctx.required_str("b")? {
         return Ok(Some("a thing cannot be linked to itself".to_owned()));
     }
     for key in ["a", "b"] {
-        if let Some(sentence) = link_end_refusal(ctx, key)? {
+        let found = match lookup_live(ctx.connection(), ctx.required_str(key)?)? {
+            Ok(found) => found,
+            Err(sentence) => return Ok(Some(sentence)),
+        };
+        if let Some(sentence) = links::end_refusal(&found.title, found.kind) {
             return Ok(Some(sentence));
         }
     }

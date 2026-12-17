@@ -345,7 +345,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
     vec![CommandDefinition::plain(
         "txn.import",
         "txn",
-        concat!(
+        status_schema!(
             r#"{
           "type": "object",
           "required": ["account_id", "rows"],
@@ -368,16 +368,21 @@ pub fn definitions() -> Vec<CommandDefinition> {
                   "bank_type":{"type":["string","null"], "maxLength":1000},
                   "source":{"type":"string", "enum":["csv","ofx"]},
                   "status":{"type":["string","null"], "enum":"#,
-            crate::lookups::vocab_json!(import_status),
-            r#"},
+            crate::lookups::TXN_INPUT_STATUS
+                .map(Some)
+                .into_iter()
+                .chain([None])
+                .collect::<Vec<_>>(),
+            concat!(
+                r#"},
                   "original_amount_minor":{"type":["integer","null"]},
                   "original_currency":{"type":["string","null"], "maxLength":3}
                 }
               }
             },
             "layout": "#,
-            crate::commands::txn_import::layout_schema!(),
-            r#",
+                crate::commands::txn_import::layout_schema!(),
+                r#",
             "checkpoint": {
               "type": ["object", "null"],
               "required": ["as_of", "balance_minor"],
@@ -389,6 +394,7 @@ pub fn definitions() -> Vec<CommandDefinition> {
             }
           }
         }"#
+            )
         ),
         Idempotency::Idempotent,
         &[CommandCondition {
@@ -399,41 +405,46 @@ pub fn definitions() -> Vec<CommandDefinition> {
     )]
 }
 
-#[test]
-fn statement_layouts_validate_identically_for_import_remember_and_restore() {
-    let registry = crate::commands::Registry::with_system_commands().unwrap();
-    let valid = json!({
-        "header_fingerprint":"sample", "delimiter":",", "date_order":"dmy",
-        "sign_mode":"signed", "date_col":0, "desc_col":1, "amount_col":2,
-    });
-    let mut invalid = valid.clone();
-    invalid["amount_col"] = json!(-1);
-    for (layout, accepted) in [(valid, true), (Json::Null, true), (invalid, false)] {
-        for (name, input) in [
-            (
-                "txn.import",
-                json!({"account_id":"a", "layout":layout, "rows":[{
-                    "external_id":"x", "posted_on":"2026-01-01", "amount_minor":100,
-                    "description":"test", "source":"csv"
-                }]}),
-            ),
-            (
-                "account.remember_layout",
-                json!({"id":"a", "layout":layout}),
-            ),
-            (
-                "history.restore_many",
-                json!({"statement_layouts":[{
-                    "account_id":"a", "expected_layout":layout, "restore_layout":layout
-                }]}),
-            ),
-        ] {
-            let schema = registry.get(name).unwrap().schema();
-            assert_eq!(
-                jsonschema::is_valid(schema, &input),
-                accepted,
-                "{name} {layout}"
-            );
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value as Json, json};
+
+    #[test]
+    fn statement_layouts_validate_identically_for_import_remember_and_restore() {
+        let registry = crate::commands::Registry::with_system_commands().unwrap();
+        let valid = json!({
+            "header_fingerprint":"sample", "delimiter":",", "date_order":"dmy",
+            "sign_mode":"signed", "date_col":0, "desc_col":1, "amount_col":2,
+        });
+        let mut invalid = valid.clone();
+        invalid["amount_col"] = json!(-1);
+        for (layout, accepted) in [(valid, true), (Json::Null, true), (invalid, false)] {
+            for (name, input) in [
+                (
+                    "txn.import",
+                    json!({"account_id":"a", "layout":layout, "rows":[{
+                        "external_id":"x", "posted_on":"2026-01-01", "amount_minor":100,
+                        "description":"test", "source":"csv"
+                    }]}),
+                ),
+                (
+                    "account.remember_layout",
+                    json!({"id":"a", "layout":layout}),
+                ),
+                (
+                    "history.restore_many",
+                    json!({"statement_layouts":[{
+                        "account_id":"a", "expected_layout":layout, "restore_layout":layout
+                    }]}),
+                ),
+            ] {
+                let schema = registry.get(name).unwrap().schema();
+                assert_eq!(
+                    jsonschema::is_valid(schema, &input),
+                    accepted,
+                    "{name} {layout}"
+                );
+            }
         }
     }
 }

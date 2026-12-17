@@ -556,6 +556,7 @@ fn day_words(day: &str) -> String {
 fn entered_minor(input: &Input, currency: &str) -> Option<i64> {
     match input {
         Input::Integer(minor) => Some(*minor),
+        Input::Text(text) if matches!(text.trim(), "" | "-") => Some(0),
         Input::Text(text) => fmt_money::parse_signed(
             text,
             u32::from(fmt_money::minor_units(currency)),
@@ -1919,19 +1920,27 @@ mod target_tests {
     use super::{TargetMonth, carried_into, entered_minor};
 
     #[test]
-    fn invalid_money_text_is_not_reinterpreted_as_an_amount() {
-        assert_eq!(
-            entered_minor(&Input::Text("12.3.4".to_owned()), "INR"),
-            None
-        );
-        assert_eq!(
-            entered_minor(&Input::Text("1,23,456.78".to_owned()), "INR"),
-            Some(12_345_678)
-        );
-        assert_eq!(
-            entered_minor(&Input::Text("1,234.50".to_owned()), "INR"),
-            Some(123_450)
-        );
+    fn money_fields_clear_to_zero_and_refuse_malformed_amounts() {
+        for (text, expected) in [
+            ("", Some(0)),
+            ("-", Some(0)),
+            ("  -  ", Some(0)),
+            ("-5", Some(-500)),
+            ("- 5", None),
+            ("1 234.56", None),
+            ("1\u{a0}234.56", None),
+            ("5.", None),
+            ("12.3.4", None),
+            ("1,234,56", None),
+            ("1,23,456.78", Some(12_345_678)),
+            ("1,234.50", Some(123_450)),
+        ] {
+            assert_eq!(
+                entered_minor(&Input::Text(text.to_owned()), "INR"),
+                expected,
+                "{text:?}"
+            );
+        }
     }
 
     #[test]

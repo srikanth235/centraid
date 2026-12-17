@@ -121,16 +121,6 @@ pub fn extension_for(media_type: &str) -> Option<&'static str> {
     })
 }
 
-#[test]
-fn extensions_normalize_parameters_and_aliases() {
-    assert_eq!(
-        extension_for(" Text/X-Markdown ; charset=UTF-8"),
-        Some("md")
-    );
-    assert_eq!(extension_for("audio/x-m4a"), Some("m4a"));
-    assert_eq!(extension_for("application/octet-stream"), None);
-}
-
 /// Whether this media type may ever be served inline.
 #[must_use]
 pub fn may_serve_inline(media_type: &str) -> bool {
@@ -975,4 +965,19 @@ pub(crate) fn owners_of_blob(connection: &Connection, hash: &str) -> Result<Vec<
         )?
         .query_map([bytes.as_slice()], |row| crate::id::get_id(row, 0))?
         .collect::<rusqlite::Result<Vec<_>>>()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::extension_for;
+
+    #[test]
+    fn extensions_normalize_parameters_and_aliases() {
+        assert_eq!(
+            extension_for(" Text/X-Markdown ; charset=UTF-8"),
+            Some("md")
+        );
+        assert_eq!(extension_for("audio/x-m4a"), Some("m4a"));
+        assert_eq!(extension_for("application/octet-stream"), None);
+    }
 }

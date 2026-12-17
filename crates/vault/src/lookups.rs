@@ -34,6 +34,30 @@ macro_rules! codes {
 mod generated;
 pub use generated::*;
 
+macro_rules! input_statuses {
+    ($status:ident, [$($input:ident),+], [$($stored:ident),+]) => {{
+        let mut choices = [""; [$($status::$input),+].len()];
+        let mut index = 0;
+        let mut count = 0;
+        while index < $status::ALL.len() {
+            let status = $status::ALL[index];
+            match status {
+                $($status::$input)|+ => {
+                    choices[count] = status.as_str();
+                    count += 1;
+                }
+                $($status::$stored)|+ => {}
+            }
+            index += 1;
+        }
+        choices
+    }};
+}
+
+pub const TXN_INPUT_STATUS: [&str; 2] = input_statuses!(TxnStatus, [Pending, Posted], [Reconciled]);
+pub const GUEST_RESPONSE: [&str; 3] =
+    input_statuses!(GuestStatus, [Accepted, Declined, Tentative], [NeedsAction]);
+
 pub const REFUSAL: &str = "a lookup table is written only by a migration";
 
 pub(crate) fn install(connection: &mut Connection) -> Result<()> {

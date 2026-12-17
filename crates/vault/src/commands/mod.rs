@@ -43,6 +43,16 @@
 //! nothing (#1146). A write a shell may re-offer without a key is idempotent by
 //! its own content, or by an id the phone minted before the first attempt.
 
+macro_rules! status_schema {
+    ($before:expr, $values:expr, $after:expr) => {{
+        static SCHEMA: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+            let values = serde_json::json!($values);
+            format!("{}{values}{}", $before, $after)
+        });
+        SCHEMA.as_str()
+    }};
+}
+
 pub mod alert;
 pub mod arrival;
 pub mod blob;

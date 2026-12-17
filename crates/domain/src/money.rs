@@ -310,6 +310,9 @@ mod tests {
             ("en-US", "1,2,3", 2, None),
             ("en-US", "1.2.3", 2, None),
             ("en-US", "1 2", 2, None),
+            ("en-US", "1 234.56", 2, None),
+            ("en-US", "1\u{a0}234.56", 2, None),
+            ("en-US", "5.", 2, None),
             ("en-US", "500", 0, Some(500)),
             ("en-US", "1,500", 0, Some(1500)),
             ("en-US", "-5", 2, None),
@@ -333,6 +336,9 @@ mod tests {
             parse_signed("92233720368547758.07", 2, "en-US"),
             Some(i64::MAX)
         );
+        for text in ["", "-", "- 5"] {
+            assert_eq!(parse_signed(text, 2, "en-US"), None, "{text:?}");
+        }
         assert_eq!(parse_signed("-1.00", 2, "en-US"), Some(-100));
         assert_eq!(parse_signed("+1,234.56", 2, "en-US"), Some(123_456));
         assert_eq!(parse_signed("92233720368547758.08", 2, "en-US"), None);

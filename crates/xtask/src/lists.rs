@@ -315,21 +315,7 @@ fn vocab(db: &Connection, out: &mut String) -> Result<()> {
         }
         writeln!(json, "    ({domain}) => {{ r#\"{words:?}\"# }};")?;
     }
-    for (name, domain, excluded) in [
-        ("txn_input_status", "txn_status", "reconciled"),
-        ("guest_response", "event_guest_status", "needs-action"),
-    ] {
-        let mut words = read(domain)?;
-        words.retain(|word| word != excluded);
-        strings(out, &name.to_uppercase(), &words)?;
-        writeln!(json, "    ({name}) => {{ r#\"{words:?}\"# }};")?;
-        if name == "txn_input_status" {
-            let mut nullable: Vec<_> = words.iter().map(Some).collect();
-            nullable.push(None);
-            let nullable = serde_json::to_string(&nullable)?;
-            writeln!(json, "    (import_status) => {{ r#\"{nullable}\"# }};")?;
-        }
-    }
+    codes(out, "TxnStatus", &read("txn_status")?)?;
     out.push_str(&json);
     out.push_str("}\npub(crate) use vocab_json;\n");
     codes(out, "AccountType", &read("account_type")?)?;

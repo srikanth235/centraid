@@ -1159,14 +1159,14 @@ pub fn definitions() -> Vec<CommandDefinition> {
         CommandDefinition::plain(
             "event.respond",
             "event",
-            concat!(
+            status_schema!(
                 r#"{ "type": "object", "required": ["id", "status"], "additionalProperties": false,
                  "properties": {
                    "id": { "type": "string", "minLength": 1 },
                    "address": { "type": "string", "minLength": 1 },
                    "person_id": { "type": "string", "minLength": 1 },
                    "status": { "type": "string", "enum": "#,
-                crate::lookups::vocab_json!(guest_response),
+                crate::lookups::GUEST_RESPONSE,
                 r#" } } }"#
             ),
             Idempotency::Idempotent,

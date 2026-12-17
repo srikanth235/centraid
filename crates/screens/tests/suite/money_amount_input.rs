@@ -81,3 +81,28 @@ fn the_credit_card_choice_saves_the_vault_account_type() {
             .any(|row| row.title == "My card" && row.account_type == "credit_card")
     );
 }
+
+#[test]
+fn clearing_a_saved_monthly_target_replaces_the_previous_amount_with_zero() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let handle = phone(dir.path(), "money-clear-target");
+    let category = command(&handle, "category.add", json!({"title": "Books"}), "books");
+    let id = category["id"].as_str().unwrap();
+    for (month, text) in [("2026-04", ""), ("2026-05", "-")] {
+        command(
+            &handle,
+            "budget.set",
+            json!({"month": month, "category_id": id, "amount_minor": 12345}),
+            month,
+        );
+        let target = open(&handle, &format!("money/target/{id}/{month}"), false);
+        let cleared = first(change_text(&handle, target.instance, "field/amount", text));
+        let _save = tap(&handle, cleared.instance, "form/save");
+        let rows = reader(&handle)
+            .run(&reads::BUDGETS_FOR_MONTH, &Args::new().text("month", month))
+            .expect("monthly targets")
+            .rows;
+        let saved = rows.iter().find(|row| row.category_id == id).unwrap();
+        assert_eq!(saved.amount_minor, 0, "cleared with {text:?}");
+    }
+}

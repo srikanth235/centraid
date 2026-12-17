@@ -2377,9 +2377,9 @@ impl RoomScreen for AddFieldForm {
             }
             self.loaded = true;
         }
-        let kind_options: Vec<wire::RoomOption> = FIELD_KINDS
+        let [text, sealed, url, date, otp, _file] = FIELD_KINDS;
+        let kind_options: Vec<wire::RoomOption> = [text, url, date, sealed, otp]
             .into_iter()
-            .filter(|kind| *kind != "file")
             .map(|kind| blocks::option(kind, &field_kind_label(kind), kind == self.kind))
             .collect();
         let kind_choice = blocks::choice_block(blocks::choice(

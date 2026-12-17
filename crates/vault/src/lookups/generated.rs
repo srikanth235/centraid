@@ -258,9 +258,11 @@ codes! { RecurrenceAnchor, 2;
     Completion => "completion",
 }
 
-pub const TXN_INPUT_STATUS: [&str; 2] = ["pending", "posted"];
-
-pub const GUEST_RESPONSE: [&str; 3] = ["accepted", "declined", "tentative"];
+codes! { TxnStatus, 3;
+    Pending => "pending",
+    Posted => "posted",
+    Reconciled => "reconciled",
+}
 
 macro_rules! vocab_json {
     (arrival_via) => { r#"["picker", "vcard", "markdown", "csv", "scan", "upload", "share", "ics", "apple_health"]"# };
@@ -274,9 +276,6 @@ macro_rules! vocab_json {
     (rule_match_mode) => { r#"["is", "contains", "matches"]"# };
     (rule_scope) => { r#"["txn", "note", "document", "task", "event", "photo"]"# };
     (task_anchor) => { r#"["scheduled", "completion"]"# };
-    (txn_input_status) => { r#"["pending", "posted"]"# };
-    (import_status) => { r#"["pending","posted",null]"# };
-    (guest_response) => { r#"["accepted", "declined", "tentative"]"# };
 }
 pub(crate) use vocab_json;
 

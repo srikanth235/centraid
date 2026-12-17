@@ -12,7 +12,7 @@ pub const SEALED_PLACEHOLDER: &str = "«sealed»";
 macro_rules! field_choices {
     ($($emit:tt)+) => {
         $($emit)+! {
-            ["text", "url", "date", "sealed", "otp", "file"],
+            ["text", "sealed", "url", "date", "otp", "file"],
             ["domain", "host", "starts_with", "exact", "regex", "never"]
         }
     };
