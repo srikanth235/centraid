@@ -1,18 +1,21 @@
 ---
 name: land
 description: >-
-  How do I prove it and ship it? Use before calling a change done: gate profiles, `cargo xtask rules`, CI and where its failures are, mobile verification and device hand-offs, how tests are written, git and push rules, and how to report what ran.
+  Use to verify a change, select gate profiles, diagnose CI, gather device evidence or prepare a release, commit, push or completion report.
 ---
 
 # Land
 
-Prove the change at the layer it lives in, push once, report what ran and what did not.
+Start with [verification by layer](verification.md). Prove each changed path where it runs. A skipped check, an emulator result and physical-device evidence have distinct meanings. Keep them separate.
 
-| If you are doing | Read |
+| Task | Read |
 | --- | --- |
-| Choosing a gate profile, reading `cargo xtask rules`, budgets | [gate.md](gate.md) |
-| A CI failure, or waiting on a run | [ci.md](ci.md) |
-| Proving a mobile shell or the core it links; a device hand-off | [mobile.md](mobile.md) |
-| Writing a test | [tests.md](tests.md) |
-| Committing, rebasing, pushing | [git.md](git.md) |
-| Writing the final report | [report.md](report.md) |
+| Choose a profile, interpret findings or rerun a step | [Gate](gate.md) |
+| Write a test, fixture, fault case or count bound | [Tests](tests.md) |
+| Investigate a failed or cancelled run | [CI](ci.md) |
+| Verify a binding or native feature | [Mobile](mobile.md), [commands](mobile-commands.md), [pitfalls](mobile-pitfalls.md) |
+| Prepare a commit, rebase or push | [Git](git.md) |
+| Check candidate promotion or release evidence | [Release](release.md) |
+| Report what changed, what ran and what remains | [Report](report.md) |
+
+Fix the code when a check exposes a defect. Preserve every lint, test, allowlist and budget. Assert bounded work in counts and sizes. Keep durations as observations. Verify on the final revision, especially after integration. Batch ready changes into one push when shipping is in scope.

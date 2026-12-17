@@ -1,20 +1,24 @@
 ---
 name: backup
 description: >-
-  How do backup and the gateway work, and how do I change them? Use for the vault snapshot and tree, device state, bounded streaming, the engine and its scheduler, retention, restore and the drill, the phone's driver, the gateway crate and its protocol, and the Backup screens (the line, reasons, notices, restore entry).
+  Use for backup status, pairing, snapshot and transfer policy, gateway storage and protocol, restore, deletion, backup checks and failure drills. Start with the member guarantee, then follow the affected path.
 ---
 
 # Backup
 
-The phone is the vault; the gateway is a blind store for its sealed backup. "Backed up" says only what a gateway acknowledged.
+The phone makes the decisions. A blind gateway holds sealed data. A claim on screen needs evidence for the current data under the same verified gateway history.
 
-The plane is specified by [`contracts/backup/spec.md`](../../../contracts/backup/spec.md) ([#1243](https://github.com/srikanth235/centraid/issues/1243)): one vault ↔ one gateway, CSB5, Root v7, CBS3, CGW5 and independent records/blob planes. The pages below say what to keep true when you change the code; the enduring rules for keys, signed records, takeover, held deletes, sampling, token storage and housekeeping live in [gateway.md](gateway.md) and [phone.md](phone.md). Unbuilt changes carry `(target)` until their code and tests land.
+Start with [the relevant promise](product.md) and the [v0 contract](../../../contracts/backup/spec.md). The contract owns cardinality, formats and protocol. A new product trade-off goes to the [owner](../product/decisions.md).
 
-| If you are doing | Read |
+| Change or symptom | Follow |
 | --- | --- |
-| Deciding what backup may claim or do | [product.md](product.md) |
-| The snapshot, the tree, device state, streaming, the engine, retention, restore, drill, the phone's driver | [phone.md](phone.md) |
-| The gateway crate, its protocol or its store | [gateway.md](gateway.md) |
-| The Backup screens, the line, notices, restore entry | [screens.md](screens.md) |
-| Seeing a Backup screen state on a phone, emulator or simulator (a gateway that answers a named condition) | [harness.md](harness.md) |
-| Changing the vault schema the backup census reads | [change/vault-model.md](../change/vault-model.md) |
+| Snapshot, page ranges, incremental work, local ledger | [Phone storage](phone.md) |
+| Slow or missing upload, cellular rule, Live Photo, discovery | [Transfer](transfer.md) → [scheduler](conductor.md) |
+| Pairing, takeover, authentication or signed operation | [Protocol](protocol.md) and [pairing](pairing.md) |
+| Gateway storage, operator commands or protocol change | [Gateway](gateway.md) and [operations](operations.md) |
+| Lost phone, recovery key, retention or failed check | [Recovery](recovery.md) → [recovery screens](custody.md) |
+| Status line, class totals, notices or refusal | [Status](screens.md) → [device states](states.md) |
+| Reproduce a failure or a restore board | [Harness](harness.md) → [board scenarios](scenarios.md) |
+| Schema change affecting the census | [Vault change](../change/vault-model.md) |
+
+For a changed status, identify the observation that permits it and the event that withdraws it. Exercise both, including missing evidence. For protocol changes, run conformance in memory and over the wire. Find the matching [proofs](../../../contracts/backup/tests.md) and [verification steps](../land/verification.md). Keep unbuilt behaviour marked (target).

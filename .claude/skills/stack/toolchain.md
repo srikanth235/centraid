@@ -7,8 +7,8 @@
 | Job | Owner | Command |
 | --- | --- | --- |
 | Gate profiles (`local`, `pr`, `nightly`, `mobile-jvm`) | `crates/xtask` | `cargo xtask gate --profile <name>` |
-| Structural rules, copy lint, skills | `crates/xtask` | `cargo xtask rules [copy\|skills]` |
-| Design tokens, native tables, icons, site sheet, dark mockups | `crates/xtask` | `cargo xtask design [--check]` |
+| Structural rules and documentation | `crates/xtask` | `cargo xtask rules` and `cargo xtask doc-links` |
+| Design tokens, native tables, icons, site sheet, board themes | `crates/xtask` | `cargo xtask design [--check]` |
 | Release classification, matrix, prepare, publish, restamp, versions, secrets | `crates/xtask` | `cargo xtask release <subcommand>` |
 | Pre-commit hygiene (secrets, size, images, model names, security sync) | `.githooks/pre-commit` | `sh .githooks/pre-commit [--all]` |
 | Static home site and blank docs route (`scripts/docs-site`, `scripts/home-site`) | Dependency-free JavaScript via Bun | `bun run docs:build && bun run docs:smoke` |

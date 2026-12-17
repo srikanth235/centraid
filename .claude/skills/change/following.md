@@ -1,6 +1,6 @@
 # Following a phone store
 
-The phone's own stores (contacts, calendars, reminders, a picked folder, the health store, the camera roll's grant) are read one way into the vault. Nothing is written back. What a member is promised is in [arrive-take-out](../product/rulings/arrive-take-out.md); the wire and its rules are [app-plane](app-plane.md) section 16; this page is where the code lives and what each shell performs.
+The phone's own stores (contacts, calendars, reminders, a picked folder, the health store, the camera roll's grant) are read one way into the vault. Nothing is written back. What a member is promised is in [arrive-take-out](../product/rulings/arrive-take-out.md); the wire and its rules are [follow protocol](reference/follow-wire.md); this page is where the code lives and what each shell performs.
 
 ## The three layers
 
@@ -17,7 +17,7 @@ The phone's own stores (contacts, calendars, reminders, a picked folder, the hea
   - `TRIGGER` (app forward, a watch, a window): for each enrolled store the phone has not refused, one `store_read` with `ask_permission` false. An ask already in flight queues exactly one more; a third trigger replaces an ask nobody answered. No clock: the machine moves on triggers and answers.
   - `PASS` (the shell's answer): an answer to an ask that is not the store's current one is `stale` and ignored. `GRANTED` and `LIMITED` run `follow.<system>` with `input_json`; Calendar and Files may pass multiple existing per-origin snapshots in one `{"snapshots":[...]}` envelope under the same `ask_id`. The core runs one follow command per snapshot, stamps `device_id`, and assigns distinct invoke keys. `REFUSED`, `RESTRICTED` and `UNAVAILABLE` block the store (no trigger asks again until the member taps `ENROL`); `CANCELLED` changes nothing.
   - `STOP`: runs `follow.stop` for each live origin of the store (or the one `{"ref"}`), forgets the habit, pushes `phone_watch` off and, for a folder, `release_grant`. Deletes nothing.
-  - `STATUS`: what a room says (`FollowStatus`). A refused row's "Open Settings" is the room's own `open_settings` effect (app-plane section 17).
+  - `STATUS`: what a room says (`FollowStatus`). A refused row's "Open Settings" is the room's own `open_settings` effect ([shell effects](reference/effects.md)).
 - Follow asks use process-unique IDs, so a late answer from one vault cannot be accepted after another vault becomes current. When a vault leaves the foreground, its pending and queued asks are invalidated and its native watchers are turned off; its enrolment and merged rows remain. Returning refreshes the enrolled stores the phone has not refused and turns their watchers back on, without asking permission or enrolling them again.
 - A cursor lives on the origin row. Health's ask carries the cursor this install's origin holds (`entity.followed_stores`, the row whose `device_id` is this install; none or another install's is empty, a complete read). The answer's command input carries the new one in `origin.cursor`; the core sets `origin.device_id` itself, so it moves in the same commit as the records. A shell keeps no cursor.
 - The window an ask places: Calendar 7 days back and 62 on; Health 365 days of totals and 90 days of workouts (`days_back`, `workouts_since_ms`). The shell reads the days in the phone's zone.
@@ -30,7 +30,7 @@ The phone's own stores (contacts, calendars, reminders, a picked folder, the hea
 
 ## What each shell performs (native adapters implemented; physical OS checks remain)
 
-The effect channel is described in app-plane section 17. iOS follow effects are handled by `RoomStore.swift`; Android effect routing is in `room/RoomClient.kt` and the native implementations are in `session/ShellEffects.kt`, `FollowReaders.kt`, `CameraRollFollowReader.kt`, and `HealthFollowReader.kt`. For following:
+The effect channel is described in [shell effects](reference/effects.md). iOS follow effects are handled by `RoomStore.swift`; Android effect routing is in `room/RoomClient.kt` and the native implementations are in `session/ShellEffects.kt`, `FollowReaders.kt`, `CameraRollFollowReader.kt`, and `HealthFollowReader.kt`. For following:
 
 | Effect (`Event.effect` or a room response) | The shell does |
 | --- | --- |

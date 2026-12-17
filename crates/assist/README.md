@@ -28,13 +28,13 @@ This crate is the pure-Rust compiler and runtime plane. It holds no SQLite conne
 | --- | --- |
 | No SQL in `crates/assist` | `sql-confinement` scans this crate; all vault reads and `SAVEPOINT` dry-runs cross `TurnDoor`. |
 | No writes without member confirmation | `act` runs real domain handlers inside `SAVEPOINT assist_preview` to capture diffs, validation errors, pre-image digests, and undo actions, then rolls back until `AssistConfirmRequest`. |
-| Locker isolation | Locker secrets never enter `CEIX`, prompts, or chat transcripts; all Locker requests route to `guide locker.* route=@screen.locker`. |
+| Locker isolation | Stored secrets stay out of model input and transcripts. Recognized text-only requests return a [Locker guide](../../.claude/skills/assistant/locker.md). The model cannot query Locker or commit a secret. |
 | Prompt-injection confinement | `tests/suite/injection.rs` and `tests/suite/model_record.rs` verify `escape::vault_text` breaks every special token of every pinned bundle in [`model.json`](model.json). |
 | Cadence-agnostic bundle pinning | `tests/suite/model_record.rs` verifies `protocol_hash == PROTOCOL_HASH`, commit-pinned Hugging Face URLs, valid SHA-256 digests, and `AdapterLineage` consistency. |
 
 ## Commands
 
-- `cargo xtask assist-drift` — compare live `PROTOCOL_HASH` and `CATALOG_HASH` against [`model.json`](model.json).
+- `cargo xtask assist-drift` compares the live runtime with [the pinned bundle](model.json). A [catalogue-only difference](../../.claude/skills/assistant/model.md#reading-assist-drift) is informational unless `--strict` is set.
 - `cargo xtask model-pin --url ... --file ... [--mmproj-url ... --mmproj-file ...] [--adapter-url ... --adapter-file ...]` — compute digests, tokenizer special tokens, and embedded GGUF lineage, validate against `PROTOCOL_HASH`, and write [`model.json`](model.json).
-- `cargo test -p centraid-assist -- suite::model_record` — run the model-record suite.
-- `cargo test -p centraid-assist -- suite::injection` — run the prompt-injection suite.
+- `cargo test -p centraid-assist --test suite model_record::` — run the model-record suite.
+- `cargo test -p centraid-assist --test suite injection::` — run the prompt-injection suite.

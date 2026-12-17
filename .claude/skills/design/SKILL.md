@@ -1,17 +1,21 @@
 ---
 name: design
 description: >-
-  What does it look like and say? Use for any visual or UX change, a mockup, a design token or icon, a screen's behaviour (rooms, app roots, status line, search, controls, colour, accessibility), or any word a member reads (strings, wording).
+  Use for any visual or UX change, interaction, member-facing wording, mockup, design token or icon. Covers shared screen behaviour and accessibility on SwiftUI and Compose.
 ---
 
 # Design
 
-Every visual or UX change starts in `design/mockups/`. Boards draw with roles from `design/tokens.toml` (`var(--role)`, never a value); behaviour and words live here. Both shells follow the same behaviour, words and selector ids, never the same pixels.
+Start in [the light boards](mockups.md). Check the relevant [product ruling](../product/SKILL.md) before adding a control. Use roles from [the tokens](../../../design/tokens.toml). The same behaviour, words and selector IDs must work in both native shells.
 
-| If you are doing | Read |
+| Task | Read |
 | --- | --- |
-| Changing a board, a token or an icon; running `cargo xtask design` | [mockups.md](mockups.md) |
-| Deciding how a screen behaves: rooms, header, band, status line, search, controls, colour, accessibility | [behaviour.md](behaviour.md) |
-| Writing or changing a string | [wording.md](wording.md) |
-| Building the screen in Rust and both shells | [change/app-plane.md](../change/app-plane.md) |
-| Deciding what the product should do | [product](../product/SKILL.md) |
+| Choose a room, root, back path or band | [Navigation](patterns/navigation.md), [app roots](patterns/app-roots.md) |
+| Build a form, sheet, keyboard or editor | [Forms](patterns/forms.md), [controls](patterns/controls.md) |
+| Bulk changes, Undo, deletion | [Selection](patterns/selection.md), [status](patterns/status-line.md), [confirmations](patterns/confirmations.md) |
+| Load, permission, failure, no results | [Read states](patterns/empty-states.md), [permissions](patterns/permissions.md), [search](patterns/search.md) |
+| Colour, type, motion, accessibility | [Foundations](principles.md), [accessibility](accessibility.md) |
+| App-specific interaction or component | [Pattern index](behaviour.md) |
+| Write a label, message or notice | [Wording](wording.md) |
+
+Follow [the screen recipe](../change/recipes/add-screen.md) when implementing. Regenerate outputs with `cargo xtask design`, verify with `cargo xtask design --check`, then compare light and dark boards with actual screens for both platforms. [Report](../land/report.md) the screenshots examined and the layers still unverified.

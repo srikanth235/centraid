@@ -5,7 +5,6 @@ Repository tooling is written in Rust (`crates/xtask`), not TypeScript or Bun; s
 ## Workflow and done criteria
 
 ```sh
-bun install --frozen-lockfile
 bun run docs:build
 bun run docs:smoke
 cargo xtask design --check

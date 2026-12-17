@@ -1,0 +1,26 @@
+# Architecture
+
+The one interface between the vault, the core, the assistant and both shells. A read is registered SQL. A write is a typed action. A room-based screen holds **blocks** and at most one of five **canvases**. Rust decides which blocks, in what order, with what words and data. SwiftUI and Compose draw each block once. [Backup](../backup/screens.md) has a separate screen path. Everything here is stated as meaning, never layout. The wire is [`room.proto`](../../../crates/api-proto/proto/centraid/core/v1/room.proto); use its field names when working across languages.
+
+Follow [the declarations](app-plane.md) from the [baseline](../../../contracts/migrations/001_baseline.sql) and [commands](../../../contracts/schema/vault-commands.txt) through the room to both renderers. Backup opens a [native screen](../backup/screens.md). [Chat sends](../assistant/runtime.md) require a ready model. Photos uses [named places](../product/rulings/photos.md). Physical OS prompts, permissions, save, share, picker flows and background delivery need device verification.
+
+## Who owns what
+
+| Layer | Owns |
+| --- | --- |
+| Vault ([`crates/vault`](../../../crates/vault)) | Schema, typed commands `<kind>.<verb>`, commit guard, history, trash, purge rules |
+| `crates/domain` | One module per app (`apps/`): its kinds and reads; the one action table (`catalogue.rs`); pure helpers. No proto. The SQL authorizer, not crate walls, keeps a module to its tables |
+| Core | Runs reads and actions, the draft service, the notification scheduler, followers |
+| Room builders ([`crates/screens/src/room`](../../../crates/screens/src/room)) | Turn typed read results into a `Room`; hold selection, search, form and keep-my-place state; map each `selector_id` to a handler. `blocks`, `form` and `frame` build every block and slot; `Sel` claims selectors and refuses a repeat; `Rooms` holds a stack per tab and routes `RoomEvent`s; `snapshot` renders a room as text (`tests/rooms/*.txt`, `CENTRAID_BLESS=1` writes them) |
+| Shells | Draw rooms and blocks, send `RoomEvent`s, perform effects and [native controls](reference/native.md) |
+| Assistant | The [catalogue](../../../crates/assist/src/manifest.rs) includes actions, reads and guides. A presentation-only change leaves `CATALOG_HASH` alone ([contract](../assistant/contract.md)) |
+
+For a room interaction, send the element's `selector_id`. Keep action selection and vault commands in Rust. App reads and actions live in Rust. The [shell catalogue](../../../crates/core/src/shell/manifest.json) is separate.
+
+## The wire a shell speaks
+
+Requests, answered inside `centraid_call`; no symbol was added. `RoomRequest` (`open{key, tab, root}`, `send{instance, event}`) answers with the `RoomShown`s that changed (none for a scroll report or a stale selector); each `RoomShown` carries the per-instance monotonic revision, and the same revision rule applies to `Event.room` pushes. `NotifyRequest` and `Event.notify` follow the [notification contract](reference/notifications.md). `DeviceRequest` (`get`, `put`, `delete`), `FollowRequest` ([follow wire](reference/follow-wire.md)) and `ShareInRequest` (drain the inbox) are bounded or, for the drain, cancellable. `AssistRequest.plan`, `.finished` and `.opened` decide the chat model's files (what to fetch, load and delete; a reload held back by a running turn): the transfer is the shell's, the rules are [`core/src/assist/files.rs`](../../../crates/core/src/assist/files.rs).
+
+## First launch
+
+**Day one** is in [`room/first.rs`](../../../crates/screens/src/room/first.rs): a phone with no vault, or a founded vault with nothing of the member's, opens the `welcome` room (a system place, not a Stage, so what its buttons open is seen; four points in ABCD order, each a room of the courtyard mark, `RoomGlyph.mark`). With no vault (`Door::founded`), Get started opens the make flow (`custody::routes::make()`) and Restore backup the restore flow (`custody::routes::restore()`), both as `open_screen` effects; the shelf writes the device key `welcome.seen` into the first vault it founds. With a vault, Get started writes `welcome.seen` and replaces Home with it; a day-one vault not restored shows Connect your apps (`setup::connect`, the `connect` system place, one switch per store) until Continue records `setup.asked`. Home then shows one layout at every stage: the lockup's courtyard mark (`RoomLockup.courtyard`, from `room/setup.rs`) opens the `courtyard` sheet, the day-one card (`RoomBlock.setup`) names the next step while day one lasts, each empty widget teaching with its own line, and every app's root shows one `first_open` card. The import and Open Settings buttons send the follow tags (`follow:enrol:<system>`, `follow:settings:<system>`), which the runtime hands to `follow::handle` before the screen, so a card or Home widget uses the same enrolment and `open_settings` effect as the More sheet; a refusal is read from `follow::status`. The room plane receives `RoomOpen.platform`; Notes seeds two `teaching_starter` notes at founding (`crates/core/src/starters.rs`). Home counts and first-open checks share the stored provenance rule. An unchanged save keeps a starter. Editing its body alone makes it a member note.

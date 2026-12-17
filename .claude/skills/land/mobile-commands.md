@@ -17,16 +17,16 @@ Choose checks that cover the changed layer; this is a menu, not a requirement to
 
 ```sh
 cargo test -p centraid-screens
-cargo xtask rules                     # includes copy, journeys, skills
+cargo xtask rules                     # structural rules
 cargo xtask screens-catalog --check   # only when a manifest changed
 cargo xtask design --check            # generated design outputs are current (cargo xtask design writes them)
-buf lint                              # and buf breaking against the PR base, when installed
+buf lint                              # breaking checks use the release baseline when available
 cargo xtask gate --profile pr
 cargo build -p centraid-core-ffi
 cargo xtask gate --profile mobile-jvm # JDK 21; JVM ABI round trip and artifact drift check
 ```
 
-The JVM gate builds the cdylib without `--features llama`, runs `:core:jvmTest` against the real library, then regenerates and checks emitted design artifacts. It does not compile Compose or SwiftUI and does not run a simulator, emulator, or device. For a faster binding iteration after building the cdylib, run from `mobile/`:
+The JVM gate builds the cdylib without `--features llama`, runs `:core:jvmTest` against the real library, then checks emitted design artifacts for drift. It does not compile Compose or SwiftUI and does not run a simulator, emulator, or device. For a faster binding iteration after building the cdylib, run from `mobile/`:
 
 ```sh
 ./gradlew mobileJvm
@@ -50,7 +50,7 @@ Then from `mobile/`:
 If Rust changed, rebuild the Rust core before assembling/running the app:
 
 ```sh
-# From the repository root. This script currently uses the macOS NDK toolchain.
+# From the repository root. Use the host NDK on macOS or Linux x86_64. Pass x86_64 for that emulator ABI.
 mobile/scripts/android-core.sh
 ```
 
@@ -95,10 +95,10 @@ maestro test "$android_flow_dir/home.yaml"
 
 Each flow that does not clear the app's state passes a fresh `centraidUiTestRun` on every `launchApp` (and the iOS UI tests set `CENTRAID_UI_TEST_RUN`), so a debug build runs on its own copy of the vaults and what the flow types never reaches the app's vault.
 
-The Android package id is `dev.centraid`; the committed selectors are shared across shells. Use the pinned `MAESTRO_VERSION=2.6.1`. No Android screenshot is committed: the boards in `design/mockups/` are the visual reference. `RustRoomReviewCaptureTest` is separate and opt-in: first produce real Rust Room protobuf fixtures, then run it with `CENTRAID_REVIEW_CAPTURE=1` and `-Droborazzi.test.record=true`; its full-room light/dark PNGs go to `build/reports/review/` and are review artifacts, not committed goldens. Robolectric captures are not device screenshots and do not prove native OS-owner or save effects.
+The Android package id is `dev.centraid`; the committed selectors are shared across shells. Use the [Maestro pin](../../../mobile/maestro/README.md). No Android screenshot is committed: the boards in `design/mockups/` are the visual reference. `RustRoomReviewCaptureTest` is separate and opt-in: first produce real Rust Room protobuf fixtures, then run it with `CENTRAID_REVIEW_CAPTURE=1` and `-Droborazzi.test.record=true`; its full-room light/dark PNGs go to `build/reports/review/` and are review artifacts, not committed goldens. Robolectric captures are not device screenshots and do not prove native OS-owner or save effects.
 
 ## Device lanes and reporting
 
-`cargo xtask gate --profile nightly` includes device lanes. Without `CENTRAID_DEVICE_RUNNER`, it reports `Skipped`, not a pass. With a runner configured but no attached device, it fails as infrastructure. Use `--lane <name>` for one lane; Android macrobenchmarks require a physical Android device, and iOS metrics require `CENTRAID_REFERENCE_DEVICE` naming the device.
+The [nightly profile](gate.md) runs Rust and design checks including backup drills. The [nightly workflow](release.md) separately runs Android emulator and iOS checks. Neither proves physical performance. Android macrobenchmarks need a physical Android device. Name the reference device for iOS metrics.
 
 In a hand-off, list each command actually run and each layer not run. For unrun work, name the exact command above and the needed platform or device. Claim verification only for evidence collected.

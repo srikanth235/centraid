@@ -43,6 +43,8 @@
 //! still checked, and every skip is named in the step's own line so it is not
 //! mistaken for a sweep that silently covers less than it says.
 
+mod skills;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
@@ -174,6 +176,7 @@ pub struct Report {
     pub links: usize,
     pub anchors: usize,
     pub findings: Vec<Finding>,
+    pub warnings: Vec<String>,
     /// What was not read, spelled out for the step's line.
     pub skipped: String,
 }
@@ -190,8 +193,16 @@ impl Report {
 
     pub fn summary(&self) -> String {
         format!(
-            "{} markdown file(s), {} relative link(s), {} anchor(s); not read: {}",
-            self.files, self.links, self.anchors, self.skipped
+            "{} markdown file(s), {} relative link(s), {} anchor(s); not read: {}{}",
+            self.files,
+            self.links,
+            self.anchors,
+            self.skipped,
+            if self.warnings.is_empty() {
+                String::new()
+            } else {
+                format!("; skill size warnings: {}", self.warnings.join(", "))
+            }
         )
     }
 }
@@ -282,6 +293,7 @@ pub fn check_files(
     for file in scan {
         let Some(text) = read(file) else { continue };
         report.files += 1;
+        skills::check(file, &text, &mut report);
         let frozen = exclusions.frozen_lines(file, &text);
         let historical = text
             .lines()

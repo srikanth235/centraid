@@ -1,4 +1,4 @@
-//! `cargo xtask gate --profile <local|pr|nightly|release>`.
+//! `cargo xtask gate --profile <local|pr|nightly|mobile-jvm>`.
 //!
 //! One step list per profile, each step named, timed, and buffered — output is
 //! printed only when the step fails, and every step prints exactly one line
@@ -36,12 +36,6 @@ pub struct Ctx {
     pub ci: bool,
     pub artifacts: PathBuf,
     /// The profile this run is.
-    ///
-    /// Read by [`run_tests`], which narrows to the crates a change touches on
-    /// the `local` profile and on no other (hand-off 6.5). It was once the same
-    /// step's `crates/sim` exclusion, and a `Ctx` that cannot say which profile
-    /// it is would make the next step that needs to do less locally a second
-    /// step with a second name, which is the shape D-1020-CL9 chose against.
     pub profile: Profile,
 }
 
@@ -538,37 +532,6 @@ fn cargo_subcommand_available(root: &Path, subcommand: &str) -> bool {
 /// different under a runner that reports per-test timings and one that does
 /// not.
 ///
-/// **`local` runs the crates the change touches, plus their dependents; every
-/// other profile runs the whole workspace** (hand-off 6.5, the owner's ruling
-/// of 2026-10-15). `cargo xtask gate --profile local` took 290 to 500 s and
-/// this step was nearly all of it. [`select`] decides which
-/// crates, and the step says so loudly: a banner before its line naming every
-/// crate that ran and why, a `NARROWED` prefix on the line itself (which is the
-/// evidence row), and `selection.txt` beside the failure artifacts. What
-/// narrowing cannot see — a read it did not derive — is caught by `pr`, which CI
-/// runs on every pull request over the whole workspace.
-///
-/// **The narrowing is a nextest filter, not `-p`.** `cargo nextest run
-/// --workspace -E 'package(=a) | package(=b)'` builds the same units the
-/// `restore-drill` step and the whole-workspace run build; `-p a -p b` resolves
-/// features for those packages alone, which is a different feature set, and
-/// alternating the two measured 162 to 186 s of rebuild each way. Without
-/// nextest there is no way to narrow without that cost, so the step runs the
-/// whole workspace and says why.
-///
-/// **A narrowed run leaves the `restore_drill` binaries to the `restore-drill`
-/// step**, which runs them by name later in the same gate run: they are
-/// integration tests of `centraid-vault` and `centraid`, so a selection that
-/// reaches either would otherwise run both drills twice (about a minute and a
-/// half of CPU each time). `--lane test` keeps them, and `pr` and the
-/// whole-workspace fallback are unchanged.
-///
-/// **It used to EXCLUDE `crates/sim` in the `local` profile** (D-1020-CL9) and
-/// run it twice everywhere else — once here and once as a `sim` step — because
-/// the deterministic simulation was #1020's primary sync proof and cost ~29 s
-/// of the `local` loop. The simulation simulated SEATS, and there are none
-/// (#1029 §1, §6): the crate, the step and the exclusion all go.
-///
 /// **nextest does not run doctests, so the doctests run after it** (#1047).
 /// `cargo test --workspace` runs every lib's doctests after its test binaries;
 /// `cargo nextest run` never does. There are none today (23 libraries, 0
@@ -670,7 +633,7 @@ fn run_doc_links(ctx: &Ctx) -> Result<Outcome> {
     let report = doc_links::check(&ctx.root)?;
     if report.findings.is_empty() {
         return Ok(Outcome::Ok(format!(
-            "every link resolves — {}",
+            "links and skill commands checked — {}",
             report.summary()
         )));
     }
@@ -680,7 +643,7 @@ fn run_doc_links(ctx: &Ctx) -> Result<Outcome> {
     fs::write(dir.join("findings.txt"), &block)?;
     print!("{}", indent(&block));
     Ok(Outcome::Failed(format!(
-        "{} broken link(s) · artifact: {}",
+        "{} documentation finding(s) · artifact: {}",
         report.findings.len(),
         display_relative(&ctx.root, &dir)
     )))

@@ -13,7 +13,7 @@ Assets are stored on disk by SHA-256 digest. Setup and updates compute `digests(
 
 ## Dual-Stamped Lineage & Atomic Activation
 
-Every adapter stamps its lineage into both `model.json` and the `.gguf` header (`centraid.*` metadata keys). The model-record gate checks the digest, byte count and all nine GGUF lineage values for each published adapter. Set `CENTRAID_ASSIST_ASSET_DIR` to a verified download directory for offline checks. Both `cargo xtask model-pin` and runtime load (`crates/assist-llama/src/adapter.rs`) verify exact equality.
+Every adapter stamps its lineage into both `model.json` and the `.gguf` header (`centraid.*` metadata keys). The [test step](../../../crates/xtask/src/gate.rs) calls [verify_recorded_adapters](../../../crates/xtask/src/model_pin.rs) before the workspace suite and checks the digest, byte count and all nine GGUF lineage values for each published adapter. Set `CENTRAID_ASSIST_ASSET_DIR` to a verified download directory for offline checks. Both `cargo xtask model-pin` and runtime load (`crates/assist-llama/src/adapter.rs`) verify exact equality.
 
 On device, bundle activation follows: free-space check -> resumable `.part` download -> SHA-256 check -> text/tool + image self-test -> atomic pointer flip -> retain prior working bundle across one cold reopen -> automatic fallback to prior bundle or `(base, mmproj)` at `lora_scale = 0.0` on failure.
 
@@ -29,9 +29,22 @@ The tool and red/blue image probes use Chat's pinned non-thinking assistant turn
   ```
 - Inspect protocol/catalog drift against `model.json`:
   ```bash
-  cargo xtask assist-drift [--strict]
+  cargo xtask assist-drift
   ```
-- Gate check: `cargo xtask gate --profile pr --lane model-record`.
+- Manifest tests: `cargo test -p centraid-assist --test suite model_record::`. For recorded adapter bytes and the workspace suite run `cargo xtask gate --profile pr --lane test`.
+
+## Reading assist-drift
+
+Use the [checker](../../../crates/xtask/src/assist_drift.rs) to compare the live runtime with the pinned bundle. The adapter's `trained_catalog_hash` records the catalogue used for training. Keep that historical value intact.
+
+| Result | Meaning and action |
+| --- | --- |
+| `zero-shot` | No adapter is pinned. The base and vision projector are active. |
+| `trained` | The adapter's training catalogue matches the live one. |
+| `drifted` | Only the catalogue differs after compatibility checks. The command succeeds and the existing adapter remains active in zero-retrain mode. Report the difference and test the changed tools. This result alone requires no retraining or repinning. |
+| Protocol or base mismatch | A bundle or adapter protocol mismatch, or a different base digest from the one used for training, fails even the default check. Resolve compatibility before activation. |
+
+Use `cargo xtask assist-drift --strict` when an exact catalogue match is required. It also fails on `drifted`. [Bundle verification](../../../crates/assist/src/bundle.rs) still requires the GGUF lineage to match its manifest. Never replace the training hash with the live hash to clear a report. A matching catalogue alone proves neither downloaded bytes nor model quality.
 
 ## Debug-Only Loaders
 

@@ -9,7 +9,7 @@ From the repository root:
 ```sh
 cargo test -p centraid-core-ffi
 cargo test -p centraid-core-ffi --features debug-fault --test contract a_real_panic_inside_call_poisons_the_handle_through_the_abi
-RUSTUP_TOOLCHAIN=nightly cargo miri test -p centraid-core-ffi --test marshal_miri # when marshal.rs changed
+RUSTUP_TOOLCHAIN=nightly cargo miri test -p centraid-core-ffi --test suite marshal_miri:: # when marshal.rs changed
 cargo xtask rules
 buf lint # and buf breaking against the PR base when buf is installed
 ```

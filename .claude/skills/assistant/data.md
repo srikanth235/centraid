@@ -14,5 +14,5 @@
 
 ## Drift & Safety
 
-- Run `cargo xtask assist-drift` after changing [`crates/domain`](../../../crates/domain/src/lib.rs) actions or fields to see whether `CATALOG_HASH` moved relative to the pinned adapter's `trained_catalog_hash`.
+- Run `cargo xtask assist-drift` after changing [`crates/domain`](../../../crates/domain/src/lib.rs) actions or fields to see whether `CATALOG_HASH` moved relative to the pinned adapter's `trained_catalog_hash`. Apply the [drift decision table](model.md#reading-assist-drift) before considering a training run.
 - All data is English-only and 100% synthetic. Locker secrets never appear; Locker intents target `open("locker.wall")` (or `open("locker.*")`). Held-out worlds (`assist-heldout@vN`) stay strictly isolated from training worlds ([safety.md](safety.md)).

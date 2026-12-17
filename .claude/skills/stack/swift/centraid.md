@@ -2,7 +2,7 @@
 
 ## Repository constraints and completion
 
-- The iOS shell lives in `mobile/iosApp`, uses Swift 6 language mode, and targets iOS 17.5. Check API availability before using newer APIs.
+- The iOS shell lives in `mobile/iosApp`, uses [the project language mode](../../../../mobile/iosApp/project.yml) and [deployment target](../../../../mobile/ios-deployment-target). Check API availability before using newer APIs.
 - Rust owns screens, navigation, copy, and business state. Swift renders `ViewState` and performs requested platform effects; do not add product rules or user-facing strings in the shell.
 - Do not edit generated design or protobuf files. Read `crates/core-ffi/CONTRACT.md` before changing the ABI bridge. `Core.swift` owns the existing serial queues; do not add GCD queues.
 - **A committed generated artifact is guarded through its source.** `mobile/iosApp/Resources/Info.plist` is emitted from the `info:` declarations in `mobile/iosApp/project.yml`. Change the project source, regenerate with XcodeGen, and review both files; a check should compare the generated plist to that source, not merely bless the checked-in output.
