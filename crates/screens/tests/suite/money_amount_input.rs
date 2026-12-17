@@ -34,7 +34,7 @@ fn a_malformed_amount_stays_in_the_new_transaction_form_and_is_not_posted() {
     ));
     assert!(text(&typed).contains("correctly grouped digits"));
 
-    let _save = tap(&handle, typed.instance, "save");
+    let _save = tap(&handle, typed.instance, "form/save");
     let rows = reader(&handle)
         .run(
             &reads::TXN_ACTIVITY_FILTERED,
@@ -71,7 +71,7 @@ fn the_credit_card_choice_saves_the_vault_account_type() {
         "field/type/choice",
         "credit_card",
     ));
-    let _save = tap(&handle, picked.instance, "save");
+    let _save = tap(&handle, picked.instance, "form/save");
     let rows = reader(&handle)
         .run(&reads::ACCOUNTS, &Args::new())
         .expect("accounts")
