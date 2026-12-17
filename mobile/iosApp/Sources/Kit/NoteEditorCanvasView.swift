@@ -104,24 +104,24 @@ enum NoteMarkup {
 
     static func plan(for text: String, caret: NSRange) -> NoteMarkupPlan {
         let whole = NSRange(location: 0, length: (text as NSString).length)
-        var plan = NoteMarkupPlan()
+        var hidden: [NSRange] = []
         let reaches: (NSRange) -> Bool = { caret.location <= NSMaxRange($0) && NSMaxRange(caret) >= $0.location }
 
-        func inline(_ expression: NSRegularExpression, mark: Int, _ into: inout [NSRange]) {
-            for match in expression.matches(in: text, range: whole) {
+        func inline(_ expression: NSRegularExpression, mark: Int) -> [NSRange] {
+            expression.matches(in: text, range: whole).map { match in
                 let range = match.range
-                into.append(range)
                 if !reaches(range) {
-                    plan.hidden.append(NSRange(location: range.location, length: mark))
-                    plan.hidden.append(NSRange(location: NSMaxRange(range) - mark, length: mark))
+                    hidden.append(NSRange(location: range.location, length: mark))
+                    hidden.append(NSRange(location: NSMaxRange(range) - mark, length: mark))
                 }
+                return range
             }
         }
-        var chips: [NSRange] = []
-        inline(wiki, mark: 2, &chips)
-        inline(bold, mark: 2, &plan.bold)
-        inline(italic, mark: 1, &plan.italic)
-        inline(code, mark: 1, &plan.code)
+        var plan = NoteMarkupPlan()
+        let chips = inline(wiki, mark: 2)
+        plan.bold = inline(bold, mark: 2)
+        plan.italic = inline(italic, mark: 1)
+        plan.code = inline(code, mark: 1)
         plan.chips = chips + NoteMentionSpans.ranges(in: text).filter { range in
             !chips.contains { NSIntersectionRange($0, range).length > 0 }
         }
@@ -130,16 +130,17 @@ enum NoteMarkup {
         for match in heading.matches(in: text, range: whole) {
             let line = source.lineRange(for: match.range)
             plan.headings.append(line)
-            if !reaches(match.range) { plan.hidden.append(match.range(at: 1)) }
+            if !reaches(match.range) { hidden.append(match.range(at: 1)) }
         }
         for match in check.matches(in: text, range: whole) {
             let line = source.lineRange(for: match.range)
             let mark = source.substring(with: NSRange(location: match.range.location + 3, length: 1))
             let revealed = caret.location > match.range.location && caret.location < NSMaxRange(match.range)
             if revealed { continue }
-            plan.hidden.append(match.range)
+            hidden.append(match.range)
             plan.checks.append(.init(line: line, prefix: match.range, checked: mark != " "))
         }
+        plan.hidden = hidden
         return plan
     }
 
