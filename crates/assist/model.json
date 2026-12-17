@@ -51,23 +51,23 @@
     },
     "adapter": {
       "asset": {
-        "url": "https://huggingface.co/srikanth235/centraid-assist-weights/resolve/b662a88a802553a8f158ef3b9e0da052c9d2e4ec/centraid-meta-lora-v13.gguf",
-        "file_name": "centraid-meta-lora-v13.gguf",
-        "sha256": "27c552510280336413580632ee929f17be25c9444ca7a7080df8a444011d3080",
+        "url": "https://huggingface.co/srikanth235/centraid-assist-weights/resolve/c52f3954c13e550e3025e0e3343cf66ad27dfcdf/centraid-meta-lora-v14.gguf",
+        "file_name": "centraid-meta-lora-v14.gguf",
+        "sha256": "4298ebb172f49dcd724aecb708bf28380a1b0ce40985164fd2d4e4c127d41831",
         "bytes": 20469120
       },
-      "dataset_tag": "srikanth235/centraid-assist-data@v13-en",
-      "dataset_sha256": "f03dd86091d48582ee257ae471b13d058ccaeed287683cddd03ae17a1d698d89",
-      "heldout_tag": "srikanth235/centraid-assist-heldout@v13-en",
+      "dataset_tag": "srikanth235/centraid-assist-data@v14-en",
+      "dataset_sha256": "6822b81cb29483bd07b678e72741a648e4a14b96d72c69a2205f24330b5a649e",
+      "heldout_tag": "srikanth235/centraid-assist-heldout@v14-en",
       "trained_catalog_hash": "33a23421d334f91061688f01975d1b93f25c484b960130134c9f6035431f6822",
       "protocol_hash": "9be3bdb6fdc0a0b27d9b41c4ac9841b01852a091920c2ee0de183625ee8b03b2",
       "base_sha256": "d91bde48ce8ba781ed757cfd35373081f4e8c497219b1da10fda06fbbd24f1c6",
-      "git_commit": "0a5da34fba5812f0f5a6285323f1fd0d1c807f0c",
+      "git_commit": "91b0e5d82c541894bb3ed4b14d37a24ecc9a3f9d",
       "seed": 42,
       "eval": {
-        "id_em": 0.9278,
-        "unseen_em": 0.931,
-        "schema_mutation_em": 1.0
+        "id_em": 0.0,
+        "unseen_em": 0.9195,
+        "schema_mutation_em": 0.0
       }
     }
   },
