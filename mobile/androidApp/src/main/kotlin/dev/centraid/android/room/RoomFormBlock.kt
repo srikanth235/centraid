@@ -334,11 +334,10 @@ private fun RoomMoneyField(
             BasicTextField(
                 value = typed,
                 onValueChange = { next ->
-                    val filtered = next.filterIndexed { i, c -> c.isDigit() || c == '.' || c == ',' || (c == '-' && i == 0) }
-                    if (filtered != typed) {
-                        typed = filtered
+                    if (next != typed) {
+                        typed = next
                         seq += 1L
-                        onChange(RoomChange(selector_id = field.selector_id, seq = seq, text = filtered))
+                        onChange(RoomChange(selector_id = field.selector_id, seq = seq, text = next))
                     }
                 },
                 singleLine = true,

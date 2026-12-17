@@ -295,6 +295,14 @@ impl Field {
     }
 
     #[must_use]
+    pub fn money_entry(mut self, entry: &str) -> Self {
+        if let Some(I::Money(money)) = &mut self.0.input {
+            entry.clone_into(&mut money.entry);
+        }
+        self
+    }
+
+    #[must_use]
     pub fn error(mut self, error: &str) -> Self {
         self.0.error = error.to_owned();
         self

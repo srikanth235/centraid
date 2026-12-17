@@ -106,3 +106,64 @@ fn clearing_a_saved_monthly_target_replaces_the_previous_amount_with_zero() {
         assert_eq!(saved.amount_minor, 0, "cleared with {text:?}");
     }
 }
+
+#[test]
+fn malformed_edits_block_save_until_that_field_is_corrected() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let handle = phone(dir.path(), "money-invalid-fields");
+    let account = command(
+        &handle,
+        "account.add",
+        json!({"title": "Cash", "type": "checking", "currency": "USD"}),
+        "cash",
+    );
+    let account = account["id"].as_str().unwrap();
+    let category = command(&handle, "category.add", json!({"title": "Books"}), "books");
+    let category = category["id"].as_str().unwrap();
+    for (route, field) in [
+        (format!("money/target/{category}/2026-01"), "amount"),
+        (format!("money/account/{account}/checkpoint"), "balance"),
+        ("money/budgets".to_owned(), "amount"),
+        ("money/new".to_owned(), "split_amt_0"),
+    ] {
+        let id = open(&handle, &route, false).instance;
+        if route == "money/budgets" {
+            change_option(&handle, id, "field/category/choice", category);
+        }
+        if route == "money/new" {
+            change_option(&handle, id, "field/account/choice", account);
+            tap(&handle, id, "repeat/splits/add");
+            change_text(&handle, id, "field/amount", "20");
+        }
+        let selector = format!("field/{field}");
+        let edit = |seq, value| {
+            text(&first(super::room_support::change_text_seq(
+                &handle, id, &selector, seq, value,
+            )))
+        };
+        let valid = edit(1, "10");
+        assert!(!valid.contains("save_disabled"), "{route}: {valid}");
+        for (seq, malformed) in [(2, "1x2"), (3, "−5"), (4, "1,234,56")] {
+            let invalid = edit(seq, malformed);
+            assert!(
+                invalid.contains("correctly grouped digits") && invalid.contains("save_disabled"),
+                "{route}: {invalid}"
+            );
+        }
+        if route == "money/new" {
+            let other = first(super::room_support::change_text_seq(
+                &handle,
+                id,
+                "field/amount",
+                2,
+                "30",
+            ));
+            assert!(text(&other).contains("save_disabled"));
+        }
+        let corrected = edit(5, "25");
+        assert!(
+            !corrected.contains("correctly grouped digits") && !corrected.contains("save_disabled"),
+            "{route}: {corrected}"
+        );
+    }
+}

@@ -566,6 +566,58 @@ fn entered_minor(input: &Input, currency: &str) -> Option<i64> {
     }
 }
 
+#[derive(Clone, Default)]
+enum AmountEdit {
+    #[default]
+    Valid,
+    Invalid(String),
+    TooLarge,
+}
+
+impl AmountEdit {
+    fn valid(&self) -> bool {
+        matches!(self, Self::Valid)
+    }
+
+    fn read(&mut self, input: &Input, currency: &str) -> Option<i64> {
+        let minor = entered_minor(input, currency);
+        match (minor, input) {
+            (Some(_), _) => *self = Self::Valid,
+            (None, Input::Text(text)) => *self = Self::Invalid(text.clone()),
+            _ => {}
+        }
+        minor
+    }
+
+    fn magnitude(&mut self, input: &Input, currency: &str) -> Option<i64> {
+        let minor = self.read(input, currency)?.checked_abs();
+        if minor.is_none() {
+            *self = Self::TooLarge;
+        }
+        minor
+    }
+
+    fn field(
+        &self,
+        sel: &mut Sel,
+        name: &str,
+        label: &str,
+        minor: i64,
+        currency: &str,
+        display: &str,
+    ) -> form::Field {
+        let exponent = u32::from(fmt_money::minor_units(currency));
+        let field = form::money(sel, name, label, minor, currency, exponent, display);
+        match self {
+            Self::Valid => field,
+            Self::Invalid(text) => field
+                .money_entry(text)
+                .error(&words::field_amount_invalid(EN)),
+            Self::TooLarge => field.error(&words::field_amount_too_large(EN)),
+        }
+    }
+}
+
 /// A statement as the file names it: the account's last four, then its currency.
 fn printed_account(index: usize, printed: &statement_ofx::OfxStatement) -> String {
     let id: Vec<char> = printed
@@ -1658,6 +1710,7 @@ fn carried_into(months: &[TargetMonth]) -> i64 {
 const TARGET_HISTORY: i32 = 6;
 
 struct TargetSheet {
+    edit: AmountEdit,
     category_id: String,
     ym: (i32, u32),
     amount: Option<i64>,
@@ -1670,6 +1723,7 @@ struct TargetSheet {
 impl TargetSheet {
     fn new(category_id: &str, ym: (i32, u32)) -> Self {
         Self {
+            edit: AmountEdit::default(),
             category_id: category_id.to_owned(),
             ym,
             amount: None,
@@ -1799,23 +1853,23 @@ impl RoomScreen for TargetSheet {
             ..Default::default()
         });
         self.currency.clone_from(&currency);
-        let exponent = u32::from(fmt_money::minor_units(&currency));
-        let amount_field = form::money(
-            &mut b.sel,
-            "amount",
-            &words::target_each_month(EN),
-            amount,
-            &currency,
-            exponent,
-            &fmt_minor(amount, &currency),
-        )
-        .accessory(blocks::action(
-            &mut b.sel,
-            "target/average",
-            &words::target_use_average(EN),
-            "",
-            Handler::Tag("target:average".to_owned()),
-        ));
+        let amount_field = self
+            .edit
+            .field(
+                &mut b.sel,
+                "amount",
+                &words::target_each_month(EN),
+                amount,
+                &currency,
+                &fmt_minor(amount, &currency),
+            )
+            .accessory(blocks::action(
+                &mut b.sel,
+                "target/average",
+                &words::target_use_average(EN),
+                "",
+                Handler::Tag("target:average".to_owned()),
+            ));
         let carry_field = form::toggle(&mut b.sel, "carry", &words::target_carry(EN), carry)
             .hint(&words::target_carry_hint(EN));
         let save = Save::Explicit(form::explicit(
@@ -1825,7 +1879,7 @@ impl RoomScreen for TargetSheet {
                 save: Handler::Tag("target:save".to_owned()),
                 cancel_label: &shared::kit_cancel(EN),
                 cancel: Handler::Tag("cancel".to_owned()),
-                save_enabled: true,
+                save_enabled: self.edit.valid(),
                 dirty: this.budget != Some((amount, carry)),
                 drafted: false,
             },
@@ -1873,7 +1927,7 @@ impl RoomScreen for TargetSheet {
         let month = ym_string(self.ym.0, self.ym.1);
         let (amount, sentence) = match tag {
             "amount" => {
-                if let Some(minor) = entered_minor(input, &self.currency) {
+                if let Some(minor) = self.edit.read(input, &self.currency) {
                     self.amount = Some(minor.max(0));
                 }
                 return Outcome::default();
@@ -1885,11 +1939,14 @@ impl RoomScreen for TargetSheet {
                 return Outcome::default();
             }
             "target:average" => {
+                self.edit = AmountEdit::Valid;
                 self.amount = Some(self.average);
                 return Outcome::default();
             }
             "cancel" => return Outcome::pop(),
-            "target:save" => (json!(self.amount.unwrap_or(0)), words::target_saved(EN)),
+            "target:save" if self.edit.valid() => {
+                (json!(self.amount.unwrap_or(0)), words::target_saved(EN))
+            }
             "target:remove" => (Value::Null, words::target_removed(EN)),
             _ => return Outcome::default(),
         };
@@ -2919,6 +2976,7 @@ fn known_lines(b: &mut Build<'_>, account: &str) -> BTreeSet<String> {
 
 #[derive(Clone, Default)]
 struct SplitDraft {
+    edit: AmountEdit,
     category_id: String,
     amount_minor: i64,
     raw_amount_minor: Option<i64>,
@@ -2933,7 +2991,7 @@ struct TxnForm {
     amount_minor: i64,
     currency: String,
     raw_amount_minor: Option<i64>,
-    invalid_amount_input: bool,
+    edit: AmountEdit,
     is_income: bool,
     account_id: String,
     status: String,
@@ -2948,6 +3006,10 @@ struct TxnForm {
 }
 
 impl TxnForm {
+    fn amounts_valid(&self) -> bool {
+        self.edit.valid() && self.splits.iter().all(|split| split.edit.valid())
+    }
+
     fn new_txn() -> Self {
         Self {
             editing_id: None,
@@ -2957,7 +3019,7 @@ impl TxnForm {
             amount_minor: 0,
             currency: String::new(),
             raw_amount_minor: None,
-            invalid_amount_input: false,
+            edit: AmountEdit::default(),
             is_income: false,
             account_id: String::new(),
             status: "posted".to_owned(),
@@ -3085,6 +3147,7 @@ impl TxnForm {
                         .unwrap_or(0);
                     let magnitude = raw_amount_minor.checked_abs();
                     SplitDraft {
+                        edit: AmountEdit::default(),
                         category_id: item
                             .get("category_id")
                             .and_then(Value::as_str)
@@ -3193,6 +3256,7 @@ impl RoomScreen for TxnForm {
                     .map(|s| {
                         let magnitude = s.amount_minor.checked_abs();
                         SplitDraft {
+                            edit: AmountEdit::default(),
                             category_id: s.category_id,
                             amount_minor: magnitude.unwrap_or_default(),
                             raw_amount_minor: magnitude.is_none().then_some(s.amount_minor),
@@ -3267,7 +3331,6 @@ impl RoomScreen for TxnForm {
                 }
             }
         };
-        let exp = u32::from(fmt_money::minor_units(&currency));
         let signed_minor = self.raw_amount_minor.unwrap_or_else(|| {
             if self.is_income {
                 self.amount_minor
@@ -3282,16 +3345,17 @@ impl RoomScreen for TxnForm {
         };
 
         self.currency.clone_from(&currency);
-        let mut amount_field = form::money(
-            &mut b.sel,
-            "amount",
-            &words::field_amount(EN),
-            self.raw_amount_minor.unwrap_or(self.amount_minor),
-            &currency,
-            exp,
-            &display,
-        )
-        .required();
+        let mut amount_field = self
+            .edit
+            .field(
+                &mut b.sel,
+                "amount",
+                &words::field_amount(EN),
+                self.raw_amount_minor.unwrap_or(self.amount_minor),
+                &currency,
+                &display,
+            )
+            .required();
         if self.editing_id.is_none() {
             amount_field = amount_field.focused();
         }
@@ -3433,16 +3497,17 @@ impl RoomScreen for TxnForm {
                     || fmt_minor(sp.amount_minor, &currency),
                     |minor| fmt_minor_signed(minor, &currency),
                 );
-                let amt_field = form::money(
-                    &mut b.sel,
-                    &format!("split_amt_{i}"),
-                    &words::field_amount(EN),
-                    sp.raw_amount_minor.unwrap_or(sp.amount_minor),
-                    &currency,
-                    exp,
-                    &sp_display,
-                )
-                .build();
+                let amt_field = sp
+                    .edit
+                    .field(
+                        &mut b.sel,
+                        &format!("split_amt_{i}"),
+                        &words::field_amount(EN),
+                        sp.raw_amount_minor.unwrap_or(sp.amount_minor),
+                        &currency,
+                        &sp_display,
+                    )
+                    .build();
                 form::group(
                     &format!("split/{i}"),
                     vec![cat_field, amt_field],
@@ -3470,7 +3535,7 @@ impl RoomScreen for TxnForm {
                 cancel: Handler::Tag("cancel".to_owned()),
                 save_enabled: self.amount_minor > 0
                     && !self.account_id.is_empty()
-                    && !self.invalid_amount_input,
+                    && self.amounts_valid(),
                 dirty: self.dirty,
                 drafted: self.drafted,
             },
@@ -3533,34 +3598,21 @@ impl RoomScreen for TxnForm {
             return Outcome::default();
         }
         match tag {
-            "amount" => match entered_minor(input, &self.currency) {
-                Some(minor) => {
-                    if let Some(magnitude) = minor.checked_abs() {
-                        self.amount_minor = magnitude;
-                        self.raw_amount_minor = None;
-                        self.invalid_amount_input = false;
-                        self.dirty = true;
-                        self.error = None;
-                        self.persist_draft(e.door);
-                    } else {
-                        self.invalid_amount_input = true;
-                        self.error = Some(words::field_amount_too_large(EN).to_owned());
-                    }
-                    Outcome::default()
+            "amount" => {
+                self.error = None;
+                if let Some(magnitude) = self.edit.magnitude(input, &self.currency) {
+                    self.amount_minor = magnitude;
+                    self.raw_amount_minor = None;
+                    self.dirty = true;
+                    self.persist_draft(e.door);
                 }
-                None if matches!(input, Input::Text(_)) => {
-                    self.invalid_amount_input = true;
-                    self.error = Some(words::field_amount_invalid(EN).to_owned());
-                    Outcome::default()
-                }
-                None => Outcome::default(),
-            },
+                Outcome::default()
+            }
             "direction" => {
                 if let Input::Option(opt) = input {
                     let is_income = opt == "income";
                     if self.raw_amount_minor.is_some() && is_income != self.is_income {
-                        self.invalid_amount_input = true;
-                        self.error = Some(words::field_amount_too_large(EN).to_owned());
+                        self.edit = AmountEdit::TooLarge;
                     } else {
                         self.is_income = is_income;
                         self.dirty = true;
@@ -3665,20 +3717,14 @@ impl RoomScreen for TxnForm {
                 } else if let Some(idx_str) = other.strip_prefix("split_amt_")
                     && let Ok(idx) = idx_str.parse::<usize>()
                     && idx < self.splits.len()
-                    && let Some(minor) = entered_minor(input, &self.currency)
+                    && let Some(magnitude) = self.splits[idx].edit.magnitude(input, &self.currency)
                 {
-                    if let Some(magnitude) = minor.checked_abs() {
-                        self.splits[idx].amount_minor = magnitude;
-                        self.splits[idx].raw_amount_minor = None;
-                        self.invalid_amount_input = false;
-                        self.splits_edited = true;
-                        self.dirty = true;
-                        self.error = None;
-                        self.persist_draft(e.door);
-                    } else {
-                        self.invalid_amount_input = true;
-                        self.error = Some(words::field_amount_too_large(EN).to_owned());
-                    }
+                    self.splits[idx].amount_minor = magnitude;
+                    self.splits[idx].raw_amount_minor = None;
+                    self.splits_edited = true;
+                    self.dirty = true;
+                    self.error = None;
+                    self.persist_draft(e.door);
                 }
                 Outcome::default()
             }
@@ -3705,7 +3751,7 @@ impl TxnForm {
             return Outcome::default();
         }
         self.value_date_error = None;
-        if self.invalid_amount_input {
+        if !self.amounts_valid() {
             return Outcome::default();
         }
         if self.raw_amount_minor.is_none() && self.amount_minor <= 0 {
@@ -5772,6 +5818,7 @@ impl RoomScreen for CurrencyRoom {
 }
 
 struct CheckpointForm {
+    edit: AmountEdit,
     id: String,
     fields: Fields,
     balance_minor: i64,
@@ -5785,6 +5832,7 @@ struct CheckpointForm {
 impl CheckpointForm {
     fn new(id: String) -> Self {
         Self {
+            edit: AmountEdit::default(),
             id,
             fields: Fields::default(),
             balance_minor: 0,
@@ -5868,18 +5916,18 @@ impl RoomScreen for CheckpointForm {
                     .build();
             }
         };
-        let exp = u32::from(fmt_money::minor_units(&currency));
         self.currency.clone_from(&currency);
-        let amt = form::money(
-            &mut b.sel,
-            "balance",
-            &words::account_balance_label(EN),
-            self.balance_minor,
-            &currency,
-            exp,
-            &fmt_minor(self.balance_minor, &currency),
-        )
-        .focused();
+        let amt = self
+            .edit
+            .field(
+                &mut b.sel,
+                "balance",
+                &words::account_balance_label(EN),
+                self.balance_minor,
+                &currency,
+                &fmt_minor(self.balance_minor, &currency),
+            )
+            .focused();
         let day_value = self
             .fields
             .get_or("day", &b.door.today())
@@ -5906,7 +5954,7 @@ impl RoomScreen for CheckpointForm {
                 save: Handler::Tag("save".to_owned()),
                 cancel_label: &shared::kit_cancel(EN),
                 cancel: Handler::Tag("cancel".to_owned()),
-                save_enabled: true,
+                save_enabled: self.edit.valid(),
                 dirty: self.dirty,
                 drafted: self.drafted,
             },
@@ -5924,7 +5972,7 @@ impl RoomScreen for CheckpointForm {
     fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         match tag {
             "balance" => {
-                if let Some(minor) = entered_minor(input, &self.currency) {
+                if let Some(minor) = self.edit.read(input, &self.currency) {
                     self.balance_minor = minor;
                     self.dirty = true;
                     self.persist_draft(e.door);
@@ -5944,7 +5992,7 @@ impl RoomScreen for CheckpointForm {
                 self.clear_draft(e.door);
                 Outcome::pop()
             }
-            "save" => {
+            "save" if self.edit.valid() => {
                 let day = self.fields.get_or("day", "").value().trim().to_owned();
                 if !valid_civil_day(&day) {
                     self.date_error = Some(shared::date_invalid(EN));
@@ -6068,6 +6116,7 @@ impl RoomScreen for TrashAccountConfirm {
 
 #[derive(Default)]
 struct BudgetsRoom {
+    edit: AmountEdit,
     year_month: Option<(i32, u32)>,
     category_id: String,
     amount_minor: i64,
@@ -6102,7 +6151,6 @@ impl RoomScreen for BudgetsRoom {
                     .build();
             }
         };
-        let exp = u32::from(fmt_money::minor_units(&currency));
 
         let budgets = match read_all_pages(
             b,
@@ -6228,13 +6276,12 @@ impl RoomScreen for BudgetsRoom {
                 cat_opts,
             );
             self.currency.clone_from(&currency);
-            let amt_field = form::money(
+            let amt_field = self.edit.field(
                 &mut b.sel,
                 "amount",
                 &words::field_amount(EN),
                 self.amount_minor,
                 &currency,
-                exp,
                 &fmt_minor(self.amount_minor, &currency),
             );
             let carry_field =
@@ -6246,7 +6293,9 @@ impl RoomScreen for BudgetsRoom {
                     save: Handler::Tag("budget:save".to_owned()),
                     cancel_label: &shared::kit_cancel(EN),
                     cancel: Handler::Back,
-                    save_enabled: !self.category_id.is_empty() && self.amount_minor >= 0,
+                    save_enabled: self.edit.valid()
+                        && !self.category_id.is_empty()
+                        && self.amount_minor >= 0,
                     dirty: self.amount_minor > 0,
                     drafted: false,
                 },
@@ -6277,6 +6326,7 @@ impl RoomScreen for BudgetsRoom {
             {
                 self.category_id = id;
                 self.amount_minor = amount;
+                self.edit = AmountEdit::Valid;
                 self.carry = carry;
             }
             return Outcome::default();
@@ -6289,7 +6339,7 @@ impl RoomScreen for BudgetsRoom {
                 Outcome::default()
             }
             "amount" => {
-                if let Some(minor) = entered_minor(input, &self.currency) {
+                if let Some(minor) = self.edit.read(input, &self.currency) {
                     self.amount_minor = minor.max(0);
                 }
                 Outcome::default()
@@ -6300,7 +6350,7 @@ impl RoomScreen for BudgetsRoom {
                 }
                 Outcome::default()
             }
-            "budget:save" => {
+            "budget:save" if self.edit.valid() => {
                 let (y, m) = self.ym(e.door.now_ms());
                 let month = ym_string(y, m);
                 match e.door.act(&Act::new(
