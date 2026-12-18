@@ -429,17 +429,7 @@ pub fn wire_lines(
                 (LineKind::Check(_), Some(check)) => check(sel, line.index),
                 _ => String::new(),
             };
-            let a11y_label = if matches!(line.kind, LineKind::Check(_)) {
-                let words = if done {
-                    shared::check_done(EN)
-                } else {
-                    shared::check_open(EN)
-                };
-                fill(&words, &[("text", &line.words())])
-            } else {
-                String::new()
-            };
-            let spans = line
+            let spans: Vec<wire::RoomRichSpan> = line
                 .spans
                 .iter()
                 .map(|span| match &span.kind {
@@ -457,6 +447,38 @@ pub fn wire_lines(
                     }
                 })
                 .collect();
+            let spoken = || {
+                spans
+                    .iter()
+                    .map(|span| match span.kind() {
+                        wire::RoomRichSpanKind::Missing => {
+                            fill(&shared::link_missing(EN), &[("text", &span.text)])
+                        }
+                        wire::RoomRichSpanKind::Trashed => {
+                            fill(&shared::link_trashed(EN), &[("text", &span.text)])
+                        }
+                        _ => span.text.clone(),
+                    })
+                    .collect::<String>()
+            };
+            let flagged = spans.iter().any(|span| {
+                matches!(
+                    span.kind(),
+                    wire::RoomRichSpanKind::Missing | wire::RoomRichSpanKind::Trashed
+                )
+            });
+            let a11y_label = if matches!(line.kind, LineKind::Check(_)) {
+                let words = if done {
+                    shared::check_done(EN)
+                } else {
+                    shared::check_open(EN)
+                };
+                fill(&words, &[("text", &spoken())])
+            } else if flagged {
+                spoken()
+            } else {
+                String::new()
+            };
             wire::RoomRichLine {
                 kind: kind as i32,
                 level,
@@ -617,6 +639,32 @@ mod tests {
         assert!(titles("[[]] [[   ]] [[unclosed").is_empty());
         assert!(titles("[[one\ntwo]]").is_empty());
         assert_eq!(titles("[[a [[b]]"), ["b"]);
+    }
+
+    #[test]
+    fn a_missing_or_trashed_target_is_said_aloud() {
+        let mut sel = Sel::default();
+        let lines = wire_lines(
+            &mut sel,
+            "see [[Gone]] and [[Bin]] and [[Here]]\n- [ ] ask [[Gone]]\nplain",
+            |_, title| LinkTarget {
+                kind: match title {
+                    "Gone" => wire::RoomRichSpanKind::Missing,
+                    "Bin" => wire::RoomRichSpanKind::Trashed,
+                    _ => wire::RoomRichSpanKind::Link,
+                },
+                hue_key: String::new(),
+                selector_id: String::new(),
+                label: None,
+            },
+            None,
+        );
+        assert_eq!(
+            lines[0].a11y_label,
+            "see Gone, missing and Bin, in Trash and Here"
+        );
+        assert_eq!(lines[1].a11y_label, "ask Gone, missing, not done");
+        assert!(lines[2].a11y_label.is_empty());
     }
 
     #[test]

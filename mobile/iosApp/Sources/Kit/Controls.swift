@@ -701,7 +701,7 @@ struct KitKeyboardToolbar<Key: View>: View {
                 key(action)
             }
             if !actions.isEmpty { Spacer() }
-            KitKeyboardKey(iconKey: "ChevronDown", tint: Surface.ink, label: KitWords.NOTE_HIDE_KEYBOARD, identifier: hideIdentifier) {
+            KitKeyboardKey(iconKey: "KeyboardHide", tint: Surface.ink, label: KitWords.NOTE_HIDE_KEYBOARD, identifier: hideIdentifier) {
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             }
         }

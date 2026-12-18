@@ -3,14 +3,21 @@ package dev.centraid.android.room
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.draw.drawBehind
+import dev.centraid.android.theme.centraidColor
+import androidx.compose.ui.platform.LocalDensity
 import android.os.Build
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -182,6 +189,7 @@ private fun CalendarControlStrip(
     onTap: (String) -> Unit,
 ) {
     if (grid.view_label.isEmpty()) return
+    val largest = rememberLargestText()
     var menuOpen by remember { mutableStateOf(false) }
     Column(
         Modifier
@@ -243,7 +251,7 @@ private fun CalendarControlStrip(
                 }
             }
             // The year's hint ("Tap a month to open it") sits beside the view control.
-            if (grid.view == RoomCalendarView.ROOM_CALENDAR_VIEW_YEAR && grid.range_label.isNotEmpty()) {
+            if (grid.view == RoomCalendarView.ROOM_CALENDAR_VIEW_YEAR && grid.range_label.isNotEmpty() && !largest) {
                 KitText(grid.range_label, KitType.Meta, Surface.meta, Modifier.weight(1f).padding(horizontal = 8.dp), maxLines = 1)
             } else {
                 Spacer(Modifier.weight(1f))
@@ -256,8 +264,8 @@ private fun CalendarControlStrip(
                 CalendarRoundKey(grid.next_label, "ChevronRight", grid.next_selector_id, onTap)
             }
         }
-        if (grid.range_label.isNotEmpty() && grid.view != RoomCalendarView.ROOM_CALENDAR_VIEW_YEAR) {
-            KitText(grid.range_label, KitType.Meta, Surface.meta, maxLines = 1)
+        if (grid.range_label.isNotEmpty() && (grid.view != RoomCalendarView.ROOM_CALENDAR_VIEW_YEAR || largest)) {
+            KitText(grid.range_label, KitType.Meta, Surface.meta, maxLines = if (largest) Int.MAX_VALUE else 1)
         }
         if (grid.days.isEmpty() && grid.empty_line.isNotEmpty()) {
             KitText(grid.empty_line, KitType.Row, Surface.meta, Modifier.padding(vertical = 16.dp))
@@ -316,14 +324,17 @@ private fun CalendarDayView(
     val timedItems = activeDay.items.filter { !it.all_day }
     val (startHour, endHour) = computeHourWindow(listOf(activeDay), grid.now_minute)
 
+    val pageScrolls = rememberLargestText()
     Column(
         Modifier
             .fillMaxWidth()
+            .then(if (pageScrolls) Modifier.verticalScroll(rememberScrollState()) else Modifier)
             .testTag("calendar-view-day"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (grid.strip.isNotEmpty()) {
             CalendarDayStrip(days = grid.strip, onPickDay = onPickDay, modifier = Modifier.stepSwipe(grid, onTap))
+            RoomHairline()
         } else if (activeDay.label.isNotEmpty()) {
             KitText(
                 text = activeDay.label,
@@ -336,6 +347,15 @@ private fun CalendarDayView(
         }
 
         if (allDayItems.isNotEmpty()) {
+            val stacked = rememberLargestText()
+            val label = grid.all_day_label.ifEmpty { KitWords.ALL_DAY }
+            val chips: @Composable (Modifier) -> Unit = { chipModifier ->
+                Column(chipModifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    allDayItems.forEach { item ->
+                        CalendarAllDayChip(item = item, onTap = onTap)
+                    }
+                }
+            }
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -347,16 +367,23 @@ private fun CalendarDayView(
                     .testTag("calendar-allday-lane"),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                KitText(grid.all_day_label.ifEmpty { KitWords.ALL_DAY }, KitType.Meta, Surface.meta)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    allDayItems.forEach { item ->
-                        CalendarAllDayChip(item = item, onTap = onTap)
+                if (stacked) {
+                    KitText(label, KitType.Meta, Surface.meta)
+                    chips(Modifier.fillMaxWidth())
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        KitText(
+                            label,
+                            KitType.Meta,
+                            Surface.meta,
+                            Modifier.width(44.dp).heightIn(min = KitGeometry.ROW_MIN),
+                            maxLines = 1,
+                        )
+                        chips(Modifier.weight(1f))
                     }
                 }
             }
+            RoomHairline()
         }
 
         if (grid.overdue.isNotEmpty()) {
@@ -367,34 +394,71 @@ private fun CalendarDayView(
                     .testTag("calendar-overdue-group"),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                KitText(
-                    grid.overdue_label,
-                    KitType.Group,
-                    StateColor.Red.text,
+                Row(
                     Modifier
-                        .semantics { heading() }
+                        .fillMaxWidth()
+                        .heightIn(min = KitGeometry.ROW_MIN)
                         .then(
                             if (grid.overdue_selector_id.isEmpty()) Modifier
                             else Modifier.clickable { onTap(grid.overdue_selector_id) }.testTag(grid.overdue_selector_id),
-                        ),
-                )
-                grid.overdue.forEachIndexed { idx, item ->
-                    CalendarItemRow(item = item, onTap = onTap)
-                    if (idx < grid.overdue.lastIndex) RoomHairline()
+                        )
+                        .semantics(mergeDescendants = true) { heading() },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        grid.overdue_label,
+                        style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                        color = Surface.meta,
+                        modifier = Modifier.weight(1f),
+                    )
+                    KitText(grid.overdue.size.toString(), KitType.Meta, Surface.meta)
+                    CentraidIcon("ChevronRight", tint = Surface.meta, size = 14.dp)
+                }
+                val rows: @Composable () -> Unit = {
+                    grid.overdue.forEachIndexed { idx, item ->
+                        CalendarItemRow(item = item, onTap = onTap)
+                        if (idx < grid.overdue.lastIndex) RoomHairline()
+                    }
+                }
+                if (pageScrolls) {
+                    rows()
+                } else {
+                    val threeRows = (KitGeometry.ROW_MIN + 16.dp) * 3f
+                    val share = LocalConfiguration.current.screenHeightDp.dp * 0.42f
+                    Column(
+                        Modifier
+                            .heightIn(max = if (threeRows < share) threeRows else share)
+                            .verticalScroll(rememberScrollState()),
+                    ) { rows() }
                 }
             }
         }
 
-        FillScroll {
-            CalendarSingleDayTimeGrid(
-                day = activeDay,
-                timedItems = timedItems,
-                startHour = startHour,
-                endHour = endHour,
-                nowMinute = if (activeDay.today) grid.now_minute else null,
-                onTap = onTap,
-                onCreateAt = onCreateAt,
-            )
+        if (pageScrolls) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER)) {
+                timedItems.sortedBy { it.start_minute }.forEachIndexed { idx, item ->
+                    CalendarItemRow(item = item, onTap = onTap)
+                    if (idx < timedItems.lastIndex) RoomHairline()
+                }
+            }
+        } else {
+            val openingHour = if (activeDay.today && grid.now_minute in 1..1439) {
+                grid.now_minute / 60 - 1
+            } else {
+                (timedItems.minOfOrNull { it.start_minute } ?: (8 * 60)) / 60 - 1
+            }
+            FillScroll(opensAt = HOUR_ROW_HEIGHT * max(openingHour - startHour, 0)) {
+                CalendarSingleDayTimeGrid(
+                    day = activeDay,
+                    timedItems = timedItems,
+                    startHour = startHour,
+                    endHour = endHour,
+                    nowMinute = if (activeDay.today) grid.now_minute else null,
+                    onTap = onTap,
+                    onCreateAt = onCreateAt,
+                )
+            }
         }
     }
 }
@@ -505,7 +569,8 @@ private fun CalendarSingleDayTimeGrid(
 ) {
     val hours = (startHour until endHour).toList()
     val totalHeight = HOUR_ROW_HEIGHT * hours.size
-    val minimumMinutes = kotlin.math.ceil(DAY_EVENT_MIN_HEIGHT / HOUR_ROW_HEIGHT * 60).toInt()
+    val eventMinHeight = DAY_EVENT_MIN_HEIGHT * LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val minimumMinutes = kotlin.math.ceil(eventMinHeight / HOUR_ROW_HEIGHT * 60).toInt()
     val layouts = layoutTimedItems(timedItems, minimumMinutes)
     val hourMarks = rememberCalendarHourMarks()
 
@@ -552,7 +617,7 @@ private fun CalendarSingleDayTimeGrid(
             layouts.forEach { placed ->
                 val topDp = minuteToDp(placed.item.start_minute, startHour, HOUR_ROW_HEIGHT)
                 val durationMin = max(placed.item.end_minute - placed.item.start_minute, 30)
-                val heightDp = (HOUR_ROW_HEIGHT * (durationMin / 60f)).coerceAtLeast(DAY_EVENT_MIN_HEIGHT)
+                val heightDp = (HOUR_ROW_HEIGHT * (durationMin / 60f)).coerceAtLeast(eventMinHeight)
                 val laneWidth = columnWidth / placed.laneCount
                 val leftDp = laneWidth * placed.lane
 
@@ -596,9 +661,11 @@ private fun CalendarWeekView(
     val hourMarks = rememberCalendarHourMarks()
     val anyAllDay = days.any { day -> day.items.any { it.all_day } }
 
+    val pageScrolls = rememberLargestText()
     Column(
         Modifier
             .fillMaxWidth()
+            .then(if (pageScrolls) Modifier.verticalScroll(rememberScrollState()) else Modifier)
             .testTag("calendar-view-week"),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -606,7 +673,23 @@ private fun CalendarWeekView(
             CalendarDayStrip(days = days, onPickDay = onPickDay)
         }
 
-        if (anyAllDay) {
+        if (pageScrolls) {
+            days.filter { it.items.isNotEmpty() }.forEach { day ->
+                Column(Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER)) {
+                    KitText(
+                        text = day.label,
+                        rung = KitType.Group,
+                        color = if (day.today) appAccent("calendar").text else Surface.meta,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    val rows = day.items.sortedWith(compareBy({ !it.all_day }, { it.start_minute }))
+                    rows.forEachIndexed { idx, item ->
+                        CalendarItemRow(item = item, onTap = onTap)
+                        if (idx < rows.lastIndex) RoomHairline()
+                    }
+                }
+            }
+        } else if (anyAllDay) {
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -636,7 +719,7 @@ private fun CalendarWeekView(
             }
         }
 
-        FillScroll {
+        if (!pageScrolls) FillScroll {
             Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp)) {
                 HoldGridText {
                     Column(Modifier.width(34.dp)) {
@@ -796,7 +879,7 @@ private fun CalendarMonthView(
                                     ),
                                     color = when {
                                         day.today -> Color.White
-                                        day.in_scope && !day.weekend -> Surface.ink
+                                        day.in_scope -> Surface.ink
                                         else -> Surface.meta.copy(alpha = 0.65f)
                                     },
                                     maxLines = 1,
@@ -973,12 +1056,30 @@ private fun CalendarTimedBlock(
     val itemColor = resolveCalendarItemColor(item)
     val isTask = item.kind == RoomCalendarItemKind.ROOM_CALENDAR_ITEM_KIND_TASK
     val shape = RoundedCornerShape(8.dp)
+    // A reminder and a tentative event are an outline; an event is a tinted block with its calendar's bar.
+    val dashed = isTask || item.tentative
+    val edge = if (item.overdue) StateColor.Red.fill else itemColor
 
     val isShort = (item.end_minute - item.start_minute).let { it in 1..44 }
     Row(
         modifier
             .clip(shape)
-            .background(itemColor.copy(alpha = if (item.done) 0.08f else 0.14f))
+            .then(
+                if (dashed) {
+                    Modifier.background(Surface.page.copy(alpha = 0.9f)).drawBehind {
+                        val width = 1.dp.toPx()
+                        drawRoundRect(
+                            edge,
+                            topLeft = Offset(width / 2, width / 2),
+                            size = Size(size.width - width, size.height - width),
+                            cornerRadius = CornerRadius(8.dp.toPx()),
+                            style = Stroke(width, pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 2.dp.toPx()))),
+                        )
+                    }
+                } else {
+                    Modifier.background(itemColor.copy(alpha = if (item.done) 0.08f else 0.14f))
+                },
+            )
             .clickable(enabled = item.selector_id.isNotEmpty()) { onTap(item.selector_id) }
             .testTag(item.selector_id.ifEmpty { "calendar-item-${item.title}" })
             .semantics(mergeDescendants = true) {
@@ -986,7 +1087,7 @@ private fun CalendarTimedBlock(
                 if (item.a11y_label.isNotEmpty()) contentDescription = item.a11y_label
             },
     ) {
-        Box(
+        if (!dashed) Box(
             Modifier
                 .width(3.dp)
                 .fillMaxHeight()
@@ -1001,7 +1102,7 @@ private fun CalendarTimedBlock(
                         fontWeight = FontWeight.SemiBold,
                         textDecoration = if (item.done) TextDecoration.LineThrough else TextDecoration.None,
                     ),
-                    color = if (item.done) Surface.meta else Surface.ink,
+                    color = if (item.done) Surface.meta else calendarHueText(item),
                     overflow = TextOverflow.Ellipsis,
                     maxLines = 1,
                     modifier = Modifier.weight(1f).fillMaxWidth().layout { measurable, bounds ->
@@ -1037,8 +1138,8 @@ private fun CalendarTimedBlock(
                         fontWeight = FontWeight.SemiBold,
                         textDecoration = if (item.done) TextDecoration.LineThrough else TextDecoration.None,
                     ),
-                    color = if (item.done) Surface.meta else Surface.ink,
-                    maxLines = if (isShort) 1 else 3,
+                    color = if (item.done) Surface.meta else calendarHueText(item),
+                    maxLines = if (isShort && !rememberLargestText()) 1 else 3,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
@@ -1055,7 +1156,7 @@ private fun CalendarTimedBlock(
                 Text(
                     text = if (item.detail.isEmpty()) item.time_label else "${item.time_label} · ${item.detail}",
                     style = kitTextStyle(KitType.Badge),
-                    color = if (item.overdue) StateColor.Red.text else Surface.meta,
+                    color = if (item.overdue) StateColor.Red.text else calendarHueText(item).copy(alpha = 0.85f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -1076,7 +1177,9 @@ private fun CalendarAllDayChip(
     val isTask = item.kind == RoomCalendarItemKind.ROOM_CALENDAR_ITEM_KIND_TASK
     Row(
         Modifier
-            .clip(RoundedCornerShape(8.dp))
+            .fillMaxWidth()
+            .heightIn(min = KitGeometry.ROW_MIN)
+            .clip(RoundedCornerShape(6.dp))
             .background(itemColor.copy(alpha = 0.14f))
             .clickable(enabled = item.selector_id.isNotEmpty()) { onTap(item.selector_id) }
             .padding(horizontal = 8.dp, vertical = 5.dp)
@@ -1093,15 +1196,15 @@ private fun CalendarAllDayChip(
         } else if (item.kind == RoomCalendarItemKind.ROOM_CALENDAR_ITEM_KIND_PERSON_DATE) {
             CentraidIcon("Gift", tint = itemColor, size = 12.dp)
         } else {
-            Box(Modifier.size(6.dp).clip(CircleShape).background(itemColor))
+            Box(Modifier.width(3.dp).height(14.dp).clip(RoundedCornerShape(1.5.dp)).background(itemColor))
         }
         Text(
             text = item.title,
             style = kitTextStyle(KitType.Meta).copy(
-                fontWeight = FontWeight.SemiBold,
                 textDecoration = if (item.done) TextDecoration.LineThrough else TextDecoration.None,
             ),
-            color = if (item.done) Surface.meta else Surface.ink,
+            color = if (item.done) Surface.meta else calendarHueText(item),
+            modifier = Modifier.weight(1f),
         )
         if (item.tentative) {
             Box(Modifier.size(6.dp).clip(CircleShape).background(StateColor.Amber.fill))
@@ -1127,7 +1230,7 @@ private fun CalendarCompactPill(
         Text(
             text = item.title,
             style = kitTextStyle(KitType.Badge),
-            color = Surface.ink,
+            color = calendarHueText(item),
             maxLines = if (rememberLargestText()) 4 else 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -1179,7 +1282,7 @@ private fun CalendarItemRow(
                     textDecoration = if (item.done) TextDecoration.LineThrough else TextDecoration.None,
                 ),
                 color = if (item.done) Surface.meta else Surface.ink,
-                maxLines = 2,
+                maxLines = if (rememberLargestText()) Int.MAX_VALUE else 2,
                 overflow = TextOverflow.Ellipsis,
             )
             val under = listOf(item.time_label, item.detail).filter { it.isNotEmpty() }.joinToString(" · ")
@@ -1255,9 +1358,11 @@ private fun CalendarNowLine(modifier: Modifier = Modifier, minute: Int? = null) 
     ) {
         if (minute != null) {
             val hours = minute / 60
-            val shown = if (android.text.format.DateFormat.is24HourFormat(LocalContext.current)) hours else (hours + 11) % 12 + 1
+            val twentyFourHour = android.text.format.DateFormat.is24HourFormat(LocalContext.current)
+            val shown = if (twentyFourHour) hours else (hours + 11) % 12 + 1
+            val half = if (twentyFourHour) "" else " " + java.text.DateFormatSymbols.getInstance().amPmStrings[if (hours % 24 < 12) 0 else 1]
             KitText(
-                "%d:%02d".format(shown, minute % 60),
+                (if (twentyFourHour) "%02d:%02d" else "%d:%02d").format(shown, minute % 60) + half,
                 KitType.Badge,
                 ink.onFill,
                 Modifier.clip(CircleShape).background(ink.fill).padding(horizontal = 6.dp),
@@ -1439,6 +1544,27 @@ private fun MonthCellLines(day: RoomCalendarDay) {
     }
 }
 
+private val DEEP_TEXT_HUES = setOf(
+    "calendar", "reminders", "notes", "people", "docs", "money", "locker", "health", "photos",
+    "rose", "ochre", "forest", "teal", "slate", "indigo", "violet",
+    "blue", "mustard", "petrol", "graphite", "raspberry", "orchid",
+)
+
+@Composable
+private fun calendarHueText(item: RoomCalendarItem): Color {
+    val key = item.hue_key.lowercase().removePrefix("app.")
+    val name = when {
+        key in DEEP_TEXT_HUES -> key
+        key == "green" || key == "income" -> "green"
+        key == "red" || key == "expense" || key == "net" -> "red"
+        key == "amber" || key == "warning" -> "amber"
+        item.kind == RoomCalendarItemKind.ROOM_CALENDAR_ITEM_KIND_TASK -> "reminders"
+        item.kind == RoomCalendarItemKind.ROOM_CALENDAR_ITEM_KIND_PERSON_DATE -> "people"
+        else -> "calendar"
+    }
+    return centraidColor("textDeep" + name.replaceFirstChar(Char::uppercaseChar))
+}
+
 @Composable
 private fun resolveCalendarItemColor(item: RoomCalendarItem): Color {
     val fallback = when (item.kind) {
@@ -1463,6 +1589,7 @@ internal fun resolveCanvasHueColor(hueKey: String, fallback: Color): Color = lis
     "green" -> StateColor.Green.fill
     "red" -> StateColor.Red.fill
     "amber" -> StateColor.Amber.fill
+    "rose", "ochre", "forest", "teal", "slate" -> centraidColor("c" + hueKey.lowercase().replaceFirstChar(Char::uppercaseChar))
     else -> fallback
 }
 

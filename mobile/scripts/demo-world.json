@@ -284,6 +284,8 @@
     {"run": "photo.add", "key": "photo44", "as": "photo", "at": "today-30T20:00", "input": {"title": "On this day, 2018", "taken_at": "{today~2018}T09:10:00.000Z", "form": "photo", "blob": {"$blob": {"image": {"w": 960, "h": 720, "hue": 240, "hue2": 260, "glow": 0.3}}}}},
     {"run": "photo.add", "key": "photo45", "as": "photo", "at": "today-30T20:00", "input": {"title": "On this day, 2022", "taken_at": "{today~2022}T16:40:00.000Z", "form": "photo", "blob": {"$blob": {"image": {"w": 960, "h": 720, "hue": 320, "hue2": 260, "glow": 0.3}}}}},
     {"run": "photo.add", "key": "photo46", "as": "photo", "at": "today-30T20:00", "input": {"title": "On this day, 2024", "taken_at": "{today~2024}T12:05:00.000Z", "form": "photo", "blob": {"$blob": {"image": {"w": 960, "h": 720, "hue": 220, "hue2": 260, "glow": 0.3}}}}},
+    {"run": "photo.add", "key": "photo47", "as": "photo", "at": "today-30T20:00", "input": {"title": "Snow on the roof", "taken_at": "{today}T19:40:00.000Z", "form": "photo", "blob": {"$blob": {"image": {"w": 960, "h": 720, "hue": 50, "hue2": 60, "glow": 0.5, "sat": 0.04}}}}},
+    {"run": "photo.add", "key": "photo48", "as": "photo", "at": "today-30T20:00", "input": {"title": "Tram ride", "taken_at": "{today}T19:50:00.000Z", "duration_s": 12.0, "blob": {"$blob": {"fill": {"size": 4096, "label": "tram", "media_type": "mp4"}}}}},
     {"run": "edge.add", "at": "today-1T08:00", "input": {"from": "@al_walks", "rel": "contains", "to": "@photo0"}},
     {"run": "edge.add", "at": "today-1T08:00", "input": {"from": "@al_walks", "rel": "contains", "to": "@photo1"}},
     {"run": "edge.add", "at": "today-1T08:00", "input": {"from": "@al_walks", "rel": "contains", "to": "@photo2"}},

@@ -653,9 +653,8 @@ private struct PhotoTileView: View {
             .overlay { if tile.existing { Surface.page.opacity(0.55) } }
             .overlay(alignment: .bottomLeading) {
                 if tile.starred {
-                    CentraidIconView(iconKey: "Star", tint: Color.white, size: 12, solid: true)
-                        .padding(5)
-                        .background(Color.black.opacity(0.45), in: Circle())
+                    CentraidIconView(iconKey: "Star", tint: Color.white, size: 14, solid: true)
+                        .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
                         .padding(6)
                 }
             }
@@ -665,10 +664,9 @@ private struct PhotoTileView: View {
                         Text(tile.durationLabel)
                             .kitType(.badge)
                             .kitHeld()
+                            .kitStrong()
                             .foregroundStyle(Color.white)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .shadow(color: .black.opacity(0.5), radius: 2, y: 1)
                     }
                     if tile.originalComing {
                         CentraidIconView(iconKey: "ArrowDown", tint: Surface.ink, size: 12)

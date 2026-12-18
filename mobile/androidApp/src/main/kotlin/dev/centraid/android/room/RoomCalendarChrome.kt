@@ -43,9 +43,9 @@ internal fun RoomLeadChip(key: RoomKey, onTap: (String) -> Unit) {
                 role = Role.Button
             },
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (key.icon.isNotEmpty()) CentraidIcon(key.icon, tint = Surface.ink, size = 16.dp)
-        KitText(key.label, KitType.Section, Surface.ink, maxLines = 1)
+        KitText(key.label, KitType.Key, Surface.ink, maxLines = 1)
     }
 }

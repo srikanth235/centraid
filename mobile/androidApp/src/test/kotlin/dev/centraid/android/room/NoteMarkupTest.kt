@@ -72,7 +72,7 @@ class NoteMarkupTest {
             val body = row.getString("body")
             val caret = row.getInt("caret")
             val transform = MarkdownHighlightTransformation(
-                Color.Black, Color.Gray, Color.Blue, Color.Cyan, Color.White, caret..caret,
+                Color.Black, Color.Gray, NoteChipPaints(emptyMap(), NoteChipPaint(Color.Blue, Color.Cyan)), Color.White, caret..caret,
             )
             val shown = transform.filter(AnnotatedString(body)).text
             assertEquals(body, row.getString("shown"), shown.text)

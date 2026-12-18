@@ -501,7 +501,7 @@ struct RoomView: View {
         }
         .environment(\.saveInHeader, save != nil)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(Surface.page.ignoresSafeArea())
+        .background((plainGround ? Surface.plainPage : Surface.page).ignoresSafeArea())
         .navigationTitle(editorTitleBelow ? "" : room.header.title)
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(true)
