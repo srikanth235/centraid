@@ -464,6 +464,19 @@ fn a_gateway_that_refused_for_room_and_one_that_forgot_this_phone_have_rows_of_t
     );
 }
 
+/// **A ROLLED-BACK DEVICE'S REFUSAL IS NOT A FULL DISK (BackupRolledBack).** The device holds an older
+/// backup than this phone sent; whatever it refuses after that is said by that standing alone.
+#[test]
+fn a_rolled_back_device_that_refuses_writes_is_never_said_to_be_full() {
+    let mut rolled_back = steady();
+    rolled_back.destinations[0].rolled_back = true;
+    rolled_back.content_confirmed = 1_200;
+    rolled_back.waiting = waiting(&[(wire::WaitReason::Refused, 79)]);
+    let line = lined(&rolled_back, false);
+    assert!(line.waiting.is_empty(), "{:?}", line.waiting);
+    assert_eq!(line.status, "Home laptop has an older backup");
+}
+
 /// A PAIRED GATEWAY WHOSE TOKEN THIS PHONE LACKS (an upgrade) must be able to pair again: the page's one
 /// action is the pairing route, and "Back up now", which would do nothing, is not offered.
 #[test]

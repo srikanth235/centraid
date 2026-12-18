@@ -547,8 +547,16 @@ pub fn grouped(value: u64) -> String {
 /// One row per reason that holds items, in the order of [`REASONS`].
 #[must_use]
 pub fn waiting_rows(locale: Locale, reading: &Reading) -> Vec<wire::BackupWaitingRow> {
+    let rolled_back = problem_device(reading).is_some_and(|d| d.footing() == Footing::RolledBack);
     REASONS
         .iter()
+        .filter(|reason| {
+            !(rolled_back
+                && matches!(
+                    reason,
+                    wire::WaitReason::Refused | wire::WaitReason::RefusedOther
+                ))
+        })
         .filter_map(|reason| {
             let count = photos_waiting(reading, *reason);
             (count > 0).then(|| wire::BackupWaitingRow {
