@@ -1180,7 +1180,7 @@ struct RoomRowBlock: View {
                 Rectangle()
                     .fill(Surface.line)
                     .frame(height: CentraidGeometry.hairline)
-                    .padding(.leading, inCard == .no ? inset : 0)
+                    .padding(.horizontal, inCard == .no ? inset : 0)
             }
         }
         .contentShape(Rectangle())

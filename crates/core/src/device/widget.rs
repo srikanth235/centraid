@@ -10,6 +10,9 @@ use centraid_vault::rusqlite::Connection;
 use centraid_vault::time::zone::FireZone;
 use serde_json::{Value, json};
 
+use centraid_domain::apps::calendar;
+use centraid_domain::read::{Args, door::run_on};
+
 use super::open_url;
 use crate::error::{CoreError, Result};
 
@@ -113,6 +116,7 @@ pub fn today(
             "time": words.time(wall.as_deref(), twelve),
             "all_day": wall.is_none(),
             "at_ms": at_ms,
+            "place": (*kind == "event").then(|| place_of(connection, &item.id)).flatten(),
         })
     };
     Ok(json!({
@@ -132,6 +136,15 @@ pub fn today(
         "quick_add_url": open_url::link_owned("task", "new", owner_vault_id),
         "tomorrow": tomorrow.iter().map(line).collect::<Vec<_>>(),
     }))
+}
+
+fn place_of(connection: &Connection, id: &str) -> Option<String> {
+    run_on(connection, &calendar::BY_ID, &Args::new().text("id", id))
+        .ok()?
+        .rows
+        .into_iter()
+        .next()?
+        .location
 }
 
 struct Line {
@@ -335,7 +348,6 @@ pub fn health(
     words: &dyn Words,
 ) -> Result<Value> {
     use centraid_domain::apps::{entity, health as health_reads};
-    use centraid_domain::read::{Args, door::run_on};
 
     let zone = FireZone::named(zone_name)
         .or_else(|_| FireZone::named("UTC"))

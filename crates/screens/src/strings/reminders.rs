@@ -64,6 +64,11 @@ catalog! {
     plain capture_date = ("Date", "Date");
     plain capture_tag = ("Tag", "Tag");
     plain capture_star = ("Star", "Star");
+    plain capture_link = ("Link", "Link");
+    plain capture_photo = ("Photo", "Photo");
+    plain capture_photo_one = ("1 photo", "1 photo");
+    plain capture_photo_remove = ("Remove photo", "Remove photo");
+    plain capture_link_kicker = ("Link · {kind}", "Link · {kind}");
     plain capture_next_week = ("Next week", "Next week");
     plain completed_clear_short = ("Clear", "Clear");
     plain quick_add_understood = ("{when} · understood from “{typed}”", "{when} · understood from “{typed}”");

@@ -1203,7 +1203,7 @@ impl RoomScreen for SmartListPage {
             .build()
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         if let Some(id) = tag.strip_prefix("task:snooze:") {
             return snooze_task(e, id);
         }
@@ -1211,7 +1211,7 @@ impl RoomScreen for SmartListPage {
             return Outcome::default();
         }
         if let Some(landing) = self.landing()
-            && let Some(outcome) = capture_on(&mut self.capturing, e, tag, landing)
+            && let Some(outcome) = capture_on(&mut self.capturing, e, tag, input, landing)
         {
             return outcome;
         }
@@ -1327,11 +1327,11 @@ impl RoomScreen for InboxList {
             .build()
     }
 
-    fn on(&mut self, e: &mut Event<'_>, tag: &str, _input: &Input) -> Outcome {
+    fn on(&mut self, e: &mut Event<'_>, tag: &str, input: &Input) -> Outcome {
         if let Some(id) = tag.strip_prefix("task:snooze:") {
             return snooze_task(e, id);
         }
-        if let Some(outcome) = capture_on(&mut self.capturing, e, tag, Landing::Inbox) {
+        if let Some(outcome) = capture_on(&mut self.capturing, e, tag, input, Landing::Inbox) {
             return outcome;
         }
         if tag.starts_with("next:") {
@@ -1491,12 +1491,17 @@ fn capture_on(
     open: &mut bool,
     e: &mut Event<'_>,
     tag: &str,
+    input: &Input,
     landing: Landing<'_>,
 ) -> Option<Outcome> {
-    if let Some(outcome) = staged::on(e, tag).or_else(|| staged::pick_hash(e, tag)) {
+    if let Some(outcome) = staged::on(e, tag)
+        .or_else(|| staged::pick_hash(e, tag))
+        .or_else(|| staged::photo_picked(e, tag, input))
+    {
         return Some(outcome);
     }
     if super::mention::pick(&mut e.ui.fields, QUICK, tag).is_some() {
+        staged::link_picked(e, tag);
         return Some(Outcome::default());
     }
     let added = |e: &mut Event<'_>| match capture_add(e, landing) {
@@ -1834,14 +1839,16 @@ impl RoomScreen for TaskListDetail {
             content.push(completed.into_block());
         }
 
-        let mut items = vec![super::more::row(
+        let mut new_section = super::more::row(
             &mut b.sel,
             "menu/new-section",
             &words::menu_new_section(EN),
             &words::menu_new_section_meta(EN),
             "Rows",
             Handler::Open(format!("reminders/list/{}/sections/new", self.id)),
-        )];
+        );
+        new_section.chevron = false;
+        let mut items = vec![new_section];
         let mut show_item = super::more::row(
             &mut b.sel,
             "menu/show-completed",
@@ -1856,14 +1863,16 @@ impl RoomScreen for TaskListDetail {
         );
         show_item.chevron = false;
         items.push(show_item);
-        items.push(super::more::row(
+        let mut edit = super::more::row(
             &mut b.sel,
             "menu/edit-list",
             &words::edit_list(EN),
             &words::edit_list_meta(EN),
             "Pencil",
             Handler::Open(format!("reminders/list/{}/style", self.id)),
-        ));
+        );
+        edit.chevron = false;
+        items.push(edit);
         if !self.done_ids.is_empty() {
             let mut clear = super::more::row(
                 &mut b.sel,
@@ -1927,7 +1936,7 @@ impl RoomScreen for TaskListDetail {
         if let Some(outcome) = super::organize::tag_on(e, std::slice::from_ref(&id), tag) {
             return outcome;
         }
-        if let Some(outcome) = capture_on(&mut self.capturing, e, tag, Landing::Under(&id)) {
+        if let Some(outcome) = capture_on(&mut self.capturing, e, tag, input, Landing::Under(&id)) {
             return outcome;
         }
         match tag {
@@ -3154,20 +3163,26 @@ impl RoomScreen for TaskDetailRoom {
         } else {
             ("Check", words::action_done(EN))
         };
-        // The page opens from Today, a list, search or Home, and Rust is not told which, so the
+        // The sheet opens from Today, a list, search or Home, and Rust is not told which, so the
         // back key names no parent rather than a wrong one.
-        room(wire::RoomKind::PushedPage, &self.key())
+        let android = b.door.platform() == "android";
+        let (done_role, done_icon) = if android {
+            (wire::RoomKeyRole::Verb, "")
+        } else {
+            (wire::RoomKeyRole::Add, done_icon)
+        };
+        room(wire::RoomKind::Sheet, &self.key())
             .title(&words::section_details(EN))
             .back(&mut b.sel, "")
+            .menu_key(&mut b.sel, "key/menu", &shared::kit_details(EN), page_menu)
             .key(
                 &mut b.sel,
                 "key/done",
-                wire::RoomKeyRole::Add,
+                done_role,
                 done_icon,
                 &done_label,
                 Handler::Act(done_act),
             )
-            .menu_key(&mut b.sel, "key/menu", &shared::kit_details(EN), page_menu)
             .ready(content)
             .build()
     }
@@ -3180,7 +3195,7 @@ impl RoomScreen for TaskDetailRoom {
             return snooze_task(e, &self.id);
         }
         let id = self.id.clone();
-        if let Some(outcome) = capture_on(&mut self.capturing, e, tag, Landing::Under(&id)) {
+        if let Some(outcome) = capture_on(&mut self.capturing, e, tag, input, Landing::Under(&id)) {
             return outcome;
         }
         if let Some(outcome) = super::link_picker::handle_unlink(e, tag, &self.id) {

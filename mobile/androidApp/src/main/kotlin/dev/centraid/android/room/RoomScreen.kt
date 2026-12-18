@@ -746,6 +746,14 @@ internal fun RoomSheetBody(
         val dismissSelector = room.header_?.back?.selector_id.orEmpty()
         if (sheetSave != null) {
             RoomSheetHeader(title, sheetSave, dismissSelector, onTap)
+        } else if (dismissSelector.isNotEmpty() && !room.header_?.keys.isNullOrEmpty()) {
+            RoomKeyedSheetHeader(
+                room.header_?.title.orEmpty(),
+                room.header_?.back?.label.orEmpty(),
+                dismissSelector,
+                room.header_?.keys.orEmpty(),
+                onTap,
+            )
         } else if (title.isNotEmpty() && dismissSelector.isNotEmpty()) {
             RoomSheetHeader(
                 title,
@@ -971,7 +979,7 @@ private fun RoomActionBarSlot(bar: RoomActionBar, onTap: (String) -> Unit) {
 }
 
 @Composable
-private fun RoomKeyButton(key: RoomKey, onTap: (String) -> Unit) {
+internal fun RoomKeyButton(key: RoomKey, onTap: (String) -> Unit) {
     var menuOpen by remember { mutableStateOf(false) }
     val ink = appAccent("")
     val overMedia = LocalOverMedia.current

@@ -924,10 +924,11 @@ impl Rooms {
         let first_page = stack
             .last()
             .filter(|entry| {
-                entry
-                    .last
-                    .as_ref()
-                    .is_some_and(|room| room.kind() == wire::RoomKind::PushedPage)
+                entry.last.as_ref().is_some_and(|room| {
+                    room.kind() == wire::RoomKind::PushedPage
+                        || (room.kind() == wire::RoomKind::Sheet
+                            && entry.screen.key().starts_with("reminders/task/"))
+                })
             })
             .and_then(|entry| app_first_page(&entry.screen.key()))
             .filter(|first| self.registry.make(first).is_some());

@@ -185,6 +185,11 @@ public object CentraidCatalog {
             NativeIconPath(d = "M5 4h14a2 2 0 0 1 2 2v13a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a2 2 0 0 1 2-2z", filled = false, evenOdd = false),
             NativeIconPath(d = "M3 9h18", filled = false, evenOdd = false),
         ),
+        "CalendarGrid" to listOf(
+            NativeIconPath(d = "M6 5h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3z", filled = false, evenOdd = false),
+            NativeIconPath(d = "M3 10h18", filled = false, evenOdd = false),
+            NativeIconPath(d = "M8 13h.01M12 13h.01M16 13h.01M8 17h.01M12 17h.01", filled = false, evenOdd = false),
+        ),
         "CalendarPlus" to listOf(
             NativeIconPath(d = "M5 4h14a2 2 0 0 1 2 2v13a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a2 2 0 0 1 2-2z", filled = false, evenOdd = false),
             NativeIconPath(d = "M3 9h18M12 12v6M9 15h6", filled = false, evenOdd = false),
@@ -705,6 +710,10 @@ public object CentraidCatalog {
         "Wifi" to listOf(
             NativeIconPath(d = "M5 12.5a10 10 0 0 1 14 0M2 8.5a15 15 0 0 1 20 0M8.5 16.5a5 5 0 0 1 7 0", filled = false, evenOdd = false),
             NativeIconPath(d = "M12 20a1 1 0 1 0 0-2 1 1 0 0 0 0 2z", filled = true, evenOdd = false),
+        ),
+        "Window" to listOf(
+            NativeIconPath(d = "M6 5h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3z", filled = false, evenOdd = false),
+            NativeIconPath(d = "M3 10h18", filled = false, evenOdd = false),
         ),
         "X" to listOf(
             NativeIconPath(d = "M6 6l12 12M18 6L6 18", filled = false, evenOdd = false),

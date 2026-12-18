@@ -6046,20 +6046,8 @@ impl RoomScreen for ImportIcsRoom {
         if let Some(err) = &self.error {
             field = field.error(err);
         }
-        let dirty = !b.ui.fields.value("ics").unwrap_or("").trim().is_empty();
-        let save_spec = form::explicit(
-            &mut b.sel,
-            Explicit {
-                save_label: &words::action_import(EN),
-                save: Handler::Tag("form:save".to_owned()),
-                cancel_label: &shared::kit_cancel(EN),
-                cancel: Handler::Tag("form:cancel".to_owned()),
-                save_enabled: true,
-                dirty,
-                drafted: false,
-            },
-        );
-        let form_block = form::form(vec![field.build()], Vec::new(), Save::Explicit(save_spec));
+        let filled = !b.ui.fields.value("ics").unwrap_or("").trim().is_empty();
+        let form_block = form::form(vec![field.build()], Vec::new(), Save::None);
         let choose_file = blocks::action_stack(vec![blocks::action(
             &mut b.sel,
             "ics/choose-file",
@@ -6067,9 +6055,19 @@ impl RoomScreen for ImportIcsRoom {
             "",
             Handler::Tag("ics:choose-file".to_owned()),
         )]);
+        let mut import = blocks::action(
+            &mut b.sel,
+            "ics/import",
+            &words::action_import(EN),
+            "",
+            Handler::Tag("form:save".to_owned()),
+        );
+        import.enabled = filled;
         room(wire::RoomKind::PushedPage, IMPORT_ICS)
             .title(&words::more_import_ics(EN))
+            .subtitle(&words::ics_subtitle(EN))
             .back(&mut b.sel, &words::app_title(EN))
+            .foot(import)
             .ready(vec![choose_file, form_block])
             .build()
     }
@@ -6123,7 +6121,6 @@ impl RoomScreen for ImportIcsRoom {
             }
         }
         match tag {
-            "form:cancel" => Outcome::pop(),
             "form:save" => {
                 let raw = e.ui.fields.value("ics").unwrap_or("").to_owned();
                 self.import_text(e, &raw)

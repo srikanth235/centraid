@@ -38,6 +38,7 @@ struct TodayGlanceSnapshot: Codable, Equatable, Sendable {
         var time: String?
         var allDay: Bool?
         var atMs: Int64?
+        var place: String?
 
         var id: String { "\(kind):\(url):\(text)" }
 

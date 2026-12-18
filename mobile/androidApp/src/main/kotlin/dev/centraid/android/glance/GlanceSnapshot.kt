@@ -17,6 +17,7 @@ internal data class GlanceLine(
     val time: String,
     val allDay: Boolean,
     val atMs: Long?,
+    val place: String = "",
 )
 
 internal data class GlanceSnapshot(
@@ -132,6 +133,7 @@ internal data class GlanceSnapshot(
                     time = row.optString("time"),
                     allDay = row.optBoolean("all_day"),
                     atMs = if (row.isNull("at_ms")) null else row.optLong("at_ms"),
+                    place = row.optString("place"),
                 )
             }
         }
