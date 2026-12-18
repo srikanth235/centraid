@@ -77,7 +77,7 @@ Regenerate the project after adding source files or protobuf definitions. XcodeG
 | iOS unit tests after building the simulator core | `CENTRAID_IOS_UNIT_ONLY=1 bash mobile/scripts/verify-ios.sh` |
 | iOS unit and UI tests with a demo vault | `bash mobile/scripts/verify-ios.sh` |
 
-The [iOS verification script](scripts/verify-ios.sh) creates a temporary simulator by default and saves logs and test results under `target/ios-verification/`. **The full UI run uninstalls and reinstalls the app.** Only set `CENTRAID_IOS_SIMULATOR` to an existing simulator if its app data is disposable.
+The [iOS verification script](scripts/verify-ios.sh) creates a temporary simulator for every run and saves logs and test results under `target/ios-verification/`. Set `CENTRAID_IOS_SIMULATOR` to an existing simulator’s name or UDID to use its device type and runtime. App installation, demo data and accessibility settings stay on the temporary simulator.
 
 The [PR workflow](../.github/workflows/gate.yml) selects native jobs by changed paths. The JVM tests exercise the Kotlin binding against a host library. Use native builds and device checks to verify rendering, permissions and background behavior.
 
