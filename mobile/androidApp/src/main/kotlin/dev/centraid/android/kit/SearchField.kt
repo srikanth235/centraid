@@ -268,9 +268,7 @@ public fun BandSearchField(
                     )
                 }
                 if (typed.isNotEmpty()) {
-                    IconKey("XCircle", KitWords.CLEAR_SEARCH, "$testTag-clear", bordered = false) {
-                        if (editor.edited("")) onTerm("")
-                    }
+                    SearchClearKey("$testTag-clear") { if (editor.edited("")) onTerm("") }
                 }
             }
             // THE WAY OUT: the key the band wore, as a close circle on the same tonal pill.
@@ -331,6 +329,27 @@ public fun SearchFoot(search: RoomSearch, testTag: String) {
                 testTag = "band-search",
                 onPress = search.onOpen,
             )
+        }
+    }
+}
+
+/** The clear key inside a search field: a grey disc with the page's cross, in a 48 dp target. */
+@Composable
+public fun SearchClearKey(testTag: String = "search-clear", onPress: () -> Unit) {
+    Box(
+        Modifier
+            .size(KitGeometry.HEADER_KEY)
+            .clip(CircleShape)
+            .clickable(onClick = onPress)
+            .testTag(testTag)
+            .clearAndSetSemantics {
+                contentDescription = KitWords.CLEAR_SEARCH
+                role = Role.Button
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(Modifier.size(20.dp).clip(CircleShape).background(Surface.meta), contentAlignment = Alignment.Center) {
+            CentraidIcon(iconKey = "X", tint = Surface.page, size = 10.dp)
         }
     }
 }

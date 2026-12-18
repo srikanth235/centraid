@@ -44,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
@@ -568,13 +569,26 @@ internal fun RoomSectionBlock(
                     KitText(section.count_label, rung, Surface.meta, tailModifier.padding(start = if (stacked) 0.dp else 8.dp))
                 }
                 listOfNotNull(section.trailing, section.trailing_after).forEach { trailing ->
-                    KitLink(
-                        label = trailing.label,
-                        onClick = { onTap(trailing.selector_id) },
-                        dense = true,
-                        enabled = trailing.enabled,
-                        modifier = Modifier.testTag(trailing.selector_id.ifEmpty { "section-trailing" }),
-                    )
+                    if (section.hue_key.isNotEmpty()) {
+                        KitText(
+                            trailing.label,
+                            KitType.Meta,
+                            Surface.meta,
+                            Modifier
+                                .heightIn(min = KitGeometry.ROW_MIN)
+                                .clickable(enabled = trailing.enabled, role = Role.Button) { onTap(trailing.selector_id) }
+                                .wrapContentHeight(Alignment.CenterVertically)
+                                .testTag(trailing.selector_id.ifEmpty { "section-trailing" }),
+                        )
+                    } else {
+                        KitLink(
+                            label = trailing.label,
+                            onClick = { onTap(trailing.selector_id) },
+                            dense = true,
+                            enabled = trailing.enabled,
+                            modifier = Modifier.testTag(trailing.selector_id.ifEmpty { "section-trailing" }),
+                        )
+                    }
                 }
             }
             if (stacked) {
@@ -604,14 +618,21 @@ internal fun RoomSectionBlock(
         if (allRows) {
             val rows = rowBlocks.mapNotNull { it.row }
             val inboxRows = section.selector_id == "section/inbox"
+            val flatRows = inboxRows || section.hue_key.isNotEmpty()
             val closed = addRow == null && tailTags == null
             CompositionLocalProvider(LocalBoxGutter provides 0.dp) {
             Column(Modifier.fillMaxWidth()) {
-                ReorderRows(rows, onChange, rowSpacing = if (inboxRows) 0.dp else GROUP_GAP) { index, lift ->
+                ReorderRows(rows, onChange, rowSpacing = if (flatRows) 0.dp else GROUP_GAP) { index, lift ->
                     if (rows[index].box_hue.isNotEmpty()) {
                         RoomRowBlock(row = rows[index], onTap = onTap, hairline = false, lift = lift)
-                    } else if (inboxRows) {
-                        RoomRowBlock(row = rows[index], onTap = onTap, hairline = index < rows.lastIndex || addRow != null, lift = lift)
+                    } else if (flatRows) {
+                        RoomRowBlock(
+                            row = rows[index],
+                            onTap = onTap,
+                            modifier = if (inboxRows) Modifier else Modifier.bleedPageMargin(),
+                            hairline = index < rows.lastIndex || addRow != null,
+                            lift = lift,
+                        )
                     } else GroupedRow(first = index == 0, last = index == rows.lastIndex && closed) {
                         RoomRowBlock(row = rows[index], onTap = onTap, hairline = false, lift = lift)
                     }
@@ -668,6 +689,12 @@ internal val LocalOnPlainPage = compositionLocalOf { true }
 
 /** The side margin of a boxed row: none inside a section, which already stands at the gutter. */
 private val LocalBoxGutter = compositionLocalOf { KitGeometry.GUTTER }
+
+private fun Modifier.bleedPageMargin(): Modifier = layout { measurable, constraints ->
+    val margin = KitGeometry.GUTTER.roundToPx()
+    val placeable = measurable.measure(constraints.copy(maxWidth = constraints.maxWidth + margin, minWidth = constraints.maxWidth + margin))
+    layout(constraints.maxWidth, placeable.height) { placeable.place(-margin, 0) }
+}
 
 @Composable
 internal fun RoomGroupedItems(items: List<RoomRow>, onTap: (String) -> Unit, modifier: Modifier = Modifier) {
@@ -2280,7 +2307,7 @@ internal fun RoomMenuBlock(
             if (section.heading.isNotEmpty()) {
                 KitText(
                     section.heading,
-                    KitType.Group,
+                    KitType.Meta,
                     Surface.meta,
                     Modifier.padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp).semantics { heading() },
                 )
@@ -2294,6 +2321,7 @@ internal fun RoomMenuBlock(
                     chevron = item.chevron || item.submenu.isNotEmpty(),
                     destructive = item.destructive,
                     selected = item.checked,
+                    tickFirst = section.items.any { it.checked },
                     enabled = item.enabled,
                     divider = index < section.items.lastIndex,
                     testTag = item.selector_id.ifEmpty { "menu-item-$index" },

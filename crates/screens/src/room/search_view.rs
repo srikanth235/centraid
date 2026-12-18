@@ -324,9 +324,20 @@ pub(super) fn result_row(
     } else {
         blocks::glyph_mark(kind_icon(&target.entity), app)
     };
+    let source_name = if target.source.is_empty() {
+        summary
+            .get("context")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|context| context.lines().next())
+            .unwrap_or_default()
+    } else {
+        target.source.as_str()
+    };
+    let names_source = !source_name.trim().is_empty()
+        && target.snippet.trim().to_lowercase() == source_name.trim().to_lowercase();
     let mut row = blocks::row(sel, id, &target.title, action)
         .meta(&meta.join(" · "))
-        .snippet(&target.snippet)
+        .snippet(if names_source { "" } else { &target.snippet })
         .mark(mark)
         .build();
     row.chevron = target.entity == "workout";
@@ -367,6 +378,7 @@ pub(super) fn result_row(
     row.snippet_highlights = target
         .snippet_highlights
         .iter()
+        .filter(|_| !names_source)
         .map(|r| wire::RoomHighlight {
             start: r.start,
             length: r.length,
@@ -397,17 +409,21 @@ pub fn everywhere(sel: &mut Sel, ui: &Ui) -> Vec<wire::RoomBlock> {
         .iter()
         .take(3)
         .map(|t| {
-            blocks::block(wire::room_block::Kind::Row(Box::new(result_row(
+            let mut row = result_row(
                 sel,
                 t,
                 &format!("search/top/{}", t.id),
                 Handler::OpenSearchResult(target_route(t)),
-            ))))
+            );
+            row.mark = None;
+            blocks::block(wire::room_block::Kind::Row(Box::new(row)))
         })
         .collect::<Vec<_>>();
     if !top.is_empty() {
         out.push(
             blocks::section(sel, "search/top", &shared::search_top_hit(EN))
+                .style(wire::RoomSectionStyle::Title)
+                .hue("top")
                 .blocks(top)
                 .into_block(),
         );

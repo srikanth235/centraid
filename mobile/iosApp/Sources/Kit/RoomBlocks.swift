@@ -785,13 +785,26 @@ struct RoomSectionBlock: View {
                             .foregroundStyle(Surface.meta)
                     }
                     if section.hasTrailing, !section.trailing.label.isEmpty {
-                        KitLink(
-                            label: section.trailing.label,
-                            dense: true,
-                            identifier: section.trailing.selectorID,
-                            action: { callbacks.tap(section.trailing.selectorID) }
-                        )
-                        .disabled(!section.trailing.enabled)
+                        if section.hueKey.isEmpty {
+                            KitLink(
+                                label: section.trailing.label,
+                                dense: true,
+                                identifier: section.trailing.selectorID,
+                                action: { callbacks.tap(section.trailing.selectorID) }
+                            )
+                            .disabled(!section.trailing.enabled)
+                        } else {
+                            Button { callbacks.tap(section.trailing.selectorID) } label: {
+                                Text(section.trailing.label)
+                                    .kitType(.meta)
+                                    .foregroundStyle(Surface.meta)
+                                    .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier(section.trailing.selectorID)
+                            .disabled(!section.trailing.enabled)
+                        }
                     }
                     if section.hasTrailingAfter {
                         KitLink(
@@ -2640,7 +2653,7 @@ struct RoomMenuBlock: View {
                 VStack(alignment: .leading, spacing: 0) {
                     if !section.heading.isEmpty {
                         Text(section.heading)
-                            .kitType(.group)
+                            .kitType(.meta)
                             .foregroundStyle(Surface.meta)
                             .padding(.horizontal, CentraidGeometry.pageMargin)
                             .padding(.bottom, 4)
@@ -2679,6 +2692,7 @@ struct RoomMenuBlock: View {
                                     value: item.value,
                                     destructive: item.destructive,
                                     selected: item.checked,
+                                    tickFirst: section.items.contains(where: \.checked),
                                     chevron: item.chevron,
                                     identifier: item.selectorID,
                                     onTap: { onTap(item.selectorID) }
