@@ -6,6 +6,7 @@ The wall protects access to the item. Sealing protects individual values whereve
 
 - The phone supplies biometrics with passcode fallback. No separate password. Only a real rejection counts as failed. Show failure count and time. Cancel a pending check on departure and ignore late replies. Shield the open surface from capture.
 - While locked, read nothing inside Locker. Wipe keys, revealed values and drafts on relock. By default lock on leaving the foreground. An optional one-minute grace period retains only the key. Always drop reveals and pending checks immediately. Keep the five-minute idle lock (2026-12-02, #1219).
+- The lock screen shows the padlock, not the four-room mark, and unlocking plays no courtyard motion (owner, 2026-12-18, #1301).
 - The recovery key lets the phone derive the Locker key in memory. No plaintext on disk or in logs, indexes, previews, notifications, model input or gateway storage. Previous values remain sealed, masked and restorable. Reveal from history requires the same owner check. A one-time-code seed can be revealed for transfer. Passkey keys cannot be revealed, copied or exported (#1214, 2026-11-26).
 - Ordinary attachments stay visible in Docs or Photos and can be indexed. Explain this and offer a sealed file. Capturing inside Locker creates a sealed file. It has no derivative, always travels in sealed backup and is never freed from the phone.
 

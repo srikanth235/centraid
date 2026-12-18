@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -2162,6 +2163,7 @@ internal fun RoomTrashBlock(
     onTap: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val largest = rememberLargestText()
     Column(
         modifier
             .fillMaxWidth()
@@ -2178,20 +2180,7 @@ internal fun RoomTrashBlock(
         if (trash.rows.isNotEmpty()) {
             Column(Modifier.fillMaxWidth().kitCard()) {
                 trash.rows.forEachIndexed { index, row ->
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = KitGeometry.ROW_MIN)
-                            .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp)
-                            .testTag(row.selector_id.ifEmpty { "trash-row-$index" }),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        row.mark?.let { RoomMarkView(it, onTap, size = 30.dp) }
-                        Column(Modifier.weight(1f)) {
-                            KitText(row.title, KitType.Row, Surface.ink, maxLines = 2)
-                            if (row.meta.isNotEmpty()) MetaLine(listOf(row.meta))
-                        }
+                    val actions: @Composable RowScope.() -> Unit = {
                         if (row.restore_selector_id.isNotEmpty()) {
                             KitLink(
                                 label = KitWords.TRASH_RESTORE,
@@ -2209,6 +2198,35 @@ internal fun RoomTrashBlock(
                             ) {
                                 onTap(row.purge_selector_id)
                             }
+                        }
+                    }
+                    val words: @Composable ColumnScope.() -> Unit = {
+                        KitText(row.title, KitType.Row, Surface.ink, maxLines = if (largest) Int.MAX_VALUE else 2)
+                        if (row.meta.isNotEmpty()) MetaLine(listOf(row.meta))
+                    }
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = KitGeometry.ROW_MIN)
+                            .padding(start = 14.dp, end = 6.dp, top = 10.dp, bottom = 10.dp)
+                            .testTag(row.selector_id.ifEmpty { "trash-row-$index" }),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            row.mark?.let { RoomMarkView(it, onTap, size = 30.dp) }
+                            Column(Modifier.weight(1f), content = words)
+                            if (!largest) actions()
+                        }
+                        if (largest) {
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
+                                content = actions,
+                            )
                         }
                     }
                     if (index < trash.rows.lastIndex) RoomHairline()

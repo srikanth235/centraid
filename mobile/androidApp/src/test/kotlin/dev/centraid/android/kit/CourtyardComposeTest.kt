@@ -29,10 +29,9 @@ class CourtyardComposeTest {
                 CourtyardMarkView(CourtyardMark(lit = CourtyardRooms.A, coming = CourtyardRooms.B), Modifier.testTag("mark"), fillIn = true, description = "One of four rooms ready")
                 CourtyardMarkView(CourtyardMark(bar = true, lit = CourtyardRooms.D), Modifier.testTag("bar"))
                 CourtyardLoader(Modifier.testTag("loader"), description = "Loading")
-                DoorsOpenMark(opens = 0, modifier = Modifier.testTag("doors"))
             }
         }
-        for (tag in listOf("mark", "bar", "loader", "doors")) rule.onNodeWithTag(tag).assertIsDisplayed()
+        for (tag in listOf("mark", "bar", "loader")) rule.onNodeWithTag(tag).assertIsDisplayed()
     }
 
     @Test

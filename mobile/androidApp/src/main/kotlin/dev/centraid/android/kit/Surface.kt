@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.testTag
@@ -264,7 +265,15 @@ public fun KitPillButton(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             val ink = if (enabled) appAccent("").onFill else Surface.meta
             if (iconKey.isNotEmpty()) CentraidIcon(iconKey, tint = ink, size = 16.dp)
-            Text(label, style = kitTextStyle(KitType.Key), color = ink, maxLines = 1)
+            val largest = rememberLargestText()
+            Text(
+                label,
+                style = kitTextStyle(KitType.Key),
+                color = ink,
+                maxLines = if (largest) Int.MAX_VALUE else 1,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f, fill = false).padding(vertical = if (largest) 10.dp else 0.dp),
+            )
         }
     }
 }
