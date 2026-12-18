@@ -4,7 +4,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.animation.core.Animatable
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -42,6 +44,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -82,6 +87,26 @@ public class RowLift(val onDrag: (Float) -> Unit, val onDrop: () -> Unit)
 
 private val ACTION_WIDTH = 76.dp
 private const val FULL_SWIPE = 0.6f
+private const val OPEN_AT = 0.3f
+private const val FLING = 600f
+
+private class RowOffset(private val scope: CoroutineScope) {
+    var value by mutableFloatStateOf(0f)
+        private set
+    private var settle: Job? = null
+
+    fun dragTo(target: Float) {
+        settle?.cancel()
+        value = target
+    }
+
+    fun settleTo(target: Float, spec: AnimationSpec<Float>) {
+        settle?.cancel()
+        settle = scope.launch {
+            animate(value, target, animationSpec = spec) { next, _ -> value = next }
+        }
+    }
+}
 
 /** The ground a row slides over: white in a card, tonal in Android's grouped lists. */
 public val LocalRowGround: androidx.compose.runtime.ProvidableCompositionLocal<Color?> =
@@ -111,12 +136,12 @@ public fun KitSwipeRow(
     val swipeActions = actions.filterNot { it.menuOnly }
     val density = LocalDensity.current
     val reveal = with(density) { (ACTION_WIDTH * swipeActions.size).toPx() }
-    val offset = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val offset = remember { RowOffset(scope) }
     var width by remember { mutableIntStateOf(0) }
     val full = swipeActions.lastOrNull { it.fullSwipe }
     // THE SETTLE under a finger lifted or a row tapped shut: a spring, or a snap with animations off.
     val settle = motion(spring<Float>())
-    val scope = rememberCoroutineScope()
     var menu by remember { mutableStateOf(false) }
     val graphite = appAccent("locker").fill
     Box(modifier.onSizeChanged { width = it.width }) {
@@ -135,7 +160,7 @@ public fun KitSwipeRow(
                         .clipToBounds()
                         .background(fill)
                         .clickable {
-                            scope.launch { offset.animateTo(0f, settle) }
+                            offset.settleTo(0f, settle)
                             action.onPress()
                         }
                         .testTag("row-action-${action.id}")
@@ -166,14 +191,15 @@ public fun KitSwipeRow(
                     enabled = swipeActions.isNotEmpty(),
                     state = rememberDraggableState { delta ->
                         val limit = if (full == null) reveal else maxOf(reveal, width.toFloat())
-                        scope.launch { offset.snapTo((offset.value + delta).coerceIn(-limit, 0f)) }
+                        offset.dragTo((offset.value + delta).coerceIn(-limit, 0f))
                     },
-                    onDragStopped = {
+                    onDragStopped = { velocity ->
                         if (full != null && width > 0 && offset.value < -maxOf(width * FULL_SWIPE, reveal)) {
-                            scope.launch { offset.animateTo(0f, settle) }
+                            offset.settleTo(0f, settle)
                             full.onPress()
                         } else {
-                            scope.launch { offset.animateTo(if (offset.value < -reveal / 2) -reveal else 0f, settle) }
+                            val opens = if (abs(velocity) > FLING) velocity < 0f else offset.value < -reveal * OPEN_AT
+                            offset.settleTo(if (opens) -reveal else 0f, settle)
                         }
                     },
                 )
@@ -181,14 +207,14 @@ public fun KitSwipeRow(
                     if (lift == null) {
                         Modifier.combinedClickable(
                             onClick = {
-                                if (offset.value != 0f) scope.launch { offset.animateTo(0f, settle) } else onTap?.invoke()
+                                if (offset.value != 0f) offset.settleTo(0f, settle) else onTap?.invoke()
                             },
                             onLongClick = if (menuOnLongPress) ({ menu = true }) else null,
                         )
                     } else {
                         Modifier
                             .clickable {
-                                if (offset.value != 0f) scope.launch { offset.animateTo(0f, settle) } else onTap?.invoke()
+                                if (offset.value != 0f) offset.settleTo(0f, settle) else onTap?.invoke()
                             }
                             .pointerInput(lift) {
                                 var moved = 0f
