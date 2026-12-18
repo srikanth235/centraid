@@ -58,7 +58,10 @@ final class SecretReadTests: XCTestCase {
         XCTAssertEqual(present.value, value)
     }
 
-    func testSuccessWithoutDataIsNotAValidRead() {
-        XCTAssertFalse(SecretStores.answerForRead(status: errSecSuccess, data: nil).ok)
+    func testASecretMustContainValidText() {
+        let invalid: [Data?] = [nil, Data(), Data([0xff])]
+        for value in invalid {
+            XCTAssertFalse(SecretStores.answerForRead(status: errSecSuccess, data: value).ok)
+        }
     }
 }

@@ -21,8 +21,8 @@ import dev.centraid.android.kit.ContentImage
 import dev.centraid.android.kit.KitText
 import dev.centraid.android.kit.KitType
 import dev.centraid.android.kit.Surface
+import dev.centraid.android.kit.effectAttempt
 import java.io.File
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -60,7 +60,7 @@ internal suspend fun loadDocPreview(
     cache: File,
     resolve: suspend (String) -> String?,
 ): DocPreview? {
-    val result = try {
+    val result = effectAttempt {
         val path = resolve(hash)
         if (path == null) null else withContext(Dispatchers.IO) {
             when {
@@ -74,13 +74,9 @@ internal suspend fun loadDocPreview(
                 else -> null
             }
         }
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: Exception) {
-        null
     }
     currentCoroutineContext().ensureActive()
-    return result
+    return result.getOrNull()
 }
 
 private fun firstPdfPage(source: File, target: File): String? {

@@ -51,8 +51,14 @@ enum SecretStores {
     private enum Store { case device, synced }
 
     private static func perform(_ op: Centraid_Core_V1_SecretOp) -> Centraid_Core_V1_SecretAnswer {
-        let store: Store = op.store == .synced ? .synced : .device
         var answer = Centraid_Core_V1_SecretAnswer()
+        guard op.op == .list || !op.key.allSatisfy(\.isWhitespace) else { return answer }
+        let store: Store
+        switch op.store {
+        case .device: store = .device
+        case .synced: store = .synced
+        default: return answer
+        }
         switch op.op {
         case .get:
             answer = readAnswer(store, key: op.key)
@@ -107,12 +113,15 @@ enum SecretStores {
         return answerForRead(status: status, data: found as? Data)
     }
 
-    /// Only an absent item means missing; locked, refused or malformed replies remain failures.
+    private static func validValue(_ data: Data) -> Bool {
+        !data.isEmpty && String(data: data, encoding: .utf8) != nil
+    }
+
     static func answerForRead(status: OSStatus, data: Data?) -> Centraid_Core_V1_SecretAnswer {
         var answer = Centraid_Core_V1_SecretAnswer()
         if status == errSecItemNotFound {
             answer.ok = true
-        } else if status == errSecSuccess, let data {
+        } else if status == errSecSuccess, let data, validValue(data) {
             answer.ok = true
             answer.found = true
             answer.value = data
@@ -121,6 +130,7 @@ enum SecretStores {
     }
 
     private static func write(_ store: Store, key: String, value: Data) -> Bool {
+        guard validValue(value) else { return false }
         let access = store == .synced ? kSecAttrAccessibleAfterFirstUnlock : kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         return upsert(query(store, key: key), value: value, access: access) == errSecSuccess
     }
@@ -170,8 +180,8 @@ enum SecretStores {
                   account.hasPrefix(strip) else { return answer }
             let key = String(account.dropFirst(strip.count))
             guard key.hasPrefix(prefix) else { continue }
-            guard !key.isEmpty, let value = item[kSecValueData as String] as? Data,
-                  !value.isEmpty, String(data: value, encoding: .utf8) != nil else { return answer }
+            guard !key.allSatisfy(\.isWhitespace), let value = item[kSecValueData as String] as? Data,
+                  validValue(value) else { return answer }
             var entry = Centraid_Core_V1_SecretEntry()
             entry.key = key
             entry.value = value

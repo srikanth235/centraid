@@ -467,6 +467,44 @@ fn a_refused_claim_or_a_backup_this_phone_would_not_accept_is_its_own_outcome_an
 }
 
 #[test]
+fn an_unreadable_store_cannot_authorize_rekey_or_restore() {
+    for refused in [wire::SecretStore::Synced, wire::SecretStore::Device] {
+        let mut phone = Phone::new();
+        let seed = phone.seed_of(&words_a());
+        phone.record_index("v-a", 0);
+        phone.keeper.set_indexed(1);
+        phone
+            .shell
+            .synced
+            .insert(secrets::SEED_KEY.to_owned(), seed.clone());
+        phone.shell.refuse_listing = Some(refused);
+        phone.answer = Some(answer(vec![at("/v/b/vault.db", 0, 0)]));
+        assert_eq!(
+            phone.rekey(words_b()),
+            Rekeyed::Refused(Refusal::StoreUnavailable)
+        );
+        assert_eq!(
+            phone.restore(words_b(), "code"),
+            Restored::Refused(Refusal::StoreUnavailable)
+        );
+        assert_eq!(
+            phone.held("code"),
+            Restored::Refused(Refusal::StoreUnavailable)
+        );
+        assert!(phone.log.is_empty());
+        assert!(phone.keeper.log().is_empty());
+        assert_eq!(phone.shell.synced.get(secrets::SEED_KEY), Some(&seed));
+
+        phone.shell.refuse_listing = None;
+        assert_eq!(
+            phone.rekey(words_b()),
+            Rekeyed::Refused(Refusal::DifferentWords)
+        );
+        assert_eq!(phone.rekey(words_a()), Rekeyed::Done(1));
+    }
+}
+
+#[test]
 fn different_words_never_replace_the_seed_this_phones_vaults_open_with() {
     let mut phone = Phone::new();
     assert_eq!(phone.kept(words_a()), None);

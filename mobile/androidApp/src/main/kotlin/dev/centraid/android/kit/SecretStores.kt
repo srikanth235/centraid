@@ -1,6 +1,7 @@
 package dev.centraid.android.kit
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import centraid.core.v1.SecretAnswer
@@ -65,124 +66,96 @@ internal object SecretStores {
      * (Block Store restores only in the device-setup flow).
      */
     suspend fun probe(context: Context): SyncedSecretsStatus {
-        val cloud = storeResult(false) {
+        val cloud = effectAttempt {
             Blockstore.getClient(context).isEndToEndEncryptionAvailable.await()
-        }
+        }.getOrDefault(false)
         return SyncedSecretsStatus(synchronizing = cloud, restores_after_setup = false)
     }
 
-    /** [bytes] as text, or null when they are not valid UTF-8. */
-    internal fun strictUtf8(bytes: ByteArray): String? = try {
-        Charsets.UTF_8.newDecoder()
-            .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
-            .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
-            .decode(java.nio.ByteBuffer.wrap(bytes)).toString()
-    } catch (error: java.nio.charset.CharacterCodingException) {
-        null
-    }
+    internal fun strictUtf8(bytes: ByteArray): String? =
+        effectAttempt { bytes.decodeToString(throwOnInvalidSequence = true) }.getOrNull()
 
     private suspend fun perform(context: Context, op: SecretOp): SecretAnswer {
-        val synced = op.store == SecretStore.SECRET_STORE_SYNCED
-        // A SET WHOSE BYTES ARE NOT UTF-8 IS REFUSED, NEVER REPLACED: the stores keep text, and a lossy
-        // decode would hand the core back a different secret than it stored.
-        val value = strictUtf8(op.value_.toByteArray()) ?: return SecretAnswer(ok = false)
+        val synced = when (op.store) {
+            SecretStore.SECRET_STORE_SYNCED -> true
+            SecretStore.SECRET_STORE_DEVICE -> false
+            else -> return SecretAnswer(ok = false)
+        }
+        if (op.op != SecretOp.Op.OP_LIST && op.key.isBlank()) return SecretAnswer(ok = false)
         return when (op.op) {
             SecretOp.Op.OP_GET -> secretReadAnswer {
-                if (synced) syncedGet(context, op.key) else deviceRead(context, op.key)
+                if (synced) syncedGet(context, op.key) else read(context, op.key)
             }
-            SecretOp.Op.OP_SET -> SecretAnswer(ok = storeResult(false) {
-                when {
-                    value.isEmpty() -> if (synced) syncedDelete(context, op.key) else deviceDelete(context, op.key)
-                    synced -> syncedSet(context, op.key, value) && syncedGet(context, op.key) == value
-                    else -> deviceSet(context, op.key, value)
+            SecretOp.Op.OP_SET, SecretOp.Op.OP_DELETE -> {
+                val value = if (op.op == SecretOp.Op.OP_DELETE) {
+                    ""
+                } else {
+                    strictUtf8(op.value_.toByteArray()) ?: return SecretAnswer(ok = false)
                 }
-            })
-            SecretOp.Op.OP_DELETE -> SecretAnswer(ok = storeResult(false) {
-                if (synced) syncedDelete(context, op.key) else deviceDelete(context, op.key)
-            })
+                val written = effectAttempt {
+                    when {
+                        !synced -> write(context, op.key, value)
+                        value.isEmpty() -> syncedDelete(context, op.key)
+                        else -> syncedSet(context, op.key, value) && syncedGet(context, op.key) == value
+                    }
+                }
+                SecretAnswer(ok = written.getOrDefault(false))
+            }
             SecretOp.Op.OP_LIST -> secretListAnswer {
                 if (synced) syncedList(context, op.key) else deviceList(context, op.key)
             }
-            else -> SecretAnswer()
+            else -> SecretAnswer(ok = false)
         }
     }
 
-    // ---- device -----------------------------------------------------------------
-
-    /**
-     * ONE DEVICE-STORE VALUE, for the shell's own keys and the generic `Keychain` effect: the same
-     * file, the same names, the same sealing as `SecretBatch`'s device store. An empty value deletes.
-     */
-    fun read(context: Context, key: String): String? = deviceGet(context, key)
-
-    /** Unlike [read], this preserves a storage/decryption failure for effect callers. */
-    fun readForEffect(context: Context, key: String): SecretRead = try {
-        SecretRead(value = deviceRead(context, key))
-    } catch (_: Exception) {
-        SecretRead(failed = true)
-    }
-
-    fun write(context: Context, key: String, value: String): Boolean =
-        if (value.isEmpty()) deviceDelete(context, key) else deviceSet(context, key, value)
-
-
     private fun preferences(context: Context) = context.getSharedPreferences(FILE_NAME, Context.MODE_PRIVATE)
 
-    private fun deviceGet(context: Context, key: String): String? = try {
-        deviceRead(context, key)
-    } catch (error: Exception) {
-        null
+    fun read(context: Context, key: String): String? = deviceMutations.exclusive {
+        val name = PREFIX + key
+        require(name != INDEX)
+        val sealed = preferences(context).getString(nameOf(name), null)
+        if (sealed == null) {
+            check(key !in indexNames(context))
+            null
+        } else {
+            open(name, sealed)
+        }
     }
 
-    private fun deviceRead(context: Context, key: String): String? = deviceMutations.exclusive {
+    fun write(context: Context, key: String, value: String): Boolean {
+        require(key.isNotBlank() && '\n' !in key && PREFIX + key != INDEX)
         val name = PREFIX + key
-        preferences(context).getString(nameOf(name), null)?.let { open(name, it) }
-    }
-
-    private fun deviceSet(context: Context, key: String, value: String): Boolean = try {
-        val name = PREFIX + key
-        val sealedValue = seal(name, value)
-        deviceMutations.change(
+        return deviceMutations.change(
             key = key,
-            present = true,
+            present = value.isNotEmpty(),
             readNames = { indexNames(context) },
             commit = { names ->
-                preferences(context).edit()
-                    .putString(nameOf(name), sealedValue)
-                    .putString(nameOf(INDEX), seal(INDEX, names.sorted().joinToString("\n")))
-                    .commit()
+                val edit = preferences(context).edit()
+                if (value.isEmpty()) edit.remove(nameOf(name))
+                else edit.putString(nameOf(name), seal(name, value))
+                edit.putString(nameOf(INDEX), seal(INDEX, names.sorted().joinToString("\n"))).commit()
             },
         )
-    } catch (error: Exception) {
-        false
-    }
-
-    private fun deviceDelete(context: Context, key: String): Boolean = try {
-        val name = PREFIX + key
-        deviceMutations.change(
-            key = key,
-            present = false,
-            readNames = { indexNames(context) },
-            commit = { names ->
-                preferences(context).edit()
-                    .remove(nameOf(name))
-                    .putString(nameOf(INDEX), seal(INDEX, names.sorted().joinToString("\n")))
-                    .commit()
-            },
-        )
-    } catch (error: Exception) {
-        false
     }
 
     private fun deviceList(context: Context, prefix: String): List<Pair<String, String>> = deviceMutations.exclusive {
         indexNames(context).filter { it.startsWith(prefix) }.map { key ->
-            key to checkNotNull(deviceRead(context, key))
+            key to checkNotNull(read(context, key))
         }
     }
 
-    private fun indexNames(context: Context): Set<String> =
-        preferences(context).getString(nameOf(INDEX), null)?.let { open(INDEX, it) }
-            ?.split('\n')?.filter { it.isNotEmpty() }?.toSet().orEmpty()
+    private fun indexNames(context: Context): Set<String> {
+        val prefs = preferences(context)
+        val stored = prefs.getString(nameOf(INDEX), null)
+        // A lost name key makes the index unreachable even when the sealed values remain.
+        if (stored == null) {
+            check(prefs.all.isEmpty())
+            return emptySet()
+        }
+        val names = open(INDEX, stored).split('\n').filter { it.isNotEmpty() }.toSet()
+        check(names.size + 1 == prefs.all.size)
+        return names
+    }
 
     /** Every value AES-GCM sealed to its name, every name an HMAC: both keys in the Keystore. */
     private val sealing = SealedEntries(
@@ -235,17 +208,25 @@ internal object SecretStores {
             RetrieveBytesRequest.Builder().setKeys(listOf(key)).build(),
         ).await().blockstoreDataMap[key]?.bytes?.decodeToString(throwOnInvalidSequence = true)
 
-    private suspend fun syncedDelete(context: Context, key: String): Boolean =
+    private suspend fun syncedDelete(context: Context, key: String): Boolean {
         Blockstore.getClient(context).deleteBytes(
             DeleteBytesRequest.Builder().setKeys(listOf(key)).build(),
         ).await()
+        // Block Store returns false on a successful delete of an already absent key.
+        return true
+    }
 
     private suspend fun syncedList(context: Context, prefix: String): List<Pair<String, String>> {
-        // Phones shipped without Play services have only the device store. A failed read on
-        // a phone with a provider must still reach Rust as a refusal.
-        if (GoogleApiAvailabilityLight.getInstance().isGooglePlayServicesAvailable(context) ==
-            ConnectionResult.SERVICE_MISSING
-        ) return emptyList()
+        // A phone without either Play package can report SERVICE_INVALID (missing Play Store).
+        // Only confirmed absence of Play services permits device-only enrolment.
+        val availability = GoogleApiAvailabilityLight.getInstance().isGooglePlayServicesAvailable(context)
+        if (availability == ConnectionResult.SERVICE_MISSING || availability == ConnectionResult.SERVICE_INVALID) {
+            try {
+                context.packageManager.getApplicationInfo("com.google.android.gms", PackageManager.MATCH_UNINSTALLED_PACKAGES)
+            } catch (_: PackageManager.NameNotFoundException) {
+                return emptyList()
+            }
+        }
         return Blockstore.getClient(context).retrieveBytes(
             RetrieveBytesRequest.Builder().setRetrieveAll(true).build(),
         ).await().blockstoreDataMap
@@ -253,5 +234,3 @@ internal object SecretStores {
             .map { (key, data) -> key to data.bytes.decodeToString(throwOnInvalidSequence = true) }
     }
 }
-
-internal data class SecretRead(val value: String? = null, val failed: Boolean = false)

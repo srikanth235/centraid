@@ -139,8 +139,11 @@ struct ChatDrawerPanel<Fallback: View>: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Surface.page.ignoresSafeArea())
-        .onAppear {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { focused = true }
+        .task(id: room.hasSearch) {
+            guard room.hasSearch else { return }
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
+            focused = true
         }
     }
 }

@@ -73,7 +73,11 @@ fn short_or_damaged_lists_do_not_erase_a_seed_or_authorize_minting() {
     let ops = VaultSecrets::load_ops();
     let mut damaged = listing(&[(SEED_KEY, SEED)]);
     damaged.entries[0].value = vec![0xff];
-    for answers in [vec![listing(&[])], vec![listing(&[]), damaged]] {
+    for answers in [
+        vec![listing(&[])],
+        vec![listing(&[]), damaged],
+        vec![listing(&[]), listing(&[(SEED_KEY, "damaged")])],
+    ] {
         secrets.absorb(&ops, &[listing(&[]), listing(&[(SEED_KEY, SEED)])]);
         secrets.absorb(&ops, &answers);
         assert!(!secrets.loaded());

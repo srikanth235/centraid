@@ -319,6 +319,10 @@ impl Enter {
             return;
         }
         self.loading = false;
+        if !self.secrets.loaded() {
+            self.notice = Notice::Refusal(Refusal::StoreUnavailable);
+            return;
+        }
         let owned = self.secrets.own_seeds();
         if self.secrets.seed().is_some() || !owned.is_empty() {
             self.purpose = Purpose::RestoreHeld;
@@ -853,6 +857,7 @@ impl Enter {
             Notice::DidNotCheck => words::restore_did_not_check(locale),
             Notice::Refusal(Refusal::NotAPhrase) => words::not_a_phrase(locale),
             Notice::Refusal(Refusal::DifferentWords) => words::different_words(locale),
+            Notice::Refusal(Refusal::StoreUnavailable) => words::read_key_failed(locale),
             Notice::Refusal(Refusal::StoreRefused) => words::keep_failed(locale),
             Notice::RekeyNone => words::rekey_none(locale),
             Notice::PhotoUnread => words::pair_photo_unread(locale),

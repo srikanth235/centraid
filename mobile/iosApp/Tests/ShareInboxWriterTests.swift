@@ -218,8 +218,7 @@ final class ShareInboxWriterTests: XCTestCase {
     func testKeychainReadPropagatesOSErrorsInsteadOfMaskingAsNotFound() {
         if case let .keychain(missing) = ScreenStore.keychainReadOutcome(
             status: errSecItemNotFound,
-            data: nil,
-            key: "scheme"
+            data: nil
         ) {
             XCTAssertFalse(missing.found)
         } else {
@@ -228,8 +227,7 @@ final class ShareInboxWriterTests: XCTestCase {
 
         if case let .failed(locked) = ScreenStore.keychainReadOutcome(
             status: errSecInteractionNotAllowed,
-            data: nil,
-            key: "scheme"
+            data: nil
         ) {
             XCTAssertEqual(locked.reason, EffectReason.unavailable)
         } else {
@@ -238,8 +236,7 @@ final class ShareInboxWriterTests: XCTestCase {
 
         if case let .failed(other) = ScreenStore.keychainReadOutcome(
             status: errSecAuthFailed,
-            data: nil,
-            key: "scheme"
+            data: nil
         ) {
             XCTAssertEqual(other.reason, EffectReason.unreadable)
         } else {

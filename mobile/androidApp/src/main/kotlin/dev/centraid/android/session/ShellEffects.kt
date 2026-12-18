@@ -41,7 +41,6 @@ import dev.centraid.android.kit.ClipboardDeadline
 import dev.centraid.android.kit.EffectReason
 import dev.centraid.android.kit.ClipboardSensitivity
 import dev.centraid.android.kit.SecretStores
-import dev.centraid.android.kit.SecretRead
 import dev.centraid.android.kit.ChatModelStore
 import dev.centraid.android.kit.ModelFileTransfer
 import dev.centraid.android.kit.effectAttempt
@@ -675,7 +674,7 @@ internal class ShellEffects(
 
     private fun keychain(op: KeychainOp): EffectResult = performKeychain(
         op = op,
-        read = { SecretStores.readForEffect(context, op.key) },
+        read = { SecretStores.read(context, op.key) },
         write = { value -> SecretStores.write(context, op.key, value) },
     )
 
@@ -720,24 +719,28 @@ internal fun phoneOpenable(address: String): Boolean {
 
 internal fun performKeychain(
     op: KeychainOp,
-    read: () -> SecretRead,
+    read: () -> String?,
     write: (String) -> Boolean,
-): EffectResult = try {
+): EffectResult = effectAttempt {
+    require(op.key.isNotBlank())
     when (op.op) {
         KeychainOp.Op.OP_GET -> {
-            val result = read()
-            if (result.failed) EffectResult(failed = EffectFailed(reason = EffectReason.UNREADABLE))
-            else EffectResult(keychain = KeychainValue(found = result.value != null, value_ = (result.value ?: "").encodeUtf8()))
+            val value = read()
+            require(value == null || value.isNotEmpty())
+            EffectResult(keychain = KeychainValue(found = value != null, value_ = value.orEmpty().encodeUtf8()))
         }
-        KeychainOp.Op.OP_SET -> if (write(op.value_.utf8())) {
-            EffectResult(done = EffectDone())
-        } else EffectResult(failed = EffectFailed(reason = EffectReason.UNWRITABLE))
-        KeychainOp.Op.OP_DELETE -> if (write("")) {
-            EffectResult(done = EffectDone())
-        } else EffectResult(failed = EffectFailed(reason = EffectReason.UNWRITABLE))
+        KeychainOp.Op.OP_SET, KeychainOp.Op.OP_DELETE -> {
+            val value = if (op.op == KeychainOp.Op.OP_DELETE) {
+                ""
+            } else {
+                op.value_.toByteArray().decodeToString(throwOnInvalidSequence = true)
+            }
+            if (write(value)) EffectResult(done = EffectDone())
+            else EffectResult(failed = EffectFailed(reason = EffectReason.UNWRITABLE))
+        }
         else -> EffectResult(failed = EffectFailed(reason = EffectReason.UNAVAILABLE))
     }
-} catch (_: Exception) {
+}.getOrElse {
     EffectResult(failed = EffectFailed(reason = if (op.op == KeychainOp.Op.OP_GET) EffectReason.UNREADABLE else EffectReason.UNWRITABLE))
 }
 

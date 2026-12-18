@@ -677,13 +677,13 @@ final class ScreenStore: ObservableObject {
             read[kSecMatchLimit as String] = kSecMatchLimitOne
             var item: CFTypeRef?
             let status = SecItemCopyMatching(read as CFDictionary, &item)
-            return keychainReadOutcome(status: status, data: item as? Data, key: operation.key)
+            return keychainReadOutcome(status: status, data: item as? Data)
         case .set:
             let status = SecretStores.upsert(query, value: operation.value, access: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly)
             if status == errSecSuccess {
                 return .done(Centraid_Core_V1_EffectDone())
             }
-            NSLog("centraid: keychain write failed for %@ (OSStatus %d)", operation.key, status)
+            NSLog("centraid: keychain write failed (OSStatus %d)", status)
             let reason = status == errSecInteractionNotAllowed ? EffectReason.unavailable : EffectReason.unwritable
             return .failed(failure(reason))
         case .delete:
@@ -691,7 +691,7 @@ final class ScreenStore: ObservableObject {
             if status == errSecSuccess || status == errSecItemNotFound {
                 return .done(Centraid_Core_V1_EffectDone())
             }
-            NSLog("centraid: keychain delete failed for %@ (OSStatus %d)", operation.key, status)
+            NSLog("centraid: keychain delete failed (OSStatus %d)", status)
             let reason = status == errSecInteractionNotAllowed ? EffectReason.unavailable : EffectReason.unwritable
             return .failed(failure(reason))
         default:
@@ -701,8 +701,7 @@ final class ScreenStore: ObservableObject {
 
     nonisolated static func keychainReadOutcome(
         status: OSStatus,
-        data: Data?,
-        key: String
+        data: Data?
     ) -> Centraid_Core_V1_EffectResult.OneOf_Outcome {
         if status == errSecItemNotFound {
             return .keychain(Centraid_Core_V1_KeychainValue())
@@ -713,7 +712,7 @@ final class ScreenStore: ObservableObject {
             value.value = data
             return .keychain(value)
         }
-        NSLog("centraid: keychain read failed for %@ (OSStatus %d)", key, status)
+        NSLog("centraid: keychain read failed (OSStatus %d)", status)
         let reason = status == errSecInteractionNotAllowed ? EffectReason.unavailable : EffectReason.unreadable
         return .failed(failure(reason))
     }

@@ -142,16 +142,21 @@ struct Cache {
     unconfirmed_deletes: BTreeMap<String, String>,
 }
 
+fn checked_value<'a>(key: &str, bytes: &'a [u8]) -> Option<&'a str> {
+    let value = std::str::from_utf8(bytes).ok()?;
+    let seed = matches!(key, SEED_KEY | LOCAL_SEED) || key.starts_with(OWN_SEED_PREFIX);
+    (!value.is_empty() && (!seed || is_seed(value))).then_some(value)
+}
+
 fn checked_listing(
     prefix: &str,
     entries: &[wire::SecretEntry],
 ) -> Option<BTreeMap<String, String>> {
     let mut values = BTreeMap::new();
     for entry in entries {
-        let value = std::str::from_utf8(&entry.value).ok()?;
-        if entry.key.is_empty()
+        let value = checked_value(&entry.key, &entry.value)?;
+        if entry.key.trim().is_empty()
             || !entry.key.starts_with(prefix)
-            || value.is_empty()
             || values.insert(entry.key.clone(), value.to_owned()).is_some()
         {
             return None;
@@ -373,7 +378,7 @@ impl VaultSecrets {
 
     // ---- loading ---------------------------------------------------------
 
-    /// Whether the shell's secrets have been read once.
+    /// Whether both stores returned complete, valid listings at the last refresh.
     #[must_use]
     pub fn loaded(&self) -> bool {
         let cache = self.cache();
@@ -382,16 +387,6 @@ impl VaultSecrets {
 
     pub(crate) fn device_loaded(&self) -> bool {
         self.cache().device_loaded
-    }
-
-    pub(super) fn can_assess_seed(&self) -> bool {
-        let cache = self.cache();
-        let local = cache.device.get(LOCAL_SEED);
-        let synced = cache.synced.get(SEED_KEY);
-        cache.device_loaded
-            && (cache.synced_loaded || (local.is_some() && synced.is_none()))
-            && local.is_none_or(|s| is_seed(s))
-            && synced.is_none_or(|s| is_seed(s))
     }
 
     /// The ops that read everything this phone keeps. Send them, then
@@ -479,9 +474,7 @@ impl VaultSecrets {
                 Ok(wire::secret_op::Op::Get) if answer.ok => {
                     if !answer.found {
                         map.remove(&op.key);
-                    } else if let Ok(text) = std::str::from_utf8(&answer.value)
-                        && !text.is_empty()
-                    {
+                    } else if let Some(text) = checked_value(&op.key, &answer.value) {
                         map.insert(op.key.clone(), text.to_owned());
                     }
                 }

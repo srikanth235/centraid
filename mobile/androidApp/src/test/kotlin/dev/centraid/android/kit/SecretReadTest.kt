@@ -33,6 +33,7 @@ class SecretReadTest {
         val missing = secretReadAnswer { null }
         assertTrue(missing.ok)
         assertFalse(missing.found)
+        assertFalse(secretReadAnswer { "" }.ok)
         val present = secretReadAnswer { "receipt metadata" }
         assertTrue(present.ok)
         assertTrue(present.found)
@@ -44,6 +45,7 @@ class SecretReadTest {
         assertTrue(secretListAnswer { emptyList() }.ok)
         assertFalse(secretListAnswer { error("unavailable") }.ok)
         assertFalse(secretListAnswer { listOf("key" to "") }.ok)
+        assertFalse(secretListAnswer { listOf(" " to "value") }.ok)
         val present = secretListAnswer { listOf("key" to "value") }
         assertTrue(present.ok)
         assertEquals("value", present.entries.single().value_.utf8())

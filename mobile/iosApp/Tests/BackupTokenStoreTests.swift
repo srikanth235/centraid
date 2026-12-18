@@ -60,6 +60,7 @@ final class BackupTokenStoreTests: XCTestCase {
         XCTAssertTrue(run(.set, value: token).ok)
         let next = Data(String(repeating: "50ab", count: 16).utf8)
         XCTAssertTrue(run(.set, value: next).ok)
+        XCTAssertFalse(run(.set, value: Data([0xff])).ok)
         XCTAssertEqual(run(.get).value, next)
         let item = try XCTUnwrap(attributes())
         XCTAssertEqual(item[kSecAttrAccessible as String] as? String, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String)

@@ -235,6 +235,11 @@ impl Make {
                 self.fail(words::different_words(locale), Retry::None);
                 Vec::new()
             }
+            Some(Refusal::StoreUnavailable) => {
+                self.phrase.clear();
+                self.fail(words::read_key_failed(locale), Retry::Mint);
+                Vec::new()
+            }
             Some(Refusal::NotAPhrase) => {
                 self.phrase.clear();
                 self.fail(words::mint_failed(locale), Retry::Mint);
