@@ -1,6 +1,6 @@
 # Contributing
 
-Centraid is a **solo-maintained** project. Review bandwidth is the bottleneck. This document is a pre-filter (issue [#468](https://github.com/srikanth235/centraid/issues/468) B4): please meet it before opening a PR.
+Start with an issue, keep the change focused and show how you verified it.
 
 ## Before you write code
 
@@ -28,21 +28,11 @@ Low-effort, fully generated PRs with no issue link, no tests, and no evidence th
 - **You must test** what you submit — "the model said it passed" is not enough without command output.
 - Do not submit secrets, signing material, or production vault data.
 
-## Path to maintainer trust
-
-Rough ladder (not a bureaucracy — signal only):
-
-1. **Good citizen** — small, linked, tested PRs that follow the language skills in `.claude/skills/`.
-2. **Area regular** — repeated solid work in one area; reviews get lighter.
-3. **Delegate** — maintainer may ask you to drive a follow-up issue; still solo-merge by default.
-
-There is no guaranteed commit bit. Response cadence: see [README.md](README.md).
-
 ## What the tree refuses
 
 The product is one Rust core under `crates/`, with `contracts/`, `mobile/`, `design/`, `copy/` and `deploy/` around it. Two rules bite hardest on a first change:
 
-- **The gate is one command.** `cargo xtask gate --profile <local|pr|nightly|mobile-jvm>`. `pr` runs the whole workspace; `local` narrows tests to affected crates and adds named focused suites. Query-plan exceptions live in `contracts/query-plan-allowlist.json`; fix the index rather than add an exception. No gate step or test holds a wall-clock budget (owner ruling 2026-11-04). Give every worktree its own `CARGO_TARGET_DIR` (`.claude/skills/stack/rust/centraid.md`, Pitfalls).
+- **The gate is one command.** `cargo xtask gate --profile <local|pr|nightly|mobile-jvm>`. The [gate definitions](crates/xtask/src/gate.rs) specify which checks run in each profile. Query-plan exceptions live in `contracts/query-plan-allowlist.json`; fix the index rather than add an exception. No gate step or test holds a wall-clock budget (owner ruling 2026-11-04). Give every worktree its own `CARGO_TARGET_DIR` (`.claude/skills/stack/rust/centraid.md`, Pitfalls).
 - **`sql-confinement`.** SQL string literals appear only under `crates/{ontology,vault,search}` and `crates/domain` — an app declaration holds no SQL and never sees a `Connection`. The rule has moved real APIs rather than being widened for them, and widening it to go green is weakening a gate.
 
 Every user-facing gate lands with a **demonstrated red** recorded in the PR description, and a claim of absence names the grep that establishes it.
@@ -50,7 +40,7 @@ Every user-facing gate lands with a **demonstrated red** recorded in the PR desc
 ## House rules pointers
 
 - Conventional Commits + issue suffix: `type(scope): subject (#123)`, checked by `.githooks/commit-msg` on each commit and on the PR title (enable the hooks once with `git config core.hooksPath .githooks`)
-- Guidance write-back: if you learn a gotcha, update the relevant `.claude/skills/` guide or package README ([AGENTS.md](AGENTS.md)) — and a footgun that cost you an hour earns a Pitfalls entry in the skill for that area
+- Guidance write-back: if you learn a gotcha, update the relevant `.claude/skills/` guide or package README ([AGENTS.md](AGENTS.md)) — and keep implementation details in the code and tests
 - Tools via repo entrypoints only — `cargo xtask` for Rust gates and `bun run docs:build && bun run docs:smoke` for the documentation site. Bun is not a TypeScript lint, format, or typecheck toolchain here; never use raw `npx <tool>`.
 
 ## Security
