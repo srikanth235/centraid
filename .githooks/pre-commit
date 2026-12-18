@@ -4,44 +4,9 @@
 # Skip locally with `git commit --no-verify`.
 set -eu
 
-ALL=0
-if [ "${1:-}" = "--all" ]; then
-  ALL=1
-fi
-
-ROOT="$(git rev-parse --show-toplevel)"
-cd "$ROOT"
-
-TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$TMP_DIR"' EXIT
-TMP_LIST="$TMP_DIR/files"
-TMP_CONTENT="$TMP_DIR/content"
-TMP_MODELS="$TMP_DIR/models"
-: > "$TMP_CONTENT"
-: > "$TMP_MODELS"
-
-if [ "$ALL" -eq 1 ]; then
-  git ls-files -z > "$TMP_DIR/paths"
-else
-  git diff --cached --name-only --diff-filter=ACMR -z > "$TMP_DIR/paths"
-fi
-
-[ -s "$TMP_DIR/paths" ] || exit 0
-
-# Keep literal Git paths. A newline cannot be represented in the scan lists.
-xargs -0 sh -c '
-  for file do
-    case "$file" in
-      *"
-"*) echo "pre-commit: newline in a file name" >&2; exit 1 ;;
-    esac
-    printf "%s\n" "$file"
-  done
-' _ < "$TMP_DIR/paths" > "$TMP_LIST"
-
 STATUS=0
-DESIGN_TOUCHED=0
-SECURITY_TOUCHED=0
+SECRET_RE='BEGIN (RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}'
+MODEL_RE='(^|[^[:alnum:]_])(claude-(3|4|opus|sonnet|haiku)|gpt-[345]|chatgpt|gemini-[12]|o[13]-(preview|mini))([^[:alnum:]_]|$)'
 
 fail() {
   printf 'pre-commit: %s\n' "$1" >&2
@@ -64,117 +29,120 @@ is_allowed_image() {
   esac
 }
 
-while IFS= read -r file; do
-  [ -n "$file" ] || continue
-  [ -f "$file" ] || continue
-
-  case "$file" in
-    design/*) DESIGN_TOUCHED=1 ;;
-    .agents/skills/stack/security/* | .agents/skills/stack/licenses/*) SECURITY_TOUCHED=1 ;;
-  esac
-
-  size="$(wc -c < "$file")"
-  if [ "$size" -gt 1048576 ]; then
-    fail "file exceeds 1 MB: $file ($size bytes)"
-  fi
-
-  base="${file##*/}"
-
-  case "$base" in
-    .env.example | *.example) ;;
-    .env | .env.* | *.pem | *.p12 | *.key)
-      fail "secret file refused: $file"
-      ;;
-  esac
-
-  case "$file" in
-    target/* | */target/* | node_modules/* | */node_modules/* | dist/* | */dist/* | .gradle/* | */.gradle/* | *.xcresult/*)
-      fail "build artifact refused: $file"
-      ;;
-  esac
-  case "$base" in
-    .DS_Store | *.orig | *.rej | *.swp | *.swo)
-      fail "editor or OS junk refused: $file"
-      ;;
-  esac
-
-  case "$base" in
-    *.png | *.PNG | *.jpg | *.JPG | *.jpeg | *.JPEG | *.webp | *.WEBP | *.gif | *.GIF | *.bmp | *.BMP | *.ico | *.ICO | *.heic | *.HEIC | *.tiff | *.TIFF | *.svg | *.SVG)
-      if ! is_allowed_image "$file"; then
-        fail "image outside allowlist: $file"
-      fi
-      continue
-      ;;
-  esac
-
-  if [ "$file" != ".githooks/pre-commit" ]; then
-    printf '%s\n' "$file" >> "$TMP_CONTENT"
-    case "$file" in
-      .agents/skills/stack/*/general/*) ;;
-      *) printf '%s\n' "$file" >> "$TMP_MODELS" ;;
-    esac
-  fi
-done < "$TMP_LIST"
-
-SECRET_RE='BEGIN (RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}'
-MODEL_RE='(^|[^[:alnum:]_])(claude-(3|4|opus|sonnet|haiku)|gpt-[345]|chatgpt|gemini-[12]|o[13]-(preview|mini))([^[:alnum:]_]|$)'
-
-# A grep compile/read failure is different from "no match". Check each
-# pattern before scanning, then handle grep's 0/1/other statuses explicitly.
 check_pattern() {
-  if printf '' | grep -"$2" "$1" >/dev/null 2>&1; then
+  if grep -"$2" "$1" </dev/null >/dev/null 2>&1; then
     return 0
   else
     code=$?
     if [ "$code" -ne 1 ]; then
       fail "grep could not compile a content-scan pattern (exit $code)"
-      return 1
     fi
   fi
 }
 
-scan_files() {
-  pattern="$1"
-  files="$2"
-  matches="$3"
-  flags="$4"
-  while IFS= read -r file; do
-    [ -n "$file" ] || continue
-    [ -f "$file" ] || continue
-    if grep -"$flags" "$pattern" "./$file" >/dev/null 2>&1; then
-      printf '%s\n' "$file" >> "$matches"
-    else
-      code=$?
-      if [ "$code" -ne 1 ]; then
-        fail "grep could not scan $file (exit $code)"
-      fi
+scan() {
+  if grep -"$1" "$2" < "$input" >/dev/null 2>&1; then
+    fail "$3: $file"
+  else
+    code=$?
+    if [ "$code" -ne 1 ]; then
+      fail "grep could not scan $file (exit $code)"
     fi
-  done < "$files"
+  fi
 }
 
-check_pattern "$SECRET_RE" E || STATUS=1
-check_pattern "$MODEL_RE" Ei || STATUS=1
+scan_batch() {
+  tmp=$1
+  mode=$2
+  shift 2
+  check_pattern "$SECRET_RE" E
+  check_pattern "$MODEL_RE" Ei
 
-SECRET_HITS="$TMP_DIR/secret-hits"
-MODEL_HITS="$TMP_DIR/model-hits"
-: > "$SECRET_HITS"
-: > "$MODEL_HITS"
+  for file do
+    if [ "$mode" != "--all" ]; then
+      case "$file" in
+        design/*) : > "$tmp/design" ;;
+        .agents/skills/stack/security/* | .agents/skills/stack/licenses/*) : > "$tmp/security" ;;
+      esac
+    fi
 
-if [ -s "$TMP_CONTENT" ]; then
-  scan_files "$SECRET_RE" "$TMP_CONTENT" "$SECRET_HITS" E
-  while IFS= read -r hit; do
-    [ -n "$hit" ] && fail "possible secret in content: $hit"
-  done < "$SECRET_HITS"
+    # A partially staged file can differ from the working tree. Never follow a tracked symlink.
+    if [ "$mode" = "--all" ] && [ ! -L "$file" ]; then
+      [ -f "$file" ] || continue
+      input=$file
+    else
+      input=$tmp/blob
+      git cat-file blob ":0:$file" > "$input"
+    fi
+    size="$(wc -c < "$input")"
+    if [ "$size" -gt 1048576 ]; then
+      fail "file exceeds 1 MB: $file ($size bytes)"
+    fi
+
+    base="${file##*/}"
+
+    case "$base" in
+      .env.example | *.example) ;;
+      .env | .env.* | *.pem | *.p12 | *.key)
+        fail "secret file refused: $file"
+        ;;
+    esac
+
+    case "$file" in
+      target/* | */target/* | node_modules/* | */node_modules/* | dist/* | */dist/* | .gradle/* | */.gradle/* | *.xcresult/*)
+        fail "build artifact refused: $file"
+        ;;
+    esac
+    case "$base" in
+      .DS_Store | *.orig | *.rej | *.swp | *.swo)
+        fail "editor or OS junk refused: $file"
+        ;;
+    esac
+
+    case "$base" in
+      *.png | *.PNG | *.jpg | *.JPG | *.jpeg | *.JPEG | *.webp | *.WEBP | *.gif | *.GIF | *.bmp | *.BMP | *.ico | *.ICO | *.heic | *.HEIC | *.tiff | *.TIFF | *.svg | *.SVG)
+        if ! is_allowed_image "$file"; then
+          fail "image outside allowlist: $file"
+        fi
+        continue
+        ;;
+    esac
+
+    [ "$file" != ".githooks/pre-commit" ] || continue
+    scan E "$SECRET_RE" "possible secret in content"
+    case "$file" in
+      .agents/skills/stack/*/general/*) ;;
+      *) scan Ei "$MODEL_RE" "model name refused" ;;
+    esac
+  done
+}
+
+if [ "${1:-}" = "--scan" ]; then
+  shift
+  scan_batch "$@"
+  exit "$STATUS"
 fi
 
-if [ -s "$TMP_MODELS" ]; then
-  scan_files "$MODEL_RE" "$TMP_MODELS" "$MODEL_HITS" Ei
-  while IFS= read -r hit; do
-    [ -n "$hit" ] && fail "model name refused: $hit"
-  done < "$MODEL_HITS"
+case "$0" in
+  /*) hook=$0 ;;
+  *) hook=$PWD/$0 ;;
+esac
+ROOT="$(git rev-parse --show-toplevel)"
+cd "$ROOT"
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+mode=${1:-staged}
+if [ "$mode" = "--all" ]; then
+  git ls-files -z > "$TMP_DIR/paths"
+else
+  git diff --cached --name-only --diff-filter=ACMRT -z > "$TMP_DIR/paths"
 fi
 
-if [ "$DESIGN_TOUCHED" -eq 1 ] && [ "$ALL" -eq 0 ]; then
+[ -s "$TMP_DIR/paths" ] || exit 0
+# Keep each Git pathname as one argument, including embedded newlines.
+xargs -0 sh "$hook" --scan "$TMP_DIR" "$mode" < "$TMP_DIR/paths" || STATUS=1
+
+if [ -f "$TMP_DIR/design" ]; then
   if command -v cargo >/dev/null 2>&1; then
     if ! cargo xtask design --check >/dev/null 2>&1; then
       fail "stale design artifacts — run \`cargo xtask design\`"
@@ -182,7 +150,7 @@ if [ "$DESIGN_TOUCHED" -eq 1 ] && [ "$ALL" -eq 0 ]; then
   fi
 fi
 
-if [ "$SECURITY_TOUCHED" -eq 1 ] || [ "$ALL" -eq 1 ]; then
+if [ -f "$TMP_DIR/security" ] || [ "$mode" = "--all" ]; then
   if [ -f ".agents/skills/stack/security/sync.py" ] && command -v python3 >/dev/null 2>&1; then
     if ! python3 .agents/skills/stack/security/sync.py --check >/dev/null 2>&1; then
       fail "stale security skill copy — run \`python3 .agents/skills/stack/security/sync.py\`"

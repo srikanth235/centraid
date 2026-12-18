@@ -6,7 +6,7 @@ Run `cargo xtask` from the repository root. The [Cargo alias](../../.cargo/confi
 
 | Profile | What it checks |
 | --- | --- |
-| `local` | Formatting, Clippy, workspace tests, structural rules and documentation links. |
+| `local` | Formatting, Clippy, script checks, workspace tests, structural rules and documentation links. |
 | `pr` | Adds Buf, dependency and CI policy, site checks, design consistency and a test of the FFI panic boundary. The site step can skip unaffected changes. |
 | `nightly` | Adds a release build of the FFI library, board rendering, backup volume checks and recovery drills. |
 | `mobile-jvm` | Builds the host FFI library, runs the Gradle `mobileJvm` task and checks generated design artifacts. See [mobile verification](../../mobile/README.md) for platform builds. |
@@ -20,6 +20,8 @@ cargo xtask gate --profile mobile-jvm
 ```
 
 ## Reproducing a failure
+
+`cargo xtask gate --profile local --lane scripts` checks tracked first-party Python, JavaScript and shell files with their own parsers. Python checks target the trainer’s 3.11 grammar and flag missing public interface annotations, relative imports, literal `shell=True` subprocess calls and missing encodings on recognized `Path` reads and writes. The same lane runs offline evaluator and viewer tests. PR and nightly runs also scan every tracked file with the commit hook. The trainer’s CPU suite uses its own [pinned environment](../../experiments/adapter-train/README.md).
 
 Pass `--lane` to a profile that includes the step. For example, `cargo xtask gate --profile pr --lane sites` forces the site checks. For a failed subprocess, inspect `command.txt`, `stdout.log` and `stderr.log` under `target/xtask/<profile>/<step>/`. A skipped check gives a reason. Missing Buf or cargo-deny can skip a local run of the respective step and fail CI.
 

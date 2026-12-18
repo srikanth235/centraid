@@ -26,6 +26,8 @@ use crate::ci;
 use crate::doc_links;
 use crate::rules;
 
+mod scripts;
+
 /// Everything a step needs to know about the run it is part of.
 pub struct Ctx {
     pub root: PathBuf,
@@ -83,6 +85,7 @@ pub fn steps(profile: Profile) -> Vec<Step> {
                 ],
             )
         }),
+        step("scripts", scripts::run),
         step("test", run_tests),
         step("rules", run_rules),
         step("doc-links", run_doc_links),
@@ -1252,6 +1255,7 @@ mod tests {
         for (name, allowed) in [
             ("-test.txt", true),
             ("two words.txt", true),
+            ("line\nbreak.txt", true),
             ("日.txt", true),
             ("日.swp", false),
         ] {
@@ -1290,7 +1294,7 @@ mod tests {
         .expect("copy hook");
         std::fs::write(
             bin.join("git"),
-            "#!/bin/sh\ncase \"$1 $2\" in\n  'rev-parse --show-toplevel') printf '%s\\n' \"$HOOK_ROOT\" ;;\n  'diff --cached') printf 'content.txt\\000' ;;\n  *) exit 2 ;;\nesac\n",
+            "#!/bin/sh\ncase \"$1 $2\" in\n  'rev-parse --show-toplevel') printf '%s\\n' \"$HOOK_ROOT\" ;;\n  'diff --cached') printf 'content.txt\\000' ;;\n  'cat-file blob') cat \"$HOOK_ROOT/content.txt\" ;;\n  *) exit 2 ;;\nesac\n",
         )
         .expect("fake git");
         std::fs::write(bin.join("grep"), "#!/bin/sh\nexit 2\n").expect("failing grep");
@@ -1616,10 +1620,10 @@ INSTALL
     }
 
     #[test]
-    fn local_runs_five_core_steps_and_nightly_adds_heavy_sweeps() {
+    fn local_runs_the_core_steps_and_nightly_adds_heavy_sweeps() {
         assert_eq!(
             names(Profile::Local),
-            ["fmt", "clippy", "test", "rules", "doc-links"]
+            ["fmt", "clippy", "scripts", "test", "rules", "doc-links"]
         );
         let pr = names(Profile::Pr);
         assert!(pr.contains(&"design"), "{pr:?}");
