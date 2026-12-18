@@ -478,7 +478,7 @@ fn field_priority_rank(name: &str) -> u8 {
         "into" | "person_id" | "other_id" | "photo_id" | "ids" => 1,
         "title" | "kind" | "service" | "med" | "care" | "mode" | "cycle" | "metric" | "type"
         | "name" | "label" | "match" | "scope" => 2,
-        "amount_minor" | "opening_minor" | "value" | "cost" | "pages" | "distance_m"
+        "amount" | "amount_minor" | "opening_minor" | "value" | "cost" | "pages" | "distance_m"
         | "moving_s" | "mileage" | "fee" | "percent" | "energy_kcal" | "climb_m" | "heart_bpm" => 3,
         "starts" | "due" | "posted_on" | "day" | "month" | "on" | "given_on" | "date"
         | "taken_at" | "expires_on" | "journal_on" | "opening_on" | "ends" => 4,
