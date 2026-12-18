@@ -291,7 +291,7 @@ CREATE INDEX person_by_cadence ON person(cadence_days, id) WHERE cadence_days IS
 CREATE INDEX person_by_form ON person(form, id);
 
 -- index person_contact_latest on person_contact
-CREATE INDEX person_contact_latest ON person_contact(person_id, kind, at);
+CREATE INDEX person_contact_latest ON person_contact(person_id, kind, sort_key);
 
 -- index person_date_by_day on person_date
 CREATE INDEX person_date_by_day ON person_date(substr(date, -5), person_id);
@@ -334,12 +334,6 @@ CREATE INDEX photo_by_taken_dims  ON photo(taken_at, width, height) WHERE taken_
 
 -- index photo_children on photo_prefix
 CREATE INDEX photo_children ON photo_prefix(parent,path,n);
-
--- index photo_library_key on photo_library
-CREATE UNIQUE INDEX photo_library_key ON photo_library(k);
-
--- index photo_library_time on photo_library
-CREATE INDEX photo_library_time ON photo_library(effective_at,id);
 
 -- index reading_by_metric on reading
 CREATE INDEX reading_by_metric ON reading(metric, person_id, at, id);
@@ -1095,7 +1089,11 @@ CREATE TABLE person_contact (
   source_id BLOB NOT NULL CHECK (length(source_id) = 16),
   person_id BLOB NOT NULL REFERENCES entity(id) ON DELETE CASCADE CHECK (length(person_id) = 16),
   kind TEXT NOT NULL,
-  at ANY NOT NULL CHECK (typeof(at) = CASE WHEN kind = 'event' OR kind = 'txn' THEN 'text' ELSE 'integer' END),
+  sort_key ANY NOT NULL CHECK (CASE kind
+    WHEN 'event' THEN typeof(sort_key) = 'text'
+    WHEN 'txn' THEN date(sort_key) IS sort_key
+    WHEN 'photo' THEN typeof(sort_key) = 'integer'
+    ELSE typeof(sort_key) = 'integer' AND sort_key >= 0 END),
   PRIMARY KEY (source_id, person_id),
   FOREIGN KEY (source_id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
@@ -1168,10 +1166,8 @@ CREATE TABLE photo_depth (d INTEGER PRIMARY KEY CHECK(d BETWEEN 0 AND 48)) STRIC
 
 -- table photo_library on photo_library
 CREATE TABLE photo_library (
-  id BLOB PRIMARY KEY CHECK(length(id) = 16),
-  effective_at INTEGER NOT NULL,
-  k TEXT GENERATED ALWAYS AS (printf('%016X', CASE WHEN effective_at < 0
-    THEN effective_at & 9223372036854775807 ELSE effective_at | -9223372036854775808 END) || hex(id)) VIRTUAL
+  id BLOB NOT NULL UNIQUE CHECK(length(id) = 16),
+  k TEXT PRIMARY KEY CHECK(length(k) = 48)
 ) STRICT, WITHOUT ROWID;
 
 -- table photo_prefix on photo_prefix
@@ -1919,15 +1915,13 @@ CREATE TRIGGER person_date_single_kind_once_on_update BEFORE UPDATE OF person_id
 
 -- trigger photo_library_add on photo
 CREATE TRIGGER photo_library_add AFTER INSERT ON photo BEGIN
-  INSERT INTO photo_library SELECT new.id, new.effective_at FROM entity WHERE id=new.id
-    AND parent_id IS NULL AND deleted_at IS NULL AND archived_at IS NULL;
+  INSERT INTO photo_library SELECT * FROM photo_library_source WHERE id=new.id;
 END;
 
 -- trigger photo_library_move on photo
 CREATE TRIGGER photo_library_move AFTER UPDATE OF effective_at ON photo WHEN old.effective_at <> new.effective_at BEGIN
   DELETE FROM photo_library WHERE id=old.id;
-  INSERT INTO photo_library SELECT new.id, new.effective_at FROM entity WHERE id=new.id
-    AND parent_id IS NULL AND deleted_at IS NULL AND archived_at IS NULL;
+  INSERT INTO photo_library SELECT * FROM photo_library_source WHERE id=new.id;
 END;
 
 -- trigger photo_library_remove on photo
@@ -1940,8 +1934,7 @@ CREATE TRIGGER photo_library_visibility AFTER UPDATE OF deleted_at, archived_at,
 WHEN (old.parent_id IS NULL AND old.deleted_at IS NULL AND old.archived_at IS NULL)
   <> (new.parent_id IS NULL AND new.deleted_at IS NULL AND new.archived_at IS NULL) BEGIN
   DELETE FROM photo_library WHERE id=new.id;
-  INSERT INTO photo_library SELECT id, effective_at FROM photo WHERE id=new.id
-    AND new.parent_id IS NULL AND new.deleted_at IS NULL AND new.archived_at IS NULL;
+  INSERT INTO photo_library SELECT * FROM photo_library_source WHERE id=new.id;
 END;
 
 -- trigger photo_lineage_is_acyclic on photo
@@ -2200,7 +2193,7 @@ CREATE VIEW container AS
     FROM grouping WHERE is_label = 0;
 
 -- view person_contact_source on person_contact_source
-CREATE VIEW person_contact_source(source_id, person_id, kind, at) AS
+CREATE VIEW person_contact_source(source_id, person_id, kind, sort_key) AS
   SELECT g.event_id, g.person_id, 'event', +v.starts
     FROM event_guest g JOIN event v ON v.id = g.event_id JOIN entity e ON e.id = v.id
    WHERE e.deleted_at IS NULL AND g.person_id IS NOT NULL
@@ -2214,14 +2207,21 @@ CREATE VIEW person_contact_source(source_id, person_id, kind, at) AS
      AND ((x.rel = 'with' AND t.id IS NOT NULL) OR (x.rel = 'depicts' AND h.id IS NOT NULL)
            OR (x.rel = 'about' AND e.kind = 'note'));
 
+-- view photo_library_source on photo_library_source
+CREATE VIEW photo_library_source(id, k) AS
+  SELECT p.id, printf('%016X', CASE WHEN p.effective_at < 0 THEN p.effective_at & 9223372036854775807
+                                    ELSE p.effective_at | -9223372036854775808 END) || hex(p.id)
+  FROM photo p JOIN entity e ON e.id=p.id
+  WHERE e.parent_id IS NULL AND e.deleted_at IS NULL AND e.archived_at IS NULL;
+
 -- view reconnect_current on reconnect_current
 CREATE VIEW reconnect_current(person_id, cadence, latest) AS
   SELECT p.id, p.cadence_days, coalesce((SELECT max(stamp) FROM (
     SELECT p.last_touch_at AS stamp
-    UNION ALL SELECT max(at) FROM person_contact WHERE person_id = p.id AND kind = 'photo'
-    UNION ALL SELECT max(at) FROM person_contact WHERE person_id = p.id AND kind = 'note'
-    UNION ALL SELECT cast(round(unixepoch(max(at), 'subsec') * 1000) AS INTEGER)
+    UNION ALL SELECT max(sort_key) FROM person_contact WHERE person_id = p.id AND kind = 'photo'
+    UNION ALL SELECT max(sort_key) FROM person_contact WHERE person_id = p.id AND kind = 'note'
+    UNION ALL SELECT cast(round(unixepoch(max(sort_key), 'subsec') * 1000) AS INTEGER)
       FROM person_contact WHERE person_id = p.id AND kind = 'event'
-    UNION ALL SELECT unixepoch(max(at)) * 1000 FROM person_contact WHERE person_id = p.id AND kind = 'txn'
+    UNION ALL SELECT unixepoch(max(sort_key)) * 1000 FROM person_contact WHERE person_id = p.id AND kind = 'txn'
   )), e.created_at)
   FROM person p JOIN entity e ON e.id = p.id WHERE p.cadence_days IS NOT NULL AND e.deleted_at IS NULL;

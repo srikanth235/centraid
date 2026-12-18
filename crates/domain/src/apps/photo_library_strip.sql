@@ -1,4 +1,4 @@
-SELECT a.id, a.effective_at, root.n AS total,
+SELECT a.id, a.k, root.n AS total,
        coalesce((SELECT sum(s.n)
                    FROM photo_depth d CROSS JOIN photo_prefix s INDEXED BY photo_children
                   WHERE d.d BETWEEN 1 AND 48
@@ -10,12 +10,12 @@ SELECT a.id, a.effective_at, root.n AS total,
            )) AS newer
   FROM photo_library a CROSS JOIN photo_prefix root
  WHERE a.id=:id AND root.path=''
-UNION ALL SELECT id, effective_at, NULL, NULL FROM (
-  SELECT id, effective_at FROM photo_library
+UNION ALL SELECT id, k, NULL, NULL FROM (
+  SELECT id, k FROM photo_library
    WHERE k>(SELECT k FROM photo_library WHERE id=:id)
    ORDER BY k ASC LIMIT 7)
-UNION ALL SELECT id, effective_at, NULL, NULL FROM (
-  SELECT id, effective_at FROM photo_library
+UNION ALL SELECT id, k, NULL, NULL FROM (
+  SELECT id, k FROM photo_library
    WHERE k<(SELECT k FROM photo_library WHERE id=:id)
    ORDER BY k DESC LIMIT 7)
 LIMIT 16

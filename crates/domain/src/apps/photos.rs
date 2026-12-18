@@ -2,7 +2,7 @@ use rusqlite::Row;
 
 use crate::kind::{Export, Footer, KindDecl, Share, Trash, plain};
 use crate::read::{
-    DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, asc_id, desc_id, desc_int, param, read,
+    DEFAULT_PAGE, ParamTy, Read, ReadDecl, Shape, asc, asc_id, desc, desc_id, desc_int, param, read,
 };
 
 use super::{
@@ -304,16 +304,16 @@ pub const LIBRARY_GRID: Read<PhotoTile> = read(
     ReadDecl {
         name: "photos.library_grid",
         shape: Shape::PagedList,
-        sql: "SELECT p.id, e.title, p.effective_at AS at, e.starred_at IS NOT NULL AS starred, \
+        sql: "SELECT l.k, p.id, e.title, p.effective_at AS at, e.starred_at IS NOT NULL AS starred, \
                      p.blob, p.form, p.taken_at, p.width, p.height, p.duration_s \
-              FROM photo_library l INDEXED BY photo_library_time CROSS JOIN photo p ON p.id=l.id CROSS JOIN entity e ON e.id = p.id \
-              WHERE (l.effective_at, l.id) < (:a, :b) \
-              ORDER BY l.effective_at DESC, l.id DESC LIMIT :n",
+              FROM photo_library l CROSS JOIN photo p ON p.id=l.id CROSS JOIN entity e ON e.id = p.id \
+              WHERE l.k < :a \
+              ORDER BY l.k DESC LIMIT :n",
         params: &[],
         reads: &["photo_library", "photo", "entity"],
         across: &[],
         bound: DEFAULT_PAGE,
-        cursor: &[desc_int("at", "a"), desc_id("id", "b")],
+        cursor: &[desc("k", "a")],
     },
     PhotoTile::of,
 );
@@ -327,7 +327,7 @@ pub struct LibraryRank {
 #[derive(Debug, PartialEq, Eq)]
 pub struct StripPhoto {
     pub id: String,
-    pub at: i64,
+    pub order_key: String,
     pub rank: Option<LibraryRank>,
 }
 
@@ -345,7 +345,7 @@ pub const LIBRARY_STRIP: Read<StripPhoto> = read(
     |row| {
         Ok(StripPhoto {
             id: id(row, "id")?,
-            at: row.get("effective_at")?,
+            order_key: row.get("k")?,
             rank: match row.get("total")? {
                 Some(total) => Some(LibraryRank {
                     total,

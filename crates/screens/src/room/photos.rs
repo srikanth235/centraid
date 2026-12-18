@@ -77,7 +77,7 @@ fn photo_position(
     let mut rows = b
         .run(&reads::LIBRARY_STRIP, &Args::new().text("id", id))?
         .rows;
-    rows.sort_unstable_by(|a, b| (b.at, &b.id).cmp(&(a.at, &a.id)));
+    rows.sort_unstable_by(|a, b| b.order_key.cmp(&a.order_key));
     let failed = || super::door::Refused(shared::read_failed(EN));
     let at = rows
         .iter()

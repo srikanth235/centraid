@@ -357,10 +357,10 @@ impl DerivedContact {
 
 macro_rules! contact_dates {
     () => {
-        "(SELECT MAX(at) FROM person_contact WHERE person_id = e.id AND kind = 'event' AND at <= :now_text) AS event_at, \
-         (SELECT MAX(at) FROM person_contact WHERE person_id = e.id AND kind = 'txn' AND at <= :today) AS payment_on, \
-         (SELECT MAX(at) FROM person_contact WHERE person_id = e.id AND kind = 'photo' AND at <= :now) AS photo_at, \
-         (SELECT MAX(at) FROM person_contact WHERE person_id = e.id AND kind = 'note' AND at <= :now) AS note_at"
+        "(SELECT MAX(sort_key) FROM person_contact WHERE person_id = e.id AND kind = 'event' AND sort_key <= :now_text) AS event_at, \
+         (SELECT MAX(sort_key) FROM person_contact WHERE person_id = e.id AND kind = 'txn' AND sort_key <= :today) AS payment_on, \
+         (SELECT MAX(sort_key) FROM person_contact WHERE person_id = e.id AND kind = 'photo' AND sort_key <= :now) AS photo_at, \
+         (SELECT MAX(sort_key) FROM person_contact WHERE person_id = e.id AND kind = 'note' AND sort_key <= :now) AS note_at"
     };
 }
 

@@ -111,7 +111,7 @@ fn app_read_plans_keep_the_note_people_and_calendar_indexes_bounded() {
                 "person_by_cadence (cadence_days>?)",
                 "reconnect_by_latest (cadence=? AND latest>?)",
                 "reconnect_by_latest (cadence=? AND latest>? AND latest<?)",
-                "person_contact_latest (person_id=? AND kind=? AND at<?)",
+                "person_contact_latest (person_id=? AND kind=? AND sort_key<?)",
                 "reconnect_day USING PRIMARY KEY (cadence=? AND day<?)",
             ],
             &["SCAN ", "USE TEMP B-TREE"],
