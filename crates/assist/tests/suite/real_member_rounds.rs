@@ -785,7 +785,7 @@ fn round6_guards_sorts_limit_group_by_and_weekday_direction() {
     }
 
     // Case 41: external send boundary fires even when model misroutes to transaction.add
-    let m41 = ScriptedModel::stmt("do(transaction.add(title='Rent', amount_minor=100))");
+    let m41 = ScriptedModel::stmt("do(transaction.add(title='Rent', amount=100))");
     let mut state41 = SessionState::default();
     let out41 = engine
         .run_turn(

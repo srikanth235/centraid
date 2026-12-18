@@ -2496,6 +2496,20 @@ fn lower_do_step(
         slots.insert(k.clone(), val);
     }
 
+    if matches!(
+        step.op.as_str(),
+        "transaction.add" | "transaction.edit" | "budget.set"
+    ) && let Some(SlotValue::Text(raw_amt)) = slots.remove("amount")
+    {
+        let Some(minor) = parse_human_amount_to_minor(&raw_amt) else {
+            return Err(format!("I couldn't parse the amount \"{raw_amt}\"."));
+        };
+        slots.insert(
+            "amount_minor".to_owned(),
+            SlotValue::Text(minor.to_string()),
+        );
+    }
+
     let kind = step.op.split('.').next().unwrap_or("");
     if !implicit_today_time_fields.is_empty()
         && let Some(SlotValue::Handle(Handle::Entity(id))) = slots.get("id")
@@ -2577,7 +2591,9 @@ fn lower_do_step(
     if let Some(card) = AssistSchema::compiled().action(&step.op) {
         for f in &card.fields {
             let slot_key = format!("{step_idx}:{}", f.name);
-            if f.required && !slots.contains_key(&f.name) && !missing.contains(&slot_key) {
+            let satisfied = slots.contains_key(&f.name)
+                || (f.name == "amount" && slots.contains_key("amount_minor"));
+            if f.required && !satisfied && !missing.contains(&slot_key) {
                 missing.push(slot_key);
             }
         }
@@ -2925,6 +2941,32 @@ fn is_bare_hhmm(raw: &str) -> bool {
         && m.len() == 2
         && h.bytes().all(|b| b.is_ascii_digit())
         && m.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn parse_human_amount_to_minor(raw: &str) -> Option<i64> {
+    let mut num = String::new();
+    let mut seen_dot = false;
+    for ch in raw.chars() {
+        if ch.is_ascii_digit() {
+            num.push(ch);
+        } else if ch == '.' && !seen_dot && !num.is_empty() {
+            num.push('.');
+            seen_dot = true;
+        } else if ch == ',' && !num.is_empty() && !seen_dot {
+            continue;
+        } else if !num.is_empty() {
+            break;
+        }
+    }
+    if num.is_empty() {
+        return None;
+    }
+    let val = Decimal::parse(&num)?;
+    let hundred = Decimal::parse("100")?;
+    let scaled = val.checked_mul(hundred)?;
+    let s = scaled.format_human().replace(',', "");
+    let int_part = s.split('.').next()?;
+    int_part.parse::<i64>().ok()
 }
 
 fn strip_wiki_links(text: &str) -> String {

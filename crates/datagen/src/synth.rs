@@ -2387,7 +2387,7 @@ fn build_vision(pool: &SplitPool, count: usize, rng: &mut SeededRng, out: &mut V
                     Slice::S10,
                     format!("{lead} {ask}"),
                     format!(
-                        "do(transaction.add(title={}, amount_minor={}, posted_on=at({})))",
+                        "do(transaction.add(title={}, amount={}, posted_on=at({})))",
                         sq(merch),
                         sq(amt),
                         sq(dt)
@@ -3281,7 +3281,7 @@ fn build_tier1_casual_actions(pool: &SplitPool, count: usize, out: &mut Vec<RawS
                         Slice::S1,
                         phrase,
                         format!(
-                            "do(transaction.add(title={}, amount_minor={}, posted_on=at({})))",
+                            "do(transaction.add(title={}, amount={}, posted_on=at({})))",
                             sq(&title_tx),
                             sq(&rupee),
                             sq(when_tok)
@@ -3304,7 +3304,7 @@ fn build_tier1_casual_actions(pool: &SplitPool, count: usize, out: &mut Vec<RawS
                         Slice::S1,
                         format!("{verb} {amt_phrase} at {merch} {when_tok}"),
                         format!(
-                            "do(transaction.add(title={}, amount_minor={amt_val}, posted_on=at({})))",
+                            "do(transaction.add(title={}, amount={amt_val}, posted_on=at({})))",
                             sq(merch),
                             sq(when_tok)
                         ),
@@ -3316,7 +3316,7 @@ fn build_tier1_casual_actions(pool: &SplitPool, count: usize, out: &mut Vec<RawS
                     Slice::S1,
                     format!("{lead} change the {merch} charge to {amt}"),
                     format!(
-                        "do(transaction.edit(id=ref({}), amount_minor={}))",
+                        "do(transaction.edit(id=ref({}), amount={}))",
                         sq(merch),
                         sq(amt)
                     ),
@@ -3413,7 +3413,7 @@ fn build_tier1_casual_actions(pool: &SplitPool, count: usize, out: &mut Vec<RawS
                         Slice::S1,
                         format!("set my {cat} budget to {amt} this month"),
                         format!(
-                            "do(budget.set(category_id=ref({}), amount_minor={}, month=at('this month')))",
+                            "do(budget.set(category_id=ref({}), amount={}, month=at('this month')))",
                             sq(cat),
                             sq(amt)
                         ),

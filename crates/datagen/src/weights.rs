@@ -364,7 +364,7 @@ mod tests {
             ),
             (
                 "dropped 42 dollars at blue bottle coffee",
-                "do(transaction.add(title='Blue Bottle Coffee', amount_minor=42))".to_owned(),
+                "do(transaction.add(title='Blue Bottle Coffee', amount=42))".to_owned(),
                 false,
             ),
         ];

@@ -1068,7 +1068,7 @@ mod tests {
         }
         for good in [
             "do(task.add(due=at('tomorrow')))",
-            "do(transaction.add(title='Blue Bottle Coffee', amount_minor=42))",
+            "do(transaction.add(title='Blue Bottle Coffee', amount=42))",
         ] {
             let parsed = parse_statement(good).expect("parses syntactically");
             validate_statement(&parsed, schema)

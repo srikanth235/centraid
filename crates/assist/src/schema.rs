@@ -365,6 +365,17 @@ fn curate_actions(base: &[ActionCard]) -> Vec<ActionCard> {
                 }
             }
         }
+        if matches!(
+            cloned.op.as_str(),
+            "transaction.add" | "transaction.edit" | "budget.set"
+        ) {
+            for f in &mut cloned.fields {
+                if f.name == "amount_minor" {
+                    f.name = "amount".to_owned();
+                    f.field_type = FieldType::Money;
+                }
+            }
+        }
         if matches!(cloned.op.as_str(), "task.edit" | "event.edit")
             && !cloned.fields.iter().any(|f| f.name == "shift")
         {
