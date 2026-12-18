@@ -162,7 +162,7 @@ internal fun RoomTextField(
     val plain = LocalFlatFields.current
     val keyboard = LocalSoftwareKeyboardController.current
     val quietNote = field.selector_id == "field/capture_notes"
-    val textRung = if (plain && field.selector_id == "field/title") KitType.Section else if (quietNote) KitType.Meta else KitType.Row
+    val textRung = if (plain && field.title) KitType.Section else if (quietNote) KitType.Meta else KitType.Row
     val keyboardOptions = when (text.kind) {
         RoomTextKind.ROOM_TEXT_KIND_EMAIL -> KeyboardOptions(
             keyboardType = KeyboardType.Email,
@@ -187,6 +187,7 @@ internal fun RoomTextField(
         when {
             inlineCapture -> options.copy(imeAction = ImeAction.Next)
             text.submit_selector_id.isNotEmpty() -> options.copy(imeAction = ImeAction.Done)
+            plain && !multiline -> options.copy(imeAction = if (LocalLastField.current) ImeAction.Done else ImeAction.Next)
             else -> options
         }
     }
@@ -250,7 +251,7 @@ internal fun RoomTextField(
                     },
                 )
                 .then(
-                    if ((inlineCapture || plain || rowMode) && field.error.isEmpty()) Modifier
+                    if (inlineCapture || plain || rowMode) Modifier
                     else Modifier.clip(shape).background(Surface.card).border(KitGeometry.HAIRLINE, borderColor, shape).padding(horizontal = 12.dp, vertical = 10.dp),
                 ),
             contentAlignment = when {

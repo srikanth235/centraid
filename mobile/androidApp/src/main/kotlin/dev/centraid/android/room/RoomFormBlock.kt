@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.Dp
 import centraid.core.v1.RoomAutosave
 import centraid.core.v1.RoomAutosavePhase
 import centraid.core.v1.RoomChange
+import centraid.core.v1.RoomFieldGroup
 import centraid.core.v1.RoomExplicitSave
 import centraid.core.v1.RoomChoiceStyle
 import centraid.core.v1.RoomField
@@ -104,6 +105,12 @@ private val LocalRowsCard = compositionLocalOf { false }
 /** The row's label is spoken, not drawn: a repeated phone or email wears its kind and its value only. */
 internal val LocalLabelHidden = compositionLocalOf { false }
 
+/** The field is the last one of its form: its keyboard key is Done, and every field before it has Next. */
+internal val LocalLastField = compositionLocalOf { true }
+
+/** The colour the form has chosen: a glyph picker draws its chosen icon in it. */
+internal val LocalPickedHue = compositionLocalOf { "" }
+
 @Composable
 internal fun RoomFormBlock(
     form: RoomForm,
@@ -128,6 +135,8 @@ internal fun RoomFormBlock(
             val inside = form.fields.getOrNull(index + 1)?.takeIf { it.inline_with_previous }
             CompositionLocalProvider(
                 LocalFlatFields provides (capture || cards || LocalRowsCard.current),
+                LocalLastField provides (form.repeats.isEmpty() && index == form.fields.lastIndex),
+                LocalPickedHue provides (form.fields.firstOrNull { it.preview != null }?.preview?.hue_key ?: ""),
                 LocalChoiceInline provides inside?.let { { RoomFieldView(field = it, onTap = onTap, onChange = onChange, bringIntoViewBottomInset = bringIntoViewBottomInset) } },
             ) {
                 val isNotes = capture && field.selector_id == "field/capture_notes"
@@ -147,10 +156,10 @@ internal fun RoomFormBlock(
             formRuns(form.fields, lines.filter { it < lead }, split).forEach { run ->
                 if (run.carded) {
                     CompositionLocalProvider(LocalRowsCard provides true) {
-                        Column(Modifier.fillMaxWidth().kitCard().padding(horizontal = 16.dp)) {
+                        Column(Modifier.fillMaxWidth().kitCard()) {
                             run.indices.forEachIndexed { at, index ->
-                                Box(Modifier.padding(vertical = 6.dp)) { shown(index) }
-                                if (at < run.indices.lastIndex) RoomHairline(startIndent = 0.dp)
+                                Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) { shown(index) }
+                                if (at < run.indices.lastIndex) RoomHairline(startIndent = 16.dp)
                             }
                         }
                     }
@@ -187,10 +196,10 @@ internal fun RoomFormBlock(
             val rows = after.takeWhile { isRowField(form.fields[it]) }
             if (rows.isNotEmpty()) {
                 CompositionLocalProvider(LocalRowsCard provides true) {
-                    Column(Modifier.fillMaxWidth().kitCard().padding(horizontal = 16.dp)) {
+                    Column(Modifier.fillMaxWidth().kitCard()) {
                         rows.forEachIndexed { at, index ->
-                            shown(index)
-                            if (at < rows.lastIndex) RoomHairline(startIndent = 0.dp)
+                            Box(Modifier.padding(horizontal = 16.dp)) { shown(index) }
+                            if (at < rows.lastIndex) RoomHairline(startIndent = 16.dp)
                         }
                     }
                 }
@@ -792,12 +801,12 @@ private fun RoomRepeatView(
         val stacked = rememberLargestText()
         if (repeat.rows.isNotEmpty()) {
             CompositionLocalProvider(LocalFlatFields provides true, LocalLabelHidden provides true) {
-                Column(Modifier.fillMaxWidth().kitCard().padding(horizontal = 16.dp)) {
+                Column(Modifier.fillMaxWidth().kitCard()) {
                     repeat.rows.forEachIndexed { at, group ->
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 6.dp)
+                                .padding(horizontal = 16.dp, vertical = 6.dp)
                                 .testTag(group.selector_id.ifEmpty { "repeat-row" }),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -823,12 +832,12 @@ private fun RoomRepeatView(
                                 }
                             }
                             if (group.remove_selector_id.isNotEmpty()) {
-                                IconKey("X", KitWords.DELETE, group.remove_selector_id, bordered = false) {
+                                IconKey("X", repeatDeleteLabel(group), group.remove_selector_id, bordered = false) {
                                     onTap(group.remove_selector_id)
                                 }
                             }
                         }
-                        if (at < repeat.rows.lastIndex) RoomHairline(startIndent = 0.dp)
+                        if (at < repeat.rows.lastIndex) RoomHairline(startIndent = 16.dp)
                     }
                 }
             }
@@ -942,3 +951,14 @@ internal fun iconCards(lines: List<Int>, startsGroup: (Int) -> Boolean): List<Li
 
 private fun isRowField(field: RoomField): Boolean =
     field.choice?.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_MENU || field.toggle?.disclosure == true || field.text?.row == true
+
+/** What the X deletes, spoken with it: the kind and the value of its row ("Delete mobile, +44 20 7946 0000"). */
+private fun repeatDeleteLabel(group: RoomFieldGroup): String {
+    val named = mutableListOf<String>()
+    group.fields.forEach { field ->
+        val picked = field.choice?.options?.firstOrNull { it.selected }?.label.orEmpty()
+        val typed = field.text?.value_.orEmpty().ifEmpty { field.moment?.display.orEmpty() }
+        if (picked.isNotEmpty()) named += picked else if (typed.isNotEmpty()) named += typed
+    }
+    return if (named.isEmpty()) KitWords.DELETE else "${KitWords.DELETE} ${named.joinToString(", ")}"
+}

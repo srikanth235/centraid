@@ -64,7 +64,7 @@ struct RoomHostView: View {
             if let shown = store.sheet {
                 RoomView(shown: store.presentingEdits(in: shown), store: store)
                     .id(shown.instance)
-                    .modifier(RoutedSheetDetents(fits: shown.room.isStandaloneConfirm || shown.room.isCompactSheet))
+                    .modifier(RoutedSheetDetents(fits: shown.room.isStandaloneConfirm || shown.room.isCompactSheet, tall: shown.room.isTallForm))
                     .presentationDragIndicator(.visible)
                     .sheetPageGround()
                     .kitRootTint()
@@ -318,7 +318,7 @@ struct RoomView: View {
         ) {
             if let over = store.overlays[shown.instance] {
                 RoomView(shown: over, store: store, isOverlay: true)
-                    .modifier(RoutedSheetDetents(fits: over.room.isStandaloneConfirm || over.room.isCompactSheet))
+                    .modifier(RoutedSheetDetents(fits: over.room.isStandaloneConfirm || over.room.isCompactSheet, tall: over.room.isTallForm))
                     .presentationDragIndicator(.visible)
                     .sheetPageGround()
                     .kitRootTint()
@@ -1851,12 +1851,24 @@ private struct CompactSheetFit: ViewModifier {
 /// `SheetRoom` fits its own height so no empty half sheet hangs under the buttons (L-11).
 private struct RoutedSheetDetents: ViewModifier {
     let fits: Bool
+    var tall = false
 
     func body(content: Content) -> some View {
         if fits {
             content
         } else {
-            content.presentationDetents([.medium, .large])
+            content.presentationDetents(tall ? [.large] : [.medium, .large])
+        }
+    }
+}
+
+extension Centraid_Core_V1_Room {
+    /// A sheet whose form holds more than a couple of fields opens at the large size, as the boards draw it.
+    var isTallForm: Bool {
+        guard kind == .sheet || kind == .editor, case .ready(let ready)? = state else { return false }
+        return ready.blocks.contains { block in
+            guard case .form(let form)? = block.kind else { return false }
+            return form.fields.count + form.repeats.count > 2
         }
     }
 }

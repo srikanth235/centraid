@@ -595,10 +595,10 @@ struct RoomActionsBlock: View {
                                 CentraidIconView(iconKey: action.icon, tint: tint, size: 18)
                             }
                             Text(action.label)
-                                .kitType(.action)
+                                .kitType(.key)
                                 .foregroundStyle(tint)
                         }
-                        .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
+                        .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .center)
                         .padding(.horizontal, CentraidGeometry.pageMargin)
                         .contentShape(Rectangle())
                     }
@@ -1801,9 +1801,13 @@ private struct RoomGlyphTile: View {
     let identifier: String
     let action: () -> Void
 
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.roomPickedHue) private var pickedHue
+
     var body: some View {
+        let tint = option.selected ? KitHue.color(pickedHue, scheme: scheme) ?? Surface.body : Surface.body
         Button(action: action) {
-            CentraidIconView(iconKey: option.id, tint: Surface.body, size: 22)
+            CentraidIconView(iconKey: option.id, tint: tint, size: 22)
                 .frame(maxWidth: .infinity, minHeight: 44)
                 .background {
                     if option.selected { Circle().fill(Surface.fill).frame(width: 44, height: 44) }

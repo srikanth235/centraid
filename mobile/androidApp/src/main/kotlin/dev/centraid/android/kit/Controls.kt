@@ -259,7 +259,7 @@ public fun KitCheckBox(
 
 /**
  * THE SWITCH AS THE BOARDS DRAW IT: a 50 by 30 pill, the ink when on and a grey track (3:1 against the
- * card) when off, with a white knob in both. The hit area is 48dp tall; TalkBack reads a switch.
+ * card) when off. The knob is the on-accent colour on the ink and white on the grey. The hit area is 48dp tall; TalkBack reads a switch.
  */
 @Composable
 public fun KitSwitch(
@@ -284,7 +284,7 @@ public fun KitSwitch(
             Modifier.size(width = 50.dp, height = 30.dp).clip(RoundedCornerShape(15.dp)).background(track),
             contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
         ) {
-            Box(Modifier.padding(2.dp).size(26.dp).clip(CircleShape).background(Color.White))
+            Box(Modifier.padding(2.dp).size(26.dp).clip(CircleShape).background(if (checked) appAccent("").onFill else Color.White))
         }
     }
 }

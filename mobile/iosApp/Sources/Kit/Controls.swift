@@ -379,7 +379,7 @@ struct KitCheckBox: View {
 // MARK: - Switch
 
 /// THE SWITCH AS THE BOARDS DRAW IT: a 50 by 30 pill, the ink when on and a grey track (3:1 against the
-/// card) when off, with a white knob in both. VoiceOver still reads a switch.
+/// card) when off. The knob is the on-accent colour on the ink and white on the grey. VoiceOver still reads a switch.
 private struct KitSwitchStyle: ToggleStyle {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isEnabled) private var enabled
@@ -398,7 +398,7 @@ private struct KitSwitchStyle: ToggleStyle {
                     .fill(track)
                     .frame(width: 50, height: 30)
                     .overlay(alignment: on ? .trailing : .leading) {
-                        Circle().fill(Color.white).frame(width: 26, height: 26).padding(2)
+                        Circle().fill(on ? AppAccent.shell.onFill : Color.white).frame(width: 26, height: 26).padding(2)
                     }
                     .frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
                     .contentShape(Rectangle())
@@ -417,7 +417,7 @@ private struct KitSwitchStyle: ToggleStyle {
 }
 
 extension View {
-    /// The board's switch: ink when on, a clear grey when off, a white knob.
+    /// The board's switch: ink when on, a clear grey when off.
     func kitToggle() -> some View {
         toggleStyle(KitSwitchStyle())
     }

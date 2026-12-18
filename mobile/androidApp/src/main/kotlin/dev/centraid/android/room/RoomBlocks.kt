@@ -1016,13 +1016,13 @@ internal fun RoomActionsBlock(
                         .heightIn(min = KitGeometry.ROW_MIN)
                         .clickable(enabled = action.enabled, role = Role.Button) { onTap(action.selector_id) }
                         .testTag(action.selector_id.ifEmpty { "link" }),
-                    contentAlignment = Alignment.CenterStart,
+                    contentAlignment = Alignment.Center,
                 ) {
                     Row(Modifier.padding(horizontal = KitGeometry.GUTTER), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (action.icon.isNotEmpty()) CentraidIcon(action.icon, tint = appAccent("").text, size = 18.dp)
                         Text(
                             action.label,
-                            style = kitTextStyle(KitType.Action),
+                            style = kitTextStyle(KitType.Key),
                             color = if (action.destructive) StateColor.Red.text else appAccent("").text,
                         )
                     }
@@ -1174,13 +1174,14 @@ internal fun RoomFactsBlock(
 private fun RoomPaletteChoice(choice: RoomChoice, pick: (String) -> Unit) {
     val swatch = choice.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_SWATCHES
     val none = choice.options.firstOrNull { it.id.isEmpty() && !swatch }
+    val picked = LocalPickedHue.current
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val columns = (maxWidth / 48.dp).toInt().coerceIn(4, 8)
+        val columns = (maxWidth / 44.dp).toInt().coerceIn(4, 8)
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             choice.options.filter { it !== none }.chunked(columns).forEach { line ->
                 Row(Modifier.fillMaxWidth()) {
                     line.forEach { option ->
-                        val hue = if (swatch) resolveCanvasHueColor(option.id, Surface.border) else Surface.body
+                        val hue = if (swatch) resolveCanvasHueColor(option.id, Surface.border) else if (option.selected && picked.isNotEmpty()) resolveCanvasHueColor(picked, Surface.body) else Surface.body
                         Box(
                             Modifier
                                 .weight(1f)
@@ -1375,7 +1376,7 @@ internal fun RoomChoiceBlock(
                     val textMeasurer = rememberTextMeasurer()
                     val density = LocalDensity.current
                     val labelWidth = textMeasurer.measure(choice.label, kitTextStyle(KitType.Row)).size.width
-                    val valueWidth = textMeasurer.measure(current, kitTextStyle(KitType.Meta)).size.width
+                    val valueWidth = textMeasurer.measure(current, kitTextStyle(KitType.Row)).size.width
                     val requiredWidth = with(density) { (labelWidth + valueWidth).toDp() } + 50.dp
                     val stackValue = requiredWidth > maxWidth || with(density) { valueWidth.toDp() } > (maxWidth - 50.dp) / 2
                     if (stackValue) {
@@ -1396,7 +1397,7 @@ internal fun RoomChoiceBlock(
                                     Surface.ink,
                                     Modifier.weight(1f).testTag("${choice.selector_id}-current"),
                                 )
-                                CentraidIcon("ChevronDown", tint = Surface.meta, size = 14.dp)
+                                CentraidIcon("ChevronRight", tint = Surface.meta, size = 14.dp)
                             }
                         }
                     } else {
@@ -1419,8 +1420,8 @@ internal fun RoomChoiceBlock(
                                 Spacer(Modifier.width(12.dp))
                             }
                             KitText(choice.label, KitType.Row, Surface.ink, Modifier.weight(1f))
-                            KitText(current, KitType.Meta, Surface.meta, Modifier.padding(end = 6.dp).testTag("${choice.selector_id}-current"))
-                            CentraidIcon("ChevronDown", tint = Surface.meta, size = 14.dp)
+                            KitText(current, KitType.Row, Surface.meta, Modifier.padding(end = 6.dp).testTag("${choice.selector_id}-current"))
+                            CentraidIcon("ChevronRight", tint = Surface.meta, size = 14.dp)
                         }
                     }
                     KitMenu(

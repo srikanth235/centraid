@@ -2473,17 +2473,17 @@ impl RoomScreen for NewCalendarForm {
             if self.followed {
                 content.push(blocks::prose(&words::calendar_phone_note(EN)));
             } else {
-                // The editor's header holds only Cancel and Save, so the trash verb is a row.
-                content.push(
-                    blocks::row(
-                        &mut b.sel,
-                        "calendar/trash",
-                        &shared::trash_move(EN),
-                        Handler::Open(format!("calendar/calendar/{id}/trash-confirm")),
-                    )
-                    .mark(blocks::glyph_mark("Trash", ""))
-                    .into_block(),
+                // The editor's header holds only Cancel and Save, so the trash verb is a red word at the foot.
+                let mut trash = blocks::action(
+                    &mut b.sel,
+                    "calendar/trash",
+                    &shared::trash_move(EN),
+                    "",
+                    Handler::Open(format!("calendar/calendar/{id}/trash-confirm")),
                 );
+                trash.link = true;
+                trash.destructive = true;
+                content.push(blocks::action_stack(vec![trash]));
             }
         }
         room(wire::RoomKind::Sheet, &self.key())
@@ -5011,7 +5011,8 @@ impl RoomScreen for EventForm {
             MAX_TEXT,
         )
         .hint(&words::field_title_hint(EN))
-        .required();
+        .required()
+        .title();
         if let Some(err) = &self.title_error {
             title = title.error(err);
         }

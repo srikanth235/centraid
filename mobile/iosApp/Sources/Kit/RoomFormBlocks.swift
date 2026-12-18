@@ -23,6 +23,7 @@ struct RoomFormBlock: View {
             }
         } else {
             formBody
+                .environment(\.roomPickedHue, form.fields.first(where: \.hasPreview)?.preview.hueKey ?? "")
         }
     }
 
@@ -179,6 +180,18 @@ private struct RoomLabelHiddenKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+private struct RoomPickedHueKey: EnvironmentKey {
+    static let defaultValue = ""
+}
+
+extension EnvironmentValues {
+    /// The colour the form has chosen: a glyph picker draws its chosen icon in it.
+    var roomPickedHue: String {
+        get { self[RoomPickedHueKey.self] }
+        set { self[RoomPickedHueKey.self] = newValue }
+    }
+}
+
 extension EnvironmentValues {
     /// The row's label is spoken, not drawn: a repeated phone or email wears its kind and its value only.
     var roomLabelHidden: Bool {
@@ -302,7 +315,7 @@ struct RoomFieldView: View {
                     },
                     suffix: field.suffix,
                     preview: field.hasPreview ? field.preview : nil,
-                    prominent: field.required,
+                    prominent: field.title,
                     bare: captureRow || captureNote,
                     quiet: captureNote,
                     onTap: callbacks.tap
@@ -519,6 +532,18 @@ private struct RoomMomentField: View {
         }
     }
 
+    /// The compact picker is a pill that cannot shrink: at the largest sizes its own text is capped so
+    /// the row never grows wider than the card.
+    private var reflowedPicker: some View {
+        DatePicker("", selection: selection, displayedComponents: components)
+            .labelsHidden()
+            .kitType(.row)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+            .foregroundStyle(Surface.ink)
+            .accessibilityLabel(label)
+            .accessibilityIdentifier(selectorID)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if moment.value.isEmpty {
@@ -565,15 +590,16 @@ private struct RoomMomentField: View {
                         .kitType(.row)
                         .foregroundStyle(Surface.ink)
                         .accessibilityHidden(true)
-                    HStack {
-                        DatePicker("", selection: selection, displayedComponents: components)
-                            .labelsHidden()
-                            .kitType(.row)
-                            .foregroundStyle(Surface.ink)
-                            .accessibilityLabel(label)
-                            .accessibilityIdentifier(selectorID)
-                        Spacer(minLength: 0)
-                        clearButton
+                    ViewThatFits(in: .horizontal) {
+                        HStack {
+                            reflowedPicker
+                            Spacer(minLength: 0)
+                            clearButton
+                        }
+                        VStack(alignment: .leading, spacing: 4) {
+                            reflowedPicker
+                            clearButton
+                        }
                     }
                 }
             } else {
@@ -807,6 +833,18 @@ private struct RoomSecretField: View {
 }
 
 private struct RoomRepeatView: View {
+    /// What the X deletes, spoken with it: the kind and the value of its row ("Delete mobile, +44 20 7946 0000").
+    static func deleteLabel(_ group: Centraid_Core_V1_RoomFieldGroup) -> String {
+        let named: [String] = group.fields.compactMap { field in
+            switch field.input {
+            case .choice(let choice)?: choice.options.first(where: \.selected)?.label
+            case .text(let text)?: text.value
+            default: nil
+            }
+        }.filter { !$0.isEmpty }
+        return named.isEmpty ? KitWords.DELETE : "\(KitWords.DELETE) \(named.joined(separator: ", "))"
+    }
+
     let repeatGroup: Centraid_Core_V1_RoomRepeat
     let callbacks: RoomCallbacks
 
@@ -847,7 +885,7 @@ private struct RoomRepeatView: View {
                             if !group.removeSelectorID.isEmpty {
                                 KitIconKey(
                                     iconKey: "X",
-                                    label: KitWords.DELETE,
+                                    label: Self.deleteLabel(group),
                                     identifier: group.removeSelectorID,
                                     action: { callbacks.tap(group.removeSelectorID) }
                                 )

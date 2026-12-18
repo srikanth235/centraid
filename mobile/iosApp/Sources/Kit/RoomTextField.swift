@@ -149,8 +149,7 @@ struct RoomTextField: View {
                     .accessibilityIdentifier(infoSelectorID)
                 }
             }
-                .kitType(quiet ? .meta : inCard && prominent && preview == nil ? .section : .row)
-                .fontWeight(inCard && prominent && preview == nil ? .bold : nil)
+                .kitType(quiet ? .meta : inCard && prominent ? .section : .row)
                 .foregroundStyle(quiet ? Surface.meta : Surface.ink)
                 .padding(.horizontal, inCard || bare ? 0 : 12)
                 .padding(.vertical, text.row ? 4 : inCard || bare ? 2 : 10)
