@@ -101,7 +101,7 @@ fn notes_and_home_agree_on_starters_after_saves_and_same_title_creates() {
 fn note_history_back_names_the_note() {
     for (seed, title, shown) in [
         ("history-short", "Lisbon trip", "Lisbon trip"),
-        ("history-long", "Lunch with Ada", ""),
+        ("history-long", "Lunch with Ada", "Lunch"),
     ] {
         let dir = tempfile::tempdir().expect("tempdir");
         let handle = phone(dir.path(), seed);

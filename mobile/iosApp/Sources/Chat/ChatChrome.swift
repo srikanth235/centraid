@@ -11,10 +11,10 @@ struct ChatHeaderItems: ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
             if let leading = header.keys.first(where: { $0.role == .leading }) {
                 RoomHeaderKeyView(key: leading, onTap: onTap)
-                    .padding(.horizontal, -4)
                     .accessibilityHidden(hidden)
             }
         }
+        .withoutSharedGlass()
         ToolbarItem(placement: .principal) {
             ChatTitle(title: header.title, menu: header.hasTitleMenu ? header.titleMenu : nil, onTap: onTap)
                 .accessibilityHidden(hidden)

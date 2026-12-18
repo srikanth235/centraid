@@ -18,6 +18,7 @@
     <dimen name="centraid_text_row">16sp</dimen>
     <dimen name="centraid_text_section">20sp</dimen>
     <dimen name="centraid_text_sheetTitle">17sp</dimen>
+    <dimen name="centraid_text_subtitle">14sp</dimen>
     <dimen name="centraid_text_title">34sp</dimen>
     <dimen name="centraid_radius_card">16dp</dimen>
     <integer name="centraid_weight_action">600</integer>
@@ -33,5 +34,6 @@
     <integer name="centraid_weight_row">400</integer>
     <integer name="centraid_weight_section">600</integer>
     <integer name="centraid_weight_sheetTitle">600</integer>
+    <integer name="centraid_weight_subtitle">400</integer>
     <integer name="centraid_weight_title">600</integer>
 </resources>

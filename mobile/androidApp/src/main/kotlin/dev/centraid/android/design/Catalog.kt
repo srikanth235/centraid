@@ -765,6 +765,7 @@ public object CentraidCatalog {
 
 /** Geometry both shells need that the token table does not carry. */
 public object CentraidGeometry {
+    public const val APP_HEADER_TILE_RADIUS: Int = 9
     public const val APP_MARK_SMALL_STROKE: Double = 1.75
     public const val APP_MARK_STROKE: Double = 1.6
     public const val APP_MARK_VIEW_BOX: Int = 24

@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -53,7 +54,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.SubcomposeLayout
@@ -78,6 +81,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.SecureFlagPolicy
 import centraid.core.v1.StatusLine as StatusLineMessage
 import dev.centraid.android.theme.centraidColor
+import dev.centraid.android.theme.centraidDark
 import dev.centraid.android.theme.centraidType
 
 /**
@@ -353,37 +357,20 @@ public fun PushedPage(
 ) {
     CompositionLocalProvider(LocalAppAccentId provides app.ifEmpty { LocalAppAccentId.current }) {
     Column(modifier.fillMaxSize().background(Surface.page).testTag("pushed-page")) {
-        Row(
-            Modifier.readableColumn(readable).padding(start = 4.dp, end = 8.dp, top = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        PageHeaderRow(
+            title = title,
+            backLabel = backSpoken ?: KitWords.backTo(parentTitle),
+            backTag = "room-back",
+            onBack = onBack,
+            modifier = Modifier.readableColumn(readable),
+            subtitle = meta,
+            subtitleTag = "page-meta",
+            titleColor = titleColor,
+            titleIcon = titleIcon,
+            titleTag = titleTag,
         ) {
-            IconKey(
-                "ChevronLeft",
-                backSpoken ?: KitWords.backTo(parentTitle),
-                "room-back",
-                onPress = onBack,
-            )
-            Spacer(Modifier.weight(1f))
             if (more != null) HeaderVerb(more)
             if (trailing != null) HeaderVerb(trailing)
-        }
-        // A pushed page's title is large, under the back key (behaviour.md).
-        Column(Modifier.readableColumn(readable).padding(horizontal = KitGeometry.GUTTER)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (titleIcon.isNotEmpty() && titleColor != null) {
-                    CentraidIcon(titleIcon, tint = titleColor, size = 24.dp, modifier = Modifier.padding(end = 8.dp))
-                }
-                KitText(
-                    title,
-                    KitType.Title,
-                    titleColor ?: Surface.ink,
-                    modifier = Modifier.semantics { heading() }.let { if (titleTag != null) it.testTag(titleTag) else it },
-                    maxLines = 2,
-                )
-            }
-            if (meta.isNotEmpty()) {
-                KitText(meta, KitType.Meta, Surface.meta, Modifier.testTag("page-meta"))
-            }
         }
         Box(Modifier.weight(1f).readableColumn(readable)) { content() }
         Column(Modifier.readableColumn()) {
@@ -961,27 +948,203 @@ public fun IconKey(
 @Composable
 internal fun HeaderVerb(action: RoomAction) {
     if (action.iconKey == "Plus") {
-        val ink = appAccent("")
-        Box(
-            Modifier
-                .size(KitGeometry.ROW_MIN)
-                .clip(CircleShape)
-                .clickable(onClick = action.onPress)
-                .testTag(action.testTag)
-                .clearAndSetSemantics {
-                    contentDescription = action.label
-                    role = Role.Button
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(Modifier.size(38.dp).clip(CircleShape).background(ink.fill), contentAlignment = Alignment.Center) {
-                CentraidIcon(iconKey = action.iconKey, tint = ink.onFill, size = 18.dp)
-            }
-        }
+        HeaderAddKey(action.iconKey, action.label, action.testTag, onPress = action.onPress)
     } else {
-        IconKey(action.iconKey, action.label, action.testTag, onPress = action.onPress)
+        HeaderKey(action.iconKey, action.label, action.testTag, onPress = action.onPress)
     }
 }
+
+/**
+ * A HEADER KEY, as the Android boards draw it: a 48dp circle in the glass-key white with a soft
+ * shadow and no hairline. [active] is a funnel with a filter on, filled in ink.
+ */
+@Composable
+public fun HeaderKey(
+    iconKey: String,
+    label: String,
+    testTag: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    active: Boolean = false,
+    tint: Color? = null,
+    onPress: () -> Unit,
+) {
+    val dark = centraidDark()
+    val plate = if (active) Surface.ink else Surface.card.copy(alpha = KEY_GLASS_ALPHA)
+    val ink = when {
+        !enabled -> Surface.meta
+        active -> Surface.page
+        else -> tint ?: Surface.ink
+    }
+    Box(
+        modifier
+            .size(KitGeometry.HEADER_KEY)
+            .shadow(
+                elevation = 2.dp,
+                shape = CircleShape,
+                clip = false,
+                ambientColor = Color.Black.copy(alpha = if (dark) 0.12f else 0.045f),
+                spotColor = Color.Black.copy(alpha = if (dark) 0.16f else 0.065f),
+            )
+            .clip(CircleShape)
+            .background(plate)
+            .clickable(enabled = enabled, onClick = onPress)
+            .testTag(testTag)
+            .clearAndSetSemantics {
+                contentDescription = label
+                role = Role.Button
+                if (!enabled) disabled()
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        CentraidIcon(iconKey = iconKey, tint = ink, size = 20.dp)
+    }
+}
+
+/** The app's create key: a 48dp circle filled in the app's ink. */
+@Composable
+public fun HeaderAddKey(
+    iconKey: String,
+    label: String,
+    testTag: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    onPress: () -> Unit,
+) {
+    val ink = appAccent("")
+    Box(
+        modifier
+            .size(KitGeometry.HEADER_KEY)
+            .alpha(if (enabled) 1f else DISABLED_KEY_ALPHA)
+            .clip(CircleShape)
+            .background(ink.fill)
+            .clickable(enabled = enabled, onClick = onPress)
+            .testTag(testTag)
+            .clearAndSetSemantics {
+                contentDescription = label
+                role = Role.Button
+                if (!enabled) disabled()
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        CentraidIcon(iconKey = iconKey.ifEmpty { "Plus" }, tint = ink.onFill, size = 22.dp)
+    }
+}
+
+/**
+ * A PAGE'S BACK KEY: a 48dp target holding the chevron alone, no fill and no border. The parent's
+ * name is what TalkBack says ([label]).
+ */
+@Composable
+public fun BackKey(label: String, testTag: String, modifier: Modifier = Modifier, onPress: () -> Unit) {
+    Box(
+        modifier
+            .size(KitGeometry.HEADER_KEY)
+            .clip(CircleShape)
+            .clickable(onClick = onPress)
+            .testTag(testTag)
+            .clearAndSetSemantics {
+                contentDescription = label
+                role = Role.Button
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        CentraidIcon(iconKey = "ChevronLeft", tint = Surface.ink, size = 22.dp)
+    }
+}
+
+/**
+ * THE BACK KEY BESIDE A TITLE: centred on the row while the title and its line are one line each, and
+ * level with the title's first line once either wraps (large text), so the chevron does not float
+ * down the block. [rung] is the title's, whose line height and the column's 8dp top padding place it.
+ */
+@Composable
+internal fun RowScope.TitleBackKey(label: String, testTag: String, wrapped: Boolean, rung: KitType, onPress: () -> Unit) {
+    if (!wrapped) {
+        BackKey(label, testTag, onPress = onPress)
+        return
+    }
+    val firstLine = with(LocalDensity.current) { kitTextStyle(rung).lineHeight.toDp() }
+    BackKey(
+        label,
+        testTag,
+        Modifier.align(Alignment.Top).padding(top = (TITLE_TOP_PAD + firstLine / 2 - KitGeometry.HEADER_KEY / 2).coerceAtLeast(0.dp)),
+        onPress,
+    )
+}
+
+internal val TITLE_TOP_PAD = 8.dp
+
+/**
+ * A PUSHED PAGE'S HEADER ROW: the back key, the title and under it one line, the page's keys at the
+ * end, all on one row 72dp tall at least. A long title wraps and the row grows with it.
+ * [below] sits between the title and the line (a folder's crumbs).
+ */
+@Composable
+public fun PageHeaderRow(
+    title: String,
+    backLabel: String,
+    backTag: String,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    subtitle: String = "",
+    subtitleTag: String? = null,
+    titleColor: Color? = null,
+    titleIcon: String = "",
+    titleTag: String? = null,
+    below: (@Composable () -> Unit)? = null,
+    keys: @Composable () -> Unit = {},
+) {
+    var titleWraps by remember(title) { mutableStateOf(false) }
+    var subtitleWraps by remember(subtitle) { mutableStateOf(false) }
+    val titleLines = if (rememberLargestText()) Int.MAX_VALUE else TITLE_MAX_LINES
+    Row(
+        modifier
+            .fillMaxWidth()
+            .heightIn(min = KitGeometry.HEADER_ROW_MIN)
+            .padding(start = 4.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        TitleBackKey(backLabel, backTag, titleWraps || subtitleWraps, KitType.AppTitle, onBack)
+        Column(Modifier.weight(1f).padding(vertical = TITLE_TOP_PAD)) {
+            if (title.isNotEmpty()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (titleIcon.isNotEmpty() && titleColor != null) {
+                        CentraidIcon(titleIcon, tint = titleColor, size = 24.dp, modifier = Modifier.padding(end = 8.dp))
+                    }
+                    KitText(
+                        title,
+                        KitType.AppTitle,
+                        titleColor ?: Surface.ink,
+                        modifier = Modifier.semantics { heading() }.let { if (titleTag != null) it.testTag(titleTag) else it },
+                        maxLines = titleLines,
+                        onTextLayout = { titleWraps = it.lineCount > 1 },
+                    )
+                }
+            }
+            below?.invoke()
+            if (subtitle.isNotEmpty()) {
+                KitText(
+                    subtitle,
+                    KitType.Subtitle,
+                    Surface.body,
+                    if (subtitleTag != null) Modifier.testTag(subtitleTag) else Modifier,
+                    onTextLayout = { subtitleWraps = it.lineCount > 1 },
+                )
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) { keys() }
+    }
+}
+
+/** A long title stops at three lines unless the text is at its largest. */
+internal const val TITLE_MAX_LINES = 3
+
+private const val KEY_GLASS_ALPHA = 0.8f
+
+/** A disabled create key fades as iOS's does (`KitAccentKey`). */
+private const val DISABLED_KEY_ALPHA = 0.4f
 
 /** How much a glyph grows beside its text: with the font scale, to at most 1.75 times. */
 @Composable

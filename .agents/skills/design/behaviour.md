@@ -2,7 +2,7 @@
 
 ## Where will Back go?
 
-Use a root for a destination, a pushed page for drill-down, a compact sheet for a choice and an editor for focused work. The band returns Home. Back names the actual short parent and restores its state, even across apps. Remember the root’s view. Anchor time views to Today on cold launch (2026-12-04).
+Use a root for a destination, a pushed page for drill-down, a compact sheet for a choice and an editor for focused work. The band returns Home. Back names the actual parent and restores its state, even across apps. On iOS the pill carries the name when short, its first word when long; on Android the key is a chevron alone on the title's row and TalkBack says the name. Remember the root’s view. Anchor time views to Today on cold launch (2026-12-04).
 
 Keep content and the band in a centred readable column on wide screens. Let Home widgets and the Photos and Calendar grids use the full width. Leave sheet sizing to the platform (rulings 26, 27 and 30).
 

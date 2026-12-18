@@ -174,18 +174,18 @@ struct PushedPage<Trailing: View, Content: View>: View {
             .navigationBarBackButtonHidden(true)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    // THE BACK KEY IS A CHEVRON IN THE BAR'S OWN GLASS (#1173): a drill-in page
+                    // THE BACK KEY IS A CHEVRON ON THE HEADER KEY'S PLATE (#1173): a drill-in page
                     // is the only place a back chevron appears. The parent's name is what a
                     // screen reader says.
                     Button(action: onBack) {
                         CentraidIconView(iconKey: "ChevronLeft", tint: Surface.ink, size: 18)
-                            .frame(minWidth: 30, minHeight: CentraidGeometry.targetMinCoarse)
-                            .contentShape(Rectangle())
+                            .headerKeyPlate()
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(KitWords.backTo(parent: parentTitle))
                     .accessibilityIdentifier("kit-pushed-back")
                 }
+                .withoutSharedGlass()
                 if titleColor != nil || titleIdentifier != nil {
                     // THE TITLE IN THE PAGE'S OWN COLOUR (ink when it has none, so a page that names its title
                     // by id, the Inbox's `tasks-list-title`, draws it on both shells), still inline in the top row.
@@ -205,6 +205,7 @@ struct PushedPage<Trailing: View, Content: View>: View {
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) { trailing() }
+                    .withoutSharedGlass()
             }
     }
 }

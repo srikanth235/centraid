@@ -45,6 +45,9 @@ public object CentraidScale {
     public const val sheetTitleSize: Float = 17f
     public const val sheetTitleWeight: Int = 600
     public const val sheetTitleCaps: Boolean = false
+    public const val subtitleSize: Float = 14f
+    public const val subtitleWeight: Int = 400
+    public const val subtitleCaps: Boolean = false
     public const val titleSize: Float = 34f
     public const val titleWeight: Int = 600
     public const val titleCaps: Boolean = false

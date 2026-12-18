@@ -46,6 +46,9 @@ public enum CentraidScale {
     public static let sheetTitleSize: CGFloat = 17
     public static let sheetTitleWeight = 600
     public static let sheetTitleCaps = false
+    public static let subtitleSize: CGFloat = 14
+    public static let subtitleWeight = 400
+    public static let subtitleCaps = false
     public static let titleSize: CGFloat = 34
     public static let titleWeight = 600
     public static let titleCaps = false

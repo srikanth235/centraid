@@ -19,10 +19,16 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.exclude
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.tappableElement
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -191,8 +197,8 @@ private fun BandTab(
             ) {
                 CentraidIcon(
                     iconKey = iconKey,
-                    // Inactive is `textFaint` — never the label's token, never
-                    // an app's hue. The band carries no identity at all.
+                    // Inactive is the meta grey, the label's too, never an app's hue.
+                    // The band carries no identity at all.
                     tint = if (selected) Surface.ink else Surface.meta,
                     size = BandPolicy.BAND_ICON_SIZE.dp,
                 )
@@ -204,7 +210,7 @@ private fun BandTab(
             // and it HOLDS at every font scale: `control` scales elsewhere, so the
             // active half says `scales = false`.
             style = centraidType(if (selected) "control" else "band", scales = false),
-            color = if (selected) Surface.ink else Surface.body,
+            color = if (selected) Surface.ink else Surface.meta,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
@@ -214,21 +220,36 @@ private fun BandTab(
 }
 
 /**
+ * THE SYSTEM NAVIGATION ZONE'S HEIGHT, WHEN THE KEYBOARD IS NOT COVERING IT: the one bottom inset the
+ * app owns. The window is laid out to the screen's bottom edge, so a page that scrolls runs to it and
+ * gives its own foot this much room ([navigationFoot]); a page that does not keeps clear of it with the
+ * same padding. The keyboard already lifts everything (MainActivity), so below it the zone is zero and
+ * the inset never doubles.
+ */
+internal val WindowInsets.Companion.navigationFoot: WindowInsets
+    @Composable get() = WindowInsets.navigationBars.exclude(WindowInsets.ime).only(WindowInsetsSides.Bottom)
+
+@Composable
+internal fun Modifier.navigationFootPadding(): Modifier = windowInsetsPadding(WindowInsets.navigationFoot)
+
+/**
  * THE BAND'S FLOOR: the plate `BAND_FLOOR` from the screen's bottom edge, as the
  * system bar sits — not stacked on top of the navigation bar's inset.
  *
- * The screen is laid out inside `safeDrawingPadding`, whose bottom on a phone
- * with gesture navigation is the handle's zone. Where that zone is taller than
- * the floor the plate is moved DOWN into it by the difference (an offset, so
- * nothing re-lays out); where it is shorter — three-button navigation keeps
- * its buttons clear by a taller inset, and none at all is zero — the plate is
- * padded up to the floor.
+ * The band's region ends above the navigation zone ([navigationFootPadding]), whose height with
+ * gesture navigation is the handle's. Where that zone is taller than the floor the plate is moved
+ * DOWN into it by the difference (an offset, so nothing re-lays out); where it is shorter the plate
+ * is padded up to the floor. Over three-button navigation (a tappable inset) the plate never dips:
+ * it stands one floor above the buttons.
  */
 @Composable
 internal fun Modifier.bandFloor(): Modifier {
     val navigation = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val floor = BandPolicy.BAND_FLOOR.dp
-    return if (navigation >= floor) {
+    val buttons = WindowInsets.tappableElement.asPaddingValues().calculateBottomPadding() > 0.dp
+    return if (buttons) {
+        this.padding(bottom = floor)
+    } else if (navigation >= floor) {
         this.offset(y = minOf(navigation - floor, floor))
     } else {
         this.padding(bottom = floor - navigation)

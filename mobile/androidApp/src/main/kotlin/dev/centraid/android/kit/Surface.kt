@@ -124,6 +124,7 @@ public enum class KitType(
     public val caps: Boolean,
 ) {
     Title(CentraidScale.titleSize, CentraidScale.titleWeight, CentraidScale.titleCaps),
+    Subtitle(CentraidScale.subtitleSize, CentraidScale.subtitleWeight, CentraidScale.subtitleCaps),
     AppTitle(CentraidScale.appTitleSize, CentraidScale.appTitleWeight, CentraidScale.appTitleCaps),
     Hero(CentraidScale.heroSize, CentraidScale.heroWeight, CentraidScale.heroCaps),
     Section(CentraidScale.sectionSize, CentraidScale.sectionWeight, CentraidScale.sectionCaps),
@@ -146,7 +147,11 @@ public fun kitTextStyle(rung: KitType): TextStyle {
     // The face and its leading come from an existing role of the same weight, so the line box and
     // the font family stay the shell's; the size and weight are the scale's.
     val base = centraidType(if (rung.weight >= 600) "control" else "body")
-    val lineFactor = if (rung == KitType.Title || rung == KitType.AppTitle || rung == KitType.Hero || rung == KitType.Section) 1.18f else 1.32f
+    val lineFactor = when (rung) {
+        KitType.AppTitle -> 36f / 28f
+        KitType.Title, KitType.Hero, KitType.Section -> 1.18f
+        else -> 1.32f
+    }
     return base.copy(
         fontFamily = base.fontFamily ?: FontFamily.Default,
         fontSize = rung.size.sp,
@@ -163,6 +168,7 @@ public fun KitText(
     color: Color,
     modifier: Modifier = Modifier,
     maxLines: Int = Int.MAX_VALUE,
+    onTextLayout: ((androidx.compose.ui.text.TextLayoutResult) -> Unit)? = null,
 ) {
     // THE WORDS OF A BADGE HOLD AT 1.3 (#1202): a capsule is wider than its row at the largest
     // text ("Compromised" was cut). The capsule's padding is dp, so only the word holds.
@@ -174,6 +180,7 @@ public fun KitText(
             modifier = modifier,
             maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
+            onTextLayout = onTextLayout ?: {},
         )
     }
     if (rung == KitType.Badge) HoldGridText(draw) else draw()

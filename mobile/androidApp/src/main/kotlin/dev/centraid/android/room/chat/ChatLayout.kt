@@ -56,6 +56,7 @@ import dev.centraid.android.kit.IconKey
 import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.kit.Surface
 import dev.centraid.android.kit.bandStrip
+import dev.centraid.android.kit.navigationFootPadding
 import dev.centraid.android.kit.readableColumn
 import dev.centraid.android.room.RoomBandSlot
 import dev.centraid.android.room.RoomDropdownMenu
@@ -92,7 +93,7 @@ internal fun RoomChatLayout(room: Room, onTap: (String) -> Unit, onChange: (Room
     val keyboardUp = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val env = ChatEnv(onTap, onChange, reader, dictation.listening)
     val opener = room.header_?.keys?.firstOrNull { it.role == RoomKeyRole.ROOM_KEY_ROLE_LEADING }?.selector_id.orEmpty()
-    Column(modifier.fillMaxSize().background(Surface.plainPage).testTag("room-chat")) {
+    Column(modifier.fillMaxSize().background(Surface.plainPage).navigationFootPadding().testTag("room-chat")) {
         room.header_?.let { ChatHeader(it, onTap) }
         var statusPx by remember { mutableIntStateOf(0) }
         Box(Modifier.weight(1f).fillMaxWidth().readableColumn()) {

@@ -420,19 +420,20 @@ struct ToolbarVerb: View {
     var identifier: String = ""
     let action: () -> Void
 
-    @Environment(\.colorScheme) private var scheme
-
     var body: some View {
         Button(action: action) {
             Text(label)
+                .kitType(.action)
+                .foregroundStyle(Surface.ink)
+                .lineLimit(1)
+                .headerKeyPlate(words: true)
         }
-            .tint(Theme.color("text", scheme))
-            .accessibilityIdentifier(identifier)
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(identifier)
     }
 }
 
-/// A GLYPH IN THE NAVIGATION BAR: 18, `text`, no frame and no style — the bar
-/// gives it its target and its glass.
+/// A GLYPH IN THE NAVIGATION BAR: 18, `text`, on the header key's plate.
 struct ToolbarIcon: View {
     let iconKey: String
     let label: String
@@ -442,21 +443,74 @@ struct ToolbarIcon: View {
     var body: some View {
         Button(action: action) {
             ToolbarIconFace(iconKey: iconKey)
+                .headerKeyPlate()
         }
+        .buttonStyle(.plain)
         .accessibilityLabel(label)
         .accessibilityIdentifier(identifier)
-        .headerKeyTarget()
+    }
+}
+
+/// THE HEADER KEY'S PLATE, as every board draws it: the card's white, one hairline, no shadow, 44 pt
+/// tall and round (a pill when it carries words). The bar's own glass is switched off for these
+/// items (`withoutSharedGlass`), so this is the whole key. Over a photograph the band's plate
+/// stands in its place.
+private struct HeaderKeyPlate: ViewModifier {
+    let words: Bool
+    @Environment(\.overMedia) private var overMedia
+
+    func body(content: Content) -> some View {
+        if overMedia {
+            content.mediaKeyPlate(words: words)
+        } else {
+            content
+                .padding(.leading, words ? 10 : 0)
+                .padding(.trailing, words ? 14 : 0)
+                .frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
+                .background(Capsule().fill(Surface.card))
+                .overlay(Capsule().strokeBorder(Surface.border, lineWidth: CentraidGeometry.hairline))
+                .contentShape(Capsule())
+        }
+    }
+}
+
+private struct MediaPlateWhenOver: ViewModifier {
+    @Environment(\.overMedia) private var overMedia
+
+    func body(content: Content) -> some View {
+        if overMedia { content.mediaKeyPlate() } else { content }
     }
 }
 
 extension View {
+    /// For a key that draws its own face (the ink circles): the band's plate only over a photograph.
+    func mediaKeyPlateWhenOver() -> some View { modifier(MediaPlateWhenOver()) }
 
-    /// A HEADER KEY IS A 44 PT TARGET (#1202, S13): the bar's keys laid out 36 to 42 pt (the funnel, the
-    /// filled key, the "…" menus), and the frame is what is measured. Applied to the key itself, outside
-    /// its label, so the glass the bar draws around it keeps the size it has.
-    func headerKeyTarget() -> some View {
-        frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
-            .contentShape(Rectangle())
+    /// A KEY OVER A PHOTOGRAPH WEARS THE BAND'S PLATE (#1284): the bar is dark over the photo scrim, so
+    /// its own glass would be dark too and lose the key on a dark photo; the band's light plate, in the
+    /// room's own scheme (the caller sets it), reads on any photo. The one place that plate is drawn.
+    func mediaKeyPlate(words: Bool = false) -> some View {
+        padding(.horizontal, words ? 8 : 0)
+            .frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
+            .bandGround(Capsule(), interactive: true)
+    }
+
+    /// The key's face on its plate (see `HeaderKeyPlate`); `words` gives a label the pill's padding.
+    func headerKeyPlate(words: Bool = false) -> some View {
+        modifier(HeaderKeyPlate(words: words))
+    }
+}
+
+extension ToolbarContent {
+    /// THE BAR DRAWS NO GLASS BEHIND THIS ITEM (iOS 26): the key is its own plate, so the board's
+    /// white and hairline show and the system adds no shadow of its own.
+    @ToolbarContentBuilder
+    func withoutSharedGlass() -> some ToolbarContent {
+        if #available(iOS 26, *) {
+            self.sharedBackgroundVisibility(.hidden)
+        } else {
+            self
+        }
     }
 }
 

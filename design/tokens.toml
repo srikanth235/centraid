@@ -244,6 +244,11 @@ weight = 600
 size = 28
 weight = 500
 
+# The one line under an Android page title ("12 notes", "Trash · 3"), a rung over the meta line.
+[type.subtitle]
+size = 14
+weight = 400
+
 # The hero title: the Locker item's and the Person's centred hero, one rung under the page title.
 [type.hero]
 size = 24
@@ -548,6 +553,8 @@ warning = "#d9a75b"
 
 [native.geometry]
 # Geometry both shells need that the token table does not carry.
+# The 28 dp app tile in an Android app root's header: its boards draw a 9 dp corner, which is not the chip ratio.
+appHeaderTileRadius = 9
 appMarkSmallStroke = 1.75
 appMarkStroke = 1.6
 appMarkViewBox = 24

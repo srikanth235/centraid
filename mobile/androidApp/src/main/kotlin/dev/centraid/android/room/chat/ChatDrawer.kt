@@ -1,5 +1,6 @@
 package dev.centraid.android.room.chat
 
+import dev.centraid.android.kit.navigationFootPadding
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -95,7 +96,7 @@ internal fun RoomChatDrawer(room: Room, onTap: (String) -> Unit, onChange: (Room
     LaunchedEffect(Unit) { if (!reduced) slide.animateTo(1f, tween(200)) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    BoxWithConstraints(Modifier.fillMaxSize().testTag("room-drawer")) {
+    BoxWithConstraints(Modifier.fillMaxSize().navigationFootPadding().testTag("room-drawer")) {
         val width = min(DRAWER_WIDTH, maxWidth * 0.85f)
         val widthPx = with(LocalDensity.current) { width.roundToPx() }
         Box(

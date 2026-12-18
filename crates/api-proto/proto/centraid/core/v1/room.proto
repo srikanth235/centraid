@@ -145,7 +145,8 @@ message RoomBack {
   // The parent's name, spoken as "Back to {label}".
   string label = 1;
   string selector_id = 2;
-  // The words drawn beside the chevron: the parent's name when it is short, empty for the chevron alone.
+  // The words drawn beside the chevron: the parent's name when it is short, its first word when it is
+  // long, empty for the chevron alone.
   string shown = 3;
 }
 

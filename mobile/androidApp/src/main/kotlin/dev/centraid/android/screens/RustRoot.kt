@@ -37,20 +37,26 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import centraid.core.v1.StackEntry
 import centraid.core.v1.NavEvent
 import centraid.core.v1.NavPopped
 import centraid.core.v1.NavPush
 import centraid.core.v1.NavSelectTab
+import centraid.core.v1.Room
 import centraid.core.v1.RoomKind
 import centraid.core.v1.RoomShown
 import centraid.core.v1.RoomEvent
 import centraid.core.v1.RoomDismissed
 import centraid.core.v1.Route
 import centraid.core.v1.ScreenEvent
+import centraid.core.v1.ViewState
 import dev.centraid.android.kit.BackupCheckScreen
 import dev.centraid.android.kit.HomeBand
 import dev.centraid.android.kit.HostScreenEffects
+import androidx.compose.ui.graphics.Color
 import dev.centraid.android.kit.Surface
+import dev.centraid.android.kit.navigationFootPadding
+import dev.centraid.android.room.roomGround
 import dev.centraid.android.kit.TransferScreen
 import dev.centraid.design.KitWords
 import dev.centraid.android.room.RoomClient
@@ -172,13 +178,35 @@ internal class RustRoot {
         }
     }
 
+    /** The selected tab and its stack, with the page on top when the screen runtime draws it. */
+    private class ScreenStack(val tab: String, val entries: List<StackEntry>, val page: ViewState?)
+
+    @Composable
+    private fun screenStack(runtime: Screens): ScreenStack {
+        val navigation by runtime.navigation.collectAsState()
+        val views by runtime.views.collectAsState()
+        val tab = activeTab().let { selected -> if (navigation?.tabs.orEmpty().any { it.tab == selected }) selected else TAB }
+        val entries = navigation?.tabs?.firstOrNull { it.tab == tab }?.entries.orEmpty()
+        return ScreenStack(tab, entries, entries.lastOrNull()?.let { views[it.instance] }?.takeIf(::hasScreenView))
+    }
+
+    /**
+     * The room in front. Null while a page of the screen runtime (Backup) covers the rooms: the room
+     * left behind it keeps its state and must not decide how the window is drawn.
+     */
+    @Composable
+    private fun roomInFront(roomClient: RoomClient): Room? {
+        val tab by roomClient.activeTab.collectAsState()
+        val shown by roomClient.tabs.collectAsState()
+        val covered = screens?.let { screenStack(it).page != null } ?: false
+        return if (covered) null else shown[tab]?.room
+    }
+
     /** The photo library, whose grid runs under the status and navigation bars. */
     @Composable
     fun underStatusBar(): Boolean {
         val roomClient = rooms ?: return false
-        val tab by roomClient.activeTab.collectAsState()
-        val shown by roomClient.tabs.collectAsState()
-        val grid = shown[tab]?.room?.ready?.blocks?.firstOrNull()?.photo_grid ?: return false
+        val grid = roomInFront(roomClient)?.ready?.blocks?.firstOrNull()?.photo_grid ?: return false
         return grid.library && grid.viewer == null
     }
 
@@ -195,19 +223,18 @@ internal class RustRoot {
     @Composable
     fun onStage(): Boolean {
         val roomClient = rooms ?: return false
-        val tab by roomClient.activeTab.collectAsState()
-        val shown by roomClient.tabs.collectAsState()
-        return shown[tab]?.room?.kind == RoomKind.ROOM_KIND_STAGE
+        return roomInFront(roomClient)?.kind == RoomKind.ROOM_KIND_STAGE
     }
 
-    /** Chat's canvas is the plain page, so the strip under the status bar is too. */
+    /** The ground behind the system bars: the stage's, else the room's own page, under a sheet the room beneath it. */
     @Composable
-    fun onChat(): Boolean {
-        val roomClient = rooms ?: return false
+    fun pageGround(): Color {
+        val roomClient = rooms ?: return Surface.page
         val tab by roomClient.activeTab.collectAsState()
-        val shown by roomClient.tabs.collectAsState()
         val under by roomClient.underSheets.collectAsState()
-        return (under[tab] ?: shown[tab])?.room?.kind == RoomKind.ROOM_KIND_CHAT
+        val room = roomInFront(roomClient) ?: return Surface.page
+        if (room.kind == RoomKind.ROOM_KIND_STAGE) return centraidColor("stage")
+        return roomGround(under[tab]?.room ?: room)
     }
 
     @Composable
@@ -221,13 +248,14 @@ internal class RustRoot {
         Globals()
         val navigation by runtime.navigation.collectAsState()
         val views by runtime.views.collectAsState()
-        val tab = activeTab().let { selected -> if (navigation?.tabs.orEmpty().any { it.tab == selected }) selected else TAB }
-        val entries = navigation?.tabs?.firstOrNull { it.tab == tab }?.entries.orEmpty()
+        val stack = screenStack(runtime)
+        val tab = stack.tab
+        val entries = stack.entries
         val top = entries.lastOrNull()
         val root = entries.firstOrNull()
 
-        val view = top?.let { views[it.instance] }
-        if (top == null || root == null || view == null || !hasScreenView(view)) {
+        val view = stack.page
+        if (top == null || root == null || view == null) {
             if (roomClient != null) {
                 RoomHost(roomClient)
             } else {
@@ -240,14 +268,16 @@ internal class RustRoot {
         BackHandler(enabled = entries.size <= 1 && tab != TAB) { select(TAB) }
 
         if (top.instance == root.instance) {
-            Column(Modifier.fillMaxSize().background(Surface.page)) {
+            Column(Modifier.fillMaxSize().background(Surface.page).navigationFootPadding()) {
                 Box(Modifier.weight(1f)) { Page(runtime, view, top.instance) }
                 navigation?.band?.let { band -> HomeBand(band.tabs, ::select) }
             }
         } else if (sheetDepth == entries.size - 1 && entries.size >= 2) {
             val under = entries[entries.size - 2]
             val underView = views[under.instance]
-            if (underView != null && hasScreenView(underView)) Page(runtime, underView, under.instance)
+            if (underView != null && hasScreenView(underView)) {
+                Box(Modifier.navigationFootPadding()) { Page(runtime, underView, under.instance) }
+            }
             dev.centraid.android.kit.SheetRoom(
                 title = "",
                 onDismiss = { pop(top.instance) },
@@ -259,7 +289,7 @@ internal class RustRoot {
                 }
             }
         } else {
-            Page(runtime, view, top.instance)
+            Box(Modifier.navigationFootPadding()) { Page(runtime, view, top.instance) }
         }
     }
 
@@ -406,7 +436,7 @@ internal class RustRoot {
         }
     }
 
-    private fun hasScreenView(view: centraid.core.v1.ViewState): Boolean =
+    private fun hasScreenView(view: ViewState): Boolean =
         view.settings != null ||
             view.transfer != null ||
             view.backup_home != null ||

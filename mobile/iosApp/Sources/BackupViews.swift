@@ -790,10 +790,14 @@ struct BackupHomeView: View {
                         CentraidIconView(iconKey: "ChevronLeft", tint: Surface.ink, size: 16)
                         Text(model.title).kitType(.row).foregroundStyle(Surface.ink).lineLimit(1)
                     }
+                    .headerKeyPlate(words: true)
+                    .fixedSize()
                 }
+                .buttonStyle(.plain)
                 .accessibilityLabel(KitWords.backTo(parent: model.title))
                 .accessibilityIdentifier("kit-pushed-back")
             }
+            .withoutSharedGlass()
         }
         .sheet(isPresented: $confirmingForget) {
             ConfirmSheet(

@@ -512,16 +512,40 @@ fn active_labels(items: &[wire::RoomMenuItem], ui: &Ui, labels: &mut Vec<String>
     }
 }
 
-/// The longest parent name drawn beside a back chevron, in characters (owner, 2026-12-04).
-pub const BACK_SHOWN_MAX: usize = 12;
+/// The longest parent name drawn beside a back chevron, in characters ("Design review" on the
+/// Earlier versions board).
+pub const BACK_SHOWN_MAX: usize = 13;
 
-/// "‹ Notes" while the parent's name is short; the chevron alone once it would crowd the top row.
+/// "‹ Notes" while the parent's name is short; its first word once the name would crowd the top row
+/// ("Passport scan.pdf" reads "‹ Passport"); the chevron alone when even that is long.
 #[must_use]
 pub fn back_shown(label: &str) -> String {
-    if label.chars().count() <= BACK_SHOWN_MAX {
-        label.to_owned()
-    } else {
-        String::new()
+    let fits = |text: &str| text.chars().count() <= BACK_SHOWN_MAX;
+    if fits(label) {
+        return label.to_owned();
+    }
+    match label.split_whitespace().next() {
+        Some(word) if fits(word) => word.to_owned(),
+        _ => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod back_shown_tests {
+    use super::*;
+
+    #[test]
+    fn a_short_name_is_shown_whole_a_long_one_by_its_first_word() {
+        assert_eq!(back_shown("Design review"), "Design review");
+        assert_eq!(back_shown("Passport scan.pdf"), "Passport");
+        assert_eq!(back_shown("Pay electricity bill"), "Pay");
+        assert_eq!(back_shown("Lunch with Ada"), "Lunch");
+    }
+
+    #[test]
+    fn a_name_with_no_short_first_word_leaves_the_chevron_alone() {
+        assert_eq!(back_shown("Supercalifragilistic notes"), "");
+        assert_eq!(back_shown(""), "");
     }
 }
 

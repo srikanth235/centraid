@@ -616,7 +616,7 @@ struct RoomView: View {
             ChatHeaderItems(header: header, onTap: callbacks.tap, hidden: moreMenuPresented)
         }
         if header.hasBack {
-            RoomBackItem(back: header.back, round: titleInContent || room.kind == .editor, iconOnly: compactBar, onTap: callbacks.tap)
+            RoomBackItem(back: header.back, round: titleInContent || room.kind == .editor, iconOnly: compactBar, roomScheme: scheme, onTap: callbacks.tap)
         }
         if !header.hasBack && header.hasLead {
             RoomLeadChip(
@@ -1183,10 +1183,8 @@ struct RoomTrailingKeys: ToolbarContent {
             } else if overMedia {
                 ToolbarItem(placement: .primaryAction) { mediaKey(keys[index]) }
             } else {
-                ToolbarItem(placement: .primaryAction) {
-                    face(keys[index])
-                        .padding(.horizontal, toolbarInset(for: keys[index]))
-                }
+                ToolbarItem(placement: .primaryAction) { face(keys[index]) }
+                    .withoutSharedGlass()
             }
         }
     }
@@ -1201,24 +1199,8 @@ struct RoomTrailingKeys: ToolbarContent {
         .accessibilityHidden(accessibilityHidden)
     }
 
-    /// A KEY OVER A PHOTOGRAPH WEARS THE BAND'S PLATE (#1284): the bar is dark over the photo scrim, so
-    /// its own glass would be dark too and lose the key on a dark photo; the band's light plate, in the
-    /// room's own scheme, reads on any photo.
     private func mediaKey(_ key: RoomTrailingKey) -> some View {
-        let word: Bool = if case .key(let item) = key, item.role == .verb || item.role == .word { true } else { false }
-        return face(key)
-            .environment(\.colorScheme, roomScheme)
-            .padding(.horizontal, word ? 8 : 0)
-            .frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
-            .bandGround(Capsule(), interactive: true)
-            .environment(\.colorScheme, roomScheme)
-    }
-
-    private func toolbarInset(for key: RoomTrailingKey) -> CGFloat {
-        guard #available(iOS 26, *) else { return 0 }
-        if case .key(let item) = key, item.role == .verb || item.role == .word { return 0 }
-        // The system adds four points per side to the glass outside the 44-point hit area.
-        return -4
+        face(key).environment(\.colorScheme, roomScheme)
     }
 
     @ToolbarContentBuilder
@@ -1249,11 +1231,11 @@ struct RoomHeaderKeyView: View {
             if key.hasMenu, !key.menu.sections.isEmpty {
                 RoomMenuKey(menu: key.menu, onTap: onTap) {
                     ToolbarIconFace(iconKey: key.icon.isEmpty ? "MoreHoriz" : key.icon)
+                        .headerKeyPlate()
                 }
                 .disabled(!key.enabled)
                 .accessibilityLabel(key.label)
                 .accessibilityIdentifier(key.selectorID)
-                .headerKeyTarget()
             } else {
                 ToolbarIcon(
                     iconKey: key.icon.isEmpty ? "MoreHoriz" : key.icon,
@@ -1307,14 +1289,16 @@ struct RoomFilterButton: View {
 
     var body: some View {
         Button(action: open) {
-            CentraidIconView(
-                iconKey: "SortFilter",
-                tint: filter.filtering ? Theme.color("bg", scheme) : Theme.color("text", scheme),
-                size: 18
-            )
-            .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
-            .background(Circle().fill(filter.filtering ? Theme.color("text", scheme) : Color.clear))
-            .contentShape(Rectangle())
+            if filter.filtering {
+                CentraidIconView(iconKey: "SortFilter", tint: Theme.color("bg", scheme), size: 18)
+                    .frame(width: CentraidGeometry.targetMinCoarse, height: CentraidGeometry.targetMinCoarse)
+                    .background(Circle().fill(Theme.color("text", scheme)))
+                    .contentShape(Rectangle())
+                    .mediaKeyPlateWhenOver()
+            } else {
+                CentraidIconView(iconKey: "SortFilter", tint: Theme.color("text", scheme), size: 18)
+                    .headerKeyPlate()
+            }
         }
         .buttonStyle(.plain)
         // ANCHORED UNDER ITS KEY (#1284): the system menu grew out of the key over the title in the
@@ -1352,7 +1336,6 @@ struct RoomFilterButton: View {
         #endif
         .accessibilityIdentifier(filter.hasMenu ? filter.menu.selectorID : "room-filter-menu")
         .accessibilityLabel(filterAccessibilityLabel)
-        .headerKeyTarget()
     }
 
     /// The headings Rust wrote for the menu and the sheet ("Filter, Sort"); the kit's word when there are none.
@@ -1732,10 +1715,7 @@ private struct RoomBandBar: View {
         identifier: String,
         action: @escaping () -> Void
     ) -> some View {
-        // Room tabs sit over translucent glass, so both states use the semantic
-        // full-contrast ink. Selection is conveyed by weight and the selected
-        // accessibility trait rather than a low-contrast label colour.
-        let ink = Surface.ink
+        let ink = selected ? Surface.ink : Surface.meta
         return Button(action: action) {
             VStack(spacing: BandMetrics.labelGap) {
                 CentraidIconView(
@@ -1763,12 +1743,13 @@ private struct RoomBandBar: View {
     }
 }
 
-/// Back to the named parent: a round key with the chevron alone on a pushed page (its title is in
-/// the content), the chevron and the parent's name elsewhere.
+/// Back to the named parent: the chevron on the header key's plate, with the parent's name beside it
+/// when Rust shows one (`back.shown`).
 private struct RoomBackItem: ToolbarContent {
     let back: Centraid_Core_V1_RoomBack
     let round: Bool
     var iconOnly = false
+    var roomScheme: ColorScheme = .light
     let onTap: (String) -> Void
 
     private var words: String {
@@ -1779,29 +1760,27 @@ private struct RoomBackItem: ToolbarContent {
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
-            if words.isEmpty {
-                ToolbarIcon(
-                    iconKey: "ChevronLeft",
-                    label: KitWords.backTo(parent: back.label),
-                    identifier: back.selectorID,
-                    action: { onTap(back.selectorID) }
-                )
-            } else {
-                Button {
-                    onTap(back.selectorID)
-                } label: {
-                    HStack(spacing: 4) {
-                        CentraidIconView(iconKey: "ChevronLeft", tint: Surface.ink, size: 16)
+            Button {
+                onTap(back.selectorID)
+            } label: {
+                HStack(spacing: 4) {
+                    CentraidIconView(iconKey: "ChevronLeft", tint: Surface.ink, size: words.isEmpty ? 18 : 16)
+                    if !words.isEmpty {
                         Text(words)
                             .kitType(.row)
                             .foregroundStyle(Surface.ink)
                             .lineLimit(1)
                     }
                 }
-                .accessibilityLabel(KitWords.backTo(parent: back.label))
-                .accessibilityIdentifier(back.selectorID)
+                .environment(\.colorScheme, roomScheme)
+                .headerKeyPlate(words: !words.isEmpty)
+                .fixedSize()
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel(KitWords.backTo(parent: back.label))
+            .accessibilityIdentifier(back.selectorID)
         }
+        .withoutSharedGlass()
     }
 }
 

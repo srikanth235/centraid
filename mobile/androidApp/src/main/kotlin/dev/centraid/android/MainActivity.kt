@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.WindowInsets
-import dev.centraid.android.kit.Surface
 import android.content.Intent
 import android.os.Bundle
 import android.util.Log
@@ -46,9 +45,9 @@ import dev.centraid.android.notify.NotifyTaps
 import dev.centraid.android.room.RoomClient
 import dev.centraid.android.screens.RustRoot
 import dev.centraid.android.screens.words.VaultDamagedScreen
+import dev.centraid.android.kit.navigationFootPadding
 import dev.centraid.android.session.AppSession
 import dev.centraid.android.theme.CentraidTheme
-import dev.centraid.android.theme.centraidColor
 import dev.centraid.android.theme.centraidDark
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -193,7 +192,7 @@ public class MainActivity : FragmentActivity() {
                 // SLIDESHOW AND PHOTO EDITING use stage ground and light system-bar icons.
                 // The ordinary photo viewer follows its page ground and the selected appearance.
                 val onStage = rust.onStage()
-                val onChat = rust.onChat()
+                val ground = rust.pageGround()
                 val underStatusBar = rust.underStatusBar()
                 val view = LocalView.current
                 val darkScheme = centraidDark()
@@ -213,19 +212,20 @@ public class MainActivity : FragmentActivity() {
                         // EVERY TEST TAG IS A RESOURCE ID (#1128, Q-1128-2), so Maestro's `id:`
                         // selectors see the Compose `testTag`s as they see iOS identifiers.
                         .semantics { testTagsAsResourceId = true }
-                        .background(if (onStage) centraidColor("stage") else if (onChat) Surface.plainPage else Surface.page)
+                        .background(ground)
                         .windowInsetsPadding(
                             if (underStatusBar) {
                                 WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal).union(WindowInsets.ime)
                             } else {
-                                WindowInsets.safeDrawing
+                                WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)
+                                    .union(WindowInsets.ime)
                             },
                         ),
                 ) {
                     if (session != null) {
                         rust.Content(phoneDark = phoneDark)
                     } else if (damaged) {
-                        VaultDamagedScreen(onRestore = AppSession::reopenForRestore)
+                        Box(Modifier.navigationFootPadding()) { VaultDamagedScreen(onRestore = AppSession::reopenForRestore) }
                     }
                 }
                 val drawn = rust.firstRoomDrawn()

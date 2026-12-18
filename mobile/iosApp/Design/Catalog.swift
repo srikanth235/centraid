@@ -751,6 +751,7 @@ public enum CentraidCatalog {
 
 /// Geometry both shells need that the token table does not carry.
 public enum CentraidGeometry {
+    public static let appHeaderTileRadius: CGFloat = 9
     public static let appMarkSmallStroke: CGFloat = 1.75
     public static let appMarkStroke: CGFloat = 1.6
     public static let appMarkViewBox: CGFloat = 24

@@ -472,6 +472,12 @@ public object KitGeometry {
     /** A thumb's press: every row and key is at least this tall. */
     public val ROW_MIN: Dp = 44.dp
 
+    /** A page header's keys, the back key included: a 48dp circle. */
+    public val HEADER_KEY: Dp = 48.dp
+
+    /** A page header's row is at least this tall. */
+    public val HEADER_ROW_MIN: Dp = 72.dp
+
     /** The control radius: the token scale's `radii.md`, read, never typed. */
     public val RADIUS: Dp = (CentraidTokens.light.radii["md"] ?: 0).dp
 
