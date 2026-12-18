@@ -290,6 +290,9 @@ CREATE INDEX person_by_cadence ON person(cadence_days, id) WHERE cadence_days IS
 -- index person_by_form on person
 CREATE INDEX person_by_form ON person(form, id);
 
+-- index person_contact_latest on person_contact
+CREATE INDEX person_contact_latest ON person_contact(person_id, kind, at);
+
 -- index person_date_by_day on person_date
 CREATE INDEX person_date_by_day ON person_date(substr(date, -5), person_id);
 
@@ -329,11 +332,23 @@ CREATE INDEX photo_by_place       ON photo(place_id, effective_at DESC, id DESC)
 -- index photo_by_taken_dims on photo
 CREATE INDEX photo_by_taken_dims  ON photo(taken_at, width, height) WHERE taken_at IS NOT NULL AND width IS NOT NULL AND height IS NOT NULL;
 
+-- index photo_children on photo_prefix
+CREATE INDEX photo_children ON photo_prefix(parent,path,n);
+
+-- index photo_library_key on photo_library
+CREATE UNIQUE INDEX photo_library_key ON photo_library(k);
+
+-- index photo_library_time on photo_library
+CREATE INDEX photo_library_time ON photo_library(effective_at,id);
+
 -- index reading_by_metric on reading
 CREATE INDEX reading_by_metric ON reading(metric, person_id, at, id);
 
 -- index reading_by_person on reading
 CREATE INDEX reading_by_person ON reading(person_id, metric, at, id);
+
+-- index reconnect_by_latest on reconnect_person
+CREATE INDEX reconnect_by_latest ON reconnect_person(cadence, latest);
 
 -- index reminder_by_date on reminder
 CREATE INDEX reminder_by_date  ON reminder(date_id)  WHERE date_id  IS NOT NULL;
@@ -375,7 +390,8 @@ CREATE INDEX source_by_entity ON source(entity_id) WHERE entity_id IS NOT NULL;
 CREATE INDEX source_by_seen ON source(system, seen_at, id);
 
 -- index source_fingerprint_by_fp on source_fingerprint
-CREATE INDEX source_fingerprint_by_fp ON source_fingerprint(fingerprint, source_id);
+CREATE INDEX source_fingerprint_by_fp ON source_fingerprint(fingerprint, origin_id, device_id, source_id)
+  WHERE device_id IS NOT NULL;
 
 -- index source_gone on source
 CREATE INDEX source_gone ON source(gone_at, id) WHERE gone_at IS NOT NULL;
@@ -1074,6 +1090,16 @@ CREATE TABLE person (
   FOREIGN KEY (form, form_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION
 ) STRICT;
 
+-- table person_contact on person_contact
+CREATE TABLE person_contact (
+  source_id BLOB NOT NULL CHECK (length(source_id) = 16),
+  person_id BLOB NOT NULL REFERENCES entity(id) ON DELETE CASCADE CHECK (length(person_id) = 16),
+  kind TEXT NOT NULL,
+  at ANY NOT NULL CHECK (typeof(at) = CASE WHEN kind = 'event' OR kind = 'txn' THEN 'text' ELSE 'integer' END),
+  PRIMARY KEY (source_id, person_id),
+  FOREIGN KEY (source_id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+
 -- table person_date on person_date
 CREATE TABLE person_date (
   id        BLOB PRIMARY KEY CHECK (length(id) = 16),
@@ -1137,6 +1163,25 @@ CREATE TABLE photo (
   FOREIGN KEY (form, form_domain) REFERENCES vocab(code, domain) ON DELETE NO ACTION
 ) STRICT;
 
+-- table photo_depth on photo_depth
+CREATE TABLE photo_depth (d INTEGER PRIMARY KEY CHECK(d BETWEEN 0 AND 48)) STRICT;
+
+-- table photo_library on photo_library
+CREATE TABLE photo_library (
+  id BLOB PRIMARY KEY CHECK(length(id) = 16),
+  effective_at INTEGER NOT NULL,
+  k TEXT GENERATED ALWAYS AS (printf('%016X', CASE WHEN effective_at < 0
+    THEN effective_at & 9223372036854775807 ELSE effective_at | -9223372036854775808 END) || hex(id)) VIRTUAL
+) STRICT, WITHOUT ROWID;
+
+-- table photo_prefix on photo_prefix
+CREATE TABLE photo_prefix (
+  path TEXT PRIMARY KEY CHECK(length(path) <= 48),
+  parent TEXT GENERATED ALWAYS AS (CASE WHEN path<>'' THEN substr(path,1,length(path)-1) END) VIRTUAL,
+  n INTEGER NOT NULL CHECK(n > 0),
+  split INTEGER NOT NULL CHECK(split IN (0,1))
+) STRICT, WITHOUT ROWID;
+
 -- table place on place
 CREATE TABLE place (
   id       BLOB PRIMARY KEY CHECK (length(id) = 16),
@@ -1167,6 +1212,22 @@ CREATE TABLE reading (
   FOREIGN KEY (id, kind) REFERENCES entity(id, kind) ON DELETE CASCADE,
   FOREIGN KEY (metric, cadence, has_value2) REFERENCES health_metric(code, cadence, has_value2) ON DELETE NO ACTION
 ) STRICT;
+
+-- table reconnect_day on reconnect_day
+CREATE TABLE reconnect_day (
+  cadence INTEGER NOT NULL CHECK (cadence > 0),
+  day INTEGER NOT NULL,
+  people INTEGER NOT NULL CHECK (people > 0),
+  PRIMARY KEY (cadence, day)
+) STRICT, WITHOUT ROWID;
+
+-- table reconnect_person on reconnect_person
+CREATE TABLE reconnect_person (
+  person_id BLOB PRIMARY KEY REFERENCES person(id) ON DELETE CASCADE CHECK (length(person_id) = 16),
+  cadence INTEGER NOT NULL CHECK (cadence > 0),
+  latest INTEGER NOT NULL,
+  day INTEGER GENERATED ALWAYS AS (latest / 86400000 - (latest % 86400000 < 0)) VIRTUAL
+) STRICT, WITHOUT ROWID;
 
 -- table reminder on reminder
 CREATE TABLE reminder (
@@ -1297,6 +1358,8 @@ CREATE TABLE source (
 CREATE TABLE source_fingerprint (
   source_id   BLOB NOT NULL REFERENCES source(id) ON DELETE CASCADE CHECK (length(source_id) = 16),
   fingerprint BLOB NOT NULL CHECK (length(fingerprint) = 32),
+  origin_id   BLOB CHECK (origin_id IS NULL OR length(origin_id) = 16),
+  device_id   TEXT,
   PRIMARY KEY (source_id, fingerprint)
 ) STRICT, WITHOUT ROWID;
 
@@ -1587,6 +1650,29 @@ CREATE TRIGGER event_with_occurrences_keeps_rule_and_timing BEFORE UPDATE OF rul
    AND EXISTS (SELECT 1 FROM occurrence WHERE series_id = old.id)
   BEGIN SELECT RAISE(ABORT, 'an event with occurrence exceptions cannot drop its repeat rule or change timing'); END;
 
+-- trigger fingerprint_follows_source on source
+CREATE TRIGGER fingerprint_follows_source AFTER UPDATE OF entity_id, origin_id, device_id ON source
+  WHEN new.entity_id IS NULL
+  BEGIN
+    UPDATE source_fingerprint SET origin_id = new.origin_id, device_id = new.device_id
+     WHERE source_id = new.id;
+  END;
+
+-- trigger fingerprint_from_source on source_fingerprint
+CREATE TRIGGER fingerprint_from_source AFTER INSERT ON source_fingerprint
+  BEGIN
+    UPDATE source_fingerprint
+       SET (origin_id, device_id) = (SELECT origin_id, device_id FROM source
+                                    WHERE id = new.source_id AND entity_id IS NULL)
+     WHERE source_id = new.source_id AND fingerprint = new.fingerprint;
+  END;
+
+-- trigger fingerprint_matches_source on source_fingerprint
+CREATE TRIGGER fingerprint_matches_source BEFORE UPDATE OF source_id, origin_id, device_id ON source_fingerprint
+  WHEN (new.origin_id, new.device_id) IS NOT
+       (SELECT origin_id, device_id FROM source WHERE id = new.source_id AND entity_id IS NULL)
+  BEGIN SELECT RAISE(ABORT, 'fingerprint must match its tombstone'); END;
+
 -- trigger locker_date_edit_clears_its_snooze on locker_item_field
 CREATE TRIGGER locker_date_edit_clears_its_snooze AFTER UPDATE OF value_text ON locker_item_field
   WHEN new.kind = 'date' AND new.value_text IS NOT old.value_text
@@ -1734,6 +1820,85 @@ CREATE TRIGGER occurrence_series_and_interval_on_update BEFORE UPDATE ON occurre
          AND new.ends < COALESCE(new.starts, new.original_start));
   END;
 
+-- trigger person_contact_edge_add on edge
+CREATE TRIGGER person_contact_edge_add AFTER INSERT ON edge
+WHEN new.rel IN ('about','with','depicts') BEGIN
+  INSERT INTO person_contact SELECT * FROM person_contact_source
+    WHERE source_id = new.from_id AND person_id = new.to_id;
+END;
+
+-- trigger person_contact_edge_remove on edge
+CREATE TRIGGER person_contact_edge_remove AFTER DELETE ON edge
+WHEN old.rel IN ('about','with','depicts') BEGIN
+  DELETE FROM person_contact WHERE source_id = old.from_id AND person_id = old.to_id;
+END;
+
+-- trigger person_contact_event_edit on event
+CREATE TRIGGER person_contact_event_edit AFTER UPDATE OF starts ON event
+WHEN old.starts IS NOT new.starts BEGIN
+  DELETE FROM person_contact WHERE source_id = new.id;
+  INSERT INTO person_contact SELECT * FROM person_contact_source WHERE source_id = new.id;
+END;
+
+-- trigger person_contact_guest_add on event_guest
+CREATE TRIGGER person_contact_guest_add AFTER INSERT ON event_guest WHEN new.person_id IS NOT NULL BEGIN
+  INSERT INTO person_contact SELECT * FROM person_contact_source
+    WHERE source_id = new.event_id AND person_id = new.person_id;
+END;
+
+-- trigger person_contact_guest_edit on event_guest
+CREATE TRIGGER person_contact_guest_edit AFTER UPDATE OF event_id, person_id, role, status ON event_guest BEGIN
+  DELETE FROM person_contact WHERE source_id = old.event_id AND person_id = old.person_id;
+  INSERT INTO person_contact SELECT * FROM person_contact_source
+    WHERE source_id = new.event_id AND person_id = new.person_id;
+END;
+
+-- trigger person_contact_guest_remove on event_guest
+CREATE TRIGGER person_contact_guest_remove AFTER DELETE ON event_guest WHEN old.person_id IS NOT NULL BEGIN
+  DELETE FROM person_contact WHERE source_id = old.event_id AND person_id = old.person_id;
+END;
+
+-- trigger person_contact_photo_add on photo
+CREATE TRIGGER person_contact_photo_add AFTER INSERT ON photo BEGIN
+  INSERT INTO person_contact SELECT * FROM person_contact_source WHERE source_id = new.id;
+END;
+
+-- trigger person_contact_photo_edit on photo
+CREATE TRIGGER person_contact_photo_edit AFTER UPDATE OF effective_at ON photo
+WHEN old.effective_at IS NOT new.effective_at BEGIN
+  DELETE FROM person_contact WHERE source_id = new.id;
+  INSERT INTO person_contact SELECT * FROM person_contact_source WHERE source_id = new.id;
+END;
+
+-- trigger person_contact_photo_remove on photo
+CREATE TRIGGER person_contact_photo_remove AFTER DELETE ON photo BEGIN
+  DELETE FROM person_contact WHERE source_id = old.id;
+END;
+
+-- trigger person_contact_txn_add on txn
+CREATE TRIGGER person_contact_txn_add AFTER INSERT ON txn BEGIN
+  INSERT INTO person_contact SELECT * FROM person_contact_source WHERE source_id = new.id;
+END;
+
+-- trigger person_contact_txn_edit on txn
+CREATE TRIGGER person_contact_txn_edit AFTER UPDATE OF posted_on ON txn
+WHEN old.posted_on IS NOT new.posted_on BEGIN
+  DELETE FROM person_contact WHERE source_id = new.id;
+  INSERT INTO person_contact SELECT * FROM person_contact_source WHERE source_id = new.id;
+END;
+
+-- trigger person_contact_txn_remove on txn
+CREATE TRIGGER person_contact_txn_remove AFTER DELETE ON txn BEGIN
+  DELETE FROM person_contact WHERE source_id = old.id;
+END;
+
+-- trigger person_contact_visibility on entity
+CREATE TRIGGER person_contact_visibility AFTER UPDATE OF deleted_at, created_at ON entity
+WHEN old.deleted_at IS NOT new.deleted_at OR old.created_at <> new.created_at BEGIN
+  DELETE FROM person_contact WHERE source_id = new.id;
+  INSERT INTO person_contact SELECT * FROM person_contact_source WHERE source_id = new.id;
+END;
+
 -- trigger person_date_edit_clears_its_snooze on person_date
 CREATE TRIGGER person_date_edit_clears_its_snooze AFTER UPDATE OF date ON person_date
   WHEN new.date IS NOT old.date
@@ -1752,6 +1917,33 @@ CREATE TRIGGER person_date_single_kind_once_on_update BEFORE UPDATE OF person_id
    AND EXISTS (SELECT 1 FROM person_date WHERE person_id = new.person_id AND kind = new.kind AND id <> old.id)
   BEGIN SELECT RAISE(ABORT, 'a person holds at most one date of this kind'); END;
 
+-- trigger photo_library_add on photo
+CREATE TRIGGER photo_library_add AFTER INSERT ON photo BEGIN
+  INSERT INTO photo_library SELECT new.id, new.effective_at FROM entity WHERE id=new.id
+    AND parent_id IS NULL AND deleted_at IS NULL AND archived_at IS NULL;
+END;
+
+-- trigger photo_library_move on photo
+CREATE TRIGGER photo_library_move AFTER UPDATE OF effective_at ON photo WHEN old.effective_at <> new.effective_at BEGIN
+  DELETE FROM photo_library WHERE id=old.id;
+  INSERT INTO photo_library SELECT new.id, new.effective_at FROM entity WHERE id=new.id
+    AND parent_id IS NULL AND deleted_at IS NULL AND archived_at IS NULL;
+END;
+
+-- trigger photo_library_remove on photo
+CREATE TRIGGER photo_library_remove AFTER DELETE ON photo BEGIN
+  DELETE FROM photo_library WHERE id=old.id;
+END;
+
+-- trigger photo_library_visibility on entity
+CREATE TRIGGER photo_library_visibility AFTER UPDATE OF deleted_at, archived_at, parent_id ON entity
+WHEN (old.parent_id IS NULL AND old.deleted_at IS NULL AND old.archived_at IS NULL)
+  <> (new.parent_id IS NULL AND new.deleted_at IS NULL AND new.archived_at IS NULL) BEGIN
+  DELETE FROM photo_library WHERE id=new.id;
+  INSERT INTO photo_library SELECT id, effective_at FROM photo WHERE id=new.id
+    AND new.parent_id IS NULL AND new.deleted_at IS NULL AND new.archived_at IS NULL;
+END;
+
 -- trigger photo_lineage_is_acyclic on photo
 CREATE TRIGGER photo_lineage_is_acyclic BEFORE UPDATE OF edited_from ON photo
   WHEN new.edited_from IS NOT NULL
@@ -1764,6 +1956,34 @@ CREATE TRIGGER photo_lineage_is_acyclic BEFORE UPDATE OF edited_from ON photo
          SELECT p.edited_from FROM photo p JOIN ancestors a ON p.id = a.id WHERE p.edited_from IS NOT NULL)
        SELECT 1 FROM ancestors WHERE id = new.id);
   END;
+
+-- trigger photo_prefix_add on photo_library
+CREATE TRIGGER photo_prefix_add AFTER INSERT ON photo_library BEGIN
+  INSERT INTO photo_prefix(path,n,split)
+    SELECT substr(new.k,1,d),1,0 FROM photo_depth
+     WHERE d=0 OR EXISTS (SELECT 1 FROM photo_prefix WHERE path=substr(new.k,1,d-1) AND split=1)
+    ON CONFLICT(path) DO UPDATE SET n=n+1;
+END;
+
+-- trigger photo_prefix_remove on photo_library
+CREATE TRIGGER photo_prefix_remove AFTER DELETE ON photo_library BEGIN
+  DELETE FROM photo_prefix WHERE path IN (SELECT substr(old.k,1,d) FROM photo_depth) AND n=1;
+  UPDATE photo_prefix SET n=n-1 WHERE path IN (SELECT substr(old.k,1,d) FROM photo_depth);
+END;
+
+-- trigger photo_prefix_split on photo_prefix
+CREATE TRIGGER photo_prefix_split AFTER UPDATE OF n ON photo_prefix
+WHEN new.n=129 AND new.split=0 BEGIN
+  UPDATE photo_prefix SET split=1 WHERE path=new.path;
+  INSERT INTO photo_prefix(path,n,split)
+    SELECT substr(p.k,1,d),count(*),count(*)=129
+    FROM photo_depth CROSS JOIN photo_library p
+    WHERE d>length(new.path)
+      AND substr((SELECT min(k) FROM photo_library WHERE k>=new.path),1,d-1)
+        = substr((SELECT max(k) FROM photo_library WHERE k<new.path||'G'),1,d-1)
+      AND p.k>=new.path AND p.k<new.path||'G'
+    GROUP BY d,substr(p.k,1,d);
+END;
 
 -- trigger reading_bounds_insert on reading
 CREATE TRIGGER reading_bounds_insert BEFORE INSERT ON reading
@@ -1778,6 +1998,52 @@ CREATE TRIGGER reading_bounds_update BEFORE UPDATE OF metric, value ON reading
     SELECT 1 FROM health_metric WHERE code = new.metric
        AND (new.value < min_value OR new.value > max_value))
   BEGIN SELECT RAISE(ABORT, 'reading outside declared bounds'); END;
+
+-- trigger reconnect_contact_add on person_contact
+CREATE TRIGGER reconnect_contact_add AFTER INSERT ON person_contact
+WHEN EXISTS (SELECT 1 FROM reconnect_person WHERE person_id = new.person_id) BEGIN
+  DELETE FROM reconnect_person WHERE person_id = new.person_id;
+  INSERT INTO reconnect_person SELECT * FROM reconnect_current WHERE person_id = new.person_id;
+END;
+
+-- trigger reconnect_contact_remove on person_contact
+CREATE TRIGGER reconnect_contact_remove AFTER DELETE ON person_contact
+WHEN EXISTS (SELECT 1 FROM reconnect_person WHERE person_id = old.person_id) BEGIN
+  DELETE FROM reconnect_person WHERE person_id = old.person_id;
+  INSERT INTO reconnect_person SELECT * FROM reconnect_current WHERE person_id = old.person_id;
+END;
+
+-- trigger reconnect_count_add on reconnect_person
+CREATE TRIGGER reconnect_count_add AFTER INSERT ON reconnect_person BEGIN
+  INSERT INTO reconnect_day VALUES (new.cadence, new.day, 1)
+    ON CONFLICT(cadence, day) DO UPDATE SET people = people + 1;
+END;
+
+-- trigger reconnect_count_remove on reconnect_person
+CREATE TRIGGER reconnect_count_remove AFTER DELETE ON reconnect_person BEGIN
+  DELETE FROM reconnect_day WHERE cadence = old.cadence AND day = old.day AND people = 1;
+  UPDATE reconnect_day SET people = people - 1 WHERE cadence = old.cadence AND day = old.day;
+END;
+
+-- trigger reconnect_person_add on person
+CREATE TRIGGER reconnect_person_add AFTER INSERT ON person
+WHEN new.cadence_days IS NOT NULL BEGIN
+  INSERT INTO reconnect_person SELECT * FROM reconnect_current WHERE person_id = new.id;
+END;
+
+-- trigger reconnect_person_edit on person
+CREATE TRIGGER reconnect_person_edit AFTER UPDATE OF cadence_days, last_touch_at ON person
+WHEN old.cadence_days IS NOT new.cadence_days OR old.last_touch_at IS NOT new.last_touch_at BEGIN
+  DELETE FROM reconnect_person WHERE person_id = new.id;
+  INSERT INTO reconnect_person SELECT * FROM reconnect_current WHERE person_id = new.id;
+END;
+
+-- trigger reconnect_person_live on entity
+CREATE TRIGGER reconnect_person_live AFTER UPDATE OF deleted_at, created_at ON entity
+WHEN EXISTS (SELECT 1 FROM person WHERE id = new.id AND cadence_days IS NOT NULL) BEGIN
+  DELETE FROM reconnect_person WHERE person_id = new.id;
+  INSERT INTO reconnect_person SELECT * FROM reconnect_current WHERE person_id = new.id;
+END;
 
 -- trigger reminder_lead_change_clears_the_snooze on reminder
 CREATE TRIGGER reminder_lead_change_clears_the_snooze AFTER UPDATE OF offset_min ON reminder
@@ -1932,3 +2198,30 @@ CREATE TRIGGER txn_match_dismissal_is_a_hand_line_against_a_statement_line BEFOR
 CREATE VIEW container AS
   SELECT id, kind, kind_domain, color, color_domain, icon, cover_photo_id, position
     FROM grouping WHERE is_label = 0;
+
+-- view person_contact_source on person_contact_source
+CREATE VIEW person_contact_source(source_id, person_id, kind, at) AS
+  SELECT g.event_id, g.person_id, 'event', +v.starts
+    FROM event_guest g JOIN event v ON v.id = g.event_id JOIN entity e ON e.id = v.id
+   WHERE e.deleted_at IS NULL AND g.person_id IS NOT NULL
+     AND g.role <> 'non-participant' AND g.status <> 'declined'
+  UNION ALL
+  SELECT x.from_id, x.to_id, e.kind,
+         CASE e.kind WHEN 'txn' THEN t.posted_on WHEN 'photo' THEN h.effective_at ELSE e.created_at END
+    FROM edge x JOIN entity e ON e.id = x.from_id JOIN entity p ON p.id = x.to_id
+    LEFT JOIN txn t ON t.id = x.from_id LEFT JOIN photo h ON h.id = x.from_id
+   WHERE p.kind = 'person' AND e.deleted_at IS NULL AND x.rel IN ('about','with','depicts')
+     AND ((x.rel = 'with' AND t.id IS NOT NULL) OR (x.rel = 'depicts' AND h.id IS NOT NULL)
+           OR (x.rel = 'about' AND e.kind = 'note'));
+
+-- view reconnect_current on reconnect_current
+CREATE VIEW reconnect_current(person_id, cadence, latest) AS
+  SELECT p.id, p.cadence_days, coalesce((SELECT max(stamp) FROM (
+    SELECT p.last_touch_at AS stamp
+    UNION ALL SELECT max(at) FROM person_contact WHERE person_id = p.id AND kind = 'photo'
+    UNION ALL SELECT max(at) FROM person_contact WHERE person_id = p.id AND kind = 'note'
+    UNION ALL SELECT cast(round(unixepoch(max(at), 'subsec') * 1000) AS INTEGER)
+      FROM person_contact WHERE person_id = p.id AND kind = 'event'
+    UNION ALL SELECT unixepoch(max(at)) * 1000 FROM person_contact WHERE person_id = p.id AND kind = 'txn'
+  )), e.created_at)
+  FROM person p JOIN entity e ON e.id = p.id WHERE p.cadence_days IS NOT NULL AND e.deleted_at IS NULL;

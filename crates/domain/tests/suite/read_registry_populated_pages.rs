@@ -996,17 +996,9 @@ fn populated_hot_reads_walk_complete_pages_across_every_domain_app() {
 
     // This corpus gives every photo the same timestamp. The id breaks every tie.
     let at = photo_rows.len() / 2;
-    let strip = |rank: Option<&photos::LibraryRank>| {
-        Args::new()
-            .text("id", &photo_rows[at])
-            .text("owner", rank.map_or("", |r| r.owner.as_str()))
-            .int("writes", rank.map_or(-1, |r| r.writes))
-            .int("newer", rank.map_or(0, |r| r.newer))
-            .int("older", rank.map_or(0, |r| r.older))
-            .text("first", rank.map_or("", |r| r.first.as_str()))
-    };
+    let strip = Args::new().text("id", &photo_rows[at]);
     let mut cold = reader
-        .run(&photos::LIBRARY_STRIP, &strip(None))
+        .run(&photos::LIBRARY_STRIP, &strip)
         .expect("viewer strip")
         .rows;
     let by_key = |a: &photos::StripPhoto, b: &photos::StripPhoto| b.id.cmp(&a.id);
@@ -1017,29 +1009,35 @@ fn populated_hot_reads_walk_complete_pages_across_every_domain_app() {
     );
     let rank = cold[7].rank.as_ref().expect("anchor rank");
     assert_eq!(
-        (rank.newer, rank.older),
-        (at as i64, (photo_rows.len() - at - 1) as i64)
+        (rank.newer as usize, rank.total as usize),
+        (at, photo_rows.len())
     );
-    assert_eq!(rank.first, photo_rows[0]);
-    let jump = |rank: &photos::LibraryRank| {
+    let jump = |i| photos::library_jump(&reader, &photo_rows[at], i as u32).expect("indexed jump");
+    for i in [0, 1, 127, 128, at + 50, photo_rows.len() - 1] {
+        assert_eq!(jump(i).as_ref(), Some(&photo_rows[i]));
+    }
+    assert_eq!(jump(photo_rows.len()), None);
+    let step = |path: &str, owner: &str, writes: i64, target: i64| {
         Args::new()
             .text("current", &photo_rows[at])
-            .text("owner", &rank.owner)
-            .int("writes", rank.writes)
-            .text("candidate", &rank.first)
-            .int("target", 0)
+            .text("path", path)
+            .int("target", target)
+            .int("writes", writes)
+            .text("owner", owner)
     };
-    let deep = Args::new()
-        .text("current", &photo_rows[at])
-        .text("owner", "")
-        .int("writes", -1)
-        .text("candidate", "")
-        .int("target", (at + 50) as i64);
-    let next = reader
-        .run(&photos::LIBRARY_JUMP, &deep)
-        .expect("direct jump");
-    assert_eq!(next.rows[0].as_ref(), Some(&photo_rows[at + 50]));
-
+    let root = step("", "", -1, 0);
+    let prior = reader
+        .run(&photos::LIBRARY_JUMP, &step("", "", -1, at as i64))
+        .expect("first step");
+    let photos::LibraryStep::Group {
+        owner,
+        writes,
+        path,
+        ..
+    } = &prior.rows[0]
+    else {
+        panic!("a large gallery must split")
+    };
     // A real write must invalidate both the rank and the slideshow wrap target.
     let hidden = 500;
     world.ok(
@@ -1047,38 +1045,43 @@ fn populated_hot_reads_walk_complete_pages_across_every_domain_app() {
         json!({ "flag": "archived", "ids": &photo_rows[..hidden] }),
     );
     let mut changed = reader
-        .run(&photos::LIBRARY_STRIP, &strip(Some(rank)))
+        .run(&photos::LIBRARY_STRIP, &strip)
         .expect("recount")
         .rows;
     changed.sort_unstable_by(by_key);
     let updated = changed[7].rank.as_ref().expect("new anchor rank");
-    assert_eq!(updated.newer, (at - hidden) as i64);
-    assert_eq!(updated.first, photo_rows[hidden]);
-    let wrap = reader
-        .run(&photos::LIBRARY_JUMP, &jump(rank))
-        .expect("stale wrap");
-    assert_eq!(wrap.rows[0].as_ref(), Some(&updated.first));
+    assert_eq!(
+        (updated.newer as usize, updated.total as usize),
+        (at - hidden, photo_rows.len() - hidden)
+    );
+    assert_eq!(jump(0).as_ref(), Some(&photo_rows[hidden]));
+    let stale = step(path, owner, *writes, 0);
+    assert!(
+        reader
+            .run(&photos::LIBRARY_JUMP, &stale)
+            .expect("changed revision")
+            .rows
+            .is_empty()
+    );
 
-    // Even a seek to the latest visible photo would exceed this budget.
+    // The same bound holds without any previous view or cached ordinal.
     let mut connection =
         Connection::open_with_flags(world.vault.path(), OpenFlags::SQLITE_OPEN_READ_ONLY)
             .expect("photo reader");
     connection
         .progress_handler(5000, Some(|| true))
-        .expect("reject a recount on a warm view");
-    let mut warm = centraid_domain::read::door::run_on(
-        &connection,
-        &photos::LIBRARY_STRIP,
-        &strip(Some(updated)),
-    )
-    .expect("two indexed seeks")
-    .rows;
+        .expect("reject a full recount");
+    let mut warm = centraid_domain::read::door::run_on(&connection, &photos::LIBRARY_STRIP, &strip)
+        .expect("two indexed seeks")
+        .rows;
     warm.sort_unstable_by(by_key);
     assert_eq!(changed, warm);
-    let wrapped =
-        centraid_domain::read::door::run_on(&connection, &photos::LIBRARY_JUMP, &jump(updated))
-            .expect("cached wrap");
-    assert_eq!(wrapped.rows, wrap.rows);
+    let wrapped = centraid_domain::read::door::run_on(&connection, &photos::LIBRARY_JUMP, &root)
+        .expect("wrap");
+    assert_eq!(
+        wrapped.rows,
+        [photos::LibraryStep::Photo(photo_rows[hidden].clone())]
+    );
 
     world.ok(
         "flag.set",
@@ -1086,14 +1089,14 @@ fn populated_hot_reads_walk_complete_pages_across_every_domain_app() {
     );
     assert!(
         reader
-            .run(&photos::LIBRARY_STRIP, &strip(Some(updated)))
+            .run(&photos::LIBRARY_STRIP, &strip)
             .expect("hidden anchor")
             .rows
             .is_empty()
     );
     assert!(
         reader
-            .run(&photos::LIBRARY_JUMP, &jump(updated))
+            .run(&photos::LIBRARY_JUMP, &root)
             .expect("hidden current")
             .rows
             .is_empty()

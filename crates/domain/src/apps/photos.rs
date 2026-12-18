@@ -306,12 +306,11 @@ pub const LIBRARY_GRID: Read<PhotoTile> = read(
         shape: Shape::PagedList,
         sql: "SELECT p.id, e.title, p.effective_at AS at, e.starred_at IS NOT NULL AS starred, \
                      p.blob, p.form, p.taken_at, p.width, p.height, p.duration_s \
-              FROM photo p INDEXED BY photo_by_effective CROSS JOIN entity e ON e.id = p.id \
-              WHERE e.parent_id IS NULL AND e.deleted_at IS NULL AND e.archived_at IS NULL \
-                AND (p.effective_at, p.id) < (:a, :b) \
-              ORDER BY p.effective_at DESC, p.id DESC LIMIT :n",
+              FROM photo_library l INDEXED BY photo_library_time CROSS JOIN photo p ON p.id=l.id CROSS JOIN entity e ON e.id = p.id \
+              WHERE (l.effective_at, l.id) < (:a, :b) \
+              ORDER BY l.effective_at DESC, l.id DESC LIMIT :n",
         params: &[],
-        reads: &["photo", "entity"],
+        reads: &["photo_library", "photo", "entity"],
         across: &[],
         bound: DEFAULT_PAGE,
         cursor: &[desc_int("at", "a"), desc_id("id", "b")],
@@ -321,11 +320,8 @@ pub const LIBRARY_GRID: Read<PhotoTile> = read(
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct LibraryRank {
-    pub owner: String,
-    pub writes: i64,
-    pub newer: i64,
-    pub older: i64,
-    pub first: String,
+    pub newer: u32,
+    pub total: u32,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -335,55 +331,13 @@ pub struct StripPhoto {
     pub rank: Option<LibraryRank>,
 }
 
-// Keep the rank and both seeks in one SQLite snapshot. Only the anchor carries
-// the counts. The previous strip's ranks expire on any vault write.
 pub const LIBRARY_STRIP: Read<StripPhoto> = read(
     ReadDecl {
         name: "photos.library_strip",
         shape: Shape::BoundedChild,
-        sql: "WITH anchor AS NOT MATERIALIZED ( \
-                SELECT p.id, p.effective_at FROM photo p CROSS JOIN entity e ON e.id=p.id \
-                WHERE p.id=:id AND e.parent_id IS NULL AND e.deleted_at IS NULL AND e.archived_at IS NULL) \
-              SELECT a.id, a.effective_at, v.self_id, v.writes, \
-                     CASE WHEN v.self_id=:owner AND v.writes=:writes THEN :newer ELSE \
-                       (SELECT count(*) FROM photo p INDEXED BY photo_by_effective CROSS JOIN entity e ON e.id=p.id \
-                        WHERE (p.effective_at,p.id) > (a.effective_at,a.id) \
-                          AND e.parent_id IS NULL AND e.deleted_at IS NULL AND e.archived_at IS NULL) END AS newer, \
-                     CASE WHEN v.self_id=:owner AND v.writes=:writes THEN :older ELSE \
-                       (SELECT count(*) FROM photo p INDEXED BY photo_by_effective CROSS JOIN entity e ON e.id=p.id \
-                        WHERE (p.effective_at,p.id) < (a.effective_at,a.id) \
-                          AND e.parent_id IS NULL AND e.deleted_at IS NULL AND e.archived_at IS NULL) END AS older, \
-                     CASE WHEN v.self_id=:owner AND v.writes=:writes THEN :first ELSE \
-                       (SELECT p.id FROM photo p INDEXED BY photo_by_effective CROSS JOIN entity e ON e.id=p.id \
-                        WHERE (p.effective_at,p.id) >= (a.effective_at,a.id) AND e.parent_id IS NULL \
-                          AND e.deleted_at IS NULL AND e.archived_at IS NULL \
-                        ORDER BY p.effective_at DESC,p.id DESC LIMIT 1) END AS first_id \
-              FROM anchor a CROSS JOIN vault v ON v.id=1 \
-              UNION ALL SELECT id, effective_at, NULL,NULL,NULL,NULL,NULL FROM ( \
-                SELECT p.id, p.effective_at FROM photo p INDEXED BY photo_by_effective \
-                CROSS JOIN entity e ON e.id=p.id \
-                WHERE (p.effective_at,p.id) > (SELECT effective_at,id FROM anchor) \
-                  AND e.parent_id IS NULL AND e.deleted_at IS NULL AND e.archived_at IS NULL \
-                ORDER BY p.effective_at ASC,p.id ASC \
-                LIMIT (SELECT CASE WHEN self_id=:owner AND writes=:writes AND :newer BETWEEN 0 AND 6 \
-                                   THEN :newer ELSE 7 END FROM vault WHERE id=1)) \
-              UNION ALL SELECT id, effective_at, NULL,NULL,NULL,NULL,NULL FROM ( \
-                SELECT p.id, p.effective_at FROM photo p INDEXED BY photo_by_effective \
-                CROSS JOIN entity e ON e.id=p.id \
-                WHERE (p.effective_at,p.id) < (SELECT effective_at,id FROM anchor) \
-                  AND e.parent_id IS NULL AND e.deleted_at IS NULL AND e.archived_at IS NULL \
-                ORDER BY p.effective_at DESC,p.id DESC \
-                LIMIT (SELECT CASE WHEN self_id=:owner AND writes=:writes AND :older BETWEEN 0 AND 6 \
-                                   THEN :older ELSE 7 END FROM vault WHERE id=1)) LIMIT 16",
-        params: &[
-            param("id", ParamTy::Id),
-            param("owner", ParamTy::OptId),
-            param("writes", ParamTy::Int),
-            param("newer", ParamTy::Int),
-            param("older", ParamTy::Int),
-            param("first", ParamTy::OptId),
-        ],
-        reads: &["photo", "entity", "vault"],
+        sql: include_str!("photo_library_strip.sql"),
+        params: &[param("id", ParamTy::Id)],
+        reads: &["photo_library", "photo_prefix", "photo_depth"],
         across: &[],
         bound: 15,
         cursor: &[],
@@ -392,13 +346,10 @@ pub const LIBRARY_STRIP: Read<StripPhoto> = read(
         Ok(StripPhoto {
             id: id(row, "id")?,
             at: row.get("effective_at")?,
-            rank: match opt_id(row, "self_id")? {
-                Some(owner) => Some(LibraryRank {
-                    owner,
-                    writes: row.get("writes")?,
+            rank: match row.get("total")? {
+                Some(total) => Some(LibraryRank {
+                    total,
                     newer: row.get("newer")?,
-                    older: row.get("older")?,
-                    first: id(row, "first_id")?,
                 }),
                 None => None,
             },
@@ -406,33 +357,88 @@ pub const LIBRARY_STRIP: Read<StripPhoto> = read(
     },
 );
 
-// The displayed ID is current only for that vault revision. Resolve the ordinal
-// afresh after writes or for a direct jump outside the rendered strip.
-pub const LIBRARY_JUMP: Read<Option<String>> = read(
+#[derive(Debug, PartialEq, Eq)]
+pub enum LibraryStep {
+    Photo(String),
+    Group {
+        path: String,
+        count: u32,
+        owner: String,
+        writes: i64,
+    },
+}
+
+pub const LIBRARY_JUMP: Read<LibraryStep> = read(
     ReadDecl {
         name: "photos.library_jump",
         shape: Shape::BoundedChild,
-        sql: "SELECT CASE WHEN self_id=:owner AND writes=:writes THEN :candidate ELSE \
-                       (SELECT p.id FROM photo p INDEXED BY photo_by_effective CROSS JOIN entity e ON e.id=p.id \
-                        WHERE p.effective_at >= -9223372036854775808 AND e.parent_id IS NULL \
-                          AND e.deleted_at IS NULL AND e.archived_at IS NULL \
-                        ORDER BY p.effective_at DESC,p.id DESC LIMIT 1 OFFSET :target) END AS id \
-              FROM vault v CROSS JOIN entity e ON e.id=:current \
-              WHERE v.id=1 AND e.parent_id IS NULL AND e.deleted_at IS NULL AND e.archived_at IS NULL LIMIT 2",
+        sql: include_str!("photo_library_jump.sql"),
         params: &[
             param("current", ParamTy::Id),
+            param("path", ParamTy::Text),
+            param("target", ParamTy::Int),
             param("owner", ParamTy::OptId),
             param("writes", ParamTy::Int),
-            param("candidate", ParamTy::OptId),
-            param("target", ParamTy::Int),
         ],
-        reads: &["photo", "entity", "vault"],
+        reads: &["photo_library", "photo_prefix", "photo_depth", "vault"],
         across: &[],
-        bound: 1,
+        bound: 16,
         cursor: &[],
     },
-    |row| opt_id(row, "id"),
+    |row| match opt_id(row, "id")? {
+        Some(id) => Ok(LibraryStep::Photo(id)),
+        None => Ok(LibraryStep::Group {
+            path: row.get("path")?,
+            count: row.get("n")?,
+            owner: id(row, "self_id")?,
+            writes: row.get("writes")?,
+        }),
+    },
 );
+
+// Descend only the group containing the ordinal. Each step consumes at least
+// one hex digit. If the vault changes, no partial rank may be used to navigate.
+pub fn library_jump(
+    reader: &crate::read::Reader,
+    current: &str,
+    index: u32,
+) -> Result<Option<String>, crate::read::ReadError> {
+    let mut offset = index;
+    let mut path = String::new();
+    let mut owner = String::new();
+    let mut writes = -1;
+    for _ in 0..=48 {
+        let target = i64::from(offset);
+        let args = crate::read::Args::new()
+            .text("current", current)
+            .text("owner", owner)
+            .int("writes", writes)
+            .text("path", path)
+            .int("target", target);
+        let steps = reader.run(&LIBRARY_JUMP, &args)?.rows;
+        let mut found = None;
+        for step in steps {
+            match step {
+                LibraryStep::Photo(id) => return Ok(Some(id)),
+                LibraryStep::Group {
+                    path,
+                    count,
+                    owner,
+                    writes,
+                } => {
+                    if offset < count {
+                        found = Some((path, owner, writes));
+                        break;
+                    }
+                    offset -= count;
+                }
+            }
+        }
+        let Some(next) = found else { return Ok(None) };
+        (path, owner, writes) = next;
+    }
+    Err(crate::read::ReadError::StaleCursor)
+}
 
 /// How many Library photos were taken from `from` up to `to` (milliseconds): one month's share of
 /// the scrubber's rail, an index range and never a scan of the library.

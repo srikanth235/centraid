@@ -771,6 +771,21 @@ fn blanks_are_filled_from_the_one_who_goes_and_the_survivors_words_stand() {
         "Mathematician|Engines|Beatrix|Potter|BEE-a|B|at school|14"
     );
     assert_eq!(
+        w.one::<i64>(
+            "SELECT cadence FROM reconnect_person WHERE person_id = ?1",
+            &[&ada]
+        ),
+        14
+    );
+    assert_eq!(
+        w.one::<i64>(
+            "SELECT sum(people) FROM reconnect_day WHERE cadence = 14",
+            &[]
+        ),
+        1,
+        "only the survivor counts toward the inherited reminder"
+    );
+    assert_eq!(
         w.one::<String>("SELECT title FROM entity WHERE id = ?1", &[&ada]),
         "Ada"
     );
@@ -810,13 +825,13 @@ fn a_merge_is_confirmed_like_every_destructive_command() {
     );
 }
 
-/// A merge names each table that points at a person (`merge` moves what is the survivor's to
-/// keep); a table that comes to point at one must be named there, so the list is red here first.
+/// Account for every reference to a person. Merge moves source records, while triggers
+/// rebuild the survivor’s reminder and the foreign key drops the other one.
 /// (What points at an entity at large is `purge_rules.rs`; edges, links and mentions go through
 /// `links::repoint`, and followed sources through `follow::move_sources`.) The old test of a chat
 /// attachment naming a person is gone: an attachment names a photograph or a document.
 #[test]
-fn every_table_that_points_at_a_person_is_one_the_merge_moves() {
+fn every_table_that_points_at_a_person_is_moved_or_rebuilt() {
     let w = World::new("merge_pointers");
     let pointing: std::collections::BTreeSet<String> = w
         .strings(
@@ -826,18 +841,19 @@ fn every_table_that_points_at_a_person_is_one_the_merge_moves() {
         )
         .into_iter()
         .collect();
-    let moved: std::collections::BTreeSet<String> = [
+    let moved_or_rebuilt: std::collections::BTreeSet<String> = [
         "contact_point",
         "event_guest",
         "measurement",
         "person_date",
         "person_org",
         "reading",
+        "reconnect_person",
     ]
     .map(str::to_owned)
     .into();
     assert_eq!(
-        pointing, moved,
-        "a table that points at a person, and the tables `person.merge` moves"
+        pointing, moved_or_rebuilt,
+        "a table that points at a person, and the tables `person.merge` moves or rebuilds"
     );
 }

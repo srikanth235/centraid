@@ -108,10 +108,11 @@ fn app_read_plans_keep_the_note_people_and_calendar_indexes_bounded() {
             "people.reconnect_count",
             &people::RECONNECT_COUNT.decl,
             &[
-                "person_by_cadence (cadence_days=?)",
                 "person_by_cadence (cadence_days>?)",
-                "edge_reverse",
-                "event_guest_by_person",
+                "reconnect_by_latest (cadence=? AND latest>?)",
+                "reconnect_by_latest (cadence=? AND latest>? AND latest<?)",
+                "person_contact_latest (person_id=? AND kind=? AND at<?)",
+                "reconnect_day USING PRIMARY KEY (cadence=? AND day<?)",
             ],
             &["SCAN ", "USE TEMP B-TREE"],
         ),
@@ -240,6 +241,8 @@ fn reconnect_counts_only_overdue_contacts_and_seeks_the_next_cadence() {
                     .day("today", "2026-01-16")
                     .int("cadence", days)
                     .int("cutoff", millis(cutoff))
+                    .int("recheck", millis("2026-01-16T12:00:00Z"))
+                    .int("bucket", millis(cutoff).div_euclid(86_400_000))
                     .text("cutoff_text", cutoff),
             )
             .expect("reconnect count")
@@ -255,6 +258,78 @@ fn reconnect_counts_only_overdue_contacts_and_seeks_the_next_cadence() {
             [people::ReconnectCount { due, next_cadence }]
         );
     }
+}
+
+#[test]
+fn reconnect_tracks_local_midnight_future_events_and_attendance_changes() {
+    use centraid_vault::time::recurrence::parse_instant_ms;
+    use serde_json::json;
+
+    let world = World::new("reconnect-activity");
+    let person = world.made(
+        "person.add",
+        json!({ "title": "Priya", "cadence_days": 14 }),
+    );
+    let event = world.made(
+        "event.propose",
+        json!({ "title": "Dinner", "timing": "floating", "starts": "2026-01-02T04:59" }),
+    );
+    let address = "priya@example.test";
+    world.ok(
+        "event.add_guest",
+        json!({"id": event, "person_id": person, "address": address}),
+    );
+
+    // New York on January 16. The member's midnight is 05:00 UTC.
+    let cutoff = parse_instant_ms("2026-01-02T05:00").expect("midnight");
+    let args = Args::new()
+        .int("cadence", 14)
+        .int("now", parse_instant_ms("2026-01-16T12:00Z").expect("now"))
+        .text("now_text", "2026-01-16T07:00")
+        .day("today", "2026-01-16")
+        .int(
+            "recheck",
+            parse_instant_ms("2026-01-16T07:00").expect("wall minute"),
+        )
+        .int("cutoff", cutoff)
+        .int("bucket", cutoff.div_euclid(86_400_000))
+        .text("cutoff_text", "2026-01-02T05:00");
+    let reader = world.reader();
+    let due = || {
+        reader
+            .run(&people::RECONNECT_COUNT, &args)
+            .expect("count")
+            .rows[0]
+            .due
+    };
+
+    assert_eq!(due(), 1);
+    for (start, count) in [
+        ("2026-01-02T05:00", 0),
+        ("2026-01-16T07:01", 1),
+        ("2026-01-16T07:00", 0),
+    ] {
+        world.ok("event.edit", json!({"id": event, "starts": start}));
+        assert_eq!(due(), count, "{start}");
+    }
+    for (status, count) in [("declined", 1), ("accepted", 0)] {
+        world.ok(
+            "event.respond",
+            json!({"id": event, "address": address, "status": status}),
+        );
+        assert_eq!(due(), count, "{status}");
+    }
+    for (action, count) in [
+        ("entity.trash", 1),
+        ("entity.restore", 0),
+        ("entity.trash", 1),
+        ("entity.purge", 1),
+    ] {
+        world.ok(action, json!({"id": event}));
+        assert_eq!(due(), count, "{action}");
+    }
+    world.ok("person.edit", json!({"id": person,"cadence_days": null}));
+    assert_eq!(due(), 0);
 }
 
 #[test]

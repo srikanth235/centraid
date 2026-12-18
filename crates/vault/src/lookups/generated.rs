@@ -2,7 +2,7 @@
 
 use crate::model::{KindGroup, KindSpec};
 
-pub const LOOKUP_TABLES: [&str; 13] = [
+pub const LOOKUP_TABLES: [&str; 14] = [
     "arrival_via_kind",
     "concept_kind",
     "derivative_variant",
@@ -13,6 +13,7 @@ pub const LOOKUP_TABLES: [&str; 13] = [
     "locker_builtin_field",
     "origin_system",
     "person_date_kind",
+    "photo_depth",
     "reminder_target",
     "source_shape",
     "vocab",
