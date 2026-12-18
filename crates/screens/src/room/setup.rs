@@ -55,6 +55,7 @@ pub enum Look {
 pub enum Link {
     Connected,
     Partly,
+    Held,
     Off,
     Refused,
 }
@@ -76,6 +77,12 @@ pub struct State {
     pub not_now: u32,
 }
 
+impl Store {
+    fn connecting(&self) -> bool {
+        matches!(self.link, Link::Connected | Link::Partly)
+    }
+}
+
 impl State {
     #[must_use]
     pub fn looks(&self) -> [Look; 4] {
@@ -87,7 +94,7 @@ impl State {
         let some = self
             .stores
             .iter()
-            .any(|store| matches!(store.link, Link::Connected | Link::Partly));
+            .any(|store| matches!(store.link, Link::Connected | Link::Partly | Link::Held));
         let apps = if !self.stores.is_empty() && connected == self.stores.len() {
             Look::Done
         } else if some {
@@ -201,7 +208,8 @@ fn link_of(status: Option<&wire::FollowStatus>, store: &str, has: bool) -> Optio
     });
     Some(match (following, doubted, refused, has) {
         (true, false, _, _) => Link::Connected,
-        (true, true, _, _) | (false, _, false, true) => Link::Partly,
+        (true, true, _, _) => Link::Partly,
+        (false, _, false, true) => Link::Held,
         (false, _, true, _) => Link::Refused,
         (false, _, false, false) => Link::Off,
     })
@@ -358,7 +366,9 @@ impl Courtyard {
         let title = match (at, look) {
             (_, Look::NotNow) => words::courtyard_not_now(EN),
             (0, Look::Done) => words::courtyard_apps_done(EN),
-            (0, Look::Partial) => words::courtyard_apps_partial(EN),
+            (0, Look::Partial) if state.stores.iter().any(Store::connecting) => {
+                words::courtyard_apps_partial(EN)
+            }
             (0, _) => words::courtyard_apps_none(EN),
             (1, Look::Done) => words::courtyard_backup_done(EN),
             (1, _) => words::home_backup_unpaired_status(EN),
@@ -427,11 +437,8 @@ impl Courtyard {
             let system = first::system(store.key);
             let (said, action) = match store.link {
                 Link::Connected => (words::courtyard_store_connected(EN), None),
-                Link::Partly => (
-                    words::courtyard_store_partly(EN),
-                    Some((words::courtyard_connect(EN), first::import(store.key))),
-                ),
-                Link::Off => (
+                Link::Partly => (words::courtyard_store_partly(EN), None),
+                Link::Held | Link::Off => (
                     words::courtyard_store_off(EN),
                     Some((words::courtyard_connect(EN), first::import(store.key))),
                 ),
@@ -443,9 +450,7 @@ impl Courtyard {
                     )),
                 ),
             };
-            let partly_following =
-                store.link == Link::Partly && first::following(b.door, store.key);
-            let row = if store.link == Link::Connected || partly_following {
+            let row = if store.connecting() {
                 blocks::row(
                     &mut b.sel,
                     &id,
@@ -604,7 +609,7 @@ pub fn connect(b: &mut Build<'_>) -> wire::Room {
         let on = matches!(link, Link::Connected | Link::Partly);
         let handler = match link {
             Link::Refused => first::settings(store),
-            Link::Off => first::import(store),
+            Link::Held | Link::Off => first::import(store),
             Link::Connected | Link::Partly => Handler::Open(follow::store_route(system)),
         };
         rows.push(
@@ -720,14 +725,14 @@ mod tests {
     }
 
     #[test]
-    fn health_with_refused_types_is_partly_and_a_tile_with_data_is_never_off() {
+    fn health_with_refused_types_is_partly_and_a_tile_with_data_is_held_not_off() {
         let health = wire::FollowStatus {
             enrolled: true,
             refused: vec!["sleep".to_owned()],
             ..wire::FollowStatus::default()
         };
         assert_eq!(link_of(Some(&health), "health", false), Some(Link::Partly));
-        assert_eq!(link_of(None, "calendar", true), Some(Link::Partly));
+        assert_eq!(link_of(None, "calendar", true), Some(Link::Held));
         assert_eq!(link_of(None, "calendar", false), Some(Link::Off));
         let refused = wire::FollowStatus {
             blocked: wire::FollowGrant::Refused as i32,

@@ -244,7 +244,14 @@ fn a_vault_with_imported_contacts_has_no_card_and_its_mark_agrees_with_the_tiles
     let sheet = super::room_support::first(tap(&handle, home.instance, "home/courtyard"));
     let rendered = text(&sheet);
     assert!(rendered.contains("Last import: contacts.vcf"), "{rendered}");
-    assert!(rendered.contains("Partly"), "{rendered}");
+    assert!(
+        rendered.contains("Not connected yet") && rendered.contains("0 of"),
+        "{rendered}"
+    );
+    assert!(
+        !rendered.contains("Partly"),
+        "nothing is connected, so no app reads Partly: {rendered}"
+    );
 }
 
 #[test]
