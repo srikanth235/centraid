@@ -69,7 +69,7 @@ enum Command {
     /// `too-large`, `full`, `moved-on`, `failed`, `damaged`, `restore-newer`, `restore-none`,
     /// `restore-older`, `restore-records`, `restore-photos`, `rolled-back`). Arguments after the
     /// condition go to the gateway; `--help` lists them. Test tooling, never built into the shipped gateway:
-    /// `.claude/skills/backup/harness.md`.
+    /// `.agents/skills/backup/harness.md`.
     #[command(trailing_var_arg = true, allow_hyphen_values = true)]
     BackupFake {
         /// The condition, then its options.

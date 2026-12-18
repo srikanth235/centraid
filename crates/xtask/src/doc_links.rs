@@ -404,14 +404,14 @@ pub fn check_files(
 /// security index. This preserves verbatim upstream examples while keeping
 /// live repository docs under the normal path checks.
 fn synced_security_source(file: &str, read: &dyn Fn(&str) -> Option<String>) -> Option<String> {
-    let remainder = file.strip_prefix(".claude/skills/stack/security/general/")?;
+    let remainder = file.strip_prefix(".agents/skills/stack/security/general/")?;
     let mut parts = remainder.split('/');
     let upstream = parts.next()?;
     let skill = parts.next()?;
     if !matches!(upstream, "getsentry" | "trailofbits") {
         return None;
     }
-    let index = read(".claude/skills/stack/security/general/INDEX.md")?;
+    let index = read(".agents/skills/stack/security/general/INDEX.md")?;
     let source_prefix = match upstream {
         "getsentry" => "Source: https://github.com/getsentry/skills at `",
         "trailofbits" => "Source: https://github.com/trailofbits/skills at `",
@@ -512,6 +512,7 @@ fn repository_path(
     // `packages/test-kit`) makes the stale citation look like an ordinary
     // crate-relative example and silently removes it from the gate.
     const ROOTS: &[&str] = &[
+        ".agents",
         ".claude",
         ".githooks",
         ".github",
@@ -1311,15 +1312,15 @@ mod tests {
     fn vendored_security_examples_use_index_provenance_but_links_are_checked() {
         let report = run(&[
             (
-                ".claude/skills/stack/security/general/INDEX.md",
+                ".agents/skills/stack/security/general/INDEX.md",
                 "## getsentry\nSource: https://github.com/getsentry/skills at `a582c51ee29d`, Apache-2.0.\n| [gha-security-review](getsentry/gha-security-review/SKILL.md) | audit workflows |\n",
             ),
             (
-                ".claude/skills/stack/security/general/getsentry/gha-security-review/SKILL.md",
+                ".agents/skills/stack/security/general/getsentry/gha-security-review/SKILL.md",
                 "",
             ),
             (
-                ".claude/skills/stack/security/general/getsentry/gha-security-review/references/pwn-request.md",
+                ".agents/skills/stack/security/general/getsentry/gha-security-review/references/pwn-request.md",
                 "The upstream example modifies `.github/actions/setup-go/action.yaml`. See [a local note](missing.md).\n",
             ),
             (
@@ -1331,7 +1332,7 @@ mod tests {
         assert_eq!(
             broken(&report),
             [(
-                ".claude/skills/stack/security/general/getsentry/gha-security-review/references/pwn-request.md".to_owned(),
+                ".agents/skills/stack/security/general/getsentry/gha-security-review/references/pwn-request.md".to_owned(),
                 1,
                 "missing.md".to_owned(),
             ), (

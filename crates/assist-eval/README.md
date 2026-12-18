@@ -17,7 +17,7 @@ target/debug/assist-eval score --gold heldout.gold.jsonl --pred candidate.jsonl 
 target/debug/assist-eval compare --base base-report.json --cand candidate-report.json --promotion
 ```
 
-[Scoring](src/score.rs) and [comparison](src/compare.rs) also work without the engine. For promotion, use `--promotion` to require every evaluation slice and sensitive domain. A candidate needs a paired z-score of at least 2.0 and must pass the sensitive-action and Locker checks. Review the [promotion policy](../../.claude/skills/assistant/model.md) before changing the model pin.
+[Scoring](src/score.rs) and [comparison](src/compare.rs) also work without the engine. For promotion, use `--promotion` to require every evaluation slice and sensitive domain. A candidate needs a paired z-score of at least 2.0 and must pass the sensitive-action and Locker checks. Review the [promotion policy](../../.agents/skills/assistant/model.md) before changing the model pin.
 
 ## Offline chat experiments
 

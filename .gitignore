@@ -17,7 +17,7 @@ artifacts
 output/playwright/
 target
 .claude/*
-!.claude/skills/
+!.claude/skills
 !.claude/settings.json
 # Python bytecode (not source).
 __pycache__

@@ -8,7 +8,7 @@ Centraid Chat runs on the phone. This crate turns a member’s request into a re
 2. The [catalogue](src/manifest.rs) and [grammar](src/grammar.rs) constrain the model’s choices. The [parser](src/ir.rs) reads the result. Some actions [hand off to an app](../../contracts/assist/README.md).
 3. The [turn handler](src/turn.rs) manages proposals and [session state](src/state.rs). **Every write needs a preview and a confirmation tap**, including reversible edits. The core runs a preview against the vault in a savepoint and checks the action again at confirmation.
 
-Stored Locker secrets stay out of model input and transcripts. Recognized text-only secret requests return a [Locker guide](../../.claude/skills/assistant/SKILL.md) before inference. A guide directs the member to Locker. It does not save a password.
+Stored Locker secrets stay out of model input and transcripts. Recognized text-only secret requests return a [Locker guide](../../.agents/skills/assistant/SKILL.md) before inference. A guide directs the member to Locker. It does not save a password.
 
 ## Model and verification
 
@@ -22,4 +22,4 @@ cargo xtask assist-drift
 cargo xtask model-pin --help
 ```
 
-Before changing a pin, follow the [model policy](../../.claude/skills/assistant/model.md) and [evaluation guide](../assist-eval/README.md). A compatible bundle still needs behavioral testing.
+Before changing a pin, follow the [model policy](../../.agents/skills/assistant/model.md) and [evaluation guide](../assist-eval/README.md). A compatible bundle still needs behavioral testing.

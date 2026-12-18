@@ -55,7 +55,7 @@ When the member taps `[Confirm]` (`AssistConfirmRequest`), the core re-verifies 
 ## 5. Locker & Prompt-Injection Confinement
 
 - **Zero-Width Escaping** ([`crates/assist/src/escape.rs`](../src/escape.rs)): every vault string and OCR line is escaped before entering a prompt so no control or user-defined special token of the pinned base model can survive.
-- **Locker isolation.** Stored Locker values stay out of `CEIX`, prompts and transcripts. The [turn engine](../src/turn.rs) handles recognized text requests without OCR or vision before model generation. It returns `locker.create` or `locker.wall` with no pending write. [AstGuard](../src/ir.rs) blocks Locker queries and writes. See the [Chat handoff](../../../.claude/skills/assistant/SKILL.md#locker) for route handling and owner-checked Reveal on stored cards.
+- **Locker isolation.** Stored Locker values stay out of `CEIX`, prompts and transcripts. The [turn engine](../src/turn.rs) handles recognized text requests without OCR or vision before model generation. It returns `locker.create` or `locker.wall` with no pending write. [AstGuard](../src/ir.rs) blocks Locker queries and writes. See the [Chat handoff](../../../.agents/skills/assistant/SKILL.md#locker) for route handling and owner-checked Reveal on stored cards.
 
 ## 6. Cadence-Agnostic Bundles & Embedded Lineage
 

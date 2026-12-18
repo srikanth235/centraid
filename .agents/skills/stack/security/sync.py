@@ -1,9 +1,9 @@
 """Copy the security-review skills Centraid uses into general/.
 
-    python3 .claude/skills/stack/security/sync.py trailofbits=<checkout> getsentry=<checkout>
+    python3 .agents/skills/stack/security/sync.py trailofbits=<checkout> getsentry=<checkout>
         copy from checkouts of https://github.com/trailofbits/skills and
         https://github.com/getsentry/skills (every upstream is required each sync)
-    python3 .claude/skills/stack/security/sync.py --check
+    python3 .agents/skills/stack/security/sync.py --check
         verify general/ against the lists below, offline
 
 Files are copied verbatim: each skill's whole folder, so

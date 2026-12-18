@@ -91,7 +91,7 @@ Layout used below: `gateway/tests/` is `crates/gateway/tests/`, `gateway/conform
 
 - `a_photographer_cannot_squat_the_members_vault` (gateway, `gateway/conformance`: `pair_by_secret_needs_the_vault_signature`). The attacker has the QR's secret and the member's vault id (public) and signs with their own key. Observe: `UNAUTHORIZED`, the secret is not spent, the vault is not created. B6.
 - `a_pair_signature_is_bound_to_nonce_secret_and_gateway` (gateway, `gateway/conformance`: `pair_signature_binds_its_fields`). A signature reused with another secret, another gateway, a spent nonce. Observe: each `UNAUTHORIZED`. B6, B4.
-- `a_photographer_pairing_their_own_vault_is_visible` (gateway, `gateway/tests/pair_from_payload.rs`). The attacker pairs their own key first. Observe: the member's pair is `UNAUTHORIZED` (secret spent), and the serve console printed the stranger's safety number. See [the remaining pairing risk](../../.claude/skills/backup/phone.md#credentials). B6.
+- `a_photographer_pairing_their_own_vault_is_visible` (gateway, `gateway/tests/pair_from_payload.rs`). The attacker pairs their own key first. Observe: the member's pair is `UNAUTHORIZED` (secret spent), and the serve console printed the stranger's safety number. See [the remaining pairing risk](../../.agents/skills/backup/phone.md#credentials). B6.
 
 ### Gap 8: read grants and claims carry no nonce and can be replayed
 

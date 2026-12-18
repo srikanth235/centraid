@@ -38,4 +38,4 @@ cargo xtask assist-drift
 
 [Link checking](src/doc_links.rs) catches broken Markdown destinations and repository path examples. Verify the commands and behavior in a guide separately. For changes to generated files, review the [design sources](../../design/mockups/README.md), [vault contracts](../../contracts/README.md) or [assistant model](../assist/README.md) first.
 
-For local backup scenarios see the [gateway harness](../../.claude/skills/backup/harness.md). Use `cargo xtask release --help` to inspect the release commands.
+For local backup scenarios see the [gateway harness](../../.agents/skills/backup/harness.md). Use `cargo xtask release --help` to inspect the release commands.

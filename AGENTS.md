@@ -10,28 +10,30 @@ Centraid is a personal, local-first superapp: one shell wrapping many first-part
 
 ## Skills
 
-Use skills for product intent, constraints, exceptions and the reasons behind them. Read the current code, contracts and tests for implementation details.
+Edit shared skills in [.agents/skills](.agents/skills). Claude reads the same files through the `.claude/skills` symlink. Use skills for product intent, constraints, exceptions and their rationale. Read the current code, contracts and tests for implementation details.
+
+Before writing or reviewing code, apply [Stack](.agents/skills/stack/SKILL.md) and the practices for each language involved, including SQLite for embedded SQL.
 
 | Question | Start here |
 | --- | --- |
-| What do we owe the member? | [Product](.claude/skills/product/SKILL.md) owns scope, shared promises and owner rulings. |
-| What does it look like and say? | [Design](.claude/skills/design/SKILL.md) owns interaction, visuals and wording. |
-| How does a change travel through the layers? | [Change](.claude/skills/change/SKILL.md) explains ownership and the boundaries a change crosses. |
-| How do I write this language here? | [Stack](.claude/skills/stack/SKILL.md) covers conventions, dependencies and tools. |
-| How do I prove it and ship it? | [Land](.claude/skills/land/SKILL.md) explains what counts as verification and release evidence. |
-| How does the on-device assistant work? | [Assistant](.claude/skills/assistant/SKILL.md) covers Chat, consent, training and evaluation. |
-| How do backup and the gateway work? | [Backup](.claude/skills/backup/SKILL.md) covers custody, transfer, recovery and the evidence behind status claims. |
-| How do I direct other sessions? | [Orchestrate](.claude/skills/orchestrate/SKILL.md) applies only to the directing session. |
+| What do we owe the member? | [Product](.agents/skills/product/SKILL.md) owns scope, shared promises and owner rulings. |
+| What does it look like and say? | [Design](.agents/skills/design/SKILL.md) owns interaction, visuals and wording. |
+| How does a change travel through the layers? | [Change](.agents/skills/change/SKILL.md) explains ownership and the boundaries a change crosses. |
+| How do I write this language here? | [Stack](.agents/skills/stack/SKILL.md) covers conventions, dependencies and tools. |
+| How do I prove it and ship it? | [Land](.agents/skills/land/SKILL.md) explains what counts as verification and release evidence. |
+| How does the on-device assistant work? | [Assistant](.agents/skills/assistant/SKILL.md) covers Chat, consent, training and evaluation. |
+| How do backup and the gateway work? | [Backup](.agents/skills/backup/SKILL.md) covers custody, transfer, recovery and the evidence behind status claims. |
+| How do I direct other sessions? | [Orchestrate](.agents/skills/orchestrate/SKILL.md) applies only to the directing session. |
 
 When maintaining skills, ask what a developer could get wrong even after reading the code. Record that decision once, with its rationale and source. Link to the implementation for fields, defaults, commands and procedures. Verify claims about current behaviour against code and tests. Preserve owner decisions and mark unbuilt intent (target). Review [selection and behaviour](scripts/skill-evals/README.md) and [implementation evidence](scripts/skill-evals/review.md).
 
 ## Conventions
 
-- **Centraid is pre-v0.** Change the [current baseline](.claude/skills/change/vault-model.md) directly. Keep one implementation. Avoid migrations, compatibility branches and alternate readers for unreleased formats. Preserve refusal and recovery checks for existing data.
+- **Centraid is pre-v0.** Change the [current baseline](.agents/skills/change/vault-model.md) directly. Keep one implementation. Avoid migrations, compatibility branches and alternate readers for unreleased formats. Preserve refusal and recovery checks for existing data.
 - **Docs describe current state.** When a change makes a doc wrong, fix the doc in the same change.
-- **Comments only when absolutely necessary.** Write none by default. One stays only for a why the code cannot show (an invariant, a security reason, a workaround, a ruling a reader would otherwise undo). See [comment conventions](.claude/skills/stack/conventions.md).
+- **Comments only when absolutely necessary.** Write none by default. One stays only for a why the code cannot show (an invariant, a security reason, a workaround, a ruling a reader would otherwise undo). See [comment conventions](.agents/skills/stack/conventions.md).
 - **Mark what is not built.** A path, command or behaviour that does not exist yet is written with "(target)", so a doc written ahead of its code stays honest. Remove the mark in the change that builds it.
 - **Delete code a decision makes irrelevant**, in the same change that replaces it. No dead branch, flag or test waits for a later cleanup.
 - **Product calls go to the owner.** When a choice is about what the product should be and the `product` skill does not settle it, ask rather than guess.
-- **Mockups first.** Every visual or UX change starts in `design/mockups/`: the same PR updates the committed light boards (dark ones, the native files and the sites' sheet are all generated by `cargo xtask design`, never hand-edited) and `design/tokens.toml` when a value changes. See [interaction patterns](.claude/skills/design/behaviour.md).
+- **Mockups first.** Every visual or UX change starts in `design/mockups/`: the same PR updates the committed light boards (dark ones, the native files and the sites' sheet are all generated by `cargo xtask design`, never hand-edited) and `design/tokens.toml` when a value changes. See [interaction patterns](.agents/skills/design/behaviour.md).
 - **Vocabulary**: a machine running `centraid-gateway` is a _gateway_, not a server or host.

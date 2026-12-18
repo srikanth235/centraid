@@ -54,4 +54,4 @@ The [crate features](Cargo.toml) separate the phone client from the gateway depl
 cargo test --locked -p centraid-gateway
 ```
 
-For member-facing failures, use the [disposable gateway harness](../../.claude/skills/backup/harness.md).
+For member-facing failures, use the [disposable gateway harness](../../.agents/skills/backup/harness.md).

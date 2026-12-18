@@ -49,7 +49,7 @@ is_allowed_image() {
     mobile/androidApp/src/main/res/mipmap-*/*) return 0 ;;
     mobile/androidApp/src/main/res/drawable*/*) return 0 ;;
     crates/core/src/example/photos/*) return 0 ;;
-    .claude/skills/stack/*/general/*) return 0 ;;
+    .agents/skills/stack/*/general/*) return 0 ;;
     */goldens/* | */snapshots/* | */__Snapshots__/*) return 0 ;;
     *) return 1 ;;
   esac
@@ -61,7 +61,7 @@ while IFS= read -r file; do
 
   case "$file" in
     design/*) DESIGN_TOUCHED=1 ;;
-    .claude/skills/stack/security/*) SECURITY_TOUCHED=1 ;;
+    .agents/skills/stack/security/*) SECURITY_TOUCHED=1 ;;
   esac
 
   base="${file##*/}"
@@ -96,7 +96,7 @@ while IFS= read -r file; do
   if [ "$file" != ".githooks/pre-commit" ]; then
     printf '%s\n' "$file" >> "$TMP_CONTENT"
     case "$file" in
-      .claude/skills/stack/*/general/*) ;;
+      .agents/skills/stack/*/general/*) ;;
       *) printf '%s\n' "$file" >> "$TMP_MODELS" ;;
     esac
   fi
@@ -178,9 +178,9 @@ if [ "$DESIGN_TOUCHED" -eq 1 ] && [ "$ALL" -eq 0 ]; then
 fi
 
 if [ "$SECURITY_TOUCHED" -eq 1 ] || [ "$ALL" -eq 1 ]; then
-  if [ -f ".claude/skills/stack/security/sync.py" ] && command -v python3 >/dev/null 2>&1; then
-    if ! python3 .claude/skills/stack/security/sync.py --check >/dev/null 2>&1; then
-      fail "stale security skill copy — run \`python3 .claude/skills/stack/security/sync.py\`"
+  if [ -f ".agents/skills/stack/security/sync.py" ] && command -v python3 >/dev/null 2>&1; then
+    if ! python3 .agents/skills/stack/security/sync.py --check >/dev/null 2>&1; then
+      fail "stale security skill copy — run \`python3 .agents/skills/stack/security/sync.py\`"
     fi
   fi
 fi

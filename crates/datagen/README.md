@@ -15,7 +15,7 @@ cargo run --locked -p centraid-datagen --bin datagen -- verify --in "$out"
 
 The output separates `train-repo` (training and validation) from `heldout-repo` (test). Verification checks digests, split separation, Locker leaks and whether generated actions parse and satisfy the grammar. Keep worlds disjoint and validation and test answers private. Training-data authors must never open those answers. Use only blind inputs for [prediction](../assist-eval/README.md).
 
-Review the [model policy](../../.claude/skills/assistant/model.md) before training, evaluation or publication. The [trainer](../../experiments/adapter-train/README.md) preserves lineage when exporting an adapter.
+Review the [model policy](../../.agents/skills/assistant/model.md) before training, evaluation or publication. The [trainer](../../experiments/adapter-train/README.md) preserves lineage when exporting an adapter.
 
 ## Offline tokenizer
 
