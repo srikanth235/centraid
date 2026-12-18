@@ -1,5 +1,3 @@
-//! Earlier versions of a transaction list and preview.
-
 use centraid_domain::apps::entity as entity_reads;
 use centraid_domain::read::Args;
 use serde_json::json;

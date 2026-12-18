@@ -464,8 +464,6 @@ fn a_gateway_that_refused_for_room_and_one_that_forgot_this_phone_have_rows_of_t
     );
 }
 
-/// **A ROLLED-BACK DEVICE'S REFUSAL IS NOT A FULL DISK (BackupRolledBack).** The device holds an older
-/// backup than this phone sent; whatever it refuses after that is said by that standing alone.
 #[test]
 fn a_rolled_back_device_that_refuses_writes_is_never_said_to_be_full() {
     let mut rolled_back = steady();

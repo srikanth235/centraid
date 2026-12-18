@@ -1,5 +1,3 @@
-//! The "Log a touch" sheet offers each kind once, however the kind was first spelled.
-
 use serde_json::json;
 
 use super::promise_support::{command, open, phone, rendered};

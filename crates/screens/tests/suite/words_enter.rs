@@ -820,7 +820,6 @@ fn a_held_seed_restore_waits_for_the_code_then_restores_and_nothing_held_goes_ba
     assert!(!phone.shell.device.contains_key(secrets::LOCAL_WORDS));
 }
 
-/// **B8.** A restore from the keychain's key that stops with nothing to take says why, as a typed one does.
 #[test]
 fn a_held_seed_restore_that_cannot_go_on_says_why_on_a_screen_of_its_own() {
     let cases = [

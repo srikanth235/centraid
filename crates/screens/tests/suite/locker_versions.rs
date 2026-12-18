@@ -1,6 +1,3 @@
-//! Locker's earlier versions: one row each with nothing drawn after it, and a preview that lists the
-//! fields in the order the item has them.
-
 use centraid_api_proto::core_v1 as wire;
 use centraid_core::rooms::RoomCtx as _;
 use centraid_vault::commands::locker::field_id_of;

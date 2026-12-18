@@ -1,5 +1,3 @@
-//! A Health edit form opens with every stored value, and saving it untouched changes nothing.
-
 use centraid_domain::apps::entity as entity_reads;
 use centraid_domain::apps::health as health_reads;
 use centraid_domain::read::Args;

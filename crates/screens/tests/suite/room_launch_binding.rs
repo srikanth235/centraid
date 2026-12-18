@@ -1,5 +1,3 @@
-//! A room opened before the shelf binds the vault at launch is not a room of another vault.
-
 use crate::vault_support::*;
 
 use std::sync::Arc;
