@@ -172,7 +172,7 @@ pub fn tag_block(
     }
     let typed = typed_label(b.ui.fields.value(TAG_FIELD));
     let skip: Vec<String> = worn.iter().map(|(_, title)| fold_label(title)).collect();
-    let sheet = super::mention::tag_sheet(b, typed, TAG_PICK, &skip);
+    let sheet = super::mention::tag_sheet(b, typed, TAG_PICK, &skip, None);
     let mut field = form::text(
         &mut b.sel,
         &mut b.ui.fields,

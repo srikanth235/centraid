@@ -3,6 +3,7 @@ use super::screen::LastPage;
 use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::{entity as entity_reads, notes as reads};
 use centraid_domain::read::Args;
+use centraid_vault::model::fold_label;
 use serde_json::json;
 use std::collections::BTreeMap;
 
@@ -1946,6 +1947,8 @@ struct NoteEditor {
     /// The page was opened to write a new note, so it keeps asking for the keyboard after its
     /// first save gives it the note's own key.
     born_new: bool,
+    /// Where the caret stood after the last edit, as a byte offset into `body`.
+    caret: usize,
 }
 
 impl NoteEditor {
@@ -1966,6 +1969,7 @@ impl NoteEditor {
             trigger: None,
             pins: Vec::new(),
             born_new: true,
+            caret: 0,
         }
     }
 
@@ -1985,6 +1989,7 @@ impl NoteEditor {
             trigger: None,
             pins: Vec::new(),
             born_new: false,
+            caret: 0,
         }
     }
 }
@@ -2008,6 +2013,7 @@ impl RoomScreen for NoteEditor {
         let mut footer_blocks = Vec::new();
         let mut base_rev = String::new();
         let initial_load = !self.loaded;
+        let typing = centraid_vault::commands::inline_tag::unfinished(&self.body, self.caret);
 
         if let Some(id) = self.id.clone() {
             let detail = match b.run(&reads::BY_ID, &Args::new().text("id", &id)) {
@@ -2043,6 +2049,11 @@ impl RoomScreen for NoteEditor {
             subtitle = editor_when(b, &note);
             chips = about_chips(b, &note);
             tags = note_tags(b, &id);
+            if let (Some(tags), Some(typing)) = (tags.as_mut(), &typing) {
+                let chip = format!("#{typing}");
+                tags.chips
+                    .retain(|tag| fold_label(&tag.label) != fold_label(&chip));
+            }
             edited = Some(super::timeline::edited_when(b.door, &note.updated_at));
             let arrived_label = note.arrived_label;
 
@@ -2058,6 +2069,7 @@ impl RoomScreen for NoteEditor {
                 {
                     self.title = note.title.clone();
                     self.body = note.body.clone();
+                    self.caret = 0;
                     self.expected_rev = Some(row.seq);
                     self.rev += 1;
                 }
@@ -2100,7 +2112,14 @@ impl RoomScreen for NoteEditor {
                 + outgoing_links(b, &id).len() as u64;
             counts.tags = b
                 .run(&reads::NOTE_TAGS, &Args::new().text("id", &id))
-                .map_or(0, |tags| tags.rows.len() as u64);
+                .map_or(0, |tags| {
+                    tags.rows
+                        .iter()
+                        .filter(|tag| {
+                            Some(fold_label(&tag.title)) != typing.as_deref().map(fold_label)
+                        })
+                        .count() as u64
+                });
             let props = parse_properties(note.properties.as_deref());
             counts.properties = props.len() as u64;
             if !props.is_empty() {
@@ -2134,7 +2153,7 @@ impl RoomScreen for NoteEditor {
 
         let mut suggest = self.trigger.clone().map(|(trig, query)| {
             if trig == "#" {
-                super::mention::tag_sheet(b, query, "suggest-tag:", &[])
+                super::mention::tag_sheet(b, query, "suggest-tag:", &[], typing.as_deref())
             } else {
                 super::mention::sheet(b, "suggest", trig, query)
             }
@@ -2369,6 +2388,7 @@ impl RoomScreen for NoteEditor {
                     let caret = byte_at_utf16(&edit.body, edit.caret as usize);
                     self.body = rich_text::continue_list(&self.body, &edit.body, caret)
                         .unwrap_or_else(|| edit.body.clone());
+                    self.caret = caret;
                     self.rev = edit.seq;
                     self.trigger = None;
                     return self.autosave(e);

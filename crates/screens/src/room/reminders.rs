@@ -1351,7 +1351,7 @@ fn capture_row(b: &mut Build<'_>, home: &str) -> [wire::RoomBlock; 2] {
     b.ui.fields.takes_mentions(QUICK);
     let typed = b.ui.fields.value(QUICK).unwrap_or("").to_owned();
     let hash = staged::hash_query(&typed)
-        .map(|query| super::mention::tag_sheet(b, query, staged::HASH_PICK, &[]));
+        .map(|query| super::mention::tag_sheet(b, query, staged::HASH_PICK, &[], None));
     let sheet = super::mention::field_sheet(b, QUICK).or(hash);
     let mut field = form::text(
         &mut b.sel,

@@ -61,15 +61,26 @@ pub fn field_sheet_in(
 
 /// The suggestion list of a `#` being typed: the tags that start with, then contain, the query,
 /// then `Create “query”` when no tag is the query itself. Each row taps `suggest-tag:{label}`.
+/// `typing` is the word being typed into a text: a tag of that name that only this text wears is
+/// the word's own half-saved copy, not an existing tag.
 pub fn tag_sheet(
     b: &mut Build<'_>,
     query: String,
     pick: &str,
     skip: &[String],
+    typing: Option<&str>,
 ) -> wire::RoomNoteMentionSuggest {
     let wanted = fold_label(&query);
+    let typing = typing.map(fold_label);
     let (tags, unavailable) = match b.run(&centraid_domain::apps::notes::TAGS, &Args::new()) {
-        Ok(answer) => (answer.rows, String::new()),
+        Ok(answer) => (
+            answer
+                .rows
+                .into_iter()
+                .filter(|tag| tag.uses > 1 || Some(fold_label(&tag.title)) != typing)
+                .collect(),
+            String::new(),
+        ),
         Err(_) => (Vec::new(), super::search_view::unavailable()),
     };
     let exact = tags.iter().any(|tag| fold_label(&tag.title) == wanted);
