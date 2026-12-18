@@ -2867,10 +2867,17 @@ impl RoomScreen for WorkoutForm {
                         )
                         .build();
                 };
-                if let Some(k) = kinds.iter().find(|k| k.id == w.type_id) {
+                let kind_title = kinds.iter().find(|k| k.id == w.type_id).map(|k| {
                     self.selected_type.clone_from(&k.key);
-                }
-                b.ui.fields.get_or("title", &w.title);
+                    k.title.clone()
+                });
+                let name = workout_name(
+                    b.door,
+                    &w.title,
+                    kind_title.as_deref().unwrap_or(&w.title),
+                    &w.starts,
+                );
+                b.ui.fields.get_or("title", &name);
                 let starts =
                     crate::kit::civil::editor_wall(&w.starts, "zoned", None, b.door.time_zone())
                         .unwrap_or_else(|| w.starts.clone());
