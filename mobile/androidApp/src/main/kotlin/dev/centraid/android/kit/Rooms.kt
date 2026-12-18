@@ -712,12 +712,20 @@ public fun StatusLine(status: String, modifier: Modifier = Modifier) {
  * words by the caller and centred above the band; state is a sentence in it, never a toast.
  */
 @Composable
-public fun Modifier.kitStatusPill(acts: Boolean = true): Modifier {
+public fun Modifier.kitStatusPill(acts: Boolean = true, refused: Boolean = false): Modifier {
     // THE BOARDS DRAW THE LINE AS A PILL (StatusLine, FirstImports): fully round.
     // AT THE LARGEST TEXT IT IS A BANNER (#1202): a sentence of four lines in a fully round pill was an oval that
     // clipped its first and last letters; a rounded rectangle wraps it cleanly.
     val largest = rememberLargestText()
     val shape = if (largest) RoundedCornerShape(CentraidScale.cardRadius.dp) else RoundedCornerShape(50)
+    if (refused) {
+        val card = RoundedCornerShape(12.dp)
+        return padding(vertical = 4.dp)
+            .heightIn(min = KitGeometry.ROW_MIN)
+            .background(Surface.fill, card)
+            .border(1.dp, Surface.border, card)
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+    }
     return padding(vertical = 4.dp)
         .heightIn(min = KitGeometry.ROW_MIN)
         .bandGround(shape)
@@ -786,7 +794,7 @@ public fun StatusLine(
     Box(modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER), contentAlignment = Alignment.Center) {
     Row(
         Modifier
-            .kitStatusPill(acts = line.action_label.isNotEmpty() && onAct != null)
+            .kitStatusPill(acts = line.action_label.isNotEmpty() && onAct != null, refused = line.refused)
             .testTag("room-status-line")
             .statusDismissible(line.seq) { dismissed = true },
         verticalAlignment = Alignment.CenterVertically,
@@ -794,7 +802,7 @@ public fun StatusLine(
         KitText(
             line.sentence,
             KitType.Row,
-            if (line.refused) StateColor.Red.text else Surface.ink,
+            Surface.ink,
             Modifier.weight(1f, fill = false),
         )
         if (line.action_label.isNotEmpty() && onAct != null) {
@@ -819,7 +827,7 @@ internal fun UndoPill(label: String, onClick: () -> Unit, tag: String) {
     ) {
         Text(
             label,
-            style = kitTextStyle(KitType.Key),
+            style = kitTextStyle(KitType.Action),
             color = centraidColor("onAccent"),
             maxLines = 1,
             softWrap = false,

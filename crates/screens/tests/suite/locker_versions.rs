@@ -129,3 +129,79 @@ fn an_earlier_version_previews_its_fields_in_the_items_order_and_masks_each_secr
         "a masked value, not an empty card"
     );
 }
+
+fn rows(shown: &wire::RoomShown) -> Vec<&wire::RoomRow> {
+    fn walk<'a>(blocks: &'a [wire::RoomBlock], found: &mut Vec<&'a wire::RoomRow>) {
+        for block in blocks {
+            match &block.kind {
+                Some(wire::room_block::Kind::Row(row)) => found.push(row),
+                Some(wire::room_block::Kind::Section(section)) => walk(&section.blocks, found),
+                _ => {}
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(blocks(shown), &mut found);
+    found
+}
+
+fn back_label(shown: &wire::RoomShown) -> Option<String> {
+    shown
+        .room
+        .as_ref()
+        .and_then(|room| room.header.as_ref())
+        .and_then(|header| header.back.as_ref())
+        .map(|back| back.label.clone())
+}
+
+#[test]
+fn the_current_and_earlier_rows_read_strongly_and_the_earlier_one_restores() {
+    let (_dir, handle) = seeded();
+    let versions = open(&handle, &format!("locker/item/{ITEM}/versions"), false);
+    let listed = rows(&versions);
+    assert_eq!(listed.len(), 2, "{}", text(&versions));
+    assert!(
+        listed.iter().all(|row| row.title_strong),
+        "{}",
+        text(&versions)
+    );
+    assert_eq!(listed[0].trailing, "Current");
+    assert_eq!(listed[1].trailing, "Restore");
+    assert_eq!(listed[1].meta, "Password changed");
+}
+
+#[test]
+fn an_earlier_versions_value_stays_masked_in_every_row_and_in_the_whole_page() {
+    let (_dir, handle) = seeded();
+    let versions = open(&handle, &format!("locker/item/{ITEM}/versions"), false);
+    let rendered = format!("{versions:?}");
+    for secret in ["first-password", "second-password", "JBSWY3DPEHPK3PXP"] {
+        assert!(!rendered.contains(secret), "{secret} leaked");
+    }
+    assert!(
+        rendered.contains("••••••••"),
+        "a masked line stands where the value would be"
+    );
+}
+
+#[test]
+fn the_back_label_names_the_item_while_unlocked() {
+    let (_dir, handle) = seeded();
+    let versions = open(&handle, &format!("locker/item/{ITEM}/versions"), false);
+    assert_eq!(back_label(&versions).as_deref(), Some("GitHub"));
+}
+
+#[test]
+fn locked_the_versions_route_lands_on_the_wall_and_reads_nothing_of_the_item() {
+    let (_dir, handle) = seeded();
+    handle.locker_lock().expect("lock");
+    let landed = open(&handle, &format!("locker/item/{ITEM}/versions"), false);
+    let room = landed.room.as_ref().expect("room");
+    assert_eq!(room.key, "locker", "the wall, not the versions page");
+    assert!(room.secure);
+    let rendered = format!("{landed:?}");
+    for word in ["GitHub", "first-password", "second-password", "Restore"] {
+        assert!(!rendered.contains(word), "{word} shown while locked");
+    }
+    assert_ne!(back_label(&landed).as_deref(), Some("GitHub"));
+}

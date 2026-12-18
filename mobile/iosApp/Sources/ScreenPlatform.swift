@@ -57,7 +57,6 @@ enum OwnerCheckPerformer {
             }
         }
         checked.outcome = outcome
-        if outcome == .succeeded { CourtyardMoments.shared.doorsOpened() }
         return .ownerChecked(checked)
     }
 

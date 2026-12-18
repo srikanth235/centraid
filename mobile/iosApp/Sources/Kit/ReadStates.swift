@@ -269,13 +269,24 @@ struct FailureView: View {
                     .foregroundStyle(Surface.meta)
             }
             if let onRetry {
-                KitOutlineButton(label: retryLabel, action: onRetry)
-                    .accessibilityIdentifier("kit-retry")
-                    .padding(.top, 4)
+                Button(action: onRetry) {
+                    Text(retryLabel)
+                        .kitType(.action)
+                        .foregroundStyle(Surface.ink)
+                        .frame(minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("kit-retry")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(Surface.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Surface.border, lineWidth: 1))
         .padding(CentraidGeometry.pageMargin)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("kit-failure")
     }
 }
@@ -325,18 +336,18 @@ struct EmptyStateView: View {
     }
 
     @Environment(\.appAccent) private var accent
-    @ScaledMetric(relativeTo: .title2) private var glyphSize: CGFloat = 22
+    @ScaledMetric(relativeTo: .title2) private var glyphSize: CGFloat = 24
     @ScaledMetric(relativeTo: .title2) private var plateSize: CGFloat = 52
 
     /// THE EMPTY STATE PATTERN (#1173): a card on the page with the app's glyph on a wash of its
     /// colour, the one sentence, the reason, and at most one action as the app's pill.
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 0) {
             if let glyph = empty.iconKey.isEmpty ? CentraidCatalog.byID[accent.appId]?.iconKey : empty.iconKey {
                 CentraidIconView(iconKey: glyph, tint: glyph == "Trash" ? Surface.meta : accent.text, size: min(glyphSize, 44))
                     .frame(width: min(plateSize, 104), height: min(plateSize, 104))
                     .background(glyph == "Trash" ? Surface.fill : accent.wash(dark: scheme == .dark), in: Circle())
-                    .padding(.bottom, 4)
+                    .padding(.bottom, 12)
                     .accessibilityHidden(true)
             }
             Text(empty.headline)
@@ -346,11 +357,13 @@ struct EmptyStateView: View {
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             if !empty.body.isEmpty {
+                let acts = actionSlot != nil || (!empty.actionLabel.isEmpty && onAction != nil)
                 Text(empty.body)
-                    .kitType(.meta)
-                    .foregroundStyle(Surface.meta)
+                    .kitType(acts ? .row : .meta)
+                    .foregroundStyle(acts ? Surface.body : Surface.meta)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 6)
             }
             if let actionSlot {
                 actionSlot
@@ -371,7 +384,7 @@ struct EmptyStateView: View {
                     }
                 }
                 .accessibilityIdentifier(actionIdentifier)
-                .padding(.top, 6)
+                .padding(.top, 16)
             }
             // THE WAY TO ADD BY HAND, under the action, on an app's first open ("Or tap + to write one.").
             if !empty.hint.isEmpty {
@@ -380,10 +393,11 @@ struct EmptyStateView: View {
                     .foregroundStyle(Surface.meta)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 10)
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 28)
+        .padding(.vertical, 24)
         .padding(.horizontal, 20)
         .kitCard()
         .padding(.vertical, 12)

@@ -446,6 +446,7 @@ impl RoomScreen for VersionPage {
                     &listed(b.door, &current_since),
                 )
                 .meta(&current_line)
+                .strong_title()
                 .trailing(&shared::version_current(EN), wire::RoomTone::Neutral)
                 .into_block(),
             ];
@@ -466,6 +467,7 @@ impl RoomScreen for VersionPage {
                         Handler::Open(format!("{}/{seq}", self.key)),
                     )
                     .meta(&summary)
+                    .strong_title()
                     .trailing_key(
                         &mut b.sel,
                         &format!("version/{seq}/restore"),

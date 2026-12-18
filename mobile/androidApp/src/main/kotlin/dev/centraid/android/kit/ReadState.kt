@@ -17,8 +17,10 @@ import dev.centraid.design.CentraidCatalog
 import dev.centraid.android.theme.LocalCentraidTokens
 import dev.centraid.android.theme.centraidDark
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -232,18 +234,22 @@ public fun FailureView(
     modifier: Modifier = Modifier,
     retryLabel: String = KitWords.RETRY,
 ) {
-    Column(modifier.fillMaxWidth().padding(KitGeometry.GUTTER).testTag("kit-failure")) {
+    val card = RoundedCornerShape(12.dp)
+    Column(
+        modifier
+            .fillMaxWidth()
+            .padding(KitGeometry.GUTTER)
+            .background(Surface.fill, card)
+            .border(1.dp, Surface.border, card)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .testTag("kit-failure"),
+    ) {
         KitText(sentence, KitType.Row, Surface.ink)
         if (remedy.isNotEmpty()) {
             KitText(remedy, KitType.Meta, Surface.meta, Modifier.padding(top = 4.dp))
         }
         if (onRetry != null) {
-            OutlineButton(
-                label = retryLabel,
-                testTag = "kit-retry",
-                modifier = Modifier.padding(top = 12.dp),
-                onPress = onRetry,
-            )
+            KitLink(label = retryLabel, onClick = onRetry, modifier = Modifier.offset(x = (-8).dp).testTag("kit-retry"))
         }
     }
 }
@@ -275,37 +281,49 @@ public fun EmptyStateView(
             .fillMaxWidth()
             .padding(horizontal = KitGeometry.GUTTER, vertical = 12.dp)
             .kitCard()
-            .padding(horizontal = 20.dp, vertical = 28.dp)
+            .padding(horizontal = 20.dp, vertical = 24.dp)
             .testTag("kit-empty"),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        val neutral = glyph == "Trash"
         if (glyph != null) {
             Box(
-                Modifier.size(52.dp).clip(CircleShape).background(accent.wash(centraidDark())).clearAndSetSemantics { },
+                Modifier
+                    .size(52.dp)
+                    .clip(CircleShape)
+                    .background(if (neutral) Surface.fill else accent.wash(centraidDark()))
+                    .clearAndSetSemantics { },
                 contentAlignment = Alignment.Center,
-            ) { CentraidIcon(iconKey = glyph, tint = accent.text, size = 22.dp) }
+            ) { CentraidIcon(iconKey = glyph, tint = if (neutral) Surface.meta else accent.text, size = 24.dp) }
+            Spacer(Modifier.height(12.dp))
         }
         // CENTRED AND BALANCED, as the boards draw it: a headline that wraps shares its words
         // between its lines, so no last word stands alone on a line of its own.
         Text(
             empty.headline,
-            style = kitTextStyle(KitType.Section).copy(lineBreak = LineBreak.Heading),
+            style = centraidType("emptyHeading").copy(lineBreak = LineBreak.Heading),
             color = Surface.ink,
             textAlign = TextAlign.Center,
             modifier = Modifier.semantics { heading() },
         )
         if (empty.body.isNotEmpty()) {
-            Text(empty.body, style = kitTextStyle(KitType.Row), color = Surface.body, textAlign = TextAlign.Center)
+            val acts = actionSlot != null || (empty.action_label.isNotEmpty() && onAction != null)
+            Text(
+                empty.body,
+                style = kitTextStyle(if (acts) KitType.Row else KitType.Meta),
+                color = if (acts) Surface.body else Surface.meta,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(top = 6.dp),
+            )
         }
         if (actionSlot != null) {
-            actionSlot()
+            Box(Modifier.padding(top = 16.dp)) { actionSlot() }
         } else if (empty.action_label.isNotEmpty() && onAction != null) {
-            KitPillButton(empty.action_label, onAction, testTag = "kit-empty-action")
+            KitPillButton(empty.action_label, onAction, testTag = "kit-empty-action", modifier = Modifier.padding(top = 16.dp))
         }
         // THE WAY TO ADD BY HAND, under the action, on an app's first open ("Or tap + to write one.").
         if (empty.hint.isNotEmpty()) {
-            Text(empty.hint, style = kitTextStyle(KitType.Meta), color = Surface.meta, textAlign = TextAlign.Center)
+            Text(empty.hint, style = kitTextStyle(KitType.Meta), color = Surface.meta, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 10.dp))
         }
     }
 }

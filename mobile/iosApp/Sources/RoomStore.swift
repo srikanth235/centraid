@@ -2814,7 +2814,6 @@ final class RoomStore: ObservableObject {
                     else { return }
                     self.ownerContext = nil
                     self.activeOwnerCheck = nil
-                    if passed { CourtyardMoments.shared.doorsOpened() }
                     self.answer(effect, instance: instance, outcome: Self.ownerCheckOutcome(
                         available: true, errorCode: (error as? LAError)?.code.rawValue, passed: passed
                     ))

@@ -2727,6 +2727,7 @@ impl RoomScreen for EarlierVersionsRoom {
                     "rev/current",
                     &super::versions::when(b.door, &versions[0].at),
                 )
+                .strong_title()
                 .trailing(&shared::version_current(EN), wire::RoomTone::Neutral)
                 .into_block(),
             ];
@@ -2760,6 +2761,7 @@ impl RoomScreen for EarlierVersionsRoom {
                         Handler::Open(route),
                     )
                     .meta(&meta)
+                    .strong_title()
                     .trailing(&words::version_restore(EN), wire::RoomTone::Accent)
                     .into_block(),
                 );
@@ -2807,10 +2809,17 @@ impl RoomScreen for EarlierVersionsRoom {
             ]
         };
 
+        let parent = b
+            .run(&entity_reads::META_BY_ID, &Args::new().text("id", &self.id))
+            .ok()
+            .and_then(|answer| answer.rows.into_iter().next())
+            .map(|meta| meta.title)
+            .filter(|title| !title.is_empty())
+            .unwrap_or_else(|| words::title(EN));
         room(wire::RoomKind::PushedPage, &self.key())
             .title(&words::versions_title(EN))
             .secure()
-            .back(&mut b.sel, &words::title(EN))
+            .back(&mut b.sel, &parent)
             .ready(blocks_out)
             .build()
     }

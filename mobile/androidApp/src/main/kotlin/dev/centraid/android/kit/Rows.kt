@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -89,6 +90,7 @@ public fun CentraidRow(
     metaRuns: androidx.compose.ui.text.AnnotatedString? = null,
     titleRuns: androidx.compose.ui.text.AnnotatedString? = null,
     titleMono: Boolean = false,
+    titleStrong: Boolean = false,
     snippetRuns: androidx.compose.ui.text.AnnotatedString? = null,
     /** The meta as parts (see [MetaLine]); when set it replaces [meta]. [metaAccented] parts take the app's colour. */
     metaParts: List<String> = emptyList(),
@@ -111,7 +113,7 @@ public fun CentraidRow(
     val softInk = if (LocalRowGround.current != null) Surface.body else Surface.meta
     val metaInk = if (metaTone == RoomTone.ROOM_TONE_ALERT) StateColor.Red.text else softInk
     val line = Surface.line
-    val titleStyle = kitTextStyle(KitType.Row)
+    val titleStyle = kitTextStyle(if (titleStrong) KitType.Key else KitType.Row)
         .let { if (LocalRowGround.current == Surface.fill) it.copy(fontWeight = FontWeight.Medium) else it }
         .let { if (titleMono) it.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace) else it }
     val trailingChips = if (chipsInline) emptyList() else chips
@@ -122,7 +124,7 @@ public fun CentraidRow(
     @Composable
     fun ColumnScope.TrailingFigure(align: Alignment.Horizontal) {
         if (trailing.isNotEmpty() && onTrailing != null) {
-            KitLink(label = trailing, onClick = onTrailing)
+            KitLink(label = trailing, onClick = onTrailing, modifier = if (align == Alignment.Start) Modifier.offset(x = (-8).dp) else Modifier)
         } else if (trailing.isNotEmpty()) {
             // A trailing WORD with no tone ("Current", "Yesterday") is meta, not a figure.
             val word = !trailingFigure && (trailingTone == RoomTone.ROOM_TONE_UNSPECIFIED || trailingTone == RoomTone.ROOM_TONE_NEUTRAL)
