@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.text.font.FontWeight
 import dev.centraid.design.CentraidCatalog
 import dev.centraid.android.theme.LocalCentraidTokens
 import dev.centraid.android.theme.centraidDark
@@ -165,7 +164,7 @@ public fun PageNoteBanner(
         if (note.action_label.isNotEmpty() && onAction != null) {
             Text(
                 note.action_label,
-                style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                style = kitTextStyle(KitType.Action),
                 color = Surface.ink,
                 modifier = Modifier
                     .heightIn(min = KitGeometry.ROW_MIN)
@@ -364,7 +363,7 @@ public fun OutlineButton(
         else -> StateColor.Red.text
     }
     val shape = RoundedCornerShape(percent = 50)
-    val labelStyle = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold)
+    val labelStyle = kitTextStyle(if (stacked && !inRow) KitType.Key else KitType.Action)
     val labelInk = if (!enabled) Surface.meta else if (ink == "text") Surface.ink else StateColor.Red.text
     val frame = modifier
         .then(if (stacked) Modifier.fillMaxWidth() else Modifier)

@@ -23,7 +23,7 @@ catalog! {
     plain new_txn_title = ("New transaction", "New transaction");
     plain edit_txn_title = ("Edit transaction", "Edit transaction");
     plain txn_detail_title = ("Transaction", "Transaction");
-    plain txn_not_found = ("This transaction isn't here.", "This transaction isn't here.");
+    plain txn_not_found = ("This transaction isn’t here.", "This transaction isn’t here.");
 
     plain more_accounts = ("Accounts", "Accounts");
     plain more_budgets = ("Budgets", "Budgets");
@@ -284,7 +284,7 @@ catalog! {
     plain accounts_empty_body = ("Add an account to track balances and statements.", "Add an account to track balances and statements.");
     plain add_account = ("Add account", "Add account");
     plain new_account_title = ("New account", "New account");
-    plain account_not_found = ("This account isn't here.", "This account isn't here.");
+    plain account_not_found = ("This account isn’t here.", "This account isn’t here.");
     plain account_saved = ("Account saved", "Account saved");
     plain account_balance_label = ("Balance", "Balance");
     plain account_opening_label = ("Opening balance", "Opening balance");

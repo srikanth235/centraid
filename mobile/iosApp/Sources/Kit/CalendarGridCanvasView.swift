@@ -330,8 +330,7 @@ struct CalendarGridCanvasView: View {
             if grid.viewLabel.isEmpty, !grid.todaySelectorID.isEmpty {
                 Button { onTap(grid.todaySelectorID) } label: {
                     Text(grid.todayLabel.isEmpty ? KitWords.TODAY : grid.todayLabel)
-                        .kitType(.row)
-                        .kitStrong()
+                        .kitType(.key)
                         .foregroundStyle(Surface.ink)
                         .padding(.horizontal, 18)
                         .frame(minHeight: CentraidGeometry.targetMinCoarse)
@@ -360,8 +359,7 @@ struct CalendarGridCanvasView: View {
                     } label: {
                         HStack(spacing: 4) {
                             Text(grid.viewLabel)
-                                .kitType(.row)
-                                .kitStrong()
+                                .kitType(.key)
                                 .foregroundStyle(Surface.ink)
                             CentraidIconView(iconKey: "ChevronDown", tint: Surface.meta, size: 14)
                         }
@@ -424,8 +422,7 @@ struct CalendarGridCanvasView: View {
                 Group {
                     if icon.isEmpty {
                         Text(label)
-                            .kitType(.row)
-                            .kitStrong()
+                            .kitType(.key)
                             .foregroundStyle(Surface.ink)
                             .padding(.horizontal, 14)
                     } else {

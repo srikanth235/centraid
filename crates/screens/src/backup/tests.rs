@@ -568,7 +568,7 @@ fn every_gateway_refusing_this_phones_token_reads_pair_again_never_all_backed_up
     let mut refused = steady();
     refused.destinations[0].pair_again = true;
     let line = lined(&refused, false);
-    assert_eq!(line.sentence, "Home laptop doesn't know this phone");
+    assert_eq!(line.sentence, "Home laptop doesn’t know this phone");
     assert_eq!(line.status, words::backup_status_pair_again(EN));
     assert!(!line.sentence.starts_with("Backed up"));
     assert!(!line.status.starts_with("Backed up"));
@@ -908,11 +908,11 @@ fn a_gateway_that_refused_this_phones_token_says_to_pair_it_again_where_it_says_
     );
     assert_eq!(
         data.line.as_ref().expect("line").sentence,
-        "Home laptop doesn't know this phone"
+        "Home laptop doesn’t know this phone"
     );
     let all = Page::open(status(vec![refused])).data();
     let all_line = all.line.expect("line");
-    assert_eq!(all_line.sentence, "Home laptop doesn't know this phone");
+    assert_eq!(all_line.sentence, "Home laptop doesn’t know this phone");
 }
 
 #[test]
@@ -1371,7 +1371,7 @@ fn forgetting_asks_nothing_reaches_only_a_gateway_the_screen_draws_and_says_whet
     page.answer_job(answer(false, false));
     assert_eq!(
         page.data().notice,
-        "Couldn't forget Home laptop. Try again."
+        "Couldn’t forget Home laptop. Try again."
     );
     // No answer at all (no core, a refusal) is not forgotten.
     let mut page = Page::open(paired());
@@ -1379,7 +1379,7 @@ fn forgetting_asks_nothing_reaches_only_a_gateway_the_screen_draws_and_says_whet
     page.answer_job(None);
     assert_eq!(
         page.data().notice,
-        "Couldn't forget Home laptop. Try again."
+        "Couldn’t forget Home laptop. Try again."
     );
 }
 
@@ -1473,7 +1473,7 @@ fn android_says_when_the_key_comes_back_and_what_a_member_who_skips_that_step_ne
     page.serve();
     let data = page.data();
     assert!(data.key_line.contains("while setting up a new one"));
-    assert!(data.key_line.contains("you'll need your recovery key"));
+    assert!(data.key_line.contains("you’ll need your recovery key"));
     assert!(!data.key_line.contains("automatically"));
     assert_eq!(data.key_sync_label, "Keep my key off Google");
     // A member with iCloud Keychain switched off is on iOS and is in Android's place.
@@ -1591,7 +1591,7 @@ fn moving_the_key_asks_only_for_a_real_move_and_says_when_the_keychain_refused()
     refusing.serve();
     let data = refusing.data();
     assert!(!data.key_synced);
-    assert_eq!(data.notice, "Couldn't update iCloud Keychain. Try again.");
+    assert_eq!(data.notice, "Couldn’t update iCloud Keychain. Try again.");
 }
 
 #[test]
@@ -2269,7 +2269,7 @@ fn a_backup_device_that_has_not_answered_says_when_it_last_did_and_what_to_check
     assert_eq!(data.last_good, "Last good backup 5 days ago");
     assert_eq!(
         data.reason,
-        "Studio Mac mini hasn't answered. Check it's awake and on the same network as this phone."
+        "Studio Mac mini hasn’t answered. Check it’s awake and on the same network as this phone."
     );
     // WHAT WAITS IS IN ITS ROW; there is no second list.
     assert_eq!(data.apps.len(), 3);
@@ -2466,7 +2466,7 @@ mod check_my_backup {
         assert_eq!(
             lines,
             [
-                "Tuesday 10 November, 21:40 won't open.",
+                "Tuesday 10 November, 21:40 won’t open.",
                 "Tuesday 10 November, 21:40 is missing 3 files.",
                 "Tuesday 10 November, 21:40 has a damaged file.",
             ]
@@ -2487,8 +2487,8 @@ mod check_my_backup {
     #[test]
     fn a_device_that_was_not_checked_is_never_drawn_as_a_pass() {
         let reasons = [
-            (NotRun::NotPaired, "It isn't paired with this phone."),
-            (NotRun::DidNotAnswer, "It didn't answer."),
+            (NotRun::NotPaired, "It isn’t paired with this phone."),
+            (NotRun::DidNotAnswer, "It didn’t answer."),
             (NotRun::WaitingForWifi, "Waiting for Wi-Fi."),
             (NotRun::NeedsSpace, "This phone needs more free space."),
             (NotRun::Stopped, "It was stopped before it finished."),
@@ -2538,7 +2538,7 @@ mod check_my_backup {
         );
         assert_eq!(
             state.intro,
-            "Opens each backup in a spare copy and reads a sample of its files. Your vault isn't touched."
+            "Opens each backup in a spare copy and reads a sample of its files. Your vault isn’t touched."
         );
     }
 }
@@ -2652,13 +2652,13 @@ mod one_device_behind {
         assert!(data.last_good.is_empty());
         assert_eq!(line.tone, Tone::Attention as i32);
         assert!(
-            data.reason.starts_with("Office Mac hasn't answered since "),
+            data.reason.starts_with("Office Mac hasn’t answered since "),
             "{}",
             data.reason
         );
         assert!(
             data.reason
-                .ends_with("Check it's awake and on the same network as this phone.")
+                .ends_with("Check it’s awake and on the same network as this phone.")
         );
         let row = &data.destinations[0];
         assert_eq!(row.standing, "184 photos behind");
@@ -2798,7 +2798,7 @@ mod recovery_key_prompt {
         assert_eq!(prompt.title, "Save your recovery key");
         assert_eq!(
             prompt.body,
-            "Your first backup is done. Without the recovery key it can't be opened on a new phone."
+            "Your first backup is done. Without the recovery key it can’t be opened on a new phone."
         );
         assert_eq!(
             (prompt.save_label.as_str(), prompt.not_now_label.as_str()),
@@ -3459,7 +3459,7 @@ mod what_a_member_reads {
             let state = drawn(&Check::resting(true, None).failed());
             assert_eq!(
                 state.status.unwrap().sentence,
-                "The check didn't finish. Try again."
+                "The check didn’t finish. Try again."
             );
             assert_eq!(state.action_label, "Try again");
             assert_eq!(state.action, wire::BackupCheckAction::Check as i32);
@@ -3726,7 +3726,7 @@ mod one_state_one_sentence {
     fn a_device_that_passed_holds_its_size_and_nothing_it_cannot_open() {
         let data = Page::open(paired_device(office(|_| {}))).data();
         for row in &data.destinations {
-            assert!(!row_line(row).contains("can't open"), "{}", row_line(row));
+            assert!(!row_line(row).contains("can’t open"), "{}", row_line(row));
         }
         assert_eq!(
             row_line(&data.destinations[0]),
@@ -3742,7 +3742,7 @@ mod one_state_one_sentence {
         }));
         let data = Page::open(revoked.clone()).data();
         let (sentence, last_good, reason) = reason_of(&data);
-        assert_eq!(sentence, "Office Mac doesn't know this phone");
+        assert_eq!(sentence, "Office Mac doesn’t know this phone");
         assert!(last_good.is_empty());
         assert_eq!(reason, words::backup_line_pair_again(EN));
         for class in &data.apps {
@@ -3770,7 +3770,7 @@ mod one_state_one_sentence {
         let data = Page::open(full).data();
         let (sentence, _, reason) = reason_of(&data);
         assert_eq!(sentence, "Office Mac is refusing the backup");
-        assert!(!reason.contains("hasn't answered"), "{reason}");
+        assert!(!reason.contains("hasn’t answered"), "{reason}");
         assert_eq!(data.condition(), wire::BackupCondition::Attention);
     }
 

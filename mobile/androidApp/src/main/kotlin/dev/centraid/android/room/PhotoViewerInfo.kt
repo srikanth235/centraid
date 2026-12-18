@@ -17,7 +17,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.RoomCanvasEvent
 import centraid.core.v1.RoomChange
@@ -70,7 +69,7 @@ internal fun PhotoViewerInfoPanel(
                 info.adjust?.let { adjust ->
                     Text(
                         adjust.label,
-                        style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                        style = kitTextStyle(KitType.Key),
                         color = appAccent("photos").text,
                         modifier = Modifier
                             .heightIn(min = KitGeometry.ROW_MIN)
@@ -116,7 +115,7 @@ private fun CameraCard(camera: RoomPhotoCamera) {
             if (camera.model.isNotEmpty()) {
                 Text(
                     camera.model,
-                    style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                    style = kitTextStyle(KitType.Key),
                     color = Surface.ink,
                     modifier = Modifier.weight(1f),
                 )

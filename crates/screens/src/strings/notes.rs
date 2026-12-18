@@ -54,9 +54,9 @@ catalog! {
     plain empty_search_title = ("Nothing matches", "Nothing matches");
     plain empty_search_body = ("No note matches “{term}”.", "No note matches “{term}”.");
 
-    plain not_found = ("This note isn't here.", "This note isn't here.");
-    plain notebook_not_found = ("This notebook isn't here.", "This notebook isn't here.");
-    plain tag_not_found = ("This tag isn't here.", "This tag isn't here.");
+    plain not_found = ("This note isn’t here.", "This note isn’t here.");
+    plain notebook_not_found = ("This notebook isn’t here.", "This notebook isn’t here.");
+    plain tag_not_found = ("This tag isn’t here.", "This tag isn’t here.");
 
     plain row_edited = ("Edited {day}", "Edited {day}");
     plain saved_edited = ("Saved · Edited {when}", "Saved · Edited {when}");

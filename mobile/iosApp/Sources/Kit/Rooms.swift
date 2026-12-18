@@ -355,7 +355,7 @@ struct SheetRoom<Content: View>: View {
                             // A WORD IN INK, as the boards' Cancel: no outline, never an app's hue (O-1).
                             Button(action: outline.action) {
                                 Text(outline.label)
-                                    .centraidType("sheetKey")
+                                    .kitType(.key)
                                     .foregroundStyle(Surface.ink)
                                     .frame(maxWidth: .infinity, minHeight: sheetButtonHeight)
                                     .contentShape(Rectangle())
@@ -477,14 +477,13 @@ struct KitInkButton: View {
 
     var body: some View {
         Button(action: action) {
-            // `sheetKey` IS THE BOARD'S 16/600: `.fontWeight` does not reach a custom face.
             HStack(spacing: 10) {
                 if !iconKey.isEmpty {
                     CentraidIconView(iconKey: iconKey, tint: ink, size: min(glyph, 40))
                         .accessibilityHidden(true)
                 }
                 Text(label)
-                    .centraidType("sheetKey")
+                    .kitType(.key)
                     .foregroundStyle(ink)
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)

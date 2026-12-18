@@ -473,7 +473,7 @@ private fun RoomCardSectionBlock(
         ) {
             Text(
                 section.heading,
-                style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.Bold),
+                style = kitTextStyle(KitType.Key),
                 color = section.headingInk(Surface.ink),
                 modifier = Modifier.weight(1f).semantics { heading() },
             )
@@ -537,26 +537,25 @@ internal fun RoomSectionBlock(
                     when (section.style) {
                         RoomSectionStyle.ROOM_SECTION_STYLE_TITLE -> Text(
                             text = section.heading,
-                            style = kitTextStyle(KitType.Section)
-                                .copy(fontWeight = FontWeight.SemiBold),
+                            style = kitTextStyle(KitType.Section),
                             color = section.headingInk(Surface.ink),
                             modifier = headModifier.semantics { heading() },
                         )
                         RoomSectionStyle.ROOM_SECTION_STYLE_DAY -> Text(
                             section.heading,
-                            style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.Bold),
+                            style = kitTextStyle(KitType.Key),
                             color = section.headingInk(Surface.ink),
                             modifier = headModifier.semantics { heading() },
                         )
                         RoomSectionStyle.ROOM_SECTION_STYLE_EYEBROW -> Text(
                             section.heading.uppercase(),
-                            style = kitTextStyle(KitType.Meta).copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.4.sp),
+                            style = kitTextStyle(KitType.Group).copy(letterSpacing = 0.4.sp),
                             color = section.headingInk(Surface.meta),
                             modifier = headModifier.semantics { heading() },
                         )
                         else -> Text(
                             text = section.heading,
-                            style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                            style = kitTextStyle(KitType.Key),
                             color = section.headingInk(if (section.hue_key.isEmpty()) Surface.ink else appAccent(section.hue_key).text),
                             modifier = headModifier.semantics { heading() },
                         )
@@ -988,7 +987,7 @@ internal fun RoomActionsBlock(
                         if (action.icon.isNotEmpty()) CentraidIcon(action.icon, tint = appAccent("").text, size = 18.dp)
                         Text(
                             action.label,
-                            style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                            style = kitTextStyle(KitType.Action),
                             color = if (action.destructive) StateColor.Red.text else appAccent("").text,
                         )
                     }
@@ -1016,7 +1015,7 @@ internal fun RoomActionsBlock(
             ) {
                 Text(
                     action.label,
-                    style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                    style = kitTextStyle(if (filled || tonal || pills.stacked) KitType.Key else KitType.Action),
                     color = ink,
                     maxLines = if (rememberLargestText()) Int.MAX_VALUE else 1,
                     textAlign = TextAlign.Center,
@@ -1279,7 +1278,7 @@ internal fun RoomChoiceBlock(
                     ) {
                         Text(
                             current,
-                            style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                            style = kitTextStyle(KitType.Key),
                             color = Surface.ink,
                         )
                         CentraidIcon("ChevronDown", tint = Surface.ink, size = 12.dp)
@@ -1475,7 +1474,7 @@ internal fun RoomFigureBlock(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (figure.label.isNotEmpty()) {
-            KitText(if (figure.bare) figure.label.uppercase() else figure.label, KitType.Meta, Surface.meta)
+            KitText(figure.label, if (figure.bare) KitType.Group else KitType.Meta, Surface.meta)
         }
         if (figure.value_parts.isNotEmpty()) {
             FlowRow(
@@ -1502,7 +1501,7 @@ internal fun RoomFigureBlock(
         } else {
             FigureText(
                 figure.value_,
-                (if (figure.compact) kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.Bold) else kitTextStyle(KitType.Title))
+                (if (figure.compact) kitTextStyle(KitType.Key) else kitTextStyle(KitType.Title))
                     .let { if (figure.mono) it.copy(fontFeatureSettings = "tnum") else it },
                 roomToneColor(figure.tone),
             )
@@ -1533,7 +1532,7 @@ internal fun RoomFigureBlock(
                             KitText(column.label, KitType.Meta, Surface.meta)
                             FigureText(
                                 column.value_,
-                                kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                                kitTextStyle(KitType.Key),
                                 roomToneColor(column.tone),
                             )
                         }
@@ -2124,7 +2123,6 @@ internal fun RoomTrashBlock(
                             KitLink(
                                 label = KitWords.TRASH_RESTORE,
                                 onClick = { onTap(row.restore_selector_id) },
-                                dense = true,
                                 modifier = Modifier.testTag(row.restore_selector_id),
                             )
                         }
@@ -2147,13 +2145,12 @@ internal fun RoomTrashBlock(
         trash.empty_trash?.let { emptyAction ->
             KitText(
                 emptyAction.label,
-                KitType.Row,
+                KitType.Key,
                 if (emptyAction.enabled) StateColor.Red.text else Surface.meta,
                 Modifier
                     .clickable(enabled = emptyAction.enabled, role = Role.Button) { onTap(emptyAction.selector_id) }
                     .heightIn(min = KitGeometry.ROW_MIN)
                     .wrapContentHeight()
-                    .padding(horizontal = 12.dp)
                     .testTag(emptyAction.selector_id.ifEmpty { "trash-empty" }),
             )
         }
@@ -2245,7 +2242,7 @@ internal fun RoomDropdownMenu(
         val sub = activeSubmenu
         if (sub != null) {
             KitMenuItem(
-                text = { Text(sub.label, style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold), color = Surface.ink) },
+                text = { Text(sub.label, style = kitTextStyle(KitType.Key), color = Surface.ink) },
                 leadingIcon = { CentraidIcon("ChevronLeft", tint = Surface.meta, size = 16.dp) },
                 onClick = { activeSubmenu = null },
             )

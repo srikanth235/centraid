@@ -156,7 +156,7 @@ private fun ConfirmKey(
             .semantics { role = Role.Button },
         contentAlignment = Alignment.Center,
     ) {
-        KitText(label, KitType.Row, ink)
+        KitText(label, KitType.Key, ink)
     }
 }
 

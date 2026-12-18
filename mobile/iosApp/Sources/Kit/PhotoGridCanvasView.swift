@@ -1054,8 +1054,7 @@ private struct PhotoViewerView: View {
             Spacer(minLength: 0)
             VStack(spacing: 1) {
                 Text(viewer.title)
-                    .kitType(.row)
-                    .kitStrong()
+                    .kitType(.key)
                     .foregroundStyle(Surface.ink)
                     .lineLimit(1)
                     .accessibilityAddTraits(.isHeader)

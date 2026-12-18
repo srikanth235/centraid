@@ -57,7 +57,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.SubcomposeLayout
-import androidx.compose.ui.text.font.FontWeight
 import dev.centraid.design.CentraidScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -586,11 +585,11 @@ public fun SheetRoom(
                     Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    RoomTitle(title, Modifier.weight(1f))
+                    RoomTitle(title, Modifier.weight(1f), KitType.Section)
                     KitPillButton(headerAction.label, headerAction.onPress, testTag = headerAction.testTag, enabled = headerAction.enabled)
                 }
             } else if (title.isNotEmpty()) {
-                RoomTitle(title, Modifier.padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp))
+                RoomTitle(title, Modifier.padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp), KitType.Section)
             }
             content()
             StatusLine(status)
@@ -617,7 +616,7 @@ public fun SheetRoom(
                             ) {
                                 Text(
                                     outline.label,
-                                    style = centraidType("sheetKey"),
+                                    style = kitTextStyle(KitType.Key),
                                     color = Surface.ink,
                                 )
                             }
@@ -688,17 +687,17 @@ public fun InkButton(
             if (iconKey.isNotEmpty()) {
                 Box(Modifier.clearAndSetSemantics { }) { CentraidIcon(iconKey = iconKey, tint = ink, size = 20.dp) }
             }
-            Text(label, style = centraidType("sheetKey"), color = ink)
+            Text(label, style = kitTextStyle(KitType.Key), color = ink)
         }
     }
 }
 
-/** A room's title: the `title` rung, a heading to a screen reader. */
+/** A room's title: the `title` rung (a sheet's is the `section` rung), a heading to a screen reader. */
 @Composable
-internal fun RoomTitle(title: String, modifier: Modifier = Modifier) {
+internal fun RoomTitle(title: String, modifier: Modifier = Modifier, rung: KitType = KitType.Title) {
     KitText(
         title,
-        KitType.Title,
+        rung,
         Surface.ink,
         modifier = modifier.semantics { heading() },
         maxLines = 2,
@@ -832,7 +831,7 @@ internal fun UndoPill(label: String, onClick: () -> Unit, tag: String) {
     ) {
         Text(
             label,
-            style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+            style = kitTextStyle(KitType.Key),
             color = centraidColor("onAccent"),
             maxLines = 1,
             softWrap = false,
@@ -880,7 +879,7 @@ public fun ProgressStatusLine(
             if (actionLabel.isNotEmpty()) {
                 Text(
                     actionLabel,
-                    style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                    style = kitTextStyle(KitType.Key),
                     color = Surface.ink,
                     modifier = Modifier
                         .heightIn(min = KitGeometry.ROW_MIN)

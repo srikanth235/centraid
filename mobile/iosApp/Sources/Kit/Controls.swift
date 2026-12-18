@@ -88,11 +88,13 @@ struct KitIconKey: View {
 // MARK: - Link
 
 /// A VERB THAT READS AS WORDS: the `link` ink, no plate. `dense` is the
-/// in-row size (`annotLabelOn`); standing alone it is `smallStrong`. The
+/// in-row size (`annotLabelOn`); standing alone it is `rung`. The
 /// target is 44 either way — a small word is not a small target.
 struct KitLink: View {
     let label: String
     var dense: Bool = false
+    /// The rung a link standing alone is drawn in: an inline action, or a key under a form's Save.
+    var rung: KitType = .action
     /// A link that wears the surrounding page's colour (the words pages' ink) instead of the link blue.
     var tint: Color? = nil
     var identifier: String = ""
@@ -107,7 +109,7 @@ struct KitLink: View {
         let ink = tint ?? Surface.ink
         Button(action: action) {
             Text(label)
-                .centraidType(dense ? "annotLabelOn" : "smallStrong")
+                .centraidType(dense ? "annotLabelOn" : rung.role)
                 .foregroundStyle(enabled ? ink : Theme.color("textDisabled", scheme))
                 .frame(maxWidth: fillsRow ? .infinity : nil, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
                 .contentShape(Rectangle())
@@ -261,8 +263,8 @@ struct KitSegmented<Key: Hashable>: View {
                 .kitType(.row)
                 .kitStrong(active)
                 .foregroundStyle(active ? Surface.ink : Surface.body)
-                .lineLimit(fills ? 2 : 1)
-                .modifier(HoldWhenSharing(holds: !fills))
+                .lineLimit(fills && !stacked ? 2 : 1)
+                .modifier(HoldWhenSharing(holds: !fills || stacked))
                 .multilineTextAlignment(.center)
                 // ONE SIZE FOR EVERY SEGMENT (#1202): a track that fills gives each the same width
                 // and a slim pad, and a label never shrinks alone ("6 months" came out smaller).

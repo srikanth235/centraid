@@ -113,7 +113,8 @@ public enum class StateColor {
 
 /**
  * THE TYPE SCALE (#1173): titles 34 bold, the centred heroes' title 24 bold, sections 20, rows 16, meta 13, plus the 12pt group head
- * and the 11pt badge, both in capitals. Sizes and weights are the generated [CentraidScale]; the
+ * in capitals and the 11pt badge, plus a sheet or form title at 17 bold, a key or strong row title at 16 bold and an inline action
+ * at 15 bold. Sizes and weights are the generated [CentraidScale]; the
  * face is the shell's own, so a weight with no file of its own draws at the nearest face that
  * has one (700 draws at the semibold file). The size follows the font scale, capped at the root.
  */
@@ -126,6 +127,9 @@ public enum class KitType(
     AppTitle(CentraidScale.appTitleSize, CentraidScale.appTitleWeight, CentraidScale.appTitleCaps),
     Hero(CentraidScale.heroSize, CentraidScale.heroWeight, CentraidScale.heroCaps),
     Section(CentraidScale.sectionSize, CentraidScale.sectionWeight, CentraidScale.sectionCaps),
+    SheetTitle(CentraidScale.sheetTitleSize, CentraidScale.sheetTitleWeight, CentraidScale.sheetTitleCaps),
+    Key(CentraidScale.keySize, CentraidScale.keyWeight, CentraidScale.keyCaps),
+    Action(CentraidScale.actionSize, CentraidScale.actionWeight, CentraidScale.actionCaps),
     Row(CentraidScale.rowSize, CentraidScale.rowWeight, CentraidScale.rowCaps),
     Meta(CentraidScale.metaSize, CentraidScale.metaWeight, CentraidScale.metaCaps),
     Group(CentraidScale.groupSize, CentraidScale.groupWeight, CentraidScale.groupCaps),
@@ -253,7 +257,7 @@ public fun KitPillButton(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             val ink = if (enabled) appAccent("").onFill else Surface.meta
             if (iconKey.isNotEmpty()) CentraidIcon(iconKey, tint = ink, size = 16.dp)
-            Text(label, style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold), color = ink, maxLines = 1)
+            Text(label, style = kitTextStyle(KitType.Key), color = ink, maxLines = 1)
         }
     }
 }

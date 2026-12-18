@@ -595,8 +595,7 @@ struct RoomActionsBlock: View {
                                 CentraidIconView(iconKey: action.icon, tint: tint, size: 18)
                             }
                             Text(action.label)
-                                .kitType(.row)
-                                .fontWeight(.semibold)
+                                .kitType(.action)
                                 .foregroundStyle(tint)
                         }
                         .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
@@ -613,7 +612,7 @@ struct RoomActionsBlock: View {
                             if !action.icon.isEmpty {
                                 CentraidIconView(iconKey: action.icon, tint: tonalAccent.text, size: 18)
                             }
-                            Text(action.label).kitType(.row).kitStrong().foregroundStyle(tonalAccent.text)
+                            Text(action.label).kitType(.key).foregroundStyle(tonalAccent.text)
                         }
                         .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse)
                         .background(tonalAccent.tint ?? tonalAccent.wash(dark: scheme == .dark), in: Capsule())
@@ -681,8 +680,7 @@ struct RoomSectionBlock: View {
                 .accessibilityAddTraits(.isHeader)
         case .day:
             Text(section.heading)
-                .kitType(.row)
-                .kitStrong()
+                .kitType(.key)
                 .foregroundStyle(headingInk(Surface.ink))
                 .accessibilityAddTraits(.isHeader)
         case .eyebrow:
@@ -692,8 +690,7 @@ struct RoomSectionBlock: View {
                 .accessibilityAddTraits(.isHeader)
         default:
             Text(section.heading)
-                .kitType(.row)
-                .kitStrong()
+                .kitType(.key)
                 .foregroundStyle(headingInk(KitHue.appId(section.hueKey).map { AppAccent($0).text } ?? Surface.meta))
                 .accessibilityAddTraits(.isHeader)
         }
@@ -734,8 +731,7 @@ struct RoomSectionBlock: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(section.heading)
-                    .kitType(.row)
-                    .kitStrong()
+                    .kitType(.key)
                     .foregroundStyle(headingInk(Surface.ink))
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 8)
@@ -951,7 +947,7 @@ struct RoomRowBlock: View {
             // verb lives only on a long-press, and its own element, so it is read as "Remove link to X".
             if !row.trailingSelectorID.isEmpty {
                 // Its own control beside the row's: a version row's Restore.
-                KitLink(label: row.trailing, dense: true, identifier: row.trailingSelectorID, action: { onTap(row.trailingSelectorID) })
+                KitLink(label: row.trailing, identifier: row.trailingSelectorID, action: { onTap(row.trailingSelectorID) })
                     .padding(.trailing, inCard == .no ? CentraidGeometry.pageMargin - 12 : 2)
             }
             if !row.removeSelectorID.isEmpty {
@@ -1653,8 +1649,7 @@ struct RoomChoiceBlock: View {
                 } label: {
                     HStack(spacing: 4) {
                         Text(current)
-                            .kitType(.row)
-                            .kitStrong()
+                            .kitType(.key)
                         CentraidIconView(iconKey: "ChevronDown", tint: Surface.ink, size: 12)
                     }
                     .foregroundStyle(Surface.ink)
@@ -1858,8 +1853,7 @@ struct RoomFigureBlock: View {
                 .kitType(.meta)
                 .foregroundStyle(Surface.meta)
             Text(column.value)
-                .kitType(.row)
-                .kitStrong()
+                .kitType(.key)
                 .monospacedDigit()
                 .foregroundStyle(RoomToneStyle.color(column.tone, scheme: scheme, accent: accent))
         }
@@ -1884,8 +1878,7 @@ struct RoomFigureBlock: View {
 
     private func columnValue(_ column: Centraid_Core_V1_RoomFigureColumn) -> some View {
         Text(column.value)
-            .kitType(.row)
-            .kitStrong()
+            .kitType(.key)
             .monospacedDigit()
             .foregroundStyle(RoomToneStyle.color(column.tone, scheme: scheme, accent: accent))
     }
@@ -2429,8 +2422,7 @@ struct RoomTilesBlock: View {
                             KitTile(iconKey: tile.glyph.icon, size: 36, fill: fill)
                         }
                         Text(tile.label)
-                            .kitType(.row)
-                            .kitStrong()
+                            .kitType(.key)
                             .foregroundStyle(Surface.ink)
                             .fixedSize(horizontal: false, vertical: true)
                         if !tile.subtitle.isEmpty {
@@ -2489,8 +2481,7 @@ struct RoomTrashBlock: View {
             if trash.hasEmptyTrash, !trash.emptyTrash.label.isEmpty {
                 Button { onTap(trash.emptyTrash.selectorID) } label: {
                     Text(trash.emptyTrash.label)
-                        .kitType(.row)
-                        .kitStrong()
+                        .kitType(.key)
                         .foregroundStyle(StateColor.red.text)
                         .frame(minHeight: CentraidGeometry.targetMinCoarse)
                         .contentShape(Rectangle())
@@ -2535,8 +2526,7 @@ private struct TrashRowView: View {
             if !row.restoreSelectorID.isEmpty {
                 Button { onTap(row.restoreSelectorID) } label: {
                     Text(KitWords.TRASH_RESTORE)
-                        .kitType(.row)
-                        .kitStrong()
+                        .kitType(.key)
                         .foregroundStyle(accent)
                         .frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
                         .contentShape(Rectangle())

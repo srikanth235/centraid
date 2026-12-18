@@ -51,8 +51,7 @@ struct RoomSheetHeader: View {
 
     private var headerTitle: some View {
         Text(title)
-            .kitType(.row)
-            .kitStrong()
+            .kitType(.sheetTitle)
             .foregroundStyle(Surface.ink)
             .accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier("kit-header-title")
@@ -80,8 +79,7 @@ struct RoomSheetHeader: View {
             Button { onTap(save.saveSelectorID) } label: {
                 Text(save.saveLabel)
                     .multilineTextAlignment(.center)
-                    .kitType(.row)
-                    .kitStrong()
+                    .kitType(.key)
                     .padding(.horizontal, 18)
                     .padding(.vertical, 8)
                     .frame(minHeight: CentraidGeometry.targetMinCoarse)

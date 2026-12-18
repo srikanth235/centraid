@@ -192,8 +192,8 @@ catalog! {
     plain origin_ics = ("Imported from .ics", "Imported from .ics");
     plain origin_labeled = ("From {label}", "From {label}");
     plain from_people = ("{date} · People", "{date} · People");
-    plain person_birthday = ("{name}'s birthday", "{name}'s birthday");
-    plain person_anniversary = ("{name}'s anniversary", "{name}'s anniversary");
+    plain person_birthday = ("{name}’s birthday", "{name}’s birthday");
+    plain person_anniversary = ("{name}’s anniversary", "{name}’s anniversary");
     plain person_date_labeled = ("{name} · {label}", "{name} · {label}");
     plain field_calendar_name = ("Name", "Name");
     plain field_calendar_name_hint = ("Calendar name", "Calendar name");

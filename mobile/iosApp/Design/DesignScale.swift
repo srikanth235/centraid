@@ -7,6 +7,9 @@
 import CoreGraphics
 
 public enum CentraidScale {
+    public static let actionSize: CGFloat = 15
+    public static let actionWeight = 600
+    public static let actionCaps = false
     public static let ampmSize: CGFloat = 8
     public static let ampmWeight = 500
     public static let ampmCaps = false
@@ -28,6 +31,9 @@ public enum CentraidScale {
     public static let hourSize: CGFloat = 11
     public static let hourWeight = 500
     public static let hourCaps = false
+    public static let keySize: CGFloat = 16
+    public static let keyWeight = 600
+    public static let keyCaps = false
     public static let metaSize: CGFloat = 13
     public static let metaWeight = 400
     public static let metaCaps = false
@@ -37,6 +43,9 @@ public enum CentraidScale {
     public static let sectionSize: CGFloat = 20
     public static let sectionWeight = 600
     public static let sectionCaps = false
+    public static let sheetTitleSize: CGFloat = 17
+    public static let sheetTitleWeight = 600
+    public static let sheetTitleCaps = false
     public static let titleSize: CGFloat = 34
     public static let titleWeight = 600
     public static let titleCaps = false

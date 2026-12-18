@@ -40,7 +40,7 @@ fn opening_runs_the_owner_check_at_once_nothing_is_drawn_nothing_read_nothing_se
         panic!("the owner check is up: {asked:?}")
     };
     assert!(check.ask);
-    assert_eq!(check.reason, "Confirm it's you to show your recovery key.");
+    assert_eq!(check.reason, "Confirm it’s you to show your recovery key.");
     let state = phone.show();
     assert_eq!(state.phase, Phase::Ask as i32);
     assert!(state.check_now && !state.secure);

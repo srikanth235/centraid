@@ -823,7 +823,7 @@ mod tests {
         let xml = android_xml(&words);
         assert!(xml.contains("<string name=\"widget_today\">Today</string>"));
         assert!(xml.contains(
-            "<string name=\"widget_today_description\">Today\\'s events and reminders.</string>"
+            "<string name=\"widget_today_description\">Today’s events and reminders.</string>"
         ));
         assert_eq!(
             xml_escape("A & B < C > D 'E' \"F\""),
@@ -868,7 +868,7 @@ mod tests {
         assert!(swift(&words).contains("photoCounter(index: String, count: String)"));
         assert!(kotlin(&words).contains("photoCounter(index: String, count: String)"));
         let intent = whats_next_intent_swift(&words);
-        assert!(intent.contains("static let title: LocalizedStringResource = \"What's next\""));
+        assert!(intent.contains("static let title: LocalizedStringResource = \"What’s next\""));
         assert!(intent.contains("struct WhatsNextIntent: AppIntent {"));
         assert!(intent.contains("static let openAppWhenRun: Bool = false"));
         assert!(intent.contains("    init() {}"));
@@ -887,7 +887,7 @@ mod tests {
         )));
         assert!(words.constants.contains(&(
             "FOLLOW_HEALTH_NOTE".to_owned(),
-            "Connect your phone's health data to read it here.".to_owned()
+            "Connect your phone’s health data to read it here.".to_owned()
         )));
     }
 }

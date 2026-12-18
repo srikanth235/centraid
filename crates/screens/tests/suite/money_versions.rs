@@ -37,7 +37,7 @@ fn a_transaction_lists_and_previews_its_earlier_versions() {
     assert!(detail.contains("Earlier versions"), "{detail}");
 
     let page = rendered(&push(&handle, &format!("money/txn/{txn}/versions")));
-    assert!(!page.contains("Couldn't read this"), "{page}");
+    assert!(!page.contains("Couldn’t read this"), "{page}");
     assert!(page.contains("Espresso"), "{page}");
     assert!(
         page.contains("#version/current \"") && page.contains("meta=\"Third Wave Coffee"),
@@ -51,5 +51,5 @@ fn a_transaction_lists_and_previews_its_earlier_versions() {
     )[0]
     .seq;
     let preview = rendered(&push(&handle, &format!("money/txn/{txn}/versions/{seq}")));
-    assert!(!preview.contains("Couldn't read this"), "{preview}");
+    assert!(!preview.contains("Couldn’t read this"), "{preview}");
 }

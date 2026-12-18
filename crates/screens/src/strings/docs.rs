@@ -71,9 +71,9 @@ catalog! {
     plain empty_search_title = ("Nothing matches", "Nothing matches");
     plain empty_search_body = ("No document matches “{term}”.", "No document matches “{term}”.");
 
-    plain not_found = ("This document isn't here.", "This document isn't here.");
-    plain missing = ("This document isn't on this phone yet.", "This document isn't on this phone yet.");
-    plain folder_not_found = ("This folder isn't here.", "This folder isn't here.");
+    plain not_found = ("This document isn’t here.", "This document isn’t here.");
+    plain missing = ("This document isn’t on this phone yet.", "This document isn’t on this phone yet.");
+    plain folder_not_found = ("This folder isn’t here.", "This folder isn’t here.");
 
     counted docs_count = ("1 document", "{n} documents");
     counted folders_count = ("1 folder", "{n} folders");

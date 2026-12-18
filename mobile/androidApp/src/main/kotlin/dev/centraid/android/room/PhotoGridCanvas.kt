@@ -856,7 +856,7 @@ private fun PhotoViewerCanvas(
                         ) {
                             Text(
                                 viewer.title,
-                                style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                                style = kitTextStyle(KitType.Key),
                                 color = Surface.ink,
                                 maxLines = 1,
                                 modifier = Modifier.semantics { heading() },

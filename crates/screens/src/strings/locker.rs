@@ -33,7 +33,7 @@ catalog! {
     plain gen_symbols = ("Symbols", "Symbols");
     plain gen_symbols_on = ("On", "On");
     plain gen_symbols_off = ("Off", "Off");
-    plain wall_reason = ("Confirm it's you to view your saved items.", "Confirm it's you to view your saved items.");
+    plain wall_reason = ("Confirm it’s you to view your saved items.", "Confirm it’s you to view your saved items.");
     plain wall_unlock = ("Unlock with your face", "Unlock with your face");
     plain wall_body_fingerprint = ("Items stay hidden until you unlock with your fingerprint.", "Items stay hidden until you unlock with your fingerprint.");
     plain wall_unlock_fingerprint = ("Unlock with your fingerprint", "Unlock with your fingerprint");
@@ -55,7 +55,7 @@ catalog! {
     plain wall_unlock_cleared = ("Cleared {count} failed unlocks.", "Cleared {count} failed unlocks.");
     plain wall_failed = ("{count} failed unlocks · Last: {at}", "{count} failed unlocks · Last: {at}");
     plain wall_no_passcode = ("Set a passcode on this phone to open Locker.", "Set a passcode on this phone to open Locker.");
-    plain wall_unlock_failed = ("That didn't work. Try again.", "That didn't work. Try again.");
+    plain wall_unlock_failed = ("That didn’t work. Try again.", "That didn’t work. Try again.");
 
     plain search_placeholder = ("Search titles and usernames", "Search titles and usernames");
     plain items_empty_title = ("Locker is empty", "Locker is empty");
@@ -80,7 +80,7 @@ catalog! {
     plain item_passkey_name = ("Name", "Name");
     plain item_files_heading = ("Private files", "Private files");
     plain item_file_hidden = ("Protected file", "Protected file");
-    plain item_reveal_note = ("Confirm it's you to reveal this value.", "Confirm it's you to reveal this value.");
+    plain item_reveal_note = ("Confirm it’s you to reveal this value.", "Confirm it’s you to reveal this value.");
     plain item_copied = ("Copied to clipboard.", "Copied to clipboard.");
     plain item_copy_failed = ("The value could not be copied.", "The value could not be copied.");
     plain item_passkey_remove = ("Remove passkey", "Remove passkey");
@@ -135,7 +135,7 @@ catalog! {
     plain editor_tags_hint = ("Separate tags with commas.", "Separate tags with commas.");
     plain editor_compromised = ("Mark as compromised", "Mark as compromised");
     plain editor_reprompt = ("Ask before showing", "Ask before showing");
-    plain reprompt_reason = ("Confirm it's you to view or copy this item.", "Confirm it's you to view or copy this item.");
+    plain reprompt_reason = ("Confirm it’s you to view or copy this item.", "Confirm it’s you to view or copy this item.");
     plain code_label = ("Verification code", "Verification code");
     plain fact_show = ("Show", "Show");
     plain fact_hide = ("Hide", "Hide");

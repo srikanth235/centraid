@@ -48,8 +48,7 @@ struct PhotoViewerInfoPanel: View {
             if viewer.info.hasAdjust {
                 Button { callbacks.tap(viewer.info.adjust.selectorID) } label: {
                     Text(viewer.info.adjust.label)
-                        .kitType(.row)
-                        .kitStrong()
+                        .kitType(.key)
                         .foregroundStyle(AppAccent("photos").text)
                         .frame(minHeight: CentraidGeometry.targetMinCoarse)
                         .contentShape(Rectangle())
@@ -66,8 +65,7 @@ struct PhotoViewerInfoPanel: View {
             HStack(spacing: 8) {
                 if !camera.model.isEmpty {
                     Text(camera.model)
-                        .kitType(.row)
-                        .kitStrong()
+                        .kitType(.key)
                         .foregroundStyle(Surface.ink)
                 } else if !camera.sizeLine.isEmpty {
                     Text(camera.sizeLine)

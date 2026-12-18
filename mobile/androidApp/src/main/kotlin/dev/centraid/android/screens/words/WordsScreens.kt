@@ -240,7 +240,7 @@ internal fun ShownWords(cells: List<WordCell>, groups: List<WordsGroup> = emptyL
                         Text("${cell.position}", style = centraidType("mono"), color = Surface.meta)
                         Text(
                             cell.word,
-                            style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                            style = kitTextStyle(KitType.Key),
                             color = Surface.ink,
                             maxLines = 1,
                         )
@@ -299,7 +299,7 @@ private fun ShownGroups(groups: List<WordsGroup>) {
                                 )
                                 Text(
                                     cell.word,
-                                    style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                                    style = kitTextStyle(KitType.Key),
                                     color = Surface.ink,
                                     maxLines = 1,
                                     softWrap = false,
@@ -607,7 +607,7 @@ private fun WordsHeldCard(found: String, place: String) {
             CentraidIcon(iconKey = "Key", tint = accent.text, size = 20.dp)
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(found, style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold), color = Surface.ink)
+            Text(found, style = kitTextStyle(KitType.Key), color = Surface.ink)
             if (place.isNotEmpty()) KitText(place, KitType.Meta, Surface.meta)
         }
     }
@@ -915,7 +915,7 @@ internal fun WordsLink(label: String, testTag: String, ink: Color? = null, onPre
             .semantics { role = Role.Button },
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold), color = ink ?: appAccent().text)
+        Text(label, style = kitTextStyle(KitType.Key), color = ink ?: appAccent().text)
     }
 }
 
@@ -946,7 +946,7 @@ internal fun WordsOutlineButton(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (iconKey.isNotEmpty()) CentraidIcon(iconKey = iconKey, tint = ink, size = 16.dp)
-        Text(label, style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold), color = ink)
+        Text(label, style = kitTextStyle(KitType.Key), color = ink)
     }
 }
 
@@ -980,7 +980,7 @@ internal fun WordsTonalButton(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (iconKey.isNotEmpty()) CentraidIcon(iconKey = iconKey, tint = ink, size = 16.dp)
-        Text(label, style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold), color = ink)
+        Text(label, style = kitTextStyle(KitType.Key), color = ink)
     }
 }
 

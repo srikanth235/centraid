@@ -57,8 +57,7 @@ struct BackupCheckView: View {
                                 send(event)
                             } label: {
                                 Text(state.actionLabel)
-                                    .kitType(.row)
-                                    .kitStrong()
+                                    .kitType(.action)
                                     .foregroundStyle(Surface.ink)
                                     .frame(maxWidth: .infinity, minHeight: 44)
                                     .background(AppAccent.shell.tint ?? Surface.fill, in: KitPillShape())
@@ -74,8 +73,7 @@ struct BackupCheckView: View {
                                 send(event)
                             } label: {
                                 Text(state.backUpNowLabel)
-                                    .kitType(.row)
-                                    .kitStrong()
+                                    .kitType(.action)
                                     .foregroundStyle(Surface.ink)
                                     .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse)
                                     .contentShape(Rectangle())

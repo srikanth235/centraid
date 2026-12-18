@@ -101,8 +101,7 @@ struct StatusLineView: View {
                 if !status.actionLabel.isEmpty, let onAct {
                     Button(action: onAct) {
                         Text(status.actionLabel)
-                            .kitType(.row)
-                            .kitStrong()
+                            .kitType(.key)
                             .foregroundStyle(Theme.adaptive("onAccent"))
                             .padding(.horizontal, 12)
                             .frame(minHeight: 28)

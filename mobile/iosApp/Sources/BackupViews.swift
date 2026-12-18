@@ -119,7 +119,7 @@ struct BackupHomeView: View {
                 VStack(alignment: .center, spacing: 8) {
                     CentraidIconView(iconKey: "Refresh", tint: StateColor.amber.text, size: 26)
                         .frame(width: 52, height: 52)
-                        .background(StateColor.amber.text.opacity(0.14), in: Circle())
+                        .background(StateColor.amber.tint, in: Circle())
                         .accessibilityHidden(true)
                     Text(unpaired.title)
                         .kitType(.section)
@@ -296,6 +296,15 @@ struct BackupHomeView: View {
 
     // MARK: the status card
 
+    private func ground(_ model: Centraid_Core_V1_BackupHomeData) -> Color {
+        switch model.condition {
+        case .upToDate: return StateColor.green.tint
+        case .running, .catchingUp: return Surface.fill
+        case .notReached, .attention: return StateColor.amber.tint
+        default: return model.line.tone == .urgent ? StateColor.red.tint : StateColor.amber.tint
+        }
+    }
+
     private func tint(_ model: Centraid_Core_V1_BackupHomeData) -> Color {
         switch model.condition {
         case .upToDate: return StateColor.green.text
@@ -354,8 +363,7 @@ struct BackupHomeView: View {
             if let act = cardAct(model) {
                 Button(action: act.run) {
                     Text(act.label)
-                        .kitType(.row)
-                        .kitStrong()
+                        .kitType(.action)
                         .foregroundStyle(AppAccent.shell.text)
                         .padding(.horizontal, 18)
                         .frame(minHeight: 40)
@@ -383,7 +391,7 @@ struct BackupHomeView: View {
     private func mark(_ model: Centraid_Core_V1_BackupHomeData, size: CGFloat) -> some View {
         CentraidIconView(iconKey: model.mark, tint: tint(model), size: size * markScale / 2)
             .frame(width: size * markScale, height: size * markScale)
-            .background(tint(model).opacity(0.14), in: Circle())
+            .background(ground(model), in: Circle())
             .accessibilityHidden(true)
     }
 

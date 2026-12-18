@@ -63,7 +63,7 @@ internal fun RoomSheetHeader(
     // At the largest text sizes the title takes its own line above the keys.
     val largest = rememberLargestText()
     if (largest) {
-        KitText(title, KitType.Row, Surface.ink, Modifier.padding(horizontal = KitGeometry.GUTTER).semantics { heading() })
+        KitText(title, KitType.SheetTitle, Surface.ink, Modifier.padding(horizontal = KitGeometry.GUTTER).semantics { heading() })
     }
     Row(
         Modifier
@@ -89,7 +89,7 @@ internal fun RoomSheetHeader(
             Spacer(Modifier.weight(1f))
         } else {
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                KitText(title, KitType.Row, Surface.ink, Modifier.semantics { heading() }, maxLines = 1)
+                KitText(title, KitType.SheetTitle, Surface.ink, Modifier.semantics { heading() }, maxLines = 1)
             }
         }
         Box(Modifier.widthIn(min = 76.dp), contentAlignment = Alignment.CenterEnd) {
@@ -111,7 +111,7 @@ internal fun RoomSheetHeader(
                 ) {
                     KitText(
                         save.save_label,
-                        KitType.Row,
+                        KitType.Key,
                         if (save.save_enabled) ink.onFill else Surface.meta,
                         maxLines = 1,
                     )

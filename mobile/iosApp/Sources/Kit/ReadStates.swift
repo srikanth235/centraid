@@ -172,8 +172,7 @@ struct PageNoteBanner: View {
             if !note.actionLabel.isEmpty, let onAction {
                 Button(action: onAction) {
                     Text(note.actionLabel)
-                        .kitType(.row)
-                        .kitStrong()
+                        .kitType(.action)
                         .foregroundStyle(Surface.ink)
                         .padding(.horizontal, 6)
                         .frame(minHeight: CentraidGeometry.targetMinCoarse)
@@ -360,8 +359,7 @@ struct EmptyStateView: View {
                     if quietAction {
                         Button(action: onAction) {
                             Text(empty.actionLabel)
-                                .kitType(.row)
-                                .kitStrong()
+                                .kitType(.key)
                                 .foregroundStyle(Surface.ink)
                                 .padding(.horizontal, 20)
                                 .frame(minHeight: CentraidGeometry.targetMinCoarse)
@@ -471,8 +469,7 @@ struct KitOutlineButton: View {
                     CentraidIconView(iconKey: iconKey, tint: Theme.color(ink, scheme), size: glyph)
                 }
                 Text(label)
-                    .kitType(.row)
-                    .kitStrong()
+                    .kitType(stacked && !inRow ? .key : .action)
                     .foregroundStyle(Theme.color(ink, scheme))
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)

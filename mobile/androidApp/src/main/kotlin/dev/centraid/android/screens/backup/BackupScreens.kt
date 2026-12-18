@@ -169,7 +169,7 @@ private fun BackupUnpairedPage(model: BackupHomeData, onOpen: (Route) -> Unit) {
         ) {
             val tint = StateColor.Amber.text
             Box(
-                Modifier.size(52.dp).clip(CircleShape).background(tint.copy(alpha = 0.14f)).clearAndSetSemantics { },
+                Modifier.size(52.dp).clip(CircleShape).background(StateColor.Amber.tint).clearAndSetSemantics { },
                 contentAlignment = Alignment.Center,
             ) { CentraidIcon(iconKey = "Refresh", tint = tint, size = 24.dp) }
             Text(
@@ -309,7 +309,7 @@ private fun BackupPage(
                 // pale ground, its glyph in the state's colour. The iOS twin draws the same.
                 val tint = conditionTint(model)
                 Box(
-                    Modifier.size(40.dp).clip(CircleShape).background(tint.copy(alpha = 0.14f)).clearAndSetSemantics { },
+                    Modifier.size(40.dp).clip(CircleShape).background(conditionGround(model)).clearAndSetSemantics { },
                     contentAlignment = Alignment.Center,
                 ) {
                     CentraidIcon(iconKey = model.mark, tint = tint, size = 20.dp)
@@ -574,6 +574,14 @@ private fun BackupPage(
 private val CardRadius = 16.dp
 
 @Composable
+private fun conditionGround(model: BackupHomeData) = when (model.condition) {
+    BackupCondition.BACKUP_CONDITION_UP_TO_DATE -> StateColor.Green.tint
+    BackupCondition.BACKUP_CONDITION_RUNNING, BackupCondition.BACKUP_CONDITION_CATCHING_UP -> Surface.fill
+    BackupCondition.BACKUP_CONDITION_NOT_REACHED, BackupCondition.BACKUP_CONDITION_ATTENTION -> StateColor.Amber.tint
+    else -> if (model.line?.tone == BackupLine.Tone.TONE_URGENT) StateColor.Red.tint else StateColor.Amber.tint
+}
+
+@Composable
 private fun conditionTint(model: BackupHomeData) = when (model.condition) {
     BackupCondition.BACKUP_CONDITION_UP_TO_DATE -> StateColor.Green.text
     BackupCondition.BACKUP_CONDITION_RUNNING, BackupCondition.BACKUP_CONDITION_CATCHING_UP -> Surface.meta
@@ -609,7 +617,7 @@ private fun Group(heading: String, content: @Composable () -> Unit) {
         if (heading.isNotEmpty()) {
             Text(
                 heading.uppercase(),
-                style = centraidType("eyebrow"),
+                style = kitTextStyle(KitType.Group),
                 color = Surface.meta,
                 modifier = Modifier.padding(start = 4.dp, top = 12.dp).semantics { heading() },
             )
@@ -707,7 +715,7 @@ private fun CardPill(label: String, testTag: String, onPress: () -> Unit) {
             .semantics { role = Role.Button },
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold), color = accent.text)
+        Text(label, style = kitTextStyle(KitType.Action), color = accent.text)
     }
 }
 

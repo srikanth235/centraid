@@ -253,6 +253,21 @@ weight = 600
 size = 20
 weight = 600
 
+# A sheet, form or compact-header title ("New event", "Your courtyard").
+[type.sheetTitle]
+size = 17
+weight = 600
+
+# A strong row title or date, and the buttons that act on a page ("Save", "Cancel", "Empty trash").
+[type.key]
+size = 16
+weight = 600
+
+# An inline action in a row or a card ("Restore", "Back up now").
+[type.action]
+size = 15
+weight = 600
+
 [type.row]
 size = 16
 weight = 400
@@ -370,12 +385,6 @@ weight = 600
 family = "sans"
 font_size = 18.0
 line_height = 23.0
-weight = 600
-
-[native.type.sheetKey]
-family = "sans"
-font_size = 16.0
-line_height = 22.0
 weight = 600
 
 [native.type.control]

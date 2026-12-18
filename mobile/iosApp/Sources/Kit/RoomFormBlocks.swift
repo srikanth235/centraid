@@ -789,8 +789,7 @@ private struct RoomRepeatView: View {
                     HStack(spacing: 8) {
                         CentraidIconView(iconKey: repeatGroup.add.icon, tint: accent.text, size: 18)
                         Text(repeatGroup.add.label)
-                            .kitType(.row)
-                            .fontWeight(.semibold)
+                            .kitType(.action)
                             .foregroundStyle(accent.text)
                     }
                     .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
@@ -850,6 +849,7 @@ private struct RoomExplicitSaveRow: View {
             if !explicit.cancelLabel.isEmpty {
                 KitLink(
                     label: explicit.cancelLabel,
+                    rung: .key,
                     tint: Surface.ink,
                     identifier: explicit.cancelSelectorID,
                     action: { onTap(explicit.cancelSelectorID) }

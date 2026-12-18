@@ -76,7 +76,7 @@
       },
       "standing": "Up to date",
       "notes": [
-        "One old backup can't be read"
+        "One old backup can’t be read"
       ],
       "undo": false
     },
@@ -163,7 +163,7 @@
       },
       "standing": "Up to date",
       "notes": [
-        "One old backup can't be read",
+        "One old backup can’t be read",
         "A stored piece was damaged. Sending it again.",
         "3 old files go Friday 20 November"
       ],
@@ -247,7 +247,7 @@
           }
         ]
       },
-      "sentence": "This phone's vault is damaged. No new backup is made.",
+      "sentence": "This phone’s vault is damaged. No new backup is made.",
       "detail": "The backups already on your backup devices are untouched.",
       "status": "Vault damaged",
       "tone": "urgent"
@@ -284,8 +284,8 @@
           }
         ]
       },
-      "sentence": "Office Mac doesn't know this phone",
-      "reason": "Your backup device doesn't know this phone. Pair it again.",
+      "sentence": "Office Mac doesn’t know this phone",
+      "reason": "Your backup device doesn’t know this phone. Pair it again.",
       "tone": "attention"
     },
     {
@@ -1254,7 +1254,7 @@
   "vault_damaged_at_launch": {
     "$comment": "The launch screen when the core's open answers VAULT_DAMAGED. No core is open, so the shells draw these four words from their generated KitWords tables (VAULT_DAMAGED_*); the test reads both tables.",
     "title": "Vault damaged",
-    "line": "This phone's vault is damaged. No new backup is made.",
+    "line": "This phone’s vault is damaged. No new backup is made.",
     "safe": "The backups already on your backup devices are untouched.",
     "action": "Restore my vault"
   }

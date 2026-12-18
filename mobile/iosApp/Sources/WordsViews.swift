@@ -453,8 +453,7 @@ private struct WordsHeldCard: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(found)
-                    .kitType(.row)
-                    .kitStrong()
+                    .kitType(.key)
                     .foregroundStyle(Surface.ink)
                 if !place.isEmpty {
                     Text(place)
@@ -873,8 +872,7 @@ struct WordsTonalButton: View {
                     CentraidIconView(iconKey: iconKey, tint: enabled ? accent.text : Surface.meta, size: 16)
                 }
                 Text(label)
-                    .kitType(.row)
-                    .kitStrong()
+                    .kitType(.key)
             }
             .foregroundStyle(enabled ? accent.text : Surface.meta)
             .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse)
@@ -960,8 +958,7 @@ private struct ShownWords: View {
                         .centraidType("mono")
                         .foregroundStyle(Surface.meta)
                     Text(cell.word)
-                        .kitType(.row)
-                        .kitStrong()
+                        .kitType(.key)
                         .foregroundStyle(Surface.ink)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
@@ -1012,8 +1009,7 @@ private struct ShownWordGroups: View {
                                     .foregroundStyle(Surface.meta)
                                     .frame(minWidth: 18, alignment: .trailing)
                                 Text(cell.word)
-                                    .kitType(.row)
-                                    .kitStrong()
+                                    .kitType(.key)
                                     .foregroundStyle(Surface.ink)
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.6)

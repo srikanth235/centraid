@@ -36,7 +36,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import centraid.core.v1.RoomChange
@@ -196,7 +195,7 @@ internal fun RoomNoticeBlock(notice: RoomNotice, modifier: Modifier = Modifier) 
             if (notice.source.isNotEmpty()) KitText(notice.source, KitType.Meta, Surface.meta)
             Text(
                 notice.title,
-                style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                style = kitTextStyle(KitType.Key),
                 color = Surface.ink,
             )
             if (notice.body.isNotEmpty()) KitText(notice.body, KitType.Row, Surface.body)

@@ -4,7 +4,7 @@ import AppIntents
 import Foundation
 
 struct WhatsNextIntent: AppIntent {
-    static let title: LocalizedStringResource = "What's next"
+    static let title: LocalizedStringResource = "What’s next"
     static let openAppWhenRun: Bool = false
     init() {}
 }

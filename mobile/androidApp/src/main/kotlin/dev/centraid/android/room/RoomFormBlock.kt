@@ -83,7 +83,6 @@ import dev.centraid.android.kit.KitText
 import dev.centraid.android.kit.KitType
 import dev.centraid.android.kit.KitWords
 import dev.centraid.android.kit.NoAutofill
-import androidx.compose.ui.text.font.FontWeight
 import dev.centraid.android.kit.SheetRoom
 import dev.centraid.android.kit.StateColor
 import dev.centraid.android.kit.Surface
@@ -806,7 +805,7 @@ private fun RoomRepeatView(
                 CentraidIcon(action.icon.ifEmpty { "Plus" }, tint = appAccent().text, size = 18.dp)
                 Text(
                     action.label,
-                    style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                    style = kitTextStyle(KitType.Action),
                     color = appAccent().text,
                 )
             }
@@ -862,7 +861,7 @@ private fun RoomExplicitSaveBar(
                     .semantics { role = Role.Button },
                 contentAlignment = Alignment.Center,
             ) {
-                KitText(explicit.cancel_label, KitType.Row, Surface.ink)
+                KitText(explicit.cancel_label, KitType.Key, Surface.ink)
             }
         }
     }

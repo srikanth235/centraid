@@ -427,7 +427,7 @@ fn a_document_whose_bytes_are_here_offers_share_and_one_that_is_not_offers_downl
         .to_owned();
     let page = rendered(&open(&gone, &format!("docs/doc/{id}")));
     assert!(
-        page.contains("This document isn't on this phone yet."),
+        page.contains("This document isn’t on this phone yet."),
         "{page}"
     );
     assert_eq!(

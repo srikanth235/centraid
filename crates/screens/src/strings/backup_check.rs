@@ -7,7 +7,7 @@ catalog! {
     plain check_title = ("Check my backup", "Check my backup");
     counted check_waiting = ("{count} file is still waiting to back up.", "{count} files are still waiting to back up.");
     plain check_videos_excluded = ("Videos are excluded from this check.", "Videos are excluded from this check.");
-    plain check_intro = ("Opens each backup in a spare copy and reads a sample of its files. Your vault isn't touched.", "Opens each backup in a spare copy and reads a sample of its files. Your vault isn't touched.");
+    plain check_intro = ("Opens each backup in a spare copy and reads a sample of its files. Your vault isn’t touched.", "Opens each backup in a spare copy and reads a sample of its files. Your vault isn’t touched.");
     plain check_heading_result = ("Result", "Result");
     plain check_heading_running = ("Checking", "Checking");
     // HOW THE BACKUP IS CHECKED, at a stated rate (#1191, E10): what was read and what opened,
@@ -19,7 +19,7 @@ catalog! {
     // WHAT A BACKUP THAT WAS CHECKED SAYS. `{when}` is the backup's own date, in the member's
     // zone: "Tuesday 10 November, 21:40".
     plain check_opens = ("{when} opens.", "{when} opens.");
-    plain check_wont_open = ("{when} won't open.", "{when} won't open.");
+    plain check_wont_open = ("{when} won’t open.", "{when} won’t open.");
     plain check_missing_one = ("{when} is missing 1 file.", "{when} is missing 1 file.");
     plain check_missing_many = ("{when} is missing {n} files.", "{when} is missing {n} files.");
     plain check_damaged = ("{when} has a damaged file.", "{when} has a damaged file.");
@@ -30,8 +30,8 @@ catalog! {
 
     // NOT RUN IS NOT A PASS AND NOT A FAILURE.
     plain check_not_run = ("Not checked.", "Not checked.");
-    plain check_not_paired = ("It isn't paired with this phone.", "It isn't paired with this phone.");
-    plain check_no_answer = ("It didn't answer.", "It didn't answer.");
+    plain check_not_paired = ("It isn’t paired with this phone.", "It isn’t paired with this phone.");
+    plain check_no_answer = ("It didn’t answer.", "It didn’t answer.");
     plain check_wifi = ("Waiting for Wi-Fi.", "Waiting for Wi-Fi.");
     plain check_space = ("This phone needs more free space.", "This phone needs more free space.");
     plain check_stopped = ("It was stopped before it finished.", "It was stopped before it finished.");
@@ -45,7 +45,7 @@ catalog! {
     plain check_foot_never = ("Not checked", "Not checked");
     plain check_foot_nothing = ("Nothing was checked.", "Nothing was checked.");
     plain check_foot_unpaired = ("No backup device is paired.", "No backup device is paired.");
-    plain check_failed = ("The check didn't finish. Try again.", "The check didn't finish. Try again.");
+    plain check_failed = ("The check didn’t finish. Try again.", "The check didn’t finish. Try again.");
     plain check_retry = ("Try again", "Try again");
     plain check_foot_problem = ("Found a problem {when}", "Found a problem {when}");
     plain check_row_never = ("Opens a copy to prove it restores", "Opens a copy to prove it restores");
@@ -59,7 +59,7 @@ catalog! {
     plain stale_title = ("Backup is {n} days old", "Backup is {n} days old");
     plain stale_body = ("Nothing has reached {device} since {since}. Open Centraid to see why.", "Nothing has reached {device} since {since}. Open Centraid to see why.");
     plain stale_backlog_title = ("Some files are not backed up", "Some files are not backed up");
-    plain stale_backlog_body = ("Items added {since} still haven't reached a backup device. Open Centraid to see why.", "Items added {since} still haven't reached a backup device. Open Centraid to see why.");
+    plain stale_backlog_body = ("Items added {since} still haven’t reached a backup device. Open Centraid to see why.", "Items added {since} still haven’t reached a backup device. Open Centraid to see why.");
     plain stale_never_title = ("Not backed up yet", "Not backed up yet");
     plain stale_never_body = ("Nothing has reached {device} since it was paired on {since}. Open Centraid to see why.", "Nothing has reached {device} since it was paired on {since}. Open Centraid to see why.");
 }

@@ -175,7 +175,7 @@ public fun KitSegmented(
 
 /**
  * A LINK: a verb that reads as words. `link` ink, no border, no fill. A 44dp
- * target always; `annotLabelOn` inside a dense row, `smallStrong` standing
+ * target always; `annotLabelOn` inside a dense row, the `Action` rung standing
  * alone. Press feedback is the platform default, as on a section header's verb.
  */
 @Composable
@@ -199,7 +199,7 @@ public fun KitLink(
     ) {
         Text(
             label,
-            style = centraidType(if (dense) "annotLabelOn" else "smallStrong"),
+            style = if (dense) centraidType("annotLabelOn") else kitTextStyle(KitType.Action),
             // A LINK IS THE APP'S OWN COLOUR where an app's place states one; the shell's links keep the link ink.
             color = if (destructive) StateColor.Red.text else if (enabled) linkInk() else centraidColor("textDisabled"),
         )

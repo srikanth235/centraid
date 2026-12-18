@@ -6,7 +6,7 @@ catalog! {
     plain act_restored = ("Restored", "Restored");
     plain act_done = ("Done", "Done");
     plain act_undone = ("Undone", "Undone");
-    plain act_refused = ("That didn't work. Try again.", "That didn't work. Try again.");
+    plain act_refused = ("That didn’t work. Try again.", "That didn’t work. Try again.");
     plain act_changed_since = ("This can no longer be undone: it has changed since.", "This can no longer be undone: it has changed since.");
     plain notify_snooze = ("Snooze", "Snooze");
     plain notify_done = ("Done", "Done");
@@ -28,10 +28,10 @@ catalog! {
     plain widget_today = ("Today", "Today");
     plain widget_open_centraid = ("Open Centraid", "Open Centraid");
     plain open_day_prompt = ("Open Centraid to see your day.", "Open Centraid to see your day.");
-    plain whats_next_intent_title = ("What's next", "What's next");
-    plain widget_up_next_description = ("Today's events and reminders.", "Today's events and reminders.");
-    plain widget_reminders_description = ("Today's reminders.", "Today's reminders.");
-    plain widget_health_description = ("Today's steps, sleep and activity.", "Today's steps, sleep and activity.");
+    plain whats_next_intent_title = ("What’s next", "What’s next");
+    plain widget_up_next_description = ("Today’s events and reminders.", "Today’s events and reminders.");
+    plain widget_reminders_description = ("Today’s reminders.", "Today’s reminders.");
+    plain widget_health_description = ("Today’s steps, sleep and activity.", "Today’s steps, sleep and activity.");
     plain widget_nothing = ("Nothing today", "Nothing today");
     plain widget_up_next = ("Up next", "Up next");
     plain widget_nothing_else = ("Nothing else today", "Nothing else today");
@@ -52,8 +52,8 @@ catalog! {
     plain home_settings_tile = ("Settings", "Settings");
     plain home_backup_tile = ("Backup", "Backup");
     plain home_placeholder_title = ("Coming in this release", "Coming in this release");
-    plain home_placeholder_body = ("This app's room lands next.", "This app's room lands next.");
+    plain home_placeholder_body = ("This app’s room lands next.", "This app’s room lands next.");
     plain home_chat_title = ("Chat", "Chat");
     plain home_chat_body = ("Ask about anything in this vault.", "Ask about anything in this vault.");
-    plain backup_not_ready = ("Backup isn't ready yet.", "Backup isn't ready yet.");
+    plain backup_not_ready = ("Backup isn’t ready yet.", "Backup isn’t ready yet.");
 }

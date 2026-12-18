@@ -777,8 +777,7 @@ struct NoteEditorCanvasView: View {
             Spacer(minLength: 8)
             Button { onTap(editor.missingAction.selectorID) } label: {
                 Text(editor.missingAction.label)
-                    .kitType(.row)
-                    .fontWeight(.semibold)
+                    .kitType(.key)
                     .foregroundStyle(Surface.ink)
                     .frame(minHeight: CentraidGeometry.targetMinCoarse)
                     .contentShape(Rectangle())
