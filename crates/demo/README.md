@@ -1,13 +1,14 @@
-# centraid-demo
+# `centraid-demo`
 
-The demo vault seeder. It founds a vault from [`mobile/scripts/demo-world.json`](../../mobile/scripts/demo-world.json) by running the world's dated `steps` through the vault's typed commands as the owner, so the result is a real vault of the current schema. `mobile/scripts/demo-vault.sh` drives it and places the vault in a simulator or emulator.
+[`demo-vault.sh`](../../mobile/scripts/demo-vault.sh) seeds a simulator or emulator with a demo vault. The script adds health and workout examples to [the demo world](../../mobile/scripts/demo-world.json). The [seeder](src/seed.rs) runs the dated steps as the owner through real vault commands.
 
-```bash
-cargo run -p centraid-demo --bin demo -- seed <world.json> <vault.db> [--today YYYY-MM-DD] [--locker-seed <128 hex>]
-cargo run -p centraid-demo --bin demo -- seed-hex
+To create a disposable vault locally, run from the repository root.
+
+```sh
+demo_dir=$(mktemp -d)
+cargo run --locked -p centraid-demo --bin demo -- seed mobile/scripts/demo-world.json "$demo_dir/vault.db"
 ```
 
-- A step is `{run, at, input, key?, as?, bind?, id_field?}`. `at` and any string in `input` may carry `today±N[Thh:mm]`, `today±N~YYYY` (a birthday's year) or `{month±N}`. `@key` names an earlier step's id; `{"$blob": {image|pdf|text|fill}}` makes bytes in the content store.
-- The world's other sections are `me`, `epoch`, `seed`, `currency`, `today`, plus `health_days` and `workouts`, which the script adds. Anything else is refused.
-- `seed-hex` prints the seed of the public demo recovery words (BIP-39's all-zero entropy). `--locker-seed` seals every Locker secret under the key that seed derives, so a DEBUG build handed the same seed opens them.
-- The seeded vault is never committed.
+Use `--today YYYY-MM-DD` for a fixed date. Steps name the command with `run` and can supply `at`, `input`, `key`, `bind` and `id_field`. Use `@key` to refer to an earlier result. See [relative dates](src/dates.rs) and [generated files](src/blobs.rs) for supported values.
+
+The `seed-hex` subcommand prints the **public demo seed**. The mobile script passes it to `seed` with `--locker-seed` so the debug app can open the sample Locker entries. Keep demo credentials and vaults separate from personal data. Never commit a seeded vault.

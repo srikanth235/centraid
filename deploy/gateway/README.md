@@ -1,60 +1,34 @@
-# Running a Centraid gateway on a box you own
+# Running a Centraid gateway
 
-A gateway is any machine the member controls that runs `centraid-gateway` — the laptop at home, a VPS, a NAS ([#1080](https://github.com/srikanth235/centraid/issues/1080)). It holds a sealed copy of the phone's vaults and can read none of it. One binary, one data directory, one port.
+Use the [deployment guide](../README.md) to install the binary or run the container. One vault pairs with one gateway. The phone starts every backup and is the only writer.
 
-## The shortest path
-
-```sh
-centraid-gateway serve --data-dir ~/centraid-gateway
-```
-
-The first `serve` mints the gateway's identity, listens on `0.0.0.0:8443`, advertises itself on the LAN, and prints a pairing QR. Scan it from the phone — **Pair with your laptop** on the More sheet, or **Add a gateway** on the Backup screen — and compare the safety number the phone shows with the `safety` line `serve` prints when the pairing lands. A QR admits one phone's vault, once, within a day; `centraid-gateway pair --data-dir ~/centraid-gateway` prints another, and `centraid-gateway health --data-dir ~/centraid-gateway` answers whether it is up.
-
-**Until a phone pairs, the gateway holds nothing** — no vault, no account and no key — which is not a limitation to work around. It is the point.
-
-To keep it running across reboots:
+## First pairing
 
 ```sh
-centraid-gateway install --data-dir ~/centraid-gateway --dry-run   # prints the unit and its path
-centraid-gateway install --data-dir ~/centraid-gateway             # writes it, and prints how to start it
+centraid-gateway serve --data-dir "$HOME/centraid-gateway"
 ```
 
-`install` writes a systemd user unit or a launchd agent and never enables it ([deploy/README.md](../README.md#the-service-units)).
+On a fresh directory, the gateway creates its identity and prints a short pairing code and QR code. Keep them private. On the phone, open **Backup → Add backup device** and enter the code or scan the QR. Check that the safety number matches the one printed by the running gateway.
 
-## Getting it reachable
-
-**LAN first**. A phone on the same network finds the gateway by its addresses and by Bonjour, and that is the ordinary case: the backup happens at home, overnight, on Wi-Fi. Away from home, the phone reaches only an address it can dial directly:
-
-| Shape | How |
-| --- | --- |
-| **A VPS** | Its public address. Open the port to TCP; pair from the QR `pair` prints there. |
-| **A VPN both ends are on** (Tailscale, WireGuard) | The gateway's address on the VPN, which `pair` lists like any other interface address. |
-| **A router port forward** | Forward the port to the gateway, TCP, untouched. |
-
-**Nothing terminates TLS in front of it.** The phone pins the certificate this gateway minted, so a reverse proxy, a tunnel or a Funnel that presents its own certificate is refused — and none of them is needed, because there is no domain, no certificate authority and no ACME here. There is no relay and no hole punching either: a phone that cannot dial any of the gateway's addresses waits, and says how long it has been since it last reached it.
-
-## A container
+The [pairing secret](../../crates/gateway/src/rules/limits.rs) is single-use and expires after one hour. To get a fresh code while the gateway runs, open another terminal and use the same directory.
 
 ```sh
-docker build -f deploy/gateway/Dockerfile -t centraid-gateway .
-docker run -d --name centraid-gateway --network host \
-  -v centraid-gateway:/var/lib/centraid centraid-gateway
-docker logs centraid-gateway        # the first pairing QR
-docker exec centraid-gateway centraid-gateway pair --data-dir /var/lib/centraid
+centraid-gateway pair --data-dir "$HOME/centraid-gateway"
+centraid-gateway health --data-dir "$HOME/centraid-gateway"
 ```
 
-Host networking, because the phone dials the addresses `pair` lists and Bonjour advertises from the same view, and a container's own network is not one a phone can reach. The volume, because the data directory is the whole gateway: a container removed without one takes the gateway's identity with it, and every paired phone refuses the one that replaces it.
+Check the phone’s status for waiting files. Use **Check my backup** on the phone to verify recovery. Keep the 24-word recovery key somewhere safe away from the phone. Recovery also requires access to the backup.
 
-## Backing up the box that holds the backups
+## Reaching the gateway
 
-Stop the gateway, copy its data directory whole, start it again. **That is everything.** There is no key to export and no credential to keep in step: what the directory holds is the gateway's own TLS identity, hashes of tokens and pairing secrets, the index, and ciphertext nobody there can open. Copied to another machine and started there, it is the same gateway, and every paired phone still trusts it.
+- **Direct connection.** The default bind address is `0.0.0.0:8443`. Allow UDP for direct QUIC traffic on the selected network. If you forward a port, forward UDP. Use `--announce` to supply additional reachable addresses.
+- **Relay.** The default configuration supports public relay and Pkarr discovery. On a public relay, records and previews can transfer while large originals wait for a direct path. Use `--relay` with a URL to configure a custom relay.
+- **LAN only.** Use `--relay off` at startup and keep the recovery QR. Preserve that choice when installing a service. Local discovery depends on network support for multicast.
 
-A second gateway somewhere else, paired from the phone, is the better answer to a box that dies with the house: the phone backs up to each gateway it can reach.
+The phone authenticates the gateway’s endpoint identity. An HTTP reverse proxy cannot terminate the gateway connection. See [transport and discovery](../../crates/gateway/README.md#the-protocol).
 
-## What the gateway does on its own
+## Protect the data directory
 
-Two sweeps, inside `serve`: **purge** hourly — the bytes of objects the phone deleted more than seven days ago — and **scrub** every 90 days, which re-hashes every stored object against its recorded digest and marks a damaged one missing so the phone sends it again. `centraid-gateway scrub` runs one now. Both log counts only, never names. There is no quota: the disk is yours.
+Stop the gateway before copying the entire directory, including its identity key, catalog, journals and packs. Keep the copy private. When moving machines, stop the old instance and start only one instance with that identity. After a move or rollback, verify the backup from the phone before freeing local originals. An older copy may lack recent data or invalidate previous acknowledgements.
 
-## Upgrading
-
-Stop it, replace the binary or the image, start it over the same data directory.
+For upgrades, retain the directory and replace the binary or image. If the gateway reports catalog recovery, preserve the directory before attempting a rebuild. See [storage and recovery](../../crates/gateway/README.md#the-data-directory).

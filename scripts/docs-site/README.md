@@ -1,9 +1,14 @@
 # Public docs route
 
-The public docs site is blank by the owner's decision. `index.html` has an empty body and no UI, content, scripts, styles, search or third-party assets.
+The public `/docs/` route intentionally serves a [blank page](index.html) marked `noindex`. The [landing page](../home-site/public/index.html) lives separately.
 
-`bun run docs:build` replaces `dist/docs-site` with that one page. `bun run docs:bundle` builds it and assembles the unchanged landing site from `scripts/home-site/public` at `dist/site`, with the blank page at `/docs/`. Cloudflare's Git integration continues to run `bun run docs:bundle` and then `wrangler deploy` against `wrangler.json`.
+Run from the repository root with the tools declared in [`package.json`](../../package.json).
 
-`bun run docs:smoke` checks that only the blank route is emitted, that the body is empty, and that the landing page has no links to removed docs chapters. When `dist/site` exists, it also checks the bundled blank route and preserved landing page. `bun run docs:serve` serves the blank page locally.
+```sh
+bun run docs:bundle
+bun run docs:smoke
+```
 
-The scripts use Node built-ins and have no package dependencies. The landing site's generated tokens and fonts remain owned by `cargo xtask design`.
+[Build](build.mjs) replaces `dist/docs-site` with the blank page. [Assembly](assemble.mjs) recreates `dist/site` with the landing site, the blank route under `/docs/` and the generated headers. The [smoke test](smoke.mjs) checks the blank output and landing links. When the bundle exists it also compares the deployed copies with their sources.
+
+To serve just the blank page locally, run `bun run docs:build` and then `bun run docs:serve`. The server uses Python 3 on [localhost port 4173](http://127.0.0.1:4173/). Change landing-page tokens and fonts through [the design generator](../../crates/design/README.md).
