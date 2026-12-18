@@ -85,6 +85,10 @@ final class ShellModel: ObservableObject {
         path.removeAll { $0 == .rust(entry) }
         epoch += 1
     }
+    static func leaves(_ entry: RustEntry, path: [Route], sheet: RustEntry?) -> Bool {
+        sheet == entry || path.last == .rust(entry)
+    }
+
     private var rustOpening: Set<Int> = []
     /// THE SWITCHER MASK: painted on `.background`, so the snapshot iOS keeps
     /// for the app switcher shows no rows (`CentraidApp`).
