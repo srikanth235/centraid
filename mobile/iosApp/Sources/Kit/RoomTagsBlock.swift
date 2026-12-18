@@ -206,6 +206,8 @@ private struct RoomInlineTagField: View {
             bare: true,
             onTap: callbacks.tap
         )
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled(true)
         .frame(width: 168)
         .padding(.horizontal, 4)
         .accessibilityIdentifier("tag-field-input")
@@ -221,6 +223,8 @@ private struct RoomTagInput: View {
 
     var body: some View {
         RoomFieldView(field: field, callbacks: callbacks)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled(true)
             .padding(.horizontal, -CentraidGeometry.pageMargin)
             .accessibilityIdentifier("tag-field-input")
             .background(TagDismissal(selector: closeSelectorID, onTap: callbacks.tap))
