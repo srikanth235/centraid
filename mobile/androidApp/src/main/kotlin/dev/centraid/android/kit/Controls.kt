@@ -267,12 +267,14 @@ public fun KitSwitch(
     onCheckedChange: ((Boolean) -> Unit)?,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    label: String = "",
 ) {
     val dark = Surface.ink.luminance() > 0.5f
     val track = if (checked) appAccent("").fill else centraidColor(if (dark) "textFaint" else "textGhost")
     Box(
         modifier
             .size(width = 50.dp, height = 48.dp)
+            .then(if (label.isEmpty()) Modifier else Modifier.semantics { contentDescription = label })
             .then(
                 if (onCheckedChange == null) Modifier
                 else Modifier.toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange),

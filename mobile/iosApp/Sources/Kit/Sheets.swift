@@ -136,6 +136,8 @@ struct SheetRow: View {
     /// A colour dot in the mark's place (a label wears its colour); the dot replaces the tile.
     var dot: Color? = nil
     var identifier: String = ""
+    /// The hairline under the row; the last row of a card draws none.
+    var divider: Bool = true
     let onTap: () -> Void
 
     @Environment(\.isEnabled) private var enabled
@@ -184,7 +186,9 @@ struct SheetRow: View {
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse + 8)
             .overlay(alignment: .bottom) {
-                Rectangle().fill(Surface.line).frame(height: CentraidGeometry.hairline).padding(.horizontal, 12)
+                if divider {
+                    Rectangle().fill(Surface.line).frame(height: CentraidGeometry.hairline).padding(.horizontal, 12)
+                }
             }
             .contentShape(Rectangle())
         }

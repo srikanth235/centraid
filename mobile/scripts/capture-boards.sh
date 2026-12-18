@@ -8,7 +8,7 @@
 # `platforms` include this one. Per board it relaunches the debug app with the room, events and
 # world the map names (iOS `CENTRAID_DEV_ROOM`, `CENTRAID_DEV_EVENTS`; Android `dev.centraid.DEV_ROOM`,
 # `dev.centraid.DEV_EVENTS`), waits until four consecutive screenshots, a second apart, are identical (at most
-# $CENTRAID_SETTLE_TRIES, default 40, and only after the app has reported its room and events open),
+# $CENTRAID_SETTLE_TRIES, default 40, and only after the app has reported its room and events open and, on Android, a labelled element of the app is on screen),
 # screenshots it, writes `<outdir>/<Board>.pair.png` (pair-image.py) and scores it (score-board.py).
 # `<outdir>/scores.tsv` holds board, mean, worst band, its y in pt, status; worst mean first. A board
 # is left unscored, with its reason as the status, when it never settled, the core refused its room
@@ -147,11 +147,21 @@ refused() {
   fi
 }
 
+# On Android the room is up once the screen holds a labelled element of the app (the launch mark has
+# none). The old dump is deleted first: a stale one answers "found" for a screen that is long gone.
+room_up() {
+  [ "$platform" = ios ] && return 0
+  "$adb" shell rm -f /sdcard/capture-ui.xml </dev/null
+  "$adb" shell uiautomator dump /sdcard/capture-ui.xml </dev/null >/dev/null 2>&1 || return 1
+  "$adb" shell cat /sdcard/capture-ui.xml </dev/null | grep 'package="dev.centraid"' | grep -qE '(text|content-desc)="[^"]'
+}
+
 settle() {
   local out="$1" prev="$outdir/.prev.png" last=0 n i same=0
   rm -f "$prev"
   for ((i = 0; i < tries; i++)); do
     n="$(readies)"
+    room_up || { sleep 1; continue; }
     shoot "$out"
     if [ "$n" -gt 0 ] && [ "$n" = "$last" ] && [ -f "$prev" ] && cmp -s "$out" "$prev"; then
       same=$((same + 1))

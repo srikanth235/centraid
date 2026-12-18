@@ -181,7 +181,7 @@ internal fun RoomBlockView(
             modifier.padding(
                 horizontal = when {
                     LocalBlockInCard.current -> 14.dp
-                    block.choice!!.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_MENU || LocalBlockInSection.current -> 0.dp
+                    LocalBlockInSection.current -> 0.dp
                     else -> KitGeometry.GUTTER
                 },
             ),
@@ -821,6 +821,7 @@ internal fun RoomRowBlock(
                             checked = toggle.on,
                             onCheckedChange = { onTap(row.toggle_selector_id.ifEmpty { row.selector_id }) },
                             modifier = Modifier.testTag("${row.selector_id}-toggle"),
+                            label = row.title,
                         )
                     }
                 },
@@ -1384,9 +1385,9 @@ internal fun RoomChoiceBlock(
                         Column(
                             Modifier
                                 .fillMaxWidth()
-                                .kitCard()
+                                .then(if (LocalFlatFields.current) Modifier else Modifier.kitCard())
                                 .clickable { expanded = true }
-                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                                .padding(horizontal = if (LocalFlatFields.current) 0.dp else 14.dp, vertical = 10.dp)
                                 .semantics { role = Role.Button },
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {

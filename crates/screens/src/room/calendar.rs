@@ -5076,7 +5076,11 @@ impl RoomScreen for EventForm {
                     wire::RoomMomentKind::DayTime as i32
                 },
                 value: ends_wall.clone(),
-                display: ends_wall,
+                display: if self.all_day && !ends_wall.is_empty() {
+                    crate::kit::civil::short_day(EN, &ends_wall)
+                } else {
+                    ends_wall
+                },
                 ..wire::RoomMoment::default()
             },
         );

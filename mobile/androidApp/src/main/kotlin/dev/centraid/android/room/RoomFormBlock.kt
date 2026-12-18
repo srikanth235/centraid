@@ -608,6 +608,7 @@ private fun RoomToggleField(
                 onChange(RoomChange(selector_id = field.selector_id, seq = seq, flag = next))
             },
             modifier = Modifier.testTag("${field.selector_id}-switch"),
+            label = field.label,
         )
     }
 }

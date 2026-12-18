@@ -1736,6 +1736,7 @@ struct RoomChoiceBlock: View {
                         label: none.label,
                         selected: none.selected,
                         identifier: "\(choice.selectorID)-none",
+                        divider: false,
                         onTap: { pick(none.id) }
                     )
                     .kitCard()
