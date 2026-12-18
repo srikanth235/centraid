@@ -1121,6 +1121,9 @@ impl Held {
                                 Restored::Offer(answer.offers)
                             });
                         }
+                        Ok(answer) if answer.unclaimed.iter().any(|vault| vault.claimed) => {
+                            self.refuse_target(Restored::Unfinished);
+                        }
                         Ok(_) => {
                             if let Some((_, label)) = &self.targets[self.at].own {
                                 self.missing.push(label.clone());

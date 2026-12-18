@@ -820,6 +820,32 @@ fn a_held_seed_restore_waits_for_the_code_then_restores_and_nothing_held_goes_ba
     assert!(!phone.shell.device.contains_key(secrets::LOCAL_WORDS));
 }
 
+/// **B8.** A restore from the keychain's key that stops with nothing to take says why, as a typed one does.
+#[test]
+fn a_held_seed_restore_that_cannot_go_on_says_why_on_a_screen_of_its_own() {
+    let cases = [
+        (
+            restore_refused(wire::ErrorCode::BackupUnreadable),
+            "No backup here will open",
+        ),
+        (
+            restore_refused(wire::ErrorCode::BackupFromNewerBuild),
+            "Update Centraid",
+        ),
+        (restore_claimed_unfinished(), "No backup here will open"),
+    ];
+    for (done, title) in cases {
+        let mut phone = held_phone(routes::restore_held());
+        code(&mut phone, " ab ");
+        primary(&mut phone);
+        deliver(&mut phone, done);
+        let state = phone.enter();
+        assert_eq!(state.phase, Phase::Stopped as i32, "{title}");
+        assert_eq!(state.title, title);
+        assert_eq!(state.notice, "");
+    }
+}
+
 /// **#1214, S-2.** A restore from the keychain's key asks before an unproven newest or an older
 /// backup, as a typed one does, and the yes restores from the same key.
 #[test]
