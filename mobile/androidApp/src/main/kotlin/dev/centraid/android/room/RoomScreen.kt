@@ -126,6 +126,7 @@ import centraid.core.v1.RoomPhotoZoom
 import centraid.core.v1.RoomPhotoZoomed
 import dev.centraid.android.kit.KitGeometry
 import dev.centraid.android.kit.KitLink
+import dev.centraid.android.kit.SearchClearKey
 import dev.centraid.android.kit.KitPillButton
 import dev.centraid.android.kit.KitText
 import dev.centraid.android.kit.KitType
@@ -1058,6 +1059,7 @@ internal fun RoomFilterSlot(
             label = KitWords.FILTER,
             testTag = filter.menu?.selector_id?.ifEmpty { "room-filter" } ?: "room-filter",
             active = filter.filtering,
+            state = if (filter.filtering) filter.chip?.label.orEmpty() else "",
         ) { if (opensSheetItself) sheetOpen = true else open = true }
         filter.menu?.let { menu ->
             RoomDropdownMenu(
@@ -1315,8 +1317,8 @@ internal fun RoomSearchSlot(
                             .testTag(search.selector_id.ifEmpty { "room-search-field" }),
                     )
                 }
-                if (term.isNotEmpty() && search.close_selector_id.isEmpty()) {
-                    IconKey("X", KitWords.CLEAR_SEARCH, "search-clear", bordered = false) {
+                if (term.isNotEmpty()) {
+                    SearchClearKey {
                         term = ""
                         textState.onEdit("")?.let { (text, seq) ->
                             onChange(RoomChange(selector_id = search.selector_id, seq = seq, text = text))

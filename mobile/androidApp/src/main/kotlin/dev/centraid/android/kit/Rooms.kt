@@ -72,6 +72,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.style.TextOverflow
@@ -542,7 +543,7 @@ public fun SheetRoom(
     scrolls: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val scrolled = scrolls && rememberLargestText()
+    val scrolled = scrolls && (expanded || rememberLargestText())
     val canLeave by rememberUpdatedState(swipeable)
     val sheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = expanded,
@@ -976,6 +977,8 @@ public fun HeaderKey(
     enabled: Boolean = true,
     active: Boolean = false,
     tint: Color? = null,
+    /** What a screen reader hears after the label while the key is lit ("PDFs"): colour alone never says it. */
+    state: String = "",
     onPress: () -> Unit,
 ) {
     val dark = centraidDark()
@@ -1002,6 +1005,7 @@ public fun HeaderKey(
             .clearAndSetSemantics {
                 contentDescription = label
                 role = Role.Button
+                if (state.isNotEmpty()) stateDescription = state
                 if (!enabled) disabled()
             },
         contentAlignment = Alignment.Center,
