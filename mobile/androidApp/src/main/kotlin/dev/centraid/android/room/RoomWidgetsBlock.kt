@@ -70,6 +70,8 @@ private val ROW = CentraidGeometry.WIDGET_ANDROID_ROW_FLOOR.dp
 private val PAD = CentraidGeometry.WIDGET_PAD.dp
 private val PAD_WIDE = 16.dp
 private val PAD_GLANCE = 10.dp
+internal val LocalRoomRevision = androidx.compose.runtime.compositionLocalOf { 0L }
+
 private val MOSAIC_GAP = CentraidGeometry.WIDGET_ANDROID_MOSAIC_GAP.dp
 
 private fun floorOf(rows: Int): Dp = ROW * rows + GAP * (rows - 1).coerceAtLeast(0)
@@ -362,8 +364,9 @@ private fun MosaicFace(widget: RoomWidget, mosaic: centraid.core.v1.RoomWidgetMo
     val thumbs = mosaic.thumbs
     val resolver = LocalRoomPhotoContentResolver.current
     val refs = remember(thumbs) { thumbs.map { it.ref }.filter(::shouldResolvePhotoReference) }
+    val revision = LocalRoomRevision.current
     var resolved by remember(resolver.scopeKey, refs) { mutableStateOf<Map<String, String>>(emptyMap()) }
-    LaunchedEffect(resolver.scopeKey, refs) {
+    LaunchedEffect(resolver.scopeKey, refs, revision) {
         if (resolver.scopeKey.isNotEmpty() && refs.isNotEmpty()) resolved = resolver.resolve(refs)
     }
     val tokens = LocalCentraidTokens.current

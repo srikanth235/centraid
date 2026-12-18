@@ -229,6 +229,7 @@ internal class RoomClient internal constructor(
         supersedes: Boolean = true,
         picture: Boolean = true,
         tile: Boolean = false,
+        library: Boolean = false,
     ): Map<String, String> {
         val revision = synchronized(photoResolutionLock) {
             val state = activePhotoResolutionScopes[scopeKey] ?: return emptyMap()
@@ -260,11 +261,12 @@ internal class RoomClient internal constructor(
             if (!isCurrentPhotoResolution(scopeKey, revision.first, revision.second, supersedes)) return emptyMap()
             val asked = batch.toHashSet()
             response.urls.forEach { url ->
-                if (url.content_id !in asked || !url.embeddable ||
-                    url.source != ContentSource.CONTENT_SOURCE_STORE || !accepts(url.media_type)
-                ) {
+                if (url.content_id !in asked || !url.embeddable || !accepts(url.media_type)) return@forEach
+                if (library && url.source == ContentSource.CONTENT_SOURCE_OS_LIBRARY) {
+                    libraryVideoUri(url.os_ref)?.let { paths[url.content_id] = it }
                     return@forEach
                 }
+                if (url.source != ContentSource.CONTENT_SOURCE_STORE) return@forEach
                 val path = url.path.orEmpty()
                 if (path.isNotEmpty()) {
                     val validPath = withContext(Dispatchers.IO) {
@@ -759,3 +761,6 @@ internal fun firstWeekday(): Int = (java.util.Calendar.getInstance().firstDayOfW
 /** What a room draws from its bytes: a photograph, and a document's PDF page. */
 internal fun drawsWhole(mediaType: String): Boolean =
     mediaType.startsWith("image/") || mediaType.startsWith("application/pdf")
+
+internal fun libraryVideoUri(osRef: String): String? =
+    dev.centraid.android.session.LibraryRoll.uriOf(osRef)?.takeIf { dev.centraid.android.backup.LibraryRefs.row(osRef)?.video == true }?.toString()
