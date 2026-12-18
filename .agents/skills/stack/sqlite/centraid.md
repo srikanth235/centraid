@@ -1,6 +1,6 @@
 # SQLite
 
-Apply the relevant SQLite practices before changing SQL, including SQL embedded in Rust. Check the [current baseline](../../../../contracts/migrations/001_baseline.sql), the [opener](../../../../crates/vault/src/file.rs) and the caller together.
+Use the linked SQLite documentation for engine behavior, including SQL embedded in Rust. Confirm plans and features with the bundled engine. Check the [current baseline](../../../../contracts/migrations/001_baseline.sql), the [opener](../../../../crates/vault/src/file.rs) and the caller together.
 
 | Change | Practice | Centraid constraint |
 | --- | --- | --- |
@@ -9,6 +9,6 @@ Apply the relevant SQLite practices before changing SQL, including SQL embedded 
 | Writes, backup or recovery | [Concurrency and durability](general/concurrency-durability.md) | Keep one writer and short atomic transactions. Update in place to preserve identity and dependents. Use the [snapshot path](../../../../crates/vault/src/backup/) so committed WAL changes survive. |
 | Failures or slow reads | [Diagnostics](general/diagnostics.md) | Reproduce on a disposable copy. Check rows, statements and VM steps. Keep elapsed time out of test assertions. |
 
-Follow [vault policy](../../change/vault-model.md) for schema edits. Pre-v0 changes go into the single baseline. Preserve format refusals, secure deletion and bounded cleanup. Avoid page renumbering or vacuuming a live vault. Close every handle before replacing a file.
+Follow [vault policy](../../change/vault-model.md) for schema edits. Pre-v0 changes go into the single baseline. Preserve format refusals, secure deletion and bounded cleanup. Never vacuum the vault or renumber its pages. Close every handle before replacing a file.
 
 Adapted from [SQLite Operations](https://github.com/0xDarkMatter/claude-mods/blob/25a03abe26f6c595243a81104e831ab8c597bdbf/skills/sqlite-ops/SKILL.md) ([MIT](../licenses/claude-mods-LICENSE)) and [Bama](https://github.com/daveebbelaar/bama/blob/22dc792ea040a35270c219c669f626594267aa1f/skills/code/performance/SKILL.md) ([MIT](../licenses/Bama-LICENSE)).

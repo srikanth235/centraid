@@ -1,10 +1,10 @@
 # Kotlin and Compose ownership
 
-Apply [coroutine practices](general/coroutines.md) to asynchronous work, [Flow semantics](general/flows.md) to delivery and [Compose guidance](general/compose.md) to UI changes. Use the [testing guide](general/testing.md) to choose the smallest test that exercises the behavior and [diagnostics](general/diagnostics.md) for failures.
+Follow [Kotlin coding conventions](https://kotlinlang.org/docs/coding-conventions.html). Apply [coroutine practices](general/coroutines.md) to asynchronous work, [Flow semantics](general/flows.md) to delivery and [Compose guidance](general/compose.md) to UI changes. Use the [testing guide](general/testing.md) to choose the smallest test that exercises the behavior and [diagnostics](general/diagnostics.md) for failures.
 
 Keep common code platform-free. Compose renders shared decisions. Keep transient state with its nearest owner and run effects with an explicit lifetime. Preserve cancellation and model expected failures visibly. Avoid introducing ViewModels or a dependency injection layer into the shell.
 
-Distinguish current state, transient events and durable outcomes. Inspect [Flow behaviour](general/flows.md), replay and subscriber lifetimes before changing delivery. A replay-zero SharedFlow retains nothing for future subscribers. Persist an important outcome until acknowledged. Test leaving and returning to the screen.
+Check delivery while the screen is absent. A replay-zero `SharedFlow` loses emissions when nobody collects. Retain important outcomes until acknowledged. Test leaving and returning to the screen.
 
 Check the [version catalogue](../../../../mobile/gradle/libs.versions.toml) and [mobile guide](../../../../mobile/README.md) for current configuration and platform checks.
 

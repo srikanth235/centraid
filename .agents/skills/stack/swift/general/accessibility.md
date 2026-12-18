@@ -3,7 +3,7 @@
 - Respect the user's accessibility settings for fonts, colors, animations, and more.
 - Do not force specific font sizes. Prefer Dynamic Type (`.font(.body)`, `.font(.headline)`, etc.).
 - Read `@Environment(\.dynamicTypeSize)` for the user's text-size setting, rather than soft-deprecated `sizeCategory` and `ContentSizeCategory`. Its `DynamicTypeSize` value supports `isAccessibilitySize`, useful for selecting a layout that accommodates the largest text sizes.
-- If you _need_ a custom font size, use `@ScaledMetric` when targeting iOS 18 and earlier. When targeting iOS 26 or later, `.font(.body.scaled(by:))` is also available to get font size adjustment.
+- Scale custom spacing and dimensions that track text with `@ScaledMetric`. Check large accessibility sizes on the oldest supported iOS version.
 - Flag instances where images have unclear or unhelpful VoiceOver readings, e.g. `Image(.newBanner2026)`. If they are decorative, suggest using `Image(decorative:)` or `accessibilityHidden()`, otherwise attach an `accessibilityLabel()`.
 - When `@Environment(\.accessibilityReduceMotion)` is true, replace large, motion-based animations with opacity changes instead.
 - If buttons have complex or frequently changing labels, recommend using `accessibilityInputLabels()` to provide better Voice Control commands. For example, if a button had a live-updating share price for Apple such as "AAPL $271.68", adding an input label for "Apple" would be a big improvement.

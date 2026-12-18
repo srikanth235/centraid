@@ -1,10 +1,10 @@
 # Rust boundaries
 
-Follow the [Rust practices](general/general-practices.md) and [Google Rust guide](general/google-rust-style-guide.md). For public interfaces apply the [Rust API checklist](general/rust-api-guidelines.md) and [Microsoft guidelines](general/microsoft-rust-guidelines.md). Consult [Effective Rust](general/effective-rust.md) and [patterns](general/rust-design-patterns.md) for ownership and design tradeoffs.
+Follow the [Rust practices](general/general-practices.md) and [Google Rust guide](general/google-rust-style-guide.md). Use the [Rust API checklist](general/rust-api-guidelines.md) for public interfaces. Apply [Microsoft’s guidance](general/microsoft-rust-guidelines.md) where it fits the API and workspace. Use [design tradeoffs](general/rust-design-patterns.md) for ownership and abstraction choices.
 
-Use the [workspace manifests](../../../../Cargo.toml), [toolchain](../../../../rust-toolchain.toml) and neighboring crate for current language and library choices. Prefer typed library errors and actionable context at application boundaries. Avoid unchecked unwraps in product code. An assertion must identify the invariant.
+Check both the minimum Rust version and the pinned compiler. Use the [workspace manifests](../../../../Cargo.toml), [toolchain](../../../../rust-toolchain.toml) and neighboring crate for current language and library choices. Prefer typed library errors and actionable context at application boundaries. Avoid unchecked unwraps in product code. An assertion must identify the invariant.
 
-Keep unsafe work confined to the FFI and inference integration boundaries. Read the [ABI contract](../../../../crates/core-ffi/CONTRACT.md) before changing ownership, borrowing or cancellation. Keep blocking SQLite work off async tasks. Bound reads independently of vault size.
+Follow the [Rust Reference](https://doc.rust-lang.org/reference/behavior-considered-undefined.html) for safety. Keep unsafe work confined to the FFI and inference integration boundaries. Read the [ABI contract](../../../../crates/core-ffi/CONTRACT.md) before changing ownership, borrowing or cancellation. Keep blocking SQLite work off async tasks. Bound reads independently of vault size.
 
 ## Pitfalls
 

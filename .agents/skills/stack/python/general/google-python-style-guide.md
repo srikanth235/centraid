@@ -1,12 +1,12 @@
 # Google Python Style Guide (digest)
 
-Source: https://google.github.io/styleguide/pyguide.html . Google's Python style guide, licensed [CC-BY 3.0](../../licenses/google-styleguide-LICENSE). This file is a condensed and adapted digest of that guide, not its text: rules and their reasons, with the parts that assume Google's internal tooling (Pylint config, Blaze, Python 2 compatibility, `google3` paths) left out. The guide's governing idea: be consistent with the code around you, and optimise for the reader.
+Apply the [Google Python Style Guide](https://google.github.io/styleguide/pyguide.html) with the [project’s Python constraints](../centraid.md). This digest adapts Google’s guidance under [CC BY 3.0](../../licenses/google-styleguide-LICENSE).
 
 ## Language rules
 
 ### Lint
 
-Run a linter over all code. It catches the bugs and style slips that are easy to miss (unused names, shadowed builtins, wrong arguments). Suppress a warning only on the line it applies to, with a comment saying why, and prefer fixing the code. Delete unused names rather than suppressing them.
+Use the project’s configured checks. Fix unused names, shadowed built-ins and incorrect arguments. Explain unavoidable exceptions and keep them narrow.
 
 ### Imports
 
@@ -89,11 +89,11 @@ Avoid custom metaclasses, access to bytecode, import hacks, reflection-heavy cod
 
 ### Modern Python and `__future__`
 
-Use `from __future__ import ...` to turn on a newer semantic in a file when the interpreter supports the statement. For this tree's 3.11 CI, `from __future__ import annotations` is the useful one: annotations become lazy strings, so forward references work and annotation cost disappears.
+In Python 3.11, `from __future__ import annotations` stores annotations as strings and supports forward references. Check any consumers that inspect annotations at runtime.
 
 ### Type annotations
 
-Annotate public APIs and anything whose type is not obvious; run a type checker. Annotations are documentation that is checked. Details in "Type annotations" below.
+Annotate public APIs and non-obvious types. Use static checking when configured. Validate external input at runtime.
 
 ## Style rules
 
@@ -110,20 +110,14 @@ Annotate public APIs and anything whose type is not obvious; run a type checker.
 
 ### Comments and docstrings
 
-- **Docstrings** use triple double quotes. A one-line summary (fits on one line, ends with a period, question mark or exclamation mark), a blank line, then the rest, indented like the first quote.
-- **Modules:** start with a docstring saying what the module is and how it is used; for test modules, one is needed only when it adds information (how to run, unusual setup).
-- **Functions and methods:** a docstring is mandatory for public API, non-trivial size, or non-obvious logic. Describe what the function does and how it is called, not how it is implemented. Sections: `Args:` (every parameter, `name: description`; the type goes in the annotation), `Returns:` (or `Yields:`), `Raises:` (the exceptions that are part of the interface, not those from violating the docs). A short, obvious function can have a one-line docstring. A function that overrides a base method with `@override` needs no docstring unless it changes behaviour.
-- **Classes:** a docstring under the `class` line saying what an instance represents; public attributes in an `Attributes:` section.
-- **Block comments** precede the code and explain the non-obvious (a why, not a what); **inline comments** sit at least two spaces after the code, are used sparingly, and never restate it. Do not describe the code to a reader who knows Python.
-- Use proper grammar, spelling and punctuation: comments are prose.
-- **TODOs:** `# TODO: <link to issue> - <what and why>`; a TODO without a reference to an issue is noise.
+Apply the [shared comment rule](../../conventions.md#comments) first. When a docstring adds necessary context, use Google’s format. Summarize the caller-visible contract and document relevant `Args`, `Returns` or `Yields` and `Raises`. Avoid repeating type annotations and obvious control flow.
 
 ### Strings
 
 - Use f-strings, `%`-formatting or `.format()` for formatting; do not build a string with `+` in a loop (quadratic): append to a list and `"".join`.
 - Be consistent in the quote character within a file; use triple double quotes for multi-line strings and docstrings (never `'''`). Multi-line strings do not flow with indentation; prefer adjacent literals in parentheses where it matters.
-- **Logging:** use the `logging` module (and `absl.logging` where that is the house choice), with a pattern string and arguments as separate parameters, not an f-string: `logger.info("Fetched %d rows", n)`. The record is then lazily formatted and the template can be grouped.
-- **Error messages** should match the actual condition, name the offending value, be clearly an error, and be easy to find by search or diff.
+- **Logging:** use the `logging` module, with a pattern string and arguments as separate parameters, not an f-string: `logger.info("Fetched %d rows", n)`. The record is then lazily formatted and the template can be grouped.
+- **Error messages** should identify the failing operation and field. Use only [safe context](error-handling.md) and check the full traceback for sensitive input.
 
 ### Files, sockets and stateful resources
 

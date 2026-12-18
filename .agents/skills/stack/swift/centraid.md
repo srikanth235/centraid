@@ -1,6 +1,6 @@
-# Repository constraints and completion
+# Swift 6 and SwiftUI
 
-Apply the [Swift guidelines](general/swift.md) and follow [view composition](general/views.md), [data flow](general/data.md) and [accessibility](general/accessibility.md) for SwiftUI. Use [diagnostics](general/diagnostics.md) for failures and [performance guidance](general/performance.md) for measured problems.
+Apply the [Swift API and concurrency guidelines](general/swift.md) and follow [view composition](general/views.md), [data flow](general/data.md) and [accessibility](general/accessibility.md) for SwiftUI. Use [diagnostics](general/diagnostics.md) for failures and [performance guidance](general/performance.md) for measured problems.
 
 Swift renders the shared state and performs requested effects. Keep UI and framework state on the main actor. Resolve concurrency issues through ownership and isolation. Tie work to the view or service that can cancel it. Respect the [deployment target](../../../../mobile/ios-deployment-target) and [generated project source](../../../../mobile/iosApp/project.yml).
 
