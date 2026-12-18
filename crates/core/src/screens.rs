@@ -766,7 +766,8 @@ impl ScreenCtx for HandleState {
 
 impl crate::rooms::RoomCtx for HandleState {
     fn now_ms(&self) -> i64 {
-        ScreenCtx::now_ms(self).unwrap_or_default()
+        ScreenCtx::now_ms(self)
+            .unwrap_or_else(|| centraid_vault::Clock::now_ms(&centraid_vault::SystemClock))
     }
 
     fn hour_cycle_12(&self) -> bool {

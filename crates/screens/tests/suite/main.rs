@@ -12,6 +12,7 @@ mod backup_fake;
 mod backup_page;
 mod backup_survives_restart;
 mod calendar_ics_import;
+mod calendar_today;
 mod chat_rename;
 mod chats_error;
 mod courtyard;
