@@ -167,7 +167,7 @@ fn prepare<'s>(
     }
     if !matches!(query.kind.as_str(), "page" | "aggregate") {
         for (name, v) in &query.filters {
-            if matches!(name.as_str(), "sort" | "limit" | "field") {
+            if matches!(name.as_str(), "sort" | "limit" | "field" | "group_by") {
                 continue;
             }
             if name == "id" {
@@ -842,6 +842,51 @@ fn query_rows(
                 summary: Some(summary),
             });
         }
+        let group_by = q.filters.get("group_by").and_then(|v| literal(v).ok());
+        if group_by.as_deref() == Some("category") && kind.id == "transaction" && op == "sum" {
+            let compiled = matched.grouped_txn_sum(20).map_err(|e| e.0)?;
+            let mut stmt = conn
+                .prepare_cached(&compiled.sql)
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params_from_iter(values(&compiled.binds)), |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, Value>(2)?,
+                    ))
+                })
+                .map_err(|e| e.to_string())?;
+            let mut lines = Vec::new();
+            for row in rows {
+                let (cat, code, v) = row.map_err(|e| e.to_string())?;
+                let minor = match v {
+                    Value::Integer(i) => i,
+                    Value::Real(x) => x.round() as i64,
+                    _ => continue,
+                };
+                let exponent = u32::from(centraid_domain::money::minor_units(&code));
+                let formatted = centraid_domain::money::format(
+                    &centraid_domain::money::Amount::new(minor, &code, exponent),
+                    "en",
+                );
+                lines.push(format!("{cat}: {formatted}"));
+            }
+            let summary = if lines.is_empty() {
+                "No matching amounts.".to_owned()
+            } else {
+                lines.join("\n")
+            };
+            let mut current = base.cloned().unwrap_or(set);
+            current.total_count = total;
+            return Ok(QueryResult {
+                working_set: current,
+                cards: Vec::new(),
+                has_more: false,
+                next_page_count: None,
+                summary: Some(summary),
+            });
+        }
         let field_name = q.filters.get("field").map(literal).transpose()?;
         let metric_unit = pred
             .fields
@@ -932,6 +977,10 @@ fn query_rows(
             "oldest" => Some(compile::Sort::OldestFirst),
             "amount_desc" => Some(compile::Sort::AmountDesc),
             "amount_asc" => Some(compile::Sort::AmountAsc),
+            "value_desc" => Some(compile::Sort::ValueDesc),
+            "value_asc" => Some(compile::Sort::ValueAsc),
+            "due_asc" => Some(compile::Sort::DueAsc),
+            "due_desc" => Some(compile::Sort::DueDesc),
             _ => None,
         });
     let limit = if let Some(lim) = explicit_limit {
@@ -1034,7 +1083,15 @@ fn fetch_page_cards(
     } else {
         compile::Sort::NewestFirst
     };
-    let page = if matches!(sort, compile::Sort::AmountDesc | compile::Sort::AmountAsc) {
+    let page = if matches!(
+        sort,
+        compile::Sort::AmountDesc
+            | compile::Sort::AmountAsc
+            | compile::Sort::ValueDesc
+            | compile::Sort::ValueAsc
+            | compile::Sort::DueAsc
+            | compile::Sort::DueDesc
+    ) {
         matched.ranked(sort, limit).map_err(|e| e.0)?
     } else {
         matched

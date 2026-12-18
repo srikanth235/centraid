@@ -37,6 +37,7 @@ const ROUTER_MAX_TOKENS: u32 = 160;
 const LOW_MARGIN_WRITE_PROB: f32 = 0.65;
 const LOW_MARGIN_DESTRUCTIVE_PROB: f32 = 0.80;
 const LOW_MARGIN_READ_PROB: f32 = 0.55;
+const LOW_MARGIN_SCALAR_PROB: f32 = 0.70;
 const EXTERNAL_SEND_BOUNDARY: &str = "Centraid runs privately on your phone and cannot send texts, emails, or external messages. I can help you draft the message or log a note of the conversation instead.";
 
 pub use crate::state::TurnTrace as AssistTurnTrace;
@@ -486,6 +487,7 @@ impl TurnEngine {
             Statement::Select(SelectStmt::Scalar(scalar)) => Self::run_scalar(
                 &scalar,
                 &now,
+                prob,
                 door,
                 state,
                 tz,
@@ -502,6 +504,8 @@ impl TurnEngine {
                     {
                         self.run_table_select(
                             &table_sel,
+                            user_text,
+                            &hits,
                             &now,
                             door,
                             state,
@@ -522,6 +526,8 @@ impl TurnEngine {
                 } else {
                     self.run_table_select(
                         &table_sel,
+                        user_text,
+                        &hits,
                         &now,
                         door,
                         state,
@@ -995,15 +1001,29 @@ impl TurnEngine {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run_scalar(
         scalar: &ScalarExpr,
         now: &Zoned,
+        prob: Option<f32>,
         door: &dyn VaultDoor,
         state: &mut SessionState,
         tz: &str,
         guard_status: &mut Option<String>,
         executed_query: &mut Option<String>,
     ) -> TurnOutcome {
+        if matches!(scalar, ScalarExpr::Weekday(_) | ScalarExpr::Percent { .. })
+            && prob.is_some_and(|p| p < LOW_MARGIN_SCALAR_PROB)
+        {
+            *guard_status = Some("low_margin_scalar".to_owned());
+            return TurnOutcome::Answered {
+                text: "I'm not sure I read the exact date or numbers for that calculation. Could you rephrase?".to_owned(),
+                cards: Vec::new(),
+                chips: Vec::new(),
+                guide: None,
+                pending: None,
+            };
+        }
         match scalar {
             ScalarExpr::Percent { part, whole } => match (eval_arith(part), eval_arith(whole)) {
                 (Some(p), Some(w)) => match p.percent_of(w) {
@@ -1180,6 +1200,8 @@ impl TurnEngine {
     fn run_table_select(
         &self,
         sel: &TableSelect,
+        user_text: &str,
+        hints: &[CeixHit],
         now: &Zoned,
         door: &dyn VaultDoor,
         state: &mut SessionState,
@@ -1198,14 +1220,44 @@ impl TurnEngine {
             };
         };
 
-        let compiled = compile_table_select(sel, table, now, door, state);
+        let compiled = compile_table_select(sel, table, user_text, now, door, state);
         match compiled {
             CompiledSelect::Single(query, header) => {
                 *executed_query = Some(sel.to_string());
                 let mut outcome = self.run_query(&query, door, state, tz, Some(&header), on_event);
+                if let TurnOutcome::Answered {
+                    ref mut text,
+                    ref mut cards,
+                    ..
+                } = outcome
+                    && cards.is_empty()
+                    && text.contains(NOTHING_FOUND)
+                {
+                    let kind_hits: Vec<&CeixHit> = hints
+                        .iter()
+                        .filter(|h| h.kind == table.kind_id)
+                        .take(CARD_CAP)
+                        .collect();
+                    if !kind_hits.is_empty() {
+                        let app = KINDS
+                            .iter()
+                            .find(|k| k.id == table.kind_id)
+                            .map_or("vault", |k| k.app);
+                        let titles: Vec<&str> =
+                            kind_hits.iter().map(|h| h.title.as_str()).collect();
+                        for h in kind_hits {
+                            cards.push(Card::new(app, &h.kind, &h.entity_id, &h.title));
+                        }
+                        on_event(TurnEvent::Cards(cards.clone()));
+                        *text = format!(
+                            "{header}\n\nNo exact match, but these relate to that: {}.",
+                            titles.join(", ")
+                        );
+                    }
+                }
                 if let Some(alt) = alt_sel
                     && let CompiledSelect::Single(alt_query, alt_header) =
-                        compile_table_select(alt, table, now, door, state)
+                        compile_table_select(alt, table, user_text, now, door, state)
                     && let TurnOutcome::Answered { ref mut chips, .. } = outcome
                     && let Ok(payload) = serde_json::to_string(&alt_query)
                 {
@@ -1486,7 +1538,7 @@ impl TurnEngine {
         guard_status: &mut Option<String>,
         on_event: &mut dyn FnMut(TurnEvent),
     ) -> TurnOutcome {
-        if raw_steps.iter().any(|s| s.op == "touch.log") && is_external_send_request(user_text) {
+        if !is_compose_request(user_text) && is_external_send_request(user_text) {
             *guard_status = Some("external_send_boundary".to_owned());
             return TurnOutcome::Answered {
                 text: EXTERNAL_SEND_BOUNDARY.to_owned(),
@@ -1532,6 +1584,7 @@ impl TurnEngine {
             match lower_do_step(
                 step,
                 step_idx,
+                user_text,
                 now,
                 hints,
                 door,
@@ -1551,6 +1604,20 @@ impl TurnEngine {
                     };
                 }
             }
+        }
+
+        if let Some(empty_group) = ambiguous_groups.iter().find(|g| g.candidates.is_empty()) {
+            *guard_status = Some("target_not_found".to_owned());
+            return TurnOutcome::Answered {
+                text: format!(
+                    "I couldn't find anything matching \"{}\" in your vault.",
+                    empty_group.surface
+                ),
+                cards: Vec::new(),
+                chips: Vec::new(),
+                guide: None,
+                pending: None,
+            };
         }
 
         if !missing_slots.is_empty() || !ambiguous_groups.is_empty() {
@@ -1687,7 +1754,7 @@ impl TurnEngine {
             }
         }
         dynamic.push_str(&escape::vault_text(user_text));
-        dynamic.push_str("<|im_end|>\n<|im_start|>assistant\n");
+        dynamic.push_str(crate::state::ASSISTANT_START);
 
         let req = GenerateRequest {
             static_prefix: static_prefix.to_owned(),
@@ -1700,8 +1767,18 @@ impl TurnEngine {
             stop: vec!["<|im_end|>".to_owned()],
             cancel,
         };
-        let out = model.generate(&req, &mut |tok| on_event(TurnEvent::Token(tok.to_owned())))?;
-        let reply = strip_wiki_links(out.text.trim());
+        let mut streamed_raw = String::new();
+        let mut emitted_len = 0usize;
+        let out = model.generate(&req, &mut |tok| {
+            streamed_raw.push_str(tok);
+            let clean = strip_thinking(&streamed_raw);
+            if !clean.is_empty() && clean.len() > emitted_len && clean.is_char_boundary(emitted_len)
+            {
+                on_event(TurnEvent::Token(clean[emitted_len..].to_owned()));
+                emitted_len = clean.len();
+            }
+        })?;
+        let reply = strip_wiki_links(strip_thinking(out.text.trim()).trim());
         Ok(TurnOutcome::Answered {
             text: if reply.is_empty() {
                 "I'm here offline on your device and ready to help with your vault.".to_owned()
@@ -1756,6 +1833,7 @@ enum CompiledSelect {
 fn compile_table_select(
     sel: &TableSelect,
     table: &TableDef,
+    user_text: &str,
     now: &Zoned,
     door: &dyn VaultDoor,
     state: &SessionState,
@@ -1767,17 +1845,23 @@ fn compile_table_select(
         let sort_val = match (&order.column[..], order.dir) {
             ("amount" | "amount_minor", SortDir::Desc) => "amount_desc",
             ("amount" | "amount_minor", SortDir::Asc) => "amount_asc",
-            ("due" | "starts" | "taken_at" | "posted_on", SortDir::Desc) => "recent",
-            ("due" | "starts" | "taken_at" | "posted_on", SortDir::Asc) => "upcoming",
-            (col, dir) => {
-                if dir == SortDir::Desc {
-                    if col == "due" { "due_desc" } else { "recent" }
-                } else {
-                    "upcoming"
-                }
-            }
+            ("value", SortDir::Desc) => "value_desc",
+            ("value", SortDir::Asc) => "value_asc",
+            ("due", SortDir::Asc) => "due_asc",
+            ("due", SortDir::Desc) => "due_desc",
+            ("starts" | "taken_at" | "posted_on" | "day", SortDir::Desc) => "newest",
+            ("starts" | "taken_at" | "posted_on" | "day", SortDir::Asc) => "oldest",
+            (_, SortDir::Desc) => "newest",
+            (_, SortDir::Asc) => "oldest",
         };
         base_filters.insert("sort".to_owned(), SlotValue::Enum(sort_val.to_owned()));
+    }
+
+    if let Some(lim) = sel.limit {
+        base_filters.insert("limit".to_owned(), SlotValue::Text(lim.to_string()));
+    }
+    if let Some(group_col) = &sel.group_by {
+        base_filters.insert("group_by".to_owned(), SlotValue::Enum(group_col.clone()));
     }
 
     let (agg, agg_field) = extract_aggregate(&sel.columns);
@@ -1790,9 +1874,16 @@ fn compile_table_select(
             let mut compare_calls = Vec::new();
             for (label, branch) in branches {
                 let mut f = base_filters.clone();
-                if let Err(e) =
-                    apply_bool_expr(&branch, table, now, door, state, &mut f, &mut Vec::new())
-                {
+                if let Err(e) = apply_bool_expr(
+                    &branch,
+                    table,
+                    user_text,
+                    now,
+                    door,
+                    state,
+                    &mut f,
+                    &mut Vec::new(),
+                ) {
                     return CompiledSelect::Error(e);
                 }
                 compare_calls.push((
@@ -1812,6 +1903,7 @@ fn compile_table_select(
         if let Err(e) = apply_bool_expr(
             filter,
             table,
+            user_text,
             now,
             door,
             state,
@@ -1887,30 +1979,69 @@ fn try_split_compare_or(expr: &BoolExpr) -> Option<Vec<(String, BoolExpr)>> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_bool_expr(
     expr: &BoolExpr,
     table: &TableDef,
+    user_text: &str,
     now: &Zoned,
     _door: &dyn VaultDoor,
     state: &SessionState,
     filters: &mut BTreeMap<String, SlotValue>,
     header_parts: &mut Vec<String>,
 ) -> Result<(), String> {
+    let normalize_temporal = |raw: &str| -> String {
+        if table.kind_id == "daily_figure"
+            && is_past_tense_question(user_text)
+            && is_bare_weekday(raw)
+        {
+            format!("last {}", raw.trim().to_ascii_lowercase())
+        } else {
+            raw.to_owned()
+        }
+    };
     match expr {
         BoolExpr::And(l, r) => {
-            apply_bool_expr(l, table, now, _door, state, filters, header_parts)?;
-            apply_bool_expr(r, table, now, _door, state, filters, header_parts)?;
+            apply_bool_expr(
+                l,
+                table,
+                user_text,
+                now,
+                _door,
+                state,
+                filters,
+                header_parts,
+            )?;
+            apply_bool_expr(
+                r,
+                table,
+                user_text,
+                now,
+                _door,
+                state,
+                filters,
+                header_parts,
+            )?;
         }
         BoolExpr::Or(l, r) => {
             if let (BoolExpr::During(t1), BoolExpr::During(t2)) = (l.as_ref(), r.as_ref()) {
-                let d1 = eval_temporal_filter(t1, now)?;
-                let d2 = eval_temporal_filter(t2, now)?;
+                let d1 = eval_temporal_filter(&normalize_temporal(t1), now)?;
+                let d2 = eval_temporal_filter(&normalize_temporal(t2), now)?;
                 let date_key = table.primary_date.as_deref().unwrap_or("day");
                 let combined = format!("{},{}", d1.0, d2.0);
                 header_parts.push(format!("{} & {}", d1.1, d2.1));
                 filters.insert(date_key.to_owned(), SlotValue::Text(combined));
             } else {
-                apply_bool_expr(l, table, now, _door, state, filters, header_parts)?;
+                apply_bool_expr(
+                    l,
+                    table,
+                    user_text,
+                    now,
+                    _door,
+                    state,
+                    filters,
+                    header_parts,
+                )?;
             }
         }
         BoolExpr::During(t) => {
@@ -1920,7 +2051,7 @@ fn apply_bool_expr(
                 header_parts.push("Overdue".to_owned());
                 return Ok(());
             }
-            let (val, label) = eval_temporal_filter(t, now)?;
+            let (val, label) = eval_temporal_filter(&normalize_temporal(t), now)?;
             let date_key = match table.kind_id.as_str() {
                 "event" => "start",
                 "task" => "due",
@@ -2246,6 +2377,7 @@ fn maybe_duplicate_note_choice(
 fn lower_do_step(
     step: &DoStep,
     step_idx: usize,
+    user_text: &str,
     now: &Zoned,
     hints: &[CeixHit],
     door: &dyn VaultDoor,
@@ -2300,6 +2432,7 @@ fn lower_do_step(
 
     let mut slots = BTreeMap::new();
     let mut pending_shift: Option<IntervalSpec> = None;
+    let mut implicit_today_time_fields: Vec<String> = Vec::new();
 
     for (k, v) in &step.args {
         if k == "shift"
@@ -2316,7 +2449,7 @@ fn lower_do_step(
                 let Some(t) = AssistSchema::compiled().table(&subq.table) else {
                     return Err(format!("Unknown table `{}` in subquery.", subq.table));
                 };
-                match compile_table_select(subq, t, now, door, state) {
+                match compile_table_select(subq, t, user_text, now, door, state) {
                     CompiledSelect::Single(q, _) => SlotValue::Find(Box::new(q)),
                     CompiledSelect::Compare(mut branches, _) => {
                         if let Some((_, q)) = branches.pop() {
@@ -2330,6 +2463,14 @@ fn lower_do_step(
             }
             DoValue::At(t) => {
                 let eval = eval_temporal_zoned(t, now)?;
+                let lower_t = t.trim().to_ascii_lowercase();
+                if matches!(step.op.as_str(), "event.edit" | "task.edit")
+                    && (k == "starts" || k == "due")
+                    && !user_mentions_explicit_date(user_text)
+                    && (lower_t.starts_with("today ") || is_bare_hhmm(&lower_t))
+                {
+                    implicit_today_time_fields.push(k.clone());
+                }
                 SlotValue::Text(temporal_start_str(&eval).to_owned())
             }
             DoValue::Interval(raw) => SlotValue::Text(raw.clone()),
@@ -2340,12 +2481,27 @@ fn lower_do_step(
         slots.insert(k.clone(), val);
     }
 
+    let kind = step.op.split('.').next().unwrap_or("");
+    if !implicit_today_time_fields.is_empty()
+        && let Some(SlotValue::Handle(Handle::Entity(id))) = slots.get("id")
+        && let Some(existing_iso) = door.read_scalar_time(kind, id)
+        && let Some(existing_date) = existing_iso.get(..10)
+    {
+        for field in &implicit_today_time_fields {
+            if let Some(SlotValue::Text(new_iso)) = slots.get_mut(field)
+                && let Some(time_part) = new_iso.get(10..)
+                && time_part.starts_with('T')
+            {
+                *new_iso = format!("{existing_date}{time_part}");
+            }
+        }
+    }
+
     if let Some(interval) = pending_shift {
         let entity_id = match slots.get("id") {
             Some(SlotValue::Handle(Handle::Entity(id))) => Some(id.clone()),
             _ => None,
         };
-        let kind = step.op.split('.').next().unwrap_or("");
         if let Some(id) = entity_id
             && let Some(base_iso) = door.read_scalar_time(kind, &id)
         {
@@ -2355,7 +2511,51 @@ fn lower_do_step(
                 .entry(target_field.to_owned())
                 .or_insert_with(|| SlotValue::Text(shifted));
         } else {
-            return Err("I couldn't read the current time of that item to shift it.".to_owned());
+            let dated_alt: Vec<&CeixHit> = hints
+                .iter()
+                .filter(|h| h.kind == kind && door.read_scalar_time(kind, &h.entity_id).is_some())
+                .collect();
+            if dated_alt.len() == 1
+                && let Some(base_iso) = door.read_scalar_time(kind, &dated_alt[0].entity_id)
+            {
+                let shifted =
+                    apply_interval_shift(&base_iso, interval).map_err(|e| e.to_string())?;
+                let target_field = if kind == "event" { "starts" } else { "due" };
+                slots.insert(
+                    "id".to_owned(),
+                    SlotValue::Handle(Handle::Entity(dated_alt[0].entity_id.clone())),
+                );
+                slots
+                    .entry(target_field.to_owned())
+                    .or_insert_with(|| SlotValue::Text(shifted));
+            } else if dated_alt.len() > 1 {
+                let amb_id = format!("@a{}", ambiguous.len() + 1);
+                let cands = dated_alt
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, h)| EntityHandle {
+                        handle: format!("@h{}", i + 1),
+                        kind: h.kind.clone(),
+                        entity_id: h.entity_id.clone(),
+                        title: h.title.clone(),
+                        exact: h.exact,
+                        last_committed: false,
+                        deleted: false,
+                    })
+                    .collect();
+                ambiguous.push(AmbiguousGroup {
+                    handle: amb_id.clone(),
+                    surface: kind.to_owned(),
+                    candidates: cands,
+                });
+                slots.insert(
+                    "id".to_owned(),
+                    SlotValue::Handle(Handle::Ambiguous(amb_id)),
+                );
+                missing.push(format!("{step_idx}:id"));
+            } else {
+                return Err("I couldn't read the current time of that item to shift it.".to_owned());
+            }
         }
     }
 
@@ -2398,6 +2598,7 @@ fn resolve_ref_slot(
             SlotValue::Handle(Handle::Ambiguous(amb_id))
         }
         RefTarget::Name(surface) => {
+            let surface_lower = surface.to_ascii_lowercase();
             let mut cands: Vec<EntityHandle> = Vec::new();
             let mut seen_ids = BTreeSet::new();
 
@@ -2417,15 +2618,22 @@ fn resolve_ref_slot(
             for e in &state.salience_ring {
                 if !e.deleted
                     && reference_accepts(op, field, &e.kind)
-                    && e.title
-                        .to_ascii_lowercase()
-                        .contains(&surface.to_ascii_lowercase())
+                    && e.title.to_ascii_lowercase().contains(&surface_lower)
                     && seen_ids.insert(e.entity_id.clone())
                 {
                     let mut cloned = e.clone();
                     cloned.exact = e.title.eq_ignore_ascii_case(surface);
                     cands.push(cloned);
                 }
+            }
+
+            let matching_title: Vec<EntityHandle> = cands
+                .iter()
+                .filter(|c| c.exact || c.title.to_ascii_lowercase().contains(&surface_lower))
+                .cloned()
+                .collect();
+            if !matching_title.is_empty() {
+                cands = matching_title;
             }
 
             cands.sort_by_key(|c| (!c.exact, !c.last_committed));
@@ -2619,6 +2827,71 @@ fn summarize_card(card: &Card) -> String {
         let said = strip_wiki_links(&card.said);
         format!("{title} ({said})")
     }
+}
+
+fn strip_thinking(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find("<think>") {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + "<think>".len()..];
+        if let Some(close) = after.find("</think>") {
+            rest = &after[close + "</think>".len()..];
+        } else {
+            return out;
+        }
+    }
+    out.push_str(&rest.replace("</think>", ""));
+    out
+}
+
+fn is_bare_weekday(raw: &str) -> bool {
+    matches!(
+        raw.trim().to_ascii_lowercase().as_str(),
+        "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday" | "sunday"
+    )
+}
+
+fn is_past_tense_question(text: &str) -> bool {
+    let words = normalize_spaced_words(text);
+    words.contains(" did i ")
+        || words.contains(" walked ")
+        || words.contains(" slept ")
+        || words.contains(" was my ")
+        || words.contains(" were my ")
+        || words.contains(" how much did ")
+        || words.contains(" how many did ")
+}
+
+fn user_mentions_explicit_date(text: &str) -> bool {
+    let words = normalize_spaced_words(text);
+    const DATE_WORDS: &[&str] = &[
+        " today ",
+        " tonight ",
+        " tomorrow ",
+        " yesterday ",
+        " monday ",
+        " tuesday ",
+        " wednesday ",
+        " thursday ",
+        " friday ",
+        " saturday ",
+        " sunday ",
+        " next week ",
+        " this week ",
+        " weekend ",
+    ];
+    DATE_WORDS.iter().any(|w| words.contains(w))
+}
+
+fn is_bare_hhmm(raw: &str) -> bool {
+    let Some((h, m)) = raw.split_once(':') else {
+        return false;
+    };
+    (1..=2).contains(&h.len())
+        && m.len() == 2
+        && h.bytes().all(|b| b.is_ascii_digit())
+        && m.bytes().all(|b| b.is_ascii_digit())
 }
 
 fn strip_wiki_links(text: &str) -> String {

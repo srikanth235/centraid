@@ -565,3 +565,335 @@ fn round5_gbnf_and_parser_validate_clean_dialect_and_reject_invented_ops() {
         }
     }
 }
+
+#[test]
+fn round6_guards_sorts_limit_group_by_and_weekday_direction() {
+    let engine = TurnEngine::compiled();
+    let door = Round5Door::new();
+
+    // Case 2: bare weekdays in past-tense daily_figure question resolve backward (sim date Thu 2026-12-17)
+    let m2 = ScriptedModel::stmt(select_where(
+        "day, value",
+        "daily_figures",
+        "metric = 'steps' AND (during('wednesday') OR during('thursday'))",
+    ));
+    let _ = engine
+        .run_turn(
+            &m2,
+            &door,
+            &mut SessionState::default(),
+            "did i walk more on wednesday or thursday",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    {
+        let queries = door.queries.lock().unwrap();
+        let df = queries
+            .iter()
+            .find(|q| q.kind == "daily_figure")
+            .expect("daily_figure query");
+        assert_eq!(
+            df.filters.get("day"),
+            Some(&SlotValue::Text("2026-12-16,2026-12-10".to_owned()))
+        );
+    }
+
+    // Cases 3 & 9: low-confidence scalar weekday / percent are guarded
+    let low_wd = ScriptedModel::low_margin(select_scalar("weekday('new years eve')"), 0.5481, None);
+    let mut state_wd = SessionState::default();
+    let out_wd = engine
+        .run_turn(
+            &low_wd,
+            &door,
+            &mut state_wd,
+            "what weekday does new years day fall on",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert_eq!(
+        state_wd
+            .last_trace
+            .as_ref()
+            .and_then(|t| t.guard_status.as_deref()),
+        Some("low_margin_scalar")
+    );
+    if let TurnOutcome::Answered { text, .. } = out_wd {
+        assert!(!text.contains("Thursday"), "{text}");
+    }
+
+    // Cases 5, 6, 11, 30, 44: LIMIT, ORDER BY, and GROUP BY forwarded in QueryCall.filters
+    let m5 = ScriptedModel::stmt(format!(
+        "{} ORDER BY due ASC",
+        select_where("*", "tasks", "status = 'open'")
+    ));
+    let _ = engine
+        .run_turn(
+            &m5,
+            &door,
+            &mut SessionState::default(),
+            "list my open tasks soonest due first",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    let m6 = ScriptedModel::stmt(format!(
+        "{} GROUP BY category",
+        select_where(
+            "category, sum(amount)",
+            "transactions",
+            "flow = 'spending' AND during('this month')"
+        )
+    ));
+    let _ = engine
+        .run_turn(
+            &m6,
+            &door,
+            &mut SessionState::default(),
+            "break down my spending by category this month",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    let m44 = ScriptedModel::stmt(format!(
+        "{} ORDER BY amount DESC LIMIT 3",
+        select_where(
+            "*",
+            "transactions",
+            "flow = 'spending' AND during('this month')"
+        )
+    ));
+    let _ = engine
+        .run_turn(
+            &m44,
+            &door,
+            &mut SessionState::default(),
+            "show my three biggest expenses this month",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    let m30 = ScriptedModel::stmt(format!(
+        "{} ORDER BY value DESC LIMIT 1",
+        select_where(
+            "*",
+            "daily_figures",
+            "metric = 'sleep_min' AND during('this month')"
+        )
+    ));
+    let _ = engine
+        .run_turn(
+            &m30,
+            &door,
+            &mut SessionState::default(),
+            "what was my longest sleep this month",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    {
+        let queries = door.queries.lock().unwrap();
+        let task_q = queries.iter().find(|q| q.kind == "task").expect("task q");
+        assert_eq!(
+            task_q.filters.get("sort"),
+            Some(&SlotValue::Enum("due_asc".to_owned()))
+        );
+        let group_q = queries
+            .iter()
+            .find(|q| q.kind == "transaction" && q.filters.contains_key("group_by"))
+            .expect("group q");
+        assert_eq!(
+            group_q.filters.get("group_by"),
+            Some(&SlotValue::Enum("category".to_owned()))
+        );
+        let lim3_q = queries
+            .iter()
+            .find(|q| q.kind == "transaction" && q.filters.contains_key("limit"))
+            .expect("lim3 q");
+        assert_eq!(
+            lim3_q.filters.get("limit"),
+            Some(&SlotValue::Text("3".to_owned()))
+        );
+        let sleep_q = queries
+            .iter()
+            .find(|q| q.kind == "daily_figure" && q.filters.contains_key("limit"))
+            .expect("sleep q");
+        assert_eq!(
+            sleep_q.filters.get("sort"),
+            Some(&SlotValue::Enum("value_desc".to_owned()))
+        );
+        assert_eq!(
+            sleep_q.filters.get("limit"),
+            Some(&SlotValue::Text("1".to_owned()))
+        );
+    }
+
+    // Case 26: empty ref match returns not-found message instead of empty choice card
+    let m26 = ScriptedModel::stmt("do(task.edit(id=ref('plumber'), due=at('next week')))");
+    let mut state26 = SessionState::default();
+    let out26 = engine
+        .run_turn(
+            &m26,
+            &door,
+            &mut state26,
+            "snooze the plumber reminder until next week",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert_eq!(
+        state26
+            .last_trace
+            .as_ref()
+            .and_then(|t| t.guard_status.as_deref()),
+        Some("target_not_found")
+    );
+    match out26 {
+        TurnOutcome::Answered {
+            text,
+            chips,
+            pending,
+            ..
+        } => {
+            assert!(text.contains("plumber"), "{text}");
+            assert!(chips.is_empty(), "{chips:?}");
+            assert!(pending.is_none());
+        }
+        other => panic!("{other:?}"),
+    }
+
+    // Case 41: external send boundary fires even when model misroutes to transaction.add
+    let m41 = ScriptedModel::stmt("do(transaction.add(title='Rent', amount_minor=100))");
+    let mut state41 = SessionState::default();
+    let out41 = engine
+        .run_turn(
+            &m41,
+            &door,
+            &mut state41,
+            "text my landlord that rent is paid",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |_| {},
+        )
+        .unwrap();
+    assert_eq!(
+        state41
+            .last_trace
+            .as_ref()
+            .and_then(|t| t.guard_status.as_deref()),
+        Some("external_send_boundary")
+    );
+    match out41 {
+        TurnOutcome::Answered { text, pending, .. } => {
+            assert!(text.contains("cannot send"), "{text}");
+            assert!(pending.is_none());
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn round6_chat_strips_thinking_tags() {
+    struct ThinkLeakModel;
+    impl Model for ThinkLeakModel {
+        fn has_vision(&self) -> bool {
+            false
+        }
+        fn has_adapter(&self) -> bool {
+            true
+        }
+        fn generate(
+            &self,
+            req: &GenerateRequest,
+            on_token: &mut dyn FnMut(&str),
+        ) -> Result<GenerateOutput, ModelError> {
+            let text = if req.lora_mode == LoraMode::On {
+                "CHAT()".to_owned()
+            } else {
+                assert!(
+                    req.dynamic_prompt
+                        .ends_with(centraid_assist::state::ASSISTANT_START),
+                    "chat prompt must disable Qwen3.5 thinking: {}",
+                    req.dynamic_prompt
+                );
+                "<think>\ninternal reasoning\n</think>\n\nYou're welcome!".to_owned()
+            };
+            on_token(&text);
+            Ok(GenerateOutput {
+                text,
+                decision_prob: Some(0.98),
+                tokens_generated: 8,
+            })
+        }
+        fn alternate(&self, _req: &GenerateRequest) -> Result<Option<GenerateOutput>, ModelError> {
+            Ok(None)
+        }
+        fn cartridge_key(
+            &self,
+            _prefix: &str,
+            _lora: LoraMode,
+        ) -> Option<centraid_assist::model::KvCartridgeKey> {
+            None
+        }
+        fn context_capacity(&self) -> Option<usize> {
+            Some(4096)
+        }
+        fn token_count(&self, text: &str) -> Option<usize> {
+            Some(text.len() / 4 + 1)
+        }
+    }
+
+    let engine = TurnEngine::compiled();
+    let door = Round5Door::new();
+    let model = ThinkLeakModel;
+    let mut streamed = String::new();
+    let out = engine
+        .run_turn(
+            &model,
+            &door,
+            &mut SessionState::default(),
+            "thanks thats all",
+            &[],
+            None,
+            "UTC",
+            CancelFlag::new(),
+            &mut |ev| {
+                if let centraid_assist::turn::TurnEvent::Token(tok) = ev {
+                    streamed.push_str(&tok);
+                }
+            },
+        )
+        .unwrap();
+    match out {
+        TurnOutcome::Answered { text, .. } => {
+            assert_eq!(text, "You're welcome!");
+            assert!(!streamed.contains("<think>"), "{streamed}");
+            assert!(!streamed.contains("internal reasoning"), "{streamed}");
+        }
+        other => panic!("{other:?}"),
+    }
+}

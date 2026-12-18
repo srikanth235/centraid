@@ -83,6 +83,10 @@ pub enum Sort {
     OldestFirst,
     AmountDesc,
     AmountAsc,
+    ValueDesc,
+    ValueAsc,
+    DueAsc,
+    DueDesc,
 }
 
 /// A numeric reduction of one field.
@@ -1086,16 +1090,20 @@ impl Matched {
         })
     }
 
-    /// Top-N ranked rows sorted by amount magnitude (`Sort::AmountDesc` / `Sort::AmountAsc`).
+    /// Top-N ranked rows sorted by amount magnitude, metric value, or task due date.
     ///
     /// # Errors
-    /// Returns an error if the kind has no amount column.
+    /// Returns an error if the kind does not support the requested ranking.
     pub fn ranked(&self, sort: Sort, limit: usize) -> Result<Compiled> {
         let src = &self.source;
         let lim = limit.clamp(1, 50);
         let order_expr = match (self.kind.id, sort) {
             ("transaction", Sort::AmountDesc) => "ABS(t.amount_minor) DESC, t.posted_on DESC",
             ("transaction", Sort::AmountAsc) => "ABS(t.amount_minor) ASC, t.posted_on DESC",
+            ("daily_figure", Sort::ValueDesc) => "t.value DESC, t.day DESC",
+            ("daily_figure", Sort::ValueAsc) => "t.value ASC, t.day DESC",
+            ("task", Sort::DueAsc) => "(t.due IS NULL) ASC, t.due ASC",
+            ("task", Sort::DueDesc) => "(t.due IS NULL) ASC, t.due DESC",
             (_, Sort::OldestFirst) => return self.page(None, Sort::OldestFirst, lim),
             _ => return self.page(None, Sort::NewestFirst, lim),
         };
@@ -1103,6 +1111,26 @@ impl Matched {
             sql: format!(
                 "SELECT {},{},{},{} {} ORDER BY {order_expr} LIMIT {lim}",
                 src.key, src.stamp, src.title, src.facts, self.from
+            ),
+            binds: self.binds.clone(),
+        })
+    }
+
+    /// Transaction totals grouped by category and currency, largest first.
+    ///
+    /// # Errors
+    /// Returns an error if the kind is not `transaction`.
+    pub fn grouped_txn_sum(&self, limit: usize) -> Result<Compiled> {
+        if self.kind.id != "transaction" {
+            return Err("Category breakdown is only supported for transactions.".into());
+        }
+        let lim = limit.clamp(1, 50);
+        let cat_expr = "COALESCE(NULLIF((SELECT group_concat(c.title, ', ') FROM txn_split s JOIN entity c ON c.id=s.category_id WHERE s.txn_id=t.id), ''), 'Uncategorized')";
+        let cur_expr = "(SELECT currency FROM account WHERE id=t.account_id)";
+        Ok(Compiled {
+            sql: format!(
+                "SELECT {cat_expr} AS cat, {cur_expr} AS cur, SUM(ABS(t.amount_minor)) AS total {} GROUP BY cat, cur ORDER BY total DESC LIMIT {lim}",
+                self.from
             ),
             binds: self.binds.clone(),
         })
