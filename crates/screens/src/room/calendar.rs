@@ -2412,8 +2412,7 @@ impl RoomScreen for NewCalendarForm {
         )
         .hint(&words::field_calendar_name_hint(EN))
         .preview(blocks::glyph(&self.mark, &self.color))
-        .required()
-        .focused();
+        .required();
         if let Some(err) = &self.error {
             title = title.error(err);
         }
@@ -5012,8 +5011,7 @@ impl RoomScreen for EventForm {
             MAX_TEXT,
         )
         .hint(&words::field_title_hint(EN))
-        .required()
-        .focused();
+        .required();
         if let Some(err) = &self.title_error {
             title = title.error(err);
         }

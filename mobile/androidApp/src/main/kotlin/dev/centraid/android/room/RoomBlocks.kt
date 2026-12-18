@@ -2256,17 +2256,20 @@ internal fun RoomDropdownMenu(
             }
         } else {
             menu.sections.forEachIndexed { sIndex, section ->
-                if (sIndex > 0) RoomHairline()
+                if (sIndex > 0) {
+                    Spacer(Modifier.fillMaxWidth().height(6.dp).background(Surface.line))
+                }
+                val choice = section.items.any { it.checked }
                 if (section.heading.isNotEmpty()) {
                     KitText(
                         section.heading,
-                        KitType.Group,
+                        KitType.Meta,
                         Surface.meta,
-                        Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        Modifier.padding(start = if (choice) 42.dp else 16.dp, top = 8.dp, bottom = 2.dp),
                     )
                 }
-                val choice = section.items.any { it.checked }
-                section.items.forEach { item ->
+                section.items.forEachIndexed { index, item ->
+                    if (index > 0 && !choice) RoomHairline()
                     RoomDropdownItem(
                         item = item,
                         choice = choice,
@@ -2305,12 +2308,14 @@ internal fun RoomDropdownItem(
                 }
             }
         },
-        leadingIcon = when {
-            choice -> ({ KitMenuCheck(item.checked) })
-            item.icon.isNotEmpty() -> ({ CentraidIcon(item.icon, tint = if (item.destructive) StateColor.Red.text else Surface.ink, size = 16.dp) })
+        leadingIcon = if (choice) ({ KitMenuCheck(item.checked) }) else null,
+        trailingIcon = when {
+            hasSub || item.chevron -> ({ CentraidIcon("ChevronRight", tint = Surface.meta, size = 16.dp) })
+            !choice && item.icon.isNotEmpty() -> ({
+                CentraidIcon(item.icon, tint = if (item.destructive) StateColor.Red.text else Surface.ink, size = 18.dp)
+            })
             else -> null
         },
-        trailingIcon = if (hasSub || item.chevron) ({ CentraidIcon("ChevronRight", tint = Surface.meta, size = 16.dp) }) else null,
         enabled = item.enabled,
         onClick = { if (hasSub) onOpenSubmenu() else onTap() },
         modifier = Modifier

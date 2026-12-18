@@ -26,7 +26,10 @@ struct KitMenuList: View {
                             .padding(.bottom, 2)
                             .accessibilityAddTraits(.isHeader)
                     }
-                    ForEach(section.items, id: \.selectorID) { item in
+                    ForEach(Array(section.items.enumerated()), id: \.element.selectorID) { position, item in
+                        if position > 0, !choice {
+                            Rectangle().fill(Surface.line).frame(height: CentraidGeometry.hairline).accessibilityHidden(true)
+                        }
                         row(item, choice: choice)
                     }
                 }
@@ -59,6 +62,9 @@ struct KitMenuList: View {
                 Spacer(minLength: 0)
                 if item.chevron {
                     CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 14)
+                        .accessibilityHidden(true)
+                } else if !choice, !item.icon.isEmpty {
+                    CentraidIconView(iconKey: item.icon, tint: ink, size: 18)
                         .accessibilityHidden(true)
                 }
             }

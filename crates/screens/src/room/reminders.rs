@@ -2034,8 +2034,7 @@ impl RoomScreen for NewSectionForm {
             MAX_TEXT,
         )
         .hint(&words::field_section_hint(EN))
-        .required()
-        .focused();
+        .required();
         if let Some(err) = &self.error {
             title = title.error(err);
         }
@@ -2295,8 +2294,7 @@ impl RoomScreen for ListStyleForm {
         )
         .hint(&words::field_list_name_hint(EN))
         .preview(blocks::glyph(&self.mark, &self.color))
-        .required()
-        .focused();
+        .required();
         if let Some(err) = &self.error {
             title = title.error(err);
         }
@@ -4173,8 +4171,7 @@ impl RoomScreen for TaskForm {
             MAX_TEXT,
         )
         .hint(&words::field_title_hint(EN))
-        .required()
-        .focused();
+        .required();
         if let Some((label, _)) = &self.date_chip {
             title = title.chip(blocks::removable_chip(
                 &mut b.sel,

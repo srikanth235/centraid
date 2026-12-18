@@ -3220,9 +3220,6 @@ impl RoomScreen for PersonForm {
             MAX_NAME_CHARS,
         )
         .required();
-        if self.editing.is_none() {
-            name_field = name_field.focused();
-        }
         if !self.name_error.is_empty() {
             name_field = name_field.error(&self.name_error);
         }
@@ -4099,8 +4096,7 @@ impl RoomScreen for NewListForm {
             "",
             MAX_NAME_CHARS,
         )
-        .required()
-        .focused();
+        .required();
         if !self.error.is_empty() {
             field = field.error(&self.error);
         }

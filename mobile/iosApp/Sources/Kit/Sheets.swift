@@ -184,7 +184,7 @@ struct SheetRow: View {
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse + 8)
             .overlay(alignment: .bottom) {
-                Rectangle().fill(Surface.line).frame(height: CentraidGeometry.hairline).padding(.leading, 56)
+                Rectangle().fill(Surface.line).frame(height: CentraidGeometry.hairline).padding(.horizontal, 12)
             }
             .contentShape(Rectangle())
         }

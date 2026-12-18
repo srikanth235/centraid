@@ -300,7 +300,7 @@ struct SheetRoom<Content: View>: View {
             .scrollBounceBehavior(.basedOnSize)
             .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { floor = $0 }
             .modifier(SheetPresentation(
-                detents: natural > 0 ? [.height(natural + floor)] : [.medium],
+                detents: natural > 0 ? [.height(natural + SheetFit.inset(floor))] : [.medium],
                 opaqueBackground: opaqueBackground
             ))
         } else if dynamicTypeSize.isAccessibilitySize, !scrollsItself {
@@ -374,6 +374,14 @@ struct SheetRoom<Content: View>: View {
         .padding(.horizontal, CentraidGeometry.pageMargin)
         .padding(.bottom, 16)
         .frame(maxWidth: .infinity, alignment: .topLeading)
+    }
+}
+
+enum SheetFit {
+    /// The iOS 26 sheet floats clear of the screen foot, so its content owns no home-indicator band.
+    static func inset(_ floor: CGFloat) -> CGFloat {
+        if #available(iOS 26.0, *) { return 0 }
+        return floor
     }
 }
 
