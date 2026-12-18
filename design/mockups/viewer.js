@@ -4,10 +4,12 @@
 // board as it loads, the same as the render tools. Boards are same-origin, so serve design/mockups over HTTP.
 (() => {
   const START = 'HomeWidgets';
+  const themeKey = 'centraid-boards-theme';
+  const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
   const CARD_SCALE = 0.32;
   const $ = id => document.getElementById(id);
   const board = $('board'), frame = $('frame'), fit = $('fit'), grid = $('grid'), toast = $('toast');
-  let pages = [], byName = Object.create(null), groups = [], cur = null, theme = 'light', toastTimer = 0;
+  let pages = [], byName = Object.create(null), groups = [], cur = null, preference, toastTimer = 0;
 
   const esc = t => t.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   const route = () => {
@@ -38,13 +40,13 @@
     if (on && !q) on.scrollIntoView({ block: 'nearest' });
   }
 
-  const paint = d => { if (d && d.documentElement) d.documentElement.dataset.theme = theme; };
-  function setTheme(t) {
-    theme = t;
-    document.documentElement.dataset.theme = t;
-    $('theme').textContent = t === 'dark' ? 'Dark' : 'Light';
-    $('theme').setAttribute('aria-pressed', String(t === 'dark'));
-    try { localStorage.setItem('centraid-boards-theme', t); } catch { /* private mode */ }
+  const theme = () => preference ?? (systemDark.matches ? 'dark' : 'light');
+  const paint = d => { if (d?.documentElement) d.documentElement.dataset.theme = theme(); };
+  function applyTheme() {
+    paint(document);
+    const dark = theme() === 'dark';
+    $('theme').textContent = dark ? 'Dark' : 'Light';
+    $('theme').setAttribute('aria-pressed', String(dark));
     paint(board.contentDocument);
     for (const f of grid.querySelectorAll('iframe')) paint(f.contentDocument);
   }
@@ -82,9 +84,14 @@
   }
 
   function wire() {
-    const d = board.contentDocument; if (!d || !d.documentElement) return;
+    const d = board.contentDocument, name = board.dataset.name;
+    if (!name || !d?.documentElement || !d.URL.endsWith('/' + name + '.dc.html')) return;
     paint(d); hint(d);
-    const size = () => { [board.dataset.w, board.dataset.h] = measure(d); layout(); };
+    const size = () => {
+      if (board.contentDocument !== d || board.dataset.name !== name) return;
+      [board.dataset.w, board.dataset.h] = measure(d);
+      layout();
+    };
     size(); d.fonts.ready.then(size);
     d.addEventListener('click', e => {
       const t = e.target instanceof d.defaultView.Element ? e.target : null;
@@ -102,6 +109,7 @@
 
   function showGroup(g) {
     frame.hidden = true; grid.hidden = false;
+    delete board.dataset.name;
     board.removeAttribute('src');
     $('title').textContent = g.title; $('size').textContent = `${g.page.name} · ${g.boards.length} boards`;
     document.title = g.title + ' · Centraid boards';
@@ -111,6 +119,7 @@
       f.addEventListener('load', () => {
         const d = f.contentDocument; if (!d) return; paint(d);
         const fit = () => {
+          if (!f.isConnected || f.contentDocument !== d) return;
           const [w, h] = measure(d), box = f.parentElement;
           f.style.width = w + 'px'; f.style.height = h + 'px';
           box.style.width = Math.round(w * CARD_SCALE) + 'px'; box.style.height = Math.round(Math.min(h, 1300) * CARD_SCALE) + 'px';
@@ -129,6 +138,7 @@
     $('title').textContent = b.title; document.title = b.title + ' · Centraid boards';
     if (board.dataset.name !== b.name) {
       board.dataset.name = b.name; delete board.dataset.w;
+      $('size').textContent = '';
       board.contentWindow.location.replace(b.name + '.dc.html');
     }
     fit.scrollTop = 0;
@@ -180,12 +190,20 @@
     window.addEventListener('hashchange', render);
     window.addEventListener('resize', layout);
     $('find').addEventListener('input', list);
-    $('theme').addEventListener('click', () => setTheme(theme === 'dark' ? 'light' : 'dark'));
+    $('theme').addEventListener('click', () => {
+      preference = theme() === 'dark' ? 'light' : 'dark';
+      applyTheme();
+      try { localStorage.setItem(themeKey, preference); } catch { /* private mode */ }
+    });
     $('back').addEventListener('click', () => history.back());
     $('fwd').addEventListener('click', () => history.forward());
 
-    try { theme = localStorage.getItem('centraid-boards-theme') || theme; } catch { /* private mode */ }
-    setTheme(theme);
+    try {
+      const saved = localStorage.getItem(themeKey);
+      if (saved === 'dark' || saved === 'light') preference = saved;
+    } catch { /* private mode */ }
+    systemDark.addEventListener('change', applyTheme);
+    applyTheme();
     if (!location.hash) history.replaceState(null, '', '#' + START);
     render();
   }).catch(error => {

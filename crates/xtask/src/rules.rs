@@ -124,34 +124,29 @@ impl RuleReport {
 /// feature and no ordinary dependency turns on: only a `[dev-dependencies]`
 /// entry may name it.
 pub fn gateway_harness_out_of_release(root: &Path) -> RuleReport {
+    let mut scan = SourceScan::default();
     const NAME: &str = "gateway-harness-out-of-release";
     let gateway = root.join("crates/gateway");
-    let (Ok(manifest), Ok(module)) = (
-        fs::read_to_string(gateway.join("Cargo.toml")),
-        fs::read_to_string(gateway.join("src/server/mod.rs")),
-    ) else {
-        return RuleReport::pending(NAME, "no crates/gateway yet");
-    };
+    if !scan.exists(&gateway) {
+        return scan.pending(NAME, "no crates/gateway yet");
+    }
+    let manifest = scan.read(&gateway.join("Cargo.toml"));
+    let module = scan.read(&gateway.join("src/server/mod.rs"));
     let mut others = Vec::new();
-    for path in source_files(&root.join("crates"), "toml") {
-        if path.ends_with("gateway/Cargo.toml") || !path.ends_with("Cargo.toml") {
-            continue;
-        }
-        if let Ok(text) = fs::read_to_string(&path) {
-            others.push((relative(root, &path), text));
+    for path in scan.files(&root.join("crates"), &["toml"]) {
+        if !path.ends_with("gateway/Cargo.toml") && path.ends_with("Cargo.toml") {
+            others.push((relative(root, &path), scan.read(&path)));
         }
     }
-    let consulted: Vec<(String, String)> = ["store.rs", "http.rs"]
-        .iter()
-        .filter_map(|file| {
-            let path = gateway.join("src/server").join(file);
-            fs::read_to_string(&path)
-                .ok()
-                .map(|text| (relative(root, &path), text))
-        })
-        .collect();
+    let mut consulted = Vec::new();
+    for file in ["store.rs", "http.rs"] {
+        let path = gateway.join("src/server").join(file);
+        if scan.exists(&path) {
+            consulted.push((relative(root, &path), scan.read(&path)));
+        }
+    }
     let scanned = 2 + others.len() + consulted.len();
-    RuleReport::applied(
+    scan.applied(
         NAME,
         scanned,
         harness_leaks(&manifest, &module, &others, &consulted),
@@ -289,12 +284,13 @@ pub fn findings_block(reports: &[RuleReport]) -> String {
 // ---------------------------------------------------------------------------
 
 pub fn sql_confinement(root: &Path) -> RuleReport {
+    let mut scan = SourceScan::default();
     const NAME: &str = "sql-confinement";
     let crates = root.join("crates");
-    if !crates.is_dir() {
-        return RuleReport::pending(NAME, "no crates/ directory yet");
+    if !scan.exists(&crates) {
+        return scan.pending(NAME, "no crates/ directory yet");
     }
-    let files = source_files(&crates, "rs");
+    let files = scan.files(&crates, &["rs"]);
     let mut scanned = 0usize;
     let mut allowed = 0usize;
     let mut exempt = 0usize;
@@ -313,9 +309,7 @@ pub fn sql_confinement(root: &Path) -> RuleReport {
             continue;
         }
         scanned += 1;
-        let Ok(source) = fs::read_to_string(file) else {
-            continue;
-        };
+        let source = scan.read(file);
         let mut hit = BTreeSet::new();
         for literal in string_literals(&source) {
             for keyword in SQL_KEYWORDS {
@@ -333,7 +327,7 @@ pub fn sql_confinement(root: &Path) -> RuleReport {
             ));
         }
     }
-    RuleReport::applied(NAME, scanned, findings).with_note(format!(
+    scan.applied(NAME, scanned, findings).with_note(format!(
         " ({allowed} in the allowed crates, {exempt} in the rule runner)"
     ))
 }
@@ -377,12 +371,13 @@ const LISTENER_ALLOWED: &[(&str, &str)] = &[(
 )];
 
 pub fn no_listening_socket(root: &Path) -> RuleReport {
+    let mut scan = SourceScan::default();
     const NAME: &str = "no-listening-socket";
     let crates = root.join("crates");
-    if !crates.is_dir() {
-        return RuleReport::pending(NAME, "no crates/ directory yet");
+    if !scan.exists(&crates) {
+        return scan.pending(NAME, "no crates/ directory yet");
     }
-    let files = source_files(&crates, "rs");
+    let files = scan.files(&crates, &["rs"]);
     let mut scanned = 0usize;
     let mut exempt = 0usize;
     let mut allowed = 0usize;
@@ -398,9 +393,7 @@ pub fn no_listening_socket(root: &Path) -> RuleReport {
             continue;
         }
         scanned += 1;
-        let Ok(source) = fs::read_to_string(file) else {
-            continue;
-        };
+        let source = scan.read(file);
         for (line, pattern) in listener_hits(&source) {
             findings.push(format!(
                 "{rel}:{line}: `{pattern}`. The phone dials; it accepts no inbound connection (#1029, scope amendment 2026-09-21). The only thing in this product that accepts one is the gateway a member runs on their own laptop, confined to {} (#1020, #1029 §3)",
@@ -412,7 +405,7 @@ pub fn no_listening_socket(root: &Path) -> RuleReport {
             ));
         }
     }
-    RuleReport::applied(NAME, scanned, findings).with_note(format!(
+    scan.applied(NAME, scanned, findings).with_note(format!(
         " ({exempt} in the rule runner, {allowed} named in the listener allowlist)"
     ))
 }
@@ -498,18 +491,17 @@ const NO_AUTOCHECKPOINT: &str = "\"wal_autocheckpoint\", 0";
 /// connection (`Connection::open(`, `Connection::open_with_flags(`; an in-memory database is not
 /// the vault) and requires the file to set the pragma, unless it is one of [`OTHER_DATABASES`].
 pub fn vault_connections_do_not_checkpoint(root: &Path) -> RuleReport {
+    let mut scan = SourceScan::default();
     const NAME: &str = "vault-connections-do-not-checkpoint";
     let mut scanned = 0usize;
     let mut findings = Vec::new();
     for dir in ["crates/vault/src", "crates/core/src"] {
-        for file in source_files(&root.join(dir), "rs") {
+        for file in scan.files(&root.join(dir), &["rs"]) {
             let rel = relative(root, &file);
             if OTHER_DATABASES.iter().any(|(path, _)| *path == rel) {
                 continue;
             }
-            let Ok(source) = fs::read_to_string(&file) else {
-                continue;
-            };
+            let source = scan.read(&file);
             // Test modules open scratch databases of their own; the rule reads the product code.
             let product = source.split("#[cfg(test)]").next().unwrap_or(&source);
             let opens: Vec<usize> = product
@@ -534,7 +526,7 @@ pub fn vault_connections_do_not_checkpoint(root: &Path) -> RuleReport {
             }
         }
     }
-    RuleReport::applied(NAME, scanned, findings)
+    scan.applied(NAME, scanned, findings)
 }
 
 // ---------------------------------------------------------------------------
@@ -542,25 +534,24 @@ pub fn vault_connections_do_not_checkpoint(root: &Path) -> RuleReport {
 // ---------------------------------------------------------------------------
 
 pub fn commonmain_no_platform_import(root: &Path) -> RuleReport {
+    let mut scan = SourceScan::default();
     const NAME: &str = "commonmain-no-platform-import";
     let dir = root.join("mobile/core/src/commonMain");
-    if !dir.is_dir() {
-        return RuleReport::pending(NAME, "no mobile/core/src/commonMain");
+    if !scan.exists(&dir) {
+        return scan.pending(NAME, "no mobile/core/src/commonMain");
     }
-    let files = source_files(&dir, "kt");
+    let files = scan.files(&dir, &["kt"]);
     let mut findings = Vec::new();
     for file in &files {
         let rel = relative(root, file);
-        let Ok(source) = fs::read_to_string(file) else {
-            continue;
-        };
+        let source = scan.read(file);
         for (line, import) in platform_imports(&source) {
             findings.push(format!(
                 "{rel}:{line}: `import {import}` is platform code in commonMain; expect/actual is the seam (#1020)"
             ));
         }
     }
-    RuleReport::applied(NAME, files.len(), findings)
+    scan.applied(NAME, files.len(), findings)
 }
 
 pub fn platform_imports(source: &str) -> Vec<(usize, String)> {
@@ -585,30 +576,96 @@ pub fn platform_imports(source: &str) -> Vec<(usize, String)> {
 // Shared scanners
 // ---------------------------------------------------------------------------
 
-/// Every file with the given extension under `dir`, sorted, skipping build and
-/// dependency output so the walk is deterministic and cheap.
-pub fn source_files(dir: &Path, extension: &str) -> Vec<PathBuf> {
-    let mut found = Vec::new();
-    walk(dir, extension, &mut found);
-    found.sort();
-    found
+#[derive(Default)]
+pub(crate) struct SourceScan {
+    failures: Vec<String>,
 }
 
-fn walk(dir: &Path, extension: &str, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if path.is_dir() {
-            if matches!(name.as_ref(), "target" | "node_modules" | ".git" | "build") {
-                continue;
+impl SourceScan {
+    pub(crate) fn applied(
+        mut self,
+        name: &'static str,
+        scanned: usize,
+        findings: Vec<String>,
+    ) -> RuleReport {
+        self.failures.extend(findings);
+        RuleReport::applied(name, scanned, self.failures)
+    }
+
+    pub(crate) fn pending(self, name: &'static str, reason: &str) -> RuleReport {
+        if self.failures.is_empty() {
+            RuleReport::pending(name, reason)
+        } else {
+            RuleReport::applied(name, 0, self.failures)
+        }
+    }
+
+    fn report(&mut self, path: &Path, error: std::io::Error) {
+        self.failures
+            .push(format!("cannot inspect {}: {error}", path.display()));
+    }
+
+    pub(crate) fn exists(&mut self, path: &Path) -> bool {
+        path.try_exists().unwrap_or_else(|error| {
+            self.report(path, error);
+            false
+        })
+    }
+
+    pub(crate) fn read(&mut self, path: &Path) -> String {
+        fs::read_to_string(path).unwrap_or_else(|error| {
+            self.report(path, error);
+            String::new()
+        })
+    }
+
+    pub(crate) fn entries(&mut self, dir: &Path) -> Vec<fs::DirEntry> {
+        let mut found = Vec::new();
+        match fs::read_dir(dir) {
+            Err(error) => self.report(dir, error),
+            Ok(entries) => {
+                for entry in entries {
+                    match entry {
+                        Ok(file) => found.push(file),
+                        Err(error) => self.report(dir, error),
+                    }
+                }
             }
-            walk(&path, extension, out);
-        } else if path.extension().is_some_and(|found| found == extension) {
-            out.push(path);
+        }
+        found
+    }
+
+    pub(crate) fn files(&mut self, dir: &Path, extensions: &[&str]) -> Vec<PathBuf> {
+        let mut found = Vec::new();
+        if self.exists(dir) {
+            self.walk(dir, extensions, &mut found);
+        }
+        found.sort();
+        found
+    }
+
+    fn walk(&mut self, dir: &Path, extensions: &[&str], found: &mut Vec<PathBuf>) {
+        for entry in self.entries(dir) {
+            let path = entry.path();
+            match entry.file_type() {
+                Err(error) => self.report(&path, error),
+                Ok(kind) if kind.is_dir() => {
+                    if !matches!(
+                        entry.file_name().to_str(),
+                        Some("target" | "node_modules" | ".git" | "build")
+                    ) {
+                        self.walk(&path, extensions, found);
+                    }
+                }
+                Ok(_)
+                    if path
+                        .extension()
+                        .is_some_and(|ext| extensions.iter().any(|&x| ext == x)) =>
+                {
+                    found.push(path)
+                }
+                Ok(_) => {}
+            }
         }
     }
 }
@@ -740,6 +797,7 @@ pub fn word_at(haystack: &str, needle: &str) -> bool {
 /// binary (`tests/suite/main.rs` or a single `tests/<name>.rs`), plus explicit exceptions for
 /// isolated durability, FFI contract, and end-to-end restore binaries.
 pub fn single_test_harness(root: &Path) -> RuleReport {
+    let mut scan = SourceScan::default();
     const NAME: &str = "single-test-harness";
     const ALLOWLIST: [&str; 3] = [
         "crates/vault/tests/durability.rs",
@@ -747,39 +805,37 @@ pub fn single_test_harness(root: &Path) -> RuleReport {
         "crates/centraid/tests/restore_drill.rs",
     ];
     let crates_dir = root.join("crates");
-    let Ok(entries) = fs::read_dir(&crates_dir) else {
-        return RuleReport::pending(NAME, "no crates/ directory");
-    };
+    if !scan.exists(&crates_dir) {
+        return scan.pending(NAME, "no crates/ directory");
+    }
     let mut findings = Vec::new();
     let mut checked = 0usize;
-    let mut crate_dirs: Vec<PathBuf> = entries
-        .flatten()
+    let mut crate_dirs: Vec<PathBuf> = scan
+        .entries(&crates_dir)
+        .into_iter()
         .map(|entry| entry.path())
         .filter(|path| path.is_dir())
         .collect();
     crate_dirs.sort();
     for crate_dir in crate_dirs {
         let tests_dir = crate_dir.join("tests");
-        if !tests_dir.is_dir() {
+        if !scan.exists(&tests_dir) {
             continue;
         }
         checked += 1;
         let mut general = Vec::new();
-        if let Ok(test_entries) = fs::read_dir(&tests_dir) {
-            for entry in test_entries.flatten() {
-                let path = entry.path();
-                let rel = relative(root, &path);
-                if path.is_file()
-                    && path.extension().is_some_and(|ext| ext == "rs")
-                    && !ALLOWLIST.contains(&rel.as_str())
-                {
-                    general.push(rel);
-                } else if path.is_dir() && path.join("main.rs").is_file() {
-                    let main_rel = relative(root, &path.join("main.rs"));
-                    if !ALLOWLIST.contains(&main_rel.as_str()) {
-                        general.push(main_rel);
-                    }
-                }
+        for entry in scan.entries(&tests_dir) {
+            let path = entry.path();
+            let target = if path.is_dir() && scan.exists(&path.join("main.rs")) {
+                path.join("main.rs")
+            } else if path.is_file() && path.extension().is_some_and(|ext| ext == "rs") {
+                path
+            } else {
+                continue;
+            };
+            let rel = relative(root, &target);
+            if !ALLOWLIST.contains(&rel.as_str()) {
+                general.push(rel);
             }
         }
         general.sort();
@@ -792,7 +848,7 @@ pub fn single_test_harness(root: &Path) -> RuleReport {
             ));
         }
     }
-    RuleReport::applied(NAME, checked, findings)
+    scan.applied(NAME, checked, findings)
 }
 
 #[cfg(test)]

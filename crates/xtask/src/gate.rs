@@ -1186,7 +1186,7 @@ fn run_sites(ctx: &Ctx) -> Result<Outcome> {
         ctx,
         "sites",
         "sh",
-        &["-c", "bun run docs:build && bun run docs:smoke"],
+        &["-c", "bun run docs:bundle && bun run docs:smoke"],
     )
 }
 

@@ -16,7 +16,7 @@ Start with an issue, keep the change focused and show how you verified it.
 | **Linked issue** | `Fixes #N` / `Refs #N` in the description. |
 | **Testing evidence** | Commands run and results (or why not). |
 | **Screenshots** | For UI changes: each affected platform you claim (iOS / Android). |
-| **Green local gates** | `cargo xtask gate --profile local` while iterating; `--profile pr` before you push is the entrypoint CI runs. A site change under `scripts/docs-site/` should pass `bun install --frozen-lockfile && bun run docs:build && bun run docs:smoke`. A change under `mobile/` should also pass `cargo xtask gate --profile mobile-jvm`. |
+| **Green local gates** | `cargo xtask gate --profile local` while iterating; `--profile pr` before you push is the entrypoint CI runs. A site change under `scripts/docs-site/` should pass `bun install --frozen-lockfile && bun run docs:bundle && bun run docs:smoke`. A change under `mobile/` should also pass `cargo xtask gate --profile mobile-jvm`. |
 
 Low-effort, fully generated PRs with no issue link, no tests, and no evidence the author ran the app will be closed.
 
@@ -41,7 +41,7 @@ Every user-facing gate lands with a **demonstrated red** recorded in the PR desc
 
 - Conventional Commits + issue suffix: `type(scope): subject (#123)`, checked by `.githooks/commit-msg` on each commit and on the PR title (enable the hooks once with `git config core.hooksPath .githooks`)
 - Guidance write-back: if you learn a gotcha, update the relevant `.agents/skills/` guide or package README ([AGENTS.md](AGENTS.md)) — and keep implementation details in the code and tests
-- Tools via repo entrypoints only — `cargo xtask` for Rust gates and `bun run docs:build && bun run docs:smoke` for the documentation site. Bun is not a TypeScript lint, format, or typecheck toolchain here; never use raw `npx <tool>`.
+- Tools via repo entrypoints only — `cargo xtask` for Rust gates and `bun run docs:bundle && bun run docs:smoke` for the documentation site. Bun is not a TypeScript lint, format, or typecheck toolchain here; never use raw `npx <tool>`.
 
 ## Security
 

@@ -1,52 +1,6 @@
-//! CLAUSE 10: exactly five symbols, and the exported names are what a shell
-//! links.
-//!
-//! Two tests, because they answer two different questions. The xtask rule
-//! `abi-five-symbols` counts the **declarations** in this crate's source; these
-//! count what the linker actually **exported** from the built `cdylib`. A
-//! symbol can be declared and not exported (a linker script, an LTO pass), or
-//! exported without being declared here (a dependency that forgot
-//! `-fvisibility=hidden`), and only the built artifact settles it.
-//!
-//! Both tests skip rather than fail when the `cdylib` is not on disk: `cargo
-//! test -p centraid-core-ffi` builds the `rlib` these tests link and does not
-//! guarantee the `cdylib` is fresh. The gate's `test` step runs
-//! `cargo test --workspace`, which builds both. A skip is printed, loudly.
-
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(unix)]
 use std::process::Command;
-
-/// The built shared library, if it is there.
-fn cdylib() -> Option<PathBuf> {
-    // `CARGO_TARGET_DIR` may be anywhere, so the test asks cargo rather than
-    // guessing `target/`: this repository's gate runs with it set.
-    let profile_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(2)
-        .map(Path::to_path_buf)?;
-    let candidates = [
-        std::env::var("CARGO_TARGET_DIR")
-            .ok()
-            .map(PathBuf::from)
-            .unwrap_or_else(|| profile_dir.join("target")),
-        profile_dir.join("target"),
-    ];
-    for root in candidates {
-        for profile in ["debug", "release"] {
-            for name in [
-                "libcentraid_core_ffi.so",
-                "libcentraid_core_ffi.dylib",
-                "centraid_core_ffi.dll",
-            ] {
-                let candidate = root.join(profile).join(name);
-                if candidate.is_file() {
-                    return Some(candidate);
-                }
-            }
-        }
-    }
-    None
-}
 
 /// The five names, in the order `CONTRACT.md` lists them.
 const EXPECTED: [&str; 5] = [
@@ -57,15 +11,10 @@ const EXPECTED: [&str; 5] = [
     "centraid_open",
 ];
 
+#[cfg(unix)]
 #[test]
 fn exactly_five_symbols_are_exported() {
-    let Some(library) = cdylib() else {
-        println!(
-            "SKIPPED: no built cdylib found. Run `cargo build -p centraid-core-ffi` first; \
-             the gate's `test` step builds it."
-        );
-        return;
-    };
+    let library = super::cdylib();
     // `nm`'S FLAGS ARE NOT PORTABLE, AND MACH-O HAS NO `-D` (#1020).
     //
     // `-D` asks for an ELF dynamic symbol table. A Mach-O dylib has none, so
@@ -78,14 +27,11 @@ fn exactly_five_symbols_are_exported() {
     } else {
         &["-D", "--defined-only", "--format=posix"]
     };
-    let Ok(output) = Command::new("nm")
+    let output = Command::new("nm")
         .args(dynamic_flags)
         .arg(&library)
         .output()
-    else {
-        println!("SKIPPED: `nm` is not on this machine");
-        return;
-    };
+        .expect("nm must inspect the built exports");
     assert!(
         output.status.success(),
         "nm failed on {}: {}",
@@ -127,19 +73,10 @@ fn exactly_five_symbols_are_exported() {
 /// and would pass even if `#[unsafe(no_mangle)]` were missing.
 #[test]
 fn the_exported_names_are_what_a_shell_links() {
-    let Some(library) = cdylib() else {
-        println!("SKIPPED: no built cdylib found");
-        return;
-    };
-    // SAFETY: loading a library runs its initialisers, which for this one are
-    // Rust's own. The path is this build's own artifact.
-    let loaded = match unsafe { libloading::Library::new(&library) } {
-        Ok(loaded) => loaded,
-        Err(error) => {
-            println!("SKIPPED: {} did not load: {error}", library.display());
-            return;
-        }
-    };
+    let library = super::cdylib();
+    // SAFETY: only this build's own library runs initializers.
+    let loaded = unsafe { libloading::Library::new(&library) }
+        .unwrap_or_else(|error| panic!("cannot load {}: {error}", library.display()));
     for name in EXPECTED {
         // SAFETY: the symbol's real signature is not used — only its address —
         // so the declared type is irrelevant to soundness here.
@@ -200,16 +137,7 @@ fn the_committed_header_is_what_cbindgen_generates() {
          `cbindgen.toml`'s `after_includes` is what emits the typedef"
     );
 
-    // The regeneration itself: cbindgen over this crate must produce the same
-    // bytes. Skipped when cbindgen cannot parse the crate on this machine,
-    // with the reason printed rather than swallowed.
-    let generated = match cbindgen_output(manifest) {
-        Some(generated) => generated,
-        None => {
-            println!("SKIPPED: cbindgen did not run on this machine");
-            return;
-        }
-    };
+    let generated = cbindgen_output(manifest);
     assert_eq!(
         normalise(&generated),
         normalise(&text),
@@ -218,16 +146,16 @@ fn the_committed_header_is_what_cbindgen_generates() {
     );
 }
 
-fn cbindgen_output(manifest: &Path) -> Option<String> {
+fn cbindgen_output(manifest: &Path) -> String {
     let config = cbindgen::Config::from_root_or_default(manifest);
     let bindings = cbindgen::Builder::new()
         .with_crate(manifest)
         .with_config(config)
         .generate()
-        .ok()?;
+        .expect("cbindgen must regenerate the committed header");
     let mut out = Vec::new();
     bindings.write(&mut out);
-    String::from_utf8(out).ok()
+    String::from_utf8(out).expect("the generated header is UTF-8")
 }
 
 /// Trailing whitespace and line endings are not part of the contract.

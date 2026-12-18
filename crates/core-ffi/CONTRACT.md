@@ -58,7 +58,15 @@ Test: `every_request_carries_a_request_id_and_cancel_names_one`
 
 ## 4a. The open configuration is JSON, and one of its keys is a secret
 
-`centraid_open` reads `config`/`len` as UTF-8 JSON:
+`centraid_open` reads `config`/`len` as UTF-8 JSON. A phone supplies a `shelf` directory. The library routes vault operations to the front vault and ignores `path`, `create` and `vault` in this mode. A debug build may supply a demo seed through `devSeed`.
+
+```json
+{ "shelf": "/…/vaults", "expectedIdentity": "<artifact digest>" }
+```
+
+Both modes accept `uiThreadName`, `expectedIdentity` and `restoreDamaged`. Set `restoreDamaged` to true to obtain a recovery handle without opening the damaged vault. It defaults to false. Never log either configuration.
+
+A caller opening one vault supplies its file path.
 
 ```json
 {
@@ -70,7 +78,7 @@ Test: `every_request_carries_a_request_id_and_cancel_names_one`
 }
 ```
 
-`path` is the only required key. `create` defaults to `true` — a shell that names a path and says nothing else is founding a vault there — and `false` opens only a file that exists, which is what a shell opening the file a restore is about to write passes. `expectedIdentity` is clause 9's stale-core refusal, made before a handle exists. `vault` is the secret, and §4b is about it.
+In single-vault mode `path` is the only required key. `create` defaults to `true` — a shell that names a path and says nothing else is founding a vault there — and `false` opens only a file that exists, which is what a shell opening the file a restore is about to write passes. `expectedIdentity` is clause 9's stale-core refusal, made before a handle exists. `vault` is the secret, and §4b is about it.
 
 **Three keys a shell may still send are ignored, never refused.** `role` named one of three kinds of core and there is one ([#1029](https://github.com/srikanth235/centraid/issues/1029) §1); `pairing` was the enrolment record an iroh endpoint was checked against at open, and `device` the device key a pair or a restore minted — a gateway now knows a phone by the bearer token its pairing minted, which the device secret store keeps (below) ([#1080](https://github.com/srikanth235/centraid/issues/1080)). An older shell against a newer core is the version-skew case the handshake exists for, and refusing the open over a stale key would turn it into a product that will not start.
 

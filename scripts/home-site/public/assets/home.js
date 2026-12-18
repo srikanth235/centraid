@@ -1,6 +1,6 @@
 /* Centraid landing page interactivity — zero dependencies.
  *
- * 1. Theme toggle synced with `centraid-theme` (shared with /docs/).
+ * 1. Theme toggle synced with `centraid-theme`.
  * 2. Hero phone view switcher (tabs + floating courtyard cards).
  * 3. Interactive app playground with keyboard arrow navigation.
  * 4. Playable on-device assistant prompts with live Add / Undo.
@@ -131,6 +131,7 @@
   const setReminderState = (state) => {
     if (!addRemBtn || !skipRemBtn || !undoRemBtn || !remTitle || !remStatus)
       return;
+    const active = document.activeElement;
     if (state === "added") {
       remTitle.textContent = "✓ Call Mum";
       remStatus.textContent =
@@ -151,6 +152,9 @@
       addRemBtn.hidden = false;
       skipRemBtn.hidden = false;
       undoRemBtn.hidden = true;
+    }
+    if ([addRemBtn, skipRemBtn, undoRemBtn].includes(active) && active.hidden) {
+      (state === "added" ? undoRemBtn : addRemBtn).focus();
     }
   };
 

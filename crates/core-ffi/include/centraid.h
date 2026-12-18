@@ -65,21 +65,18 @@ extern "C" {
 #endif // __cplusplus
 
 /**
- * Open a core over a vault file.
+ * Open a core using `len` bytes of UTF-8 JSON. Never log the configuration or its secrets.
  *
- * `config` is `len` bytes of UTF-8 JSON: `{"path": "...", "create": bool?,
- * "uiThreadName": "..."?, "expectedIdentity": "<digest>"?, "vault": {"seed":
- * "<128 hex>", "index": n}?}`. JSON and not protobuf, because a configuration
- * is read once at startup by a human-written call site and being able to log
- * it verbatim — the seed aside — is worth more than the encoding.
+ * For one vault, supply `path`. Optional `create` defaults to true. The optional `vault`
+ * object carries `seed` (128 hex characters) and `index`.
  *
- * **A shell opens a DIRECTORY, not a vault** (#1135, lane H2):
- * `{"shelf": "<dir>", "devSeed": "<128 hex>"?, "uiThreadName": "..."?,
- * "expectedIdentity": "<digest>"?}`. The handle it gets back holds no vault of
- * its own: the library opens every vault under `<dir>` itself (one directory
- * each), keys each from the phone's secrets, keeps them, and sends every call
- * that is about a vault to the one in front. `path`, `create` and `vault` are
- * not read in this form; a debug build's demo seed is `devSeed`.
+ * The phone supplies a `shelf` directory. The library opens the vaults under it with
+ * the phone's secrets and routes calls to the front vault. This form ignores `path`,
+ * `create` and `vault`. A debug build can receive a demo seed through `devSeed`.
+ *
+ * Both forms accept `uiThreadName`, `expectedIdentity` and `restoreDamaged`.
+ * Set `restoreDamaged` to true to get a recovery handle without opening the damaged
+ * vault. It defaults to false.
  *
  * `expectedIdentity` is the artifact digest the SHELL's build recorded for the
  * core it intends to load. A mismatch is refused here, before a handle exists
