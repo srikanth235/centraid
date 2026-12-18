@@ -19,6 +19,8 @@ target/debug/assist-eval compare --base base-report.json --cand candidate-report
 
 [Scoring](src/score.rs) and [comparison](src/compare.rs) also work without the engine. For promotion, use `--promotion` to require every evaluation slice and sensitive domain. A candidate needs a paired z-score of at least 2.0 and must pass the sensitive-action and Locker checks. Review the [promotion policy](../../.agents/skills/assistant/model.md) before changing the model pin.
 
+For owner-approved validation on Kaggle, build the private input from a clean checkout with Python 3.11 or later. Run `bash crates/assist-eval/kaggle/make_bundle.sh OUT_DIR KAGGLE_OWNER --tag TAG --val-blake3 GOLD_HASH --inputs-blake3 INPUTS_HASH` using the two compressed validation hashes from `manifest.file_blake3`. Add `--adapter FILE` for the candidate. The [scoring kernel](kaggle/kernel.py) needs `blake3`, `zstandard` and the private Kaggle secret `HF_TOKEN`. It uses the archived model pins, fetches gold only after blind prediction and retains only the kit metadata and report. Compare paired runs separately. Packaging never uploads or launches a job.
+
 ## Offline chat experiments
 
 Run the diagnostics from the repository root with Python 3.11 or newer and the

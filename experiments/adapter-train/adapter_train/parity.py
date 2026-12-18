@@ -16,9 +16,15 @@ from __future__ import annotations
 
 import argparse
 import json
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from adapter_train import datagen, vision
+
+if TYPE_CHECKING:
+    import transformers
 
 
 def agree(a: list[int], b: list[int]) -> int:
@@ -121,12 +127,13 @@ def make_prompts(records: list[dict], n: int) -> list[dict]:
     return selected
 
 
-def trainer_side(adapter_dir, model, prompts: list[dict], max_new_tokens: int, *, device="cpu", processor=None) -> list[dict]:
+def trainer_side(
+    adapter_dir: str | Path | None, model: transformers.PreTrainedModel, prompts: list[dict],
+    max_new_tokens: int, *, device: str = "cpu", processor: transformers.ProcessorMixin | None = None,
+) -> list[dict]:
     """Greedy ids from `model` (a base, loaded as the job loaded it) with the PEFT adapter at `adapter_dir` on."""
     import torch
     from peft import PeftModel
-
-    from adapter_train.vision import prepare
 
     reference = PeftModel.from_pretrained(model, str(adapter_dir)) if adapter_dir is not None else model
     reference = reference.to(device).eval()
@@ -134,7 +141,7 @@ def trainer_side(adapter_dir, model, prompts: list[dict], max_new_tokens: int, *
     with torch.no_grad():
         for p in prompts:
             record = {**p, "input_ids": p["prompt_ids"]}
-            inputs, _, _ = prepare(record, processor, device)
+            inputs, _, _ = vision.prepare(record, processor, device)
             generated = reference.generate(**inputs, do_sample=False, max_new_tokens=max_new_tokens)
             row = {"id": p["id"], "generated_ids": generated[0, inputs["input_ids"].shape[1]:].tolist(),
                    "modality": _modality(p)}
@@ -235,9 +242,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({k: v for k, v in report.items() if k != "rows"}, indent=1))
         return 0 if report["passed"] else 1
     if a.cmd == "prompts":
-        from adapter_train.trainer import _datagen  # noqa: PLC0415
-
-        records = _datagen().load(a.data, a.max_len)[0]
+        records = datagen.load(a.data, a.max_len)[0]
         prompts = make_prompts(records, a.n)
         Path(a.out).write_text(json.dumps(prompts), encoding="utf-8")
         print("%d prompts" % len(prompts))

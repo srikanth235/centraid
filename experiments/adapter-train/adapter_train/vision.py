@@ -1,9 +1,18 @@
 """Expand the image slot into patch tokens for teacher-forced loss and greedy generation."""
+from __future__ import annotations
+
 import base64
-from io import BytesIO
+import io
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import torch
+    import transformers
 
 
-def prepare(record, processor, device):
+def prepare(
+    record: dict, processor: transformers.ProcessorMixin | None, device: str,
+) -> tuple[dict[str, torch.Tensor], int | None, int]:
     import torch
     from PIL import Image
 
@@ -12,7 +21,7 @@ def prepare(record, processor, device):
         return {"input_ids": torch.tensor([ids], device=device)}, None, 0
     if processor is None:
         raise ValueError("image record requires the pinned multimodal processor")
-    source = (BytesIO(base64.b64decode(record["image_png"], validate=True))
+    source = (io.BytesIO(base64.b64decode(record["image_png"], validate=True))
               if record.get("image_png") else record["image_path"])
     with Image.open(source) as image:
         pixels = processor.image_processor(images=[image.convert("RGB")], return_tensors="pt")

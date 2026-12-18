@@ -15,11 +15,13 @@ import subprocess
 from importlib import metadata
 from pathlib import Path
 
+from adapter_train import config
+
 SCHEMA = 1
 PACKAGES = ("torch", "transformers", "peft", "safetensors", "tokenizers", "zstandard", "numpy", "boto3", "google-cloud-storage")
 
 
-def sha256_file(path) -> str:
+def sha256_file(path: str | Path) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as fh:
         for chunk in iter(lambda: fh.read(1 << 20), b""):
@@ -27,7 +29,7 @@ def sha256_file(path) -> str:
     return h.hexdigest()
 
 
-def package_versions() -> dict:
+def package_versions() -> dict[str, str | None]:
     out = {}
     for name in PACKAGES:
         try:
@@ -37,22 +39,28 @@ def package_versions() -> dict:
     return out
 
 
-def git_commit(repo=None) -> str:
+def git_commit(repo: str | Path | None = None) -> str:
     env = os.environ.get("CENTRAID_GIT_COMMIT", "").strip()
     if env:
         return env
     try:
-        out = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo or Path(__file__).resolve().parent, capture_output=True, text=True, check=True)
+        out = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=repo or Path(__file__).resolve().parent,
+            capture_output=True, encoding="utf-8", check=True,
+        )
         return out.stdout.strip() or "unknown"
     except (OSError, subprocess.CalledProcessError):
         return "unknown"
 
 
-def data_entry(uri: str, path) -> dict:
+def data_entry(uri: str, path: str | Path) -> dict[str, str | int]:
     return {"uri": uri, "sha256": sha256_file(path), "bytes": Path(path).stat().st_size}
 
 
-def build(job, *, data: dict, resumed_from: int | None, device: str, repo=None, data_source: dict | None = None) -> dict:
+def build(
+    job: config.Job, *, data: dict, resumed_from: int | None, device: str,
+    repo: str | Path | None = None, data_source: dict | None = None,
+) -> dict:
     """The record at the start of a run. `data` maps `train` (and `val`) to `data_entry` results; `data_source` is `hf.fetch_version`'s
     `source` (repo, revision, the manifest and its hash) when the data came from the Hugging Face dataset."""
     return {

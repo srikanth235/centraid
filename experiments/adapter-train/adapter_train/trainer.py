@@ -22,17 +22,17 @@ import math
 import os
 import random
 import shutil
-import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from adapter_train import checkpoints, config, record, storage
+from adapter_train import checkpoints, config, datagen, hf, record, storage, vision
 
-def _datagen():
-    from adapter_train import datagen  # noqa: PLC0415 - the record reader: one implementation of the loss's input
-
-    return datagen
+if TYPE_CHECKING:
+    import peft
+    import torch
+    import transformers
 
 
 def batch_for_step(n: int, bs: int, seed: int, step: int) -> list[int]:
@@ -61,7 +61,7 @@ def lr_at(job: config.Job, step: int) -> float:
     return s.lr * (0.1 + 0.9 * 0.5 * (1 + math.cos(math.pi * min(1.0, t))))
 
 
-def load_base(job, device):
+def load_base(job: config.Job, device: str) -> transformers.PreTrainedModel:
     """The base model as the job names it. `q4_0_dequantised` fits the adapter to the phone's own weights (`q4_0.py`)."""
     import torch
     from transformers import AutoModelForImageTextToText
@@ -80,7 +80,7 @@ def load_base(job, device):
     return model.to(device)
 
 
-def wrap(model, job):
+def wrap(model: transformers.PreTrainedModel, job: config.Job) -> tuple[peft.PeftModel, list[str]]:
     """Freeze everything, put adapters on the targets, and refuse a model on which they landed nowhere."""
     import torch
     from peft import LoraConfig, get_peft_model
@@ -112,18 +112,19 @@ def wrap(model, job):
     return peft_model, adapted
 
 
-def record_loss(model, rec, device, processor=None):
+def record_loss(
+    model: torch.nn.Module, rec: dict, device: str, processor: transformers.ProcessorMixin | None = None,
+) -> tuple[torch.Tensor, int, int]:
     """Return the weighted causal loss, label count and correct-token count."""
     import torch
-    from adapter_train.vision import prepare
 
-    inputs, at, count = prepare(rec, processor, device)
+    inputs, at, count = vision.prepare(rec, processor, device)
     labels, weights = list(rec["labels"]), list(rec["weights"])
     if at is not None:
-        labels[at:at + 1] = [_datagen().IGNORE] * count
+        labels[at:at + 1] = [datagen.IGNORE] * count
         weights[at:at + 1] = [0.] * count
     y = torch.tensor(labels[1:], device=device)
-    pos = torch.nonzero(y != _datagen().IGNORE).squeeze(1)
+    pos = torch.nonzero(y != datagen.IGNORE).squeeze(1)
     logits = model(**inputs, logits_to_keep=pos, use_cache=False).logits[0].float()
     tgt = y[pos]
     w = torch.tensor(weights[1:], dtype=torch.float32, device=device)[pos]
@@ -131,11 +132,13 @@ def record_loss(model, rec, device, processor=None):
     return (ce * w).sum(), int(pos.numel()), int((logits.argmax(-1) == tgt).sum())
 
 
-def batch_text_loss(model, recs, device):
+def batch_text_loss(
+    model: torch.nn.Module, recs: Sequence[dict], device: str,
+) -> tuple[torch.Tensor | None, int, int]:
     """Return the combined weighted causal loss, label count and correct-token count for a batch of text-only records."""
     import torch
 
-    ignore = _datagen().IGNORE
+    ignore = datagen.IGNORE
     active = [r for r in recs if any(lab != ignore for lab in r["labels"][1:])]
     if not active:
         return None, 0, 0
@@ -166,7 +169,10 @@ def batch_text_loss(model, recs, device):
     return loss, int(valid.sum()), int((pred_logits.argmax(-1) == tgt).sum())
 
 
-def evaluate(model, records, device, processor=None, batch_size=8) -> dict:
+def evaluate(
+    model: torch.nn.Module, records: Sequence[dict], device: str,
+    processor: transformers.ProcessorMixin | None = None, batch_size: int = 8,
+) -> dict[str, float | int | None]:
     import torch
 
     model.eval()
@@ -220,10 +226,10 @@ def _load_checkpoint(peft_model, opt, d, job) -> int:
 def run(
     job: config.Job, work: str | Path, *,
     stop: Callable[[], bool] = lambda: False,
-    base_loader: Callable[[config.Job, str], object] | None = None,
+    base_loader: Callable[[config.Job, str], transformers.PreTrainedModel] | None = None,
     device: str | None = None,
     log: Callable[[str], None] = print,
-    hf_fetch: Callable[[str, str, str, Path], None] | None = None,
+    hf_fetch: hf.Fetch | None = None,
 ) -> dict:
     """Train `job` to completion or to a `stop`. Returns `{"done": bool, "step": int, "metrics": {...}}`; on completion the adapter and
     the run record are in `job.outputs`."""
@@ -232,12 +238,9 @@ def run(
     work = Path(work)
     work.mkdir(parents=True, exist_ok=True)
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
-    dg = _datagen()
 
     entries, paths, source = {}, {}, None
     if job.hf:
-        from adapter_train import hf  # noqa: PLC0415
-
         got = hf.fetch_version(job.hf, work / "data", with_val=job.with_val, fetch=hf_fetch or hf.https_fetch)
         paths, source = got["paths"], got["source"]
         wanted = {"train": (job.hf + "#" + hf.FILES["train"], job.train_sha256), "val": (job.hf + "#" + hf.FILES["val"], job.val_sha256)}
@@ -252,11 +255,11 @@ def run(
         entries[key] = record.data_entry(uri, local)
         if want and entries[key]["sha256"] != want:
             raise config.ConfigError("data.%s is %s, the job file pins %s" % (key, entries[key]["sha256"], want))
-    train, stats = dg.load(paths["train"], job.schedule.max_len)
+    train, stats = datagen.load(paths["train"], job.schedule.max_len)
     if not train:
         raise config.ConfigError("no training record fits max_len %d" % job.schedule.max_len)
     log("records: %s" % stats)
-    val = dg.load(paths["val"], job.schedule.max_len)[0] if "val" in paths else []
+    val = datagen.load(paths["val"], job.schedule.max_len)[0] if "val" in paths else []
 
     torch.manual_seed(job.schedule.seed)
     base = (base_loader or load_base)(job, device)

@@ -25,6 +25,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 SCHEMES = ("s3", "gs", "")  # "" = a local or mounted path
@@ -125,12 +126,14 @@ def _location(value, where):
     return value
 
 
-def targets_of(raw) -> tuple[str, ...]:
+def targets_of(raw: object) -> tuple[str, ...]:
     """The validated adapter targets. Embeddings and the head are refused with their reason; a name the converter cannot ship is refused."""
     if not isinstance(raw, (list, tuple)) or not raw:
         raise ConfigError("lora.targets must be a non-empty list")
     out = []
     for t in raw:
+        if not isinstance(t, str):
+            raise ConfigError("lora.targets must contain module names")
         if t in REFUSED:
             raise ConfigError("lora.targets: %s is never a target: %s" % (t, REFUSED[t]))
         if t not in SHIPPABLE:
@@ -140,7 +143,7 @@ def targets_of(raw) -> tuple[str, ...]:
     return tuple(out)
 
 
-def target_regex(targets) -> str:
+def target_regex(targets: Iterable[str]) -> str:
     """The peft `target_modules` regex (peft full-matches a string): these modules at `layers.N.<self_attn|linear_attn|mlp>.<module>`, which is
     the language model's path; the vision tower's blocks (`visual.blocks.N.attn.qkv`) never match, and neither do embeddings or the head."""
     names = "|".join(sorted(re.escape(t) for t in targets))

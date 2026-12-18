@@ -24,6 +24,7 @@ import gzip
 import io
 import json
 import math
+from collections.abc import Iterator
 from pathlib import Path
 
 IGNORE = -100  # a position with weight 0 carries this label
@@ -38,7 +39,7 @@ class RecordError(ValueError):
     """A record that breaks the contract (never skipped: the data version is wrong, not the trainer)."""
 
 
-def read_jsonl(path):
+def read_jsonl(path: str | Path) -> Iterator[dict]:
     """Yield the objects of a JSONL file, `.zst` (zstandard), `.gz` or plain, one per non-empty line."""
     path = Path(path)
     if path.suffix == ".zst":
@@ -97,7 +98,7 @@ def encode(rec: dict) -> dict:
     return result
 
 
-def load(path, max_len: int, limit: int = 0) -> tuple[list[dict], dict]:
+def load(path: str | Path, max_len: int, limit: int = 0) -> tuple[list[dict], dict]:
     """The encoded records of `path` and their counts {read, kept, dropped_too_long, tokens, label_tokens, weight_mass}.
 
     A record longer than `max_len` tokens is dropped and counted, never cut: a truncated session would train on a call without its

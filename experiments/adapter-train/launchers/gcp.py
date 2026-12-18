@@ -10,7 +10,11 @@ file's gs:// `checkpoints`. The service account the job runs as needs read and w
 from __future__ import annotations
 
 import argparse
+import json
+import subprocess
+import tempfile
 from collections.abc import Callable
+from pathlib import Path
 
 from launchers import common
 
@@ -32,14 +36,14 @@ def request(args: argparse.Namespace) -> dict:
 
 
 def submit(req: dict, args: argparse.Namespace) -> None:
-    import json  # noqa: PLC0415
-    import subprocess  # noqa: PLC0415
-    import tempfile  # noqa: PLC0415
-
-    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
-        json.dump(req, fh)
-    subprocess.run(["gcloud", "ai", "custom-jobs", "create", "--project", args.project, "--region", args.region,
-                    "--display-name", req["displayName"], "--config", fh.name], check=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        config = Path(tmp) / "job.json"
+        config.write_text(json.dumps(req), encoding="utf-8")
+        subprocess.run(
+            ["gcloud", "ai", "custom-jobs", "create", "--project", args.project, "--region", args.region,
+             "--display-name", req["displayName"], "--config", str(config)],
+            check=True,
+        )
 
 
 def extras() -> list[Callable[[argparse.ArgumentParser], None]]:

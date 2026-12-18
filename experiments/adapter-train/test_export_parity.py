@@ -5,8 +5,9 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
-from adapter_train import export, parity
+from adapter_train import export, llama_pin, parity
 
 
 class ExportTest(unittest.TestCase):
@@ -15,17 +16,13 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(cmd[1], "/tree/convert_lora_to_gguf.py")
         self.assertEqual(cmd[2:4], ["--base", "/base"])
         self.assertIn("f16", cmd)
-        tg = export.pin()
-        self.assertEqual(tg.LLAMA_CPP_COMMIT, "d81235049384534c167caea52b85a694f6103d14")
-        self.assertEqual(tg.ENGINE, "llama-cpp-sys-2 0.1.161")
+        self.assertEqual(llama_pin.LLAMA_CPP_COMMIT, "d81235049384534c167caea52b85a694f6103d14")
+        self.assertEqual(llama_pin.ENGINE, "llama-cpp-sys-2 0.1.161")
 
     def test_a_directory_that_is_not_an_adapter_is_refused_and_a_failed_converter_says_why(self):
         tmp = Path(tempfile.mkdtemp(prefix="export-test-"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
-        tg = export.pin()
-        real_ensure, real_check = tg.ensure_tree, tg.check_tree
-        tg.ensure_tree = tg.check_tree = lambda *a, **k: None  # the tree itself is checked by test_llama_pin
-        self.addCleanup(lambda: (setattr(tg, "ensure_tree", real_ensure), setattr(tg, "check_tree", real_check)))
+        self.enterContext(mock.patch.object(llama_pin, "ensure_tree"))
         with self.assertRaisesRegex(SystemExit, "not a PEFT adapter"):
             export.export(tmp, tmp, tmp / "o.gguf", tmp / "tree")
         (tmp / "adapter_config.json").write_text("{}", encoding="utf-8")

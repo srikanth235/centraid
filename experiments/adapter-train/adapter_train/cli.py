@@ -31,7 +31,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--config", required=True)
     ap.add_argument("--workdir", default=None, help="local scratch (default: a temporary directory)")
     a = ap.parse_args(argv)
-    work = Path(a.workdir) if a.workdir else Path(tempfile.mkdtemp(prefix="adapter-train-"))
+    if a.workdir:
+        return _execute(a, Path(a.workdir))
+    with tempfile.TemporaryDirectory(prefix="adapter-train-") as tmp:
+        return _execute(a, Path(tmp))
+
+
+def _execute(a: argparse.Namespace, work: Path) -> int:
     work.mkdir(parents=True, exist_ok=True)
     try:
         job = read_job(a.config, work)

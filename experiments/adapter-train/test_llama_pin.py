@@ -16,7 +16,7 @@ GIT_ENV = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAM
 
 
 def git(tree: Path, *args: str) -> str:
-    done = subprocess.run(["git", "-C", str(tree), *args], capture_output=True, text=True, check=True, env={**os.environ, **GIT_ENV})
+    done = subprocess.run(["git", "-C", str(tree), *args], capture_output=True, encoding="utf-8", check=True, env={**os.environ, **GIT_ENV})
     return done.stdout.strip()
 
 

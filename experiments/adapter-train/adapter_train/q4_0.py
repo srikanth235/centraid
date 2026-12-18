@@ -23,6 +23,14 @@ distance to the bf16 weights of the same model (a sanity check that the mapping 
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
+from pathlib import Path
+from types import ModuleType
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import numpy
+    from torch import nn
 
 # GGUF tensor-type ids (ggml_type) this module can read.
 F32, F16, Q4_0, Q8_0, BF16 = 0, 1, 2, 8, 30
@@ -35,7 +43,7 @@ class Unsupported(ValueError):
     pass
 
 
-def dequantize_q4_0(raw, np):
+def dequantize_q4_0(raw: numpy.ndarray, np: ModuleType) -> numpy.ndarray:
     """`raw`: uint8, any shape whose size is a whole number of 18-byte blocks. Returns float32 of shape (blocks, 32)."""
     blocks = np.ascontiguousarray(raw, dtype=np.uint8).reshape(-1, Q4_0_BYTES)
     d = np.ascontiguousarray(blocks[:, :2]).view(np.float16).astype(np.float32)  # (n, 1)
@@ -45,13 +53,13 @@ def dequantize_q4_0(raw, np):
     return np.concatenate([low, high], axis=1).astype(np.float32) * d
 
 
-def dequantize_q8_0(raw, np):
+def dequantize_q8_0(raw: numpy.ndarray, np: ModuleType) -> numpy.ndarray:
     blocks = np.ascontiguousarray(raw, dtype=np.uint8).reshape(-1, Q8_0_BYTES)
     d = np.ascontiguousarray(blocks[:, :2]).view(np.float16).astype(np.float32)
     return np.ascontiguousarray(blocks[:, 2:]).view(np.int8).astype(np.float32) * d
 
 
-def dequantize(raw, qtype: int, shape, np):
+def dequantize(raw: numpy.ndarray, qtype: int, shape: Sequence[int], np: ModuleType) -> numpy.ndarray:
     """A tensor of GGUF type `qtype` to float32 of numpy shape `shape` (the reverse of GGUF's `ne` order)."""
     n = 1
     for s in shape:
@@ -101,7 +109,7 @@ LAYER = {
 
 
 
-def gguf_name(hf_name: str):
+def gguf_name(hf_name: str) -> tuple[str, str | None] | None:
     """`(gguf tensor name, rewrite)` for a language-model parameter of the Hugging Face model, or None when the GGUF does not hold it
     (the vision tower, anything else)."""
     if "visual" in hf_name or "vision" in hf_name:
@@ -117,7 +125,7 @@ def gguf_name(hf_name: str):
     return None
 
 
-def undo(rewrite, array, np):
+def undo(rewrite: str | None, array: numpy.ndarray, np: ModuleType) -> numpy.ndarray:
     """The Hugging Face value of a tensor the converter rewrote."""
     if rewrite == "norm":
         return array - 1.0
@@ -132,7 +140,7 @@ def undo(rewrite, array, np):
 
 # ---- the file -----------------------------------------------------------------------------------------------------------------------
 
-def read_tensors(path):
+def read_tensors(path: str | Path) -> dict[str, numpy.ndarray]:
     """`{gguf name: float32 numpy array}` of every tensor of the file at `path`, dequantised."""
     import numpy as np
     from gguf import GGUFReader  # noqa: PLC0415 - the pip `gguf` package; only a q4_0_dequantised job needs it
@@ -144,7 +152,7 @@ def read_tensors(path):
     return out
 
 
-def load_into(model, tensors: dict, *, torch) -> dict:
+def load_into(model: nn.Module, tensors: dict[str, numpy.ndarray], *, torch: ModuleType) -> dict[str, float]:
     """Overwrite the language-model parameters of `model` with `tensors` (from `read_tensors`). Every parameter the GGUF is expected to hold
     must be found with the right shape; a parameter or tensor left over is an error, not a silent skip. Returns `{hf name: max |new-old|}`
     so the caller can see how far Q4_0 sits from the weights the model came with."""

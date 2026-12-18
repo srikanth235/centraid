@@ -6,6 +6,7 @@
 No GPU, no network, no paid call. The trainer's tests need torch, transformers, peft, safetensors and zstandard (the CPU pins of
 requirements-ci.txt); the rest need only the standard library.
 """
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -16,8 +17,8 @@ HERE = Path(__file__).resolve().parent
 def main() -> int:
     bad = []
     for test in sorted(HERE.glob("test_*.py")):
-        p = subprocess.run([sys.executable, "-m", "unittest", test.stem, "-v"], cwd=HERE, capture_output=True, text=True,
-                           env={**__import__("os").environ, "HF_HUB_OFFLINE": "1", "PYTHONDONTWRITEBYTECODE": "1"})
+        p = subprocess.run([sys.executable, "-m", "unittest", test.stem, "-v"], cwd=HERE, capture_output=True, encoding="utf-8", check=False,
+                           env={**os.environ, "HF_HUB_OFFLINE": "1", "PYTHONDONTWRITEBYTECODE": "1"})
         out = p.stdout + p.stderr
         ran = [ln for ln in out.splitlines() if ln.startswith("Ran ")]
         status = "ok" if p.returncode == 0 and ran and "skipped" not in out.lower() and not ran[0].startswith("Ran 0 ") else "FAILED"

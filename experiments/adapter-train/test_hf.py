@@ -5,6 +5,7 @@ import shutil
 import tempfile
 import unittest
 import urllib.error
+import urllib.request
 from pathlib import Path
 from unittest import mock
 
@@ -132,6 +133,10 @@ class TokenTest(unittest.TestCase):
             hf.https_fetch("o/r", "v1", "manifest.json", d / "m.json")
         self.assertEqual(seen[0].get_header("Authorization"), "Bearer hf_secret_value")
         self.assertEqual(seen[0].full_url, "https://huggingface.co/datasets/o/r/resolve/v1/manifest.json")
+        redirected = urllib.request.HTTPRedirectHandler().redirect_request(
+            seen[0], None, 302, "Found", {}, "https://cdn.example.test/file",
+        )
+        self.assertFalse(redirected.has_header("Authorization"))
         self.assertEqual((d / "m.json").read_bytes(), b"data")
 
     def test_a_refusal_names_the_file_and_not_the_token(self):

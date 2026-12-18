@@ -14,7 +14,13 @@ The one change: a relative link to a file that is not taken becomes a link to
 that file upstream, at the synced commit. To take or drop a skill, edit the
 lists and run the sync; never edit general/ by hand.
 """
-import os, re, shutil, subprocess, sys
+from collections.abc import Iterator
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "general")
@@ -60,15 +66,15 @@ SKIP_DIRS = {"__pycache__", ".git", "node_modules"}
 SKIP_FILES = {".DS_Store"}
 
 
-def taken_dirs(up):
-    return [p for p in UPSTREAMS[up]["skills"].values()]
+def taken_dirs(up: str) -> list[str]:
+    return list(UPSTREAMS[up]["skills"].values())
 
 
-def is_taken(up, repo_rel):
+def is_taken(up: str, repo_rel: str) -> bool:
     return any(repo_rel == d or repo_rel.startswith(d + "/") for d in taken_dirs(up))
 
 
-def walk(top):
+def walk(top: str) -> Iterator[str]:
     for dp, dns, fs in os.walk(top):
         dns[:] = sorted(d for d in dns if d not in SKIP_DIRS)
         for f in sorted(fs):
@@ -76,10 +82,10 @@ def walk(top):
                 yield os.path.join(dp, f)
 
 
-def rewrite(text, up, repo_rel, root, commit):
+def rewrite(text: str, up: str, repo_rel: str, root: str, commit: str) -> str:
     base = UPSTREAMS[up]["url"]
 
-    def fix(m):
+    def fix(m: re.Match[str]) -> str:
         target, frag = m.group(1), m.group(2) or ""
         if re.match(r"^[a-z]+:", target) or target.startswith("/"):
             return m.group(0)
@@ -97,7 +103,7 @@ def rewrite(text, up, repo_rel, root, commit):
     return LINK.sub(fix, text)
 
 
-def description(text):
+def description(text: str) -> str:
     m = re.search(r"^description:[ \t]*(.*)$", text, re.M)
     if not m:
         h = re.search(r"^#\s+(.+)$", text, re.M)
@@ -118,12 +124,12 @@ def licence_link(filename: str) -> str:
     return os.path.relpath(os.path.join(LICENSES, filename), OUT).replace(os.sep, "/")
 
 
-def sync(checkouts):
+def sync(checkouts: dict[str, str]) -> None:
     if set(checkouts) != set(UPSTREAMS):
         sys.exit(f"give a checkout for each of: {' '.join(UPSTREAMS)}")
     commits = {}
     for up, co in checkouts.items():
-        commits[up] = subprocess.check_output(["git", "-C", co, "rev-parse", "HEAD"], text=True).strip()
+        commits[up] = subprocess.check_output(["git", "-C", co, "rev-parse", "HEAD"], encoding="utf-8").strip()
         missing = [n for n, p in UPSTREAMS[up]["skills"].items() if not os.path.isfile(os.path.join(co, p, "SKILL.md"))]
         if missing:
             sys.exit(f"{up}: not upstream (moved or removed): {missing}")
@@ -145,7 +151,8 @@ def sync(checkouts):
                 dst = os.path.join(OUT, up, name, os.path.relpath(src, top))
                 os.makedirs(os.path.dirname(dst), exist_ok=True)
                 if src.endswith(".md"):
-                    open(dst, "w").write(rewrite(open(src).read(), up, repo_rel, co, commit))
+                    text = Path(src).read_text(encoding="utf-8")
+                    Path(dst).write_text(rewrite(text, up, repo_rel, co, commit), encoding="utf-8")
                 else:
                     shutil.copy(src, dst)
                 counts[up] = counts.get(up, 0) + 1
@@ -160,14 +167,14 @@ def sync(checkouts):
             "| --- | --- |",
         ]
         for name, path in cfg["skills"].items():
-            d = description(open(os.path.join(co, path, "SKILL.md")).read())
+            d = description(Path(co, path, "SKILL.md").read_text(encoding="utf-8"))
             lines.append(f"| [{name}]({up}/{name}/SKILL.md) | {d.replace('|', '/')} |")
     lines.append("")
-    open(os.path.join(OUT, "INDEX.md"), "w").write("\n".join(lines))
+    Path(OUT, "INDEX.md").write_text("\n".join(lines), encoding="utf-8")
     print("; ".join(f"{u}: {len(UPSTREAMS[u]['skills'])} skills, {n} files from {commits[u][:12]}" for u, n in counts.items()))
 
 
-def check():
+def check() -> None:
     errors = []
     if not os.path.isdir(OUT):
         sys.exit("security skills: general/ is missing; run the sync")
@@ -180,7 +187,7 @@ def check():
     for p in sorted(have):
         if p != "INDEX.md" and "/".join(p.split("/")[:2]) not in allowed:
             errors.append(f"not in the lists (remove it or add it and sync): {p}")
-    index = open(os.path.join(OUT, "INDEX.md")).read() if "INDEX.md" in have else ""
+    index = Path(OUT, "INDEX.md").read_text(encoding="utf-8") if "INDEX.md" in have else ""
     for up, c in UPSTREAMS.items():
         licence = c["licence_copy"]
         if not os.path.isfile(os.path.join(LICENSES, licence)):

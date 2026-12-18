@@ -35,7 +35,7 @@ def newest(checkpoints: str) -> tuple[int, str] | None:
     return done[-1] if done else None
 
 
-def publish(local_dir, checkpoints: str, step: int, keep: int) -> str:
+def publish(local_dir: str | Path, checkpoints: str, step: int, keep: int) -> str:
     """Upload `local_dir` as checkpoint `step` (the marker last), then drop all but the newest `keep` complete ones. Returns its name."""
     name = name_of(step)
     local = Path(local_dir)
@@ -46,7 +46,7 @@ def publish(local_dir, checkpoints: str, step: int, keep: int) -> str:
     return name
 
 
-def fetch_newest(checkpoints: str, into) -> tuple[int, Path] | None:
+def fetch_newest(checkpoints: str, into: str | Path) -> tuple[int, Path] | None:
     """Download the newest complete checkpoint into `into/<name>`; `None` when there is none (a fresh run)."""
     found = newest(checkpoints)
     if found is None:

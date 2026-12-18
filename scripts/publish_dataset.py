@@ -15,6 +15,10 @@ import os
 import re
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import huggingface_hub
 
 DATA_REPO_DEFAULT = "srikanth235/centraid-assist-data"
 HELDOUT_REPO_DEFAULT = "srikanth235/centraid-assist-heldout"
@@ -147,12 +151,12 @@ def build_publish_plan(
     }
 
 
-def _tag_exists(api, repo_id: str, tag: str) -> bool:
+def _tag_exists(api: huggingface_hub.HfApi, repo_id: str, tag: str) -> bool:
     refs = api.list_repo_refs(repo_id=repo_id, repo_type="dataset")
     return any(t.name == tag for t in getattr(refs, "tags", ()))
 
 
-def publish_to_hf(plan: dict, api=None) -> None:
+def publish_to_hf(plan: dict, api: huggingface_hub.HfApi | None = None) -> None:
     token = os.environ.get(TOKEN_ENV, "").strip()
     if api is None:
         if not token:

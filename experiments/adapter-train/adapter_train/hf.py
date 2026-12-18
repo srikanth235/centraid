@@ -19,7 +19,9 @@ import re
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Protocol
 
 from adapter_train.config import ConfigError
 
@@ -43,7 +45,11 @@ def parse(ref: str) -> tuple[str, str]:
     return repo, revision
 
 
-def token(env=None, secrets_client=None) -> str:
+class SecretClient(Protocol):
+    def get_secret_value(self, *, SecretId: str) -> Mapping[str, str]: ...
+
+
+def token(env: Mapping[str, str] | None = None, secrets_client: SecretClient | None = None) -> str:
     """The Hugging Face token, or "" when there is none. `HF_TOKEN` in the environment wins (Modal and GCP inject it as a secret); else, on AWS,
     the secret named by `HF_TOKEN_SECRET_ID` is read from Secrets Manager with the job's own role: SageMaker's `Environment` is shown in
     plain by DescribeTrainingJob, so the token itself is never put there. The only function that reads either; never logged."""
@@ -67,13 +73,16 @@ def token(env=None, secrets_client=None) -> str:
     return value
 
 
-def https_fetch(repo: str, revision: str, path: str, dest) -> None:
+Fetch = Callable[[str, str, str, Path], None]
+
+
+def https_fetch(repo: str, revision: str, path: str, dest: str | Path) -> None:
     """Download one file of a dataset repo at a revision. The token goes in a header and nowhere else."""
     url = "https://huggingface.co/datasets/%s/resolve/%s/%s" % (repo, urllib.parse.quote(revision, safe=""), path)
     request = urllib.request.Request(url)
     token_value = token()
     if token_value:
-        request.add_header("Authorization", "Bearer " + token_value)
+        request.add_unredirected_header("Authorization", "Bearer " + token_value)
     Path(dest).parent.mkdir(parents=True, exist_ok=True)
     try:
         with urllib.request.urlopen(request, timeout=120) as response, open(dest, "wb") as out:  # noqa: S310 - https, fixed host
@@ -85,11 +94,11 @@ def https_fetch(repo: str, revision: str, path: str, dest) -> None:
                                                                  "" if token_value else " (no %s or %s is set)" % (TOKEN_ENV, SECRET_ENV))) from None
 
 
-def local_fetch(root):
+def local_fetch(root: str | Path) -> Fetch:
     """A `fetch` over a directory in the repo's layout: the same code path, offline."""
     root = Path(root)
 
-    def fetch(repo, revision, path, dest):
+    def fetch(repo: str, revision: str, path: str, dest: Path) -> None:
         src = root / path
         if not src.is_file():
             raise OSError("no %s in %s" % (path, root))
@@ -115,7 +124,7 @@ def _verify_blake3(path: Path, expected: str | None) -> None:
         raise ConfigError("%s: blake3 mismatch (manifest %s, got %s)" % (path.name, expected, actual))
 
 
-def fetch_version(ref: str, dest, *, with_val: bool = True, fetch=https_fetch) -> dict:
+def fetch_version(ref: str, dest: str | Path, *, with_val: bool = True, fetch: Fetch = https_fetch) -> dict:
     """Fetch the manifest and the train (and val) file of the version `ref` names into `dest`.
 
     Returns `{"paths": {"train": Path, "val": Path}, "source": {...}}`; `source` is what the run record keeps: the repo, the revision, the
