@@ -199,7 +199,11 @@ catalog! {
     plain csv_choose_file = ("Choose statement file", "Choose statement file");
     plain csv_ofx_account = ("Choose an account", "Choose an account");
     plain csv_ofx_no_match = ("No account matches this statement. Choose where it goes.", "No account matches this statement. Choose where it goes.");
-    plain csv_ofx_statement = ("Statement", "Statement");
+    plain csv_ofx_many = ("This file has {count} accounts", "This file has {count} accounts");
+    plain csv_ofx_many_body = ("Choose which account these statement rows belong to.", "Choose which account these statement rows belong to.");
+    plain csv_ofx_bank = ("Bank account", "Bank account");
+    plain csv_ofx_card = ("Card", "Card");
+    plain csv_review_rows = ("Review rows", "Review rows");
     plain csv_start_title = ("Choose a statement file", "Choose a statement file");
     plain csv_start_heading = ("Import from a file", "Import from a file");
     plain csv_start_body = ("Choose a statement saved on this phone. CSV, OFX and QFX files are supported.", "Choose a statement saved on this phone. CSV, OFX and QFX files are supported.");

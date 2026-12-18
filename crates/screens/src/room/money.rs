@@ -618,8 +618,18 @@ impl AmountEdit {
     }
 }
 
-/// A statement as the file names it: the account's last four, then its currency.
-fn printed_account(index: usize, printed: &statement_ofx::OfxStatement) -> String {
+fn count_word(count: usize) -> String {
+    const WORDS: [&str; 8] = [
+        "two", "three", "four", "five", "six", "seven", "eight", "nine",
+    ];
+    count
+        .checked_sub(2)
+        .and_then(|at| WORDS.get(at))
+        .map_or_else(|| count.to_string(), |word| (*word).to_owned())
+}
+
+/// The last four characters of the account id a statement prints.
+fn printed_mask(printed: &statement_ofx::OfxStatement) -> Option<String> {
     let id: Vec<char> = printed
         .acct_id
         .as_deref()
@@ -627,17 +637,55 @@ fn printed_account(index: usize, printed: &statement_ofx::OfxStatement) -> Strin
         .chars()
         .filter(char::is_ascii_alphanumeric)
         .collect();
-    let name = if id.is_empty() {
-        (index + 1).to_string()
-    } else {
+    (!id.is_empty()).then(|| {
         format!(
             "····{}",
             id[id.len().saturating_sub(4)..].iter().collect::<String>()
         )
-    };
+    })
+}
+
+/// The mask and currency a statement prints, after what the member's account is called.
+fn printed_detail(printed: &statement_ofx::OfxStatement, type_word: Option<String>) -> String {
+    let facts = [type_word, printed_mask(printed)]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" ");
     match &printed.currency {
-        Some(currency) => format!("{name} · {currency}"),
-        None => name,
+        Some(currency) if facts.is_empty() => currency.clone(),
+        Some(currency) => format!("{facts} · {currency}"),
+        None => facts,
+    }
+}
+
+/// An account the file holds but the vault does not: what the statement prints and no name.
+fn printed_account(index: usize, printed: &statement_ofx::OfxStatement) -> String {
+    let kind = match printed.kind {
+        statement_ofx::AccountKind::Bank => words::csv_ofx_bank(EN),
+        statement_ofx::AccountKind::Card => words::csv_ofx_card(EN),
+    };
+    let detail = printed_detail(printed, None);
+    if detail.is_empty() {
+        format!("{kind} {}", index + 1)
+    } else {
+        format!("{kind}\n{detail}")
+    }
+}
+
+/// An account of the vault the file's statement belongs to: its name, then what the file prints.
+fn matched_account(
+    printed: &statement_ofx::OfxStatement,
+    account: &reads::AccountSummary,
+) -> String {
+    let detail = printed_detail(
+        printed,
+        AccountType::parse(&account.account_type).and_then(account_type_word),
+    );
+    if detail.is_empty() {
+        account.title.clone()
+    } else {
+        format!("{}\n{detail}", account.title)
     }
 }
 
@@ -4210,14 +4258,10 @@ impl RoomScreen for CsvImportRoom {
             return Self::start_page(b);
         }
         let is_ofx = self.picked_kind == "ofx";
-        let mut ofx_choices = Vec::<(
-            usize,
-            statement_import::AccountRef,
-            statement_import::Statement,
-        )>::new();
         let mut statement = None;
         let mut parse_error = None;
-        let mut unmatched = Vec::<(usize, String)>::new();
+        // Each statement the file holds, with the member's account it belongs to when one does.
+        let mut printed = Vec::<(statement_ofx::OfxStatement, Option<String>)>::new();
 
         if has_input && is_ofx {
             match statement_ofx::read_ofx(&bytes) {
@@ -4249,57 +4293,39 @@ impl RoomScreen for CsvImportRoom {
                         }
                     })
                     .collect::<Vec<_>>();
-                    for (index, ofx_statement) in file.statements.iter().enumerate() {
-                        if let Ok(account) =
-                            statement_ofx::resolve_account(ofx_statement, &account_refs)
-                        {
-                            ofx_choices.push((
-                                index,
-                                account.clone(),
-                                ofx_statement.statement.clone(),
-                            ));
-                        }
+                    printed = file
+                        .statements
+                        .into_iter()
+                        .map(|found| {
+                            let account = statement_ofx::resolve_account(&found, &account_refs)
+                                .ok()
+                                .map(|account| account.account_id.clone());
+                            (found, account)
+                        })
+                        .collect();
+                    if printed.len() == 1 {
+                        self.ofx_statement = Some(0);
                     }
-                    if ofx_choices.is_empty() {
-                        if file.statements.len() == 1 {
-                            self.ofx_statement = Some(0);
-                        } else {
-                            unmatched = file
-                                .statements
-                                .iter()
-                                .enumerate()
-                                .map(|(index, printed)| (index, printed_account(index, printed)))
-                                .collect();
+                    if let Some((chosen, known)) =
+                        self.ofx_statement.and_then(|index| printed.get(index))
+                    {
+                        if let Some(known) = known {
+                            self.account_id.clone_from(known);
                         }
-                        let chosen = self
-                            .ofx_statement
-                            .and_then(|index| file.statements.get(index));
-                        let account = accounts
-                            .iter()
-                            .find(|account| self.account_picked && account.id == self.account_id);
-                        match (chosen, account) {
-                            (Some(printed), Some(account)) => {
-                                match statement_ofx::check_currency(printed, &account.currency) {
-                                    Ok(()) => statement = Some(printed.statement.clone()),
+                        let account = accounts.iter().find(|account| {
+                            (known.is_some() || self.account_picked)
+                                && account.id == self.account_id
+                        });
+                        match account {
+                            Some(account) => {
+                                currency.clone_from(&account.currency);
+                                match statement_ofx::check_currency(chosen, &account.currency) {
+                                    Ok(()) => statement = Some(chosen.statement.clone()),
                                     Err(refusal) => parse_error = Some(refusal.sentence()),
                                 }
                             }
-                            _ => parse_error = Some(words::csv_ofx_no_match(EN)),
+                            None => parse_error = Some(words::csv_ofx_no_match(EN)),
                         }
-                    } else if ofx_choices.len() == 1 {
-                        let (index, account, parsed) = ofx_choices[0].clone();
-                        self.ofx_statement = Some(index);
-                        self.account_id = account.account_id;
-                        currency.clone_from(&account.currency);
-                        statement = Some(parsed);
-                    } else if let Some(index) = self.ofx_statement
-                        && let Some((_, account, parsed)) = ofx_choices
-                            .iter()
-                            .find(|(candidate, _, _)| *candidate == index)
-                    {
-                        self.account_id.clone_from(&account.account_id);
-                        currency.clone_from(&account.currency);
-                        statement = Some(parsed.clone());
                     }
                 }
             }
@@ -4322,12 +4348,21 @@ impl RoomScreen for CsvImportRoom {
             .meta(&words::csv_file_kinds(EN))
             .into_block();
         let mut file_blocks = vec![file_row];
-        let show_account = !is_ofx || ofx_choices.len() <= 1;
+        let chosen_unknown = self
+            .ofx_statement
+            .and_then(|index| printed.get(index))
+            .is_some_and(|(_, known)| known.is_none());
+        let show_account = !is_ofx || printed.len() <= 1 || chosen_unknown;
         if show_account {
             let options = accounts
                 .iter()
                 .map(|account| {
-                    blocks::option(&account.id, &account.title, account.id == self.account_id)
+                    blocks::option(
+                        &account.id,
+                        &account.title,
+                        account.id == self.account_id
+                            && (self.account_picked || !chosen_unknown),
+                    )
                 })
                 .collect();
             file_blocks.push(blocks::choice_block(blocks::choice(
@@ -4340,55 +4375,6 @@ impl RoomScreen for CsvImportRoom {
                 "csv:account",
             )));
         }
-        if !unmatched.is_empty() {
-            let options = unmatched
-                .iter()
-                .map(|(index, label)| {
-                    blocks::option(
-                        &index.to_string(),
-                        label,
-                        self.ofx_statement == Some(*index),
-                    )
-                })
-                .collect();
-            file_blocks.push(blocks::choice_block(blocks::choice(
-                &mut b.sel,
-                "csv/ofx_statement",
-                &words::csv_ofx_statement(EN),
-                wire::RoomChoiceStyle::Menu,
-                false,
-                options,
-                "csv:ofx_statement",
-            )));
-        }
-        if is_ofx && ofx_choices.len() > 1 {
-            let options = ofx_choices
-                .iter()
-                .map(|(index, account, _)| {
-                    let title = accounts
-                        .iter()
-                        .find(|item| item.id == account.account_id)
-                        .map_or_else(
-                            || account.currency.clone(),
-                            |item| format!("{} · {}", item.title, account.currency),
-                        );
-                    blocks::option(
-                        &index.to_string(),
-                        &title,
-                        self.ofx_statement == Some(*index),
-                    )
-                })
-                .collect();
-            file_blocks.push(blocks::choice_block(blocks::choice(
-                &mut b.sel,
-                "csv/ofx_statement",
-                &words::csv_ofx_account(EN),
-                wire::RoomChoiceStyle::Menu,
-                false,
-                options,
-                "csv:ofx_statement",
-            )));
-        }
 
         blocks_out.push(
             blocks::section(&mut b.sel, "section/file", &words::csv_file_heading(EN))
@@ -4397,6 +4383,41 @@ impl RoomScreen for CsvImportRoom {
                 .style(wire::RoomSectionStyle::Card)
                 .into_block(),
         );
+        let choosing_statement = printed.len() > 1;
+        if choosing_statement {
+            let options = printed
+                .iter()
+                .enumerate()
+                .map(|(index, (found, known))| {
+                    let label = known
+                        .as_ref()
+                        .and_then(|id| accounts.iter().find(|account| account.id == *id))
+                        .map_or_else(
+                            || printed_account(index, found),
+                            |account| matched_account(found, account),
+                        );
+                    blocks::option(
+                        &index.to_string(),
+                        &label,
+                        self.ofx_statement == Some(index),
+                    )
+                })
+                .collect();
+            blocks_out.push(blocks::prose(&fill(
+                &words::csv_ofx_many(EN),
+                &[("count", &count_word(printed.len()))],
+            )));
+            blocks_out.push(blocks::prose(&words::csv_ofx_many_body(EN)));
+            blocks_out.push(blocks::choice_block(blocks::choice(
+                &mut b.sel,
+                "csv/ofx_statement",
+                &words::csv_ofx_account(EN),
+                wire::RoomChoiceStyle::Radio,
+                false,
+                options,
+                "csv:ofx_statement",
+            )));
+        }
 
         let mut form_fields = Vec::new();
         let mut show_remember_layout = false;
@@ -4539,8 +4560,6 @@ impl RoomScreen for CsvImportRoom {
                 can_import = false;
             }
             show_remember_layout = self.import_layout.is_some() && self.import_source == "csv";
-        } else if has_input && is_ofx && ofx_choices.len() > 1 && self.ofx_statement.is_none() {
-            blocks_out.push(blocks::prose(&words::csv_ofx_account(EN)));
         }
         if show_remember_layout {
             form_fields.push(
@@ -4558,7 +4577,9 @@ impl RoomScreen for CsvImportRoom {
         let save = Save::Explicit(form::explicit(
             &mut b.sel,
             Explicit {
-                save_label: &if self.import_rows.is_empty() || !can_import {
+                save_label: &if choosing_statement && self.ofx_statement.is_none() {
+                    words::csv_review_rows(EN)
+                } else if self.import_rows.is_empty() || !can_import {
                     words::csv_import(EN)
                 } else if new_row_count == 0 {
                     words::csv_check_for_changes(EN)
