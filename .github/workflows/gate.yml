@@ -89,6 +89,11 @@ jobs:
       - uses: ./.github/actions/gate-tools
       - name: Pre-commit hygiene over tracked files
         run: sh .githooks/pre-commit --all
+      - name: Check evaluator tools and mockup viewer offline
+        run: |
+          python3 -B -X warn_default_encoding -W error::EncodingWarning -m unittest discover -s crates/assist-eval
+          python3 -B -X warn_default_encoding -W error::EncodingWarning -m unittest discover -s crates/assist-eval/kaggle
+          node --test design/mockups/viewer.test.mjs
       - run: cargo xtask gate --profile pr
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: failure()

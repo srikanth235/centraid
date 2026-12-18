@@ -1235,6 +1235,47 @@ mod tests {
     }
 
     #[test]
+    fn pre_commit_checks_literal_paths_in_staged_and_tracked_files() {
+        let repo = tempfile::tempdir().expect("fixture");
+        let run = |program: &str, args: &[&str]| {
+            Command::new(program)
+                .args(args)
+                .current_dir(repo.path())
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .env_remove("GIT_INDEX_FILE")
+                .output()
+                .expect("run fixture command")
+        };
+        assert!(run("git", &["init", "-q"]).status.success());
+        let hook = concat!(env!("CARGO_MANIFEST_DIR"), "/../../.githooks/pre-commit");
+        for (name, allowed) in [
+            ("-test.txt", true),
+            ("two words.txt", true),
+            ("日.txt", true),
+            ("日.swp", false),
+        ] {
+            std::fs::write(repo.path().join(name), "fixture").expect("file");
+            assert!(run("git", &["add", "-f", "--", name]).status.success());
+            for args in [&[hook][..], &[hook, "--all"][..]] {
+                let result = run("sh", args);
+                let stderr = String::from_utf8_lossy(&result.stderr);
+                assert_eq!(
+                    result.status.success(),
+                    allowed,
+                    "{name} {args:?}: {stderr}"
+                );
+                if !allowed {
+                    assert!(
+                        stderr.contains(&format!("editor or OS junk refused: {name}")),
+                        "{stderr}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn pre_commit_reports_a_scanner_failure_instead_of_treating_it_as_no_match() {
         let fixture = tempfile::tempdir().expect("fixture");
         let root = fixture.path().join("repo");
@@ -1249,7 +1290,7 @@ mod tests {
         .expect("copy hook");
         std::fs::write(
             bin.join("git"),
-            "#!/bin/sh\ncase \"$1 $2\" in\n  'rev-parse --show-toplevel') printf '%s\\n' \"$HOOK_ROOT\" ;;\n  'diff --cached') printf 'content.txt\\n' ;;\n  *) exit 2 ;;\nesac\n",
+            "#!/bin/sh\ncase \"$1 $2\" in\n  'rev-parse --show-toplevel') printf '%s\\n' \"$HOOK_ROOT\" ;;\n  'diff --cached') printf 'content.txt\\000' ;;\n  *) exit 2 ;;\nesac\n",
         )
         .expect("fake git");
         std::fs::write(bin.join("grep"), "#!/bin/sh\nexit 2\n").expect("failing grep");

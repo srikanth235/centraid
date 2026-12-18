@@ -170,7 +170,7 @@
     return data.pages;
   }
 
-  loadPages().then(loaded => {
+  return loadPages().then(loaded => {
     pages = loaded;
     for (const p of pages) p.groups.forEach((g, index) => {
       groups.push(Object.assign(g, { page: p, index }));

@@ -5,6 +5,12 @@ import XCTest
 @testable import CentraidApp
 
 final class SecretReadTests: XCTestCase {
+    @MainActor
+    func testKeychainWorkRunsOffTheMainThread() async {
+        let onMainThread = await SecretStores.serialized { Thread.isMainThread }
+        XCTAssertFalse(onMainThread)
+    }
+
     func testListingDistinguishesMissingLockedAndDamagedItems() {
         func list(_ status: OSStatus, _ items: [[String: Any]]? = nil) -> Centraid_Core_V1_SecretAnswer {
             SecretStores.answerForList(status: status, items: items, strip: "device.", prefix: "")
@@ -12,6 +18,7 @@ final class SecretReadTests: XCTestCase {
         XCTAssertTrue(list(errSecItemNotFound).ok)
         XCTAssertFalse(list(errSecInteractionNotAllowed).ok)
         XCTAssertFalse(list(errSecAuthFailed).ok)
+        XCTAssertFalse(list(errSecUserCanceled).ok)
         XCTAssertFalse(list(errSecSuccess).ok)
         let item: [String: Any] = [kSecAttrAccount as String: "device.key", kSecValueData as String: Data("value".utf8)]
         XCTAssertEqual(list(errSecSuccess, [item]).entries.first?.key, "key")
