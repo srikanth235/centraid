@@ -312,6 +312,12 @@ enum NoteMarkdownFormat {
 
 extension NSAttributedString.Key {
     static let centraidChipFill = NSAttributedString.Key("centraid.chipFill")
+    static let centraidChipGlyph = NSAttributedString.Key("centraid.chipGlyph")
+}
+
+enum NoteChipGlyph {
+    static let size: CGFloat = 16
+    static let room: CGFloat = 22
 }
 
 /// Draws the rounded pill behind each run carrying `centraidChipFill`, as the boards draw a mention.
@@ -324,14 +330,30 @@ final class NoteChipLayoutManager: NSLayoutManager {
             guard let fill = value as? UIColor else { return }
             let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             guard let container = textContainer(forGlyphAt: glyphs.location, effectiveRange: nil) else { return }
+            let glyph = storage.attribute(.centraidChipGlyph, at: range.location, effectiveRange: nil) as? UIImage
+            var first = true
             enumerateEnclosingRects(
                 forGlyphRange: glyphs,
                 withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0),
                 in: container
             ) { rect, _ in
-                let pill = rect.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: -4, dy: -1)
+                var pill = rect.offsetBy(dx: origin.x, dy: origin.y).insetBy(dx: -4, dy: -1)
+                let lead = first && glyph != nil
+                if lead {
+                    pill.origin.x -= NoteChipGlyph.room
+                    pill.size.width += NoteChipGlyph.room
+                }
+                first = false
                 fill.setFill()
                 UIBezierPath(roundedRect: pill, cornerRadius: min(10, pill.height / 2)).fill()
+                if lead, let glyph {
+                    glyph.draw(in: CGRect(
+                        x: pill.minX + 6,
+                        y: pill.midY - NoteChipGlyph.size / 2,
+                        width: NoteChipGlyph.size,
+                        height: NoteChipGlyph.size
+                    ))
+                }
             }
         }
     }
@@ -433,8 +455,22 @@ struct NoteBodyTextEditor: UIViewRepresentable {
             if title.hasPrefix("[["), title.hasSuffix("]]") { title = String(title.dropFirst(2).dropLast(2)) }
             let pill = chipColors(for: chipStyles[title], default: mentionInk)
             storage.addAttribute(.foregroundColor, value: pill.text, range: range)
-            storage.addAttribute(.centraidChipFill, value: pill.fill, range: range)
             if let font = face(600) { storage.addAttribute(.font, value: font, range: range) }
+            let bracketed = spoken.substring(with: range).hasPrefix("[[") && range.length > 4
+            let prefixHidden = bracketed && plan.hidden.contains {
+                NSIntersectionRange($0, NSRange(location: range.location, length: 2)).length == 2
+            }
+            let style = chipStyles[title]
+            let glyphKey = style.flatMap { $0.kind == .mention ? "User" : CentraidCatalog.byID[$0.hueKey]?.iconKey }
+            if prefixHidden, style?.kind != .missing, style?.kind != .trashed, let glyphKey,
+               let image = chipGlyphImage(glyphKey, tint: pill.text) {
+                let inner = NSRange(location: range.location + 2, length: range.length - 4)
+                storage.addAttribute(.centraidChipFill, value: pill.fill, range: inner)
+                storage.addAttribute(.centraidChipGlyph, value: image, range: inner)
+                storage.addAttribute(.kern, value: NoteChipGlyph.room, range: NSRange(location: range.location + 1, length: 1))
+            } else {
+                storage.addAttribute(.centraidChipFill, value: pill.fill, range: range)
+            }
         }
         for range in plan.bold.map(clip) {
             if let font = face(600) { storage.addAttribute(.font, value: font, range: range) }
@@ -474,6 +510,12 @@ struct NoteBodyTextEditor: UIViewRepresentable {
         view.typingAttributes[.foregroundColor] = ink
         if let font = view.font { view.typingAttributes[.font] = font }
         coordinator.placeBoxes(plan.checks, in: view)
+    }
+
+    private func chipGlyphImage(_ key: String, tint: UIColor) -> UIImage? {
+        let renderer = ImageRenderer(content: CentraidIconView(iconKey: key, tint: Color(tint), size: NoteChipGlyph.size))
+        renderer.scale = UITraitCollection.current.displayScale
+        return renderer.uiImage
     }
 
     private func chipColors(for style: NoteChipStyle?, default mention: UIColor) -> (text: UIColor, fill: UIColor) {

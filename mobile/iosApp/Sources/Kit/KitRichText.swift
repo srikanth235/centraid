@@ -236,6 +236,7 @@ private struct FlowLead: LayoutValueKey {
 private struct RichFlowLayout: Layout {
     var gap: CGFloat
     var rowSpacing: CGFloat
+    var rightToLeft: Bool
 
     private func arrange(_ subviews: Subviews, width: CGFloat) -> (points: [CGPoint], size: CGSize) {
         var points = [CGPoint](repeating: .zero, count: subviews.count)
@@ -252,8 +253,9 @@ private struct RichFlowLayout: Layout {
             row.removeAll()
         }
         for (index, subview) in subviews.enumerated() {
-            let size = subview.sizeThatFits(.unspecified)
-            let baseline = subview.dimensions(in: .unspecified)[VerticalAlignment.firstTextBaseline]
+            let bound = ProposedViewSize(width: width.isFinite ? width : nil, height: nil)
+            let size = subview.sizeThatFits(bound)
+            let baseline = subview.dimensions(in: bound)[VerticalAlignment.firstTextBaseline]
             var before = row.isEmpty || !subview[FlowLead.self] ? 0 : gap
             if !row.isEmpty, x + before + size.width > width {
                 flush()
@@ -277,10 +279,12 @@ private struct RichFlowLayout: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let result = arrange(subviews, width: bounds.width)
         for (index, subview) in subviews.enumerated() {
-            subview.place(
-                at: CGPoint(x: bounds.minX + result.points[index].x, y: bounds.minY + result.points[index].y),
-                proposal: .unspecified
-            )
+            let bound = ProposedViewSize(width: bounds.width, height: nil)
+            let size = subview.sizeThatFits(bound)
+            let x = rightToLeft
+                ? bounds.maxX - result.points[index].x - size.width
+                : bounds.minX + result.points[index].x
+            subview.place(at: CGPoint(x: x, y: bounds.minY + result.points[index].y), proposal: ProposedViewSize(size))
         }
     }
 }
@@ -290,8 +294,17 @@ private struct RichChipFlow: View {
     let strong: Bool
     let onTap: (String) -> Void
 
-    @ScaledMetric(relativeTo: .body) private var gap: CGFloat = 3.4
+    @Environment(\.layoutDirection) private var layoutDirection
     @ScaledMetric(relativeTo: .body) private var rowSpacing: CGFloat = 4
+
+    private var gap: CGFloat {
+        let base = UIFont(name: centraidTypeFaces["sans"]?[400] ?? "InstrumentSans-Book", size: CentraidScale.rowSize)
+            ?? UIFont.preferredFont(forTextStyle: .body)
+        let font = UIFontMetrics(forTextStyle: .body).scaledFont(for: base)
+        return (" " as NSString).size(withAttributes: [.font: font]).width
+    }
+
+    private var spoken: String { spans.map(\.text).joined() }
 
     private struct Item {
         var span: Centraid_Core_V1_RoomRichSpan
@@ -323,7 +336,7 @@ private struct RichChipFlow: View {
     }
 
     var body: some View {
-        RichFlowLayout(gap: gap, rowSpacing: rowSpacing) {
+        let flow = RichFlowLayout(gap: gap, rowSpacing: rowSpacing, rightToLeft: layoutDirection == .rightToLeft) {
             ForEach(Array(items.enumerated()), id: \.offset) { _, item in
                 Group {
                     if item.chip {
@@ -332,10 +345,15 @@ private struct RichChipFlow: View {
                         Text(KitRichText.attributed([item.span], strong: strong))
                     }
                 }
-                .fixedSize()
                 .layoutValue(key: FlowLead.self, value: item.lead)
             }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken)
+        return spans.filter { KitRichText.isChip($0.kind) && !$0.selectorID.isEmpty }
+            .reduce(AnyView(flow)) { view, span in
+                AnyView(view.accessibilityAction(named: Text(span.text)) { onTap(span.selectorID) })
+            }
     }
 
     @ViewBuilder
@@ -357,7 +375,7 @@ private struct RichChipFlow: View {
             if let glyph, span.kind != .missing, span.kind != .trashed {
                 CentraidIconView(iconKey: glyph, tint: ink, size: 16)
             }
-            Text(span.text).font(face).foregroundStyle(ink)
+            Text(span.text).font(face).foregroundStyle(ink).lineLimit(1).truncationMode(.tail)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 1)

@@ -13,6 +13,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -318,9 +320,11 @@ private fun CalendarDayView(
     val timedItems = activeDay.items.filter { !it.all_day }
     val (startHour, endHour) = computeHourWindow(listOf(activeDay), grid.now_minute)
 
+    val pageScrolls = rememberLargestText()
     Column(
         Modifier
             .fillMaxWidth()
+            .then(if (pageScrolls) Modifier.verticalScroll(rememberScrollState()) else Modifier)
             .testTag("calendar-view-day"),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -386,17 +390,27 @@ private fun CalendarDayView(
                     .testTag("calendar-overdue-group"),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                KitText(
-                    grid.overdue_label,
-                    KitType.Group,
-                    StateColor.Red.text,
+                Row(
                     Modifier
-                        .semantics { heading() }
+                        .fillMaxWidth()
+                        .heightIn(min = KitGeometry.ROW_MIN)
                         .then(
                             if (grid.overdue_selector_id.isEmpty()) Modifier
                             else Modifier.clickable { onTap(grid.overdue_selector_id) }.testTag(grid.overdue_selector_id),
-                        ),
-                )
+                        )
+                        .semantics(mergeDescendants = true) { heading() },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        grid.overdue_label,
+                        style = kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.SemiBold),
+                        color = Surface.meta,
+                        modifier = Modifier.weight(1f),
+                    )
+                    KitText(grid.overdue.size.toString(), KitType.Meta, Surface.meta)
+                    CentraidIcon("ChevronRight", tint = Surface.meta, size = 14.dp)
+                }
                 grid.overdue.forEachIndexed { idx, item ->
                     CalendarItemRow(item = item, onTap = onTap)
                     if (idx < grid.overdue.lastIndex) RoomHairline()
@@ -404,16 +418,25 @@ private fun CalendarDayView(
             }
         }
 
-        FillScroll {
-            CalendarSingleDayTimeGrid(
-                day = activeDay,
-                timedItems = timedItems,
-                startHour = startHour,
-                endHour = endHour,
-                nowMinute = if (activeDay.today) grid.now_minute else null,
-                onTap = onTap,
-                onCreateAt = onCreateAt,
-            )
+        if (pageScrolls) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER)) {
+                timedItems.sortedBy { it.start_minute }.forEachIndexed { idx, item ->
+                    CalendarItemRow(item = item, onTap = onTap)
+                    if (idx < timedItems.lastIndex) RoomHairline()
+                }
+            }
+        } else {
+            FillScroll {
+                CalendarSingleDayTimeGrid(
+                    day = activeDay,
+                    timedItems = timedItems,
+                    startHour = startHour,
+                    endHour = endHour,
+                    nowMinute = if (activeDay.today) grid.now_minute else null,
+                    onTap = onTap,
+                    onCreateAt = onCreateAt,
+                )
+            }
         }
     }
 }
@@ -1279,8 +1302,9 @@ private fun CalendarNowLine(modifier: Modifier = Modifier, minute: Int? = null) 
             val hours = minute / 60
             val twentyFourHour = android.text.format.DateFormat.is24HourFormat(LocalContext.current)
             val shown = if (twentyFourHour) hours else (hours + 11) % 12 + 1
+            val half = if (twentyFourHour) "" else " " + java.text.DateFormatSymbols.getInstance().amPmStrings[if (hours % 24 < 12) 0 else 1]
             KitText(
-                (if (twentyFourHour) "%02d:%02d" else "%d:%02d").format(shown, minute % 60),
+                (if (twentyFourHour) "%02d:%02d" else "%d:%02d").format(shown, minute % 60) + half,
                 KitType.Badge,
                 ink.onFill,
                 Modifier.clip(CircleShape).background(ink.fill).padding(horizontal = 6.dp),
