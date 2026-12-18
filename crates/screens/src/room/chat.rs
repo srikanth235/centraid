@@ -1387,7 +1387,6 @@ impl RoomScreen for ThreadRenameForm {
             "",
             THREAD_TITLE_MAX_CHARS,
         )
-        .focused()
         .build();
         let dirty = b.ui.fields.value("title").unwrap_or("") != self.original;
         let save = form::explicit(
@@ -1581,7 +1580,6 @@ impl RoomScreen for ConceptRenameForm {
             "",
             40,
         )
-        .focused()
         .build();
         let dirty = b.ui.fields.value("name").unwrap_or("") != self.original;
         let save = form::explicit(

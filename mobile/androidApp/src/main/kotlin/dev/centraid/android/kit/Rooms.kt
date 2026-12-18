@@ -553,6 +553,7 @@ public fun SheetRoom(
         sheetState = sheetState,
         sheetGesturesEnabled = swipeable,
         containerColor = Surface.sheet,
+        scrimColor = sheetScrim,
         properties = ModalBottomSheetProperties(
             securePolicy = if (secure) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit,
             shouldDismissOnBackPress = swipeable,

@@ -32,13 +32,20 @@ import centraid.core.v1.RoomConfirm
 import centraid.core.v1.RoomConfirmClass
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.Arrangement
+import dev.centraid.android.theme.centraidDark
 
 /**
- * THE CONFIRM (K5): a [SheetRoom] carrying the machine's finished `Confirm` —
- * the title names the noun, the body is the one full sentence design/wording.md § Wording
- * allows a destructive confirm, and the one act is the primary. Destructive
- * is the outlined `net` button. Dismissing is the grabber, the scrim or
- * [cancelLabel]; each sends [onDismiss].
+ * The scrim behind a sheet or a menu, as the boards draw it (`scrim-soft`): a light wash in light,
+ * half black in dark.
+ */
+internal val sheetScrim: Color
+    @Composable get() = Color.Black.copy(alpha = if (centraidDark()) 0.5f else 0.12f)
+
+/**
+ * THE CONFIRM (K5): a [SheetRoom] carrying the machine's finished `Confirm`. The title names the
+ * noun, the body is the one full sentence design/wording.md allows a destructive confirm, and the
+ * one act is the primary. Dismissing is the grabber, the scrim or [cancelLabel]; each sends [onDismiss].
  */
 @Composable
 public fun ConfirmSheet(
@@ -48,34 +55,20 @@ public fun ConfirmSheet(
     cancelLabel: String = KitWords.CANCEL,
     confirmTag: String = "confirm-primary",
 ) {
-    SheetRoom(
-        title = confirm.title,
-        onDismiss = onDismiss,
-        primary = SheetPrimary(
-            label = confirm.confirm_label,
+    SheetRoom(title = "", onDismiss = onDismiss) {
+        ConfirmBody(
+            title = confirm.title,
+            warning = confirm.warning,
+            body = confirm.body,
+            confirmLabel = confirm.confirm_label,
+            confirmTag = confirmTag,
+            cancelLabel = cancelLabel,
+            cancelTag = "confirm-cancel",
             destructive = confirm.destructive,
-            testTag = confirmTag,
-            onPress = onConfirm,
-        ),
-        // THE WAY OUT IS A TEXT KEY UNDER THE VERB (the Trash and Cancel-event boards): bold page
-        // ink, no outline, the same 50 tall.
-        outlines = listOf(
-            SheetOutline(label = cancelLabel, testTag = "confirm-cancel", link = true, onPress = onDismiss),
-        ),
-    ) {
-        // R4 (#1209): one amber line above the body, for a photograph no backup device holds
-        // whole. The member can still delete; nothing else about the confirm changes.
-        if (confirm.warning.isNotEmpty()) {
-            ConfirmWarning(confirm.warning, Modifier.padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp))
-        }
-        if (confirm.body.isNotEmpty()) {
-            Text(
-                confirm.body,
-                style = kitTextStyle(KitType.Row),
-                color = Surface.body,
-                modifier = Modifier.padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp),
-            )
-        }
+            sideBySide = false,
+            onConfirm = onConfirm,
+            onCancel = onDismiss,
+        )
     }
 }
 
@@ -87,33 +80,69 @@ internal fun ConfirmSheet(
     modifier: Modifier = Modifier,
     showTitle: Boolean = true,
 ) {
+    ConfirmBody(
+        title = if (showTitle) confirm.title else "",
+        warning = confirm.warning,
+        body = confirm.body,
+        confirmLabel = confirm.confirm_label,
+        confirmTag = confirm.confirm_selector_id.ifEmpty { "confirm-primary" },
+        cancelLabel = confirm.cancel_label,
+        cancelTag = confirm.cancel_selector_id.ifEmpty { "confirm-cancel" },
+        destructive = confirm.class_ != RoomConfirmClass.ROOM_CONFIRM_CLASS_UNSPECIFIED,
+        sideBySide = confirm.class_ == RoomConfirmClass.ROOM_CONFIRM_CLASS_FILLED,
+        onConfirm = { onTap(confirm.confirm_selector_id) },
+        onCancel = { onTap(confirm.cancel_selector_id) },
+        modifier = modifier,
+    )
+}
+
+/**
+ * THE ONE CONFIRM LAYOUT: the title (Section), the amber line for a photograph no backup device holds
+ * whole (R4, #1209), the sentence, then the verb with its way out under it: outlined red when it destroys,
+ * ink when it does not, and Cancel a bold word with no outline. A filled-red verb puts Cancel beside
+ * it, each half the width (CalendarStopPhone, PeopleStopContacts).
+ */
+@Composable
+private fun ConfirmBody(
+    title: String,
+    warning: String,
+    body: String,
+    confirmLabel: String,
+    confirmTag: String,
+    cancelLabel: String,
+    cancelTag: String,
+    destructive: Boolean,
+    sideBySide: Boolean,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     Column(
-        modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp),
-        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
+        modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER).testTag("block-confirm"),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        if (showTitle && confirm.title.isNotEmpty()) {
-            KitText(confirm.title, KitType.Section, Surface.ink, Modifier.semantics { heading() })
-        }
-        if (confirm.warning.isNotEmpty()) ConfirmWarning(confirm.warning)
-        if (confirm.body.isNotEmpty()) KitText(confirm.body, KitType.Row, Surface.body)
-        if (confirm.class_ == RoomConfirmClass.ROOM_CONFIRM_CLASS_FILLED) {
-            Row(
-                Modifier.fillMaxWidth().padding(top = 6.dp),
-                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
-            ) {
-                ConfirmKey(confirm.cancel_label, confirm.cancel_selector_id, "confirm-cancel", Surface.fill, Surface.ink, Modifier.weight(1f), onTap)
-                ConfirmKey(confirm.confirm_label, confirm.confirm_selector_id, "confirm-primary", StateColor.Red.text, Surface.page, Modifier.weight(1f), onTap)
+        if (title.isNotEmpty()) KitText(title, KitType.Section, Surface.ink, Modifier.semantics { heading() })
+        if (warning.isNotEmpty()) ConfirmWarning(warning)
+        if (body.isNotEmpty()) KitText(body, KitType.Row, Surface.body)
+        if (sideBySide) {
+            ChoiceRow(Modifier.padding(top = 10.dp)) {
+                OutlineButton(cancelLabel, Modifier.weight(1f), testTag = cancelTag, onPress = onCancel)
+                FilledDestructiveKey(confirmLabel, confirmTag, Modifier.weight(1f), onConfirm)
             }
         } else {
-            ChoiceStack(Modifier.padding(top = 6.dp)) {
-                InkButton(
-                    label = confirm.confirm_label,
-                    destructive = confirm.class_ != RoomConfirmClass.ROOM_CONFIRM_CLASS_UNSPECIFIED,
-                    testTag = confirm.confirm_selector_id.ifEmpty { "confirm-primary" },
-                    onPress = { onTap(confirm.confirm_selector_id) },
-                )
-                if (confirm.cancel_label.isNotEmpty()) {
-                    ConfirmKey(confirm.cancel_label, confirm.cancel_selector_id, "confirm-cancel", Color.Transparent, Surface.ink, Modifier.fillMaxWidth(), onTap)
+            ChoiceStack(Modifier.padding(top = 10.dp)) {
+                InkButton(label = confirmLabel, destructive = destructive, testTag = confirmTag, onPress = onConfirm)
+                if (cancelLabel.isNotEmpty()) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 50.dp)
+                            .clickable(role = Role.Button, onClick = onCancel)
+                            .testTag(cancelTag),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        KitText(cancelLabel, KitType.Key, Surface.ink)
+                    }
                 }
             }
         }
@@ -129,7 +158,7 @@ private fun ConfirmWarning(text: String, modifier: Modifier = Modifier) {
             .background(StateColor.Amber.text.copy(alpha = 0.12f))
             .padding(12.dp)
             .testTag("confirm-warning"),
-        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         CentraidIcon("AlertCircle", StateColor.Amber.text, size = 18.dp)
         KitText(text, KitType.Row, StateColor.Amber.text, Modifier.weight(1f))
@@ -137,26 +166,18 @@ private fun ConfirmWarning(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun ConfirmKey(
-    label: String,
-    selectorId: String,
-    fallbackTag: String,
-    fill: Color,
-    ink: Color,
-    modifier: Modifier,
-    onTap: (String) -> Unit,
-) {
+private fun FilledDestructiveKey(label: String, testTag: String, modifier: Modifier, onPress: () -> Unit) {
     Box(
         modifier
             .heightIn(min = KitGeometry.ROW_MIN)
             .clip(RoundedCornerShape(percent = 50))
-            .background(fill)
-            .clickable { onTap(selectorId) }
-            .testTag(selectorId.ifEmpty { fallbackTag })
-            .semantics { role = Role.Button },
+            .background(StateColor.Red.fill)
+            .clickable(role = Role.Button, onClick = onPress)
+            .padding(horizontal = 6.dp, vertical = 13.dp)
+            .testTag(testTag),
         contentAlignment = Alignment.Center,
     ) {
-        KitText(label, KitType.Key, ink)
+        KitText(label, KitType.Key, Color.White)
     }
 }
 
@@ -230,7 +251,7 @@ public fun SheetRow(
             if (chevron) CentraidIcon(iconKey = "ChevronRight", tint = Surface.meta, size = 16.dp)
         }
         if (divider) {
-            Spacer(Modifier.padding(start = if (iconKey != null || dot != null) KitGeometry.GUTTER + 44.dp else KitGeometry.GUTTER).fillMaxWidth().height(KitGeometry.HAIRLINE).background(line))
+            Spacer(Modifier.padding(horizontal = KitGeometry.GUTTER).fillMaxWidth().height(KitGeometry.HAIRLINE).background(line))
         }
     }
 }

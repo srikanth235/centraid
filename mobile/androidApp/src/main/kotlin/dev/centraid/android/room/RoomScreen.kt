@@ -94,6 +94,7 @@ import centraid.core.v1.RoomCalendarView
 import centraid.core.v1.RoomCanvasEvent
 import centraid.core.v1.RoomChange
 import centraid.core.v1.RoomFilterMenu
+import centraid.core.v1.RoomExplicitSave
 import centraid.core.v1.RoomHeader
 import centraid.core.v1.RoomKey
 import centraid.core.v1.RoomKeyRole
@@ -139,6 +140,7 @@ import dev.centraid.android.kit.rememberHighTextContrast
 import dev.centraid.android.kit.RowSkeleton
 import dev.centraid.android.kit.SecureWindow
 import dev.centraid.android.kit.SheetRoom
+import dev.centraid.android.kit.sheetScrim
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.rememberUpdatedState
@@ -356,6 +358,7 @@ private fun RoomStandardLayout(
         LocalPhotoScrollDate provides photoDate,
         LocalOverMedia provides photoLibrary,
         LocalLockupTurn provides { pull.degrees },
+        LocalOnPlainPage provides roomOnPlainPage(room),
     ) {
     Column(
         modifier
@@ -461,10 +464,12 @@ private fun RoomStandardLayout(
                                         after?.let { RoomFactsBlock(it, onTap) }
                                     }
                                 }
+                            } else if (row != null && row.box_hue.isNotEmpty()) {
+                                RoomRowBlock(row, onTap, hairline = false)
                             } else if (row != null) {
                                 // Neighbouring loose rows read as one grouped card.
-                                val first = readyBlocks.getOrNull(index - 1)?.row == null
-                                val last = readyBlocks.getOrNull(index + 1)?.row == null
+                                val first = readyBlocks.getOrNull(index - 1)?.row.let { it == null || it.box_hue.isNotEmpty() }
+                                val last = readyBlocks.getOrNull(index + 1)?.row.let { it == null || it.box_hue.isNotEmpty() }
                                 GroupedRow(
                                     first = first,
                                     last = last,
@@ -677,6 +682,7 @@ internal fun RoomSheetModal(
         onDismissRequest = { if (dismissSelector.isNotEmpty()) onTap(dismissSelector) else onDismissed() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = Surface.sheet,
+        scrimColor = sheetScrim,
         properties = ModalBottomSheetProperties(
             securePolicy = if (room.secure) SecureFlagPolicy.SecureOn else SecureFlagPolicy.Inherit,
         ),
@@ -737,18 +743,23 @@ internal fun RoomSheetBody(
         val selfTitled = blocks.any { it.confirm?.title?.isNotEmpty() == true } || blocks.firstOrNull()?.hero != null
         val title = if (selfTitled) "" else room.header_?.title.orEmpty()
         val sheetSave = explicitSaveOf(room.ready?.blocks.orEmpty())
+        val dismissSelector = room.header_?.back?.selector_id.orEmpty()
         if (sheetSave != null) {
-            RoomSheetHeader(title, sheetSave, room.header_?.back?.selector_id.orEmpty(), onTap)
+            RoomSheetHeader(title, sheetSave, dismissSelector, onTap)
+        } else if (title.isNotEmpty() && dismissSelector.isNotEmpty()) {
+            RoomSheetHeader(
+                title,
+                RoomExplicitSave(cancel_selector_id = dismissSelector, cancel_label = room.header_?.back?.label.orEmpty()),
+                dismissSelector,
+                onTap,
+            )
         } else if (title.isNotEmpty()) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                KitText(title, KitType.Section, Surface.ink, Modifier.weight(1f).padding(vertical = 8.dp).semantics { heading() })
-                room.header_?.back?.selector_id?.takeIf(String::isNotEmpty)?.let { close ->
-                    IconKey("X", KitWords.DISMISS, close) { onTap(close) }
-                }
-            }
+            KitText(
+                title,
+                KitType.Section,
+                Surface.ink,
+                Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER, vertical = 8.dp).semantics { heading() },
+            )
         }
         val scroll = if (blocks.any { it.photo_grid != null || fillsPage(it) }) Modifier else Modifier.verticalScroll(rememberScrollState())
         Column(

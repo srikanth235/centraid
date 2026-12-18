@@ -2947,8 +2947,7 @@ impl RoomScreen for NewAlbumForm {
             "",
             MAX_NAME_CHARS,
         )
-        .required()
-        .focused();
+        .required();
         if let Some(err) = &self.error {
             field = field.error(err);
         }
@@ -3783,8 +3782,7 @@ impl RoomScreen for NewPlaceForm {
             "",
             MAX_NAME_CHARS,
         )
-        .required()
-        .focused();
+        .required();
         if let Some(err) = &self.error {
             name_field = name_field.error(err);
         }
@@ -3898,8 +3896,7 @@ impl RoomScreen for RenamePlaceForm {
             "",
             MAX_NAME_CHARS,
         )
-        .required()
-        .focused();
+        .required();
         if let Some(err) = &self.error {
             field = field.error(err);
         }

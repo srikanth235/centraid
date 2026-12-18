@@ -700,6 +700,7 @@ struct RoomSectionBlock: View {
     private var allRows: Bool {
         !section.blocks.isEmpty && section.blocks.allSatisfy {
             if case .row? = $0.kind { return true }
+            if case .tags? = $0.kind { return true }
             if case .form(let form)? = $0.kind { return form.fields.first?.infoSelectorID.isEmpty == false }
             return false
         }
@@ -1015,6 +1016,34 @@ struct RoomRowBlock: View {
         }
     }
 
+    /// The meta parts on one line joined by a dot, or one part to a line when they do not fit, so no
+    /// line ends in a stranded dot.
+    private func metaLine(_ metaText: String) -> some View {
+        let plain = metaText.components(separatedBy: " · ").filter { !$0.isEmpty }
+        let inkOfPlain = row.metaTone == .alert ? StateColor.red.text : Surface.body
+        func part(_ text: String, accent: Bool) -> Text {
+            Text(accent ? AttributedString(text) : personTinted(text))
+                .foregroundColor(accent ? Surface.ink : inkOfPlain)
+        }
+        let parts = plain.map { ($0, false) } + (row.metaAccent.isEmpty ? [] : [(row.metaAccent, true)])
+        let joined = parts.enumerated().reduce(Text("")) { acc, item in
+            acc + (item.offset == 0 ? Text("") : Text(" · ").foregroundColor(inkOfPlain)) + part(item.element.0, accent: item.element.1)
+        }
+        return ViewThatFits(in: .horizontal) {
+            joined
+                .kitType(.meta)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(parts.enumerated()), id: \.offset) { _, item in
+                    part(item.0, accent: item.1)
+                        .kitType(.meta)
+                        .kitLineLimit(2, wide: 6)
+                }
+            }
+        }
+    }
+
     private var markSelectorID: String {
         guard row.hasMark, case .check(let check)? = row.mark.kind else { return "" }
         return check.selectorID
@@ -1076,12 +1105,7 @@ struct RoomRowBlock: View {
                             CentraidIconView(iconKey: "Repeat", tint: Surface.meta, size: 12)
                         }
                         if !metaText.isEmpty || !row.metaAccent.isEmpty {
-                            (Text(personTinted(metaText.replacingOccurrences(of: " · ", with: "\u{00A0}· ")))
-                                .foregroundColor(row.metaTone == .alert ? StateColor.red.text : Surface.body)
-                                + Text(row.metaAccent.isEmpty ? "" : (metaText.isEmpty ? "" : "\u{00A0}· ") + row.metaAccent)
-                                .foregroundColor(Surface.ink))
-                                .kitType(.meta)
-                                .kitLineLimit(2, wide: 6)
+                            metaLine(metaText)
                                 .modifier(OptionalIdentifier(identifier: peopleIdentifier("row-meta")))
                         }
                         if row.chipsInline {
@@ -1156,7 +1180,7 @@ struct RoomRowBlock: View {
                 Rectangle()
                     .fill(Surface.line)
                     .frame(height: CentraidGeometry.hairline)
-                    .padding(.leading, inset)
+                    .padding(.leading, inCard == .no ? inset : 0)
             }
         }
         .contentShape(Rectangle())

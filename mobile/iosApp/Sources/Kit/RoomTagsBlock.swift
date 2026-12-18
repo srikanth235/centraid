@@ -6,6 +6,8 @@ struct RoomTagsBlock: View {
     let callbacks: RoomCallbacks
     var inset = true
 
+    @Environment(\.rowInCard) private var inCard
+
     private var onTap: (String) -> Void { callbacks.tap }
 
     var body: some View {
@@ -25,8 +27,9 @@ struct RoomTagsBlock: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(tags.a11YLabel)
         .accessibilityIdentifier(tags.selectorID)
-        .padding(.horizontal, inset ? CentraidGeometry.pageMargin : 0)
-        .padding(.vertical, 4)
+        .padding(.horizontal, inCard != .no ? 14 : inset ? CentraidGeometry.pageMargin : 0)
+        .padding(.vertical, inCard != .no ? 8 : 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func chipRow(inline field: Centraid_Core_V1_RoomField?, text: Centraid_Core_V1_RoomText?) -> some View {

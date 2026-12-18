@@ -477,6 +477,15 @@ struct RoomView: View {
         }
     }
 
+    private var closeOnlyHeader: Centraid_Core_V1_RoomExplicitSave? {
+        guard !hasStandaloneConfirm, room.hasHeader, !room.header.title.isEmpty, !heroFirst, room.header.hasBack,
+              room.header.keys.isEmpty else { return nil }
+        return .with {
+            $0.cancelLabel = room.header.back.label
+            $0.cancelSelectorID = room.header.back.selectorID
+        }
+    }
+
     private var editorRoom: some View {
         let save = headerSave ?? editorHeaderSave
         return VStack(spacing: 0) {
@@ -515,6 +524,13 @@ struct RoomView: View {
                     title: room.header.title,
                     save: save,
                     cancelFallback: room.header.hasBack ? room.header.back.selectorID : "",
+                    onTap: callbacks.tap
+                )
+            } else if let close = closeOnlyHeader {
+                RoomSheetHeader(
+                    title: room.header.title,
+                    save: close,
+                    cancelFallback: room.header.back.selectorID,
                     onTap: callbacks.tap
                 )
             } else if !hasStandaloneConfirm {
@@ -1824,7 +1840,7 @@ private struct CompactSheetFit: ViewModifier {
             }
             .scrollBounceBehavior(.basedOnSize)
             .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { floor = $0 }
-            .presentationDetents(natural > 0 ? [.height(natural + floor)] : [.medium])
+            .presentationDetents(natural > 0 ? [.height(natural + SheetFit.inset(floor))] : [.medium])
         } else {
             content
         }

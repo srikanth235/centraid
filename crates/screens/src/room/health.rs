@@ -1865,8 +1865,8 @@ impl RoomScreen for DayFiguresForm {
             self.loaded = true;
         }
         let mut fields_out = Vec::new();
-        for (idx, code) in SUMMARY_METRICS.iter().enumerate() {
-            let mut f = form::text(
+        for code in SUMMARY_METRICS {
+            let f = form::text(
                 &mut b.sel,
                 &mut b.ui.fields,
                 code,
@@ -1875,9 +1875,6 @@ impl RoomScreen for DayFiguresForm {
                 "",
                 32,
             );
-            if idx == 0 {
-                f = f.focused();
-            }
             fields_out.push(f.build());
         }
         let save = form::explicit(
@@ -2964,7 +2961,6 @@ impl RoomScreen for WorkoutForm {
                 "",
                 MAX_TEXT,
             )
-            .focused()
             .build(),
             {
                 let starts = b.ui.fields.value("starts").unwrap_or_default().to_owned();
@@ -3693,7 +3689,6 @@ impl RoomScreen for ReadingForm {
                 "",
                 32,
             )
-            .focused()
             .build(),
         ];
         if self.metric == "blood_pressure" {
@@ -4019,7 +4014,6 @@ impl RoomScreen for WorkoutKindRenameForm {
             "",
             40,
         )
-        .focused()
         .build();
         let dirty = b.ui.fields.value("name").unwrap_or("") != self.original;
         let save = form::explicit(

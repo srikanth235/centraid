@@ -3414,9 +3414,6 @@ impl RoomScreen for TxnForm {
                 &display,
             )
             .required();
-        if self.editing_id.is_none() {
-            amount_field = amount_field.focused();
-        }
         if let Some(err) = &self.error {
             amount_field = amount_field.error(err);
         }
@@ -5332,8 +5329,7 @@ impl RoomScreen for NewAccountForm {
             "",
             MAX_TEXT,
         )
-        .required()
-        .focused();
+        .required();
         let kind = form::choice(
             &mut b.sel,
             "type",
@@ -5780,8 +5776,7 @@ impl RoomScreen for CurrencyRoom {
             &current,
             3,
         )
-        .required()
-        .focused();
+        .required();
         let save = Save::Explicit(form::explicit(
             &mut b.sel,
             Explicit {
@@ -5949,17 +5944,14 @@ impl RoomScreen for CheckpointForm {
             }
         };
         self.currency.clone_from(&currency);
-        let amt = self
-            .edit
-            .field(
-                &mut b.sel,
-                "balance",
-                &words::account_balance_label(EN),
-                self.balance_minor,
-                &currency,
-                &fmt_minor(self.balance_minor, &currency),
-            )
-            .focused();
+        let amt = self.edit.field(
+            &mut b.sel,
+            "balance",
+            &words::account_balance_label(EN),
+            self.balance_minor,
+            &currency,
+            &fmt_minor(self.balance_minor, &currency),
+        );
         let day_value = self
             .fields
             .get_or("day", &b.door.today())

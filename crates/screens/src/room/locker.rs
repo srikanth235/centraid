@@ -1485,7 +1485,6 @@ impl RoomScreen for PasskeyRenameForm {
             passkey.display_name.as_deref().unwrap_or_default(),
             MAX_TEXT,
         )
-        .focused()
         .build();
         let save = form::explicit(
             &mut b.sel,
@@ -1881,7 +1880,6 @@ impl RoomScreen for LockerItemForm {
                 "",
                 MAX_TEXT,
             )
-            .focused()
             .build(),
         ];
         let own = self.own_fields();
@@ -2400,7 +2398,6 @@ impl RoomScreen for AddFieldForm {
             &self.label,
             MAX_TEXT,
         )
-        .focused()
         .build();
         let value_label =
             if self.field_id.is_some() && matches!(self.kind.as_str(), "sealed" | "otp") {

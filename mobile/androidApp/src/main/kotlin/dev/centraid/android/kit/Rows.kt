@@ -112,7 +112,7 @@ public fun CentraidRow(
     val metaInk = if (metaTone == RoomTone.ROOM_TONE_ALERT) StateColor.Red.text else softInk
     val line = Surface.line
     val titleStyle = kitTextStyle(KitType.Row)
-        .let { if (LocalRowGround.current != null) it.copy(fontWeight = FontWeight.Medium) else it }
+        .let { if (LocalRowGround.current == Surface.fill) it.copy(fontWeight = FontWeight.Medium) else it }
         .let { if (titleMono) it.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace) else it }
     val trailingChips = if (chipsInline) emptyList() else chips
     // A CHIP ALONE goes under the title too (#1202): beside it the subtitle was left a sliver and cut.
@@ -125,7 +125,7 @@ public fun CentraidRow(
             KitLink(label = trailing, onClick = onTrailing)
         } else if (trailing.isNotEmpty()) {
             // A trailing WORD with no tone ("Current", "Yesterday") is meta, not a figure.
-            val word = !trailingFigure && trailingTone == RoomTone.ROOM_TONE_UNSPECIFIED
+            val word = !trailingFigure && (trailingTone == RoomTone.ROOM_TONE_UNSPECIFIED || trailingTone == RoomTone.ROOM_TONE_NEUTRAL)
             val figureInk = if (dimmed) titleInk else if (word) softInk else toneInk(trailingTone, neutral = "text")
             Text(
                 trailing,
@@ -219,6 +219,8 @@ public fun CentraidRow(
                         )
                     } else if (metaParts.any { it.isNotEmpty() } || metaAccented.isNotEmpty()) {
                         MetaLine(metaParts, metaAccented, ink = metaInk)
+                    } else if (meta.contains(" · ")) {
+                        MetaLine(listOf(meta), ink = metaInk, lines = 4)
                     } else if (meta.isNotEmpty()) {
                         KitText(meta, KitType.Meta, metaInk, maxLines = 4)
                     }
@@ -278,13 +280,23 @@ public fun MetaLine(
     val soft = ink
     val largest = rememberLargestText()
     var stacked by remember(plain, marked, largest) { mutableStateOf(false) }
+    val tokens = buildList {
+        plain.forEachIndexed { index, part ->
+            if (index > 0) add(MetaToken(" · ", soft))
+            add(MetaToken(part, soft))
+        }
+        marked.forEach { part ->
+            if (isNotEmpty()) add(MetaToken(" · ", soft))
+            add(MetaToken(part, accent))
+        }
+    }
+    var broken by remember(tokens) { mutableStateOf(emptySet<Int>()) }
+    var width by remember(tokens) { mutableStateOf(0) }
     val style = kitTextStyle(KitType.Meta)
     if (!stacked) {
         val joined = buildAnnotatedString {
-            withStyle(SpanStyle(color = soft)) { append(plain.joinToString(" · ")) }
-            marked.forEach { part ->
-                if (length > 0) withStyle(SpanStyle(color = soft)) { append(" · ") }
-                withStyle(SpanStyle(color = accent)) { append(part) }
+            tokens.forEachIndexed { index, token ->
+                withStyle(SpanStyle(color = token.color)) { append(if (index in broken) "\n" else token.text) }
             }
         }
         Text(
@@ -293,7 +305,34 @@ public fun MetaLine(
             maxLines = if (largest) 1 else lines,
             softWrap = !largest,
             overflow = if (largest) TextOverflow.Clip else TextOverflow.Ellipsis,
-            onTextLayout = { if (largest && it.hasVisualOverflow) stacked = true },
+            onTextLayout = { layout ->
+                if (largest) {
+                    if (layout.hasVisualOverflow) stacked = true
+                } else {
+                    val shown = joined.text
+                    val starts = IntArray(tokens.size)
+                    var offset = 0
+                    tokens.forEachIndexed { index, token ->
+                        starts[index] = offset
+                        offset += if (index in broken) 1 else token.text.length
+                    }
+                    val found = mutableSetOf<Int>()
+                    for (line in 0 until layout.lineCount - 1) {
+                        var end = layout.getLineEnd(line)
+                        while (end > 0 && shown[end - 1] == ' ') end--
+                        if (end >= 2 && shown[end - 1] == '·') {
+                            val token = starts.indexOf(end - 2)
+                            if (token >= 0 && tokens[token].text == " · ") found += token
+                        }
+                    }
+                    if (layout.size.width != width) {
+                        width = layout.size.width
+                        broken = found
+                    } else if (!broken.containsAll(found)) {
+                        broken = broken + found
+                    }
+                }
+            },
             modifier = modifier,
         )
     } else {
@@ -317,6 +356,8 @@ public fun MetaLine(
         }
     }
 }
+
+private class MetaToken(val text: String, val color: Color)
 
 @Composable
 public fun StatusChipView(chip: RoomChip, modifier: Modifier = Modifier, onTap: ((String) -> Unit)? = null) {

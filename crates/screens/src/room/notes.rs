@@ -1521,8 +1521,7 @@ impl RoomScreen for NewNotebookForm {
             "",
             MAX_NAME_CHARS,
         )
-        .required()
-        .focused();
+        .required();
         if let Some(err) = &self.error {
             name_field = name_field.error(err);
         }
@@ -1792,7 +1791,6 @@ impl RoomScreen for JournalEntryForm {
             MAX_NAME_CHARS,
         )
         .required()
-        .focused()
         .mentions(mood_sheet);
         let mut entry = form::text(
             &mut b.sel,
@@ -3136,8 +3134,7 @@ impl RoomScreen for RenameForm {
             "",
             MAX_NAME_CHARS,
         )
-        .required()
-        .focused();
+        .required();
         if let Some(err) = &self.error {
             field = field.error(err);
         }

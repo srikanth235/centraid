@@ -1540,8 +1540,7 @@ impl RoomScreen for NewFolderForm {
             "",
             MAX_NAME_CHARS,
         )
-        .required()
-        .focused();
+        .required();
         if let Some(err) = &self.error {
             name_field = name_field.error(err);
         }
@@ -1771,8 +1770,7 @@ impl RoomScreen for TextDocForm {
             "",
             MAX_NAME_CHARS,
         )
-        .required()
-        .focused();
+        .required();
         if let Some(err) = &self.error {
             name_field = name_field.error(err);
         }

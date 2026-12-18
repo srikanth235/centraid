@@ -768,6 +768,7 @@ impl RoomScreen for RemindersRoot {
                     centraid_design::list_color_key(&l.id, l.color.as_deref()),
                 ))
                 .trailing(&open.to_string(), wire::RoomTone::Neutral)
+                .chevron()
                 .menu(menu)
                 .swipe(
                     &mut b.sel,
@@ -788,6 +789,7 @@ impl RoomScreen for RemindersRoot {
             )
             .mark(blocks::round_glyph_mark("Inbox", "graphite"))
             .trailing(&counts.inbox.to_string(), wire::RoomTone::Neutral)
+            .chevron()
             .into_block(),
         );
         if holds || !lists.is_empty() || counts.inbox > 0 {
@@ -2034,8 +2036,7 @@ impl RoomScreen for NewSectionForm {
             MAX_TEXT,
         )
         .hint(&words::field_section_hint(EN))
-        .required()
-        .focused();
+        .required();
         if let Some(err) = &self.error {
             title = title.error(err);
         }
@@ -2295,8 +2296,7 @@ impl RoomScreen for ListStyleForm {
         )
         .hint(&words::field_list_name_hint(EN))
         .preview(blocks::glyph(&self.mark, &self.color))
-        .required()
-        .focused();
+        .required();
         if let Some(err) = &self.error {
             title = title.error(err);
         }
@@ -2834,6 +2834,7 @@ impl RoomScreen for TaskDetailRoom {
                 "section/date-time",
                 &words::section_date_time(EN),
             )
+            .style(wire::RoomSectionStyle::Eyebrow)
             .blocks(when)
             .into_block(),
         );
@@ -2899,6 +2900,7 @@ impl RoomScreen for TaskDetailRoom {
                 "section/organisation",
                 &words::section_organisation(EN),
             )
+            .style(wire::RoomSectionStyle::Eyebrow)
             .blocks(organise)
             .into_block(),
         );
@@ -2923,6 +2925,7 @@ impl RoomScreen for TaskDetailRoom {
             );
             content.push(
                 blocks::section(&mut b.sel, "section/subtasks", &words::section_subtasks(EN))
+                    .style(wire::RoomSectionStyle::Eyebrow)
                     .trailing(add_sub)
                     .blocks(sub_blocks)
                     .into_block(),
@@ -2946,6 +2949,7 @@ impl RoomScreen for TaskDetailRoom {
                 .collect();
             content.push(
                 blocks::section(&mut b.sel, "section/series", &words::section_series(EN))
+                    .style(wire::RoomSectionStyle::Eyebrow)
                     .blocks(rows)
                     .into_block(),
             );
@@ -4173,8 +4177,7 @@ impl RoomScreen for TaskForm {
             MAX_TEXT,
         )
         .hint(&words::field_title_hint(EN))
-        .required()
-        .focused();
+        .required();
         if let Some((label, _)) = &self.date_chip {
             title = title.chip(blocks::removable_chip(
                 &mut b.sel,
