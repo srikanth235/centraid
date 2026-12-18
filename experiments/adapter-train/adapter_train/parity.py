@@ -126,7 +126,7 @@ def trainer_side(adapter_dir, model, prompts: list[dict], max_new_tokens: int, *
     import torch
     from peft import PeftModel
 
-    from .vision import prepare
+    from adapter_train.vision import prepare
 
     reference = PeftModel.from_pretrained(model, str(adapter_dir)) if adapter_dir is not None else model
     reference = reference.to(device).eval()
@@ -142,7 +142,10 @@ def trainer_side(adapter_dir, model, prompts: list[dict], max_new_tokens: int, *
     return out
 
 
-def engine_side(binary, model, mmproj, adapter, tokenizer_path, prompts, max_new_tokens):
+def engine_side(
+    binary: str | Path, model: str | Path, mmproj: str | Path | None, adapter: str | Path | None,
+    tokenizer_path: str | Path, prompts: list[dict], max_new_tokens: int,
+) -> list[dict]:
     """Collect the actual sampled llama.cpp IDs. Retokenizing decoded output loses information."""
     import base64
     from tokenizers import Tokenizer
@@ -174,7 +177,7 @@ def engine_side(binary, model, mmproj, adapter, tokenizer_path, prompts, max_new
             req["image_png"] = row.get("image_png") or base64.b64encode(Path(row["image_path"]).read_bytes()).decode("ascii")
         records.append(req)
     lines = "".join(json.dumps(r) + "\n" for r in records)
-    process = subprocess.run(command, input=lines, stdout=subprocess.PIPE, text=True, check=True)
+    process = subprocess.run(command, input=lines, stdout=subprocess.PIPE, encoding="utf-8", check=True)
     replies = [json.loads(line) for line in process.stdout.splitlines() if line.strip()]
     if not replies or not replies[0].get("ready") or len(replies) != len(prompts) + 1:
         raise RuntimeError("incomplete response from assist-step")
@@ -187,7 +190,7 @@ def engine_side(binary, model, mmproj, adapter, tokenizer_path, prompts, max_new
     return out
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("compare")
@@ -224,21 +227,25 @@ def main(argv=None) -> int:
     e.add_argument("--max-new-tokens", type=int, default=64)
     a = ap.parse_args(argv)
     if a.cmd == "compare":
-        report = compare(json.load(open(a.trainer)), json.load(open(a.engine)), prefix=a.prefix, min_match=a.min_match)
+        report = compare(
+            json.loads(Path(a.trainer).read_text(encoding="utf-8")),
+            json.loads(Path(a.engine).read_text(encoding="utf-8")),
+            prefix=a.prefix, min_match=a.min_match,
+        )
         print(json.dumps({k: v for k, v in report.items() if k != "rows"}, indent=1))
         return 0 if report["passed"] else 1
     if a.cmd == "prompts":
-        from .trainer import _datagen  # noqa: PLC0415
+        from adapter_train.trainer import _datagen  # noqa: PLC0415
 
         records = _datagen().load(a.data, a.max_len)[0]
         prompts = make_prompts(records, a.n)
-        json.dump(prompts, open(a.out, "w"))
+        Path(a.out).write_text(json.dumps(prompts), encoding="utf-8")
         print("%d prompts" % len(prompts))
         return 0 if len(prompts) == a.n else 1
     if a.cmd == "engine":
         results = engine_side(a.binary, a.model, a.mmproj, a.adapter, a.tokenizer,
-                              json.loads(Path(a.prompts).read_text()), a.max_new_tokens)
-        Path(a.out).write_text(json.dumps(results))
+                              json.loads(Path(a.prompts).read_text(encoding="utf-8")), a.max_new_tokens)
+        Path(a.out).write_text(json.dumps(results), encoding="utf-8")
         return 0
     from transformers import AutoModelForImageTextToText, AutoProcessor
 
@@ -246,13 +253,13 @@ def main(argv=None) -> int:
     if a.gguf:
         import torch  # noqa: PLC0415
 
-        from . import q4_0  # noqa: PLC0415
+        from adapter_train import q4_0  # noqa: PLC0415
 
         q4_0.load_into(model, q4_0.read_tensors(a.gguf), torch=torch)
     processor = AutoProcessor.from_pretrained(a.base, revision=a.revision)
-    prompts = json.loads(Path(a.prompts).read_text())
+    prompts = json.loads(Path(a.prompts).read_text(encoding="utf-8"))
     results = trainer_side(a.adapter, model, prompts, a.max_new_tokens, processor=processor, device=a.device)
-    Path(a.out).write_text(json.dumps(results))
+    Path(a.out).write_text(json.dumps(results), encoding="utf-8")
     return 0
 
 

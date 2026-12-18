@@ -10,7 +10,7 @@ import re
 import shutil
 from pathlib import Path
 
-from . import storage
+from adapter_train import storage
 
 MARKER = "COMPLETE"
 _NAME = re.compile(r"^ckpt-(\d{8})$")

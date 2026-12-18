@@ -16,12 +16,12 @@ import sys
 from pathlib import Path
 
 def pin():
-    from . import llama_pin  # noqa: PLC0415
+    from adapter_train import llama_pin  # noqa: PLC0415
 
     return llama_pin
 
 
-def command(tree, adapter_dir, base_config, out) -> list[str]:
+def command(tree: str | Path, adapter_dir: str | Path, base_config: str | Path, out: str | Path) -> list[str]:
     return [sys.executable, str(Path(tree) / "convert_lora_to_gguf.py"), "--base", str(base_config), "--outfile", str(out),
             "--outtype", "f16", str(adapter_dir)]
 
@@ -41,7 +41,7 @@ def export(adapter_dir, base_config, out, tree, *, run=subprocess.run, adapter_l
     if done.returncode != 0:
         raise SystemExit("the converter failed:\n%s" % (done.stderr or done.stdout)[-2000:])
     if adapter_lineage is not None:
-        from . import lineage  # noqa: PLC0415
+        from adapter_train import lineage  # noqa: PLC0415
 
         lineage.stamp_gguf(out_path, out_path, adapter_lineage)
     return out_path
@@ -51,14 +51,14 @@ BASE_FILES = ["config.json", "generation_config.json", "tokenizer.json", "tokeni
               "chat_template.jinja", "preprocessor_config.json", "video_preprocessor_config.json"]
 
 
-def fetch_base_config(model: str, revision: str, dest) -> Path:
+def fetch_base_config(model: str, revision: str, dest: str | Path) -> Path:
     """The base model's `config.json` and tokenizer files at the job's pinned revision (the converter reads these, never weights)."""
     from huggingface_hub import snapshot_download  # noqa: PLC0415
 
     return Path(snapshot_download(model, revision=revision, local_dir=str(dest), allow_patterns=BASE_FILES))
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("adapter_dir")
     ap.add_argument("--base-config", default=None, help="a directory with the base model's config.json and tokenizer files")
@@ -74,13 +74,13 @@ def main(argv=None) -> int:
     if base_config is None:
         if not a.job:
             raise SystemExit("give --base-config DIR or --job JOB")
-        from . import config  # noqa: PLC0415
+        from adapter_train import config  # noqa: PLC0415
 
         job = config.loads(Path(a.job).read_text(encoding="utf-8"))
         base_config = fetch_base_config(job.base_model, job.base_revision, Path(a.out).parent / "base-config")
     adapter_lineage = None
     if a.lineage_json:
-        from . import lineage  # noqa: PLC0415
+        from adapter_train import lineage  # noqa: PLC0415
 
         adapter_lineage = lineage.AdapterLineage.from_json_file(a.lineage_json)
     print(export(a.adapter_dir, base_config, a.out, tree, adapter_lineage=adapter_lineage))

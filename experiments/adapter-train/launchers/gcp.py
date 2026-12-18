@@ -9,10 +9,13 @@ file's gs:// `checkpoints`. The service account the job runs as needs read and w
 """
 from __future__ import annotations
 
-from . import common
+import argparse
+from collections.abc import Callable
+
+from launchers import common
 
 
-def request(args) -> dict:
+def request(args: argparse.Namespace) -> dict:
     common.need(args.config.startswith("gs://"), "--config must be a gs:// object on GCP")
     return {
         "displayName": common.job_name(args.name, args.suffix),
@@ -28,7 +31,7 @@ def request(args) -> dict:
     }
 
 
-def submit(req, args):
+def submit(req: dict, args: argparse.Namespace) -> None:
     import json  # noqa: PLC0415
     import subprocess  # noqa: PLC0415
     import tempfile  # noqa: PLC0415
@@ -39,8 +42,8 @@ def submit(req, args):
                     "--display-name", req["displayName"], "--config", fh.name], check=True)
 
 
-def extras():
-    def add(ap):
+def extras() -> list[Callable[[argparse.ArgumentParser], None]]:
+    def add(ap: argparse.ArgumentParser) -> None:
         ap.add_argument("--project", required=True)
         ap.add_argument("--region", default="us-central1")
         ap.add_argument("--machine", default="g2-standard-8")

@@ -7,11 +7,12 @@
   const CARD_SCALE = 0.32;
   const $ = id => document.getElementById(id);
   const board = $('board'), frame = $('frame'), fit = $('fit'), grid = $('grid'), toast = $('toast');
-  let pages = [], byName = {}, groups = [], cur = null, theme = 'light', toastTimer = 0;
+  let pages = [], byName = Object.create(null), groups = [], cur = null, theme = 'light', toastTimer = 0;
 
   const esc = t => t.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
   const route = () => {
-    const h = decodeURIComponent(location.hash.replace(/^#/, ''));
+    let h;
+    try { h = decodeURIComponent(location.hash.slice(1)); } catch { return { board: START }; }
     const g = /^group\/(\w+)\/(\d+)$/.exec(h);
     if (g) { const found = groups.find(x => x.page.id === g[1] && x.index === Number(g[2])); if (found) return { group: found }; }
     return { board: byName[h] ? h : START };
@@ -133,23 +134,62 @@
     fit.scrollTop = 0;
   }
 
-  board.addEventListener('load', wire);
-  window.addEventListener('hashchange', render);
-  window.addEventListener('resize', layout);
-  $('find').addEventListener('input', list);
-  $('theme').addEventListener('click', () => setTheme(theme === 'dark' ? 'light' : 'dark'));
-  $('back').addEventListener('click', () => history.back());
-  $('fwd').addEventListener('click', () => history.forward());
+  function validPages(input) {
+    const nonempty = items => Array.isArray(items) && items.length > 0;
+    const label = value => typeof value === 'string' && value.trim().length > 0;
+    const unique = (value, seen) => {
+      if (!label(value) || !/^\w+$/.test(value) || seen.has(value)) return false;
+      seen.add(value);
+      return true;
+    };
+    const ids = new Set(), names = new Set();
+    return nonempty(input) && input.every(p =>
+      unique(p?.id, ids) && label(p.name) && nonempty(p.groups) && p.groups.every(g =>
+        label(g?.title) && nonempty(g.boards) && g.boards.every(b =>
+          unique(b?.name, names) && label(b.title)
+        )
+      )
+    ) && names.has(START);
+  }
 
-  fetch('boards.json').then(r => r.json()).then(j => {
-    pages = j.pages;
+  async function loadPages() {
+    let response;
+    try {
+      response = await fetch('boards.json');
+    } catch (cause) {
+      throw new Error('Cannot reach boards.json. Serve design/mockups over HTTP.', { cause });
+    }
+    if (!response.ok) throw new Error('Cannot load boards.json (HTTP ' + response.status + ').');
+    let data;
+    try {
+      data = await response.json();
+    } catch (cause) {
+      throw new Error('Cannot read boards.json as JSON.', { cause });
+    }
+    if (!validPages(data?.pages)) throw new Error('Invalid page, group or board in boards.json.');
+    return data.pages;
+  }
+
+  loadPages().then(loaded => {
+    pages = loaded;
     for (const p of pages) p.groups.forEach((g, index) => {
       groups.push(Object.assign(g, { page: p, index }));
       for (const b of g.boards) byName[b.name] = Object.assign(b, { page: p, group: g });
     });
+    board.addEventListener('load', wire);
+    window.addEventListener('hashchange', render);
+    window.addEventListener('resize', layout);
+    $('find').addEventListener('input', list);
+    $('theme').addEventListener('click', () => setTheme(theme === 'dark' ? 'light' : 'dark'));
+    $('back').addEventListener('click', () => history.back());
+    $('fwd').addEventListener('click', () => history.forward());
+
     try { theme = localStorage.getItem('centraid-boards-theme') || theme; } catch { /* private mode */ }
     setTheme(theme);
     if (!location.hash) history.replaceState(null, '', '#' + START);
     render();
-  }).catch(e => { $('title').textContent = 'boards.json did not load: serve design/mockups over HTTP'; console.error(e); });
+  }).catch(error => {
+    $('title').textContent = error.message;
+    console.error(error);
+  });
 })();

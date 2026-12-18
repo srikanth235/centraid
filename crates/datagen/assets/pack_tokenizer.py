@@ -7,7 +7,7 @@ import subprocess
 
 SHA256 = "5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42"
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("tokenizer", type=Path)
     parser.add_argument("output", type=Path)

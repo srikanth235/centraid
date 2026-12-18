@@ -163,7 +163,7 @@ class RunTest(Base):
         out = Path(job.outputs)
         self.assertTrue((out / "adapter" / "adapter_model.safetensors").is_file())
         self.assertTrue((out / "adapter" / "adapter_config.json").is_file())
-        rec = json.loads((out / "run.json").read_text())
+        rec = json.loads((out / "run.json").read_text(encoding="utf-8"))
         self.assertEqual(rec["steps_done"], 6)
         self.assertEqual(rec["base"]["revision"], "b" * 40)
         self.assertEqual(rec["data"]["train"]["sha256"], __import__("hashlib").sha256((self.tmp / "train.jsonl").read_bytes()).hexdigest())
@@ -203,7 +203,7 @@ class RunTest(Base):
         self.assertEqual(checkpoints.newest(halted.checkpoints), (3, "ckpt-00000003"))  # written at the stop, not at the mark
         second = self.go(halted, "w-b")  # a new machine: a new scratch directory
         self.assertTrue(second["done"])
-        self.assertEqual(json.loads((Path(halted.outputs) / "run.json").read_text())["resumed_from_step"], 3)
+        self.assertEqual(json.loads((Path(halted.outputs) / "run.json").read_text(encoding="utf-8"))["resumed_from_step"], 3)
         a, b = self.adapter_weights(straight), self.adapter_weights(halted)
         self.assertEqual(sorted(a), sorted(b))
         for k in a:
@@ -231,7 +231,7 @@ class RunTest(Base):
         for name in ("train", "val", "test"):
             raw = (self.tmp / ("val.jsonl" if name != "train" else "train.jsonl")).read_bytes()
             (repo / ("%s.jsonl.zst" % name)).write_bytes(zstandard.ZstdCompressor().compress(raw))
-        (repo / "manifest.json").write_text('{"version": "v0.2"}')
+        (repo / "manifest.json").write_text('{"version": "v0.2"}', encoding="utf-8")
         asked = []
         inner = hf.local_fetch(repo)
         job = config.parse({**self.job().raw, "data": {"hf": "hf://datasets/srikanth235/centraid-assist-data@v0.2"},
@@ -239,7 +239,7 @@ class RunTest(Base):
         res = self.go(job, "wh", hf_fetch=lambda r, v, p, d: (asked.append(p), inner(r, v, p, d))[1])
         self.assertTrue(res["done"])
         self.assertNotIn("test.jsonl.zst", asked)
-        rec = json.loads((Path(job.outputs) / "run.json").read_text())
+        rec = json.loads((Path(job.outputs) / "run.json").read_text(encoding="utf-8"))
         self.assertEqual(rec["data_source"]["revision"], "v0.2")
         self.assertEqual(rec["data_source"]["manifest"], {"version": "v0.2"})
         self.assertEqual(rec["data"]["train"]["uri"], "hf://datasets/srikanth235/centraid-assist-data@v0.2#train.jsonl.zst")

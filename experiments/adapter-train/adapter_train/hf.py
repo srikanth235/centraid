@@ -21,7 +21,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from .config import ConfigError
+from adapter_train.config import ConfigError
 
 REF = re.compile(r"^hf://datasets/([A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.-]*)@([A-Za-z0-9][\w./-]*)$")
 MOVING = {"main", "master", "HEAD", "refs/heads/main"}

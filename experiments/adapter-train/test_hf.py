@@ -18,7 +18,7 @@ def layout(root: Path, manifest=None):
     root.mkdir(parents=True, exist_ok=True)
     for name in ("train", "val", "test"):
         (root / ("%s.jsonl.zst" % name)).write_bytes(("rows of %s\n" % name).encode())
-    (root / "manifest.json").write_text(json.dumps(manifest or {"repo": "train", "version": "v0.2", "file_blake3": {}}))
+    (root / "manifest.json").write_text(json.dumps(manifest or {"repo": "train", "version": "v0.2", "file_blake3": {}}), encoding="utf-8")
     return root
 
 
@@ -100,10 +100,10 @@ class HfTest(unittest.TestCase):
         json.dumps(src)  # it goes into the run record
 
     def test_a_missing_file_or_a_manifest_that_is_not_json_is_an_error(self):
-        (self.repo / "manifest.json").write_text("{nope")
+        (self.repo / "manifest.json").write_text("{nope", encoding="utf-8")
         with self.assertRaisesRegex(config.ConfigError, "not JSON"):
             hf.fetch_version(REF, self.tmp / "d1", fetch=hf.local_fetch(self.repo))
-        (self.repo / "manifest.json").write_text("{}")
+        (self.repo / "manifest.json").write_text("{}", encoding="utf-8")
         (self.repo / "val.jsonl.zst").unlink()
         with self.assertRaises(OSError):
             hf.fetch_version(REF, self.tmp / "d2", fetch=hf.local_fetch(self.repo))

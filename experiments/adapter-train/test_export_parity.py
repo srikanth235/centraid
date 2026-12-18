@@ -28,7 +28,7 @@ class ExportTest(unittest.TestCase):
         self.addCleanup(lambda: (setattr(tg, "ensure_tree", real_ensure), setattr(tg, "check_tree", real_check)))
         with self.assertRaisesRegex(SystemExit, "not a PEFT adapter"):
             export.export(tmp, tmp, tmp / "o.gguf", tmp / "tree")
-        (tmp / "adapter_config.json").write_text("{}")
+        (tmp / "adapter_config.json").write_text("{}", encoding="utf-8")
         (tmp / "adapter_model.safetensors").write_bytes(b"")
         boom = lambda cmd, **k: SimpleNamespace(returncode=1, stdout="", stderr="Embeddings is present in the adapter")
         with self.assertRaisesRegex(SystemExit, "Embeddings is present"):

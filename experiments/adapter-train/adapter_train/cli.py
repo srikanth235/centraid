@@ -15,17 +15,17 @@ import tempfile
 import threading
 from pathlib import Path
 
-from . import config, storage
+from adapter_train import config, storage
 
 
-def read_job(where: str, scratch) -> config.Job:
+def read_job(where: str, scratch: Path) -> config.Job:
     text = storage.read_text(where, scratch) if "://" in where or Path(where).exists() else None
     if text is None:
         raise config.ConfigError("no job file at %s" % where)
     return config.loads(text)
 
 
-def main(argv=None) -> int:
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="adapter_train")
     ap.add_argument("command", choices=("train", "check"))
     ap.add_argument("--config", required=True)
@@ -42,7 +42,7 @@ def main(argv=None) -> int:
         print(json.dumps({"name": job.name, "digest": job.digest(), "targets": list(job.lora.targets),
                           "target_regex": config.target_regex(job.lora.targets), "steps": job.schedule.steps}, indent=1))
         return 0
-    from . import trainer
+    from adapter_train import trainer
 
     halt = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: halt.set())

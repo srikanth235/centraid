@@ -24,12 +24,13 @@ import random
 import shutil
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
-from . import checkpoints, config, record, storage
+from adapter_train import checkpoints, config, record, storage
 
 def _datagen():
-    from . import datagen  # noqa: PLC0415 - the record reader: one implementation of the loss's input
+    from adapter_train import datagen  # noqa: PLC0415 - the record reader: one implementation of the loss's input
 
     return datagen
 
@@ -51,7 +52,7 @@ def batch_for_step(n: int, bs: int, seed: int, step: int) -> list[int]:
     return out
 
 
-def lr_at(job, step: int) -> float:
+def lr_at(job: config.Job, step: int) -> float:
     """Linear warmup, then cosine down to a tenth of the learning rate."""
     s = job.schedule
     if step < s.warmup:
@@ -69,7 +70,7 @@ def load_base(job, device):
     model = AutoModelForImageTextToText.from_pretrained(job.base_model, revision=job.base_revision, dtype=dtype)
     if job.base_weights == "q4_0_dequantised":
         # Fit the adapter to what the phone runs: the same architecture, its language-model weights replaced by the Q4_0 file's, dequantised.
-        from . import q4_0  # noqa: PLC0415
+        from adapter_train import q4_0  # noqa: PLC0415
 
         with tempfile.TemporaryDirectory(prefix="gguf-") as tmp:
             local = storage.get_file(job.base_gguf, Path(tmp) / "base.gguf")
@@ -114,7 +115,7 @@ def wrap(model, job):
 def record_loss(model, rec, device, processor=None):
     """Return the weighted causal loss, label count and correct-token count."""
     import torch
-    from .vision import prepare
+    from adapter_train.vision import prepare
 
     inputs, at, count = prepare(rec, processor, device)
     labels, weights = list(rec["labels"]), list(rec["weights"])
@@ -216,7 +217,14 @@ def _load_checkpoint(peft_model, opt, d, job) -> int:
     return int(state["step"])
 
 
-def run(job, work, *, stop=lambda: False, base_loader=None, device=None, log=print, hf_fetch=None) -> dict:
+def run(
+    job: config.Job, work: str | Path, *,
+    stop: Callable[[], bool] = lambda: False,
+    base_loader: Callable[[config.Job, str], object] | None = None,
+    device: str | None = None,
+    log: Callable[[str], None] = print,
+    hf_fetch: Callable[[str, str, str, Path], None] | None = None,
+) -> dict:
     """Train `job` to completion or to a `stop`. Returns `{"done": bool, "step": int, "metrics": {...}}`; on completion the adapter and
     the run record are in `job.outputs`."""
     import torch
@@ -228,7 +236,7 @@ def run(job, work, *, stop=lambda: False, base_loader=None, device=None, log=pri
 
     entries, paths, source = {}, {}, None
     if job.hf:
-        from . import hf  # noqa: PLC0415
+        from adapter_train import hf  # noqa: PLC0415
 
         got = hf.fetch_version(job.hf, work / "data", with_val=job.with_val, fetch=hf_fetch or hf.https_fetch)
         paths, source = got["paths"], got["source"]

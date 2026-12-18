@@ -20,8 +20,8 @@ class CheckpointsTest(unittest.TestCase):
         d = self.tmp / ("l%d" % step)
         shutil.rmtree(d, ignore_errors=True)  # a step is published to every root; each publish writes its marker into its own copy
         (d / "adapter").mkdir(parents=True)
-        (d / "adapter" / "w").write_text("weights-%d" % step)
-        (d / "state.json").write_text('{"step": %d}' % step)
+        (d / "adapter" / "w").write_text("weights-%d" % step, encoding="utf-8")
+        (d / "state.json").write_text('{"step": %d}' % step, encoding="utf-8")
         return d
 
     def roots(self):
@@ -35,7 +35,7 @@ class CheckpointsTest(unittest.TestCase):
             self.assertEqual(checkpoints.newest(root), (30, "ckpt-00000030"), root)
             step, d = checkpoints.fetch_newest(root, self.tmp / "work")
             self.assertEqual(step, 30)
-            self.assertEqual((d / "adapter" / "w").read_text(), "weights-30")
+            self.assertEqual((d / "adapter" / "w").read_text(encoding="utf-8"), "weights-30")
 
     def test_an_upload_cut_off_before_the_marker_is_not_a_checkpoint(self):
         for root in self.roots():
@@ -54,7 +54,7 @@ class CheckpointsTest(unittest.TestCase):
         root = str(self.tmp / "remote")
         checkpoints.publish(self.local(5), root, 5, keep=2)
         (Path(root) / "ckpt-final").mkdir()
-        (Path(root) / "ckpt-final" / "COMPLETE").write_text("x")
+        (Path(root) / "ckpt-final" / "COMPLETE").write_text("x", encoding="utf-8")
         self.assertEqual(checkpoints.newest(root), (5, "ckpt-00000005"))
 
 

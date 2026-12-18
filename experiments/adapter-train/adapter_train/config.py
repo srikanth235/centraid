@@ -181,7 +181,7 @@ def parse(obj: dict) -> Job:
     lora = Lora(rank, alpha, float(dropout), targets_of(lo["targets"]) if "targets" in lo else DEFAULT_TARGETS)
     data = _only(obj["data"], {"train", "val", "train_sha256", "val_sha256", "hf", "with_val"}, "data")
     if "hf" in data:
-        from . import hf  # noqa: PLC0415 - hf imports this module's ConfigError
+        from adapter_train import hf  # noqa: PLC0415 - hf imports this module's ConfigError
 
         if "train" in data or "val" in data:
             raise ConfigError("data: give either hf or train/val locations, not both")

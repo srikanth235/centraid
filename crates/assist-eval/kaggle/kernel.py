@@ -16,33 +16,58 @@ import glob
 import hashlib
 import json
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import urllib.request
 
 OUT = "/kaggle/working"
 BUILD = "/kaggle/temp/build"
 DATA = "/kaggle/temp/data"
 VAL = "data/val.jsonl.zst"
+RUSTUP = {
+    "url": "https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-unknown-linux-gnu/rustup-init",
+    "sha256": "dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13",
+}
 
 
-def say(*parts):
+def say(*parts: object) -> None:
     line = " ".join(str(p) for p in parts)
     print(line, flush=True)
     try:
-        with open(os.path.join(OUT, "run.log"), "a") as log:
+        with open(os.path.join(OUT, "run.log"), "a", encoding="utf-8") as log:
             log.write(line + "\n")
     except OSError:
         pass
 
 
-def sh(command, **kw):
-    say("$", command)
-    subprocess.run(command, shell=True, check=True, **kw)
+def gpu_count() -> int:
+    result = subprocess.run(["nvidia-smi", "-L"], check=True, stdout=subprocess.PIPE, encoding="utf-8")
+    gpus = [line for line in result.stdout.splitlines() if line.startswith("GPU ")]
+    if not gpus:
+        sys.exit("nvidia-smi did not list a GPU")
+    say(*gpus)
+    return len(gpus)
 
 
-def sha256_file(path):
+def build_evaluator(inp: str) -> None:
+    os.makedirs(BUILD, exist_ok=True)
+    subprocess.run(["tar", "-xzf", os.path.join(inp, "src.tar.gz"), "-C", BUILD], check=True)
+    if not shutil.which("cargo"):
+        with tempfile.TemporaryDirectory() as tmp:
+            installer = Path(tmp) / "rustup-init"
+            fetch_checked(RUSTUP, installer, inp)
+            installer.chmod(0o700)
+            subprocess.run([installer, "-y", "--profile", "minimal"], check=True)
+    subprocess.run(
+        ["cargo", "build", "--locked", "--release", "-p", "centraid-assist-eval", "--features", "cuda", "--bin", "assist-eval"],
+        cwd=BUILD, check=True,
+    )
+
+
+def sha256_file(path: str | Path) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
         for block in iter(lambda: f.read(1 << 20), b""):
@@ -50,13 +75,13 @@ def sha256_file(path):
     return h.hexdigest()
 
 
-def blake3_bytes(data):
+def blake3_bytes(data: bytes) -> str:
     import blake3  # pip install blake3: the hash the manifest uses
 
     return blake3.blake3(data).hexdigest()
 
 
-def check_manifest_pin(manifest, pin):
+def check_manifest_pin(manifest: dict, pin: str) -> str | None:
     """The val file the kit pins is the one the manifest at the tag describes. Returns None, or what is wrong."""
     entry = (manifest.get("files") or {}).get(VAL)
     if entry is None:
@@ -66,14 +91,13 @@ def check_manifest_pin(manifest, pin):
     return None
 
 
-def fetch(url, dest, token=None):
+def fetch(url: str, dest: str | Path, token: str | None = None) -> None:
     request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"} if token else {})
     with urllib.request.urlopen(request) as reply, open(dest, "wb") as out:
         shutil.copyfileobj(reply, out)
 
 
-def fetch_checked(spec, dest, inp):
-    """A model or an adapter: by URL or from the input dataset, and always by sha256."""
+def fetch_checked(spec: dict[str, str], dest: str | Path, inp: str) -> None:
     if "url" in spec:
         if not os.path.exists(dest):
             fetch(spec["url"], dest)
@@ -85,7 +109,7 @@ def fetch_checked(spec, dest, inp):
     say(os.path.basename(dest), "sha256", got)
 
 
-def hf_token():
+def hf_token() -> str:
     try:
         from kaggle_secrets import UserSecretsClient
 
@@ -94,7 +118,7 @@ def hf_token():
         sys.exit(f"no Kaggle secret HF_TOKEN attached to this kernel ({type(error).__name__}): the data version is private")
 
 
-def fetch_val(data):
+def fetch_val(data: dict[str, str]) -> tuple[str, str]:
     """val of the data version at the tag, checked against its manifest and the kit's pin; plain JSONL and the worlds."""
     import zstandard
 
@@ -103,19 +127,20 @@ def fetch_val(data):
     os.makedirs(os.path.join(DATA, "worlds"), exist_ok=True)
     manifest_path = os.path.join(DATA, "manifest.json")
     fetch(f"{base}/manifest.json", manifest_path, token)
-    manifest = json.load(open(manifest_path))
+    manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
     wrong = check_manifest_pin(manifest, data["blake3"])
     if wrong:
         sys.exit(wrong)
     raw = os.path.join(DATA, "val.jsonl.zst")
     fetch(f"{base}/{VAL}", raw, token)
-    blob = open(raw, "rb").read()
+    blob = Path(raw).read_bytes()
     if blake3_bytes(blob) != data["blake3"]:
         sys.exit("the downloaded val file does not match the hash its manifest records")
     say("val", data["tag"], "blake3", data["blake3"], "sha256", hashlib.sha256(blob).hexdigest())
-    text = zstandard.ZstdDecompressor().stream_reader(open(raw, "rb")).read().decode()
+    with zstandard.ZstdDecompressor().stream_reader(blob) as reader:
+        text = reader.read().decode("utf-8")
     val = os.path.join(DATA, "val.jsonl")
-    open(val, "w").write(text)
+    Path(val).write_text(text, encoding="utf-8")
     worlds = sorted({json.loads(line)["world"] for line in text.splitlines() if line.strip()})
     for world in worlds:
         fetch(f"{base}/worlds/val/{world}.json", os.path.join(DATA, "worlds", f"{world}.json"), token)
@@ -123,25 +148,25 @@ def fetch_val(data):
     return val, os.path.join(DATA, "worlds")
 
 
-def find_input():
+def find_input() -> str:
     hits = glob.glob("/kaggle/input/**/kit.json", recursive=True)
     if not hits:
         sys.exit("no kit.json under /kaggle/input: attach the dataset centraid-assist-eval-input to this kernel")
     return os.path.dirname(hits[0])
 
 
-def main():
+def main() -> None:
     inp = find_input()
-    kit = json.load(open(os.path.join(inp, "kit.json")))
+    kit = json.loads((Path(inp) / "kit.json").read_text(encoding="utf-8"))
     shutil.copy(os.path.join(inp, "kit.json"), OUT)
-    say("kit", json.dumps(kit))
+    say("kit commit", kit["commit"])
     os.environ["PATH"] = "/usr/local/cuda/bin:" + os.path.expanduser("~/.cargo/bin") + ":" + os.environ["PATH"]
-    for tool in ("nvidia-smi -L", "nvcc --version", "cmake --version"):
-        sh(tool)
+    gpus = gpu_count()
+    for tool in ("nvcc", "cmake"):
+        subprocess.run([tool, "--version"], check=True)
     # a stopped run's files, put beside the input as a dataset, are picked up by --resume
     for old in glob.glob(os.path.join(inp, "shard-*.sessions.jsonl")) + glob.glob(os.path.join(inp, "shard-*.config.json")):
         shutil.copy(old, OUT)
-    gpus = len(subprocess.run("nvidia-smi -L", shell=True, capture_output=True, text=True).stdout.strip().splitlines())
 
     gguf = os.path.join(OUT, "model.gguf")
     fetch_checked(kit["model"], gguf, inp)
@@ -153,31 +178,27 @@ def main():
     val, worlds = fetch_val(kit["data"])
 
     if not os.path.exists(os.path.join(BUILD, "target/release/assist-eval")):
-        os.makedirs(BUILD, exist_ok=True)
-        sh(f"tar -xzf {inp}/src.tar.gz -C {BUILD}")
-        if not shutil.which("cargo"):
-            sh("curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal")
-            os.environ["PATH"] = os.path.expanduser("~/.cargo/bin") + ":" + os.environ["PATH"]
-        sh("cargo build --release -p centraid-assist-eval --features cuda --bin assist-eval", cwd=BUILD)
+        build_evaluator(inp)
     binary = os.path.join(BUILD, "target/release/assist-eval")
     tools = ["--tools", kit["tools"]]
     grammar = ["--grammar", kit["grammar"]] if kit.get("grammar") else []  # absent: the phone's
 
     # THE PRECONDITION: the reference calls replay to 100% through the same runner and judge, or nothing is scored
-    code = subprocess.run([binary, "replay", "--set", val, "--worlds", worlds, *tools]).returncode
+    code = subprocess.run([binary, "replay", "--set", val, "--worlds", worlds, *tools], check=False).returncode
     if code != 0:
         sys.exit("the reference calls do not replay to the gold (listed above): no model was asked")
 
-    shards = int(kit.get("shards", max(1, gpus)))
+    shards = int(kit.get("shards", gpus))
     procs = []
     for k in range(shards):
-        env = dict(os.environ, CUDA_VISIBLE_DEVICES=str(k % max(1, gpus)))
+        env = dict(os.environ, CUDA_VISIBLE_DEVICES=str(k % gpus))
         cmd = [binary, "--model", gguf, *tools, *grammar, "--gpu-layers", "999", "--threads", "2", "--resume",
                "--shard", f"{k}/{shards}", "--set", val, "--worlds", worlds, "--out", os.path.join(OUT, f"shard-{k}")]
         if adapter:
             cmd += ["--adapter", adapter]
         say("$", " ".join(cmd))
-        procs.append(subprocess.Popen(cmd, env=env, stdout=open(os.path.join(OUT, f"log-{k}.txt"), "a"), stderr=subprocess.STDOUT))
+        with (Path(OUT) / f"log-{k}.txt").open("a", encoding="utf-8") as log:
+            procs.append(subprocess.Popen(cmd, env=env, stdout=log, stderr=subprocess.STDOUT))
     codes = [p.wait() for p in procs]
     say("shard exit codes", codes)
     if any(codes):
@@ -185,8 +206,13 @@ def main():
 
     # the report: every shard's sessions scored as one, under the settings their .config.json files agree on
     files = sorted(glob.glob(os.path.join(OUT, "shard-*.sessions.jsonl")))
-    sh(f"{binary} --rescore {' '.join(files)} --set {val} --worlds {worlds} --out {OUT}/report > {OUT}/summary.txt")
-    print(open(os.path.join(OUT, "summary.txt")).read())
+    summary = Path(OUT) / "summary.txt"
+    with summary.open("w", encoding="utf-8") as output:
+        subprocess.run(
+            [binary, "--rescore", *files, "--set", val, "--worlds", worlds, "--out", os.path.join(OUT, "report")],
+            stdout=output, check=True,
+        )
+    print(summary.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

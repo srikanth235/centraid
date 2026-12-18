@@ -11,7 +11,7 @@ from pathlib import Path
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
-BASE = json.loads((ROOT / "crates/assist/model.json").read_text())["current"]["base"]
+BASE = json.loads((ROOT / "crates/assist/model.json").read_text(encoding="utf-8"))["current"]["base"]
 CONTEXTS = (4096, 8192, 16384, 32768)
 RESERVE = 16
 
@@ -176,7 +176,7 @@ def run(worker, stress):
                           "abstained":absent is None}), flush=True)
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", type=Path, required=True)
     parser.add_argument("--step", type=Path, default=ROOT / "target/debug/assist-step")

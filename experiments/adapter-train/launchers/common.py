@@ -10,6 +10,7 @@ import argparse
 import json
 import re
 import sys
+from collections.abc import Callable
 
 # One image, one command. The image's build sets CENTRAID_GIT_COMMIT (record.py).
 COMMAND = ["python", "-m", "adapter_train", "train", "--config"]
@@ -26,7 +27,12 @@ def need(cond: bool, message: str) -> None:
         raise SystemExit(message)
 
 
-def cli(build, submit, argv=None, extra=None):
+def cli(
+    build: Callable[[argparse.Namespace], dict],
+    submit: Callable[[dict, argparse.Namespace], None],
+    argv: list[str] | None = None,
+    extra: list[Callable[[argparse.ArgumentParser], None]] | None = None,
+) -> int:
     """Parse the shared arguments, print `build(args)` as JSON, and call `submit(request, args)` only with --submit."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", required=True, help="the job file's location on the platform's storage (s3://, gs:// or a mounted path)")

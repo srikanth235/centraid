@@ -83,7 +83,7 @@ class LineageTest(unittest.TestCase):
     def test_export_stamps_lineage_when_provided(self):
         tmp = Path(tempfile.mkdtemp(prefix="export-lineage-"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
-        (tmp / "adapter_config.json").write_text("{}")
+        (tmp / "adapter_config.json").write_text("{}", encoding="utf-8")
         (tmp / "adapter_model.safetensors").write_bytes(b"")
         out = tmp / "adapter.gguf"
 

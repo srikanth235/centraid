@@ -73,7 +73,7 @@ class DatagenLoadTest(unittest.TestCase):
         import gzip
 
         plain = os.path.join(self.tmp, "t.jsonl")
-        Path(plain).write_text(json.dumps(record("a", 20)) + "\n\n")
+        Path(plain).write_text(json.dumps(record("a", 20)) + "\n\n", encoding="utf-8")
         gz = os.path.join(self.tmp, "t.jsonl.gz")
         with gzip.open(gz, "wt") as f:
             f.write(json.dumps(record("b", 20)) + "\n")

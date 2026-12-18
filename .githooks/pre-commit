@@ -21,14 +21,23 @@ TMP_MODELS="$TMP_DIR/models"
 : > "$TMP_MODELS"
 
 if [ "$ALL" -eq 1 ]; then
-  git ls-files > "$TMP_LIST"
+  git ls-files -z > "$TMP_DIR/paths"
 else
-  git diff --cached --name-only --diff-filter=ACMR > "$TMP_LIST"
+  git diff --cached --name-only --diff-filter=ACMR -z > "$TMP_DIR/paths"
 fi
 
-if [ ! -s "$TMP_LIST" ]; then
-  exit 0
-fi
+[ -s "$TMP_DIR/paths" ] || exit 0
+
+# Keep literal Git paths. A newline cannot be represented in the scan lists.
+xargs -0 sh -c '
+  for file do
+    case "$file" in
+      *"
+"*) echo "pre-commit: newline in a file name" >&2; exit 1 ;;
+    esac
+    printf "%s\n" "$file"
+  done
+' _ < "$TMP_DIR/paths" > "$TMP_LIST"
 
 STATUS=0
 DESIGN_TOUCHED=0
@@ -61,8 +70,13 @@ while IFS= read -r file; do
 
   case "$file" in
     design/*) DESIGN_TOUCHED=1 ;;
-    .agents/skills/stack/security/*) SECURITY_TOUCHED=1 ;;
+    .agents/skills/stack/security/* | .agents/skills/stack/licenses/*) SECURITY_TOUCHED=1 ;;
   esac
+
+  size="$(wc -c < "$file")"
+  if [ "$size" -gt 1048576 ]; then
+    fail "file exceeds 1 MB: $file ($size bytes)"
+  fi
 
   base="${file##*/}"
 
@@ -102,15 +116,6 @@ while IFS= read -r file; do
   fi
 done < "$TMP_LIST"
 
-# Size check (> 1 MB) in bulk via awk over wc -c (POSIX, works on Linux and macOS).
-if [ -s "$TMP_LIST" ]; then
-  while IFS= read -r big; do
-    [ -n "$big" ] && fail "file exceeds 1 MB: $big"
-  done <<EOF
-$(tr '\n' '\0' < "$TMP_LIST" | xargs -0 -r sh -c 'for f in "$@"; do [ -f "$f" ] || continue; s=$(wc -c < "$f"); [ "$s" -gt 1048576 ] && printf "%s (%s bytes)\n" "$f" "$s"; done' _)
-EOF
-fi
-
 SECRET_RE='BEGIN (RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}'
 MODEL_RE='(^|[^[:alnum:]_])(claude-(3|4|opus|sonnet|haiku)|gpt-[345]|chatgpt|gemini-[12]|o[13]-(preview|mini))([^[:alnum:]_]|$)'
 
@@ -136,7 +141,7 @@ scan_files() {
   while IFS= read -r file; do
     [ -n "$file" ] || continue
     [ -f "$file" ] || continue
-    if grep -"$flags" "$pattern" "$file" >/dev/null 2>&1; then
+    if grep -"$flags" "$pattern" "./$file" >/dev/null 2>&1; then
       printf '%s\n' "$file" >> "$matches"
     else
       code=$?
