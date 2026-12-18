@@ -1447,6 +1447,7 @@ internal fun RoomChoiceBlock(
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun RoomFigureBlock(
     figure: RoomFigure,
@@ -1477,10 +1478,10 @@ internal fun RoomFigureBlock(
             KitText(if (figure.bare) figure.label.uppercase() else figure.label, KitType.Meta, Surface.meta)
         }
         if (figure.value_parts.isNotEmpty()) {
-            Row(
+            FlowRow(
                 Modifier.clearAndSetSemantics { contentDescription = figure.value_ },
-                verticalAlignment = Alignment.Bottom,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.Bottom,
             ) {
                 figure.value_parts.forEach { part ->
                     if (part.unit) {
@@ -1489,9 +1490,11 @@ internal fun RoomFigureBlock(
                         Text(
                             part.text,
                             style = kitTextStyle(KitType.Title).let {
-                                if (figure.mono) it.copy(fontFamily = FontFamily.Monospace) else it
+                                if (figure.mono) it.copy(fontFeatureSettings = "tnum") else it
                             },
                             color = roomToneColor(figure.tone),
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }
@@ -1500,7 +1503,7 @@ internal fun RoomFigureBlock(
             FigureText(
                 figure.value_,
                 (if (figure.compact) kitTextStyle(KitType.Row).copy(fontWeight = FontWeight.Bold) else kitTextStyle(KitType.Title))
-                    .let { if (figure.mono) it.copy(fontFamily = FontFamily.Monospace) else it },
+                    .let { if (figure.mono) it.copy(fontFeatureSettings = "tnum") else it },
                 roomToneColor(figure.tone),
             )
         }
