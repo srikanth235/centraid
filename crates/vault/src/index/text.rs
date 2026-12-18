@@ -131,6 +131,14 @@ pub(super) fn fields(connection: &Connection, id: &str, kind: Kind) -> Result<Fi
     } else {
         fields.summary = serde_json::json!({"date":fields.date,"context":fields.context});
     }
+    let tags = cells(
+        connection,
+        "SELECT t.title FROM edge e JOIN entity t ON t.id=e.to_id AND t.deleted_at IS NULL WHERE e.from_id=?1 AND e.rel='tagged' ORDER BY t.title,t.id",
+        id,
+    )?;
+    if !tags.is_empty() {
+        fields.summary["tags"] = tags.lines().collect();
+    }
     Ok(fields)
 }
 

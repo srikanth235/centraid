@@ -2451,9 +2451,7 @@ fn a_ledger_that_cannot_itemize_the_changes_gives_no_number() {
     let a_dir = tempfile::tempdir().expect("a directory");
     let b_dir = tempfile::tempdir().expect("a directory");
     let (a_path, _b) = frozen_with_unsent(&gateway, a_dir.path(), b_dir.path(), 1);
-    state(&a_path)
-        .connection()
-        .execute("UPDATE sync_meta SET reconciled_writes_floor = 1000000", [])
+    centraid_vault::testdoor::lose_backup_reconciliation(&state(&a_path))
         .expect("the ledger lost track");
     let answer = try_restore_replacing(a_dir.path(), &gateway, Vec::new()).expect("answers");
     assert_eq!(answer.unsent_local.len(), 1, "{answer:?}");

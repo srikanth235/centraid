@@ -668,7 +668,7 @@ private fun PhotoTileCell(
             Box(
                 Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(start = 6.dp, top = 6.dp, bottom = 6.dp, end = if (selecting || tile.selected || tile.original_coming) 36.dp else 6.dp),
+                    .padding(start = 6.dp, top = 6.dp, bottom = 6.dp, end = if (tile.selected || tile.original_coming) 36.dp else 6.dp),
             ) {
                 Text(
                     tile.duration_label,
@@ -698,7 +698,7 @@ private fun PhotoTileCell(
             Box(
                 Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(start = 6.dp, top = 6.dp, bottom = 6.dp, end = if (selecting || tile.selected || tile.existing) 36.dp else 6.dp)
+                    .padding(start = 6.dp, top = 6.dp, bottom = 6.dp, end = if (tile.selected || tile.existing) 36.dp else 6.dp)
                     .size(22.dp)
                     .clip(CircleShape)
                     .background(Surface.card.copy(alpha = 0.8f))
@@ -722,9 +722,6 @@ private fun PhotoTileCell(
             ) {
                 CentraidIcon("Check", tint = Surface.page, size = 13.dp)
             }
-        }
-        if (selecting && !tile.selected && !tile.existing) {
-            Box(Modifier.align(Alignment.BottomEnd).padding(6.dp).size(22.dp).clip(CircleShape).border(1.5.dp, Color.White, CircleShape))
         }
         if (tile.selected) {
             Box(

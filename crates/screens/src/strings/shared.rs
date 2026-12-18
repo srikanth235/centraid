@@ -13,7 +13,7 @@ catalog! {
     plain search_recent = ("Recent searches", "Recent searches");
     plain search_clear_recent = ("Clear", "Clear");
     plain search_page = ("Page {page}", "Page {page}");
-    plain search_source = ("in “{title}”", "in “{title}”");
+    plain search_source = ("In {title}", "In {title}");
 
     counted search_matches = ("1 match", "{n} matches");
     counted selected_count = ("1 selected", "{n} selected");

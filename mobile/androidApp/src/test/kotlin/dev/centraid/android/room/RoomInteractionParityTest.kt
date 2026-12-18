@@ -275,7 +275,7 @@ class RoomInteractionParityTest {
         rule.setContent {
             CentraidTheme(dark = false) { RoomSearchSlot(search, {}, {}, hintsBelow = home.value) }
         }
-        rule.onNodeWithTag("search-clear").assertDoesNotExist()
+        rule.onNodeWithTag("search-clear").assertExists()
         rule.onNodeWithTag("close").assertIsDisplayed()
         for (below in listOf(true, false)) {
             rule.runOnIdle { home.value = below }

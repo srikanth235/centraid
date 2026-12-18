@@ -164,6 +164,15 @@ impl Answer {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MatchedIn {
+    #[default]
+    Text,
+    Tag,
+    Context,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Target {
     #[serde(rename = "type")]
@@ -184,6 +193,8 @@ pub struct Target {
     pub title_highlights: Vec<Highlight>,
     #[serde(default)]
     pub snippet_highlights: Vec<Highlight>,
+    #[serde(default)]
+    pub matched_in: MatchedIn,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

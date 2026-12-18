@@ -795,13 +795,26 @@ struct RoomSectionBlock: View {
                             .foregroundStyle(Surface.meta)
                     }
                     if section.hasTrailing, !section.trailing.label.isEmpty {
-                        KitLink(
-                            label: section.trailing.label,
-                            dense: true,
-                            identifier: section.trailing.selectorID,
-                            action: { callbacks.tap(section.trailing.selectorID) }
-                        )
-                        .disabled(!section.trailing.enabled)
+                        if section.hueKey.isEmpty {
+                            KitLink(
+                                label: section.trailing.label,
+                                dense: true,
+                                identifier: section.trailing.selectorID,
+                                action: { callbacks.tap(section.trailing.selectorID) }
+                            )
+                            .disabled(!section.trailing.enabled)
+                        } else {
+                            Button { callbacks.tap(section.trailing.selectorID) } label: {
+                                Text(section.trailing.label)
+                                    .kitType(.meta)
+                                    .foregroundStyle(Surface.meta)
+                                    .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier(section.trailing.selectorID)
+                            .disabled(!section.trailing.enabled)
+                        }
                     }
                     if section.hasTrailingAfter {
                         KitLink(
@@ -814,8 +827,9 @@ struct RoomSectionBlock: View {
                     }
                 }
                 .padding(.horizontal, CentraidGeometry.pageMargin)
-                .padding(.top, section.style == .title ? 20 : 16)
-                .padding(.bottom, section.style == .title ? 12 : 6)
+                .padding(.top, section.hueKey.isEmpty ? (section.style == .title ? 20 : 16) : 0)
+                .padding(.bottom, section.hueKey.isEmpty ? (section.style == .title ? 12 : 6) : 0)
+                .frame(minHeight: section.hueKey.isEmpty ? 0 : CentraidGeometry.targetMinCoarse)
                 if section.style == .day, showsHeading, !section.countLabel.isEmpty,
                    !section.hasTrailing, !section.hasTrailingAfter {
                     line.accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
@@ -834,7 +848,8 @@ struct RoomSectionBlock: View {
                 // AN APP'S SEARCH RESULTS ARE UNBOXED LISTS under their coloured heading (owner, #1273: the board).
                 .background(section.hueKey.isEmpty ? Surface.card : Color.clear, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .padding(.horizontal, 16)
+                .environment(\.rowUnboxed, !section.hueKey.isEmpty)
+                .padding(.horizontal, section.hueKey.isEmpty ? 16 : CentraidGeometry.pageMargin)
             } else {
                 VStack(spacing: 0) {
                     ForEach(Array(section.blocks.enumerated()), id: \.offset) { _, block in
@@ -904,7 +919,9 @@ struct RoomRowBlock: View {
     @Environment(\.rowInCard) private var inCard
     @State private var swiping = false
 
-    private var inset: CGFloat { inCard == .no ? CentraidGeometry.pageMargin : 14 }
+    @Environment(\.rowUnboxed) private var unboxed
+
+    private var inset: CGFloat { unboxed ? 0 : inCard == .no ? CentraidGeometry.pageMargin : 14 }
 
     /// A chevron only where the board draws one, which the core says per row.
     private var opens: Bool { row.chevron && !row.selected }
@@ -1026,6 +1043,14 @@ struct RoomRowBlock: View {
         }
     }
 
+    private func metaRuns(_ text: String) -> AttributedString {
+        var result = searchHighlighted(text, row.metaHighlights, size: CentraidScale.metaSize)
+        for run in result.runs where run.font != nil {
+            result[run.range].foregroundColor = Surface.ink
+        }
+        return result
+    }
+
     /// The meta parts on one line joined by a dot, or one part to a line when they do not fit, so no
     /// line ends in a stranded dot.
     private func metaLine(_ metaText: String) -> some View {
@@ -1114,7 +1139,12 @@ struct RoomRowBlock: View {
                         if row.repeats {
                             CentraidIconView(iconKey: "Repeat", tint: Surface.meta, size: 12)
                         }
-                        if !metaText.isEmpty || !row.metaAccent.isEmpty {
+                        if !row.metaHighlights.isEmpty {
+                            Text(metaRuns(metaText))
+                                .kitType(.meta)
+                                .kitLineLimit(2, wide: 6)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        } else if !metaText.isEmpty || !row.metaAccent.isEmpty {
                             metaLine(metaText)
                                 .modifier(OptionalIdentifier(identifier: peopleIdentifier("row-meta")))
                         }
@@ -1240,7 +1270,16 @@ private struct RowInCardKey: EnvironmentKey {
     static let defaultValue = RowInCard.no
 }
 
+private struct RowUnboxedKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 extension EnvironmentValues {
+    var rowUnboxed: Bool {
+        get { self[RowUnboxedKey.self] }
+        set { self[RowUnboxedKey.self] = newValue }
+    }
+
     /// Where a row sits when its section draws it in a card: its inset, divider and chevron follow.
     var rowInCard: RowInCard {
         get { self[RowInCardKey.self] }
@@ -1325,6 +1364,7 @@ private struct RoomTrailingSwipe: ViewModifier {
 
     @Environment(\.layoutDirection) private var direction
     @Environment(\.rowInCard) private var inCard
+    @GestureState private var dragging = false
     @State private var reach: CGFloat = 0
     @State private var isOpen = false
     @State private var widths: [String: CGFloat] = [:]
@@ -1406,13 +1446,13 @@ private struct RoomTrailingSwipe: ViewModifier {
             }
             .simultaneousGesture(
                 DragGesture(minimumDistance: 16)
+                    .updating($dragging) { _, state, _ in state = true }
                     .onChanged { value in
                         guard abs(value.translation.width) > abs(value.translation.height) else { return }
                         swiping = true
                         reach = RoomSwipeMath.reach(translation: value.translation.width * toward, wasOpen: isOpen, key: key, row: rowWidth)
                     }
                     .onEnded { value in
-                        DispatchQueue.main.async { swiping = false }
                         guard reach > 0 || isOpen else { return }
                         let moved = value.translation.width * toward
                         if RoomSwipeMath.performs(translation: moved, wasOpen: isOpen, key: key, row: rowWidth), let last = swipes.last {
@@ -1422,6 +1462,9 @@ private struct RoomTrailingSwipe: ViewModifier {
                         setOpen(RoomSwipeMath.restsOpen(translation: value.translation.width * toward, wasOpen: isOpen, key: key))
                     }
             )
+            .onChange(of: dragging) { _, active in
+                if !active { DispatchQueue.main.async { swiping = false } }
+            }
             .accessibilityActions {
                 ForEach(swipes, id: \.selectorID) { swipe in
                     Button(label(swipe)) { onTap(swipe.selectorID) }
@@ -2663,7 +2706,7 @@ struct RoomMenuBlock: View {
                 VStack(alignment: .leading, spacing: 0) {
                     if !section.heading.isEmpty {
                         Text(section.heading)
-                            .kitType(.group)
+                            .kitType(.meta)
                             .foregroundStyle(Surface.meta)
                             .padding(.horizontal, CentraidGeometry.pageMargin)
                             .padding(.bottom, 4)
@@ -2702,6 +2745,7 @@ struct RoomMenuBlock: View {
                                     value: item.value,
                                     destructive: item.destructive,
                                     selected: item.checked,
+                                    tickFirst: section.items.contains(where: \.checked),
                                     chevron: item.chevron,
                                     identifier: item.selectorID,
                                     onTap: { onTap(item.selectorID) }

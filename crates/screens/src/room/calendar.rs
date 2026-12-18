@@ -1125,10 +1125,6 @@ impl RoomScreen for CalendarRoot {
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
         let today = b.door.today();
-        if self.anchor_day.is_none() {
-            self.anchor_day = Some(today.clone());
-            self.preferred_day = parse_ymd(&today).map(|(_, _, day)| day);
-        }
         if !self.lens_loaded {
             self.lens_loaded = true;
             if b.ui.lens().is_none() {
@@ -2014,6 +2010,7 @@ impl RoomScreen for CalendarRoot {
                     .preferred_day
                     .or_else(|| parse_ymd(&cur).map(|(_, _, day)| day))
                     .unwrap_or(1);
+                self.preferred_day = Some(preferred);
                 self.anchor_day = Some(match lens.as_str() {
                     "month" => shift_month(&cur, -1, preferred),
                     "year" => shift_month(&cur, -12, preferred),
@@ -2029,6 +2026,7 @@ impl RoomScreen for CalendarRoot {
                     .preferred_day
                     .or_else(|| parse_ymd(&cur).map(|(_, _, day)| day))
                     .unwrap_or(1);
+                self.preferred_day = Some(preferred);
                 self.anchor_day = Some(match lens.as_str() {
                     "month" => shift_month(&cur, 1, preferred),
                     "year" => shift_month(&cur, 12, preferred),
@@ -2039,9 +2037,8 @@ impl RoomScreen for CalendarRoot {
                 Outcome::default()
             }
             "cal:today" => {
-                let today = e.door.today();
-                self.preferred_day = parse_ymd(&today).map(|(_, _, day)| day);
-                self.anchor_day = Some(today);
+                self.preferred_day = None;
+                self.anchor_day = None;
                 Outcome::default()
             }
             "cal:canvas" => match input {
