@@ -2654,6 +2654,8 @@ impl RoomScreen for ExpiryAlertsRoom {
     }
 }
 
+const MASK: &str = "••••••••";
+
 struct EarlierVersionsRoom {
     id: String,
     live_revision_seq: Option<i64>,
@@ -2771,10 +2773,10 @@ impl RoomScreen for EarlierVersionsRoom {
                 }) {
                     let target = (version.seq, field.id.clone());
                     self.reveal_targets.insert(target.clone());
-                    let label = format!("{} changed", field.label);
+                    let label = field.label.as_str();
                     let fact = if let Some(value) = self.revealed.get(&target) {
                         let mut fact =
-                            blocks::fact(&label, value.as_str(), wire::RoomFactKind::Secret);
+                            blocks::fact(label, value.as_str(), wire::RoomFactKind::Secret);
                         fact.sealed = false;
                         fact.reveal_selector_id = b.sel.on(
                             format!("history/{}/{}/hide", version.seq, field.id),
@@ -2785,15 +2787,17 @@ impl RoomScreen for EarlierVersionsRoom {
                         );
                         fact
                     } else {
-                        blocks::sealed_fact(
+                        let mut fact = blocks::sealed_fact(
                             &mut b.sel,
-                            &label,
+                            label,
                             &format!("history/{}/{}", version.seq, field.id),
                             Handler::Tag(format!(
                                 "locker:history-reveal:{}:{}",
                                 version.seq, field.id
                             )),
-                        )
+                        );
+                        fact.value = MASK.to_owned();
+                        fact
                     };
                     rows.push(blocks::facts(vec![fact]));
                 }
@@ -2942,13 +2946,12 @@ impl RoomScreen for LockerVersionPreviewRoom {
         let mut fields = Vec::new();
         let protected_file = words::item_file_hidden(EN);
         for field in &preview.fields {
-            let sealed = matches!(field.kind.as_str(), "sealed" | "otp");
-            let has_secret = sealed && field.revealable;
+            let has_secret = (field.kind == "sealed" && field.revealable) || field.kind == "otp";
             let secret_file = field.kind == "file";
             let mut fact = blocks::fact(
                 &field.label,
                 if has_secret {
-                    "••••••"
+                    MASK
                 } else if secret_file {
                     &protected_file
                 } else {

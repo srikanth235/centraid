@@ -1735,6 +1735,7 @@ impl crate::rooms::RoomCtx for HandleState {
                 display_name: text(value, "display_name"),
             });
         }
+        fields.sort_by(|a, b| a.position.total_cmp(&b.position));
         if self.locker_epoch.load(Ordering::SeqCst) != preview_epoch || !self.locker_unlocked() {
             return Err(crate::error::CoreError::InvalidRequest {
                 detail: "Locker locked before the earlier version could be shown".to_owned(),
