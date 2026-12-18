@@ -22,7 +22,9 @@ import dev.centraid.android.kit.KitText
 import dev.centraid.android.kit.KitType
 import dev.centraid.android.kit.Surface
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /** What a document's own bytes draw as: a picture file, or the first lines of its text. */
@@ -43,11 +45,11 @@ internal fun rememberDocPreview(thumb: RoomThumb?): DocPreview? {
     val type = thumb?.media_type.orEmpty()
     val lines = thumb?.text.orEmpty()
     if (lines.isNotEmpty()) return DocPreview.Lines(lines)
-    var preview by remember(hash, type) { mutableStateOf<DocPreview?>(null) }
-    LaunchedEffect(hash, type) {
+    var preview by remember(hash, type, resolver) { mutableStateOf<DocPreview?>(null) }
+    LaunchedEffect(hash, type, resolver) {
         if (hash.isEmpty()) return@LaunchedEffect
-        preview = runCatching {
-            val path = resolver.documentFile(hash) ?: return@runCatching null
+        val result = try {
+            val path = resolver.documentFile(hash) ?: return@LaunchedEffect
             withContext(Dispatchers.IO) {
                 when {
                     type.startsWith("image/") -> DocPreview.Picture(path)
@@ -60,7 +62,13 @@ internal fun rememberDocPreview(thumb: RoomThumb?): DocPreview? {
                     else -> null
                 }
             }
-        }.getOrNull()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+        ensureActive()
+        preview = result
     }
     return preview
 }

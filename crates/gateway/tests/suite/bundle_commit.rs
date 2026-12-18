@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use centraid_gateway::rules::bundle::Frame;
 use centraid_gateway::rules::ids::{Name, VaultId};
@@ -179,20 +179,19 @@ async fn a_process_killed_between_a_rename_and_its_row_leaves_only_a_file() {
         .stderr(std::process::Stdio::null())
         .spawn()
         .expect("starts the child");
-    let waited = Instant::now();
-    while !marker.exists() {
-        assert!(
-            child.try_wait().expect("polls").is_none(),
-            "the child ended before it stalled"
-        );
-        assert!(
-            waited.elapsed() < Duration::from_secs(300),
-            "the child never reached the rename"
-        );
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let rename = tokio::time::timeout(Duration::from_secs(300), async {
+        while !marker.exists() {
+            assert!(
+                child.try_wait().expect("polls").is_none(),
+                "the child ended before it stalled"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
     child.kill().expect("SIGKILL");
     child.wait().expect("reaped");
+    rename.expect("the child never reached the rename");
 
     let gateway = spawn(dir.path()).await.expect("opens what the kill left");
     let vault = VaultId::from_bytes(

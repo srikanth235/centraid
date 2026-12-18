@@ -981,48 +981,39 @@ fn match_existing(
             return Ok(None);
         }
         let origin_bytes = crate::id::parse_id_bytes(&origin.id)?;
-        // Only candidates that were followed by this SAME origin on a DIFFERENT device (replacement phone).
-        let candidates: Vec<String> = connection
-            .prepare(
-                "SELECT DISTINCT e.id FROM entity e
-                   JOIN source s ON s.entity_id = e.id
-                  WHERE e.kind = 'person' AND e.deleted_at IS NULL
-                    AND e.title = ?1 COLLATE NOCASE
-                    AND s.origin_id = ?2
-                    AND s.device_id IS NOT NULL AND s.device_id <> ?3
-                    AND NOT EXISTS (
-                        SELECT 1 FROM source s2
-                         WHERE s2.entity_id = e.id
-                           AND s2.origin_id = ?2
-                           AND s2.device_id = ?3
-                    )
-                  ORDER BY e.created_at, e.id",
-            )?
-            .query_map(
-                rusqlite::params![title, origin_bytes.as_slice(), device_id],
-                |row| crate::id::get_id(row, 0),
-            )?
-            .collect::<rusqlite::Result<_>>()?;
-        let mut matched = Vec::new();
+        let mut people = connection.prepare_cached(
+            "SELECT e.id FROM entity e
+              WHERE e.kind = 'person' AND e.deleted_at IS NULL
+                AND e.title = ?1 COLLATE NOCASE
+                AND e.id IS NOT (SELECT self_id FROM vault)
+                AND EXISTS (SELECT 1 FROM source s WHERE s.entity_id = e.id
+                            AND s.origin_id = ?2 AND s.device_id <> ?3)
+                AND NOT EXISTS (SELECT 1 FROM source s WHERE s.entity_id = e.id
+                                AND s.origin_id = ?2 AND s.device_id = ?3)",
+        )?;
+        let candidates = people.query_map(
+            rusqlite::params![title, origin_bytes.as_slice(), device_id],
+            |row| crate::id::get_id(row, 0),
+        )?;
+        let mut points = connection
+            .prepare_cached("SELECT kind, value FROM contact_point WHERE person_id = ?1")?;
+        let mut matched = None;
         for id in candidates {
-            if entity::is_self(connection, &id)? {
-                continue;
-            }
+            let id = id?;
             let id_bytes = crate::id::parse_id_bytes(&id)?;
-            let mut pt_stmt = connection
-                .prepare_cached("SELECT kind, value FROM contact_point WHERE person_id = ?1")?;
-            let has_shared_point = pt_stmt
-                .query_map([id_bytes.as_slice()], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-                })?
-                .filter_map(std::result::Result::ok)
-                .filter_map(|(k, v)| normalize_contact_point(&k, &v))
-                .any(|norm| incoming_points.contains(&norm));
-            if has_shared_point {
-                matched.push(id);
+            let mut rows = points.query([id_bytes.as_slice()])?;
+            while let Some(row) = rows.next()? {
+                if normalize_contact_point(&row.get::<_, String>(0)?, &row.get::<_, String>(1)?)
+                    .is_some_and(|point| incoming_points.contains(&point))
+                {
+                    if matched.replace(id).is_some() {
+                        return Ok(None);
+                    }
+                    break;
+                }
             }
         }
-        return Ok((matched.len() == 1).then(|| matched.remove(0)));
+        return Ok(matched);
     }
     let host = map.kind.host();
     let mut clauses = Vec::new();
@@ -1073,30 +1064,26 @@ fn match_existing(
             AND NOT EXISTS (SELECT 1 FROM source s WHERE s.entity_id = e.id
                               AND s.origin_id IN (SELECT id FROM origin WHERE retired_at IS NULL)
                               AND (?2 IS NULL OR s.device_id IS NULL OR s.device_id = ?2))
+            AND e.id IS NOT (SELECT self_id FROM vault)
             AND {}
-          ORDER BY e.created_at, e.id",
+          LIMIT 2",
         crate::log::quoted(host),
         clauses.join(" AND ")
     );
-    let candidates = connection
+    let mut candidates = connection
         .prepare(&sql)?
         .query_map(rusqlite::params_from_iter(values), |row| {
             crate::id::get_id(row, 0)
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut eligible = Vec::new();
-    for id in candidates {
-        if !entity::is_self(connection, &id)? {
-            eligible.push(id);
-        }
-    }
-    if eligible.len() == 1 {
-        return Ok(Some(eligible.remove(0)));
+    match candidates.len() {
+        0 => {}
+        1 => return Ok(candidates.pop()),
+        _ => return Ok(None),
     }
     // Cross-device fallback for edited photos whose blob hash changed: match unique live
     // same-origin photo from a prior device sharing exact taken_at + width + height.
     if map.kind == crate::model::Kind::Photo
-        && eligible.is_empty()
         && let Some(device_id) = record.device_id.as_deref()
         && let Some(taken_raw) = record.fields.get("taken_at").filter(|v| !v.is_null())
         && let Some(width) = record.fields.get("width").and_then(Json::as_i64)
@@ -1104,36 +1091,34 @@ fn match_existing(
     {
         let taken_sql = to_sql_for("photo", "taken_at", taken_raw);
         let origin_bytes = crate::id::parse_id_bytes(&origin.id)?;
-        let candidates: Vec<String> = connection
+        let mut candidates: Vec<String> = connection
             .prepare_cached(
-                "SELECT DISTINCT e.id
+                "SELECT e.id
                    FROM entity e
                    JOIN photo p INDEXED BY photo_by_taken_dims ON p.id = e.id
-                   JOIN source s ON s.entity_id = e.id
                   WHERE p.taken_at = ?1 AND p.width = ?2 AND p.height = ?3
                     AND e.kind = 'photo' AND e.deleted_at IS NULL
-                    AND s.origin_id = ?4
-                    AND s.device_id IS NOT NULL AND s.device_id <> ?5
+                    AND e.id IS NOT (SELECT self_id FROM vault)
+                    AND EXISTS (SELECT 1 FROM source s WHERE s.entity_id = e.id
+                                AND s.origin_id = ?4 AND s.device_id <> ?5)
                     AND NOT EXISTS (
                         SELECT 1 FROM source s2
                          WHERE s2.entity_id = e.id
                            AND s2.origin_id = ?4
                            AND s2.device_id = ?5
                     )
-                  ORDER BY e.created_at, e.id",
+                  LIMIT 2",
             )?
             .query_map(
                 rusqlite::params![taken_sql, width, height, origin_bytes.as_slice(), device_id],
                 |row| crate::id::get_id(row, 0),
             )?
             .collect::<rusqlite::Result<_>>()?;
-        let mut fallback = Vec::new();
-        for id in candidates {
-            if !entity::is_self(connection, &id)? {
-                fallback.push(id);
-            }
-        }
-        return Ok((fallback.len() == 1).then(|| fallback.remove(0)));
+        return Ok(if candidates.len() == 1 {
+            candidates.pop()
+        } else {
+            None
+        });
     }
     Ok(None)
 }
@@ -1155,8 +1140,21 @@ fn match_tombstone(
     if fps.is_empty() {
         return Ok(None);
     }
-    let origin_id_bytes = crate::id::parse_id_bytes(&origin.id)?;
-    let mut matched = BTreeSet::new();
+    unique_tombstone(
+        connection,
+        &fps,
+        crate::id::parse_id_bytes(&origin.id)?,
+        record.device_id.as_deref(),
+    )
+}
+
+fn unique_tombstone(
+    connection: &Connection,
+    fps: &[[u8; 32]],
+    origin: [u8; 16],
+    device: Option<&str>,
+) -> Result<Option<String>> {
+    let mut matched = None;
     let mut stmt = connection.prepare_cached(
         "SELECT s.id
            FROM source_fingerprint sf INDEXED BY source_fingerprint_by_fp
@@ -1165,18 +1163,23 @@ fn match_tombstone(
             AND s.origin_id = ?2
             AND s.entity_id IS NULL
             AND s.device_id IS NOT NULL
-            AND s.device_id IS NOT ?3",
+            AND s.device_id IS NOT ?3
+          LIMIT 2",
     )?;
-    for fp in &fps {
-        let rows = stmt
-            .query_map(
-                rusqlite::params![fp.as_slice(), origin_id_bytes.as_slice(), record.device_id],
-                |row| crate::id::get_id(row, 0),
-            )?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        matched.extend(rows);
+    for fp in fps {
+        let rows = stmt.query_map(
+            rusqlite::params![fp.as_slice(), origin.as_slice(), device],
+            |row| crate::id::get_id(row, 0),
+        )?;
+        for row in rows {
+            let id = row?;
+            if matched.as_ref().is_some_and(|prior| prior != &id) {
+                return Ok(None);
+            }
+            matched = Some(id);
+        }
     }
-    Ok((matched.len() == 1).then(|| matched.into_iter().next().unwrap()))
+    Ok(matched)
 }
 
 /// Whether the member changed any field the source last stated of a row.
@@ -1193,8 +1196,7 @@ fn edited(connection: &Connection, map: &SystemMap, id: &str, stated: &Json) -> 
 /// last changed (it was made, re-pointed or re-stated), and the only readers that need more are
 /// a statement's: Money's "last import" is the newest line a statement spoke of, so an import of
 /// the same statement again still dates it. A phone store's pass is not an event anyone reads, so
-/// an unchanged record there writes nothing (`match_tombstone` only orders by it, with the id
-/// breaking ties).
+/// an unchanged record there writes nothing.
 fn spoke_of(ctx: &CommandCtx<'_, '_>, map: &SystemMap, source_id: &str) -> Result<()> {
     if map.system == "statement" {
         let source_id_bytes = crate::id::parse_id_bytes(source_id)?;
@@ -1842,4 +1844,76 @@ pub fn apply_input_with_home(
         output["updated_ids"] = serde_json::json!(tally.updated_ids);
     }
     Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    use super::*;
+
+    #[test]
+    fn tombstones_count_distinct_eligible_sources_and_stop_at_two() -> Result<()> {
+        let mut db = Connection::open_in_memory()?;
+        db.execute_batch(crate::migrations::BASELINE_SQL)?;
+        db.execute_batch(
+            "INSERT INTO origin(id,system,ref,label,device_id,created_at)
+             VALUES (zeroblob(16),'contacts','fixture','fixture','old',1);
+             WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<1000)
+             INSERT INTO source(id,origin_id,system,external_id,device_id,seen_at)
+             SELECT CAST(printf('%016d', x) AS BLOB),zeroblob(16),'contacts',x,'new',0 FROM n;
+             INSERT INTO source_fingerprint SELECT id,zeroblob(32) FROM source;",
+        )?;
+        let find = |fps: &[[u8; 32]]| unique_tombstone(&db, fps, [0; 16], Some("new"));
+        assert_eq!(find(&[[0; 32]])?, None);
+        db.execute(
+            "UPDATE source SET device_id='old' WHERE external_id='1000'",
+            [],
+        )?;
+        db.execute(
+            "INSERT INTO source_fingerprint SELECT id,?1 FROM source WHERE external_id='1000'",
+            [[1_u8; 32]],
+        )?;
+        let one = find(&[[0; 32]])?;
+        assert!(one.is_some());
+        assert_eq!(find(&[[0; 32], [1; 32]])?, one);
+        db.execute(
+            "UPDATE source SET device_id='old' WHERE external_id='1'",
+            [],
+        )?;
+        db.execute(
+            "INSERT INTO source_fingerprint SELECT id,?1 FROM source WHERE external_id='1'",
+            [[2_u8; 32]],
+        )?;
+        assert_eq!(find(&[[1; 32], [2; 32]])?, None);
+
+        let measure = |db: &mut Connection| -> Result<usize> {
+            let steps = Arc::new(AtomicUsize::new(0));
+            let seen = Arc::clone(&steps);
+            db.progress_handler(
+                1,
+                Some(move || {
+                    seen.fetch_add(1, Ordering::Relaxed);
+                    false
+                }),
+            )?;
+            assert_eq!(
+                unique_tombstone(db, &[[0; 32]], [0; 16], Some("new"))?,
+                None
+            );
+            db.progress_handler(0, None::<fn() -> bool>)?;
+            Ok(steps.load(Ordering::Relaxed))
+        };
+        db.execute(
+            "UPDATE source SET device_id='old' WHERE id <= CAST('0000000000000010' AS BLOB)",
+            [],
+        )?;
+        let few = measure(&mut db)?;
+        db.execute("UPDATE source SET device_id='old'", [])?;
+        assert_eq!(measure(&mut db)?, few);
+        Ok(())
+    }
 }

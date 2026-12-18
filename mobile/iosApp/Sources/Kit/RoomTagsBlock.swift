@@ -212,7 +212,8 @@ private struct RoomInlineTagField: View {
         .accessibilityIdentifier("tag-field-input")
         .background(DismissOnTapOutside(armed: armed) { callbacks.tap(closeSelectorID) })
         .task {
-            try? await Task.sleep(nanoseconds: 600_000_000)
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled else { return }
             armed = true
         }
     }
@@ -233,7 +234,8 @@ private struct RoomTagInput: View {
                 callbacks.tap(closeSelectorID)
             })
             .task {
-                try? await Task.sleep(nanoseconds: 600_000_000)
+                try? await Task.sleep(for: .milliseconds(600))
+                guard !Task.isCancelled else { return }
                 armed = true
             }
     }

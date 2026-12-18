@@ -29,12 +29,13 @@ struct DoorsMark: View {
         }
         .onChange(of: moments.doorsTick) { _, _ in
             guard !reduceMotion else { return }
-            let mine = Date()
-            began = mine
-            Task {
-                try? await Task.sleep(for: .seconds(CourtyardTiming.doors + 0.05))
-                if began == mine { began = nil }
-            }
+            began = Date()
+        }
+        .task(id: began) {
+            guard began != nil else { return }
+            try? await Task.sleep(for: .seconds(CourtyardTiming.doors + 0.05))
+            guard !Task.isCancelled else { return }
+            began = nil
         }
     }
 }
