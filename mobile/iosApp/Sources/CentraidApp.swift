@@ -121,7 +121,7 @@ private struct BackupPlaceView: View {
                         places: (store.navigation?.band.tabs ?? []).map { tab in
                             BandPlace(id: tab.tab, label: tab.label, spoken: tab.spoken, iconKey: tab.iconKey, selected: tab.selected)
                         },
-                        onSelect: { store.selectTab($0) }
+                        onSelect: { shell.selectBandPlace($0) }
                     )
                 }
         }

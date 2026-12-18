@@ -144,8 +144,6 @@ final class RoomStore: ObservableObject {
     /// A chat room arrived that this store had not shown: the facts it decides its phase from are
     /// pushed again, since one sent before a vault was open may not have been kept.
     var onChatRoomShown: (() -> Void)?
-    /// A chat room replaced the Chat tab's root: the shell selects the tab.
-    var onChatOpened: (() -> Void)?
     private var chatRoomsShown: Set<UInt64> = []
     var onOpenScreenRoute: ((Centraid_Core_V1_Route) -> Void)?
 
@@ -4037,7 +4035,6 @@ final class RoomStore: ObservableObject {
             stage = nil
             drawer = nil
             stacks[tab] = [shown]
-            if shown.room.kind == .chat { onChatOpened?() }
         }
     }
 
