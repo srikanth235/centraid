@@ -454,6 +454,69 @@ fn selector_ending(room: &wire::Room, suffix: &str) -> String {
 }
 
 #[test]
+fn bulk_trash_undo_restores_payments_with_their_receipts() {
+    use crate::room_support::{first, reader, status_of, tap};
+    use centraid_domain::{apps::entity::MARKS, read::Args};
+
+    let dir = tempfile::tempdir().expect("dir");
+    let handle = phone(dir.path(), "bulk-receipts");
+    let account = cmd(
+        &handle,
+        "account.add",
+        json!({ "title": "Checking", "type": "checking", "currency": "USD" }),
+    );
+    let payment = |title: &str| {
+        cmd(
+            &handle,
+            "txn.add",
+            json!({
+                "account_id": account["id"], "posted_on": "2026-11-26",
+                "amount_minor": -1250, "title": title,
+            }),
+        )["id"]
+            .as_str()
+            .expect("payment")
+            .to_owned()
+    };
+    let prior = payment("Earlier");
+    cmd(&handle, "entity.trash", json!({ "id": prior }));
+    let lunch = payment("Lunch");
+    let coffee = payment("Coffee");
+    let stage = stage_png(&handle);
+    let photo = cmd(
+        &handle,
+        "photo.add",
+        json!({
+            "blob": stage.content_hash, "size": stage.byte_size,
+            "media_type": "image/png", "home": lunch,
+        }),
+    );
+    let ids = [
+        lunch.as_str(),
+        coffee.as_str(),
+        photo["id"].as_str().expect("receipt"),
+        prior.as_str(),
+    ];
+    let read = reader(&handle);
+    let trashed = || {
+        ids.map(|id| {
+            read.run(&MARKS, &Args::new().text("id", id))
+                .expect("marks")
+                .rows[0]
+                .trashed
+        })
+    };
+    let money = open_root(&handle, "money");
+    let press = |key: &str| first(tap(&handle, money.instance, key));
+    press(&format!("row/{lunch}/menu/select"));
+    press("selection/all");
+    let after = press("selection/trash");
+    assert_eq!(trashed(), [true, true, true, true]);
+    press(&status_of(&after).expect("Undo").action_selector_id);
+    assert_eq!(trashed(), [false, false, false, true]);
+}
+
+#[test]
 fn an_undo_line_names_the_item_only_when_the_act_left_its_page() {
     let dir = tempfile::tempdir().expect("dir");
     let handle = phone(dir.path(), "wording");

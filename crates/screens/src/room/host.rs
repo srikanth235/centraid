@@ -197,16 +197,6 @@ fn inverse_input(
         let value = if field.name == "ids" {
             changed_ids
                 .map(|changed| serde_json::Value::Array(changed.clone()))
-                .or_else(|| {
-                    let key = match inverse.command {
-                        "entity.restore" => "trashed",
-                        "entity.trash" => "restored",
-                        _ => "",
-                    };
-                    (!key.is_empty())
-                        .then(|| output.get(key).cloned())
-                        .flatten()
-                })
                 .or_else(|| output.get(field.name).cloned())
                 .or_else(|| input.get(field.name).cloned())
         } else {
