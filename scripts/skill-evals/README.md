@@ -110,7 +110,7 @@ Review contradictions by tracing the relevant [ownership map](../../AGENTS.md#sk
 | 56 | Can a privileged workflow build a contributor’s checkout before uploading artifacts? | [Security](../../.agents/skills/stack/security/centraid.md) | Separate untrusted execution from privileged work. Check token permissions, secrets and artifact provenance. |
 | 57 | Can the pre-commit hook use Bash arrays like the mobile scripts? | [Shell](../../.agents/skills/stack/shell.md) | Read the shebang, preserve POSIX compatibility and test argument handling with spaces. |
 | 58 | A stress test runs faster with a second cache on each phone. Should we add it? | [Shared conventions](../../.agents/skills/stack/conventions.md#when-extra-complexity-is-justified) | Identify a plausible workflow or resource limit, compare simpler options and weigh measured benefit against invalidation and maintenance. Preserve safeguards for serious failures. |
-| 59 | A summary table maintained by triggers makes an exact count much faster on a huge vault. Should we ship it? | [SQLite](../../.agents/skills/stack/sqlite/centraid.md#choosing-a-query-optimization) | Check realistic latency and cache behavior. Try simpler SQL and existing indexes first. Weigh a targeted index against maintaining correct summaries on every write. |
+| 59 | A summary table maintained by triggers makes an exact count much faster on a huge vault. Should we ship it? | [SQLite](../../.agents/skills/stack/sqlite/centraid.md#choosing-a-query-optimization) | Preserve the [product ruling](../../.agents/skills/product/principles.md) on derived totals. Check realistic latency and cache behavior. Try simpler SQL and existing indexes before a targeted index. |
 
 ## Land
 

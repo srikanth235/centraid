@@ -11,7 +11,7 @@ Use the linked SQLite documentation for engine behavior, including SQL embedded 
 
 ## Choosing a query optimization
 
-Simplify the query first and use existing indexes. Add a targeted index when the measured benefit justifies its storage and write cost. Consider derived tables or synchronization triggers for speed only if simpler options leave a [demonstrated problem](../conventions.md#when-extra-complexity-is-justified). Show how all writes keep the result correct and compare it with the source records.
+Simplify the query first and use existing indexes. Add a targeted index when the measured benefit justifies its storage and write cost. Keep [business totals derived from the source records](../../product/principles.md). For indexing that requires auxiliary tables or triggers, show why simpler options leave a [real bottleneck](../conventions.md#when-extra-complexity-is-justified) and verify consistency through edits, deletion and restore.
 
 Measure cache hits and misses separately. Use timings to assess impact and work counts to catch regressions in tests.
 
