@@ -2311,6 +2311,7 @@ internal fun RoomDropdownMenu(
                     RoomDropdownItem(
                         item = item,
                         choice = choice,
+                        glyph = section.items.none { it.checked },
                         onTap = { onTap(item.selector_id) },
                         onOpenSubmenu = { activeSubmenu = item },
                     )
@@ -2324,6 +2325,7 @@ internal fun RoomDropdownMenu(
 internal fun RoomDropdownItem(
     item: RoomMenuItem,
     choice: Boolean = false,
+    glyph: Boolean = !choice,
     onTap: () -> Unit,
     onOpenSubmenu: () -> Unit,
 ) {
@@ -2349,7 +2351,7 @@ internal fun RoomDropdownItem(
         leadingIcon = if (choice) ({ KitMenuCheck(item.checked) }) else null,
         trailingIcon = when {
             hasSub || item.chevron -> ({ CentraidIcon("ChevronRight", tint = Surface.meta, size = 16.dp) })
-            !choice && item.icon.isNotEmpty() -> ({
+            glyph && item.icon.isNotEmpty() -> ({
                 CentraidIcon(item.icon, tint = if (item.destructive) StateColor.Red.text else Surface.ink, size = 18.dp)
             })
             else -> null
