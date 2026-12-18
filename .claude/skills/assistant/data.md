@@ -1,16 +1,16 @@
 # The assistant: training data (`crates/datagen`) (v0)
 
-[`crates/datagen`](../../../crates/datagen/README.md) is the deterministic offline Rust dataset generator for Centraid Assist v0. There is no `data.json` pin or `nativetools` dependency; datasets are reproducible outputs of `(git_commit, CATALOG_HASH, seed)` prepared for publication at immutable tags (`assist-data@vN`, with isolated `assist-heldout@vN`).
+[`crates/datagen`](../../../crates/datagen/README.md) is the deterministic offline Rust dataset generator for Centraid Assist. Datasets are reproducible outputs of `(git_commit, CATALOG_HASH, seed)` prepared for publication at immutable tags (`assist-data@vN`, with isolated `assist-heldout@vN`).
 
 ## What a Dataset Teaches
 
-- **Composable Call IR & Provenance Handles**: every example renders against live micro-cards from [`crates/assist/src/manifest.rs`](../../../crates/assist/src/manifest.rs) and pointer-only handles (`@d*`, `@m*`, `@n*`, `@p*`, `@em*`, `@e*`, `@?*`, `@s*`, `@reply`, `$1`, `$2`), verified offline via `parse_ir -> AstGuard -> GBNF -> SQLite SAVEPOINT`.
-- **Contrastive Pairs**: minimal pairs differing in a single constraint, referent, or ambiguity state (exact vs `@?*` homonym).
-- **40% Meta-Schema Randomization**: renames ops, fields, and enums in 40% of training episodes so the `Q4_0` Meta-LoRA reads micro-cards at inference time instead of memorizing fixed schemas (enabling zero-retrain schema mutations).
-- **Synthetic Vision + OCR Turns** (`crates/datagen/src/vision.rs`): ~800 noisy synthetic receipts, tickets, and note cards paired with OS `ocr_lines` for V2A and VQA turns.
-- **Multi-Turn Working Sets (`S12`)**: composable `find(...)` inside `do(...)`/`calc(...)`/`chat(...)`, `more(@s1)` pagination, unified Proposal Card edits, `undo()`, and `cancel()`.
-- The generator emits two ready-to-upload repo directories (`train-repo/` with `train.jsonl.zst`, `val.jsonl.zst`, `val.inputs.jsonl.zst`, `manifest.json`; and `heldout-repo/` with `test.jsonl.zst`, `test.inputs.jsonl.zst`, `manifest.json`). Image rows carry the PNG inline (`image_png`) and a single multimodal slot. The trainer expands that slot using the pinned image processor.
-- **3x Decision Token Weights** (`crates/datagen/src/weights.rs`): emphasizes IR form, op names, slot keys, pointer handles, and enum values in the training loss.
+- **Hybrid SQL `SELECT` & `do(...)`**: every example renders against live [`AssistSchema`](../../../crates/assist/src/schema.rs) views and action micro-cards (`SELECT` queries, scalar expressions `percent`/`weekday`/`free_at`, `about(...)`/`ref(...)` mentions, closed temporal phrases, and `do(op(...))` calls), verified offline via `parse_statement -> validate_statement -> compile_gbnf -> gbnf_accepts`.
+- **Contrastive Pairs**: minimal pairs differing in tense, temporal window, aggregate (`sum`/`avg`/`count`/`min`/`max`), grouping (`GROUP BY`/`ORDER BY`), or kind disambiguation.
+- **Meta-Schema Mutations**: renames ops, fields, and enums in `EXTRA_ACTIONS:` episodes so the `Q4_0` Meta-LoRA reads micro-cards at inference time.
+- **Synthetic Vision + OCR Turns** (`crates/datagen/src/vision.rs`): synthetic receipts, tickets, and note cards paired with OS `ocr_lines` for V2A and VQA turns.
+- **Multi-Turn Follow-ups (`S12`)**: `PREV:` statement rewrites, `FOCUS:` referents (`ref(it)`), `(SELECT id FROM ...)` bulk writes, `more(1)`, `undo()`, and `cancel()`.
+- The generator emits two ready-to-upload repo directories (`train-repo/` with `train.jsonl.zst`, `val.jsonl.zst`; and `heldout-repo/` with `test.jsonl.zst`). Image rows carry the PNG inline (`image_png`) and a single multimodal slot.
+- **3x Decision Token Weights** (`crates/datagen/src/weights.rs`): emphasizes SQL verbs/tables/columns, `do` op names, slot keys, and enum values in the training loss.
 
 ## Drift & Safety
 

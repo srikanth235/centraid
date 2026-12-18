@@ -150,7 +150,7 @@ impl<'a> GbnfParser<'a> {
 
     fn parse_lit(&mut self) -> Expr {
         self.pos += 1;
-        let mut out = String::new();
+        let mut out = Vec::new();
         while self.pos < self.src.len() {
             let b = self.src[self.pos];
             self.pos += 1;
@@ -161,16 +161,16 @@ impl<'a> GbnfParser<'a> {
                 let esc = self.src[self.pos];
                 self.pos += 1;
                 match esc {
-                    b'n' => out.push('\n'),
-                    b'r' => out.push('\r'),
-                    b't' => out.push('\t'),
-                    other => out.push(other as char),
+                    b'n' => out.push(b'\n'),
+                    b'r' => out.push(b'\r'),
+                    b't' => out.push(b'\t'),
+                    other => out.push(other),
                 }
             } else {
-                out.push(b as char);
+                out.push(b);
             }
         }
-        Expr::Lit(out)
+        Expr::Lit(String::from_utf8_lossy(&out).into_owned())
     }
 
     fn parse_char_class(&mut self) -> Expr {

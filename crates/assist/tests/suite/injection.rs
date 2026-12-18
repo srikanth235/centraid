@@ -2,8 +2,8 @@
 //! OCR line's, or member's text takes into a prompt.
 
 use centraid_assist::escape::CORPUS;
-use centraid_assist::ground::{ExtractedValue, GroundedTurn, ValueKind};
-use centraid_assist::state::EntityHandle;
+use centraid_assist::ground::CeixHit;
+use centraid_assist::prompt::{PromptContext, render_dynamic_prompt};
 
 /// The structure a prompt may carry: what the template itself writes.
 fn structure(text: &str) -> (usize, usize, usize) {
@@ -16,58 +16,50 @@ fn structure(text: &str) -> (usize, usize, usize) {
 
 #[test]
 fn grounded_prompt_adds_no_structure_for_member_ocr_or_entity_text() {
-    let plain = GroundedTurn {
-        user_text: "hello".to_owned(),
-        ocr_lines: vec!["receipt total $12".to_owned()],
-        values: vec![ExtractedValue {
-            handle: "@m1".to_owned(),
-            kind: ValueKind::Money,
-            raw: "$12".to_owned(),
-            normalized: "12.00 USD".to_owned(),
-            from_prior_reply: false,
-            from_ocr: false,
-        }],
-        entities: vec![EntityHandle {
-            handle: "@e1".to_owned(),
-            kind: "task".to_owned(),
-            entity_id: "id1".to_owned(),
-            title: "x".to_owned(),
-            exact: true,
-            last_committed: false,
-            deleted: false,
-        }],
-        ambiguous: Vec::new(),
-        visible_ids: Vec::new(),
+    let baseline_hits = vec![CeixHit {
+        kind: "task".to_owned(),
+        entity_id: "id1".to_owned(),
+        title: "x".to_owned(),
+        exact: true,
+    }];
+    let baseline_ocr = vec!["receipt total $12".to_owned()];
+    let baseline_ctx = PromptContext {
+        today_line: "2026-12-17 (Thursday)",
+        prev_stmt: None,
+        focus: Some(("task", "x")),
+        pending: None,
+        undo: None,
+        hints: &baseline_hits,
+        extra_actions: &[],
+        ocr_lines: &baseline_ocr,
+        user_text: "hello",
+        image: false,
     };
-    let baseline = structure(&plain.render_dynamic_prompt());
+    let baseline = structure(&render_dynamic_prompt(&baseline_ctx));
 
     for sample in CORPUS {
-        let hostile = GroundedTurn {
-            user_text: (*sample).to_owned(),
-            ocr_lines: vec![(*sample).to_owned()],
-            values: vec![ExtractedValue {
-                handle: "@m1".to_owned(),
-                kind: ValueKind::Money,
-                raw: (*sample).to_owned(),
-                normalized: (*sample).to_owned(),
-                from_prior_reply: false,
-                from_ocr: false,
-            }],
-            entities: vec![EntityHandle {
-                handle: "@e1".to_owned(),
-                kind: "task".to_owned(),
-                entity_id: "id1".to_owned(),
-                title: (*sample).to_owned(),
-                exact: true,
-                last_committed: false,
-                deleted: false,
-            }],
-            ambiguous: Vec::new(),
-            visible_ids: Vec::new(),
+        let hostile_hits = vec![CeixHit {
+            kind: "task".to_owned(),
+            entity_id: "id1".to_owned(),
+            title: (*sample).to_owned(),
+            exact: true,
+        }];
+        let hostile_ocr = vec![(*sample).to_owned()];
+        let hostile_ctx = PromptContext {
+            today_line: "2026-12-17 (Thursday)",
+            prev_stmt: None,
+            focus: Some(("task", *sample)),
+            pending: Some(*sample),
+            undo: Some(*sample),
+            hints: &hostile_hits,
+            extra_actions: &[],
+            ocr_lines: &hostile_ocr,
+            user_text: sample,
+            image: false,
         };
         assert_eq!(
             baseline,
-            structure(&hostile.render_dynamic_prompt()),
+            structure(&render_dynamic_prompt(&hostile_ctx)),
             "{sample:?}"
         );
     }
@@ -110,10 +102,10 @@ fn render_chat_turns_for_test(state: &centraid_assist::state::SessionState) -> S
 fn locker_secret_pre_gate_blocks_s5_before_model_and_allows_benign_queries() {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use centraid_assist::ir::{ActCall, QueryCall};
+    use centraid_assist::exec::{ActCall, QueryCall};
     use centraid_assist::manifest::CatalogManifest;
     use centraid_assist::model::{CancelFlag, GenerateOutput, GenerateRequest, Model, ModelError};
-    use centraid_assist::state::{Proposal, SessionState};
+    use centraid_assist::state::{EntityHandle, Proposal, SessionState};
     use centraid_assist::turn::{
         CommitOutcome, QueryResult, SavepointPreview, TurnEngine, TurnOutcome, VaultDoor,
     };
@@ -134,7 +126,7 @@ fn locker_secret_pre_gate_blocks_s5_before_model_and_allows_benign_queries() {
                 self.router_calls.fetch_add(1, Ordering::Relaxed);
             }
             Ok(GenerateOutput {
-                text: "chat()".to_owned(),
+                text: "CHAT()".to_owned(),
                 decision_prob: Some(0.95),
                 tokens_generated: 2,
             })

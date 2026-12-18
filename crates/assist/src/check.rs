@@ -115,7 +115,7 @@ impl CheckError {
     }
 }
 
-use crate::ir::{QueryCall, SlotValue};
+use crate::exec::{QueryCall, SlotValue};
 
 fn filter_str<'a>(query: &'a QueryCall, key: &str) -> Option<&'a str> {
     match query.filters.get(key) {

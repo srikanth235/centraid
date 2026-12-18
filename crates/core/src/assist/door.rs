@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_assist::check::CheckError;
+use centraid_assist::exec::{ActCall, Handle, QueryCall, SlotValue};
 use centraid_assist::ground::{CeixHit, ScreenFocus};
-use centraid_assist::ir::{ActCall, Handle, QueryCall, SlotValue};
 use centraid_assist::result::{CARD_CAP, Card};
 use centraid_assist::state::{
     EntityHandle, Proposal, ProposalField, ProposalOption, SessionState, WorkingSet,
@@ -362,7 +362,7 @@ impl CoreDoor {
             let op_kind = call.op.split('.').next().unwrap_or_default();
             if let Some(ent) = &pre_entity
                 && !matches!(op_kind, "entity" | "flag" | "tag")
-                && !centraid_assist::ir::reference_accepts(op_kind, "id", &ent.kind)
+                && !centraid_assist::exec::reference_accepts(op_kind, "id", &ent.kind)
             {
                 return Ok(Some(CheckError::TypeMismatch {
                     field: "id".to_owned(),
@@ -1101,6 +1101,29 @@ impl VaultDoor for CoreDoor {
                 })
                 .map_err(|e| e.to_string())
         });
+    }
+
+    fn vault_now_iso(&self, tz: &str) -> Option<String> {
+        self.with(|v| {
+            let zone =
+                centraid_vault::time::zone::FireZone::named(if tz.is_empty() { "UTC" } else { tz })
+                    .or_else(|_| centraid_vault::time::zone::FireZone::named("UTC"))
+                    .map_err(|e| e.to_string())?;
+            Ok(Some(centraid_domain::civil::civil_minute(
+                zone.zoned_parts(v.clock().now_ms()),
+            )))
+        })
+        .ok()
+        .flatten()
+    }
+
+    fn read_scalar_time(&self, kind: &str, id: &str) -> Option<String> {
+        self.with(|v| {
+            v.read(|conn| Ok(super::query::read_scalar_time(conn, kind, id)))
+                .map_err(|e| e.to_string())?
+        })
+        .ok()
+        .flatten()
     }
 }
 

@@ -1,14 +1,14 @@
 # `centraid-datagen` (v0)
 
-Deterministic offline dataset generator for Centraid Assist v0 (`Qwen3.5-0.8B` Meta-LoRA). Datasets are pure functions of `(git_commit, CATALOG_HASH, seed)` published at immutable tags (`assist-data@vN`, with isolated `assist-heldout@vN`).
+Deterministic offline dataset generator for Centraid Assist (`Qwen3.5-0.8B` Meta-LoRA). Datasets are pure functions of `(git_commit, CATALOG_HASH, seed)` prepared for publication at immutable tags (`assist-data@vN`, with isolated `assist-heldout@vN`).
 
 ## Design
 
-- **No legacy `nativetools` or `CONTRACT_V3`**: reads live micro-cards and `PROTOCOL_HASH` / `CATALOG_HASH` directly from [`crates/assist`](../assist/README.md) (`centraid_assist::manifest`).
-- **Contrastive & Meta-Schema Diversity**: generates contrastive pairs, 40% meta-schema randomization (renaming ops/fields/enums to train zero-retrain schema-mutation generalization), 15% synthetic PNG + OS OCR turns (`src/vision.rs`), and multi-turn working-set (`@s*`) + draft (`@p0`) + undo (`@u0`) sessions (`S12`).
-- **3x Decision Token Weights** (`src/weights.rs`): emphasizes decision tokens (IR form, op name, slot keys, pointer handles, enum values) over scaffolding tokens during LoRA training.
-- **Deterministic Seeding & Two-Repo Output** (`src/rng.rs`, `src/lib.rs`): identical `(git_commit, CATALOG_HASH, seed)` produces byte-identical zstd-compressed JSONL and BLAKE3 digests across two isolated, ready-to-upload repo directories (`train-repo/` with `train.jsonl.zst`, `val.jsonl.zst`, `val.inputs.jsonl.zst`, `manifest.json`; and `heldout-repo/` with `test.jsonl.zst`, `test.inputs.jsonl.zst`, `manifest.json`). Vision PNGs are inlined as base64 `image_png` inside S10 rows so every split is self-contained.
-- **Safety**: English-only, 100% synthetic, zero Locker secrets (all Locker prompts route to `guide locker.* route=@screen.locker`), and strict split isolation so held-out sets never overlap training worlds.
+- **Direct Schema & Hybrid Dialect**: reads `AssistSchema`, `render_static_prefix`, `compile_gbnf`, and `PROTOCOL_HASH` / `CATALOG_HASH` directly from [`crates/assist`](../assist/README.md). Generates SQL `SELECT` queries, scalar expressions (`percent(...)`, `weekday(...)`, `free_at(...)`), and typed `do(op(...))` action invocations.
+- **Contrastive & Meta-Schema Diversity**: generates contrastive read/write pairs, `about(...)` / `ref(...)` entity resolution examples, `GROUP BY` / `ORDER BY` / temporal contrasts, meta-schema mutations (`EXTRA_ACTIONS:`), synthetic PNG + OS OCR turns (`src/vision.rs`), and multi-turn `PREV:`/`FOCUS:`/`PENDING:`/`UNDO:` sessions.
+- **3x Decision Token Weights** (`src/weights.rs`): emphasizes decision tokens (SQL verb/table/columns/aggregates, `do` op names, slot keys, enum values) over scaffolding tokens during LoRA training.
+- **Deterministic Seeding & Two-Repo Output** (`src/rng.rs`, `src/lib.rs`, `src/synth.rs`): identical `(git_commit, CATALOG_HASH, seed)` produces byte-identical zstd-compressed JSONL across two isolated, ready-to-upload repo directories (`train-repo/` with `train.jsonl.zst`, `val.jsonl.zst`; and `heldout-repo/` with `test.jsonl.zst`). Vision PNGs are inlined as base64 `image_png` inside S10 rows so every split is self-contained.
+- **Safety**: English-only, 100% synthetic, zero Locker secrets (all Locker prompts route to `open("locker.wall")`), and strict split isolation so held-out sets never overlap training worlds.
 
 ## Lineage & Verification
 

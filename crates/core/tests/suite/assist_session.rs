@@ -17,7 +17,7 @@ impl Model for ChatModel {
         on_token: &mut dyn FnMut(&str),
     ) -> Result<GenerateOutput, ModelError> {
         let reply = if _request.gbnf_grammar.is_some() {
-            "chat()"
+            "CHAT()"
         } else {
             "Hello there."
         };
@@ -39,7 +39,7 @@ impl Model for ChatModel {
 }
 
 #[test]
-fn v0_session_saves_turn_context_and_reopens_thread() {
+fn session_saves_turn_context_and_reopens_thread() {
     let sample = common::chat::sample();
     sample.install(Arc::new(ChatModel));
     let session = sample.start("reminders");
@@ -65,7 +65,7 @@ fn v0_session_saves_turn_context_and_reopens_thread() {
 }
 
 #[test]
-fn v0_locker_scope_is_rejected_on_start_and_suggest() {
+fn session_locker_scope_is_rejected_on_start_and_suggest() {
     let sample = common::chat::sample();
     assert!(
         sample

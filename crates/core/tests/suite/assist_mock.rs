@@ -92,9 +92,10 @@ fn a_read_that_matches_nothing_says_so() {
     let answer = answered(&sent);
     assert!(answer.found_nothing);
     assert!(answer.cards.is_empty());
-    assert_eq!(
-        answer.text,
-        "No matching events for \"plumber\" found in Calendar."
+    assert!(
+        answer.text.contains("Nothing in your vault answers that."),
+        "{}",
+        answer.text
     );
 }
 

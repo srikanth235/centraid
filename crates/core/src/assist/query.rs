@@ -4,7 +4,7 @@ use centraid_assist::state::EntityHandle;
 use centraid_vault::rusqlite::OptionalExtension;
 use std::collections::{BTreeMap, BTreeSet};
 
-use centraid_assist::ir::{Handle, QueryCall, SlotValue};
+use centraid_assist::exec::{Handle, QueryCall, SlotValue};
 use centraid_assist::result::{CARD_CAP, Card};
 use centraid_assist::state::{SessionState, WORKING_SET_ID_CAP, WorkingSet};
 use centraid_assist::turn::QueryResult;
@@ -1175,6 +1175,32 @@ fn strip_wiki_links(text: &str) -> String {
     out
 }
 
+pub(super) fn read_scalar_time(
+    conn: &Connection,
+    kind: &str,
+    id: &str,
+) -> Result<Option<String>, String> {
+    if id.is_empty() {
+        return Ok(None);
+    }
+    let canon = catalog(kind).map_or(kind, |c| c.id);
+    match canon {
+        "task" => Ok(one(
+            conn,
+            &centraid_domain::apps::reminders::BY_ID,
+            &Args::new().text("id", id),
+        )?
+        .and_then(|t| t.due.filter(|s| !s.trim().is_empty()))),
+        "event" => Ok(one(
+            conn,
+            &centraid_domain::apps::calendar::BY_ID,
+            &Args::new().text("id", id),
+        )?
+        .and_then(|e| (!e.starts.trim().is_empty()).then_some(e.starts))),
+        _ => Ok(None),
+    }
+}
+
 pub(super) fn full_record_text(
     conn: &Connection,
     kind: &str,
@@ -2126,7 +2152,7 @@ pub(super) fn grounded_cards(
 
 #[cfg(test)]
 mod tests {
-    use centraid_assist::ir::{ActCall, QueryCall, SlotValue};
+    use centraid_assist::exec::{ActCall, QueryCall, SlotValue};
     use centraid_assist::turn::{CommitOutcome, VaultDoor as _};
     use std::collections::BTreeMap;
 
@@ -2281,7 +2307,7 @@ mod tests {
 
     #[test]
     fn a_list_of_records_reads_exactly_those() {
-        use centraid_assist::ir::Handle;
+        use centraid_assist::exec::Handle;
         let dir = tempfile::tempdir().expect("tempdir");
         let handle = crate::Core::open(crate::CoreConfig::new(dir.path().join("vault.db")))
             .expect("core opens");
@@ -2329,7 +2355,7 @@ mod tests {
 
     #[test]
     fn what_is_due_lists_the_latest_first_across_pages_and_the_starter_counts_the_same() {
-        use centraid_assist::ir::Handle;
+        use centraid_assist::exec::Handle;
         use centraid_assist::state::SessionState;
         const NOW: i64 = 1_797_141_600_000;
         let dir = tempfile::tempdir().expect("tempdir");
@@ -3155,7 +3181,7 @@ mod tests {
             .execute_scoped_query(
                 &QueryCall {
                     kind: "aggregate".to_owned(),
-                    within: Some(centraid_assist::ir::Handle::Set(ws_h)),
+                    within: Some(centraid_assist::exec::Handle::Set(ws_h)),
                     exclude: Vec::new(),
                     filters: BTreeMap::from([(
                         "field".to_owned(),

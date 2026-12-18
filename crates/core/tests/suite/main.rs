@@ -4,7 +4,7 @@
 mod common;
 
 mod assist_mock;
-mod assist_v0;
+mod assist_session;
 mod assist_vault;
 mod backup_check;
 mod backup_fake;

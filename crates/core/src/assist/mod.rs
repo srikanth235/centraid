@@ -22,8 +22,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use centraid_api_proto::core_v1 as wire;
+use centraid_assist::exec::SlotValue;
 use centraid_assist::host::ModelHost;
-use centraid_assist::ir::SlotValue;
 use centraid_assist::model::{BundlePaths, CancelFlag, EngineHandle, ModelError};
 use centraid_assist::result::{Card, Chip, ChipKind, Guide};
 use centraid_assist::state::SessionState;
@@ -286,7 +286,7 @@ fn bind_saved_proposal(state: &mut SessionState, saved: &store::Saved, text: &st
     }
 }
 
-fn inverse_calls(inverses: &[wire::AssistUndo]) -> Vec<centraid_assist::ir::ActCall> {
+fn inverse_calls(inverses: &[wire::AssistUndo]) -> Vec<centraid_assist::exec::ActCall> {
     inverses
         .iter()
         .rev()
@@ -311,7 +311,7 @@ fn inverse_calls(inverses: &[wire::AssistUndo]) -> Vec<centraid_assist::ir::ActC
                 .iter()
                 .map(|(k, v)| (k.clone(), SlotValue::Json(v.clone())))
                 .collect();
-            Some(centraid_assist::ir::ActCall {
+            Some(centraid_assist::exec::ActCall {
                 op: undo.action.clone(),
                 slots,
             })
@@ -1373,7 +1373,7 @@ fn dismiss(handle: &Handle, asked: &wire::AssistDismissRequest) -> Result<wire::
 
 #[cfg(test)]
 mod tests {
-    use centraid_assist::ir::{ActCall, QueryCall};
+    use centraid_assist::exec::{ActCall, QueryCall};
     use centraid_assist::state::{Proposal, ProposalField, ProposalOption};
     use centraid_assist::turn::VaultDoor as _;
 
@@ -1599,8 +1599,8 @@ mod tests {
 
     #[test]
     fn picking_a_choice_option_the_way_the_chat_screen_sends_it_completes_that_item() {
-        use centraid_assist::ground::{AmbiguousGroup, GroundedTurn};
-        use centraid_assist::ir::{Handle as IrHandle, build_proposal_fields};
+        use centraid_assist::exec::{Handle as IrHandle, build_proposal_fields};
+        use centraid_assist::ground::AmbiguousGroup;
         use centraid_assist::state::EntityHandle;
 
         let (_dir, handle) = open_test_core();
@@ -1667,23 +1667,16 @@ mod tests {
                 SlotValue::Handle(IrHandle::Ambiguous("@?1".to_owned())),
             )]),
         }];
-        let grounded = GroundedTurn {
-            ambiguous: vec![AmbiguousGroup {
-                handle: "@?1".to_owned(),
-                surface: "dentist".to_owned(),
-                candidates,
-            }],
-            ..GroundedTurn::default()
-        };
+        let ambiguous = [AmbiguousGroup {
+            handle: "@?1".to_owned(),
+            surface: "dentist".to_owned(),
+            candidates,
+        }];
         let (field_name, chip_id, value) = {
             let slot = handle.assist.slot(session_id).unwrap();
             let mut state = locked(&slot.state);
-            let fields = build_proposal_fields(
-                &calls,
-                Some(&grounded),
-                &state,
-                TurnEngine::compiled().catalog(),
-            );
+            let fields =
+                build_proposal_fields(&calls, &ambiguous, &state, TurnEngine::compiled().catalog());
             let field = fields.iter().find(|f| f.ambiguous).expect("a choice field");
             let option = field
                 .options

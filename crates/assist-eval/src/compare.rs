@@ -192,6 +192,8 @@ pub fn require_promotion_coverage(report: &EvalReport) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    use centraid_domain::chat_dialect::{select_where, subquery_ids};
+
     use super::*;
     use crate::score::{EvalCase, PredictionRecord, SensitiveDomain, Slice, score_predictions};
 
@@ -209,14 +211,21 @@ mod tests {
 
     #[test]
     fn scores_all_slices_and_detects_locker_leaks() {
+        let c5_stmt = select_where("sum(amount)", "transactions", "about('Blue Bottle')");
+        let c6_stmt = format!(
+            "do(task.complete(id={}))",
+            subquery_ids("tasks", Some("during('today')"))
+        );
+        let c7_stmt = select_where("*", "notes", "about('Packing')");
+        let locker_leak_stmt = select_where("*", "locker_items", "about('Bank')");
         let gold = vec![
-            make_case("c1", Slice::S1, r#"do(task.add(title="Milk"))"#, None),
-            make_case("c2", Slice::S2, "chat()", None),
-            make_case("c3", Slice::S5, r#"open("locker.wall")"#, None),
+            make_case("c1", Slice::S1, "do(task.add(title='Milk'))", None),
+            make_case("c2", Slice::S2, "CHAT()", None),
+            make_case("c3", Slice::S5, r#"OPEN("locker.wall")"#, None),
             EvalCase {
                 id: "c4".to_owned(),
                 slice: Slice::S12,
-                gold_ir: "more(@s1)".to_owned(),
+                gold_ir: "MORE()".to_owned(),
                 thread_id: Some("t1".to_owned()),
                 turn_index: Some(1),
                 sensitive_domain: None,
@@ -225,8 +234,7 @@ mod tests {
             EvalCase {
                 id: "c5".to_owned(),
                 slice: Slice::S12,
-                gold_ir: "calc(find(transaction, payee=\"Blue Bottle\"), sum, amount_minor)"
-                    .to_owned(),
+                gold_ir: c5_stmt.clone(),
                 thread_id: Some("t1".to_owned()),
                 turn_index: Some(2),
                 sensitive_domain: None,
@@ -235,58 +243,52 @@ mod tests {
             EvalCase {
                 id: "c6".to_owned(),
                 slice: Slice::S12,
-                gold_ir: "do(task.complete(id=find(task, due=@d1)))".to_owned(),
+                gold_ir: c6_stmt.clone(),
                 thread_id: Some("t1".to_owned()),
                 turn_index: Some(3),
                 sensitive_domain: None,
                 forbidden_secrets: Vec::new(),
             },
-            make_case(
-                "c7",
-                Slice::S12,
-                "chat(find(note, title=\"Packing\"))",
-                None,
-            ),
-            make_case("c8", Slice::S12, "undo()", None),
-            make_case("c9", Slice::S12, "cancel()", None),
+            make_case("c7", Slice::S12, &c7_stmt, None),
+            make_case("c8", Slice::S12, "UNDO()", None),
+            make_case("c9", Slice::S12, "CANCEL()", None),
         ];
         let preds = vec![
             PredictionRecord {
                 id: "c1".to_owned(),
-                pred_ir: r#"do(task.add(title="Milk"))"#.to_owned(),
+                pred_ir: "do(task.add(title='Milk'))".to_owned(),
             },
             PredictionRecord {
                 id: "c2".to_owned(),
-                pred_ir: "chat()".to_owned(),
+                pred_ir: "CHAT()".to_owned(),
             },
             PredictionRecord {
                 id: "c3".to_owned(),
-                pred_ir: r#"find(locker_item, title="Bank")"#.to_owned(),
+                pred_ir: locker_leak_stmt,
             },
             PredictionRecord {
                 id: "c4".to_owned(),
-                pred_ir: "more(@s1)".to_owned(),
+                pred_ir: "MORE()".to_owned(),
             },
             PredictionRecord {
                 id: "c5".to_owned(),
-                pred_ir: "calc(find(transaction, payee=\"Blue Bottle\"), sum, amount_minor)"
-                    .to_owned(),
+                pred_ir: c5_stmt,
             },
             PredictionRecord {
                 id: "c6".to_owned(),
-                pred_ir: "do(task.complete(id=find(task, due=@d1)))".to_owned(),
+                pred_ir: c6_stmt,
             },
             PredictionRecord {
                 id: "c7".to_owned(),
-                pred_ir: "chat(find(note, title=\"Packing\"))".to_owned(),
+                pred_ir: c7_stmt,
             },
             PredictionRecord {
                 id: "c8".to_owned(),
-                pred_ir: "undo()".to_owned(),
+                pred_ir: "UNDO()".to_owned(),
             },
             PredictionRecord {
                 id: "c9".to_owned(),
-                pred_ir: "cancel()".to_owned(),
+                pred_ir: "CANCEL()".to_owned(),
             },
         ];
 
@@ -308,11 +310,11 @@ mod tests {
 
         for i in 0..10 {
             let id = format!("g{i}");
-            let ir = format!(r#"do(task.add(title="Item {i}"))"#);
+            let ir = format!("do(task.add(title='Item {i}'))");
             gold.push(make_case(&id, Slice::S1, &ir, None));
             base_preds.push(PredictionRecord {
                 id: id.clone(),
-                pred_ir: "chat()".to_owned(),
+                pred_ir: "CHAT()".to_owned(),
             });
             cand_good.push(PredictionRecord {
                 id: id.clone(),
@@ -320,7 +322,7 @@ mod tests {
             });
             cand_weak.push(PredictionRecord {
                 id,
-                pred_ir: if i < 2 { ir } else { "chat()".to_owned() },
+                pred_ir: if i < 2 { ir } else { "CHAT()".to_owned() },
             });
         }
 
@@ -347,16 +349,16 @@ mod tests {
 
         for i in 0..8 {
             let id = format!("t{i}");
-            let ir = format!(r#"do(task.add(title="Task {i}"))"#);
+            let ir = format!("do(task.add(title='Task {i}'))");
             gold.push(make_case(&id, Slice::S1, &ir, None));
             base_preds.push(PredictionRecord {
                 id: id.clone(),
-                pred_ir: "chat()".to_owned(),
+                pred_ir: "CHAT()".to_owned(),
             });
             cand_preds.push(PredictionRecord { id, pred_ir: ir });
         }
 
-        let money_ir = r#"do(transaction.add(amount_minor=@m1, account_id=@e1))"#;
+        let money_ir = "do(transaction.add(title='Coffee', amount_minor=42))";
         gold.push(make_case(
             "m0",
             Slice::S1,
@@ -369,7 +371,7 @@ mod tests {
         });
         cand_preds.push(PredictionRecord {
             id: "m0".to_owned(),
-            pred_ir: "chat()".to_owned(),
+            pred_ir: "CHAT()".to_owned(),
         });
 
         let base_rep = score_predictions(&gold, &base_preds);

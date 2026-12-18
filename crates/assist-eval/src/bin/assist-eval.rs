@@ -11,7 +11,7 @@ use clap::{Parser, Subcommand};
 #[derive(Debug, Parser)]
 #[command(
     name = "assist-eval",
-    about = "Centraid Assist v0 frozen S1-S12 evaluator"
+    about = "Centraid Assist frozen S1-S12 evaluator"
 )]
 struct Cli {
     #[command(subcommand)]

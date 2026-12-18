@@ -1,11 +1,9 @@
 use std::collections::BTreeMap;
-use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 
 use crate::escape::vault_text;
-use crate::ir::ActCall;
-use crate::manifest::compiled_manifest;
+use crate::exec::ActCall;
 
 pub const SALIENCE_RING_CAP: usize = 8;
 pub const WORKING_SET_ID_CAP: usize = 1_000;
@@ -18,22 +16,7 @@ pub const ASSISTANT_START: &str = "<|im_end|>\n<|im_start|>assistant\n<think>\n\
 
 #[must_use]
 pub fn static_system_prefix() -> &'static str {
-    static PREFIX: OnceLock<String> = OnceLock::new();
-    PREFIX.get_or_init(|| {
-        format!(
-            "<|im_start|>system\n\
-Compile the request to one call using the offered tools and live handles.\n\
-do(op(k=v), op2(id=$1)) writes up to three steps. Omit unknown fields.\n\
-find(kind, k=v) searches (can nest once inside do, calc, or chat). more(@s1) shows the next page.\n\
-calc(find(...)|@s1, sum|avg|count|max|min, field) aggregates. math(expr) computes on @n/@m handles. chat(), chat(@s1), or chat(find(...)) answers.\n\
-open(\"id\") opens a screen. undo() undoes the last commit. cancel() cancels the pending change.\n\
-Handles: @e(kind) rows, @?(kind) choices, @s sets, $1/$2 step refs, @d dates (@d0 focus), @m money, @n numbers, @p phones, @em emails, @reply last reply. Route Locker to open(\"locker.wall\").\n\
-If EXTRA_TOOLS defines a new or updated op, prefer it over the static catalog.\n\
-{}\n\
-<|im_end|>\n",
-            compiled_manifest().render_static_catalog()
-        )
-    })
+    crate::prompt::render_static_prefix()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -151,6 +134,8 @@ pub struct TurnContextCheckpoint {
     pub last_undo_summary: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_query: Option<LastQuery>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prev_stmt: Option<String>,
 }
 
 impl TurnContextCheckpoint {
@@ -207,6 +192,7 @@ impl TurnContextCheckpoint {
                 compact.scope_app = None;
                 compact.date_focus = None;
                 compact.last_reply = None;
+                compact.prev_stmt = None;
             }
             bytes = serde_json::to_vec(&compact)?;
         }
@@ -291,6 +277,7 @@ pub struct SessionState {
     pub last_undo_summary: Option<String>,
     pub last_undo_calls: Vec<ActCall>,
     pub last_reply: Option<String>,
+    pub prev_stmt: Option<String>,
     pub recent_turns: Vec<RecentTurn>,
     pub last_query: Option<LastQuery>,
     pub prev_money: Vec<String>,
@@ -324,6 +311,7 @@ impl SessionState {
                 .cloned()
                 .collect(),
             last_reply: self.last_reply.clone(),
+            prev_stmt: self.prev_stmt.clone(),
             last_undo_calls: self.last_undo_calls.clone(),
             last_undo_summary: self.last_undo_summary.clone(),
             last_query: self.last_query.clone(),
@@ -346,7 +334,7 @@ impl SessionState {
         let prev_money = checkpoint
             .last_reply
             .as_deref()
-            .map_or_else(Vec::new, crate::ground::prior_money);
+            .map_or_else(Vec::new, crate::lex::prior_money);
         Self {
             scope_app: checkpoint.scope_app,
             date_focus: checkpoint.date_focus,
@@ -360,6 +348,7 @@ impl SessionState {
             last_undo_summary: checkpoint.last_undo_summary,
             last_undo_calls: checkpoint.last_undo_calls,
             last_reply: checkpoint.last_reply,
+            prev_stmt: checkpoint.prev_stmt,
             recent_turns: checkpoint.recent_turns,
             last_query: checkpoint.last_query,
             prev_money,
@@ -515,7 +504,7 @@ impl SessionState {
         }
         if !assistant.trim().is_empty() {
             self.last_reply = Some(assistant.to_owned());
-            self.prev_money = crate::ground::prior_money(assistant);
+            self.prev_money = crate::lex::prior_money(assistant);
         }
         let min_turn = self.turn_count.saturating_sub(OCR_RETENTION_TURNS - 1);
         self.ocr_retention
@@ -526,7 +515,7 @@ impl SessionState {
         if let Some(turn) = self.recent_turns.last_mut() {
             turn.assistant = truncate_chars(reply, 200);
             self.last_reply = Some(reply.to_owned());
-            self.prev_money = crate::ground::prior_money(reply);
+            self.prev_money = crate::lex::prior_money(reply);
         }
     }
 
@@ -667,6 +656,7 @@ fn render_last_query(lq: &LastQuery) -> String {
 }
 
 fn render_pending_call(call: &ActCall) -> String {
+    use crate::exec::{Handle, SlotValue};
     if call.slots.is_empty() {
         return call.op.clone();
     }
@@ -675,19 +665,19 @@ fn render_pending_call(call: &ActCall) -> String {
         .iter()
         .filter_map(|(k, v)| {
             let rendered = match v {
-                crate::ir::SlotValue::Text(s) => {
+                SlotValue::Text(s) => {
                     let bounded = truncate_chars(s, 48).replace('"', "'");
                     format!("\"{bounded}\"")
                 }
-                crate::ir::SlotValue::Enum(s) => s.clone(),
-                crate::ir::SlotValue::Bool(b) => b.to_string(),
-                crate::ir::SlotValue::Handle(h) => h.as_str(),
-                crate::ir::SlotValue::HandleList(list) => {
-                    let items: Vec<String> = list.iter().map(crate::ir::Handle::as_str).collect();
+                SlotValue::Enum(s) => s.clone(),
+                SlotValue::Bool(b) => b.to_string(),
+                SlotValue::Handle(h) => h.as_str(),
+                SlotValue::HandleList(list) => {
+                    let items: Vec<String> = list.iter().map(Handle::as_str).collect();
                     format!("[{}]", items.join(","))
                 }
-                crate::ir::SlotValue::Json(val) => truncate_chars(&val.to_string(), 48),
-                crate::ir::SlotValue::Find(_) => return None,
+                SlotValue::Json(val) => truncate_chars(&val.to_string(), 48),
+                SlotValue::Find(_) => return None,
             };
             Some(format!("{k}={rendered}"))
         })

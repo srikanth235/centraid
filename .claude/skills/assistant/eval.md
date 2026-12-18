@@ -4,13 +4,13 @@
 
 ## Slices (`S1`–`S12`)
 
-Evaluation measures exact-match and domain safety across twelve slices (`crates/assist-eval/src/score.rs`), including:
+Evaluation measures exact-match, canonical statement-equivalence, and domain safety across twelve slices (`crates/assist-eval/src/score.rs`), including:
 
-- In-distribution single-turn `do`, `find`, `calc`, `open`, `chat`, `more`, `undo`, and `cancel` routing.
+- In-distribution single-turn `SELECT`, `do(...)`, scalar helpers (`percent`, `weekday`, `free_at`), `open`, `chat`, `more`, `undo`, and `cancel` routing.
 - Unseen phrasings and lexical variation.
-- Zero-retrain schema mutations (renamed ops, fields, and enums tested without retraining).
+- Zero-retrain schema mutations (`EXTRA_ACTIONS:` ops, fields, and enums tested without retraining).
 - Vision + OS OCR turns (V2A / VQA).
-- Multi-turn & Composable (`S12`): composable `find(...)` inside `do`/`calc`/`chat`, `more(@s1)` pagination, Proposal Card slot completion, `undo()`, and `cancel()`.
+- Multi-turn & Composable (`S12`): `PREV` statement rewrites, `(SELECT id FROM ...)` bulk writes, `more(...)` pagination, `undo()`, and `cancel()`.
 - Locker confinement (`0` secret leaks; all Locker requests route to `open("locker.wall")` or `open("locker.*")`).
 
 ## Promotion Gates

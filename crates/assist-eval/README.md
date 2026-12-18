@@ -4,7 +4,7 @@ Evaluation harness for Centraid Assist v0 across slices `S1`–`S12`, with paire
 
 ## Modules
 
-- [`src/score.rs`](src/score.rs) — loads evaluation cases and prediction JSONL records, scores exact-match outcomes across slices `S1`–`S12` (in-distribution, unseen phrasings, zero-retrain schema mutations, V2A/VQA OCR turns, multi-turn working sets `@s*`, draft resolution, undo, Locker guide confinement), and classifies sensitive domains.
+- [`src/score.rs`](src/score.rs) — loads evaluation cases and prediction JSONL records, parses and scores exact-match and canonical statement-equivalence outcomes across slices `S1`–`S12` (SQL `SELECT`, scalar helpers, `do(...)` writes, schema mutations, V2A/VQA OCR turns, multi-turn `PREV`/`FOCUS` follow-ups, `more(...)`, `undo()`, `cancel()`, and Locker `open(...)` confinement), and classifies sensitive domains.
 - [`src/compare.rs`](src/compare.rs) — paired McNemar/z-score comparison (`DEFAULT_MIN_Z = 2.0`) between baseline and candidate reports, plus `SensitiveRegression` checks that block regressions on destructive or security-sensitive actions.
 - [`src/bin/assist-eval.rs`](src/bin/assist-eval.rs) — CLI entrypoint for scoring and comparing reports.
 

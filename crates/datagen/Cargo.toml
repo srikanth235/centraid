@@ -1,6 +1,6 @@
 [package]
 name = "centraid-datagen"
-description = "Centraid Assist v0 deterministic offline dataset compiler (S1-S12, meta-schema randomization, synthetic PNG+OCR, decision weights)."
+description = "Centraid Assist deterministic offline dataset compiler (S1-S12, meta-schema randomization, synthetic PNG+OCR, decision weights)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -22,6 +22,7 @@ base64.workspace = true
 blake3.workspace = true
 centraid-assist = { path = "../assist" }
 centraid-assist-eval = { path = "../assist-eval" }
+centraid-domain = { path = "../domain" }
 clap.workspace = true
 fancy-regex.workspace = true
 hex.workspace = true

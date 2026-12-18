@@ -203,18 +203,74 @@ fn longest(stop: &[String]) -> usize {
 }
 
 fn in_quoted_string(text: &str) -> bool {
-    let mut in_quote = false;
+    let bytes = text.as_bytes();
+    let mut i = 0usize;
+    let mut in_double = false;
+    let mut in_free_single = false;
     let mut escaped = false;
-    for ch in text.chars() {
-        if escaped {
-            escaped = false;
-        } else if ch == '\\' && in_quote {
-            escaped = true;
-        } else if ch == '"' {
-            in_quote = !in_quote;
+
+    while i < bytes.len() {
+        let ch = text[i..].chars().next().unwrap_or(' ');
+        if in_double {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_double = false;
+            }
+            i += ch.len_utf8();
+            continue;
         }
+        if in_free_single {
+            if ch == '\'' {
+                if text[i + 1..].starts_with('\'') {
+                    i += 2;
+                    continue;
+                }
+                in_free_single = false;
+            }
+            i += ch.len_utf8();
+            continue;
+        }
+        if ch == '"' {
+            in_double = true;
+        } else if ch == '\'' {
+            let before = text[..i].trim_end();
+            let is_decision_single = before.ends_with("during(")
+                || before.ends_with("at(")
+                || before.ends_with("weekday(")
+                || before.ends_with("free_at(")
+                || before.ends_with("interval")
+                || before.ends_with(" =")
+                || before.ends_with(" !=");
+            if !is_decision_single {
+                in_free_single = true;
+            } else {
+                // Skip through the closed single-quoted token so its closing quote doesn't invert state.
+                let mut j = i + 1;
+                while j < bytes.len() {
+                    if bytes[j] == b'\'' {
+                        j += 1;
+                        if j < bytes.len() && bytes[j] == b'\'' {
+                            j += 1;
+                        } else {
+                            break;
+                        }
+                    } else {
+                        j += 1;
+                    }
+                }
+                if j >= bytes.len() && !text[i + 1..].contains('\'') {
+                    return false;
+                }
+                i = j;
+                continue;
+            }
+        }
+        i += ch.len_utf8();
     }
-    in_quote
+    in_double || in_free_single
 }
 
 enum Segment<T> {
