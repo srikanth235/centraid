@@ -1,7 +1,8 @@
 use crate::matching::match_expression;
 use crate::page::{Page, PageCursor, probe_limit};
 use crate::{
-    Answer, EachRequest, MAX_MATCH_ROWS, Principal, Search, SearchError, SearchRequest, Target,
+    Answer, EachRequest, MAX_MATCH_ROWS, MatchedIn, Principal, Search, SearchError, SearchRequest,
+    Target,
 };
 use centraid_domain::spelling::{eligible, near_words_close, rank_order, try_correct_words};
 use centraid_vault::{
@@ -622,27 +623,34 @@ impl<'a> SqliteDoor<'a> {
             .into_iter()
             .enumerate()
             .map(|(index, (c, score))| {
-                let excerpt = if index < visible {
-                    crate::snippet::snippet_of(&crate::snippet::unheaded(&c.body), &tokens)
-                        .or_else(|| {
-                            if c.kind == "txn" {
-                                serde_json::from_str::<serde_json::Value>(&c.summary)
-                                    .ok()
-                                    .and_then(|s| {
-                                        s.get("stated_title")
-                                            .and_then(serde_json::Value::as_str)
-                                            .and_then(|t| crate::snippet::snippet_of(t, &tokens))
-                                    })
-                            } else if matches!(c.kind.as_str(), "photo" | "event") {
-                                None
-                            } else {
-                                crate::snippet::snippet_of(&c.facets, &tokens)
-                            }
-                        })
-                        .or_else(|| crate::snippet::snippet_of(&c.context, &tokens))
-                        .unwrap_or_default()
+                let (excerpt, matched_in) = if index < visible {
+                    let text =
+                        crate::snippet::snippet_of(&crate::snippet::unheaded(&c.body), &tokens)
+                            .map(|found| (found, MatchedIn::Text));
+                    text.or_else(|| {
+                        if c.kind == "txn" {
+                            serde_json::from_str::<serde_json::Value>(&c.summary)
+                                .ok()
+                                .and_then(|s| {
+                                    s.get("stated_title")
+                                        .and_then(serde_json::Value::as_str)
+                                        .and_then(|t| crate::snippet::snippet_of(t, &tokens))
+                                })
+                                .map(|found| (found, MatchedIn::Text))
+                        } else if matches!(c.kind.as_str(), "photo" | "event") {
+                            None
+                        } else {
+                            crate::snippet::snippet_of(&c.facets, &tokens)
+                                .map(|found| (found, MatchedIn::Tag))
+                        }
+                    })
+                    .or_else(|| {
+                        crate::snippet::snippet_of(&c.context, &tokens)
+                            .map(|found| (found, MatchedIn::Context))
+                    })
+                    .unwrap_or_default()
                 } else {
-                    String::new()
+                    Default::default()
                 };
                 let (snippet, snippet_highlights) = crate::snippet::unmark(&excerpt);
                 let title_highlights = if index < visible {
@@ -662,6 +670,7 @@ impl<'a> SqliteDoor<'a> {
                     score,
                     title_highlights,
                     snippet_highlights,
+                    matched_in,
                 }
             })
             .collect()

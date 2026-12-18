@@ -521,7 +521,7 @@ internal fun RoomSectionBlock(
             .fillMaxWidth()
             .padding(
                 horizontal = KitGeometry.GUTTER,
-                vertical = if (noteList) 0.dp else 6.dp,
+                vertical = if (noteList || section.hue_key.isNotEmpty()) 0.dp else 6.dp,
             )
             .then(
                 if (section.style == RoomSectionStyle.ROOM_SECTION_STYLE_TITLE && section.heading.isNotEmpty())
@@ -600,7 +600,12 @@ internal fun RoomSectionBlock(
                 }
             } else {
                 Row(
-                    Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp),
+                    Modifier
+                        .fillMaxWidth()
+                        .then(
+                            if (section.hue_key.isNotEmpty()) Modifier.heightIn(min = KitGeometry.ROW_MIN)
+                            else Modifier.padding(top = 8.dp, bottom = 6.dp),
+                        ),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (section.heading.isNotEmpty()) headline(Modifier.weight(1f)) else Spacer(Modifier.weight(1f))
@@ -626,13 +631,15 @@ internal fun RoomSectionBlock(
                     if (rows[index].box_hue.isNotEmpty()) {
                         RoomRowBlock(row = rows[index], onTap = onTap, hairline = false, lift = lift)
                     } else if (flatRows) {
-                        RoomRowBlock(
-                            row = rows[index],
-                            onTap = onTap,
-                            modifier = if (inboxRows) Modifier else Modifier.bleedPageMargin(),
-                            hairline = index < rows.lastIndex || addRow != null,
-                            lift = lift,
-                        )
+                        CompositionLocalProvider(LocalMarkInset provides if (inboxRows) 12.dp else KitGeometry.GUTTER) {
+                            RoomRowBlock(
+                                row = rows[index],
+                                onTap = onTap,
+                                modifier = if (inboxRows) Modifier else Modifier.bleedPageMargin(),
+                                hairline = index < rows.lastIndex || addRow != null,
+                                lift = lift,
+                            )
+                        }
                     } else GroupedRow(first = index == 0, last = index == rows.lastIndex && closed) {
                         RoomRowBlock(row = rows[index], onTap = onTap, hairline = false, lift = lift)
                     }
@@ -690,6 +697,8 @@ internal val LocalOnPlainPage = compositionLocalOf { true }
 /** The side margin of a boxed row: none inside a section, which already stands at the gutter. */
 private val LocalBoxGutter = compositionLocalOf { KitGeometry.GUTTER }
 
+private val LocalMarkInset = compositionLocalOf { 12.dp }
+
 private fun Modifier.bleedPageMargin(): Modifier = layout { measurable, constraints ->
     val margin = KitGeometry.GUTTER.roundToPx()
     val placeable = measurable.measure(constraints.copy(maxWidth = constraints.maxWidth + margin, minWidth = constraints.maxWidth + margin))
@@ -730,13 +739,17 @@ private fun tinted(text: String, run: String, ink: Color) = buildAnnotatedString
     if (start >= 0) addStyle(SpanStyle(color = ink), start, start + run.length)
 }
 
-private fun searchHighlighted(text: String, spans: List<centraid.core.v1.RoomHighlight>) = buildAnnotatedString {
+private fun searchHighlighted(
+    text: String,
+    spans: List<centraid.core.v1.RoomHighlight>,
+    ink: Color = Color.Unspecified,
+) = buildAnnotatedString {
     append(text)
     spans.forEach { span ->
         val start = span.start.toInt()
         val end = start.toLong() + span.length.toLong()
         if (start >= 0 && end <= text.length && end >= start) {
-            addStyle(SpanStyle(fontWeight = FontWeight.SemiBold), start, end.toInt())
+            addStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = ink), start, end.toInt())
         }
     }
 }
@@ -806,7 +819,7 @@ internal fun RoomRowBlock(
                 RoomPickBox(row.selected, Modifier.padding(start = 12.dp))
             }
             row.mark?.let { mark ->
-                Box(Modifier.padding(start = if (inboxTask) 0.dp else 12.dp)) {
+                Box(Modifier.padding(start = if (inboxTask) 0.dp else LocalMarkInset.current)) {
                     RoomMarkView(mark, onTap, size = if (inboxTask) 22.dp else 32.dp, description = row.title)
                 }
             }
@@ -819,7 +832,10 @@ internal fun RoomRowBlock(
                     row.title_alert_chars > 0 -> tinted(row.title, row.title.take(row.title_alert_chars), StateColor.Red.text)
                     else -> null
                 },
-                metaRuns = row.meta_person.takeIf(String::isNotEmpty)?.let { tinted(row.meta, it, appAccent("people").text) },
+                metaRuns = when {
+                    row.meta_highlights.isNotEmpty() -> searchHighlighted(row.meta, row.meta_highlights, Surface.ink)
+                    else -> row.meta_person.takeIf(String::isNotEmpty)?.let { tinted(row.meta, it, appAccent("people").text) }
+                },
                 snippetRuns = if (row.snippet_highlights.isEmpty()) null else searchHighlighted(row.snippet, row.snippet_highlights),
                 meta = if (row.meta_accent.isEmpty()) row.meta else "",
                 metaParts = if (row.meta_accent.isEmpty()) emptyList() else listOf(row.meta),
