@@ -1,6 +1,6 @@
 # Python error handling
 
-> Source: [Owen Lamont's python skills](https://github.com/owenlamont/skills/blob/28e65a0ad298a69078d32460feb849209e1f95d8/skills/python-error-handling/SKILL.md) (MIT, [license](../licenses/owenlamont-skills-LICENSE)), copied below the line with its front matter removed. It names tools and sibling skills this tree does not have (ruff, pydantic, pytest, `docs`, `python-lint-format`); read those as the rule they imply, not as a tool to install. Follow [the Centraid Python guide](../centraid.md) for project decisions. `from __future__ import annotations` stays because CI runs Python 3.11, and a value that is truly unknown is typed `object` and narrowed, not `Any`.
+> Source: [Owen Lamont's python skills](https://github.com/owenlamont/skills/blob/28e65a0ad298a69078d32460feb849209e1f95d8/skills/python-error-handling/SKILL.md) (MIT, [license](../../licenses/owenlamont-skills-LICENSE)), copied below the line with its front matter removed. It names tools and sibling skills this tree does not have (ruff, pydantic, pytest, `docs`, `python-lint-format`); read those as the rule they imply, not as a tool to install. Follow [the Centraid Python guide](../centraid.md) for project decisions. `from __future__ import annotations` stays because CI runs Python 3.11, and a value that is truly unknown is typed `object` and narrowed, not `Any`.
 
 ---
 

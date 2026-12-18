@@ -23,4 +23,4 @@ For a Rust query, apply both Rust and SQLite guidance. Where a general recommend
 
 Check the [workspace](../../../Cargo.toml), [Android catalogue](../../../mobile/gradle/libs.versions.toml) and [Apple project](../../../mobile/iosApp/project.yml) before adding tools. New dependencies need an owner ruling covering need, alternatives, licences, lockfiles and platform impact.
 
-Use the reviewed local references for everyday work. When refreshing them, compare the linked revision with the latest upstream source, carry over applicable changes and update the attribution. Preserve licences and Centraid-specific exceptions. Use the [security sync](security/sync.py) for verbatim copies.
+Use the reviewed local references for everyday work. When refreshing them, compare the linked revision with the latest upstream source, carry over applicable changes and update the attribution. Keep each distinct notice in [licenses](licenses/) and link to it from each attribution. Preserve Centraid-specific exceptions. Use the [security sync](security/sync.py) for verbatim copies.

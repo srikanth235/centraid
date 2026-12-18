@@ -1,6 +1,6 @@
 # SQLite Schema Design
 
-> From claude-mods `sqlite-ops` (MIT, [license](../licenses/claude-mods-LICENSE)). Apply the [Centraid SQLite constraints](../centraid.md) to these examples.
+> From claude-mods `sqlite-ops` (MIT, [license](../../licenses/claude-mods-LICENSE)). Apply the [Centraid SQLite constraints](../centraid.md) to these examples.
 
 Engine-agnostic. Type affinity, STRICT tables, foreign-key enforcement, generated columns, and `WITHOUT ROWID` behave identically on every host. For ready-made table recipes see [`schema-patterns.md`](https://github.com/0xDarkMatter/claude-mods/blob/25a03abe26f6c595243a81104e831ab8c597bdbf/skills/sqlite-ops/references/schema-patterns.md); for changing an existing schema see [`migration-patterns.md`](migration-patterns.md).
 

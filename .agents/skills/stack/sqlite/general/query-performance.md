@@ -1,6 +1,6 @@
 # SQLite Query Performance
 
-> From claude-mods `sqlite-ops` (MIT, [license](../licenses/claude-mods-LICENSE)). Apply the [Centraid SQLite constraints](../centraid.md) to these examples.
+> From claude-mods `sqlite-ops` (MIT, [license](../../licenses/claude-mods-LICENSE)). Apply the [Centraid SQLite constraints](../centraid.md) to these examples.
 
 Engine-agnostic. Everything here applies to any SQLite 3.x host — CLI, Python, Node, Bun, Cloudflare D1, libSQL/Turso — because the query planner is the same code everywhere. Host differences are about _how you observe_ the cost, not what the cost is; see [`d1-edge.md`](https://github.com/0xDarkMatter/claude-mods/blob/25a03abe26f6c595243a81104e831ab8c597bdbf/skills/sqlite-ops/references/d1-edge.md) and [`hosts.md`](https://github.com/0xDarkMatter/claude-mods/blob/25a03abe26f6c595243a81104e831ab8c597bdbf/skills/sqlite-ops/references/hosts.md) for those.
 

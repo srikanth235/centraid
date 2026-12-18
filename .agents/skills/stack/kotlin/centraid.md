@@ -8,4 +8,4 @@ Distinguish current state, transient events and durable outcomes. Inspect [Flow 
 
 Check the [version catalogue](../../../../mobile/gradle/libs.versions.toml) and [mobile guide](../../../../mobile/README.md) for current configuration and platform checks.
 
-Adapted from [Android Skills](https://github.com/rcosteira79/android-skills/tree/fa39ae26f224fac45b32280f66ac839ae57b4c64/plugins/android-skills/skills) ([MIT](licenses/rcosteira79-android-skills-LICENSE)) and [Bama](https://github.com/daveebbelaar/bama/tree/22dc792ea040a35270c219c669f626594267aa1f/) ([MIT](licenses/Bama-LICENSE)).
+Adapted from [Android Skills](https://github.com/rcosteira79/android-skills/tree/fa39ae26f224fac45b32280f66ac839ae57b4c64/plugins/android-skills/skills) ([MIT](../licenses/rcosteira79-android-skills-LICENSE)) and [Bama](https://github.com/daveebbelaar/bama/tree/22dc792ea040a35270c219c669f626594267aa1f/) ([MIT](../licenses/Bama-LICENSE)).

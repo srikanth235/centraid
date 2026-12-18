@@ -8,4 +8,4 @@ Preserve live binding reads and required writes. A constant snapshot loses the s
 
 Respect Keychain entitlement and accessibility boundaries. A temporarily inaccessible key must never cause a new identity to replace the existing one. Use [mobile verification](../../land/mobile.md) for OS evidence.
 
-Adapted from [SwiftUI Pro](https://github.com/twostraws/SwiftUI-Agent-Skill/blob/f2920b63995263f57b3e198674e89a602efba6d2/swiftui-pro/SKILL.md) ([MIT](licenses/twostraws-SwiftUI-Agent-Skill-LICENSE)) and [Bama](https://github.com/daveebbelaar/bama/blob/22dc792ea040a35270c219c669f626594267aa1f/skills/code/swift-swiftui/SKILL.md) ([MIT](licenses/Bama-LICENSE)).
+Adapted from [SwiftUI Pro](https://github.com/twostraws/SwiftUI-Agent-Skill/blob/f2920b63995263f57b3e198674e89a602efba6d2/swiftui-pro/SKILL.md) ([MIT](../licenses/twostraws-SwiftUI-Agent-Skill-LICENSE)) and [Bama](https://github.com/daveebbelaar/bama/blob/22dc792ea040a35270c219c669f626594267aa1f/skills/code/swift-swiftui/SKILL.md) ([MIT](../licenses/Bama-LICENSE)).

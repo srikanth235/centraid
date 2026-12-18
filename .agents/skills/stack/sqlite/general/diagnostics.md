@@ -1,6 +1,6 @@
 # SQLite diagnostics for Centraid
 
-> Diagnostic table and profiling guidance adapted from [Bama](https://github.com/daveebbelaar/bama) by Dave Ebbelaar (MIT, [license](../licenses/Bama-LICENSE)). Use this when a database error or a performance change calls for focused investigation; it does not make profiling a requirement for routine SQL work.
+> Diagnostic table and profiling guidance adapted from [Bama](https://github.com/daveebbelaar/bama) by Dave Ebbelaar (MIT, [license](../../licenses/Bama-LICENSE)). Use this when a database error or a performance change calls for focused investigation; it does not make profiling a requirement for routine SQL work.
 
 Fix the first error first. A failed statement inside a transaction often explains later errors.
 

@@ -1,6 +1,6 @@
 # Google Python Style Guide (digest)
 
-Source: https://google.github.io/styleguide/pyguide.html . Google's Python style guide, licensed [CC-BY 3.0](../licenses/google-styleguide-LICENSE). This file is a condensed and adapted digest of that guide, not its text: rules and their reasons, with the parts that assume Google's internal tooling (Pylint config, Blaze, Python 2 compatibility, `google3` paths) left out. The guide's governing idea: be consistent with the code around you, and optimise for the reader.
+Source: https://google.github.io/styleguide/pyguide.html . Google's Python style guide, licensed [CC-BY 3.0](../../licenses/google-styleguide-LICENSE). This file is a condensed and adapted digest of that guide, not its text: rules and their reasons, with the parts that assume Google's internal tooling (Pylint config, Blaze, Python 2 compatibility, `google3` paths) left out. The guide's governing idea: be consistent with the code around you, and optimise for the reader.
 
 ## Language rules
 

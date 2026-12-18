@@ -18,8 +18,9 @@ import os, re, shutil, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "general")
+LICENSES = os.path.join(os.path.dirname(HERE), "licenses")
 
-# Per upstream: where it lives, its licence file (copied to licenses/), and
+# Per upstream: where it lives, its licence file (copied to ../licenses/), and
 # the skills taken, as {name: folder in the upstream repo}.
 #
 # Trail of Bits: rust-review for the Rust crates, supply-chain-risk-auditor
@@ -113,6 +114,10 @@ def description(text):
     return first.strip("\"'")
 
 
+def licence_link(filename: str) -> str:
+    return os.path.relpath(os.path.join(LICENSES, filename), OUT).replace(os.sep, "/")
+
+
 def sync(checkouts):
     if set(checkouts) != set(UPSTREAMS):
         sys.exit(f"give a checkout for each of: {' '.join(UPSTREAMS)}")
@@ -123,7 +128,7 @@ def sync(checkouts):
         if missing:
             sys.exit(f"{up}: not upstream (moved or removed): {missing}")
     shutil.rmtree(OUT, ignore_errors=True)
-    os.makedirs(os.path.join(HERE, "licenses"), exist_ok=True)
+    os.makedirs(LICENSES, exist_ok=True)
     counts = {}
     lines = [
         "# Security review skills: index",
@@ -144,12 +149,12 @@ def sync(checkouts):
                 else:
                     shutil.copy(src, dst)
                 counts[up] = counts.get(up, 0) + 1
-        shutil.copy(os.path.join(co, cfg["licence_file"]), os.path.join(HERE, "licenses", cfg["licence_copy"]))
+        shutil.copy(os.path.join(co, cfg["licence_file"]), os.path.join(LICENSES, cfg["licence_copy"]))
         lines += [
             "",
             f"## {up}",
             "",
-            f"Source: {cfg['url']} at `{commit[:12]}`, {cfg['licence_name']} ([licence](../licenses/{cfg['licence_copy']})).",
+            f"Source: {cfg['url']} at `{commit[:12]}`, {cfg['licence_name']} ([licence]({licence_link(cfg['licence_copy'])})).",
             "",
             "| Skill | Use it to |",
             "| --- | --- |",
@@ -172,13 +177,16 @@ def check():
         for n in c["skills"]:
             if f"{up}/{n}/SKILL.md" not in have:
                 errors.append(f"missing {up}/{n}/SKILL.md")
-        if not os.path.exists(os.path.join(HERE, "licenses", c["licence_copy"])):
-            errors.append(f"missing licenses/{c['licence_copy']}")
     for p in sorted(have):
         if p != "INDEX.md" and "/".join(p.split("/")[:2]) not in allowed:
             errors.append(f"not in the lists (remove it or add it and sync): {p}")
     index = open(os.path.join(OUT, "INDEX.md")).read() if "INDEX.md" in have else ""
     for up, c in UPSTREAMS.items():
+        licence = c["licence_copy"]
+        if not os.path.isfile(os.path.join(LICENSES, licence)):
+            errors.append(f"missing ../licenses/{licence}")
+        if f"({licence_link(licence)})" not in index:
+            errors.append(f"INDEX.md has no licence link for {up}")
         if f"## {up}" not in index:
             errors.append(f"INDEX.md has no section for {up}")
         for n in c["skills"]:

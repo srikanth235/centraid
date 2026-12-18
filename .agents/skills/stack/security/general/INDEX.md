@@ -5,7 +5,7 @@ Read [../centraid.md](../centraid.md) first: it says when to use each skill and 
 
 ## trailofbits
 
-Source: https://github.com/trailofbits/skills at `c8b882174a4a`, CC BY-SA 4.0 ([licence](../licenses/trailofbits-skills-LICENSE)).
+Source: https://github.com/trailofbits/skills at `c8b882174a4a`, CC BY-SA 4.0 ([licence](../../licenses/trailofbits-skills-LICENSE)).
 
 | Skill | Use it to |
 | --- | --- |
@@ -16,7 +16,7 @@ Source: https://github.com/trailofbits/skills at `c8b882174a4a`, CC BY-SA 4.0 ([
 
 ## getsentry
 
-Source: https://github.com/getsentry/skills at `c6bfe453920f`, Apache-2.0 ([licence](../licenses/getsentry-skills-LICENSE)).
+Source: https://github.com/getsentry/skills at `c6bfe453920f`, Apache-2.0 ([licence](../../licenses/getsentry-skills-LICENSE)).
 
 | Skill | Use it to |
 | --- | --- |

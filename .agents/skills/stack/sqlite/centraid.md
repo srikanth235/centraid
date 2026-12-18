@@ -11,4 +11,4 @@ Apply the relevant SQLite practices before changing SQL, including SQL embedded 
 
 Follow [vault policy](../../change/vault-model.md) for schema edits. Pre-v0 changes go into the single baseline. Preserve format refusals, secure deletion and bounded cleanup. Avoid page renumbering or vacuuming a live vault. Close every handle before replacing a file.
 
-Adapted from [SQLite Operations](https://github.com/0xDarkMatter/claude-mods/blob/25a03abe26f6c595243a81104e831ab8c597bdbf/skills/sqlite-ops/SKILL.md) ([MIT](licenses/claude-mods-LICENSE)) and [Bama](https://github.com/daveebbelaar/bama/blob/22dc792ea040a35270c219c669f626594267aa1f/skills/code/performance/SKILL.md) ([MIT](licenses/Bama-LICENSE)).
+Adapted from [SQLite Operations](https://github.com/0xDarkMatter/claude-mods/blob/25a03abe26f6c595243a81104e831ab8c597bdbf/skills/sqlite-ops/SKILL.md) ([MIT](../licenses/claude-mods-LICENSE)) and [Bama](https://github.com/daveebbelaar/bama/blob/22dc792ea040a35270c219c669f626594267aa1f/skills/code/performance/SKILL.md) ([MIT](../licenses/Bama-LICENSE)).

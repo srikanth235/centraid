@@ -1,6 +1,6 @@
 # SQLite Concurrency and Durability
 
-> From claude-mods `sqlite-ops` (MIT, [license](../licenses/claude-mods-LICENSE)). Apply the [Centraid SQLite constraints](../centraid.md) to these examples.
+> From claude-mods `sqlite-ops` (MIT, [license](../../licenses/claude-mods-LICENSE)). Apply the [Centraid SQLite constraints](../centraid.md) to these examples.
 
 Engine-agnostic. The locking model, journal modes, and transaction semantics below are properties of SQLite itself and behave identically in every host that gives you a real connection. Managed engines (D1) hide most of this — see [`d1-edge.md`](https://github.com/0xDarkMatter/claude-mods/blob/25a03abe26f6c595243a81104e831ab8c597bdbf/skills/sqlite-ops/references/d1-edge.md).
 

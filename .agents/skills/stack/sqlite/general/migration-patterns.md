@@ -1,6 +1,6 @@
 # SQLite Migrations
 
-> From claude-mods `sqlite-ops` (MIT, [license](../licenses/claude-mods-LICENSE)). Apply the [Centraid SQLite constraints](../centraid.md) to these examples.
+> From claude-mods `sqlite-ops` (MIT, [license](../../licenses/claude-mods-LICENSE)). Apply the [Centraid SQLite constraints](../centraid.md) to these examples.
 
 **For databases with released formats only.** Centraid is pre-v0. Edit the [vault baseline](../../../change/vault-model.md) in place.
 
