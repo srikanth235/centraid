@@ -4360,8 +4360,7 @@ impl RoomScreen for CsvImportRoom {
                     blocks::option(
                         &account.id,
                         &account.title,
-                        account.id == self.account_id
-                            && (self.account_picked || !chosen_unknown),
+                        account.id == self.account_id && (self.account_picked || !chosen_unknown),
                     )
                 })
                 .collect();

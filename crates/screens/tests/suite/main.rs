@@ -6,10 +6,10 @@ mod vault_support;
 mod words_support;
 
 mod around_this;
+mod back_leaves_the_page;
 mod backup;
 mod backup_fake;
 mod backup_page;
-mod back_leaves_the_page;
 mod backup_survives_restart;
 mod calendar_ics_import;
 mod chat_rename;
