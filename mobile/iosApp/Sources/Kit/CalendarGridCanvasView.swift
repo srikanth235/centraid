@@ -39,6 +39,10 @@ enum CalendarGridMath {
     static let totalGridHeight: CGFloat = hourHeight * 24
     static let hourGutterWidth: CGFloat = 46
 
+    static func hourGutterWidth(for size: DynamicTypeSize) -> CGFloat {
+        size >= Theme.reflowSize ? 66 : hourGutterWidth
+    }
+
     static var hourLabels: [String] {
         hourLabels(locale: .current, timeZone: .current)
     }
@@ -284,6 +288,8 @@ struct CalendarGridCanvasView: View {
     @Environment(\.appAccent) private var accent
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
+    private var gutterWidth: CGFloat { CalendarGridMath.hourGutterWidth(for: dynamicTypeSize) }
+
     init(
         grid: Centraid_Core_V1_RoomCalendarGrid,
         onTap: @escaping (String) -> Void,
@@ -492,12 +498,13 @@ struct CalendarGridCanvasView: View {
 
     private func allDayLane(day: String, items: [Centraid_Core_V1_RoomCalendarItem], limit: CGFloat) -> some View {
         HStack(alignment: .top, spacing: 8) {
-            Text(grid.allDayLabel)
+            Text(grid.allDayLabel.replacingOccurrences(of: "-", with: "\u{2011}"))
                 .kitType(.badge)
                 .kitHeld()
                 .foregroundStyle(Surface.meta)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(width: CalendarGridMath.hourGutterWidth - 6, height: CentraidGeometry.targetMinCoarse, alignment: .leading)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .frame(width: gutterWidth - 6, height: CentraidGeometry.targetMinCoarse, alignment: .leading)
                 .padding(.top, 6)
             allDayStrip(day: day, items: items, limit: limit)
         }
@@ -609,7 +616,7 @@ struct CalendarGridCanvasView: View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 Color.clear
-                    .frame(width: CalendarGridMath.hourGutterWidth, height: 1)
+                    .frame(width: gutterWidth, height: 1)
                 ForEach(dayLayouts) { dayLayout in
                     Button { emitPickDay(dayLayout.day.day) } label: {
                         VStack(spacing: 4) {
@@ -634,7 +641,7 @@ struct CalendarGridCanvasView: View {
             if dayLayouts.contains(where: { !$0.allDayItems.isEmpty }) {
                 HStack(alignment: .top, spacing: 0) {
                     Color.clear
-                        .frame(width: CalendarGridMath.hourGutterWidth, height: 1)
+                        .frame(width: gutterWidth, height: 1)
                     ForEach(dayLayouts) { dayLayout in
                         VStack(spacing: 3) {
                             ForEach(Array(dayLayout.allDayItems.prefix(2).enumerated()), id: \.offset) { _, item in
@@ -804,12 +811,12 @@ struct CalendarGridCanvasView: View {
                     .kitHeld()
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
-                    .frame(width: CalendarGridMath.hourGutterWidth - 6, height: CalendarGridMath.hourHeight, alignment: .topTrailing)
+                    .frame(width: gutterWidth - 6, height: CalendarGridMath.hourHeight, alignment: .topTrailing)
                     .padding(.trailing, 6)
                     .id("hour-\(hour)")
             }
         }
-        .frame(width: CalendarGridMath.hourGutterWidth)
+        .frame(width: gutterWidth)
         .accessibilityHidden(true)
     }
 
