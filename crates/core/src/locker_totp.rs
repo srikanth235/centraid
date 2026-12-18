@@ -63,11 +63,20 @@ fn remaining_seconds(epoch_ms: i64) -> u64 {
 }
 
 /// One code, and how many seconds it has left.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Code {
     pub code: String,
     pub period: u64,
     pub remaining: u64,
+}
+
+impl std::fmt::Debug for Code {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Code")
+            .field("period", &self.period)
+            .field("remaining", &self.remaining)
+            .finish_non_exhaustive()
+    }
 }
 
 fn hmac_sha1(key: &[u8], message: &[u8]) -> Vec<u8> {
@@ -216,6 +225,12 @@ mod tests {
             let code = code_at(&seed, seconds * 1_000).expect("a code");
             assert_eq!(code.code, eight_digits[2..], "T = {seconds}");
             assert_eq!(code.period, 30);
+            assert!(!format!("{code:?}").contains(&code.code));
+            let shown = crate::rooms::LockerCode {
+                code: code.code,
+                remaining_seconds: code.remaining.try_into().expect("at most one period"),
+            };
+            assert!(!format!("{shown:?}").contains(&shown.code));
         }
     }
 

@@ -21,9 +21,6 @@ const MAX_TITLE_CHARS: usize = 1_000;
 const MAX_LABEL_CHARS: usize = 200;
 const MAX_CSV_RECORD_BYTES: usize = 1024 * 1024;
 
-const ENCRYPTED_SENTINEL: &str = "__CENTRAID_BW_ENCRYPTED__";
-const TOO_MANY_ITEMS_SENTINEL: &str = "__CENTRAID_TOO_MANY_ITEMS__";
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImportFormat {
     BitwardenJson,
@@ -511,67 +508,59 @@ impl<'de> Deserialize<'de> for TopKey {
 }
 
 struct ItemsSeqSeed<'a> {
-    items: &'a mut Vec<ImportedItem>,
-    warnings: &'a mut Vec<ImportWarning>,
+    state: &'a mut TopLevelState,
+    refusal: &'a mut Option<ImportRefusal>,
 }
 
 impl<'de> de::DeserializeSeed<'de> for ItemsSeqSeed<'_> {
     type Value = ();
 
-    fn deserialize<D>(self, deserializer: D) -> Result<(), D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        struct SeqVisitor<'a> {
-            items: &'a mut Vec<ImportedItem>,
-            warnings: &'a mut Vec<ImportWarning>,
-        }
-        impl<'de> Visitor<'de> for SeqVisitor<'_> {
-            type Value = ();
-
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("an array of Bitwarden items")
-            }
-
-            fn visit_unit<E>(self) -> Result<(), E> {
-                Ok(())
-            }
-
-            fn visit_seq<A>(self, mut seq: A) -> Result<(), A::Error>
-            where
-                A: SeqAccess<'de>,
-            {
-                let mut index = 0_usize;
-                while let Some(raw) = seq.next_element::<RawBwItem>()? {
-                    if self.items.len() >= MAX_IMPORT_ITEMS {
-                        return Err(de::Error::custom(TOO_MANY_ITEMS_SENTINEL));
-                    }
-                    if let Some(mapped) = map_bitwarden_item(index, raw, self.warnings) {
-                        self.items.push(mapped);
-                    }
-                    index += 1;
-                }
-                Ok(())
-            }
-        }
-        deserializer.deserialize_any(SeqVisitor {
-            items: self.items,
-            warnings: self.warnings,
-        })
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<(), D::Error> {
+        deserializer.deserialize_any(self)
     }
 }
 
+impl<'de> Visitor<'de> for ItemsSeqSeed<'_> {
+    type Value = ();
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("an array of Bitwarden items")
+    }
+
+    fn visit_unit<E>(self) -> Result<(), E> {
+        Ok(())
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<(), A::Error> {
+        while let Some(raw) = seq.next_element::<RawBwItem>()? {
+            let index = self.state.received;
+            if index >= MAX_IMPORT_ITEMS {
+                return Err(de::Error::custom(
+                    self.refusal.insert(ImportRefusal::TooManyItems),
+                ));
+            }
+            self.state.received += 1;
+            if let Some(mapped) = map_bitwarden_item(index, raw, &mut self.state.warnings) {
+                self.state.items.push(mapped);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Default)]
 struct TopLevelState {
     encrypted: Option<bool>,
     saw_enc_marker: bool,
     saw_items: bool,
+    received: usize,
     items: Vec<ImportedItem>,
     warnings: Vec<ImportWarning>,
 }
 
-struct TopLevelVisitor;
+struct TopLevelVisitor<'a>(&'a mut Option<ImportRefusal>);
 
-impl<'de> Visitor<'de> for TopLevelVisitor {
+impl<'de> Visitor<'de> for TopLevelVisitor<'_> {
     type Value = TopLevelState;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -582,20 +571,16 @@ impl<'de> Visitor<'de> for TopLevelVisitor {
     where
         A: MapAccess<'de>,
     {
-        let mut state = TopLevelState {
-            encrypted: None,
-            saw_enc_marker: false,
-            saw_items: false,
-            items: Vec::new(),
-            warnings: Vec::new(),
-        };
+        let mut state = TopLevelState::default();
         while let Some(key) = map.next_key::<TopKey>()? {
             match key {
                 TopKey::Encrypted => {
                     let val: Option<bool> = map.next_value()?;
                     state.encrypted = val;
                     if val == Some(true) {
-                        return Err(de::Error::custom(ENCRYPTED_SENTINEL));
+                        return Err(de::Error::custom(
+                            self.0.insert(ImportRefusal::EncryptedBitwardenJson),
+                        ));
                     }
                 }
                 TopKey::EncKeyValidation | TopKey::Data => {
@@ -605,8 +590,8 @@ impl<'de> Visitor<'de> for TopLevelVisitor {
                 TopKey::Items => {
                     state.saw_items = true;
                     map.next_value_seed(ItemsSeqSeed {
-                        items: &mut state.items,
-                        warnings: &mut state.warnings,
+                        state: &mut state,
+                        refusal: self.0,
                     })?;
                 }
                 TopKey::Other => {
@@ -631,18 +616,18 @@ fn parse_bitwarden_json<R: BufRead>(
         exceeded: &mut exceeded,
     };
     let mut de = serde_json::Deserializer::from_reader(limited);
-    let state = match de.deserialize_any(TopLevelVisitor) {
+    let mut refusal = None;
+    let state = match de.deserialize_any(TopLevelVisitor(&mut refusal)) {
         Ok(state) => state,
         Err(err) => {
             if exceeded {
                 return Err(ImportRefusal::TooLarge);
             }
-            let msg = err.to_string();
-            if msg.contains(ENCRYPTED_SENTINEL) {
-                return Err(ImportRefusal::EncryptedBitwardenJson);
+            if let Some(reason) = refusal {
+                return Err(reason);
             }
-            if msg.contains(TOO_MANY_ITEMS_SENTINEL) {
-                return Err(ImportRefusal::TooManyItems);
+            if err.is_io() {
+                return Err(ImportRefusal::Io(err.to_string()));
             }
             return Err(ImportRefusal::MalformedJson(format!(
                 "invalid JSON at line {}, column {}",
@@ -655,15 +640,16 @@ fn parse_bitwarden_json<R: BufRead>(
         if exceeded {
             return Err(ImportRefusal::TooLarge);
         }
+        if err.is_io() {
+            return Err(ImportRefusal::Io(err.to_string()));
+        }
         return Err(ImportRefusal::MalformedJson(format!(
             "trailing JSON data at line {}, column {}",
             err.line(),
             err.column()
         )));
     }
-    if state.encrypted == Some(true)
-        || (state.encrypted.is_none() && state.saw_enc_marker && !state.saw_items)
-    {
+    if state.encrypted.is_none() && state.saw_enc_marker && !state.saw_items {
         return Err(ImportRefusal::EncryptedBitwardenJson);
     }
     if !state.saw_items && state.encrypted.is_none() {
@@ -1413,13 +1399,14 @@ fn parse_csv_stream<R: BufRead>(
 
     while read_next_csv_record(&mut reader, &mut consumed, &mut record_buf)? {
         let mut parsed = csv_reader::csv_rows(&record_buf);
-        let Some(mut cells) = parsed.pop() else {
+        let Some(cells) = parsed.pop() else {
             continue;
         };
+        let mut cells = Zeroizing::new(cells);
         if cells.iter().all(|c| c.trim().is_empty()) {
             continue;
         }
-        if items.len() >= MAX_IMPORT_ITEMS {
+        if row_idx >= MAX_IMPORT_ITEMS {
             return Err(ImportRefusal::TooManyItems);
         }
         let mapped = match format {
@@ -1437,9 +1424,6 @@ fn parse_csv_stream<R: BufRead>(
             }
             ImportFormat::BitwardenJson => unreachable!(),
         };
-        for mut cell in cells {
-            cell.zeroize();
-        }
         if let Some(item) = mapped {
             items.push(item);
         }

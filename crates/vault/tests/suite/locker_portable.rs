@@ -243,6 +243,14 @@ fn bitwarden_json_parses_all_four_item_types_match_modes_androidapp_reprompt_and
 
 #[test]
 fn bitwarden_json_refuses_encrypted_exports() {
+    for text in ["__CENTRAID_BW_ENCRYPTED__", "__CENTRAID_TOO_MANY_ITEMS__"] {
+        let invalid = format!(r#"{{"encrypted":"{text}","items":[]}}"#);
+        assert!(matches!(
+            parse_import(invalid.as_bytes(), None),
+            Err(ImportRefusal::MalformedJson(_))
+        ));
+    }
+
     let password_protected = r#"{
       "encrypted": true,
       "passwordProtected": true,

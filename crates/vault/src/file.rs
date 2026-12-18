@@ -362,27 +362,40 @@ fn remove_founding_leftovers(side: &Path) {
     }
 }
 
-/// **No plaintext copy of the vault stays beside it** (#1191, V16). An earlier build wrote a
-/// gzipped copy of the whole file, `locker_key` included, to `snapshots/` before a migration and
-/// never read or deleted it. Its files are removed at open, and the directory with them when
-/// nothing else is in it.
+/// Abandoned migration snapshots contain the entire plaintext vault, including Locker keys.
 fn remove_pre_migration_copies(path: &Path) {
     let Some(dir) = path.parent().map(|parent| parent.join("snapshots")) else {
         return;
     };
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return;
+    let warn = |error: std::io::Error| {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            tracing::warn!(kind = ?error.kind(), "could not clean up a plaintext migration snapshot");
+        }
     };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if name.starts_with("snapshot-") && name.ends_with(".db.gz")
-            || name.starts_with("snapshot.building")
-        {
-            let _ = std::fs::remove_file(entry.path());
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(error) => return warn(error),
+    };
+    for entry in entries {
+        let result = entry.and_then(|entry| {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with("snapshot-") && name.ends_with(".db.gz")
+                || name.starts_with("snapshot.building")
+            {
+                std::fs::remove_file(entry.path())?;
+            }
+            Ok(())
+        });
+        if let Err(error) = result {
+            warn(error);
         }
     }
-    let _ = std::fs::remove_dir(&dir);
+    if let Err(error) = std::fs::remove_dir(&dir)
+        && error.kind() != std::io::ErrorKind::DirectoryNotEmpty
+    {
+        warn(error);
+    }
 }
 
 /// Flush a file's contents and length to the disk.
