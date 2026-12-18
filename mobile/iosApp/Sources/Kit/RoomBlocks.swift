@@ -595,10 +595,10 @@ struct RoomActionsBlock: View {
                                 CentraidIconView(iconKey: action.icon, tint: tint, size: 18)
                             }
                             Text(action.label)
-                                .kitType(.action)
+                                .kitType(.key)
                                 .foregroundStyle(tint)
                         }
-                        .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .leading)
+                        .frame(maxWidth: .infinity, minHeight: CentraidGeometry.targetMinCoarse, alignment: .center)
                         .padding(.horizontal, CentraidGeometry.pageMargin)
                         .contentShape(Rectangle())
                     }
@@ -1616,10 +1616,12 @@ struct RoomChoiceBlock: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if !choice.label.isEmpty, choice.style != .menu, choice.style != .link {
+                let grouped = choice.style == .swatches || choice.style == .glyphs
                 Text(choice.label)
-                    .kitType(.meta)
+                    .kitType(grouped ? .group : .meta)
                     .foregroundStyle(Surface.meta)
-                    .padding(.horizontal, margin)
+                    .accessibilityAddTraits(grouped ? .isHeader : [])
+                    .padding(.horizontal, grouped ? CentraidGeometry.pageMargin : margin)
             }
             switch choice.style {
             case .segmented:
@@ -1706,7 +1708,7 @@ struct RoomChoiceBlock: View {
                 .padding(.horizontal, CentraidGeometry.pageMargin)
 
             case .swatches:
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 8)], alignment: .leading, spacing: 8) {
+                LazyVGrid(columns: pickerColumns, alignment: .leading, spacing: 4) {
                     ForEach(choice.options, id: \.id) { option in
                         RoomSwatch(
                             option: option,
@@ -1715,23 +1717,31 @@ struct RoomChoiceBlock: View {
                         )
                     }
                 }
-                .padding(14)
-                .kitCard()
-                .padding(.horizontal, margin)
+                .padding(.horizontal, CentraidGeometry.pageMargin - 4)
 
             case .glyphs:
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 8)], alignment: .leading, spacing: 8) {
-                    ForEach(choice.options, id: \.id) { option in
+                let none = choice.options.first(where: \.id.isEmpty)
+                LazyVGrid(columns: pickerColumns, alignment: .leading, spacing: 4) {
+                    ForEach(choice.options.filter { !$0.id.isEmpty }, id: \.id) { option in
                         RoomGlyphTile(
                             option: option,
-                            identifier: "\(choice.selectorID)-\(option.id.isEmpty ? "none" : option.id)",
+                            identifier: "\(choice.selectorID)-\(option.id)",
                             action: { pick(option.id) }
                         )
                     }
                 }
-                .padding(14)
-                .kitCard()
-                .padding(.horizontal, margin)
+                .padding(.horizontal, CentraidGeometry.pageMargin - 4)
+                if let none {
+                    SheetRow(
+                        label: none.label,
+                        selected: none.selected,
+                        identifier: "\(choice.selectorID)-none",
+                        divider: false,
+                        onTap: { pick(none.id) }
+                    )
+                    .kitCard()
+                    .padding(.horizontal, margin)
+                }
 
             case .list, .radio, .unspecified, .UNRECOGNIZED:
                 VStack(spacing: 0) {
@@ -1752,6 +1762,13 @@ struct RoomChoiceBlock: View {
         .padding(.vertical, 4)
     }
 
+    /// Eight to a row, as the boards draw colours and icons; at the largest text the tiles flow by width.
+    private var pickerColumns: [GridItem] {
+        dynamicTypeSize >= Theme.reflowSize
+            ? [GridItem(.adaptive(minimum: 52), spacing: 4)]
+            : Array(repeating: GridItem(.flexible(minimum: 40), spacing: 0), count: 8)
+    }
+
     private func pick(_ optionID: String) {
         seq &+= 1
         callbacks.change(choice.selectorID, seq, .option(optionID))
@@ -1769,17 +1786,14 @@ private struct RoomSwatch: View {
     var body: some View {
         let fill = KitHue.color(option.id, scheme: scheme) ?? Surface.border
         Button(action: action) {
-            Circle()
-                .fill(fill)
-                .frame(width: 30, height: 30)
-                .padding(4)
-                .overlay {
-                    if option.selected {
-                        Circle().strokeBorder(fill, lineWidth: 2)
-                    }
+            ZStack {
+                Circle().fill(fill).frame(width: 28, height: 28)
+                if option.selected {
+                    Circle().strokeBorder(Surface.ink, lineWidth: 2.5).frame(width: 40, height: 40)
                 }
-                .frame(width: 44, height: 44)
-                .contentShape(Circle())
+            }
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(option.label)
@@ -1794,23 +1808,18 @@ private struct RoomGlyphTile: View {
     let identifier: String
     let action: () -> Void
 
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.roomPickedHue) private var pickedHue
+
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let tint = option.selected ? KitHue.color(pickedHue, scheme: scheme) ?? Surface.body : Surface.body
         Button(action: action) {
-            Group {
-                if option.id.isEmpty {
-                    Text(option.label)
-                        .kitType(.meta)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
-                        .foregroundStyle(option.selected ? AppAccent.shell.onFill : Surface.ink)
-                } else {
-                    CentraidIconView(iconKey: option.id, tint: option.selected ? AppAccent.shell.onFill : Surface.ink, size: 20)
+            CentraidIconView(iconKey: option.id, tint: tint, size: 22)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background {
+                    if option.selected { Circle().fill(Surface.fill).frame(width: 44, height: 44) }
                 }
-            }
-            .frame(width: 44, height: 44)
-            .background(option.selected ? AppAccent.shell.fill : Surface.fill, in: shape)
-            .contentShape(shape)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(option.label)

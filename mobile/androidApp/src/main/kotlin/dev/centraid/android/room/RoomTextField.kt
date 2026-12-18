@@ -50,6 +50,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
@@ -161,7 +162,7 @@ internal fun RoomTextField(
     val plain = LocalFlatFields.current
     val keyboard = LocalSoftwareKeyboardController.current
     val quietNote = field.selector_id == "field/capture_notes"
-    val textRung = if (plain && field.selector_id == "field/title") KitType.Section else if (quietNote) KitType.Meta else KitType.Row
+    val textRung = if (plain && field.title) KitType.Section else if (quietNote) KitType.Meta else KitType.Row
     val keyboardOptions = when (text.kind) {
         RoomTextKind.ROOM_TEXT_KIND_EMAIL -> KeyboardOptions(
             keyboardType = KeyboardType.Email,
@@ -186,6 +187,7 @@ internal fun RoomTextField(
         when {
             inlineCapture -> options.copy(imeAction = ImeAction.Next)
             text.submit_selector_id.isNotEmpty() -> options.copy(imeAction = ImeAction.Done)
+            plain && !multiline -> options.copy(imeAction = if (LocalLastField.current) ImeAction.Done else ImeAction.Next)
             else -> options
         }
     }
@@ -212,8 +214,8 @@ internal fun RoomTextField(
         // A unit field reads along one line: "Every [2] weeks".
         val unit = field.suffix.isNotEmpty()
         val rowMode = text.row
-        if (field.label.isNotEmpty() && !unit && !rowMode) {
-            KitText(field.label, KitType.Meta, Surface.meta)
+        if (field.label.isNotEmpty() && !unit && !rowMode && !LocalLabelHidden.current && !(plain && field.preview != null && !inlineCapture)) {
+            KitText(field.label, KitType.Meta, Surface.meta, Modifier.clearAndSetSemantics {})
         }
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -225,9 +227,15 @@ internal fun RoomTextField(
                 Box(Modifier.size(22.dp).border(1.5.dp, appAccent().fill, CircleShape))
             } else {
                 Box(
-                    Modifier.size(KitGeometry.ROW_MIN).clip(shape).background(hueColor(glyph.hue_key)),
+                    Modifier.size(KitGeometry.ROW_MIN).clip(CircleShape).background(Surface.fill),
                     contentAlignment = Alignment.Center,
-                ) { CentraidIcon(glyph.icon, tint = appAccent().onFill, size = 20.dp) }
+                ) {
+                    if (glyph.icon.isEmpty()) {
+                        Box(Modifier.size(14.dp).clip(CircleShape).background(hueColor(glyph.hue_key)))
+                    } else {
+                        CentraidIcon(glyph.icon, tint = hueColor(glyph.hue_key), size = 22.dp)
+                    }
+                }
             }
         }
         Box(
@@ -243,12 +251,12 @@ internal fun RoomTextField(
                     },
                 )
                 .then(
-                    if ((inlineCapture || plain || rowMode) && field.error.isEmpty()) Modifier
+                    if (inlineCapture || plain || rowMode) Modifier
                     else Modifier.clip(shape).background(Surface.card).border(KitGeometry.HAIRLINE, borderColor, shape).padding(horizontal = 12.dp, vertical = 10.dp),
                 ),
             contentAlignment = when {
                 rowMode -> Alignment.CenterEnd
-                inlineCapture -> Alignment.CenterStart
+                inlineCapture || LocalLabelHidden.current || field.preview != null -> Alignment.CenterStart
                 else -> Alignment.TopStart
             },
         ) {

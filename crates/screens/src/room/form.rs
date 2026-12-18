@@ -317,6 +317,13 @@ impl Field {
         self
     }
 
+    /// The field holds the record's own title, drawn larger and bold.
+    #[must_use]
+    pub fn title(mut self) -> Self {
+        self.0.title = true;
+        self
+    }
+
     /// Return taps `handler` and leaves the keyboard up.
     #[must_use]
     pub fn on_return(mut self, sel: &mut Sel, id: &str, handler: Handler) -> Self {
@@ -586,5 +593,35 @@ mod tests {
         assert!(explicit(&mut sel, spec(true, true)).save_enabled);
         assert!(!explicit(&mut sel, spec(false, true)).save_enabled);
         assert!(done(&mut sel, spec(true, false)).save_enabled);
+    }
+
+    #[test]
+    fn only_a_marked_field_is_a_title_and_required_does_not_mark_one() {
+        let mut sel = Sel::new();
+        let mut fields = crate::room::field::Fields::default();
+        let required = text(
+            &mut sel,
+            &mut fields,
+            "name",
+            "Name",
+            wire::RoomTextKind::Line,
+            "",
+            80,
+        )
+        .required()
+        .build();
+        let titled = text(
+            &mut sel,
+            &mut fields,
+            "title",
+            "Title",
+            wire::RoomTextKind::Line,
+            "",
+            80,
+        )
+        .title()
+        .build();
+        assert!(required.required && !required.title);
+        assert!(titled.title);
     }
 }

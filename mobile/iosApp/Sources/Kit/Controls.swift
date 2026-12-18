@@ -378,19 +378,48 @@ struct KitCheckBox: View {
 
 // MARK: - Switch
 
-private struct KitToggleStyle: ViewModifier {
-    @Environment(\.appAccent) private var accent
+/// THE SWITCH AS THE BOARDS DRAW IT: a 50 by 30 pill, the ink when on and a grey track (3:1 against the
+/// card) when off. The knob is the on-accent colour on the ink and white on the grey. VoiceOver still reads a switch.
+private struct KitSwitchStyle: ToggleStyle {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    func body(content: Content) -> some View {
-        content.tint(accent.fill)
+    func makeBody(configuration: Configuration) -> some View {
+        let on = configuration.isOn
+        let track = on
+            ? AppAccent.shell.fill
+            : Theme.color(scheme == .dark ? "textFaint" : "textGhost", scheme)
+        return HStack(spacing: 12) {
+            configuration.label
+            Spacer(minLength: 8)
+            Button { configuration.isOn.toggle() } label: {
+                Capsule()
+                    .fill(track)
+                    .frame(width: 50, height: 30)
+                    .overlay(alignment: on ? .trailing : .leading) {
+                        Circle().fill(on ? AppAccent.shell.onFill : Color.white).frame(width: 26, height: 26).padding(2)
+                    }
+                    .frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
+                    .contentShape(Rectangle())
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: on)
+            }
+            .buttonStyle(.plain)
+            .opacity(enabled ? 1 : 0.4)
+            .accessibilityHidden(true)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { if enabled { configuration.isOn.toggle() } }
+        .accessibilityRepresentation {
+            Toggle(isOn: configuration.$isOn) { configuration.label }
+        }
     }
 }
 
 extension View {
-    /// A SWITCH IN THE APP'S COLOUR WHEN ON, as every board draws it (the Money carry switch is navy,
-    /// the Photos one magenta). The system switch's green is nobody's palette.
+    /// The board's switch: ink when on, a clear grey when off.
     func kitToggle() -> some View {
-        modifier(KitToggleStyle())
+        toggleStyle(KitSwitchStyle())
     }
 }
 

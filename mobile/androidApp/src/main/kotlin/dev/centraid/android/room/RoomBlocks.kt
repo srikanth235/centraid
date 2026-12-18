@@ -33,7 +33,6 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -142,7 +141,7 @@ import dev.centraid.android.kit.StateColor
 import dev.centraid.android.kit.Surface
 import dev.centraid.android.kit.appAccent
 import dev.centraid.android.kit.kitCard
-import dev.centraid.android.kit.kitSwitchColors
+import dev.centraid.android.kit.KitSwitch
 import dev.centraid.android.kit.kitTextStyle
 import dev.centraid.android.kit.menuTestIds
 import dev.centraid.android.theme.centraidColor
@@ -182,7 +181,7 @@ internal fun RoomBlockView(
             modifier.padding(
                 horizontal = when {
                     LocalBlockInCard.current -> 14.dp
-                    block.choice!!.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_MENU || LocalBlockInSection.current -> 0.dp
+                    LocalBlockInSection.current -> 0.dp
                     else -> KitGeometry.GUTTER
                 },
             ),
@@ -818,11 +817,11 @@ internal fun RoomRowBlock(
                 modifier = Modifier.weight(1f),
                 accessory = row.toggle?.let { toggle ->
                     {
-                        Switch(
+                        KitSwitch(
                             checked = toggle.on,
                             onCheckedChange = { onTap(row.toggle_selector_id.ifEmpty { row.selector_id }) },
-                            colors = kitSwitchColors(),
                             modifier = Modifier.testTag("${row.selector_id}-toggle"),
+                            label = row.title,
                         )
                     }
                 },
@@ -1019,13 +1018,13 @@ internal fun RoomActionsBlock(
                         .heightIn(min = KitGeometry.ROW_MIN)
                         .clickable(enabled = action.enabled, role = Role.Button) { onTap(action.selector_id) }
                         .testTag(action.selector_id.ifEmpty { "link" }),
-                    contentAlignment = Alignment.CenterStart,
+                    contentAlignment = Alignment.Center,
                 ) {
                     Row(Modifier.padding(horizontal = KitGeometry.GUTTER), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (action.icon.isNotEmpty()) CentraidIcon(action.icon, tint = appAccent("").text, size = 18.dp)
                         Text(
                             action.label,
-                            style = kitTextStyle(KitType.Action),
+                            style = kitTextStyle(KitType.Key),
                             color = if (action.destructive) StateColor.Red.text else appAccent("").text,
                         )
                     }
@@ -1175,30 +1174,46 @@ internal fun RoomFactsBlock(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RoomPaletteChoice(choice: RoomChoice, pick: (String) -> Unit) {
-    FlowRow(
-        Modifier.fillMaxWidth().kitCard().padding(14.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        choice.options.forEach { option ->
-            val swatch = choice.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_SWATCHES
-            val shape = if (swatch) CircleShape else RoundedCornerShape(10.dp)
-            val hue = if (swatch) resolveCanvasHueColor(option.id, Surface.border) else Surface.ink
-            Box(
-                Modifier
-                    .size(44.dp)
-                    .clip(shape)
-                    .then(if (swatch) Modifier else Modifier.background(Surface.fill))
-                    .then(if (option.selected) Modifier.border(2.dp, hue, shape) else Modifier)
-                    .selectable(selected = option.selected, role = Role.RadioButton) { pick(option.id) }
-                    .semantics { contentDescription = option.label }
-                    .testTag("${choice.selector_id}-${option.id.ifEmpty { "none" }}"),
-                contentAlignment = Alignment.Center,
-            ) {
-                when {
-                    swatch -> Box(Modifier.size(30.dp).clip(CircleShape).background(hue))
-                    option.id.isEmpty() -> KitText(option.label, KitType.Meta, Surface.meta, maxLines = 1)
-                    else -> CentraidIcon(iconKey = option.id, tint = Surface.ink, size = 20.dp)
+    val swatch = choice.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_SWATCHES
+    val none = choice.options.firstOrNull { it.id.isEmpty() && !swatch }
+    val picked = LocalPickedHue.current
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columns = (maxWidth / 44.dp).toInt().coerceIn(4, 8)
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            choice.options.filter { it !== none }.chunked(columns).forEach { line ->
+                Row(Modifier.fillMaxWidth()) {
+                    line.forEach { option ->
+                        val hue = if (swatch) resolveCanvasHueColor(option.id, Surface.border) else if (option.selected && picked.isNotEmpty()) resolveCanvasHueColor(picked, Surface.body) else Surface.body
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .heightIn(min = KitGeometry.ROW_MIN)
+                                .selectable(selected = option.selected, role = Role.RadioButton) { pick(option.id) }
+                                .semantics { contentDescription = option.label }
+                                .testTag("${choice.selector_id}-${option.id.ifEmpty { "none" }}"),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (swatch) {
+                                Box(Modifier.size(28.dp).clip(CircleShape).background(hue))
+                                if (option.selected) Box(Modifier.size(40.dp).border(2.5.dp, Surface.ink, CircleShape))
+                            } else {
+                                if (option.selected) Box(Modifier.size(44.dp).clip(CircleShape).background(Surface.fill))
+                                CentraidIcon(iconKey = option.id, tint = hue, size = 22.dp)
+                            }
+                        }
+                    }
+                    repeat(columns - line.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+            none?.let { option ->
+                Column(Modifier.fillMaxWidth().kitCard()) {
+                    SheetRow(
+                        label = option.label,
+                        selected = option.selected,
+                        divider = false,
+                        testTag = "${choice.selector_id}-none",
+                        onTap = { pick(option.id) },
+                    )
                 }
             }
         }
@@ -1228,7 +1243,14 @@ internal fun RoomChoiceBlock(
             choice.style != RoomChoiceStyle.ROOM_CHOICE_STYLE_MENU &&
             choice.style != RoomChoiceStyle.ROOM_CHOICE_STYLE_LINK
         ) {
-            KitText(choice.label, KitType.Meta, Surface.meta)
+            val grouped = choice.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_SWATCHES ||
+                choice.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_GLYPHS
+            KitText(
+                choice.label,
+                if (grouped) KitType.Group else KitType.Meta,
+                Surface.meta,
+                if (grouped) Modifier.semantics { heading() } else Modifier,
+            )
         }
         when (choice.style) {
             RoomChoiceStyle.ROOM_CHOICE_STYLE_SEGMENTED -> {
@@ -1356,16 +1378,16 @@ internal fun RoomChoiceBlock(
                     val textMeasurer = rememberTextMeasurer()
                     val density = LocalDensity.current
                     val labelWidth = textMeasurer.measure(choice.label, kitTextStyle(KitType.Row)).size.width
-                    val valueWidth = textMeasurer.measure(current, kitTextStyle(KitType.Meta)).size.width
+                    val valueWidth = textMeasurer.measure(current, kitTextStyle(KitType.Row)).size.width
                     val requiredWidth = with(density) { (labelWidth + valueWidth).toDp() } + 50.dp
                     val stackValue = requiredWidth > maxWidth || with(density) { valueWidth.toDp() } > (maxWidth - 50.dp) / 2
                     if (stackValue) {
                         Column(
                             Modifier
                                 .fillMaxWidth()
-                                .kitCard()
+                                .then(if (LocalFlatFields.current) Modifier else Modifier.kitCard())
                                 .clickable { expanded = true }
-                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                                .padding(horizontal = if (LocalFlatFields.current) 0.dp else 14.dp, vertical = 10.dp)
                                 .semantics { role = Role.Button },
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
@@ -1377,7 +1399,7 @@ internal fun RoomChoiceBlock(
                                     Surface.ink,
                                     Modifier.weight(1f).testTag("${choice.selector_id}-current"),
                                 )
-                                CentraidIcon("ChevronDown", tint = Surface.meta, size = 14.dp)
+                                CentraidIcon("ChevronRight", tint = Surface.meta, size = 14.dp)
                             }
                         }
                     } else {
@@ -1386,6 +1408,7 @@ internal fun RoomChoiceBlock(
                                 .fillMaxWidth()
                                 .then(
                                     if (choice.mark != null) Modifier.clip(RoundedCornerShape(20.dp)).background(Surface.fill)
+                                    else if (LocalFlatFields.current) Modifier
                                     else Modifier.kitCard(),
                                 )
                                 .heightIn(min = KitGeometry.ROW_MIN)
@@ -1399,8 +1422,8 @@ internal fun RoomChoiceBlock(
                                 Spacer(Modifier.width(12.dp))
                             }
                             KitText(choice.label, KitType.Row, Surface.ink, Modifier.weight(1f))
-                            KitText(current, KitType.Meta, Surface.meta, Modifier.padding(end = 6.dp).testTag("${choice.selector_id}-current"))
-                            CentraidIcon("ChevronDown", tint = Surface.meta, size = 14.dp)
+                            KitText(current, KitType.Row, Surface.meta, Modifier.padding(end = 6.dp).testTag("${choice.selector_id}-current"))
+                            CentraidIcon("ChevronRight", tint = Surface.meta, size = 14.dp)
                         }
                     }
                     KitMenu(
