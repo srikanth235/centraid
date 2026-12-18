@@ -1,6 +1,6 @@
 {
   "current": {
-    "protocol_hash": "9be3bdb6fdc0a0b27d9b41c4ac9841b01852a091920c2ee0de183625ee8b03b2",
+    "protocol_hash": "9c22e2d6dc49ff718e1c2f8336e9c8f55af9f537233ae05357ff18a1b559d7df",
     "base": {
       "url": "https://huggingface.co/srikanth235/centraid-assist-weights/resolve/1f3643163366ec3e2d27252611f8cd8e439debb3/Qwen3.5-0.8B-Q4_0-embq4k.gguf",
       "file_name": "Qwen3.5-0.8B-Q4_0-embq4k.gguf",
@@ -51,23 +51,23 @@
     },
     "adapter": {
       "asset": {
-        "url": "https://huggingface.co/srikanth235/centraid-assist-weights/resolve/c52f3954c13e550e3025e0e3343cf66ad27dfcdf/centraid-meta-lora-v14.gguf",
-        "file_name": "centraid-meta-lora-v14.gguf",
-        "sha256": "4298ebb172f49dcd724aecb708bf28380a1b0ce40985164fd2d4e4c127d41831",
+        "url": "https://huggingface.co/srikanth235/centraid-assist-weights/resolve/e5354d71a2ede4e4159bf5855f2227545574f9c4/centraid-meta-lora-v15.gguf",
+        "file_name": "centraid-meta-lora-v15.gguf",
+        "sha256": "af6971aad6d33496e0e1a5e71df83ce1610cb03de426b29d6747fe63a2a40740",
         "bytes": 20469120
       },
-      "dataset_tag": "srikanth235/centraid-assist-data@v14-en",
-      "dataset_sha256": "6822b81cb29483bd07b678e72741a648e4a14b96d72c69a2205f24330b5a649e",
-      "heldout_tag": "srikanth235/centraid-assist-heldout@v14-en",
+      "dataset_tag": "srikanth235/centraid-assist-data@v15",
+      "dataset_sha256": "18890320f1c15d37bab60f4b0a8bf0e7ba0b758ace6314c486c0e15b2e7a51b1",
+      "heldout_tag": "srikanth235/centraid-assist-heldout@v15",
       "trained_catalog_hash": "33a23421d334f91061688f01975d1b93f25c484b960130134c9f6035431f6822",
-      "protocol_hash": "9be3bdb6fdc0a0b27d9b41c4ac9841b01852a091920c2ee0de183625ee8b03b2",
+      "protocol_hash": "9c22e2d6dc49ff718e1c2f8336e9c8f55af9f537233ae05357ff18a1b559d7df",
       "base_sha256": "d91bde48ce8ba781ed757cfd35373081f4e8c497219b1da10fda06fbbd24f1c6",
-      "git_commit": "91b0e5d82c541894bb3ed4b14d37a24ecc9a3f9d",
-      "seed": 42,
+      "git_commit": "69cb7c5351abf70f4b899b7850b2efe5876c9581",
+      "seed": 46,
       "eval": {
-        "id_em": 0.0,
-        "unseen_em": 0.9195,
-        "schema_mutation_em": 0.0
+        "id_em": 0.8667,
+        "unseen_em": 0.8621,
+        "schema_mutation_em": 1.0
       }
     }
   },
