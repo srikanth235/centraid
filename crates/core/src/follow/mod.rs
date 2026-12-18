@@ -1454,6 +1454,9 @@ impl crate::handle::HandleState {
                 input["complete"] = Value::Bool(false);
             }
             if let Some(origin) = input.get_mut("origin").and_then(Value::as_object_mut) {
+                if origin.get("cursor").and_then(Value::as_str) == Some("") {
+                    origin.remove("cursor");
+                }
                 origin.insert("device_id".to_owned(), Value::String(install.clone()));
             }
             if let Some(records) = input.get_mut("records").and_then(Value::as_array_mut) {
