@@ -197,8 +197,7 @@ message RoomStatusLine {
   StatusKind kind = 5;
   // As `StatusLine.seq`.
   uint64 seq = 6;
-  // The glyph before the sentence (Trash, History); empty for none.
-  string icon = 7;
+  reserved 7;
 }
 
 message RoomSearch {
@@ -908,6 +907,8 @@ message RoomRow {
   bool informational = 86;
   // The row adds something to the list it closes (My lists' "Add list"): title and mark in the app's colour.
   bool add = 87;
+  // The title in the strong rung (an earlier-version row's date).
+  bool title_strong = 88;
 }
 
 message RoomSection {

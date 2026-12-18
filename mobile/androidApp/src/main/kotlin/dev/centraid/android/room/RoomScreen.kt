@@ -1209,16 +1209,13 @@ internal fun RoomStatusLineSlot(
     AnimatedVisibility(visible = shown, exit = fadeOut()) {
     Box(modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER), contentAlignment = Alignment.Center) {
     Row(
-        Modifier.kitStatusPill(acts = line.action_label.isNotEmpty() && line.action_selector_id.isNotEmpty()).testTag("room-status-line"),
+        Modifier.kitStatusPill(acts = line.action_label.isNotEmpty() && line.action_selector_id.isNotEmpty(), refused = line.refused).testTag("room-status-line"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (line.icon.isNotEmpty()) {
-            CentraidIcon(line.icon, tint = if (line.refused) StateColor.Red.text else Surface.ink, size = 18.dp, modifier = Modifier.padding(end = 8.dp))
-        }
         KitText(
             line.sentence,
             KitType.Row,
-            if (line.refused) StateColor.Red.text else Surface.ink,
+            Surface.ink,
             Modifier.weight(1f, fill = false),
         )
         if (line.action_label.isNotEmpty() && line.action_selector_id.isNotEmpty()) {

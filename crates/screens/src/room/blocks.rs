@@ -515,6 +515,12 @@ impl Row {
     }
 
     #[must_use]
+    pub fn strong_title(mut self) -> Self {
+        self.0.title_strong = true;
+        self
+    }
+
+    #[must_use]
     pub fn trailing_key(mut self, sel: &mut Sel, id: &str, text: &str, handler: Handler) -> Self {
         self.0.trailing = text.to_owned();
         self.0.trailing_tone = wire::RoomTone::Accent as i32;

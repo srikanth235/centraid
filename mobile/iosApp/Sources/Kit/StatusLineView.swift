@@ -22,7 +22,6 @@ struct StatusLineView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var faded = false
     @State private var drag: CGSize = .zero
-    var icon: String = ""
     @AccessibilityFocusState private var sentenceFocused: Bool
     @AccessibilityFocusState private var verbFocused: Bool
 
@@ -89,19 +88,16 @@ struct StatusLineView: View {
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
                 : AnyLayout(HStackLayout(spacing: 8))
             let line = layout {
-                if !icon.isEmpty {
-                    CentraidIconView(iconKey: icon, tint: status.refused ? StateColor.red.text : Surface.ink, size: 18)
-                }
                 Text(status.sentence)
                     .kitType(.row)
-                    .foregroundStyle(status.refused ? StateColor.red.text : Surface.ink)
+                    .foregroundStyle(Surface.ink)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.vertical, dynamicTypeSize.isAccessibilitySize ? 8 : 0)
                     .accessibilityFocused($sentenceFocused)
                 if !status.actionLabel.isEmpty, let onAct {
                     Button(action: onAct) {
                         Text(status.actionLabel)
-                            .kitType(.key)
+                            .kitType(.action)
                             .foregroundStyle(Theme.adaptive("onAccent"))
                             .padding(.horizontal, 12)
                             .frame(minHeight: 28)
@@ -125,7 +121,7 @@ struct StatusLineView: View {
                     line
                 }
             }
-            .modifier(KitStatusPill(acts: !status.actionLabel.isEmpty && onAct != nil))
+            .modifier(KitStatusPill(acts: !status.actionLabel.isEmpty && onAct != nil, refused: status.refused))
             .offset(drag)
             .opacity(1 - min(0.6, StatusLineDismiss.distance(drag) / 120))
             .frame(maxWidth: .infinity)
@@ -141,18 +137,30 @@ struct StatusLineView: View {
 /// the band's own glass plate. State is a sentence in the capsule, never a toast that overlays and goes.
 struct KitStatusPill: ViewModifier {
     var acts = true
+    var refused = false
 
     func body(content: Content) -> some View {
         // THE BOARDS DRAW THE LINE AS A PILL (StatusLine, FirstImports): fully round, so a
         // second line of words rounds with it.
         // A SECOND LINE ROUNDS WITH IT, BUT A THIRD DOES NOT BECOME A CAPSULE (#1202): the radius
         // is bounded, so the words of a tall line keep their room.
-        let shape = KitPillShape()
-        content
-            .padding(.leading, 16)
-            .padding(.trailing, acts ? 6 : 16)
-            .frame(minHeight: CentraidGeometry.targetMinCoarse)
-            .bandGround(shape)
-            .padding(.vertical, 4)
+        if refused {
+            let card = RoundedRectangle(cornerRadius: 12, style: .continuous)
+            content
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+                .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                .background(Surface.fill, in: card)
+                .overlay(card.strokeBorder(Surface.border, lineWidth: 1))
+                .padding(.vertical, 4)
+        } else {
+            let shape = KitPillShape()
+            content
+                .padding(.leading, 16)
+                .padding(.trailing, acts ? 6 : 16)
+                .frame(minHeight: CentraidGeometry.targetMinCoarse)
+                .bandGround(shape)
+                .padding(.vertical, 4)
+        }
     }
 }

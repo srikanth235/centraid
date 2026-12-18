@@ -1377,8 +1377,7 @@ struct RoomStatusLineView: View {
         return StatusLineView(
             status: kitStatus,
             identifier: status.actionSelectorID.isEmpty ? "status-action" : status.actionSelectorID,
-            onAct: status.actionSelectorID.isEmpty ? nil : { onTap(status.actionSelectorID) },
-            icon: status.icon
+            onAct: status.actionSelectorID.isEmpty ? nil : { onTap(status.actionSelectorID) }
         )
     }
 }

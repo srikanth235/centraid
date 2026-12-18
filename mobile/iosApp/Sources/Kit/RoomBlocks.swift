@@ -949,7 +949,7 @@ struct RoomRowBlock: View {
             if !row.trailingSelectorID.isEmpty {
                 // Its own control beside the row's: a version row's Restore.
                 KitLink(label: row.trailing, identifier: row.trailingSelectorID, action: { onTap(row.trailingSelectorID) })
-                    .padding(.trailing, inCard == .no ? CentraidGeometry.pageMargin - 12 : 2)
+                    .padding(.trailing, inCard == .no ? CentraidGeometry.pageMargin - 12 : 8)
             }
             if !row.removeSelectorID.isEmpty {
                 Button { onTap(row.removeSelectorID) } label: {
@@ -1075,7 +1075,7 @@ struct RoomRowBlock: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(titleRuns)
-                        .kitType(.row)
+                        .kitType(row.titleStrong ? .key : .row)
                         .modifier(RoomFactFace(mono: row.titleMono))
                         .foregroundStyle(row.destructive ? StateColor.red.text : row.add ? accent.text : row.dimmed ? Surface.meta : Surface.ink)
                         .kitLineLimit(row.boxHue.isEmpty ? 2 : nil, wide: 6)
@@ -2373,11 +2373,15 @@ struct RoomWallBlock: View {
     let onTap: (String) -> Void
 
     @ScaledMetric(relativeTo: .title) private var lockTile: CGFloat = 64
+    @Environment(\.appAccent) private var accent
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let side = min(lockTile, 112)
         VStack(alignment: .leading, spacing: 0) {
-            DoorsMark(size: side)
+            CentraidIconView(iconKey: "Lock", tint: accent.text, size: side * 0.47)
+                .frame(width: side, height: side)
+                .background(accent.wash(dark: scheme == .dark), in: Circle())
                 .accessibilityHidden(true)
             Text(wall.title)
                 .kitType(.section)
@@ -2520,7 +2524,7 @@ struct RoomTrashBlock: View {
                     ForEach(Array(trash.rows.enumerated()), id: \.offset) { index, row in
                         TrashRowView(row: row, accent: Surface.ink, onTap: onTap)
                             .overlay(alignment: .bottom) {
-                                if index + 1 < trash.rows.count { KitHairline() }
+                                if index + 1 < trash.rows.count { KitHairline(inset: 0) }
                             }
                     }
                 }
@@ -2574,7 +2578,7 @@ private struct TrashRowView: View {
             if !row.restoreSelectorID.isEmpty {
                 Button { onTap(row.restoreSelectorID) } label: {
                     Text(KitWords.TRASH_RESTORE)
-                        .kitType(.key)
+                        .kitType(.action)
                         .foregroundStyle(accent)
                         .frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
                         .contentShape(Rectangle())
