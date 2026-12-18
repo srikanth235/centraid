@@ -51,6 +51,7 @@ import org.json.JSONObject
  * that every selected record type is readable; denied types are carried to core explicitly. */
 internal object HealthFollowReader {
     private const val HEALTH_CONNECT_PROVIDER = "com.google.android.apps.healthdata"
+    const val FRAMEWORK_REQUEST_PERMISSIONS = "android.health.connect.action.REQUEST_HEALTH_PERMISSIONS"
 
     private val metricRecordTypes: Map<String, KClass<out Record>> = linkedMapOf(
         "workouts" to ExerciseSessionRecord::class,
@@ -89,7 +90,18 @@ internal object HealthFollowReader {
     data class Result(val grant: FollowGrant, val inputJson: String)
 
     fun available(context: Context): Boolean =
-        HealthConnectClient.getSdkStatus(context, HEALTH_CONNECT_PROVIDER) == HealthConnectClient.SDK_AVAILABLE
+        HealthConnectClient.getSdkStatus(context, HEALTH_CONNECT_PROVIDER) == HealthConnectClient.SDK_AVAILABLE &&
+            permissionScreenExists(context)
+
+    internal fun permissionScreenExists(context: Context, sdk: Int = android.os.Build.VERSION.SDK_INT): Boolean {
+        val intent = if (sdk >= 34) {
+            android.content.Intent(FRAMEWORK_REQUEST_PERMISSIONS)
+        } else {
+            androidx.health.connect.client.PermissionController.createRequestPermissionResultContract()
+                .createIntent(context, setOf(HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND))
+        }
+        return intent.resolveActivity(context.packageManager) != null
+    }
 
     suspend fun granted(context: Context): Set<String>? {
         if (!available(context)) return null
