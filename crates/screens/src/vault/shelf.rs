@@ -60,7 +60,7 @@ use std::time::Duration;
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_core::rooms::RoomCtx as _;
-use centraid_core::vaults::{HeldVault, SHELF_TABLE, Vaults};
+use centraid_core::vaults::{HeldVault, Vaults};
 use centraid_core::{Core, CoreConfig, EventQueue, Handle, Seed};
 
 use super::files::{self, Marker};
@@ -1228,24 +1228,7 @@ impl Shelf {
         let Some(front) = self.front.get() else {
             return;
         };
-        let event = wire::Event {
-            kind: Some(wire::event::Kind::Change(wire::ChangeEvent {
-                table: SHELF_TABLE.to_owned(),
-                pk_set: Vec::new(),
-            })),
-        };
-        if front.events.push(event.clone()) {
-            return;
-        }
-        let events = Arc::clone(&front.events);
-        std::thread::spawn(move || {
-            while !events.push(event.clone()) {
-                if events.is_closed() {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(5));
-            }
-        });
+        front.events.shelf_changed();
     }
 }
 

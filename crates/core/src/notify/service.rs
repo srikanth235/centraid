@@ -15,6 +15,7 @@ use crate::screens::ScreenCtx;
 
 pub struct Service {
     pub scheduler: Scheduler,
+    replay: std::sync::Mutex<()>,
     words: Arc<dyn Words>,
 }
 
@@ -30,6 +31,7 @@ impl Service {
     pub fn sharing(words: Arc<dyn Words>, said: Said) -> Self {
         Self {
             scheduler: Scheduler::sharing(said),
+            replay: std::sync::Mutex::new(()),
             words,
         }
     }
@@ -188,6 +190,10 @@ impl HandleState {
             Some(K::Presses(presses)) => {
                 let now = ScreenCtx::now_ms(self).unwrap_or_default();
                 let device = self.device()?;
+                let _replay = service
+                    .replay
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 results = outbox::replay(
                     &presses.items,
                     &self.device_vault_id(),
@@ -219,11 +225,7 @@ impl HandleState {
         if !watches(table) {
             return;
         }
-        if let Ok(Some(schedule)) = self.notify_set(service) {
-            self.events().push(wire::Event {
-                kind: Some(wire::event::Kind::Notify(Box::new(schedule))),
-            });
-        }
+        self.events().refresh_notifications();
     }
 
     /// Write the widget snapshot when a commit changed what it shows (D6).
@@ -277,20 +279,16 @@ impl HandleState {
     }
 
     fn widget_snapshots_changed(&self) {
-        const TABLE: &str = "widget.snapshots";
-        let events = self.events();
-        let change = wire::Event {
-            kind: Some(wire::event::Kind::Change(wire::ChangeEvent {
-                table: TABLE.to_owned(),
-                pk_set: Vec::new(),
-            })),
+        self.events().invalidate("widget.snapshots");
+    }
+
+    pub(crate) fn notification_update(&self) -> Result<Option<wire::Event>> {
+        let Some(service) = self.notify.get() else {
+            return Ok(None);
         };
-        // This can run on the queue consumer itself, so a full queue must drain before retrying.
-        if !events.push(change) {
-            std::thread::spawn(move || {
-                crate::events::ChangeFeed::new(events).tables_changed(&[TABLE.to_owned()]);
-            });
-        }
+        Ok(self.notify_set(service)?.map(|schedule| wire::Event {
+            kind: Some(wire::event::Kind::Notify(Box::new(schedule))),
+        }))
     }
 
     /// The scheduler, for a producer that offers notices of its own (the backup's).
@@ -305,10 +303,6 @@ impl HandleState {
             return;
         };
         self.widget_refresh(service);
-        if let Ok(Some(schedule)) = self.notify_set(service) {
-            self.events().push(wire::Event {
-                kind: Some(wire::event::Kind::Notify(Box::new(schedule))),
-            });
-        }
+        self.events().refresh_notifications();
     }
 }

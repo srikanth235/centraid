@@ -50,12 +50,14 @@ use crate::strings::custody as words;
 pub enum Refusal {
     NotAPhrase,
     DifferentWords,
+    StoreUnavailable,
     StoreRefused,
 }
 
 /// What this phone holds before the make-vault flow starts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Standing {
+    Unavailable,
     /// No seed: mint the words.
     NoSeed,
     /// A seed this phone may make vaults from: no words, the next index.
@@ -746,7 +748,9 @@ impl Assess {
                     Some(Reply::Probe(status)) => Some(status),
                     _ => None,
                 };
-                let standing = if env.secrets.seed().is_none() {
+                let standing = if !env.secrets.loaded() {
+                    Standing::Unavailable
+                } else if env.secrets.seed().is_none() {
                     Standing::NoSeed
                 } else if env.secrets.seed_settled() {
                     Standing::Settled
@@ -872,6 +876,9 @@ impl RestoreJob {
                     return Step::Ask(Ask::Secrets(VaultSecrets::load_ops()));
                 }
                 RestoreStage::Loaded => {
+                    if !env.secrets.loaded() {
+                        return done(Restored::Refused(Refusal::StoreUnavailable));
+                    }
                     self.words = self.words.iter().map(|w| w.trim().to_lowercase()).collect();
                     let Some(seed) = door::seed(env.ctx, &self.words) else {
                         return done(Restored::Refused(Refusal::NotAPhrase));
@@ -1028,6 +1035,9 @@ impl Held {
                     return Step::Ask(Ask::Secrets(VaultSecrets::load_ops()));
                 }
                 HeldStage::Loaded => {
+                    if !env.secrets.loaded() {
+                        return done(Restored::Refused(Refusal::StoreUnavailable));
+                    }
                     // EVERY SEED THE KEYCHAIN CARRIED (R-1047-E18): the member's,
                     // and each vault kept on its own words, asked in turn. One
                     // that answered with nothing, or was refused, does not stop
@@ -1191,6 +1201,9 @@ impl RekeyJob {
                     return Step::Ask(Ask::Secrets(VaultSecrets::load_ops()));
                 }
                 RekeyStage::Loaded => {
+                    if !env.secrets.loaded() {
+                        return rekeyed(Rekeyed::Refused(Refusal::StoreUnavailable));
+                    }
                     let words: Vec<String> =
                         self.words.iter().map(|w| w.trim().to_lowercase()).collect();
                     let Some(seed) = door::seed(env.ctx, &words) else {
@@ -1338,7 +1351,10 @@ impl Runner {
             }
             // A shell that failed the batch answers nothing: the job reads the
             // cache as it was and refuses what it cannot confirm.
-            (Awaiting::Secrets, Some(Outcome::Failed(_))) => Reply::Secrets(Vec::new()),
+            (Awaiting::Secrets, Some(Outcome::Failed(_))) => {
+                env.secrets.absorb(&self.sent, &[]);
+                Reply::Secrets(Vec::new())
+            }
             (Awaiting::Probe, Some(Outcome::SyncedStatus(status))) => Reply::Probe(*status),
             (Awaiting::Probe, Some(Outcome::Failed(_))) => {
                 Reply::Probe(wire::SyncedSecretsStatus::default())

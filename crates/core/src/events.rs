@@ -1,26 +1,6 @@
-//! The bounded event queue: coalesce, stall, never drop.
-//!
-//! ## Why bounded, and why nothing is dropped
-//!
-//! An unbounded queue is a memory leak with a nice name: a shell that stops
-//! draining (backgrounded, wedged, mid-migration) makes the core grow until the
-//! OS kills it, and on a phone that is the *product* being killed. So the queue
-//! is bounded.
-//!
-//! But a bounded queue that drops is worse than either. A dropped change event
-//! is a screen that stays wrong until something else happens to touch the same
-//! row, which may be never. So when the queue fills, **sync stalls**: the
-//! producer waits, and a [`HealthEvent`] with `stalled: true` tells the shell
-//! why it is not catching up. Slow is a state a member can be told about;
-//! wrong is not.
-//!
-//! ## Coalescing is lossless
-//!
-//! Two changes to the same `(table, pk)` are one redraw, so while a change
-//! event waits its `pk_set` absorbs later keys for the same table. Nothing is
-//! lost, because a change event never carried the *values* — it carries the
-//! keys a screen re-reads. That is what makes coalescing safe here and not
-//! safe for, say, a health event, which is a sample rather than a set.
+//! Detached producers wait on a full queue. A consumer callback or a writer
+//! holding the vault lock must never wait for the consumer to make space.
+//! Changes request a redraw, so a whole-table notification covers all keys.
 
 use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex};
@@ -36,6 +16,10 @@ pub const EVENT_QUEUE_CAP: usize = 1024;
 pub enum Next {
     /// An event.
     Event(Event),
+    /// Compute the current notification set on the consuming thread.
+    RefreshNotifications,
+    /// The shell stopped draining even the responses produced during a stall.
+    OutputOverflow,
     /// The timeout elapsed with nothing waiting. Not an error: a shell polls
     /// with a timeout so it can also check its own business.
     Timeout,
@@ -60,6 +44,9 @@ struct State {
     /// the shell learns a stall ended without ever learning it began, which is
     /// the one health report it actually needs.
     stall_unreported: bool,
+    pending: VecDeque<Event>,
+    output_overflow: bool,
+    notify_after: Option<usize>,
 }
 
 /// The queue itself. Shared between the producer (sync, the applier) and the
@@ -87,6 +74,9 @@ impl EventQueue {
                 closed: false,
                 stalled: false,
                 stall_unreported: false,
+                pending: VecDeque::new(),
+                output_overflow: false,
+                notify_after: None,
             }),
             signal: Condvar::new(),
         }
@@ -111,24 +101,7 @@ impl EventQueue {
             return true;
         }
         if state.queue.len() >= EVENT_QUEUE_CAP {
-            if !state.stalled {
-                state.stalled = true;
-                let health = health_event(&state, true);
-                // A HEALTH EVENT IS A SAMPLE and the newest is the true one, so
-                // a waiting one may be replaced. A CHANGE EVENT IS A SET nobody
-                // else will resend, so it may not. When the queue holds only
-                // change events the report waits for the first freed slot.
-                if let Some(index) = state
-                    .queue
-                    .iter()
-                    .position(|waiting| matches!(waiting.kind, Some(event::Kind::Health(_))))
-                {
-                    state.queue[index] = health;
-                } else {
-                    state.stall_unreported = true;
-                }
-                self.signal.notify_all();
-            }
+            self.stall(&mut state);
             return false;
         }
         state.queue.push_back(event);
@@ -136,18 +109,152 @@ impl EventQueue {
         true
     }
 
+    fn stall(&self, state: &mut State) {
+        if !state.stalled {
+            state.stalled = true;
+            let health = health_event(state, true);
+            // A HEALTH EVENT IS A SAMPLE and the newest is the true one, so
+            // a waiting one may be replaced. A CHANGE EVENT IS A SET nobody
+            // else will resend, so it may not. When the queue holds only
+            // change events the report waits for the first freed slot.
+            if let Some(index) = state
+                .queue
+                .iter()
+                .rposition(|waiting| matches!(waiting.kind, Some(event::Kind::Health(_))))
+            {
+                state.queue[index] = health;
+            } else {
+                state.stall_unreported = true;
+            }
+            self.signal.notify_all();
+        }
+    }
+
+    pub fn shelf_changed(&self) {
+        self.invalidate(crate::vaults::SHELF_TABLE);
+    }
+
+    pub(crate) fn invalidate(&self, table: &str) {
+        self.respond(Event {
+            kind: Some(event::Kind::Change(ChangeEvent {
+                table: table.to_owned(),
+                pk_set: Vec::new(),
+            })),
+        });
+    }
+
+    pub(crate) fn wake(&self) {
+        self.respond(wake_event());
+    }
+
+    // The scheduler advances its cancellation ledger on refresh. Defer the
+    // refresh itself until delivery, after events already in the queue.
+    pub(crate) fn refresh_notifications(&self) {
+        let mut state = self.lock();
+        if !state.closed && state.notify_after.is_none() {
+            state.notify_after = Some(state.queue.len());
+            self.signal.notify_all();
+        }
+    }
+
+    // A callback can produce a view and an effect while another producer
+    // takes its freed slot. It cannot wait on its own consumer. Keep replies
+    // in order and surface exhaustion instead of silently losing an effect.
+    pub(crate) fn respond(&self, event: Event) {
+        let mut state = self.lock();
+        if state.closed {
+            return;
+        }
+        match &event.kind {
+            Some(event::Kind::Change(change))
+                if coalesce_into(&mut state.queue, change)
+                    || coalesce_into(&mut state.pending, change) =>
+            {
+                return;
+            }
+            Some(event::Kind::Wake(_))
+                if state
+                    .queue
+                    .iter()
+                    .chain(&state.pending)
+                    .any(|e| matches!(e.kind, Some(event::Kind::Wake(_)))) =>
+            {
+                return;
+            }
+            _ => {}
+        }
+        if state.queue.len() < EVENT_QUEUE_CAP {
+            state.queue.push_back(event);
+        } else {
+            self.stall(&mut state);
+            if merge_token(state.pending.back_mut(), &event) {
+                return;
+            }
+            if state.pending.len() == EVENT_QUEUE_CAP {
+                state.output_overflow = true;
+            } else {
+                state.pending.push_back(event);
+            }
+        }
+        self.signal.notify_all();
+    }
+
+    // Only detached producers may wait here. Release the turn before the
+    // consumer can see its answer and submit a follow-up.
+    pub(crate) fn publish_when_ready(&self, event: Event, on_publish: impl FnOnce()) {
+        let mut state = self.lock();
+        if !state.closed && state.queue.len() == EVENT_QUEUE_CAP {
+            self.stall(&mut state);
+            state = self
+                .signal
+                .wait_while(state, |state| {
+                    !state.closed && state.queue.len() == EVENT_QUEUE_CAP
+                })
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+        if !state.closed {
+            on_publish();
+            state.queue.push_back(event);
+            self.signal.notify_all();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn wait_for_stall(&self) {
+        drop(
+            self.signal
+                .wait_while(self.lock(), |state| !state.stalled && !state.closed)
+                .expect("stall signalled"),
+        );
+    }
+
     /// Take the next event, waiting up to `timeout`.
     pub fn next(&self, timeout: Duration) -> Next {
         let mut state = self.lock();
-        let deadline = std::time::Instant::now() + timeout;
+        let started = std::time::Instant::now();
         loop {
+            if std::mem::take(&mut state.output_overflow) {
+                return Next::OutputOverflow;
+            }
+            if state.notify_after == Some(0) {
+                state.notify_after = None;
+                return Next::RefreshNotifications;
+            }
             if let Some(event) = state.queue.pop_front() {
+                if let Some(remaining) = &mut state.notify_after {
+                    *remaining -= 1;
+                }
                 // A slot just opened. Two reports may be owed, in this order:
                 // the stall the shell was never told about, then the resume.
                 if state.stall_unreported {
                     state.stall_unreported = false;
                     let health = health_event(&state, true);
                     state.queue.push_back(health);
+                }
+                if state.queue.len() < EVENT_QUEUE_CAP
+                    && let Some(response) = state.pending.pop_front()
+                {
+                    state.queue.push_back(response);
                 }
                 if state.stalled && state.queue.len() < EVENT_QUEUE_CAP {
                     // The producer may resume, and the shell is told the stall
@@ -164,13 +271,13 @@ impl EventQueue {
             if state.closed {
                 return Next::Closed;
             }
-            let now = std::time::Instant::now();
-            if now >= deadline {
+            let remaining = timeout.saturating_sub(started.elapsed());
+            if remaining.is_zero() {
                 return Next::Timeout;
             }
             let (guard, _) = self
                 .signal
-                .wait_timeout(state, deadline - now)
+                .wait_timeout(state, remaining)
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             state = guard;
         }
@@ -210,45 +317,13 @@ impl EventQueue {
     }
 }
 
-/// THE QUEUE'S PRODUCER (#1025 S5).
-///
-/// `EventQueue` was built, bounded, coalescing and fully tested — and until
-/// this type existed **nothing in the repository ever pushed a change event**.
-/// `Handle::next_event` drained a queue only the tests ever filled, so a shell
-/// that waited for a row to arrive waited forever.
-///
-/// **THE SEAM IS GONE AND THE PRODUCER IS NOT (#1029 §1).** This used to
-/// implement `centraid_seat::sync::ChangeSink`, a trait `crates/seat` declared
-/// because the applied rows were the applier's and `crates/seat` could not
-/// depend on `crates/core`. With the seat plane deleted the trait had one
-/// implementor — this one — and every `dyn ChangeSink` call site went with the
-/// applier, so the three methods are inherent here rather than a trait moved
-/// into this crate to abstract over nothing.
-///
-/// What feeds it now is the vault's own `update_hook` inside the commit guard
-/// (#1029 §1, W2-2): the hook knows exactly which `(table, primary key)` moved
-/// and in which commit, which is the same fact the applier used to hand over.
+/// Commits invalidate whole tables because SQLite's update hook supplies
+/// rowids, which need not be the primary keys that screens watch.
 pub struct ChangeFeed {
     queue: std::sync::Arc<EventQueue>,
 }
 
-/// The table a grid re-reads when a photograph's bytes land (#1025,
-/// D-1025-S7-20).
-///
-/// `photo` and not the blob, and that is the whole reason
-/// `BytesArrived` is gone: a grid is keyed by PHOTO id, so an event carrying
-/// content ids matched nothing it was showing and the shell had to answer it
-/// with "re-read everything" in an event kind of its own.
-/// The caller does the hash-to-asset join before it gets here, so what arrives
-/// are ids the screens already compare against.
 const ASSET_TABLE: &str = "photo";
-
-/// How long a stalled producer waits before offering the same page again.
-///
-/// Small, because the stall ends the moment the shell drains one slot and the
-/// pass is holding a window it does not own. Not zero: a spin would burn the
-/// very phone battery the bounded queue exists to protect.
-const STALL_RETRY: Duration = Duration::from_millis(20);
 
 impl ChangeFeed {
     #[must_use]
@@ -256,95 +331,22 @@ impl ChangeFeed {
         Self { queue }
     }
 
-    /// Offer an event until the queue takes it, or until the queue is closed.
-    ///
-    /// **THIS IS THE STALL, and it is the whole point of the bound.** A refused
-    /// push means the shell is not draining; the producer waits rather than
-    /// dropping, because a dropped change event is a screen that stays wrong
-    /// until something else happens to touch the same row, which may be never.
-    /// The queue has already told the shell why, with `stalled: true`.
-    ///
-    /// A CLOSED QUEUE ENDS IT rather than blocking forever: a core being closed
-    /// under a running pass is ordinary — it is what `centraid_close` does —
-    /// and the rows are durable either way.
-    fn offer(&self, event: Event) {
-        while !self.queue.push(event.clone()) {
-            if self.queue.is_closed() {
-                return;
-            }
-            std::thread::sleep(STALL_RETRY);
-        }
-    }
-
-    /// THE TABLES A COMMIT TOUCHED, AS CHANGE EVENTS (#1029 §1).
-    ///
-    /// One event per table, in the order the guard reports them. The queue
-    /// coalesces per table anyway, so a push per table is the natural grain.
-    ///
-    /// **`pk_set` IS EMPTY, AND THAT IS THE HONEST ANSWER.** The old producer
-    /// was the seat applier, which held the page it had just applied and so
-    /// knew every `(table, primary key)` it moved. What replaces it is a
-    /// rusqlite `update_hook`, and the hook is handed a ROWID — not the
-    /// declared primary key — so naming the keys would mean a read per changed
-    /// row, inside the commit, to translate one into the other. An empty
-    /// `pk_set` reads as "re-read this table", which is what a screen does
-    /// with a key set it did not recognise anyway.
-    ///
-    /// **AND THERE IS NO COMMIT POSITION TO CARRY** (#1029 W5, hand-off 4).
-    /// `ChangeEvent.commit_seq` was written as a literal zero from here, for
-    /// every change in the vault's life, because the hook knows the tables and
-    /// no position at all. The field is deleted; see `change.proto`.
     pub fn tables_changed(&self, tables: &[String]) {
         for table in tables {
-            self.offer(Event {
-                kind: Some(event::Kind::Change(ChangeEvent {
-                    table: table.clone(),
-                    pk_set: Vec::new(),
-                })),
-            });
+            self.queue.invalidate(table);
         }
     }
 
-    // `rows_applied` STOOD HERE, AND IT LEFT WITH `commit_seq` (#1029 W5,
-    // hand-off 4). It took `(table, primary key)` per changed row plus the
-    // commit they landed in, and its caller was the SEAT APPLIER — the thing
-    // that held the page it had just applied and so knew both. #1029 §1 deletes
-    // the applier, and the method has had no caller since; what replaced it is
-    // [`Self::tables_changed`], fed by a rusqlite `update_hook` that is handed
-    // a ROWID rather than a declared primary key and no commit position at all.
-    //
-    // It is deleted rather than kept for a future caller because the shape is
-    // the thing that is wrong: a producer that could fill it would have to be
-    // inside the commit, translating rowids into keys with a read per changed
-    // row, and that is the cost `tables_changed`'s own header refuses.
-
-    /// BYTES LANDED FOR THESE ASSET ROWS (#1025 S7, D-1025-S7-20).
-    ///
-    /// The half a member sees: photographs arrived on a device and **nothing
-    /// on the screen moved**, because no ROW changed and a change event is
-    /// what a screen listens for. A grid drew "not on this device yet" over
-    /// files that were on the device, until something else happened to make it
-    /// re-read.
-    ///
-    /// Its own method rather than one shared with row changes: a blob arriving
-    /// is not a commit and clears no overlay.
+    /// The photographs need redrawing even when their rows did not change.
     pub fn blobs_arrived(&self, asset_ids: &[String]) {
-        // THE SAME `ChangeEvent`, AND ONE OF THEM (#1025 S5/S7). A screen's
-        // question is "do I need to re-read?", and for a thumbnail that has
-        // just landed the answer is the same as for a row that has just
-        // changed — so this is not a new event kind for a shell to learn, and
-        // the queue's per-table coalescing makes a window that completed
-        // nineteen files ONE redraw rather than nineteen.
-        //
-        // NO COMMIT POSITION RIDES ALONG, and there is no longer a field for
-        // one (#1029 W5): bytes arriving is not a commit, it settles no intent
-        // and clears no overlay. That is the argument that made this its own
-        // method rather than a `rows_applied` with an invented number, and
-        // deleting `ChangeEvent.commit_seq` settles it for every producer.
         if asset_ids.is_empty() {
             return;
         }
-        self.offer(Event {
+        if asset_ids.len() > EVENT_QUEUE_CAP {
+            self.queue.invalidate(ASSET_TABLE);
+            return;
+        }
+        self.queue.respond(Event {
             kind: Some(event::Kind::Change(ChangeEvent {
                 table: ASSET_TABLE.to_owned(),
                 pk_set: asset_ids
@@ -362,7 +364,37 @@ impl ChangeFeed {
     }
 }
 
-/// One health sample off the queue's current state.
+// A slow reader can receive adjacent fragments of the same answer together.
+// Keep both the number of replies and the size of a merged fragment bounded.
+fn merge_token(previous: Option<&mut Event>, incoming: &Event) -> bool {
+    use centraid_api_proto::core_v1::assist_event::Kind::Token;
+    let Some(event::Kind::Assist(next)) = &incoming.kind else {
+        return false;
+    };
+    let Some(event::Kind::Assist(last)) = previous.and_then(|e| e.kind.as_mut()) else {
+        return false;
+    };
+    if (last.session_id, last.turn_id) != (next.session_id, next.turn_id) {
+        return false;
+    }
+    let (Some(Token(a)), Some(Token(b))) = (&mut last.kind, &next.kind) else {
+        return false;
+    };
+    if a.text.len().saturating_add(b.text.len()) > 4096 {
+        return false;
+    }
+    a.text.push_str(&b.text);
+    true
+}
+
+fn wake_event() -> Event {
+    Event {
+        kind: Some(event::Kind::Wake(
+            centraid_api_proto::core_v1::ScreenWake {},
+        )),
+    }
+}
+
 fn health_event(state: &State, stalled: bool) -> Event {
     Event {
         kind: Some(event::Kind::Health(HealthEvent {
@@ -392,6 +424,10 @@ fn coalesce_into(queue: &mut VecDeque<Event>, change: &ChangeEvent) -> bool {
         }
         for key in &change.pk_set {
             if !existing.pk_set.iter().any(|seen| same_key(seen, key)) {
+                if existing.pk_set.len() >= EVENT_QUEUE_CAP {
+                    existing.pk_set.clear();
+                    break;
+                }
                 existing.pk_set.push(key.clone());
             }
         }
@@ -553,6 +589,114 @@ mod tests {
         // there, and the refused one was never accepted so nobody believes it
         // was delivered.
         assert_eq!(queue.depth(), EVENT_QUEUE_CAP);
+    }
+
+    #[test]
+    fn a_stalled_queue_keeps_one_shelf_refresh_and_releases_detached_producers() {
+        for close in [false, true] {
+            let queue = EventQueue::new();
+            for _ in 0..EVENT_QUEUE_CAP {
+                assert!(queue.push(Event::default()));
+            }
+            std::thread::scope(|scope| {
+                let producer = scope.spawn(|| {
+                    let mut published = false;
+                    queue.publish_when_ready(change("terminal", &[]), || published = true);
+                    published
+                });
+                queue.wait_for_stall();
+                for _ in 0..EVENT_QUEUE_CAP {
+                    queue.shelf_changed();
+                }
+                assert_eq!(queue.depth(), EVENT_QUEUE_CAP);
+                if close {
+                    queue.close();
+                } else {
+                    for _ in 0..EVENT_QUEUE_CAP {
+                        assert_eq!(queue.next(Duration::ZERO), Next::Event(Event::default()));
+                    }
+                }
+                assert_eq!(producer.join().expect("producer finished"), !close);
+            });
+            let mut changes = Vec::new();
+            while let Next::Event(event) = queue.next(Duration::ZERO) {
+                if let Some(event::Kind::Change(change)) = event.kind {
+                    changes.push(change.table);
+                }
+            }
+            let mut expected = vec![crate::vaults::SHELF_TABLE];
+            if !close {
+                expected.push("terminal");
+            }
+            assert_eq!(changes, expected);
+        }
+    }
+
+    #[test]
+    fn a_stall_defers_one_refresh_per_source_and_drains_before_close() {
+        let queue = EventQueue::new();
+        for _ in 0..EVENT_QUEUE_CAP {
+            assert!(queue.push(Event::default()));
+        }
+        for _ in 0..EVENT_QUEUE_CAP {
+            queue.invalidate("widget.snapshots");
+            queue.wake();
+            queue.refresh_notifications();
+        }
+        queue.respond(change("first response", &[]));
+        queue.respond(change("second response", &[]));
+        queue.close();
+        for _ in 0..EVENT_QUEUE_CAP {
+            assert_eq!(queue.next(Duration::ZERO), Next::Event(Event::default()));
+        }
+        assert_eq!(queue.next(Duration::ZERO), Next::RefreshNotifications);
+        let mut signals = Vec::new();
+        loop {
+            match queue.next(Duration::ZERO) {
+                Next::Closed => break,
+                Next::Event(Event {
+                    kind: Some(event::Kind::Health(_)),
+                }) => {}
+                Next::Event(event) => signals.push(event),
+                other => panic!("unexpected drain outcome {other:?}"),
+            }
+        }
+        assert_eq!(
+            signals,
+            [
+                change("widget.snapshots", &[]),
+                wake_event(),
+                change("first response", &[]),
+                change("second response", &[])
+            ]
+        );
+    }
+
+    #[test]
+    fn a_stalled_commit_never_waits_for_a_reader_that_needs_the_vault() {
+        let queue = std::sync::Arc::new(EventQueue::new());
+        let feed = ChangeFeed::new(queue.clone());
+        for _ in 0..EVENT_QUEUE_CAP {
+            assert!(queue.push(Event::default()));
+        }
+        feed.blobs_arrived(&["a".to_owned()]);
+        feed.tables_changed(&["photo".to_owned()]);
+        queue.wake();
+        queue.respond(change("reply", &[]));
+        for _ in 0..EVENT_QUEUE_CAP {
+            queue.wake();
+            assert_eq!(queue.next(Duration::ZERO), Next::Event(Event::default()));
+        }
+        assert!(matches!(
+            queue.next(Duration::ZERO),
+            Next::Event(Event {
+                kind: Some(event::Kind::Health(_))
+            })
+        ));
+        for expected in [change("photo", &[]), wake_event(), change("reply", &[])] {
+            assert_eq!(queue.next(Duration::ZERO), Next::Event(expected));
+        }
+        assert!(!queue.is_stalled());
     }
 
     #[test]

@@ -267,30 +267,38 @@ pub fn build_dataset_scaled(
     Ok(BuildOutput { train, heldout })
 }
 
-fn read_manifest(repo_dir: &Path) -> Result<BuildManifest, String> {
-    let manifest_path = repo_dir.join("manifest.json");
-    let manifest_raw = fs::read_to_string(&manifest_path)
-        .map_err(|e| format!("read {}: {e}", manifest_path.display()))?;
-    serde_json::from_str(&manifest_raw)
-        .map_err(|e| format!("parse {}: {e}", manifest_path.display()))
-}
-
-fn check_repo_isolation(repo_dir: &Path, forbidden_substrings: &[&str], errors: &mut Vec<String>) {
-    let Ok(entries) = fs::read_dir(repo_dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-        for forbidden in forbidden_substrings {
-            if name.contains(forbidden) {
-                errors.push(format!(
-                    "isolation violation in {}: unexpected file {}",
-                    repo_dir.display(),
-                    entry.file_name().to_string_lossy()
-                ));
-            }
+fn read_manifest(repo_dir: &Path, payloads: &[&str]) -> Result<BuildManifest, String> {
+    let inspect = |error: std::io::Error| format!("inspect {}: {error}", repo_dir.display());
+    if !repo_dir.symlink_metadata().map_err(inspect)?.is_dir() {
+        return Err(format!("{} must be a split directory", repo_dir.display()));
+    }
+    for entry in fs::read_dir(repo_dir).map_err(inspect)? {
+        let entry = entry.map_err(inspect)?;
+        let name = entry.file_name();
+        if !entry.file_type().map_err(inspect)?.is_file()
+            || !(name == "manifest.json" || payloads.iter().any(|&allowed| name == allowed))
+        {
+            return Err(format!(
+                "isolation violation: unexpected entry {}",
+                entry.path().display()
+            ));
         }
     }
+    let path = repo_dir.join("manifest.json");
+    let bytes = fs::read(&path).map_err(|error| format!("read {}: {error}", path.display()))?;
+    let manifest: BuildManifest = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("parse {}: {error}", path.display()))?;
+    if manifest.file_blake3.len() != payloads.len()
+        || !payloads
+            .iter()
+            .all(|&file| manifest.file_blake3.contains_key(file))
+    {
+        return Err(format!(
+            "{}: expected checksums for exactly {payloads:?}",
+            path.display()
+        ));
+    }
+    Ok(manifest)
 }
 
 /// Verifies a built dataset directory (`train-repo/` and `heldout-repo/`): both `manifest.json`
@@ -302,8 +310,12 @@ fn check_repo_isolation(repo_dir: &Path, forbidden_substrings: &[&str], errors: 
 pub fn verify_dataset(dir: &Path) -> Result<VerifyReport, String> {
     let train_dir = dir.join(TRAIN_REPO_DIR);
     let heldout_dir = dir.join(HELDOUT_REPO_DIR);
-    let train_manifest = read_manifest(&train_dir)?;
-    let heldout_manifest = read_manifest(&heldout_dir)?;
+    let train_manifest = read_manifest(
+        &train_dir,
+        &["train.jsonl.zst", "val.jsonl.zst", "val.inputs.jsonl.zst"],
+    )?;
+    let heldout_manifest =
+        read_manifest(&heldout_dir, &["test.jsonl.zst", "test.inputs.jsonl.zst"])?;
 
     let catalog = CatalogManifest::compiled();
     let validator = VaultSavepointValidator::open(&catalog)?;
@@ -338,9 +350,6 @@ pub fn verify_dataset(dir: &Path) -> Result<VerifyReport, String> {
         errors
             .push("train-repo and heldout-repo manifests disagree on lineage metadata".to_owned());
     }
-
-    check_repo_isolation(&train_dir, &["test"], &mut errors);
-    check_repo_isolation(&heldout_dir, &["train", "val"], &mut errors);
 
     let mut seen_ids: BTreeMap<String, Split> = BTreeMap::new();
     let mut split_norm_keys: BTreeMap<Split, BTreeSet<String>> = BTreeMap::new();
@@ -523,6 +532,19 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
+    fn dataset_grammar_must_advance_and_match_whole_characters() {
+        assert!(gbnf_accepts("root ::= \"München\" [α-ω]+", "Münchenβ"));
+        for grammar in [
+            "root ::= !",
+            "root ::= root",
+            "root ::= (\"x\"",
+            "root ::= \"x",
+        ] {
+            assert!(!gbnf_accepts(grammar, "x"), "{grammar}");
+        }
+    }
+
+    #[test]
     fn deterministic_byte_identical_rebuilds() {
         let catalog = CatalogManifest::compiled();
 
@@ -584,6 +606,14 @@ mod tests {
         assert_eq!(report.gbnf_invalid_count, 0);
         assert_eq!(report.savepoint_invalid_count, 0);
         assert!(report.blake3_ok);
+        let extra = dir.path().join(TRAIN_REPO_DIR).join("notes.txt");
+        std::fs::write(&extra, "unlisted").expect("write unexpected file");
+        assert!(
+            verify_dataset(dir.path())
+                .expect_err("reject extra files")
+                .contains("isolation violation")
+        );
+        std::fs::remove_file(extra).expect("restore dataset");
 
         let train_file =
             File::open(dir.path().join(TRAIN_REPO_DIR).join("train.jsonl.zst")).expect("train");

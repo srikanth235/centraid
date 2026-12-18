@@ -238,7 +238,8 @@ final class PhotoGridTests: XCTestCase {
         try imageData.write(to: image)
         let extensionless = folder.appendingPathComponent(String(repeating: "a", count: 64))
         try imageData.write(to: extensionless)
-        let cachedImage = try XCTUnwrap(ImageCache.shared.image(at: extensionless.path))
+        let loaded = await ImageCache.shared.image(at: extensionless.path)
+        let cachedImage = try XCTUnwrap(loaded)
         XCTAssertEqual(cachedImage.cgImage?.width, 1)
         XCTAssertEqual(cachedImage.cgImage?.height, 1)
 

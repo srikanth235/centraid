@@ -56,6 +56,14 @@ val filterReleaseAssets = tasks.register<FilterReleaseAssets>("filterReleaseAsse
     filteredAssets.set(layout.buildDirectory.dir("generated/release-assets-filtered"))
 }
 
+val debugAbi = providers.gradleProperty("centraid.android.debugAbi").getOrElse("arm64-v8a")
+require(debugAbi == "arm64-v8a" || debugAbi == "x86_64") { "Unsupported debug ABI: $debugAbi" }
+if (debugAbi == "x86_64") {
+    require(file("src/main/jniLibs/$debugAbi/libcentraid_core_ffi.so").isFile) {
+        "Build the emulator core with mobile/scripts/android-core.sh x86_64 first"
+    }
+}
+
 android {
     namespace = "dev.centraid.android"
     compileSdk = 36
@@ -69,9 +77,6 @@ android {
         versionCode = 1
         versionName = "1.0.0-alpha.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        // The native core is built for the supported phone ABI; do not advertise
-        // JNA-only architectures that cannot load centraid_core_ffi.
-        ndk { abiFilters += "arm64-v8a" }
     }
 
     compileOptions {
@@ -92,7 +97,12 @@ android {
     // symbols. A debug build is unshrunk, so a rule missing there shows only in
     // a release build.
     buildTypes {
+        // JNA also supplies ABIs for which this build has no Rust core.
+        debug {
+            ndk { abiFilters += debugAbi }
+        }
         release {
+            ndk { abiFilters += "arm64-v8a" }
             isMinifyEnabled = true
             // Nothing looks a resource up by name (`getIdentifier`): fonts are
             // `R.font`, the XML is named by the manifest.

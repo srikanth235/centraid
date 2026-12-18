@@ -1,46 +1,8 @@
-/* The C harness for the binding spike, host half (#1020, D-1020-D2-7).
- *
- * What it measures: the cost of crossing the ABI, ten thousand times, for a
- * bounded read, plus the event drain rate. What it does NOT measure: a phone.
- * These are `ci-linux-x64-4c` numbers and the receipt says so — the device half
- * (cinterop on iOS, JNA on Android, the Swift wrapper) is wave 3 lane E's and is
- * an owner hand-off.
- *
- * The point of the spike is to fix the ABI's SHAPE before three shells are
- * written against it. A number that is fine here and terrible on an iPhone
- * would still have validated the shape; a shape that needs a sixth symbol would
- * not, and that is the thing this catches early.
- *
- * Built and run from `tests/spike.rs`, which compiles it with `cc` against the
- * built cdylib. Run on its own:
- *
- *   cc -O2 spike.c -L<target>/debug -lcentraid_core_ffi -o spike
- *   LD_LIBRARY_PATH=<target>/debug ./spike /tmp/spike-vault.db
- */
-
-#include <stdint.h>
+/* Build and run with cargo test -p centraid-core-ffi --test suite -- spike:: */
+#include "../include/centraid.h"
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <time.h>
-
-/* The five. Declared here rather than by including `centraid.h`, deliberately:
- * a shell author's first act is to write these five lines, and a spike that
- * included the generated header would not have tested that the header's
- * signatures are what a hand-written declaration would say. `tests/header.rs`
- * checks the generated header separately. */
-typedef struct Handle Handle;
-
-extern int32_t centraid_open(const uint8_t *config, size_t len, Handle **out);
-extern int32_t centraid_call(Handle *h, const uint8_t *req, size_t len,
-                             uint8_t **out_buf, size_t *out_len);
-extern int32_t centraid_next_event(Handle *h, uint32_t timeout_ms,
-                                   uint8_t **out_buf, size_t *out_len);
-extern void centraid_free(uint8_t *buf, size_t len);
-extern int32_t centraid_close(Handle *h);
-
-#define CENTRAID_OK 0
-#define CENTRAID_TIMEOUT -5
 
 #define CALLS 10000
 
@@ -65,25 +27,32 @@ static double percentile(const double *sorted, size_t count, double fraction) {
 }
 
 int main(int argc, char **argv) {
-  if (argc < 3) {
+  if (argc != 3) {
     fprintf(stderr,
             "usage: %s <vault-path> <request-bytes-file>\n"
             "  the request file holds one encoded centraid.core.v1.Envelope,\n"
-            "  written by tests/spike.rs so this harness needs no protobuf\n",
+            "  written by tests/suite/spike.rs so this harness needs no protobuf\n",
             argv[0]);
     return 2;
   }
 
-  /* --- open --------------------------------------------------------------- */
-
-  char config[4096];
-  int written = snprintf(config, sizeof config,
-                         "{\"path\":\"%s\",\"role\":\"gateway\",\"create\":true}",
-                         argv[1]);
-  if (written < 0 || (size_t)written >= sizeof config) {
-    fprintf(stderr, "the vault path does not fit in the configuration buffer\n");
-    return 2;
+  char config[4096] = "{\"path\":\"";
+  const char suffix[] = "\",\"create\":false}";
+  size_t used = strlen(config);
+  const unsigned char *path = (const unsigned char *)argv[1];
+  for (; *path; path++) {
+    if (used + 6 + sizeof suffix > sizeof config) {
+      fprintf(stderr, "the vault path is too long\n");
+      return 2;
+    }
+    if (*path == '"' || *path == '\\' || *path < 0x20) {
+      snprintf(config + used, 7, "\\u%04x", (unsigned)*path);
+      used += 6;
+    } else {
+      config[used++] = (char)*path;
+    }
   }
+  memcpy(config + used, suffix, sizeof suffix);
 
   Handle *handle = NULL;
   double open_started = now_ms();
@@ -104,9 +73,9 @@ int main(int argc, char **argv) {
   }
   static uint8_t request[65536];
   size_t request_len = fread(request, 1, sizeof request, file);
-  fclose(file);
-  if (request_len == 0) {
-    fprintf(stderr, "%s is empty\n", argv[2]);
+  int invalid = request_len == 0 || fgetc(file) != EOF || ferror(file);
+  if (fclose(file) != 0 || invalid) {
+    fprintf(stderr, "expected a readable request of 1 to %zu bytes\n", sizeof request);
     centraid_close(handle);
     return 1;
   }
@@ -117,12 +86,12 @@ int main(int argc, char **argv) {
     uint8_t *buf = NULL;
     size_t len = 0;
     code = centraid_call(handle, request, request_len, &buf, &len);
+    centraid_free(buf, len);
     if (code != CENTRAID_OK) {
       fprintf(stderr, "warm-up call failed: %d\n", code);
       centraid_close(handle);
       return 1;
     }
-    centraid_free(buf, len);
   }
 
   /* --- ten thousand bounded reads ---------------------------------------- */
@@ -142,6 +111,7 @@ int main(int argc, char **argv) {
     code = centraid_call(handle, request, request_len, &buf, &len);
     samples[index] = now_ms() - started;
     if (code != CENTRAID_OK) {
+      centraid_free(buf, len);
       fprintf(stderr, "call %d failed: %d\n", index, code);
       free(samples);
       centraid_close(handle);
@@ -172,12 +142,21 @@ int main(int argc, char **argv) {
       /* CLAUSE 6: a timeout allocates nothing, so there is nothing to free. */
       break;
     }
-    if (code != CENTRAID_OK) break;
-    events++;
     centraid_free(buf, len);
+    if (code != CENTRAID_OK) {
+      fprintf(stderr, "event drain failed: %d\n", code);
+      free(samples);
+      centraid_close(handle);
+      return 1;
+    }
+    events++;
     if (events >= 100000) break;
   }
   double drain_ms = now_ms() - drain_started;
+  if (centraid_close(handle) != CENTRAID_OK) {
+    free(samples);
+    return 1;
+  }
 
   printf("{\n");
   printf("  \"harness\": \"c\",\n");
@@ -196,5 +175,5 @@ int main(int argc, char **argv) {
   printf("}\n");
 
   free(samples);
-  return centraid_close(handle) == CENTRAID_OK ? 0 : 1;
+  return 0;
 }

@@ -203,18 +203,13 @@ impl crate::handle::HandleState {
     }
 
     fn follow_push(&self, ask: wire::ShellEffect) {
-        self.events().push(wire::Event {
+        self.events().respond(wire::Event {
             kind: Some(wire::event::Kind::Effect(ask)),
         });
     }
 
     fn follow_changed(&self) {
-        self.events().push(wire::Event {
-            kind: Some(wire::event::Kind::Change(wire::ChangeEvent {
-                table: "follow".to_owned(),
-                pk_set: Vec::new(),
-            })),
-        });
+        self.events().invalidate("follow");
     }
 
     fn follow_cursor(&self, store: Store) -> String {

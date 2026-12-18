@@ -1,0 +1,17 @@
+# Changing the vault
+
+## One current baseline
+
+Centraid is pre-v0. Edit the [founding schema](../../../contracts/migrations/001_baseline.sql) directly. Keep its [digest](../../../crates/vault/src/format.rs) and generated [contracts](../../../contracts/schema/) in sync using the [exporters](../../../crates/vault/src/bin/). No migration, parallel reader, dormant field or speculative compatibility path for an unreleased format.
+
+Open and restore must refuse an incompatible schema clearly and leave the file intact (#1214). A destructive reset is never a schema solution.
+
+## Decide what has its own lifetime
+
+A record with its own identity, history and trash needs a kind. A fact owned by a record or a connection between records rarely does. A content hash names bytes. Two records can share those bytes while keeping independent histories.
+
+- Use the same [command path](../../../crates/vault/src/commands/) from screens, imports, followers and Chat. Protect invariants at the database or commit boundary. An invalid operation must leave no partial history, index entry or orphaned attachment.
+- Preserve all live uses of bytes, including retained revisions. Never put sealed fields into a derived projection. Check what should disappear on trash and purge and what must still work after Undo or restore.
+- Keep cleanup incremental. Page renumbering defeats incremental backup. Preserve the [storage constraints](../stack/sqlite/centraid.md) and confirm the [backup census](../../../crates/vault/src/backup/snapshot.rs) covers the changed data.
+
+Use [kind coverage](../../../crates/domain/tests/suite/kind_action_registry.rs) and [behaviour tests](../../../crates/domain/tests/suite/kind_behaviour.rs) to check the full lifetime. Follow a real record across reopen and recovery where persistence changes.

@@ -241,13 +241,13 @@ impl BlobStore for FsBlobStore {
     }
 
     fn has(&self, id: &str) -> Result<bool> {
-        Ok(self.file_of(id)?.exists())
+        Ok(self.path_of(id)?.is_some())
     }
 
     /// One file per blob, named by its digest, so the path is the name.
     fn path_of(&self, id: &str) -> Result<Option<PathBuf>> {
         let path = self.file_of(id)?;
-        Ok(path.exists().then_some(path))
+        Ok(path.try_exists().map_err(io_at(&path))?.then_some(path))
     }
 
     fn staging_dir(&self) -> Option<PathBuf> {

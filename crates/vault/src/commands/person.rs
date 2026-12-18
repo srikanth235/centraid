@@ -40,7 +40,7 @@ use crate::commands::{
     CommandCondition, CommandCtx, CommandDefinition, Idempotency, Risk, arrival, deserialize_patch,
     reminder,
 };
-use crate::error::{Result, VaultError};
+use crate::error::Result;
 use crate::links;
 use crate::lookups::PersonDateKind;
 use crate::model::{Kind, Rel, fold_label};
@@ -1615,15 +1615,7 @@ fn pre_avatar(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     let Some(hash) = ctx.optional_str("blob") else {
         return Ok(None);
     };
-    if ctx.blobs().is_none() {
-        return Ok(Some(
-            "this vault has nowhere to keep a file's bytes".to_owned(),
-        ));
-    }
-    let held = ctx
-        .blobs()
-        .is_some_and(|store| crate::blob::is_hash(hash) && store.has(hash).unwrap_or(false));
-    Ok((!held).then(|| "those bytes are not in this vault's store".to_owned()))
+    super::blob::bytes_refusal(ctx, hash)
 }
 
 /// Set a person's picture to bytes the store holds, or take it off (`blob` null). The picture a
@@ -1633,9 +1625,7 @@ fn set_avatar(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
     let id_bytes = crate::id::parse_id_bytes(id)?;
     let hash = ctx.optional_str("blob");
     if let (Some(hash), Some(store)) = (hash, ctx.blobs()) {
-        let size = store.size(hash).map_err(|error| VaultError::Invariant {
-            context: format!("the content store lost a file between a check and a write: {error}"),
-        })?;
+        let size = store.size(hash)?;
         crate::blob::stage(
             ctx.connection(),
             hash,
@@ -1746,6 +1736,12 @@ fn add_note(ctx: &CommandCtx<'_, '_>) -> Result<Json> {
 // Relationships
 // ---------------------------------------------------------------------------
 
+pub(super) const RELATIVE_BY_NAME: &str = "SELECT e.id
+     FROM entity e INDEXED BY entity_by_title_nocase CROSS JOIN person p ON p.id = e.id
+    WHERE e.kind = 'person' AND e.deleted_at IS NULL AND p.form = ?1
+      AND e.title = ?2 COLLATE NOCASE
+    ORDER BY e.created_at, e.id LIMIT 1";
+
 /// The person a relationship names: the one given, else a live one of that name and form (two
 /// "Mum"s is how a vault grows a duplicate nobody meant).
 fn relative(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
@@ -1760,10 +1756,7 @@ fn relative(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     Ok(ctx
         .connection()
         .query_row(
-            "SELECT e.id FROM entity e JOIN person p ON p.id = e.id
-              WHERE e.kind = 'person' AND e.deleted_at IS NULL AND p.form = ?1
-                AND e.title = ?2 COLLATE NOCASE
-              ORDER BY e.created_at, e.id LIMIT 1",
+            RELATIVE_BY_NAME,
             [form, ctx.required_str("name")?.trim()],
             |row| crate::id::get_id(row, 0),
         )

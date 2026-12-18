@@ -181,6 +181,10 @@ impl Make {
             return Vec::new();
         }
         match assessed.standing {
+            Standing::Unavailable => {
+                self.fail(words::read_key_failed(ctx.locale()), Retry::Mint);
+                Vec::new()
+            }
             // NO WORDS YET: mint them now, and keep the custody sentence for the
             // show that follows.
             Standing::NoSeed => {
@@ -229,6 +233,11 @@ impl Make {
             Some(Refusal::DifferentWords) => {
                 self.phrase.clear();
                 self.fail(words::different_words(locale), Retry::None);
+                Vec::new()
+            }
+            Some(Refusal::StoreUnavailable) => {
+                self.phrase.clear();
+                self.fail(words::read_key_failed(locale), Retry::Mint);
                 Vec::new()
             }
             Some(Refusal::NotAPhrase) => {

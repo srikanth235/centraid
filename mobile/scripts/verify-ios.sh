@@ -3,53 +3,58 @@
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 artifacts="${CENTRAID_IOS_ARTIFACTS:-$root/target/ios-verification}"
-mkdir -p "$artifacts"
+mkdir -p -- "$artifacts"
+artifacts="$(cd -- "$artifacts" && pwd -P)"
 CENTRAID_IOS_DEPLOYMENT_TARGET="$(cat "$root/mobile/ios-deployment-target")"
 export CENTRAID_IOS_DEPLOYMENT_TARGET
 cd "$root/mobile/iosApp"
 xcodegen generate
-# Select a runtime supported by the selected SDK, rather than relying on the
-# runner's default simulator or a device name left over from a different Xcode.
+# The UI run reinstalls the app. Use the selected simulator as a hardware
+# and runtime template only, so no test touches an existing vault.
 sdk_version="$(xcrun --sdk iphonesimulator --show-sdk-version)"
-runtime="$(xcrun simctl list runtimes available -j | python3 -c '
+profile="$(xcrun simctl list -j | python3 -c '
 import json, sys
+inventory = json.load(sys.stdin)
 sdk = tuple(map(int, sys.argv[1].split(".")))
-runtimes = [r for r in json.load(sys.stdin)["runtimes"]
-            if r["identifier"].startswith("com.apple.CoreSimulator.SimRuntime.iOS-")
-            and r.get("isAvailable") and tuple(map(int, r["version"].split("."))) <= sdk]
-if not runtimes:
-    sys.exit("No available iOS simulator runtime supported by selected Xcode")
-print(max(runtimes, key=lambda r: tuple(map(int, r["version"].split("."))))["identifier"])
-' "$sdk_version")"
-# `CENTRAID_IOS_SIMULATOR` (a name or UDID) runs on a simulator that already
-# exists and leaves it standing; otherwise a throwaway one is made and deleted.
-if [ -n "${CENTRAID_IOS_SIMULATOR:-}" ]; then
-  simulator="$(xcrun simctl list devices -j | python3 -c '
-import json, sys
-want = sys.argv[1]
-for devices in json.load(sys.stdin)["devices"].values():
-    for d in devices:
-        if want in (d["udid"], d["name"]):
-            print(d["udid"]); sys.exit(0)
-sys.exit("no simulator named " + want)
-' "$CENTRAID_IOS_SIMULATOR")"
-else
-  simulator="$(xcrun simctl create CentraidCI com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro "$runtime")"
-fi
+want = sys.argv[2]
+runtimes = {
+    r["identifier"]: tuple(map(int, r["version"].split(".")))
+    for r in inventory["runtimes"]
+    if r["identifier"].startswith("com.apple.CoreSimulator.SimRuntime.iOS-") and r.get("isAvailable")
+}
+for runtime in sorted(runtimes, key=runtimes.get, reverse=True):
+    if runtimes[runtime] > sdk:
+        continue
+    if not want:
+        print("com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro", runtime)
+        break
+    for d in inventory["devices"].get(runtime, []):
+        if want in (d["udid"], d["name"]) and d.get("isAvailable"):
+            print(d["deviceTypeIdentifier"], runtime)
+            sys.exit(0)
+else:
+    sys.exit("No matching iOS simulator profile supported by selected Xcode")
+' "$sdk_version" "${CENTRAID_IOS_SIMULATOR:-}")"
+read -r device_type runtime <<< "$profile"
+simulator="$(xcrun simctl create CentraidCI "$device_type" "$runtime")"
 destination="platform=iOS Simulator,id=$simulator"
 # WHAT THE APP LEFT IN ITS DOCUMENTS, for the log: the vaults the shelf adopted or founded.
 documents_listing() {
   local container
   if container="$(xcrun simctl get_app_container "$simulator" dev.centraid.Centraid data 2>/dev/null)"; then
     echo "==> documents of dev.centraid.Centraid"
-    find "$container/Documents" -maxdepth 3 -not -name '*.sqlite3-*' | sed "s|$container/||" | head -60
+    (cd "$container" && find Documents -maxdepth 3 -not -name '*.sqlite3-*') | sed -n '1,60p'
   fi
 }
-if [ -z "${CENTRAID_IOS_SIMULATOR:-}" ]; then
-  trap 'documents_listing; xcrun simctl delete "$simulator"' EXIT
-else
-  trap documents_listing EXIT
-fi
+staging=""
+cleanup() {
+  local status=$?
+  documents_listing || true
+  if [ -n "$staging" ]; then rm -rf -- "$staging" || status=1; fi
+  xcrun simctl delete "$simulator" || status=1
+  exit "$status"
+}
+trap cleanup EXIT
 # THE UNIT TESTS FIRST, ON AN APP WITH NO VAULT, THEN THE ACCESSIBILITY AUDIT
 # ON THE DEMO VAULT (#1202, S4). `UITests/` drives the real app through
 # `performAccessibilityAudit()`, and an audit of a Home with nothing on it proves
@@ -76,9 +81,8 @@ xcrun simctl install "$simulator" "$artifacts/app-derived-data/Build/Products/De
 # container on this simulator, and prints the demo seed the Locker opens under;
 # the UI test hands that seed to the app itself (`TEST_RUNNER_` is stripped).
 seed_log="$artifacts/demo-vault.log"
-# The seeder refuses to overwrite a vault, so a re-run starts from nothing.
-rm -rf "$artifacts/demo-vault"
-CENTRAID_SIMULATOR="$simulator" CENTRAID_DEMO_DIR="$artifacts/demo-vault" \
+staging="$(mktemp -d "$artifacts/demo-vault.XXXXXX")"
+CENTRAID_SIMULATOR="$simulator" CENTRAID_DEMO_DIR="$staging" \
   bash "$root/mobile/scripts/demo-vault.sh" ios 2>&1 | tee "$seed_log"
 CENTRAID_DEV_SEED="$(sed -n 's/^CENTRAID_DEMO_SEED=//p' "$seed_log")"
 test -n "$CENTRAID_DEV_SEED"
@@ -111,17 +115,8 @@ fi
 # screenshot export fails. Record export failure as part of the normal UI run's
 # status so the final status precedence remains UI run, then Reduce Motion.
 if [ "$ui_status" -eq 0 ] && [ "$export_status" -ne 0 ]; then ui_status=$export_status; fi
-# REDUCE MOTION HAS NO LAUNCH ARGUMENT (#1202, S4), nor does Bold Text: they are the
-# system's own settings, so they are written into this simulator's accessibility
-# preferences and it is restarted, and the one UI test that wants them says so by
-# environment. They are put back whatever the run did, since the simulator may be a
-# long-lived one (`CENTRAID_IOS_SIMULATOR`).
-restore_accessibility() {
-  xcrun simctl spawn "$simulator" defaults delete com.apple.Accessibility BoldTextEnabled 2>/dev/null || true
-  xcrun simctl spawn "$simulator" defaults delete com.apple.Accessibility ReduceMotionEnabled 2>/dev/null || true
-}
-# Bold Text is written too, but UIKit does not report it on in a simulator, so
-# nothing here proves it (`testRootsUnderReducedMotion`).
+# UIKit does not report Bold Text in a simulator. The dedicated UI run
+# verifies Reduce Motion after a restart.
 xcrun simctl spawn "$simulator" defaults write com.apple.Accessibility BoldTextEnabled -bool true
 xcrun simctl spawn "$simulator" defaults write com.apple.Accessibility ReduceMotionEnabled -bool true
 xcrun simctl shutdown "$simulator" || true
@@ -136,6 +131,5 @@ TEST_RUNNER_CENTRAID_UI_PROOF_DIR="$artifacts/screenshots/pages" \
   -resultBundlePath "$artifacts/CentraidSystemSettings.xcresult" \
   -only-testing:CentraidUITests/AccessibilityAuditTests/testRootsUnderReducedMotion test \
   2>&1 | tee "$artifacts/centraid-system-settings-tests.log" || status=$?
-restore_accessibility
 if [ "$ui_status" -ne 0 ]; then exit "$ui_status"; fi
 exit "$status"

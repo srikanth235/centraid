@@ -58,14 +58,14 @@ class DockerfileTest(unittest.TestCase):
 
     def copies(self):
         out = []
-        for line in (HERE / "Dockerfile").read_text().splitlines():
+        for line in (HERE / "Dockerfile").read_text(encoding="utf-8").splitlines():
             if line.startswith("COPY "):
                 *srcs, _dest = line.split()[1:]
                 out += srcs
         return out
 
     def test_every_copy_source_exists_and_is_let_through_the_dockerignore(self):
-        allowed = {ln[1:] for ln in (HERE / "Dockerfile.dockerignore").read_text().splitlines() if ln.startswith("!")}
+        allowed = {ln[1:] for ln in (HERE / "Dockerfile.dockerignore").read_text(encoding="utf-8").splitlines() if ln.startswith("!")}
         self.assertTrue(self.copies())
         for src in self.copies():
             self.assertTrue((self.ROOT / src).exists(), src)
@@ -73,14 +73,14 @@ class DockerfileTest(unittest.TestCase):
         self.assertEqual(allowed, set(self.copies()))
 
     def test_the_image_pins_the_commit_the_cuda_base_and_the_converter_tree(self):
-        text = (HERE / "Dockerfile").read_text()
+        text = (HERE / "Dockerfile").read_text(encoding="utf-8")
         self.assertIn("ARG GIT_COMMIT", text)
         self.assertRegex(text, r"FROM pytorch/pytorch:\d+\.\d+\.\d+-cuda")
         self.assertIn("llama_pin.check_tree", text)
         self.assertIn('ENTRYPOINT ["python", "-m", "adapter_train"]', text)
 
     def test_the_requirements_name_what_the_code_imports_beyond_the_base_image(self):
-        reqs = (HERE / "requirements.txt").read_text()
+        reqs = (HERE / "requirements.txt").read_text(encoding="utf-8")
         for needed in ("transformers", "peft", "safetensors", "zstandard", "boto3", "google-cloud-storage", "gguf"):
             self.assertIn(needed, reqs)
 
@@ -127,7 +127,7 @@ class LaunchersTest(unittest.TestCase):
         self.assertEqual(common.job_name("---"), "adapter-train")
 
     def test_the_modal_file_is_thin_and_asks_for_an_a10g(self):
-        src = (HERE / "launchers" / "modal_app.py").read_text()
+        src = (HERE / "launchers" / "modal_app.py").read_text(encoding="utf-8")
         ast.parse(src)
         self.assertIn('gpu="A10G"', src)
         self.assertIn("adapter_train", src)
@@ -135,7 +135,7 @@ class LaunchersTest(unittest.TestCase):
 
     def test_no_launcher_submits_at_import_or_without_the_flag(self):
         for name in ("sagemaker", "gcp", "modal_app"):
-            tree = ast.parse((HERE / "launchers" / ("%s.py" % name)).read_text())
+            tree = ast.parse((HERE / "launchers" / ("%s.py" % name)).read_text(encoding="utf-8"))
             top = [n for n in tree.body if isinstance(n, ast.Expr) and isinstance(n.value, ast.Call)]
             self.assertEqual(top, [], name)  # nothing runs at import: only definitions and the __main__ guard
 

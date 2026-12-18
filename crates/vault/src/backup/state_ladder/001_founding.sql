@@ -282,6 +282,8 @@ CREATE TABLE discovery_candidate (
  attempts INTEGER NOT NULL DEFAULT 0 CHECK(attempts>=0),
  PRIMARY KEY(origin_id,external_id)
 ) STRICT;
+CREATE INDEX idx_discovery_pending ON discovery_candidate(origin_id,external_id)
+ WHERE state=0;
 CREATE INDEX idx_discovery_ready ON discovery_candidate(taken_at_ms DESC,origin_id,external_id)
  WHERE state=0 AND wait_reason=0;
 CREATE TRIGGER discovery_stats_insert AFTER INSERT ON discovery_candidate WHEN new.state=0 BEGIN

@@ -196,6 +196,29 @@ fn known_csv_rows_stay_actionable_update_matches_and_keep_the_saved_layout() {
 }
 
 #[test]
+fn preview_recognizes_matches_in_every_batch_including_the_short_last_one() {
+    use std::fmt::Write as _;
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "money-csv-batches");
+    account(&handle, None);
+    let mut file = csv("004", "");
+    for i in 0..money_reads::STATEMENT_KNOWN.decl.bound {
+        writeln!(file, "2026-10-09,Booking {i},-10.00,005").expect("format row");
+    }
+    import(&handle, &csv_preview(&handle, &file));
+    assert_eq!(
+        explicit_save(&csv_preview(&handle, &file)).save_label,
+        "Check for changes"
+    );
+    file.push_str("2026-10-10,Museum tickets,-18.00,006\n");
+    assert_eq!(
+        explicit_save(&csv_preview(&handle, &file)).save_label,
+        "Import 1 new row"
+    );
+}
+
+#[test]
 fn mixed_csv_preview_counts_new_rows_and_explains_existing_matches() {
     let dir = tempfile::tempdir().expect("tempdir");
     let handle = phone(dir.path(), "money-csv-mixed");

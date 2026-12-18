@@ -53,7 +53,7 @@ struct RoomFormBlock: View {
                     if !field.inlineWithPrevious || index == 0 { line(index) }
                 }
             }
-            ForEach(Array(form.repeats.enumerated()), id: \.offset) { _, rep in
+            ForEach(form.repeats, id: \.selectorID) { rep in
                 RoomRepeatView(repeatGroup: rep, callbacks: callbacks)
             }
             if form.lead > 0 {
@@ -757,7 +757,7 @@ private struct RoomRepeatView: View {
                     .foregroundStyle(Surface.body)
                     .padding(.horizontal, CentraidGeometry.pageMargin)
             }
-            ForEach(Array(repeatGroup.rows.enumerated()), id: \.offset) { _, group in
+            ForEach(repeatGroup.rows, id: \.selectorID) { group in
                 VStack(alignment: .leading, spacing: 8) {
                     if group.row, group.fields.count >= 2 {
                         HStack(alignment: .center, spacing: 8) {
@@ -766,7 +766,7 @@ private struct RoomRepeatView: View {
                             RoomFieldView(field: group.fields[1], callbacks: callbacks)
                         }
                     }
-                    ForEach(Array(group.fields.enumerated()).dropFirst(group.row ? 2 : 0), id: \.offset) { _, field in
+                    ForEach(group.fields.dropFirst(group.row ? 2 : 0), id: \.selectorID) { field in
                         RoomFieldView(field: field, callbacks: callbacks)
                     }
                     if !group.removeSelectorID.isEmpty {

@@ -5,8 +5,9 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
-from adapter_train import export, lineage
+from adapter_train import export, llama_pin, lineage
 
 
 def write_minimal_adapter_gguf(path: Path, payload: bytes = b"\x11\x22\x33\x44" * 8) -> None:
@@ -83,14 +84,11 @@ class LineageTest(unittest.TestCase):
     def test_export_stamps_lineage_when_provided(self):
         tmp = Path(tempfile.mkdtemp(prefix="export-lineage-"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
-        (tmp / "adapter_config.json").write_text("{}")
+        (tmp / "adapter_config.json").write_text("{}", encoding="utf-8")
         (tmp / "adapter_model.safetensors").write_bytes(b"")
         out = tmp / "adapter.gguf"
 
-        tg = export.pin()
-        real_ensure, real_check = tg.ensure_tree, tg.check_tree
-        tg.ensure_tree = tg.check_tree = lambda *a, **k: None
-        self.addCleanup(lambda: (setattr(tg, "ensure_tree", real_ensure), setattr(tg, "check_tree", real_check)))
+        self.enterContext(mock.patch.object(llama_pin, "ensure_tree"))
 
         def fake_convert(cmd, **k):
             write_minimal_adapter_gguf(out)

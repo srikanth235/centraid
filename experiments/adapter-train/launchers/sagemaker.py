@@ -9,14 +9,17 @@ sync would be a second copy of the same files). The job file's locations are s3:
 """
 from __future__ import annotations
 
-from . import common
+import argparse
+from collections.abc import Callable
+
+from launchers import common
 
 REGION = "us-east-1"
 INSTANCE = "ml.g5.xlarge"  # one NVIDIA A10G, 24 GB
 SPOT_WAIT_FACTOR = 2
 
 
-def request(args) -> dict:
+def request(args: argparse.Namespace) -> dict:
     common.need(args.config.startswith("s3://"), "--config must be an s3:// object on AWS")
     common.need(args.role.startswith("arn:aws:iam::"), "--role must be an IAM role ARN")
     common.need(".dkr.ecr." in args.image or args.image.startswith("public.ecr.aws/"), "--image must be an ECR image")
@@ -44,14 +47,14 @@ def request(args) -> dict:
     return req
 
 
-def submit(req, args):
+def submit(req: dict, args: argparse.Namespace) -> None:
     import boto3  # noqa: PLC0415 - only a real submission needs the SDK
 
     boto3.client("sagemaker", region_name=REGION).create_training_job(**req)
 
 
-def extras():
-    def add(ap):
+def extras() -> list[Callable[[argparse.ArgumentParser], None]]:
+    def add(ap: argparse.ArgumentParser) -> None:
         ap.add_argument("--role", required=True)
         ap.add_argument("--instance", default=INSTANCE)
         ap.add_argument("--name", default="adapter-train")

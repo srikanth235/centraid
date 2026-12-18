@@ -193,7 +193,6 @@ private struct RoomInlineTagField: View {
     let text: Centraid_Core_V1_RoomText
     let closeSelectorID: String
     let callbacks: RoomCallbacks
-    @State private var armed = false
 
     var body: some View {
         RoomTextField(
@@ -210,11 +209,7 @@ private struct RoomInlineTagField: View {
         .frame(width: 168)
         .padding(.horizontal, 4)
         .accessibilityIdentifier("tag-field-input")
-        .background(DismissOnTapOutside(armed: armed) { callbacks.tap(closeSelectorID) })
-        .task {
-            try? await Task.sleep(nanoseconds: 600_000_000)
-            armed = true
-        }
+        .background(TagDismissal(selector: closeSelectorID, onTap: callbacks.tap))
     }
 }
 
@@ -223,18 +218,28 @@ private struct RoomTagInput: View {
     let field: Centraid_Core_V1_RoomField
     let closeSelectorID: String
     let callbacks: RoomCallbacks
-    @State private var armed = false
 
     var body: some View {
         RoomFieldView(field: field, callbacks: callbacks)
             .padding(.horizontal, -CentraidGeometry.pageMargin)
             .accessibilityIdentifier("tag-field-input")
-            .background(DismissOnTapOutside(armed: armed && !closeSelectorID.isEmpty) {
-                callbacks.tap(closeSelectorID)
-            })
-            .task {
-                try? await Task.sleep(nanoseconds: 600_000_000)
-                armed = true
+            .background(TagDismissal(selector: closeSelectorID, onTap: callbacks.tap))
+    }
+}
+
+private struct TagDismissal: View {
+    let selector: String
+    let onTap: (String) -> Void
+    @State private var armedFor: String?
+
+    var body: some View {
+        DismissOnTapOutside(armed: armedFor == selector) { onTap(selector) }
+            .task(id: selector) {
+                armedFor = nil
+                guard !selector.isEmpty else { return }
+                try? await Task.sleep(for: .milliseconds(600))
+                guard !Task.isCancelled else { return }
+                armedFor = selector
             }
     }
 }

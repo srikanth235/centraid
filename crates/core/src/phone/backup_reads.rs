@@ -36,7 +36,11 @@ pub(crate) fn moves_the_ledger(request: &wire::Request) -> bool {
                 | K::ForgetDestination(_)
                 | K::RefreshDestination(_)
                 | K::Released(_)
-                | K::CheckBackup(_)
+                | K::CheckBackup(wire::CheckBackupRequest {
+                    progress_only: false,
+                    stop: false,
+                    ..
+                })
                 | K::UndoHeld(_)
         )
     )

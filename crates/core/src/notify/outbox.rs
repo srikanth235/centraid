@@ -8,7 +8,7 @@ use centraid_api_proto::core_v1 as wire;
 use centraid_vault::clock::format_iso_ms;
 use serde_json::{Value, json};
 
-use crate::device::store::{Checked, DeviceStore};
+use crate::device::{Checked, DeviceStore, StoreError};
 
 pub const SNOOZE_MS: i64 = 60 * 60 * 1000;
 const LEDGER_KEY: &str = "notify.applied";
@@ -30,61 +30,69 @@ pub trait Runner {
 
 /// The ids of the presses already run.
 pub trait Ledger {
-    fn has(&self, id: &str) -> bool;
-    fn keep(&self, id: &str);
+    fn has(&self, id: &str) -> Result<bool, StoreError>;
+    fn keep(&self, id: &str) -> Result<(), StoreError>;
 }
 
 #[derive(Default)]
 pub struct MemoryLedger(std::sync::Mutex<Vec<String>>);
 
 impl Ledger for MemoryLedger {
-    fn has(&self, id: &str) -> bool {
-        self.0
+    fn has(&self, id: &str) -> Result<bool, StoreError> {
+        Ok(self
+            .0
             .lock()
-            .is_ok_and(|ids| ids.iter().any(|seen| seen == id))
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .any(|seen| seen == id))
     }
 
-    fn keep(&self, id: &str) {
-        if let Ok(mut ids) = self.0.lock() {
-            ids.push(id.to_owned());
+    fn keep(&self, id: &str) -> Result<(), StoreError> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(id.to_owned());
+        Ok(())
+    }
+}
+
+pub struct DeviceLedger<'a, S: DeviceStore>(pub &'a Checked<S>);
+
+#[derive(serde::Deserialize)]
+struct Applied {
+    v: u8,
+    ids: Vec<String>,
+}
+
+impl<S: DeviceStore> DeviceLedger<'_, S> {
+    fn ids(&self) -> Result<Vec<String>, StoreError> {
+        let Some(text) = self.0.get(LEDGER_KEY)? else {
+            return Ok(Vec::new());
+        };
+        match serde_json::from_str(&text) {
+            Ok(Applied { v: 1, ids }) => Ok(ids),
+            _ => Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "invalid notification ledger",
+            )
+            .into()),
         }
     }
 }
 
-/// The ledger on the device store (`notify.applied`, v1), the last 200 ids.
-pub struct DeviceLedger<'a, S: DeviceStore>(pub &'a Checked<S>);
-
-impl<S: DeviceStore> DeviceLedger<'_, S> {
-    fn ids(&self) -> Vec<String> {
-        self.0
-            .get(LEDGER_KEY)
-            .ok()
-            .flatten()
-            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-            .and_then(|value| {
-                value.get("ids").and_then(Value::as_array).map(|ids| {
-                    ids.iter()
-                        .filter_map(|id| id.as_str().map(str::to_owned))
-                        .collect()
-                })
-            })
-            .unwrap_or_default()
-    }
-}
-
 impl<S: DeviceStore> Ledger for DeviceLedger<'_, S> {
-    fn has(&self, id: &str) -> bool {
-        self.ids().iter().any(|seen| seen == id)
+    fn has(&self, id: &str) -> Result<bool, StoreError> {
+        Ok(self.ids()?.iter().any(|seen| seen == id))
     }
 
-    fn keep(&self, id: &str) {
-        let mut ids = self.ids();
+    fn keep(&self, id: &str) -> Result<(), StoreError> {
+        let mut ids = self.ids()?;
         ids.push(id.to_owned());
         let from = ids.len().saturating_sub(LEDGER_MOST);
-        let _ = self.0.put(
+        self.0.put(
             LEDGER_KEY,
             &json!({ "v": 1, "ids": &ids[from..] }).to_string(),
-        );
+        )
     }
 }
 
@@ -116,9 +124,18 @@ pub fn replay(
             if press.owner_vault_id.is_empty() || press.owner_vault_id != active_vault_id {
                 return result(press, O::WrongVault, "");
             }
-            if ledger.has(&press.id) {
-                return result(press, O::Already, "");
+            match ledger.has(&press.id) {
+                Ok(true) => return result(press, O::Already, ""),
+                Ok(false) => {}
+                Err(_) => return result(press, O::Refused, ""),
             }
+            let settle = |outcome, sentence: &str| {
+                if ledger.keep(&press.id).is_ok() {
+                    result(press, outcome, sentence)
+                } else {
+                    result(press, O::Refused, "")
+                }
+            };
             let key = if press.key.is_empty() {
                 &press.id
             } else {
@@ -129,10 +146,11 @@ pub fn replay(
                     runner.run("task.complete", &json!({ "id": press.entity_id }), key)
                 }
                 Ok(wire::NotificationVerb::SnoozeHour) => {
-                    let until = press.at_ms + SNOOZE_MS;
+                    let Some(until) = press.at_ms.checked_add(SNOOZE_MS) else {
+                        return settle(O::Expired, "");
+                    };
                     if until <= now_ms {
-                        ledger.keep(&press.id);
-                        return result(press, O::Expired, "");
+                        return settle(O::Expired, "");
                     }
                     let mut input =
                         json!({ "entity_id": press.entity_id, "until": format_iso_ms(until) });
@@ -150,14 +168,8 @@ pub fn replay(
                 )),
             };
             match ran {
-                Ok(Ran::Done) => {
-                    ledger.keep(&press.id);
-                    result(press, O::Applied, "")
-                }
-                Ok(Ran::Declined(sentence)) => {
-                    ledger.keep(&press.id);
-                    result(press, O::Expired, &sentence)
-                }
+                Ok(Ran::Done) => settle(O::Applied, ""),
+                Ok(Ran::Declined(sentence)) => settle(O::Expired, &sentence),
                 Err(sentence) => result(press, O::Refused, &sentence),
             }
         })

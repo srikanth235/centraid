@@ -96,9 +96,13 @@ fn render_shapes(db: &Connection) -> Result<String> {
 }
 
 fn column(db: &Connection, sql: &str) -> Result<Vec<String>> {
+    column_with(db, sql, [])
+}
+
+fn column_with(db: &Connection, sql: &str, params: impl rusqlite::Params) -> Result<Vec<String>> {
     let words = db
         .prepare(sql)?
-        .query_map([], |row| row.get(0))?
+        .query_map(params, |row| row.get(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     ensure!(!words.is_empty(), "empty lookup for {sql}");
     Ok(words)
@@ -274,9 +278,10 @@ fn render_lookups(db: &Connection) -> Result<String> {
 
 fn vocab(db: &Connection, out: &mut String) -> Result<()> {
     let read = |domain: &str| {
-        column(
+        column_with(
             db,
-            &format!("SELECT code FROM vocab WHERE domain='{domain}' ORDER BY rowid"),
+            "SELECT code FROM vocab WHERE domain = ?1 ORDER BY rowid",
+            [domain],
         )
     };
     codes(

@@ -101,7 +101,7 @@ targets:
         #
         # THE ARCHIVE IS A BUILT FILE AND XCODE DOES NOT KNOW IT IS STALE:
         # re-run `ios-core.sh` after every `crates/core` change
-        # (`.claude/skills/land/mobile.md`).
+        # (`.agents/skills/land/mobile.md`).
         CENTRAID_CORE_LINK: >-
           -Wl,-u,_centraid_open -Wl,-u,_centraid_call -Wl,-u,_centraid_next_event -Wl,-u,_centraid_free -Wl,-u,_centraid_close -framework SystemConfiguration -framework Network -framework Security -framework Metal -framework MetalKit -framework Foundation -framework Accelerate -lc++ -lresolv
         CENTRAID_CORE_TARGET: $(SRCROOT)/../../target
@@ -441,6 +441,7 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: ""
     sources:
       - path: Design/Words.swift
+      - path: Sources/BlockingIO.swift
       - path: ShareExtension
         excludes:
           - Info.plist

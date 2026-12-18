@@ -305,9 +305,6 @@ impl RecentTouch {
     }
 }
 
-/// The roster window (main's `ROSTER_MAX`): every live person in name order with their last
-/// touch, so the roster's letters, counts, overdue marks and reconnect line, and Touch's Reconnect,
-/// fold from one read. `truncated` is a 501st row.
 pub const ROSTER: Read<RosterPerson> = read(
     ReadDecl {
         name: "people.roster",
@@ -358,34 +355,42 @@ impl DerivedContact {
     }
 }
 
-pub const DERIVED_CONTACTS: Read<DerivedContact> = read(
-    ReadDecl {
-        name: "people.derived_contacts",
-        shape: Shape::PagedList,
-        sql: "SELECT e.id AS id, e.title AS title, e.created_at AS created_at, \
-                     (SELECT MAX(v.starts) \
+macro_rules! contact_dates {
+    () => {
+        "(SELECT MAX(v.starts) \
                         FROM event_guest g INDEXED BY event_guest_by_person \
-                        JOIN event v ON v.id = g.event_id \
+                        CROSS JOIN event v ON v.id = g.event_id \
                         JOIN entity ve ON ve.id = v.id AND ve.deleted_at IS NULL \
                        WHERE g.person_id = e.id AND g.role <> 'non-participant' \
                          AND g.status <> 'declined' AND v.starts <= :now_text) AS event_at, \
                      (SELECT MAX(t.posted_on) \
-                        FROM edge x JOIN txn t ON t.id = x.from_id \
+                        FROM edge x INDEXED BY edge_reverse CROSS JOIN txn t ON t.id = x.from_id \
                         JOIN entity te ON te.id = t.id AND te.deleted_at IS NULL \
                        WHERE x.to_id = e.id AND x.rel = 'with' AND t.posted_on <= :today) AS payment_on, \
                      (SELECT MAX(h.effective_at) \
-                        FROM edge x JOIN photo h ON h.id = x.from_id \
+                        FROM edge x INDEXED BY edge_reverse CROSS JOIN photo h ON h.id = x.from_id \
                         JOIN entity he ON he.id = h.id AND he.deleted_at IS NULL \
                        WHERE x.to_id = e.id AND x.rel = 'depicts' \
                          AND h.effective_at <= :now) AS photo_at, \
-                     (SELECT MAX(ne.created_at) \
+                     (SELECT MAX(ne.created_at) FILTER (WHERE ne.kind = 'note') \
                         FROM edge x INDEXED BY edge_reverse CROSS JOIN entity ne ON ne.id = x.from_id \
-                       WHERE x.to_id = e.id AND x.rel = 'about' AND ne.kind = 'note' \
-                         AND ne.deleted_at IS NULL AND ne.created_at <= :now) AS note_at \
-              FROM entity e INDEXED BY entity_by_title_nocase \
+                       WHERE x.to_id = e.id AND x.rel = 'about' \
+                         AND ne.deleted_at IS NULL AND ne.created_at <= :now) AS note_at"
+    };
+}
+
+pub const DERIVED_CONTACTS: Read<DerivedContact> = read(
+    ReadDecl {
+        name: "people.derived_contacts",
+        shape: Shape::PagedList,
+        sql: concat!(
+            "SELECT e.id AS id, e.title AS title, e.created_at AS created_at, ",
+            contact_dates!(),
+            " FROM entity e INDEXED BY entity_by_title_nocase \
               WHERE e.kind = 'person' AND e.deleted_at IS NULL \
                 AND ((e.title COLLATE NOCASE),e.created_at,e.id) > (:a COLLATE NOCASE,:b,:c) \
-              ORDER BY e.title COLLATE NOCASE ASC, e.created_at ASC, e.id ASC LIMIT :n",
+              ORDER BY e.title COLLATE NOCASE ASC, e.created_at ASC, e.id ASC LIMIT :n"
+        ),
         params: &[
             param("now", ParamTy::Int),
             param("now_text", ParamTy::Text),
@@ -403,49 +408,77 @@ pub const DERIVED_CONTACTS: Read<DerivedContact> = read(
     DerivedContact::of,
 );
 
-pub const RECONNECT_PEOPLE: Read<(RosterPerson, DerivedContact)> = read(
+pub const DERIVED_CONTACT: Read<DerivedContact> = read(
     ReadDecl {
-        name: "people.reconnect_people",
-        shape: Shape::PagedList,
-        sql: "SELECT e.id AS id, e.title AS title, p.role AS role, e.starred_at AS starred_at, p.cadence_days AS cadence_days, e.created_at AS created_at, p.last_touch_at AS last_touch, \
-                     (SELECT MAX(v.starts) \
-                        FROM event_guest g INDEXED BY event_guest_by_person \
-                        JOIN event v ON v.id = g.event_id \
-                        JOIN entity ve ON ve.id = v.id AND ve.deleted_at IS NULL \
-                       WHERE g.person_id = e.id AND g.role <> 'non-participant' \
-                         AND g.status <> 'declined' AND v.starts <= :now_text) AS event_at, \
-                     (SELECT MAX(t.posted_on) \
-                        FROM edge x JOIN txn t ON t.id = x.from_id \
-                        JOIN entity te ON te.id = t.id AND te.deleted_at IS NULL \
-                       WHERE x.to_id = e.id AND x.rel = 'with' AND t.posted_on <= :today) AS payment_on, \
-                     (SELECT MAX(h.effective_at) \
-                        FROM edge x JOIN photo h ON h.id = x.from_id \
-                        JOIN entity he ON he.id = h.id AND he.deleted_at IS NULL \
-                       WHERE x.to_id = e.id AND x.rel = 'depicts' \
-                         AND h.effective_at <= :now) AS photo_at, \
-                     (SELECT MAX(ne.created_at) \
-                        FROM edge x INDEXED BY edge_reverse CROSS JOIN entity ne ON ne.id = x.from_id \
-                       WHERE x.to_id = e.id AND x.rel = 'about' AND ne.kind = 'note' \
-                         AND ne.deleted_at IS NULL AND ne.created_at <= :now) AS note_at \
-              FROM entity e INDEXED BY entity_by_title_nocase JOIN person p ON p.id=e.id \
-              WHERE e.kind = 'person' AND e.deleted_at IS NULL AND p.cadence_days > 0 \
-                 AND ((e.title COLLATE NOCASE),e.created_at,e.id) > (:a COLLATE NOCASE,:b,:c) \
-              ORDER BY e.title COLLATE NOCASE ASC, e.created_at ASC, e.id ASC LIMIT :n",
+        name: "people.derived_contact",
+        shape: Shape::BoundedChild,
+        sql: concat!(
+            "SELECT e.id AS id, ",
+            contact_dates!(),
+            " FROM entity e WHERE e.id = :person AND e.kind = 'person' AND e.deleted_at IS NULL LIMIT 2"
+        ),
         params: &[
             param("now", ParamTy::Int),
             param("now_text", ParamTy::Text),
             param("today", ParamTy::Day),
+            param("person", ParamTy::Id),
+        ],
+        reads: &["event_guest", "edge"],
+        across: &["entity", "event", "txn", "photo"],
+        bound: 1,
+        cursor: &[],
+    },
+    DerivedContact::of,
+);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReconnectCount {
+    pub due: i64,
+    pub next_cadence: Option<i64>,
+}
+
+// Compare every contact with the same local midnight. MAX gives 1 for a
+// recent contact, 0 for older ones, and -1 only when creation is the fallback.
+pub const RECONNECT_COUNT: Read<ReconnectCount> = read(
+    ReadDecl {
+        name: "people.reconnect_count",
+        shape: Shape::Aggregate,
+        sql: concat!(
+            "SELECT COUNT(*) AS due, \
+                    (SELECT MIN(cadence_days) FROM person INDEXED BY person_by_cadence \
+                      WHERE cadence_days > :cadence) AS next_cadence \
+             FROM (SELECT e.created_at, p.last_touch_at, ",
+            contact_dates!(),
+            " FROM person p INDEXED BY person_by_cadence \
+              CROSS JOIN entity e ON e.id = p.id \
+              WHERE p.cadence_days = :cadence AND e.deleted_at IS NULL) \
+             WHERE CASE MAX(IFNULL(last_touch_at >= :cutoff, -1), \
+                            IFNULL(event_at >= :cutoff_text, -1), \
+                            IFNULL(payment_on >= :cutoff_text, -1), \
+                            IFNULL(photo_at >= :cutoff, -1), \
+                            IFNULL(note_at >= :cutoff, -1)) \
+                     WHEN -1 THEN created_at < :cutoff \
+                     WHEN 0 THEN 1 ELSE 0 END"
+        ),
+        params: &[
+            param("now", ParamTy::Int),
+            param("now_text", ParamTy::Text),
+            param("today", ParamTy::Day),
+            param("cadence", ParamTy::Int),
+            param("cutoff", ParamTy::Int),
+            param("cutoff_text", ParamTy::Text),
         ],
         reads: &["person", "event_guest", "edge"],
         across: &["entity", "event", "txn", "photo"],
-        bound: 200,
-        cursor: &[
-            asc("title", "a"),
-            asc_int("created_at", "b"),
-            asc_id("id", "c"),
-        ],
+        bound: 1,
+        cursor: &[],
     },
-    |row| Ok((RosterPerson::of(row)?, DerivedContact::of(row)?)),
+    |row| {
+        Ok(ReconnectCount {
+            due: row.get("due")?,
+            next_cadence: row.get("next_cadence")?,
+        })
+    },
 );
 
 /// Dates with a reminder on whose month-day (`MM-DD`) falls in `[:from_md, :to_md]`, for Touch's
@@ -544,6 +577,20 @@ pub const BY_ID: Read<PersonDetail> = read(
         cursor: &[],
     },
     PersonDetail::of,
+);
+
+pub const CONTACT_VALUE: Read<String> = read(
+    ReadDecl {
+        name: "people.contact_value",
+        shape: Shape::ByKey,
+        sql: "SELECT value FROM contact_point WHERE id = :point AND person_id = :person",
+        params: &[param("point", ParamTy::Id), param("person", ParamTy::Id)],
+        reads: &["contact_point"],
+        across: &[],
+        bound: 1,
+        cursor: &[],
+    },
+    |row| row.get("value"),
 );
 
 pub const CONTACT_POINTS: Read<ContactPoint> = read(
@@ -698,6 +745,27 @@ pub const LIST_MEMBERS: Read<PersonSummary> = read(
         cursor: &[asc_id("id", "after_id")],
     },
     PersonSummary::of,
+);
+
+/// Exclude existing members before paging, including members beyond the list's first page.
+pub const LIST_CANDIDATES: Read<Titled> = read(
+    ReadDecl {
+        name: "people.list_candidates",
+        shape: Shape::PagedList,
+        sql: "SELECT e.id, e.title FROM entity e INDEXED BY entity_by_title \
+              CROSS JOIN person p ON p.id = e.id \
+              WHERE e.kind = 'person' AND e.deleted_at IS NULL \
+                AND (e.title, e.id) > (:after_title, :after_id) \
+                AND NOT EXISTS (SELECT 1 FROM edge x WHERE x.from_id = :list \
+                                  AND x.rel = 'contains' AND x.to_id = e.id) \
+              ORDER BY e.title, e.id LIMIT :n",
+        params: LIST_PARAM,
+        reads: &["edge", "person"],
+        across: &["entity"],
+        bound: DEFAULT_PAGE,
+        cursor: &[asc("title", "after_title"), asc_id("id", "after_id")],
+    },
+    Titled::of,
 );
 
 pub const LIST_MEMBER_COUNT: Read<Count> = read(
@@ -869,12 +937,14 @@ pub const TRASH: Read<Trashed> = trash!("people.trash", "'person', 'touch', 'lis
 pub const READS: &[ReadDecl] = &[
     ROSTER.decl,
     DERIVED_CONTACTS.decl,
-    RECONNECT_PEOPLE.decl,
+    DERIVED_CONTACT.decl,
+    RECONNECT_COUNT.decl,
     UPCOMING_DATES.decl,
     RECENT_TOUCHES.decl,
     LIST.decl,
     BY_ID.decl,
     CONTACT_POINTS.decl,
+    CONTACT_VALUE.decl,
     DATES.decl,
     DATE_REMINDERS.decl,
     RELATIONS.decl,
@@ -882,6 +952,7 @@ pub const READS: &[ReadDecl] = &[
     LISTS.decl,
     LIST_BY_ID.decl,
     LIST_MEMBERS.decl,
+    LIST_CANDIDATES.decl,
     LIST_MEMBER_COUNT.decl,
     LINKED.decl,
     REVISIONS_COUNT.decl,

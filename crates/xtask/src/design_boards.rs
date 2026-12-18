@@ -164,7 +164,7 @@ pub const MOCKUPS: &str = "design/mockups";
 const MANIFEST: &str = "boards.json";
 const TOKENS_CSS: &str = "tokens.css";
 const RULES_BOARD: &str = "DesignRules.dc.html";
-const WORDING: &str = ".claude/skills/design/wording.md";
+const WORDING: &str = ".agents/skills/design/wording.md";
 
 /// The owner's dated log keeps the words the rulings retired.
 const WORDS_EXEMPT: &[&str] = &["Decisions.dc.html"];

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import assert from "node:assert/strict";
-import { access, readFile, readdir } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
+import { headers } from "./assemble.mjs";
 
 const repoRoot = path.join(import.meta.dirname, "..", "..");
 const outDir = path.join(repoRoot, "dist", "docs-site");
@@ -17,20 +18,39 @@ async function checkBlank(dir) {
 }
 
 const blank = await checkBlank(outDir);
-const homePath = path.join(repoRoot, "scripts", "home-site", "public", "index.html");
-const home = await readFile(homePath, "utf8");
-for (const match of home.matchAll(/href="(?<url>\/docs(?:\/[^"#?]*)?)/gu)) {
-  assert.ok(["/docs", "/docs/"].includes(match.groups.url), `landing page links to removed docs: ${match.groups.url}`);
+assert.equal(await checkBlank(path.join(siteDir, "docs")), blank, "bundled docs must match the blank route");
+assert.equal(await readFile(path.join(siteDir, "_headers"), "utf8"), headers, "deployment headers must match");
+
+const publicDir = path.join(repoRoot, "scripts", "home-site", "public");
+const home = await readFile(path.join(siteDir, "index.html"), "utf8");
+assert.equal(home, await readFile(path.join(publicDir, "index.html"), "utf8"), "landing page must be preserved");
+
+const root = new URL("https://centraid.dev/");
+const checked = new Set();
+async function checkLink(reference, base) {
+  const url = new URL(reference, base);
+  assert.equal(url.protocol, "https:", `unexpected link scheme in ${reference}`);
+  if (url.origin !== root.origin) return;
+  const { pathname, hash } = url;
+  if (pathname === "/") {
+    if (hash) assert.ok(home.includes(`id="${hash.slice(1)}"`), `missing target ${hash}`);
+    return;
+  }
+  if (pathname === "/docs" || pathname === "/docs/") return;
+  assert.ok(pathname.startsWith("/assets/"), `unexpected local route: ${pathname}`);
+  if (checked.has(pathname)) return;
+  checked.add(pathname);
+  const deployed = await readFile(path.join(siteDir, pathname));
+  const source = await readFile(path.join(publicDir, pathname));
+  assert.ok(deployed.length && deployed.equals(source), `missing or stale asset: ${pathname}`);
+  if (pathname.endsWith(".css")) {
+    for (const match of deployed.toString("utf8").matchAll(/url\(\s*["']?([^"'\s)]+)["']?\s*\)/gu)) {
+      await checkLink(match[1], url);
+    }
+  }
 }
 
-try {
-  await access(siteDir);
-} catch (error) {
-  if (error.code !== "ENOENT") throw error;
-  console.log("docs-site smoke: blank route and landing links OK");
-  process.exit(0);
+for (const match of home.matchAll(/\b(?:href|src)=["']([^"']+)["']|content=["'](https:\/\/centraid\.dev\/[^"']*)["']/gu)) {
+  await checkLink(match[1] ?? match[2], root);
 }
-assert.equal(await checkBlank(path.join(siteDir, "docs")), blank, "bundled docs must match the blank route");
-assert.equal(await readFile(path.join(siteDir, "index.html"), "utf8"), home, "landing page must be preserved");
-await access(path.join(siteDir, "_headers"));
-console.log("docs-site smoke: blank route, bundle and landing links OK");
+console.log(`docs-site smoke: blank route, deployed headers, links and ${checked.size} assets OK`);

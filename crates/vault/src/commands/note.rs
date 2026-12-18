@@ -1,5 +1,5 @@
 //! `note.*`: a note's own verbs — create, edit, restore a version, its assets, a Markdown import
-//! and export. **This file is the pattern an app lane copies**; `.claude/skills/change/vault-model.md` says how.
+//! and export.
 //!
 //! A note is an entity of kind `note` whose words live on its kind row. Where it sits (its
 //! notebook, or the top level) is its home, `entity.parent_id`, like every kind's: a note is made
@@ -535,23 +535,6 @@ fn restore_version(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
 // Assets
 // ---------------------------------------------------------------------------
 
-fn no_store(ctx: &CommandCtx<'_, '_>) -> Option<String> {
-    ctx.blobs()
-        .is_none()
-        .then(|| "this vault has nowhere to keep a file's bytes".to_owned())
-}
-
-/// A sentence when `hash` is not bytes the content store holds.
-fn bytes_refusal(ctx: &CommandCtx<'_, '_>, hash: &str) -> Result<Option<String>> {
-    if let Some(sentence) = no_store(ctx) {
-        return Ok(Some(sentence));
-    }
-    let held = ctx
-        .blobs()
-        .is_some_and(|store| crate::blob::is_hash(hash) && store.has(hash).unwrap_or(false));
-    Ok((!held).then(|| "those bytes are not in this vault's store".to_owned()))
-}
-
 fn pre_asset_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
     if let Err(sentence) = live_note(ctx, "id")? {
         return Ok(Some(sentence));
@@ -564,7 +547,7 @@ fn pre_asset_add(ctx: &CommandCtx<'_, '_>) -> Result<Option<String>> {
             return Ok(Some(format!("an attachment needs {what}")));
         }
     }
-    bytes_refusal(ctx, ctx.required_str("blob")?)
+    super::blob::bytes_refusal(ctx, ctx.required_str("blob")?)
 }
 
 /// Put bytes the store holds in a note's body as an asset, last in order.
@@ -578,9 +561,7 @@ fn add_asset(
     let store = ctx.blobs().ok_or_else(|| VaultError::Invariant {
         context: "a precondition said the vault had a content store".to_owned(),
     })?;
-    let size = store.size(hash).map_err(|error| VaultError::Invariant {
-        context: format!("the content store lost a file between a check and a write: {error}"),
-    })?;
+    let size = store.size(hash)?;
     crate::blob::stage(
         ctx.connection(),
         hash,
@@ -869,7 +850,10 @@ struct VaultAttachments {
     by_name: BTreeMap<String, Vec<String>>,
 }
 
-fn collect_vault_attachments(ctx: &CommandCtx<'_, '_>, files: &[SourceFile]) -> VaultAttachments {
+fn collect_vault_attachments(
+    ctx: &CommandCtx<'_, '_>,
+    files: &[SourceFile],
+) -> Result<VaultAttachments> {
     let mut by_rel_path = BTreeMap::new();
     let mut by_name: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for file in files {
@@ -877,7 +861,7 @@ fn collect_vault_attachments(ctx: &CommandCtx<'_, '_>, files: &[SourceFile]) -> 
             continue;
         };
         if portable::asset_owner(&file.path).is_some()
-            || bytes_refusal(ctx, hash).ok().flatten().is_some()
+            || super::blob::bytes_refusal(ctx, hash)?.is_some()
         {
             continue;
         }
@@ -901,10 +885,10 @@ fn collect_vault_attachments(ctx: &CommandCtx<'_, '_>, files: &[SourceFile]) -> 
         by_rel_path.insert(key.clone(), (hash.to_owned(), name, media_type));
         by_name.entry(folded_name).or_default().push(key);
     }
-    VaultAttachments {
+    Ok(VaultAttachments {
         by_rel_path,
         by_name,
-    }
+    })
 }
 
 /// Find non-`.assets/` attachments referenced by a note's body (`![[file]]` or `[](path)`).
@@ -954,7 +938,7 @@ fn match_referenced_attachments(
 fn assets_by_note(
     ctx: &CommandCtx<'_, '_>,
     files: &[SourceFile],
-) -> BTreeMap<NoteKey, Vec<AssetFile>> {
+) -> Result<BTreeMap<NoteKey, Vec<AssetFile>>> {
     let mut by_note: BTreeMap<_, Vec<_>> = BTreeMap::new();
     for file in files {
         let (Some(hash), Some(((folder, stem), name))) =
@@ -962,7 +946,7 @@ fn assets_by_note(
         else {
             continue;
         };
-        if bytes_refusal(ctx, hash).ok().flatten().is_some() {
+        if super::blob::bytes_refusal(ctx, hash)?.is_some() {
             continue;
         }
         let media_type = file
@@ -975,7 +959,7 @@ fn assets_by_note(
             .or_default()
             .push((hash.to_owned(), name, media_type));
     }
-    by_note
+    Ok(by_note)
 }
 
 /// `note.import`: read Markdown and text files as notes, with their `[[links]]`, `#tags`, journal
@@ -993,8 +977,8 @@ fn import(ctx: &CommandCtx<'_, '_>) -> Result<serde_json::Value> {
     let total = files.len();
     // A file longer than a note may be is not imported, and is counted with the files that are not
     // notes: one big file never costs a folder its other notes.
-    let mut assets = assets_by_note(ctx, &files);
-    let vault_assets = collect_vault_attachments(ctx, &files);
+    let mut assets = assets_by_note(ctx, &files)?;
+    let vault_assets = collect_vault_attachments(ctx, &files)?;
     let mut seen: HashSet<(String, String)> = HashSet::new();
     let mut seen_keys: HashSet<String> = HashSet::new();
     let mut by_key_stmt = ctx.connection().prepare_cached(

@@ -13,7 +13,7 @@ A turn has four stages.
 3. **Deterministic Execution** ([`crates/core/src/assist/mod.rs`](../../core/src/assist/mod.rs)) — executes:
    - `do(...)`: real [`crates/domain`](../../domain/src/lib.rs) handlers inside a unified `execute_steps` pipeline (`SAVEPOINT assist_preview` dry-run + commit), supporting inline `find(...)` and `@s*` bulk expansion, pre-image digests, and undo actions. Every proposed write renders the same Unified Interactive Proposal Card (`AssistPending` with `ready`, tappable filled & missing/ambiguous `fields`, and optional `editor_route`).
    - `find(...)` / `more(@s*)` / `calc(...)`: indexed SQLite execution returning an `@s*` paginated working set, up to 6 `AssistCard`s (including top-6 matching cards for `calc(..., count)`), data-rich deterministic summaries, and a 0-ms `[Show more]` chip when more rows exist.
-   - `open("...")`: deterministic guide card whose title, copy, and `@screen.*` route are owned by Rust (including all Locker operations via `open("locker.wall")`).
+   - `open("...")`: deterministic guide card whose title, copy, and `@screen.*` route are owned by Rust (including [Locker guides](../catalogue_build.rs)).
    - `chat()` / `chat(@s*|@e*|find(...))`: fetches grounded vault rows in 1 ms when scoped, then streams a free reply from stock `Qwen3.5-0.8B` at `lora_scale = 0.0` (with native ChatML recent turns, separate open-chat vs vault/image-grounded system prompts, and cached `ImageCache` chunks on photo turns).
    - `undo()` / `cancel()`: 1-token session control.
 4. **Persistence** — commits the finished turn and serialized `turn_context BLOB` (`SESSION_STATE`) atomically in the vault's chat tables.
@@ -55,13 +55,13 @@ When the member taps `[Confirm]` (`AssistConfirmRequest`), the core re-verifies 
 ## 5. Locker & Prompt-Injection Confinement
 
 - **Zero-Width Escaping** ([`crates/assist/src/escape.rs`](../src/escape.rs)): every vault string and OCR line is escaped before entering a prompt so no control or user-defined special token of the pinned base model can survive.
-- **Locker Isolation**: Locker secrets never touch `CEIX`, prompts, or chat transcripts. All Locker reads, creates, and edits route via `open("locker.wall")` (or `open("locker.*")`).
+- **Locker isolation.** Stored Locker values stay out of `CEIX`, prompts and transcripts. The [turn engine](../src/turn.rs) handles recognized text requests without OCR or vision before model generation. It returns `locker.create` or `locker.wall` with no pending write. [AstGuard](../src/ir.rs) blocks Locker queries and writes. See the [Chat handoff](../../../.agents/skills/assistant/SKILL.md#locker) for route handling and owner-checked Reveal on stored cards.
 
 ## 6. Cadence-Agnostic Bundles & Embedded Lineage
 
 [`crates/assist/model.json`](../model.json) pins `current` and `compatible: []` unified bundles `(base, mmproj, adapter)` indexed on disk by SHA-256 digest:
 
 - **One setup/update flow**: computes `digests(current) \ digests_on_disk` (`0 B` on schema-only changes, ~12–24 MB on adapter updates, ~780 MB on fresh text + vision install).
-- **Protocol vs Catalog Decoupling**: `PROTOCOL_HASH` (invariant meta-protocol) is decoupled from `CATALOG_HASH` (compile-time domain schema). `model-record` gates `PROTOCOL_HASH`; `cargo xtask assist-drift` reports `CATALOG_HASH` drift cleanly (zero-shot vs trained match vs zero-retrain drifted).
+- **Protocol and catalogue compatibility.** [The drift check](../../xtask/src/assist_drift.rs) rejects protocol mismatches and an adapter trained on a different base. Catalogue-only drift is informational by default and fails with `--strict`. The [lineage check](../src/bundle.rs) compares the recorded training hash with the GGUF header independently of the live catalogue.
 - **Dual-Stamped Lineage**: each adapter stamps `dataset_tag`, `dataset_sha256`, `heldout_tag`, `trained_catalog_hash`, `protocol_hash`, `base_sha256`, `git_commit`, and `seed` into both `model.json` and the `.gguf` header (`centraid.*` keys). `cargo xtask model-pin` and runtime load verify exact equality.
 - **Atomic Activation & OS Lifecycle**: free-space check -> resumable `.part` download -> SHA-256 verification -> text/tool + image self-test -> atomic bundle pointer flip -> retain prior working bundle across one cold reopen -> automatic fallback to prior bundle or `(base, mmproj)` at `lora_scale = 0.0`. Weights unload on background OS memory warning (`AssistUnloadRequest`), and cancellation is polled across `mtmd`, prefill, and decode.

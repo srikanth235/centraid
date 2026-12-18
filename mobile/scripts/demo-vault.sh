@@ -56,7 +56,8 @@ echo "==> seeding $staging/$stem/vault.db"
 seeded_world="$staging/world.json"
 python3 - "$world" "$seeded_world" <<'PY'
 import datetime, json, math, sys
-world = json.load(open(sys.argv[1]))
+with open(sys.argv[1], encoding="utf-8") as source:
+    world = json.load(source)
 today = datetime.date.today()
 days, workouts = [], []
 for back in range(35, -1, -1):
@@ -86,7 +87,8 @@ for back in range(35, -1, -1):
 days.append({"day": (today - datetime.timedelta(days=1)).isoformat(), "metric": "weight_kg", "value": 72.4})
 world["health_days"] = world.get("health_days", []) + days
 world["workouts"] = world.get("workouts", []) + workouts
-json.dump(world, open(sys.argv[2], "w"))
+with open(sys.argv[2], "w", encoding="utf-8") as target:
+    json.dump(world, target)
 PY
 (cd "$root" && cargo run -q -p centraid-demo --bin demo -- seed "$seeded_world" "$staging/$stem/vault.db" --today "$(date +%F)" --locker-seed "$demo_seed" >/dev/null)
 rm -f "$staging/$stem/vault.db-wal" "$staging/$stem/vault.db-shm"

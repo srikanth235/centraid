@@ -161,7 +161,7 @@ pub enum RpcResponse {
     Refused { refusal: Box<RefusalBody> },
 }
 
-/// `GET /v1/info`.
+/// `Info`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Info {
     pub gateway_id: GatewayId,
@@ -242,14 +242,14 @@ pub struct SecretBody {
     pub signature: Signature,
 }
 
-/// `POST /v1/nonce`'s answer: a nonce good for one pair request.
+/// `Nonce`'s answer: a nonce good for one pair request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NonceAnswer {
     pub nonce: Nonce,
     pub ttl_ms: i64,
 }
 
-/// `POST /v1/pair`. Every kind carries a nonce from `POST /v1/nonce` and the
+/// `Pair`. Every kind carries a nonce from `Nonce` and the
 /// BLAKE3 hash of the client-generated bearer token, signed into its preimage.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PairRequest {
@@ -269,7 +269,7 @@ pub struct PairRequest {
     pub read: Option<ReadBody>,
 }
 
-/// What `POST /v1/pair` answers: confirms the client-generated `token_hash`
+/// What `Pair` answers: confirms the client-generated `token_hash`
 /// was admitted at `epoch` without ever sending the raw bearer token over the
 /// wire during grant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -311,7 +311,7 @@ pub struct HeadView {
     pub signature: Signature,
 }
 
-/// `PUT /v1/v/{vault}/head`. The epoch is the token's, not sent.
+/// `SetHead`. The epoch is the token's, not sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetHead {
     pub name: Name,
@@ -362,7 +362,7 @@ pub struct HeldEntry {
     pub purge_after_ms: i64,
 }
 
-/// `POST /v1/v/{vault}/delete`: the names, and the vault key's signature
+/// `Delete`: the names, and the vault key's signature
 /// over them, the generation and the head the delete was computed against
 /// (E6, spec §4).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -377,7 +377,7 @@ pub struct DeleteRequest {
     pub signature: Signature,
 }
 
-/// `POST /v1/v/{vault}/check`: the vault key's signature over one name and the generation
+/// `Check`: the vault key's signature over one name and the generation
 /// (decision 34). The gateway hashes that stored object against its recorded digest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CheckRequest {
@@ -405,7 +405,7 @@ pub struct Checked {
     pub state: CheckState,
 }
 
-/// `POST /v1/v/{vault}/undo`: lift the holds of `names`, or of every hold
+/// `Undo`: lift the holds of `names`, or of every hold
 /// when `names` is null.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UndoRequest {

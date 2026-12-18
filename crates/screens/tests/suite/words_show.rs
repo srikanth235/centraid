@@ -79,6 +79,14 @@ fn a_failed_owner_check_keeps_the_words_hidden_and_says_so_with_a_way_to_try_aga
         phone.pending().as_slice(),
         [wire::effect::Kind::OwnerCheck(_)]
     ));
+    phone.shell.refuse_listing = Some(wire::SecretStore::Device);
+    answer_check(&mut phone, Checked::Succeeded);
+    let unavailable = phone.show();
+    assert_eq!(unavailable.phase, Phase::Ask as i32);
+    assert!(unavailable.words.is_empty());
+    assert!(unavailable.notice.contains("recovery key"));
+    phone.shell.refuse_listing = None;
+    phone.send_show(K::Primary(wire::WordsPrimary {}));
     answer_check(&mut phone, Checked::Succeeded);
     assert_eq!(phone.show().phase, Phase::Show as i32);
 }

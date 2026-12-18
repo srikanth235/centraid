@@ -6,30 +6,10 @@
 #   docker logs centraid-gateway          # the first pairing QR, at first start
 #   docker exec centraid-gateway centraid-gateway pair --data-dir /var/lib/centraid
 #
-# It runs `centraid-gateway` from `crates/gateway`. It serves HTTPS ITSELF
-# with the self-signed certificate it mints at first start, which a phone pins
-# from the pairing QR, so nothing terminates TLS in front of it and there is no
-# origin to configure. Its health check is the gateway's own `health` verb,
-# which trusts the certificate in the data directory.
-#
-# `--network host`, AND WHY. The pairing QR lists the addresses the gateway
-# can see, and Bonjour advertises on the network it is on. Behind Docker's
-# bridge both are the container's own: a QR naming 172.17.0.2 that no phone
-# can dial, and an advertisement that never leaves the host. On host
-# networking they are the machine's LAN addresses, which is what the phone
-# needs. Without host networking (`-p 8443:8443`, and `--no-mdns` on the
-# command) the gateway serves, but the QR it prints names addresses no phone
-# can reach, so pairing from it fails: host networking is the supported shape.
-#
-# State: mount a volume or a host path at `/var/lib/centraid`. It holds the
-# gateway's identity (`tls.key`, `tls.crt`, `gateway.id`), `state.db` and the
-# objects. A run without one LOSES THE IDENTITY every phone pinned when the
-# container is removed, and with it every pairing; there is no anonymous
-# `VOLUME` because an anonymous volume only makes that loss quieter.
-#
-# NOT distroless, as the sibling images are not: an operator debugging at 11pm
-# needs `docker exec` and a shell. Base images are digest-pinned, matching the
-# sibling Dockerfiles.
+# Host networking lets the phone reach the advertised LAN addresses. A
+# bridged container needs UDP (-p 8443:8443/udp) and reachable --announce
+# addresses. Keep the endpoint identity, catalog, journals and packs together
+# on persistent storage at /var/lib/centraid.
 
 FROM rust:1.94.1-slim-trixie@sha256:cf09adf8c3ebaba10779e5c23ff7fe4df4cccdab8a91f199b0c142c53fef3e1a AS build
 WORKDIR /src
@@ -88,16 +68,14 @@ FROM debian:trixie-slim@sha256:d7e12182ce18b85b93007c1dedf31f2d29e01ccf3182cc401
 ARG VERSION=1.0.0-alpha.0
 ARG REVISION=unknown
 LABEL org.opencontainers.image.title="centraid-gateway" \
-  org.opencontainers.image.description="The Centraid gateway, protocol 1: a blind store a phone backs its vault up to, directly (#1080)" \
+  org.opencontainers.image.description="The Centraid gateway stores sealed phone backups over authenticated iroh QUIC" \
   org.opencontainers.image.source="https://github.com/srikanth235/centraid" \
   org.opencontainers.image.url="https://github.com/srikanth235/centraid" \
   org.opencontainers.image.version="${VERSION}" \
   org.opencontainers.image.revision="${REVISION}" \
   org.opencontainers.image.licenses="SEE LICENSE IN REPOSITORY"
 
-# No CA bundle: the gateway dials nothing outward. Its one client call is
-# `health` dialling itself, trusting its own certificate by its bytes. UID and
-# GID 10001 match the sibling images, so a bind mount keeps its owner.
+# Keep the volume owner stable across upgrades.
 RUN groupadd --system --gid 10001 centraid \
   && useradd --system --uid 10001 --gid centraid --home-dir /var/lib/centraid --shell /usr/sbin/nologin centraid \
   && mkdir -p /var/lib/centraid \
@@ -111,12 +89,8 @@ COPY --from=build /out/centraid-gateway /usr/local/bin/centraid-gateway
 USER centraid
 WORKDIR /var/lib/centraid
 
-EXPOSE 8443
+EXPOSE 8443/udp
 
-# `health` dials the address `serve` recorded in the data directory — its own
-# loopback for a gateway bound to every interface — trusting the certificate
-# beside it, and prints `GET /v1/info`. It answers on an empty gateway, before
-# any phone has paired.
 HEALTHCHECK --interval=30s --timeout=10s --start-period=20s --retries=3 \
   CMD ["/usr/local/bin/centraid-gateway", "health", "--data-dir", "/var/lib/centraid"]
 

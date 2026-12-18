@@ -554,9 +554,9 @@ fn render_pending_call(call: &ActCall) -> String {
                 }
                 crate::ir::SlotValue::Enum(s) => s.clone(),
                 crate::ir::SlotValue::Bool(b) => b.to_string(),
-                crate::ir::SlotValue::Handle(h) => h.as_str(),
+                crate::ir::SlotValue::Handle(h) => h.token().into_owned(),
                 crate::ir::SlotValue::HandleList(list) => {
-                    let items: Vec<String> = list.iter().map(crate::ir::Handle::as_str).collect();
+                    let items: Vec<_> = list.iter().map(crate::ir::Handle::token).collect();
                     format!("[{}]", items.join(","))
                 }
                 crate::ir::SlotValue::Json(val) => truncate_chars(&val.to_string(), 48),

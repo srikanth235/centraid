@@ -17,9 +17,7 @@ pub struct Verdict {
 /// 40-hex commit SHA. A tag is mutable, so a tag pin hands the step to
 /// whoever can move the tag; Dependabot keeps the SHAs current.
 pub fn action_pins(root: &Path) -> Result<Verdict> {
-    let mut files = Vec::new();
-    collect_yaml(&root.join(".github"), &mut files)?;
-    files.sort();
+    let files = crate::rules::required_files(&root.join(".github"), &["yml", "yaml"], &[])?;
     let mut findings = Vec::new();
     for file in &files {
         let text = fs::read_to_string(file).with_context(|| format!("read {}", file.display()))?;
@@ -66,24 +64,6 @@ pub fn action_pins(root: &Path) -> Result<Verdict> {
         },
         findings,
     })
-}
-
-fn collect_yaml(dir: &Path, out: &mut Vec<std::path::PathBuf>) -> Result<()> {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return Ok(());
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            collect_yaml(&path, out)?;
-        } else if path
-            .extension()
-            .is_some_and(|end| end == "yml" || end == "yaml")
-        {
-            out.push(path);
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

@@ -300,7 +300,7 @@ pub fn stage(connection: &Connection, hash: &str, size: i64) -> Result<bool> {
             [hash_bytes.as_slice()],
             |row| row.get(0),
         )
-        .ok();
+        .optional()?;
     match held {
         Some(held) if held != size => Err(VaultError::InvalidInput {
             name: "size".to_owned(),

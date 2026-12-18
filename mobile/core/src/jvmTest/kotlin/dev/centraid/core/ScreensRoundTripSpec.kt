@@ -55,9 +55,9 @@ class ScreensRoundTripSpec : StringSpec({
         val core = openRealCore()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {
-            core.startReader()
             val screens = Screens(core, scope)
             screens.attach()
+            core.startReader()
             (screens.start() as CoreOutcome.Answered)
 
             val opened = pushSettings(screens)
@@ -72,9 +72,9 @@ class ScreensRoundTripSpec : StringSpec({
         val core = openRealCore()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {
-            core.startReader()
             val screens = Screens(core, scope)
             screens.attach()
+            core.startReader()
             screens.start()
             val root = pushSettings(screens)
 

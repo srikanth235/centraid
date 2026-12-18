@@ -126,7 +126,7 @@ impl CartridgeStore {
     /// Atomically records metadata for a newly written cartridge and prunes older snapshots.
     ///
     /// # Errors
-    /// Returns an I/O error if the metadata sidecar cannot be written or renamed.
+    /// Returns an I/O error if the metadata sidecar cannot be saved or stale snapshots cannot be pruned.
     pub fn record_saved(&self, key: &KvCartridgeKey, token_count: u32) -> std::io::Result<()> {
         fs::create_dir_all(&self.dir)?;
         let meta = CartridgeMeta {
@@ -143,8 +143,7 @@ impl CartridgeStore {
         let tmp = target.with_extension("meta.tmp");
         fs::write(&tmp, encoded)?;
         fs::rename(&tmp, &target)?;
-        self.prune_except(&Self::stem(key));
-        Ok(())
+        self.prune_except(&Self::stem(key))
     }
 
     /// Deletes the snapshot and sidecar for `key`, if present.
@@ -153,24 +152,26 @@ impl CartridgeStore {
         let _ = fs::remove_file(self.meta_path(key));
     }
 
-    /// Removes all cartridge and metadata files in `self.dir` whose stem differs from `keep_stem`.
-    pub fn prune_except(&self, keep_stem: &str) {
-        let Ok(entries) = fs::read_dir(&self.dir) else {
-            return;
-        };
-        let keep_cart = format!("{keep_stem}.{CARTRIDGE_EXT}");
-        let keep_meta = format!("{keep_stem}.{META_EXT}");
-        for entry in entries.flatten() {
-            let Ok(name) = entry.file_name().into_string() else {
+    fn prune_except(&self, keep_stem: &str) -> std::io::Result<()> {
+        for entry in fs::read_dir(&self.dir)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some((stem, extension)) = name.to_str().and_then(|name| name.split_once('.'))
+            else {
                 continue;
             };
-            if !name.starts_with("kv-") {
-                continue;
-            }
-            if name != keep_cart && name != keep_meta {
-                let _ = fs::remove_file(entry.path());
+            if stem != keep_stem
+                && matches!(extension, CARTRIDGE_EXT | META_EXT)
+                && stem.strip_prefix("kv-").is_some_and(|hash| {
+                    hash.len() == 32 && hash.bytes().all(|b| b.is_ascii_hexdigit())
+                })
+                && let Err(error) = fs::remove_file(entry.path())
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err(error);
             }
         }
+        Ok(())
     }
 }
 
@@ -206,7 +207,10 @@ mod tests {
 
         let path = store.prepare_write(&k1).expect("prepare");
         fs::write(&path, b"kv-snapshot-bytes").expect("write");
+        let unrelated = store.dir().join("kv-other.kvcart");
+        fs::write(&unrelated, b"unrelated").expect("fixture");
         store.record_saved(&k1, 180).expect("record");
+        assert!(unrelated.exists());
 
         assert_eq!(store.lookup(&k1), Some(path.clone()));
 

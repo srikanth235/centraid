@@ -688,48 +688,30 @@ impl Vault {
 
         let limit = page.limit.min(MAX_PAGE_ROWS);
         let direction = if page.descending { "DESC" } else { "ASC" };
+        let clauses = served_clauses(page)?;
+        let sort = crate::log::quoted(&page.sort_column);
+        let pk = crate::log::quoted(&page.pk_column);
         let mut binds = page.binds.clone();
-        let mut clauses = served_clauses(page)?;
-        if let Some((sort_key, pk)) = &page.after {
-            // A TUPLE COMPARISON on the two order columns. A `>` on the sort
-            // column alone would skip every row that ties with the cursor's
-            // sort value, and ties are the normal case for a date.
+        let mut seek = None;
+        let mut tail = None;
+        if let Some((sort_key, pk_key)) = &page.after {
             let comparison = if page.descending { "<" } else { ">" };
-            clauses.push(format!(
-                "({}, {}) {comparison} (?, ?)",
-                crate::log::quoted(&page.sort_column),
-                crate::log::quoted(&page.pk_column)
-            ));
-            let sort_bind = if is_instant_column(&page.from, &page.sort_column)
-                && let Some(ms) = crate::clock::parse_iso_ms(sort_key)
-            {
-                Value::Integer(ms)
-            } else if crate::id::is_id_column(&page.from, &page.sort_column)
-                && let Some(bytes) = crate::id::try_parse_id_bytes(sort_key)
-            {
-                Value::Blob(bytes.to_vec())
-            } else if crate::id::is_label_id_column(&page.from, &page.sort_column) {
-                Value::Blob(crate::id::parse_label_id_bytes(sort_key)?)
+            // SQL row comparisons cannot cross NULL. Seek the rest of this
+            // group first, then the other group only if the page reaches it.
+            if sort_key.is_empty() {
+                seek = Some(format!("{sort} IS NULL AND {pk} {comparison} ?"));
+                if !page.descending {
+                    tail = Some(format!("{sort} IS NOT NULL"));
+                }
             } else {
-                Value::Text(sort_key.clone())
-            };
-            let pk_bind = if crate::id::is_id_column(&page.from, &page.pk_column)
-                && let Some(bytes) = crate::id::try_parse_id_bytes(pk)
-            {
-                Value::Blob(bytes.to_vec())
-            } else if crate::id::is_label_id_column(&page.from, &page.pk_column) {
-                Value::Blob(crate::id::parse_label_id_bytes(pk)?)
-            } else {
-                Value::Text(pk.clone())
-            };
-            binds.push(sort_bind);
-            binds.push(pk_bind);
+                seek = Some(format!("({sort}, {pk}) {comparison} (?, ?)"));
+                binds.push(cursor_bind(&page.from, &page.sort_column, sort_key)?);
+                if page.descending {
+                    tail = Some(format!("{sort} IS NULL"));
+                }
+            }
+            binds.push(cursor_bind(&page.from, &page.pk_column, pk_key)?);
         }
-        let predicate = if clauses.is_empty() {
-            String::new()
-        } else {
-            format!(" WHERE {}", clauses.join(" AND "))
-        };
         let projection = page
             .select
             .iter()
@@ -772,17 +754,31 @@ impl Vault {
         } else {
             String::new()
         };
-        let sql = format!(
-            "SELECT {projection}{thumbnail}{document_size} FROM {from}{predicate} \
-             ORDER BY {sort} {direction}, {pk} {direction} LIMIT {probe}",
-            from = crate::log::quoted(&page.from),
-            sort = crate::log::quoted(&page.sort_column),
-            pk = crate::log::quoted(&page.pk_column),
-            probe = limit + 1,
-        );
-
+        let from = crate::log::quoted(&page.from);
+        let read = |boundary: Option<&str>, binds: &[Value], take: usize| {
+            let predicates = clauses
+                .iter()
+                .map(String::as_str)
+                .chain(boundary)
+                .collect::<Vec<_>>();
+            let predicate = if predicates.is_empty() {
+                String::new()
+            } else {
+                format!(" WHERE {}", predicates.join(" AND "))
+            };
+            let sql = format!(
+                "SELECT {projection}{thumbnail}{document_size} FROM {from}{predicate} \
+                 ORDER BY {sort} {direction}, {pk} {direction} LIMIT {take}"
+            );
+            self.run_select_limited(&page.from, &sql, binds, take)
+        };
         let probe = usize::try_from(limit + 1).unwrap_or(usize::MAX);
-        let mut rows = self.run_select_limited(&page.from, &sql, &binds, probe)?;
+        let mut rows = read(seek.as_deref(), &binds, probe)?;
+        if rows.len() < probe
+            && let Some(tail) = tail
+        {
+            rows.extend(read(Some(&tail), &page.binds, probe - rows.len())?);
+        }
         let filled = i64::try_from(rows.len()).unwrap_or(i64::MAX) > limit;
         rows.truncate(usize::try_from(limit).unwrap_or(0));
         if page.held_thumbnail {
@@ -1007,19 +1003,36 @@ fn text_of(row: &RowImage, column: &str) -> Option<String> {
     }
 }
 
-/// One cell as cursor text.
-///
-/// A cursor is text whatever the column's storage class, because it is an opaque
-/// token a caller hands back. The comparison is then text against text, which
-/// is why the sort column must be one whose lexical order is its real order —
-/// an ISO timestamp, an id. That is a constraint on the query's author and not
-/// something this function can check.
+// PageCursor reserves the empty sort key for SQL NULL. Escape literal
+// empty text and the escape itself so both round-trip.
+const CURSOR_ESCAPE: char = '\u{1f}';
+
 fn cursor_text(row: &RowImage, column: &str) -> String {
     match row.get(column) {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::Text(text)) if text.is_empty() || text.starts_with(CURSOR_ESCAPE) => {
+            format!("{CURSOR_ESCAPE}{text}")
+        }
         Some(Value::Text(text)) => text.clone(),
         Some(Value::Integer(int)) => int.to_string(),
         Some(other) => other.to_wire_json(),
-        None => String::new(),
+    }
+}
+
+fn cursor_bind(table: &str, column: &str, text: &str) -> Result<Value> {
+    let key = text.strip_prefix(CURSOR_ESCAPE).unwrap_or(text);
+    if is_instant_column(table, column)
+        && let Some(ms) = crate::clock::parse_iso_ms(key)
+    {
+        Ok(Value::Integer(ms))
+    } else if crate::id::is_id_column(table, column)
+        && let Some(bytes) = crate::id::try_parse_id_bytes(key)
+    {
+        Ok(Value::Blob(bytes.to_vec()))
+    } else if crate::id::is_label_id_column(table, column) {
+        Ok(Value::Blob(crate::id::parse_label_id_bytes(key)?))
+    } else {
+        Ok(Value::Text(key.to_owned()))
     }
 }
 
@@ -1500,6 +1513,63 @@ mod keyset_tests {
             "a full page that ends the rows has no cursor"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn nullable_sort_walks_null_ties_and_empty_text_in_both_directions() -> Result<()> {
+        let dir = tempfile::tempdir().expect("directory");
+        let vault = founded(dir.path());
+        let now = vault.clock().now_text();
+        let names = [
+            None,
+            None,
+            None,
+            Some(""),
+            Some("\u{1f}"),
+            Some("null"),
+            Some("null"),
+        ];
+        let ids: Vec<_> = (1..=names.len() as u64)
+            .map(crate::test_ids::uuid)
+            .collect();
+        vault.commit(|tx| {
+            for (id, name) in ids.iter().zip(names) {
+                tx.insert_entity(id, crate::model::Kind::Person, "Person", &now)?;
+                tx.connection().execute(
+                    "INSERT INTO person(id, role, nickname) VALUES (?1, 'fixture', ?2)",
+                    rusqlite::params![crate::id::parse_id_bytes(id)?, name],
+                )?;
+            }
+            Ok(())
+        })?;
+        for descending in [false, true] {
+            let mut expected = ids.clone();
+            if descending {
+                expected.reverse();
+            }
+            for limit in [1, 2, 4] {
+                let mut query = KeysetPage {
+                    descending,
+                    limit,
+                    predicate: Some("role = ?".to_owned()),
+                    binds: vec![Value::Text("fixture".to_owned())],
+                    ..page("person", &["id", "nickname"], "nickname", "id")
+                };
+                for (index, chunk) in expected.chunks(limit as usize).enumerate() {
+                    let answer = vault.keyset_page(&query)?;
+                    let found: Vec<_> = answer
+                        .rows
+                        .iter()
+                        .filter_map(|row| text_of(row, "id"))
+                        .collect();
+                    assert_eq!(found, chunk);
+                    let more = (index + 1) * (limit as usize) < expected.len();
+                    assert_eq!(answer.next.is_some(), more);
+                    query.after = answer.next;
+                }
+            }
+        }
+        Ok(())
     }
 
     #[test]

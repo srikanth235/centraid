@@ -112,6 +112,7 @@ struct LaunchOverlay: View {
         .onChange(of: launch.screenReady) { _, ready in if ready { glide() } }
         .task {
             try? await Task.sleep(for: .seconds(6))
+            guard !Task.isCancelled else { return }
             glide()
         }
     }

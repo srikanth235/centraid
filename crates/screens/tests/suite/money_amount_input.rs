@@ -167,3 +167,33 @@ fn malformed_edits_block_save_until_that_field_is_corrected() {
         );
     }
 }
+
+#[test]
+fn removing_a_split_preserves_the_surviving_fields_and_never_reuses_a_selector() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    let handle = phone(dir.path(), "money-split-selectors");
+    command(
+        &handle,
+        "account.add",
+        json!({"title": "Cash", "type": "checking", "currency": "USD"}),
+        "cash",
+    );
+    let id = open(&handle, "money/new", false).instance;
+    tap(&handle, id, "repeat/splits/add");
+    tap(&handle, id, "repeat/splits/add");
+    change_text(&handle, id, "field/split_amt_1", "1x2");
+    let after = text(&first(tap(&handle, id, "split/0/remove")));
+    assert!(after.contains("split/1/remove") && after.contains("split_cat_1"));
+    assert!(after.contains("split_amt_1") && after.contains("correctly grouped digits"));
+    let added = text(&first(tap(&handle, id, "repeat/splits/add")));
+    assert!(!added.contains("split/0/remove"));
+    assert!(added.contains("split/2/remove") && added.contains("split_amt_2"));
+    let fixed = first(super::room_support::change_text_seq(
+        &handle,
+        id,
+        "field/split_amt_1",
+        2,
+        "12",
+    ));
+    assert!(!text(&fixed).contains("correctly grouped digits"));
+}

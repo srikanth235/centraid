@@ -781,6 +781,43 @@ fn cross_device_photo_matches_by_blob_and_fallback_taken_dims_without_duplicatin
 }
 
 #[test]
+fn cross_device_photo_fallback_refuses_a_burst_with_the_same_dimensions() {
+    let w = world("dpf_burst");
+    let dimensions = json!({ "width": 4032, "height": 3024 });
+    roll(
+        &w,
+        None,
+        true,
+        vec![
+            shot("A1", "frame-one", dimensions.clone()),
+            shot("A2", "frame-two", dimensions.clone()),
+        ],
+    );
+    let mut edited = shot("B1", "edited", dimensions);
+    edited
+        .as_object_mut()
+        .expect("a record")
+        .remove("fixture_bytes");
+    edited["device_id"] = json!("phone-b");
+    w.vault()
+        .blobs()
+        .expect("store")
+        .put(b"edited")
+        .expect("put edited");
+    let tally = w.ok(
+        "follow.camera_roll",
+        json!({
+            "origin": { "ref": "camera-roll", "label": "Camera roll", "device_id": "phone-b" },
+            "records": [edited],
+            "complete": true,
+        }),
+    );
+    assert_eq!(tally["matched"], json!(0));
+    assert_eq!(tally["added"], json!(1));
+    assert_eq!(w.one::<i64>("SELECT COUNT(*) FROM photo", &[]), 3);
+}
+
+#[test]
 fn follow_files_sniffs_media_type_and_preserves_original_name() {
     let w = world("dpf_files_sniff");
     let folder_id = folder(&w, "Inbox");

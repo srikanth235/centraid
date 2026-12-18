@@ -814,17 +814,15 @@ fn albums_items(value: &Json) -> BTreeMap<String, Json> {
         .collect()
 }
 
+pub(super) const ALBUM_BY_NAME: &str = "SELECT e.id
+     FROM entity e INDEXED BY entity_by_title_nocase CROSS JOIN grouping c ON c.id = e.id
+    WHERE e.kind = 'album' AND e.deleted_at IS NULL AND e.title = ?1 COLLATE NOCASE
+    ORDER BY e.created_at, e.id LIMIT 1";
+
 fn ensure_album(ctx: &CommandCtx<'_, '_>, title: &str) -> Result<String> {
     if let Some(existing) = ctx
         .connection()
-        .query_row(
-            "SELECT c.id
-               FROM grouping c JOIN entity e ON e.id = c.id
-              WHERE c.kind = 'album' AND e.title = ?1 COLLATE NOCASE AND e.deleted_at IS NULL
-              ORDER BY e.created_at, e.id LIMIT 1",
-            [title],
-            |row| crate::id::get_id(row, 0),
-        )
+        .query_row(ALBUM_BY_NAME, [title], |row| crate::id::get_id(row, 0))
         .optional()?
     {
         return Ok(existing);
@@ -863,8 +861,9 @@ fn set_album_member(
             "DELETE FROM edge
               WHERE rel = 'contains' AND to_id = ?1
                 AND from_id IN (
-                    SELECT c.id FROM grouping c JOIN entity e ON e.id = c.id
-                     WHERE c.kind = 'album' AND e.title = ?2 COLLATE NOCASE AND e.deleted_at IS NULL
+                    SELECT e.id FROM entity e INDEXED BY entity_by_title_nocase
+                     CROSS JOIN grouping c ON c.id = e.id
+                     WHERE e.kind = 'album' AND e.title = ?2 COLLATE NOCASE AND e.deleted_at IS NULL
                 )",
             rusqlite::params![photo_bytes, title],
         )?;

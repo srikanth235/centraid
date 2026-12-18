@@ -946,6 +946,94 @@ pub(crate) fn tombstone_sources_for_entity(
     Ok(())
 }
 
+const MATCH_PERSON: &str = "SELECT e.id FROM entity e INDEXED BY entity_by_title_nocase
+    WHERE e.kind = 'person' AND e.deleted_at IS NULL
+      AND e.title = ?1 COLLATE NOCASE
+      AND e.id IS NOT (SELECT self_id FROM vault)
+      AND EXISTS (SELECT 1 FROM source s WHERE s.entity_id = e.id
+                  AND s.origin_id = ?2 AND s.device_id <> ?3)
+      AND NOT EXISTS (SELECT 1 FROM source s WHERE s.entity_id = e.id
+                      AND s.origin_id = ?2 AND s.device_id = ?3)";
+
+const MATCH_PHOTO: &str = "SELECT e.id
+     FROM entity e
+     JOIN photo p INDEXED BY photo_by_taken_dims ON p.id = e.id
+    WHERE p.taken_at = ?1 AND p.width = ?2 AND p.height = ?3
+      AND e.kind = 'photo' AND e.deleted_at IS NULL
+      AND e.id IS NOT (SELECT self_id FROM vault)
+      AND EXISTS (SELECT 1 FROM source s WHERE s.entity_id = e.id
+                  AND s.origin_id = ?4 AND s.device_id <> ?5)
+      AND NOT EXISTS (
+          SELECT 1 FROM source s2
+           WHERE s2.entity_id = e.id
+             AND s2.origin_id = ?4
+             AND s2.device_id = ?5
+      )
+    LIMIT 2";
+
+const MATCH_TOMBSTONE: &str = "SELECT s.id
+     FROM source_fingerprint sf INDEXED BY source_fingerprint_by_fp
+     JOIN source s ON s.id = sf.source_id
+    WHERE sf.fingerprint = ?1
+      AND s.origin_id = ?2
+      AND s.entity_id IS NULL
+      AND s.device_id IS NOT NULL
+      AND s.device_id IS NOT ?3
+    LIMIT 2";
+
+fn live_match_sql(map: &SystemMap) -> String {
+    let host = map.kind.host();
+    let mut clauses = Vec::new();
+    for (offset, key) in map.match_on.iter().enumerate() {
+        let at = offset + 3;
+        clauses.push(match key {
+            Match::Title => format!("e.title = ?{at} COLLATE NOCASE"),
+            Match::Column(name) => format!("k.{} IS ?{at}", crate::log::quoted(name)),
+            Match::Minute(name) => {
+                if is_instant_column(host, name) {
+                    format!(
+                        "(k.{} / 60000) IS (?{at} / 60000)",
+                        crate::log::quoted(name)
+                    )
+                } else {
+                    format!(
+                        "substr(k.{}, 1, 16) IS substr(?{at}, 1, 16)",
+                        crate::log::quoted(name)
+                    )
+                }
+            }
+            Match::Second(name) => {
+                if is_instant_column(host, name) {
+                    format!("(k.{} / 1000) IS (?{at} / 1000)", crate::log::quoted(name))
+                } else {
+                    format!(
+                        "substr(k.{}, 1, 19) IS substr(?{at}, 1, 19)",
+                        crate::log::quoted(name)
+                    )
+                }
+            }
+        });
+    }
+    // Without statistics SQLite can walk the entire live kind before testing the match key.
+    let table = crate::log::quoted(host);
+    let from = match map.match_on {
+        [Match::Title] => format!("entity e INDEXED BY entity_by_title_nocase JOIN {table} k"),
+        [Match::Column("blob")] => format!("{table} k CROSS JOIN entity e"),
+        _ => format!("entity e JOIN {table} k"),
+    };
+    format!(
+        "SELECT e.id FROM {from} ON k.id = e.id
+          WHERE e.kind = ?1 AND e.deleted_at IS NULL
+            AND NOT EXISTS (SELECT 1 FROM source s WHERE s.entity_id = e.id
+                              AND s.origin_id IN (SELECT id FROM origin WHERE retired_at IS NULL)
+                              AND (?2 IS NULL OR s.device_id IS NULL OR s.device_id = ?2))
+            AND e.id IS NOT (SELECT self_id FROM vault)
+            AND {}
+          LIMIT 2",
+        clauses.join(" AND ")
+    )
+}
+
 /// Conservative cross-device matching for an unseen record:
 /// - Never matches when the incoming batch itself has bilateral ambiguity.
 /// - For `Kind::Person`: never auto-merges into hand-created people or on bare name alone;
@@ -981,51 +1069,32 @@ fn match_existing(
             return Ok(None);
         }
         let origin_bytes = crate::id::parse_id_bytes(&origin.id)?;
-        // Only candidates that were followed by this SAME origin on a DIFFERENT device (replacement phone).
-        let candidates: Vec<String> = connection
-            .prepare(
-                "SELECT DISTINCT e.id FROM entity e
-                   JOIN source s ON s.entity_id = e.id
-                  WHERE e.kind = 'person' AND e.deleted_at IS NULL
-                    AND e.title = ?1 COLLATE NOCASE
-                    AND s.origin_id = ?2
-                    AND s.device_id IS NOT NULL AND s.device_id <> ?3
-                    AND NOT EXISTS (
-                        SELECT 1 FROM source s2
-                         WHERE s2.entity_id = e.id
-                           AND s2.origin_id = ?2
-                           AND s2.device_id = ?3
-                    )
-                  ORDER BY e.created_at, e.id",
-            )?
-            .query_map(
-                rusqlite::params![title, origin_bytes.as_slice(), device_id],
-                |row| crate::id::get_id(row, 0),
-            )?
-            .collect::<rusqlite::Result<_>>()?;
-        let mut matched = Vec::new();
+        let mut people = connection.prepare_cached(MATCH_PERSON)?;
+        let candidates = people.query_map(
+            rusqlite::params![title, origin_bytes.as_slice(), device_id],
+            |row| crate::id::get_id(row, 0),
+        )?;
+        let mut points = connection
+            .prepare_cached("SELECT kind, value FROM contact_point WHERE person_id = ?1")?;
+        let mut matched = None;
         for id in candidates {
-            if entity::is_self(connection, &id)? {
-                continue;
-            }
+            let id = id?;
             let id_bytes = crate::id::parse_id_bytes(&id)?;
-            let mut pt_stmt = connection
-                .prepare_cached("SELECT kind, value FROM contact_point WHERE person_id = ?1")?;
-            let has_shared_point = pt_stmt
-                .query_map([id_bytes.as_slice()], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-                })?
-                .filter_map(std::result::Result::ok)
-                .filter_map(|(k, v)| normalize_contact_point(&k, &v))
-                .any(|norm| incoming_points.contains(&norm));
-            if has_shared_point {
-                matched.push(id);
+            let mut rows = points.query([id_bytes.as_slice()])?;
+            while let Some(row) = rows.next()? {
+                if normalize_contact_point(&row.get::<_, String>(0)?, &row.get::<_, String>(1)?)
+                    .is_some_and(|point| incoming_points.contains(&point))
+                {
+                    if matched.replace(id).is_some() {
+                        return Ok(None);
+                    }
+                    break;
+                }
             }
         }
-        return Ok((matched.len() == 1).then(|| matched.remove(0)));
+        return Ok(matched);
     }
     let host = map.kind.host();
-    let mut clauses = Vec::new();
     let mut values: Vec<rusqlite::types::Value> = vec![
         map.kind.as_str().to_owned().into(),
         record.device_id.clone().into(),
@@ -1038,65 +1107,22 @@ fn match_existing(
             }
         };
         values.push(value);
-        let at = values.len();
-        clauses.push(match key {
-            Match::Title => format!("e.title = ?{at} COLLATE NOCASE"),
-            Match::Column(name) => format!("k.{} IS ?{at}", crate::log::quoted(name)),
-            Match::Minute(name) => {
-                if is_instant_column(host, name) {
-                    format!(
-                        "(k.{} / 60000) IS (?{at} / 60000)",
-                        crate::log::quoted(name)
-                    )
-                } else {
-                    format!(
-                        "substr(k.{}, 1, 16) IS substr(?{at}, 1, 16)",
-                        crate::log::quoted(name)
-                    )
-                }
-            }
-            Match::Second(name) => {
-                if is_instant_column(host, name) {
-                    format!("(k.{} / 1000) IS (?{at} / 1000)", crate::log::quoted(name))
-                } else {
-                    format!(
-                        "substr(k.{}, 1, 19) IS substr(?{at}, 1, 19)",
-                        crate::log::quoted(name)
-                    )
-                }
-            }
-        });
     }
-    let sql = format!(
-        "SELECT e.id FROM entity e JOIN {} k ON k.id = e.id
-          WHERE e.kind = ?1 AND e.deleted_at IS NULL
-            AND NOT EXISTS (SELECT 1 FROM source s WHERE s.entity_id = e.id
-                              AND s.origin_id IN (SELECT id FROM origin WHERE retired_at IS NULL)
-                              AND (?2 IS NULL OR s.device_id IS NULL OR s.device_id = ?2))
-            AND {}
-          ORDER BY e.created_at, e.id",
-        crate::log::quoted(host),
-        clauses.join(" AND ")
-    );
-    let candidates = connection
-        .prepare(&sql)?
+    let sql = live_match_sql(map);
+    let mut candidates = connection
+        .prepare_cached(&sql)?
         .query_map(rusqlite::params_from_iter(values), |row| {
             crate::id::get_id(row, 0)
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut eligible = Vec::new();
-    for id in candidates {
-        if !entity::is_self(connection, &id)? {
-            eligible.push(id);
-        }
-    }
-    if eligible.len() == 1 {
-        return Ok(Some(eligible.remove(0)));
+    match candidates.len() {
+        0 => {}
+        1 => return Ok(candidates.pop()),
+        _ => return Ok(None),
     }
     // Cross-device fallback for edited photos whose blob hash changed: match unique live
     // same-origin photo from a prior device sharing exact taken_at + width + height.
     if map.kind == crate::model::Kind::Photo
-        && eligible.is_empty()
         && let Some(device_id) = record.device_id.as_deref()
         && let Some(taken_raw) = record.fields.get("taken_at").filter(|v| !v.is_null())
         && let Some(width) = record.fields.get("width").and_then(Json::as_i64)
@@ -1104,36 +1130,18 @@ fn match_existing(
     {
         let taken_sql = to_sql_for("photo", "taken_at", taken_raw);
         let origin_bytes = crate::id::parse_id_bytes(&origin.id)?;
-        let candidates: Vec<String> = connection
-            .prepare_cached(
-                "SELECT DISTINCT e.id
-                   FROM entity e
-                   JOIN photo p INDEXED BY photo_by_taken_dims ON p.id = e.id
-                   JOIN source s ON s.entity_id = e.id
-                  WHERE p.taken_at = ?1 AND p.width = ?2 AND p.height = ?3
-                    AND e.kind = 'photo' AND e.deleted_at IS NULL
-                    AND s.origin_id = ?4
-                    AND s.device_id IS NOT NULL AND s.device_id <> ?5
-                    AND NOT EXISTS (
-                        SELECT 1 FROM source s2
-                         WHERE s2.entity_id = e.id
-                           AND s2.origin_id = ?4
-                           AND s2.device_id = ?5
-                    )
-                  ORDER BY e.created_at, e.id",
-            )?
+        let mut candidates: Vec<String> = connection
+            .prepare_cached(MATCH_PHOTO)?
             .query_map(
                 rusqlite::params![taken_sql, width, height, origin_bytes.as_slice(), device_id],
                 |row| crate::id::get_id(row, 0),
             )?
             .collect::<rusqlite::Result<_>>()?;
-        let mut fallback = Vec::new();
-        for id in candidates {
-            if !entity::is_self(connection, &id)? {
-                fallback.push(id);
-            }
-        }
-        return Ok((fallback.len() == 1).then(|| fallback.remove(0)));
+        return Ok(if candidates.len() == 1 {
+            candidates.pop()
+        } else {
+            None
+        });
     }
     Ok(None)
 }
@@ -1155,28 +1163,36 @@ fn match_tombstone(
     if fps.is_empty() {
         return Ok(None);
     }
-    let origin_id_bytes = crate::id::parse_id_bytes(&origin.id)?;
-    let mut matched = BTreeSet::new();
-    let mut stmt = connection.prepare_cached(
-        "SELECT s.id
-           FROM source_fingerprint sf INDEXED BY source_fingerprint_by_fp
-           JOIN source s ON s.id = sf.source_id
-          WHERE sf.fingerprint = ?1
-            AND s.origin_id = ?2
-            AND s.entity_id IS NULL
-            AND s.device_id IS NOT NULL
-            AND s.device_id IS NOT ?3",
-    )?;
-    for fp in &fps {
-        let rows = stmt
-            .query_map(
-                rusqlite::params![fp.as_slice(), origin_id_bytes.as_slice(), record.device_id],
-                |row| crate::id::get_id(row, 0),
-            )?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        matched.extend(rows);
+    unique_tombstone(
+        connection,
+        &fps,
+        crate::id::parse_id_bytes(&origin.id)?,
+        record.device_id.as_deref(),
+    )
+}
+
+fn unique_tombstone(
+    connection: &Connection,
+    fps: &[[u8; 32]],
+    origin: [u8; 16],
+    device: Option<&str>,
+) -> Result<Option<String>> {
+    let mut matched = None;
+    let mut stmt = connection.prepare_cached(MATCH_TOMBSTONE)?;
+    for fp in fps {
+        let rows = stmt.query_map(
+            rusqlite::params![fp.as_slice(), origin.as_slice(), device],
+            |row| crate::id::get_id(row, 0),
+        )?;
+        for row in rows {
+            let id = row?;
+            if matched.as_ref().is_some_and(|prior| prior != &id) {
+                return Ok(None);
+            }
+            matched = Some(id);
+        }
     }
-    Ok((matched.len() == 1).then(|| matched.into_iter().next().unwrap()))
+    Ok(matched)
 }
 
 /// Whether the member changed any field the source last stated of a row.
@@ -1193,8 +1209,7 @@ fn edited(connection: &Connection, map: &SystemMap, id: &str, stated: &Json) -> 
 /// last changed (it was made, re-pointed or re-stated), and the only readers that need more are
 /// a statement's: Money's "last import" is the newest line a statement spoke of, so an import of
 /// the same statement again still dates it. A phone store's pass is not an event anyone reads, so
-/// an unchanged record there writes nothing (`match_tombstone` only orders by it, with the id
-/// breaking ties).
+/// an unchanged record there writes nothing.
 fn spoke_of(ctx: &CommandCtx<'_, '_>, map: &SystemMap, source_id: &str) -> Result<()> {
     if map.system == "statement" {
         let source_id_bytes = crate::id::parse_id_bytes(source_id)?;
@@ -1842,4 +1857,93 @@ pub fn apply_input_with_home(
         output["updated_ids"] = serde_json::json!(tally.updated_ids);
     }
     Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Kind;
+
+    #[test]
+    fn replacement_matches_seek_their_keys_before_statistics_exist() -> Result<()> {
+        let directory = tempfile::tempdir().expect("a directory");
+        let vault = crate::Vault::create(directory.path().join("vault.db"))?;
+        let check = |sql: &str, key: &str| -> Result<()> {
+            let plan = vault.explain_query_plan(sql, &[])?.join("\n");
+            assert!(plan.contains(key), "{sql}\n{plan}");
+            Ok(())
+        };
+        check(crate::commands::person::RELATIVE_BY_NAME, "title=?")?;
+        check(crate::commands::photo::ALBUM_BY_NAME, "title=?")?;
+        check(MATCH_PERSON, "title=?")?;
+        check(MATCH_PHOTO, "taken_at=? AND width=? AND height=?")?;
+        check(MATCH_TOMBSTONE, "fingerprint=?")?;
+        for map in super::super::SYSTEMS {
+            if map.kind == Kind::Person {
+                continue;
+            }
+            let key = match map.match_on {
+                [Match::Title] => "title=?",
+                [Match::Column("blob")] => "blob=?",
+                [Match::Title, Match::Column("starts")] => "starts=?",
+                _ => continue,
+            };
+            check(&live_match_sql(map), key)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn tombstones_count_distinct_eligible_sources_and_stop_at_two() -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(crate::migrations::BASELINE_SQL)?;
+        db.execute_batch(
+            "INSERT INTO origin(id,system,ref,label,device_id,created_at)
+             VALUES (zeroblob(16),'contacts','fixture','fixture','old',1);
+             WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<1000)
+             INSERT INTO source(id,origin_id,system,external_id,device_id,seen_at)
+             SELECT CAST(printf('%016d', x) AS BLOB),zeroblob(16),'contacts',x,'new',0 FROM n;
+             INSERT INTO source_fingerprint SELECT id,zeroblob(32) FROM source;",
+        )?;
+        let find = |fps: &[[u8; 32]]| unique_tombstone(&db, fps, [0; 16], Some("new"));
+        assert_eq!(find(&[[0; 32]])?, None);
+        db.execute(
+            "UPDATE source SET device_id='old' WHERE external_id='1000'",
+            [],
+        )?;
+        db.execute(
+            "INSERT INTO source_fingerprint SELECT id,?1 FROM source WHERE external_id='1000'",
+            [[1_u8; 32]],
+        )?;
+        let one = find(&[[0; 32]])?;
+        assert!(one.is_some());
+        assert_eq!(find(&[[0; 32], [1; 32]])?, one);
+        db.execute(
+            "UPDATE source SET device_id='old' WHERE external_id='1'",
+            [],
+        )?;
+        db.execute(
+            "INSERT INTO source_fingerprint SELECT id,?1 FROM source WHERE external_id='1'",
+            [[2_u8; 32]],
+        )?;
+        assert_eq!(find(&[[1; 32], [2; 32]])?, None);
+
+        let measure = || -> Result<i32> {
+            let mut stmt = db.prepare(MATCH_TOMBSTONE)?;
+            let mut rows = stmt.query(rusqlite::params![[0_u8; 32], [0_u8; 16], "new"])?;
+            assert!(rows.next()?.is_some());
+            assert!(rows.next()?.is_some());
+            assert!(rows.next()?.is_none());
+            drop(rows);
+            Ok(stmt.get_status(rusqlite::StatementStatus::VmStep))
+        };
+        db.execute(
+            "UPDATE source SET device_id='old' WHERE id <= CAST('0000000000000010' AS BLOB)",
+            [],
+        )?;
+        let few = measure()?;
+        db.execute("UPDATE source SET device_id='old'", [])?;
+        assert_eq!(measure()?, few);
+        Ok(())
+    }
 }

@@ -38,7 +38,7 @@ import kotlinx.coroutines.withContext
 internal val LocalContentImageCacheScope = compositionLocalOf { "" }
 
 @Composable
-public fun ContentImage(path: String, fit: Boolean = false, maxDimension: Int = 2048) {
+public fun ContentImage(path: String, modifier: Modifier = Modifier, fit: Boolean = false, maxDimension: Int = 2048) {
     val scope = LocalContentImageCacheScope.current
     val bitmap = key(scope, path, maxDimension) {
         produceState<ImageBitmap?>(initialValue = null) {
@@ -58,7 +58,7 @@ public fun ContentImage(path: String, fit: Boolean = false, maxDimension: Int = 
             // reads ("19 photographs"); four unlabelled images announced one by
             // one would be four rows of nothing.
             contentDescription = null, // decorative
-            modifier = Modifier.fillMaxSize(),
+            modifier = modifier.fillMaxSize(),
             // CROP AND FILL, never fit. A mosaic cell is a fixed rectangle and
             // a fitted photograph would letterbox inside it — four cells with
             // four different grounds read as a broken grid.

@@ -2,29 +2,29 @@
 
 The whole-vault backup and recovery plane for one phone vault and one blind gateway. The [owner rulings in #1243](https://github.com/srikanth235/centraid/issues/1243) supersede #1212 and draft #1242. This is a clean pre-v0 format break: CSB5 objects, Root v7, CBS3 phone state and CGW5 gateway state, with no earlier-format reader or migration path. The vault founding schema and schema digest stay unchanged.
 
-The [backup skill](../../.claude/skills/backup/SKILL.md) holds the enduring product, phone, gateway and screen rules. The structural proofs and required gates are listed in [tests.md](tests.md).
+The [backup skill](../../.agents/skills/backup/SKILL.md) holds the enduring product, phone, gateway and screen rules. The structural proofs and required gates are listed in [tests.md](tests.md).
 
 Gateway protocol 3 retains the public runtime incarnation and adds an authenticated per-vault catalog proof. The durable catalog identity, write sequence and hash history survive ordinary restarts. The phone validates its prior proof before writing and retains confirmations only when that history agrees. Catalog rollback, rebuild, recreation, observed damage or uncertain history withdraws proof. Runtime incarnations still fence in-flight acknowledgements. The catalog response proves the phone's previously saved identity, sequence and chain hash against at most 65 retained versions. An unknown or older history withdraws confirmation. Committed object stores and lifts, head changes, delete/undo and writer changes advance that chain inside their SQLite transaction. Duplicate bundles do not advance it. A lost reply is retried idempotently; proof is refreshed after acknowledgement before receipts are committed. The phone rejects an observation if another connection changed its saved proof during the request. Rebuild and observed damage rotate the affected identity, including when rebuilding an existing catalog. A recreated catalog starts from a newly minted database origin. Protocol 3 requires both peers to be updated; pre-v0 founding schemas carry these fields and have no released upgrade compatibility promise.
 
 ## Owner rulings (2026-12-03)
 
 1. **R1 — One vault, one gateway in v0 (`1 vault ↔ 1 gateway`).**
-   - Supersedes the earlier "more than one gateway from day one" line in `backup/product.md`.
-   - Delete multi-gateway round-robin fan-out, peer-to-peer chunk repair (`Env::with_peers`), `Directory v2` secondary claim fan-out, and 7 of the 8 Pkarr `CD2` slots (keep **slot `0`** derived deterministically from `K_backup`, plus QR / `XXXX-XXXX` short code).
-   - Keep `vault_id`, `gateway_id` (32B Ed25519 `EndpointId`), `writer_epoch`, and cryptographic `compare_lineage` + `pinned_checkpoint` intact so lost-phone takeover is provably split-brain-safe and post-v0 multi-gateway support would be additive rather than a wire migration.
+   - Use Pkarr `CD2` slot `0` derived from `K_backup`, QR or a `XXXX-XXXX` short code. Pair one gateway. There is no fan-out or peer repair.
+   - Keep `vault_id`, `gateway_id` (32-byte Ed25519 `EndpointId`), `writer_epoch`, `compare_lineage` and `pinned_checkpoint` to enforce a single writer during lost-phone takeover.
 
-2. **R2 — Clean-sheet v0 format break (`CSB5` + `Root v7` + `CBS3` + `CGW5`); zero pre-v0 compatibility.**
-   - Centraid is pre-v0; there are no live member vaults or gateways to migrate. Drop `published-v0-6c58ef23.bin` and reset `state.db` (`CBS3`) and `centraid-gateway` (`CGW5`) ladders to a single clean `001_founding.sql` rung.
+2. **R2 — One pre-v0 format.**
+   - Use CSB5 objects and Root v7. [Phone state](../../crates/vault/src/backup/state_ladder/001_founding.sql) (CBS3) and [gateway state](../../crates/gateway/src/server/sql/ladder/001_founding.sql) (CGW5) each have one founding schema. Do not add a migration or reader for an unreleased format.
    - Adopt **keyed deterministic content addressing (`CSB5`)** so any `<= 4 MiB` blob chunk's gateway `Name` is a keyed PRF of its `BLAKE3` plaintext hash (`PRF(K_name, chunk_hash)`), and any `> 4 MiB` blob has one small sealed `BlobManifest` at `PRF(K_name, blob_hash)`.
-   - Strip mutable upload state (`original: [Ref]`, `thumbnail: [Ref]`, `unheld_*`, `EntryKind`, `media_type`, `taken_at_ms`) out of `Root`'s blob tree. `Root` holds only the physical SQLite `RangeTree`, a rolling homomorphic `db_accumulator`, and a canonical 40-byte `BlobSet(hash, size)` mirroring `SELECT hash, size FROM blob`. **Uploading media never mutates `Root` and never calls `SetHead`.**
+   - Keep mutable upload state in the phone ledger. `Root` holds only the physical SQLite `RangeTree`, a rolling homomorphic `db_accumulator`, and a canonical 40-byte `BlobSet(hash, size)` mirroring `SELECT hash, size FROM blob`. **Uploading media never mutates `Root` and never calls `SetHead`.**
 
 3. **R3 — Live Photos (`still + motion_blob`) are a single paired photo unit.**
    - `photo.motion_blob` is paired with its parent `photo` (`slot = 'motion'`, inheriting `COALESCE(photo.taken_at, entity.created_at)`).
    - It follows the **photo** transfer policy (eligible over cellular when the member enables cellular for photos) and is **never** excluded by `exclude_videos`.
    - A Live Photo is never counted complete or eligible for `"Free up space"` until **both** `photo.blob` and `photo.motion_blob` are confirmed on the gateway.
-   - Video exclusions and metered-link video blocks apply strictly to standalone videos (`photo.form = 'video'`) and `video/*` attachments/documents (`note_asset`, `document`), never to Locker sealed blobs (`locker_item_field.value_blob`, `revision_blob` `field:*`).
+   - **Inclusion** follows [`policy_for_owners`](../../crates/vault/src/backup/files.rs). With `exclude_videos` on, omit a hash only when it has owners and every owner is an unsealed standalone Photos video (`photo.form = 'video'`). Note attachments, Documents, revisions, paired motion and sealed Locker fields keep their bytes required even when a standalone video shares the hash.
+   - **Metering** is independent. Any unsealed video owner, including a `video/*` Note attachment, Document or video revision, blocks metered transfer of that hash. Motion and sealed Locker bytes (`locker_item_field.value_blob`, `revision_blob` slots `field:*`) do not impose the video block themselves. See the [shared-owner cases](../../crates/vault/tests/suite/backup_owner_work.rs).
 
-4. **R4 — Delete the `.staging/` disk spool; stream in bounded RAM (`<= 16 MiB`).**
+4. **R4 — Stream in bounded RAM (`<= 16 MiB`).**
    - Neither SQLite range snapshots nor OS-library / `ByteStore` uploads stage 4 MiB ciphertext files into `<stem>.staging/` on flash storage.
    - `PinnedPages` (`sqlite_dbpage`), `ByteStore`, and native `PhotoKit`/`MediaStore` readers stream directly through a phone-wide bounded `16 MiB` in-memory pipeline to `iroh` QUIC `RpcOp::Bundle`.
 
@@ -35,8 +35,7 @@ Gateway protocol 3 retains the public runtime incarnation and adds an authentica
 6. **R6 — Race-free gateway garbage collection (`MIN_COLLECT_AGE_MS = 24h`).**
    - `centraid-gateway` protects any healthy live object with `now_ms - created_at_ms < 86_400_000` (24 hours) from orphan `Hold` during `Delete`, eliminating races when Plane B streams chunks of a 1 GiB file before `vault.db` commits and publishes the referencing `Root`.
 
-7. **R7 — Start cleanly from `main` (`6c58ef23`), superseding #1242.**
-   - Create a fresh branch off `main`. Do not build on `codex/single-gateway-progress` (whose `CBS2` rungs `004..006`, `phone/stream.rs`, and `tree::replace_entries` are superseded here). Close #1242 once superseded; only isolated test ideas (e.g., PhotoKit boundary-deletion test cases) may be ported cleanly if useful.
+7. **R7 — Use the implementation on `main`.** #1243 supersedes #1242. Carry forward relevant test cases only.
 
 8. **R8 — Assert on counts, rows, bytes, and query plans — never durations.**
    - Per owner ruling of 2026-11-04 ([`AGENTS.md`](../../AGENTS.md)), no test or gate asserts on wall-clock seconds.

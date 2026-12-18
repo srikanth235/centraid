@@ -1,4 +1,4 @@
-//! The addresses and label a pairing QR and `/v1/info` advertise (#1080, #1212).
+//! The addresses and label a pairing QR and `Info` advertise (#1080, #1212).
 //!
 //! Discovered interface addresses are ordered for home LANs and Tailscale
 //! first — RFC1918 LAN (`192.168.0.0/16`, `10.0.0.0/8` outside container CNI

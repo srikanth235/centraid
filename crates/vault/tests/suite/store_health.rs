@@ -221,3 +221,32 @@ fn a_sweep_collects_only_the_replaced_hash() {
     assert_eq!(dropped["released"], json!([second]));
     assert_eq!(w.count("SELECT COUNT(*) FROM blob"), 41);
 }
+
+#[test]
+fn an_unreadable_store_stops_note_import_before_an_attachment_is_skipped() {
+    let world = World::new();
+    let hash = "ab".repeat(32);
+    std::fs::write(world._dir.join("vault.bytes/ab"), b"not a directory")
+        .expect("a blocked store shard");
+    for path in ["Trip.assets/view.png", "view.png"] {
+        for dry_run in [true, false] {
+            let input = json!({
+                "files": [
+                    {"path": "Trip.md", "text": "![[view.png]]"},
+                    {"path": path, "blob": hash, "media_type": "image/png"}
+                ],
+                "dry_run": dry_run
+            });
+            let outcome = world.vault.execute(
+                &world.registry,
+                &Principal::owner("phone"),
+                &Command::new("note.import", input),
+            );
+            assert!(
+                matches!(outcome, Err(centraid_vault::VaultError::Io(_))),
+                "{path} dry_run={dry_run} must report the I/O error: {outcome:?}"
+            );
+        }
+    }
+    assert_eq!(world.count("SELECT COUNT(*) FROM note"), 0);
+}

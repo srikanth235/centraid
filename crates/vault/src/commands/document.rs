@@ -108,23 +108,12 @@ pub(crate) fn pre_claimable(
         )?,
         None => 0,
     };
-    if let Some(blobs) = ctx.blobs() {
-        match blobs.has(hash) {
-            Ok(true) => {}
-            Ok(false) => {
-                return Ok(Some(
-                    "those bytes are not in this device's content store".to_owned(),
-                ));
-            }
-            Err(crate::bytes::BlobError::Io { source, .. }) => return Err(source.into()),
-            Err(error) => {
-                return Err(VaultError::Invariant {
-                    context: format!(
-                        "the content store could not verify the claimed bytes: {error}"
-                    ),
-                });
-            }
-        }
+    if let Some(blobs) = ctx.blobs()
+        && !blobs.has(hash)?
+    {
+        return Ok(Some(
+            "those bytes are not in this device's content store".to_owned(),
+        ));
     }
     let sized = ctx.input.get(size_key).is_some_and(|size| !size.is_null());
     Ok((held == 0 && !sized)
@@ -387,11 +376,7 @@ pub(crate) fn write_words(ctx: &CommandCtx<'_, '_>, words: &str) -> Result<Strin
     let store = ctx.blobs().ok_or_else(|| VaultError::Invariant {
         context: "a precondition said the vault had a content store".to_owned(),
     })?;
-    let hash = store
-        .put(words.as_bytes())
-        .map_err(|error| VaultError::Invariant {
-            context: format!("the content store refused a document's words: {error}"),
-        })?;
+    let hash = store.put(words.as_bytes())?;
     crate::blob::stage(
         ctx.connection(),
         &hash,

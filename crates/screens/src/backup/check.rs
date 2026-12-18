@@ -185,14 +185,15 @@ impl Check {
     }
 
     fn stop(&mut self, ctx: &Ctx) {
-        if self.running {
-            ctx.vault_async(
-                "backup.check.stop",
-                VaultRequest::CheckBackup(wire::CheckBackupRequest {
+        if self.running
+            && ctx
+                .vault(VaultRequest::CheckBackup(wire::CheckBackupRequest {
                     stop: true,
                     ..Default::default()
-                }),
-            );
+                }))
+                .is_err()
+        {
+            self.failed = true;
         }
     }
 

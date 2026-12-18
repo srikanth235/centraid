@@ -4,8 +4,7 @@
 //! Rule two of this repository is "never compromise on tooling", and v1 is
 //! three languages. Anything that has to hold across all of them cannot live in
 //! any one of them, so it lives here: `cargo xtask gate --profile <local|pr|
-//! nightly|release>` is the single command CI runs and the single command the
-//! local loop runs. A fifth profile, `mobile-jvm`, runs the Kotlin/Gradle JVM
+//! nightly>` covers the shared checks. The fourth profile, `mobile-jvm`, runs the Kotlin/Gradle JVM
 //! suites; it is not a superset of any other and is not charged to `pr`
 //! (#1020, D-1020-B2-3). No profile is failed for taking long: the wall-clock
 //! budgets were removed by the owner's ruling of 2026-11-04. See
@@ -70,7 +69,7 @@ enum Command {
     /// `too-large`, `full`, `moved-on`, `failed`, `damaged`, `restore-newer`, `restore-none`,
     /// `restore-older`, `restore-records`, `restore-photos`, `rolled-back`). Arguments after the
     /// condition go to the gateway; `--help` lists them. Test tooling, never built into the shipped gateway:
-    /// `.claude/skills/backup/harness.md`.
+    /// `.agents/skills/backup/harness.md`.
     #[command(trailing_var_arg = true, allow_hyphen_values = true)]
     BackupFake {
         /// The condition, then its options.
@@ -272,9 +271,9 @@ fn run_design(
 pub enum Profile {
     /// The edit-run loop: format, lint, test and structural rules.
     Local,
-    /// Full workspace checks, supply chain, release FFI and site builds.
+    /// Full workspace checks, supply chain and site builds.
     Pr,
-    /// `pr` plus the backup volume sweep.
+    /// PR checks plus release FFI, rendering, backup volume and drills.
     Nightly,
     /// The Kotlin/Gradle JVM suite: `:core:jvmTest` — a real ABI round trip
     /// against the real cdylib — and the generated-artifact

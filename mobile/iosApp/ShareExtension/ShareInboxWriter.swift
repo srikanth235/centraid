@@ -220,7 +220,8 @@ struct ShareInboxWriter: Sendable {
         fromApp: String = "",
         receivedAtMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
         uuid: String = UUID().uuidString.lowercased(),
-        maxBytes: Int64 = ShareInboxWriter.maxFileBytes
+        maxBytes: Int64 = ShareInboxWriter.maxFileBytes,
+        checkCancellation: () throws -> Void = { try Task.checkCancellation() }
     ) throws -> WrittenItem {
         guard maxBytes >= 0, maxBytes <= Self.maxFileBytes else {
             throw Failure.payloadTooLarge
@@ -238,20 +239,26 @@ struct ShareInboxWriter: Sendable {
             fromApp: fromApp,
             receivedAt: receivedAtMs
         )
-        return try commitItem(uuid: uuid, manifest: manifest) { payloadURL in
-            let fileManager = FileManager.default
-            if fileManager.fileExists(atPath: payloadURL.path) {
-                try fileManager.removeItem(at: payloadURL)
+        return try commitItem(uuid: uuid, manifest: manifest, checkCancellation: checkCancellation) { payloadURL in
+            let input = try FileHandle(forReadingFrom: sourceURL)
+            defer { try? input.close() }
+            guard FileManager.default.createFile(
+                atPath: payloadURL.path,
+                contents: nil,
+                attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
+            ) else { throw Failure.io("could not create shared file") }
+            let output = try FileHandle(forWritingTo: payloadURL)
+            defer { try? output.close() }
+            var copied: Int64 = 0
+            while true {
+                try checkCancellation()
+                guard let chunk = try autoreleasepool(invoking: { try input.read(upToCount: 1 << 20) }),
+                      !chunk.isEmpty else { break }
+                copied += Int64(chunk.count)
+                guard copied <= maxBytes else { throw Failure.payloadTooLarge }
+                try output.write(contentsOf: chunk)
             }
-            try fileManager.copyItem(at: sourceURL, to: payloadURL)
-            let copiedSize = try fileSize(at: payloadURL)
-            guard copiedSize <= maxBytes else {
-                throw Failure.payloadTooLarge
-            }
-            try fileManager.setAttributes(
-                [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
-                ofItemAtPath: payloadURL.path
-            )
+            guard copied == sourceSize else { throw Failure.io("shared file changed during copy") }
         }
     }
 
@@ -275,8 +282,10 @@ struct ShareInboxWriter: Sendable {
     private func commitItem(
         uuid: String,
         manifest: Manifest,
+        checkCancellation: () throws -> Void = { try Task.checkCancellation() },
         writePayload: (URL) throws -> Void
     ) throws -> WrittenItem {
+        try checkCancellation()
         let cleanUUID = uuid.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanUUID.isEmpty,
               !cleanUUID.contains("/"),
@@ -316,6 +325,7 @@ struct ShareInboxWriter: Sendable {
                 excludeFromBackup(manifestURL)
                 excludeFromBackup(stagingDir)
 
+                try checkCancellation()
                 if fileManager.fileExists(atPath: finalDir.path) {
                     try fileManager.removeItem(at: finalDir)
                 }
@@ -327,6 +337,8 @@ struct ShareInboxWriter: Sendable {
             }
         } catch let failure as Failure {
             throw failure
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
             throw Failure.io(String(describing: error))
         }

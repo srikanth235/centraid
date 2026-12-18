@@ -1,10 +1,10 @@
-//! `Range` on `GET /v1/v/{vault}/o/{name}` (#1080).
+//! Byte ranges on object reads.
 //!
 //! One byte range per request, which is what resuming a download needs. The
 //! reading follows RFC 9110 §14: a `Range` the gateway does not understand —
 //! another unit, several ranges, a malformed spec — is ignored and the whole
 //! object is served; a range it understands but the object cannot satisfy is
-//! `BAD_RANGE` (416), carrying the object's size.
+//! `BAD_RANGE`, carrying the object's size.
 
 use crate::rules::code::Refusal;
 
@@ -26,14 +26,24 @@ impl ByteRange {
     }
 }
 
-/// The bytes a response carries: `first` through `last` inclusive.
+/// A nonempty inclusive interval inside the object, constructed only by [`resolve`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Span {
-    pub first: u64,
-    pub last: u64,
+    first: u64,
+    last: u64,
 }
 
 impl Span {
+    #[must_use]
+    pub const fn first(self) -> u64 {
+        self.first
+    }
+
+    #[must_use]
+    pub const fn last(self) -> u64 {
+        self.last
+    }
+
     /// How many bytes.
     #[must_use]
     pub const fn len(&self) -> u64 {
@@ -135,6 +145,16 @@ mod tests {
         );
         assert_eq!(Span { first: 2, last: 5 }.content_range(10), "bytes 2-5/10");
         assert_eq!(Span { first: 2, last: 5 }.len(), 4);
+    }
+
+    #[test]
+    fn largest_resolved_span_is_nonempty_and_has_a_representable_length() {
+        let span = resolve(Some("bytes=0-18446744073709551615"), u64::MAX)
+            .expect("valid range")
+            .expect("closed interval");
+        assert_eq!((span.first(), span.last()), (0, u64::MAX - 1));
+        assert_eq!(span.len(), u64::MAX);
+        assert!(!span.is_empty());
     }
 
     /// What the gateway does not understand, it ignores: the whole object.

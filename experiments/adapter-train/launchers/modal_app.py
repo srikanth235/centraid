@@ -18,10 +18,10 @@ def _image(ref: str) -> modal.Image:
 
 
 @app.local_entrypoint()
-def main(config: str, image: str, hours: int = 8):
+def main(config: str, image: str, hours: int = 8) -> None:
     @app.function(image=_image(image), gpu="A10G", timeout=hours * 3600, retries=modal.Retries(max_retries=5, backoff_coefficient=1.0, initial_delay=5.0),
                   secrets=[modal.Secret.from_name("adapter-train-storage")], serialized=True)
-    def train(config_location: str):
+    def train(config_location: str) -> None:
         subprocess.run(["python", "-m", "adapter_train", "train", "--config", config_location], check=True)
 
     with app.run():

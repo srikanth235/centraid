@@ -33,7 +33,7 @@ fn tree(files: &[(&str, String)]) -> PathBuf {
     ));
     let dir = root.join(MOCKUPS);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::create_dir_all(root.join(".claude/skills/design")).unwrap();
+    std::fs::create_dir_all(root.join(".agents/skills/design")).unwrap();
     std::fs::write(
         root.join(WORDING),
         "| Say | Never |\n| --- | --- |\n| backup device | gateway, laptop |\n| try again | Retry |\n",

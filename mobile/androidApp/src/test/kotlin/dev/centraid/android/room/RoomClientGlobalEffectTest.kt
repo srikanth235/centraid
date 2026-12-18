@@ -47,7 +47,7 @@ class RoomClientGlobalEffectTest {
             ShellEffectResult(effect_id = effect.effect_id, done = ShellDone())
         }
         val attach = client.attach()
-        runCurrent()
+        assertEquals(1, events.subscriptionCount.value)
 
         val ownerCancel = ShellEffect(effect_id = 701, owner_check = ShellOwnerCheck(reason = "Unlock", cancel = true))
         val clearOwned = ShellEffect(

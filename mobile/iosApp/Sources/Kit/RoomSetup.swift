@@ -69,6 +69,7 @@ struct CourtyardLanding: ViewModifier {
                 filled = true
                 ScreenStore.play(.success)
                 if !reduceMotion { try? await Task.sleep(for: .seconds(CourtyardTiming.fill)) }
+                guard !Task.isCancelled else { return }
                 onTap(selector)
             }
     }

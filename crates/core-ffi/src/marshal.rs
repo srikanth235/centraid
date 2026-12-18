@@ -1,15 +1,5 @@
-//! The marshalling layer, isolated so `cargo miri` can run over it.
-//!
-//! Everything in this module that touches a raw pointer is here **so miri has
-//! something to check**. `cargo miri test -p centraid-core-ffi` cannot run the
-//! whole crate — SQLite is a C library and miri does not execute foreign code —
-//! so the unsafe surface is confined to the four functions at the bottom of
-//! this file, and `tests/marshal_miri.rs` exercises exactly those with no vault
-//! in sight. What miri covers is therefore: the slice reconstruction, the
-//! out-pointer writes, the `Vec` → raw → `Vec` round trip that `centraid_free`
-//! inverts, and the null-pointer refusals.
-//!
-//! The encoding half is safe Rust and is tested the ordinary way.
+//! Wire encoding and the raw pointer operations tested in
+//! `tests/suite/marshal_miri.rs` without requiring SQLite.
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_core::{CoreConfig, CoreError, Handle, Seed};
@@ -271,24 +261,17 @@ pub unsafe fn slice_of<'bytes>(data: *const u8, len: usize) -> Option<&'bytes [u
     Some(unsafe { std::slice::from_raw_parts(data, len) })
 }
 
-/// Borrow the handle at `handle`.
+/// Take a shared owner before waiting on the core or running callbacks.
 ///
 /// # Safety
 ///
-/// `handle` must be null, or a pointer `centraid_open` produced that has not
-/// been passed to `centraid_close`.
-// SAFETY: `unsafe` because the caller must uphold the `# Safety` contract
-// above; the one unsafe operation in the body carries its own note.
+/// A non-null pointer must refer to a handle from `centraid_open`. The caller
+/// must prevent `centraid_close` from freeing the box until this clone returns.
 #[must_use]
-pub unsafe fn handle_of<'handle>(handle: *mut Handle) -> Option<&'handle Handle> {
-    if handle.is_null() {
-        return None;
-    }
-    // SAFETY: non-null, and the caller promised it came from `centraid_open`
-    // (which boxes a `Handle`) and is not closed. `Handle` is `Sync`, so a
-    // shared reference from two threads is sound — which is the reentrancy
-    // clause, held here rather than by a lock.
-    Some(unsafe { &*handle })
+pub unsafe fn clone_handle(handle: *mut Handle) -> Option<Handle> {
+    // SAFETY: the caller keeps any non-null box live and shared for this
+    // borrow only. The returned handle owns its own reference to the state.
+    unsafe { handle.as_ref() }.cloned()
 }
 
 /// Hand a buffer to the caller, transferring ownership.
@@ -298,7 +281,7 @@ pub unsafe fn handle_of<'handle>(handle: *mut Handle) -> Option<&'handle Handle>
 ///
 /// # Safety
 ///
-/// `out_buf` and `out_len` must be non-null and point to writable storage for a
+/// `out_buf` and `out_len` must point to separate, aligned, writable slots for a
 /// pointer and a `usize`. The caller owns the buffer afterwards and must release
 /// it with `centraid_free`, and with nothing else.
 // SAFETY: `unsafe` because the caller must uphold the `# Safety` contract

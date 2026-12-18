@@ -2958,20 +2958,25 @@ impl RoomScreen for TxnRenameForm {
     }
 }
 
-fn known_lines(b: &mut Build<'_>, account: &str) -> BTreeSet<String> {
-    let args = Args::new().text("account", account);
+fn known_lines(
+    b: &mut Build<'_>,
+    account: &str,
+    rows: &[ImportRow],
+) -> Result<BTreeSet<String>, super::door::Refused> {
     let mut known = BTreeSet::new();
-    let mut after = None;
-    loop {
-        let page = match after.take() {
-            Some(after) => b.run(&reads::STATEMENT_KNOWN, &args.clone().after(after)),
-            None => b.run(&reads::STATEMENT_KNOWN, &args),
-        };
-        let Ok(page) = page else { return known };
-        known.extend(page.rows.into_iter().map(|row| row.external_id));
-        let Some(next) = page.next else { return known };
-        after = Some(next);
+    if account.is_empty() {
+        return Ok(known);
     }
+    let read = &reads::STATEMENT_KNOWN;
+    for batch in rows.chunks(read.decl.bound) {
+        let mut args = Args::new().text("account", account);
+        // Repeat keys in the final batch. IN ignores duplicates and no placeholder can match another line.
+        for (param, row) in read.decl.params[1..].iter().zip(batch.iter().cycle()) {
+            args = args.text(param.name, &row.external_id);
+        }
+        known.extend(b.run(read, &args)?.rows);
+    }
+    Ok(known)
 }
 
 #[derive(Clone, Default)]
@@ -2995,7 +3000,8 @@ struct TxnForm {
     is_income: bool,
     account_id: String,
     status: String,
-    splits: Vec<SplitDraft>,
+    splits: BTreeMap<usize, SplitDraft>,
+    next_split: usize,
     splits_edited: bool,
     dirty: bool,
     drafted: bool,
@@ -3007,7 +3013,7 @@ struct TxnForm {
 
 impl TxnForm {
     fn amounts_valid(&self) -> bool {
-        self.edit.valid() && self.splits.iter().all(|split| split.edit.valid())
+        self.edit.valid() && self.splits.values().all(|split| split.edit.valid())
     }
 
     fn new_txn() -> Self {
@@ -3023,7 +3029,8 @@ impl TxnForm {
             is_income: false,
             account_id: String::new(),
             status: "posted".to_owned(),
-            splits: Vec::new(),
+            splits: BTreeMap::new(),
+            next_split: 0,
             splits_edited: false,
             dirty: false,
             drafted: false,
@@ -3050,7 +3057,7 @@ impl TxnForm {
         };
         let splits_json: Vec<Value> = self
             .splits
-            .iter()
+            .values()
             .map(|s| {
                 json!({
                     "category_id": s.category_id,
@@ -3162,6 +3169,7 @@ impl TxnForm {
                             .to_owned(),
                     }
                 })
+                .enumerate()
                 .collect();
         }
         self.dirty = true;
@@ -3263,6 +3271,7 @@ impl RoomScreen for TxnForm {
                             memo: s.memo.unwrap_or_default(),
                         }
                     })
+                    .enumerate()
                     .collect();
             } else {
                 let restored = self.restore_draft(b.door);
@@ -3276,6 +3285,7 @@ impl RoomScreen for TxnForm {
                         .unwrap_or_default();
                 }
             }
+            self.next_split = self.splits.len();
         }
 
         if self.editing_id.is_none() && self.account_id.is_empty() && !accounts.is_empty() {
@@ -3479,15 +3489,14 @@ impl RoomScreen for TxnForm {
         let split_groups: Vec<wire::RoomFieldGroup> = self
             .splits
             .iter()
-            .enumerate()
-            .map(|(i, sp)| {
+            .map(|(key, sp)| {
                 let cat_opts: Vec<wire::RoomOption> = categories
                     .iter()
                     .map(|c| blocks::option(&c.id, &c.title, c.id == sp.category_id))
                     .collect();
                 let cat_field = form::choice(
                     &mut b.sel,
-                    &format!("split_cat_{i}"),
+                    &format!("split_cat_{key}"),
                     &words::field_category(EN),
                     wire::RoomChoiceStyle::Menu,
                     cat_opts,
@@ -3501,7 +3510,7 @@ impl RoomScreen for TxnForm {
                     .edit
                     .field(
                         &mut b.sel,
-                        &format!("split_amt_{i}"),
+                        &format!("split_amt_{key}"),
                         &words::field_amount(EN),
                         sp.raw_amount_minor.unwrap_or(sp.amount_minor),
                         &currency,
@@ -3509,9 +3518,9 @@ impl RoomScreen for TxnForm {
                     )
                     .build();
                 form::group(
-                    &format!("split/{i}"),
+                    &format!("split/{key}"),
                     vec![cat_field, amt_field],
-                    Handler::Tag(format!("split:remove:{i}")),
+                    Handler::Tag(format!("split:remove:{key}")),
                     &mut b.sel,
                 )
             })
@@ -3672,7 +3681,8 @@ impl RoomScreen for TxnForm {
                 Outcome::default()
             }
             "split:add" => {
-                self.splits.push(SplitDraft::default());
+                self.splits.insert(self.next_split, SplitDraft::default());
+                self.next_split += 1;
                 self.splits_edited = true;
                 self.dirty = true;
                 self.persist_draft(e.door);
@@ -3697,35 +3707,29 @@ impl RoomScreen for TxnForm {
             }
             "save" => self.save(e),
             other => {
-                if let Some(idx_str) = other.strip_prefix("split:remove:")
-                    && let Ok(idx) = idx_str.parse::<usize>()
-                    && idx < self.splits.len()
-                {
-                    self.splits.remove(idx);
-                    self.splits_edited = true;
-                    self.dirty = true;
-                    self.persist_draft(e.door);
-                } else if let Some(idx_str) = other.strip_prefix("split_cat_")
-                    && let Ok(idx) = idx_str.parse::<usize>()
-                    && idx < self.splits.len()
+                let key = |prefix: &str| other.strip_prefix(prefix)?.parse::<usize>().ok();
+                if let Some(id) = key("split:remove:") {
+                    if self.splits.remove(&id).is_none() {
+                        return Outcome::default();
+                    }
+                } else if let Some(id) = key("split_cat_")
+                    && let Some(split) = self.splits.get_mut(&id)
                     && let Input::Option(opt) = input
                 {
-                    self.splits[idx].category_id = opt.clone();
-                    self.splits_edited = true;
-                    self.dirty = true;
-                    self.persist_draft(e.door);
-                } else if let Some(idx_str) = other.strip_prefix("split_amt_")
-                    && let Ok(idx) = idx_str.parse::<usize>()
-                    && idx < self.splits.len()
-                    && let Some(magnitude) = self.splits[idx].edit.magnitude(input, &self.currency)
+                    split.category_id = opt.clone();
+                } else if let Some(id) = key("split_amt_")
+                    && let Some(split) = self.splits.get_mut(&id)
+                    && let Some(magnitude) = split.edit.magnitude(input, &self.currency)
                 {
-                    self.splits[idx].amount_minor = magnitude;
-                    self.splits[idx].raw_amount_minor = None;
-                    self.splits_edited = true;
-                    self.dirty = true;
+                    split.amount_minor = magnitude;
+                    split.raw_amount_minor = None;
                     self.error = None;
-                    self.persist_draft(e.door);
+                } else {
+                    return Outcome::default();
                 }
+                self.splits_edited = true;
+                self.dirty = true;
+                self.persist_draft(e.door);
                 Outcome::default()
             }
         }
@@ -3773,7 +3777,7 @@ impl TxnForm {
 
         let active_splits: Vec<&SplitDraft> = self
             .splits
-            .iter()
+            .values()
             .filter(|s| {
                 !s.category_id.is_empty() && (s.amount_minor > 0 || s.raw_amount_minor.is_some())
             })
@@ -4136,6 +4140,9 @@ impl RoomScreen for CsvImportRoom {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        self.import_rows.clear();
+        self.import_checkpoint = None;
+        self.import_layout = None;
         let accounts = match read_all_app_pages(b, &reads::ACCOUNTS) {
             Ok(rows) => rows,
             Err(refused) => {
@@ -4153,7 +4160,6 @@ impl RoomScreen for CsvImportRoom {
                 .unwrap_or_default();
         }
         if self.profile_account_id != self.account_id {
-            self.profile_account_id.clone_from(&self.account_id);
             self.saved_profile = if self.account_id.is_empty() {
                 None
             } else {
@@ -4177,34 +4183,8 @@ impl RoomScreen for CsvImportRoom {
                     }
                 }
             };
+            self.profile_account_id.clone_from(&self.account_id);
         }
-        let account_refs =
-            match read_all_currency_pages(b, &reads::ACCOUNT_IMPORT_REFS, Args::new()) {
-                Ok(rows) => rows,
-                Err(refused) => {
-                    return room(wire::RoomKind::Sheet, IMPORT_CSV)
-                        .title(&words::csv_title(EN))
-                        .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
-                        .build();
-                }
-            }
-            .into_iter()
-            .map(|account| {
-                let mask = account.external_ref.as_deref().and_then(|reference| {
-                    let digits: String = reference
-                        .chars()
-                        .filter(char::is_ascii_alphanumeric)
-                        .collect();
-                    (digits.len() >= 4).then(|| digits[digits.len() - 4..].to_owned())
-                });
-                statement_import::AccountRef {
-                    account_id: account.account_id,
-                    currency: account.currency,
-                    external_ref: account.external_ref,
-                    mask,
-                }
-            })
-            .collect::<Vec<_>>();
         let selected_account = accounts
             .iter()
             .find(|account| account.id == self.account_id);
@@ -4230,9 +4210,6 @@ impl RoomScreen for CsvImportRoom {
             return Self::start_page(b);
         }
         let is_ofx = self.picked_kind == "ofx";
-        self.import_rows.clear();
-        self.import_checkpoint = None;
-        self.import_layout = None;
         let mut ofx_choices = Vec::<(
             usize,
             statement_import::AccountRef,
@@ -4246,6 +4223,32 @@ impl RoomScreen for CsvImportRoom {
             match statement_ofx::read_ofx(&bytes) {
                 Err(error) => parse_error = Some(error.to_string()),
                 Ok(file) => {
+                    let account_refs = match read_all_app_pages(b, &reads::ACCOUNT_IMPORT_REFS) {
+                        Ok(rows) => rows,
+                        Err(refused) => {
+                            return room(wire::RoomKind::Sheet, IMPORT_CSV)
+                                .title(&words::csv_title(EN))
+                                .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                                .build();
+                        }
+                    }
+                    .into_iter()
+                    .map(|account| {
+                        let mask = account.external_ref.as_deref().and_then(|reference| {
+                            let digits: String = reference
+                                .chars()
+                                .filter(char::is_ascii_alphanumeric)
+                                .collect();
+                            (digits.len() >= 4).then(|| digits[digits.len() - 4..].to_owned())
+                        });
+                        statement_import::AccountRef {
+                            account_id: account.account_id,
+                            currency: account.currency,
+                            external_ref: account.external_ref,
+                            mask,
+                        }
+                    })
+                    .collect::<Vec<_>>();
                     for (index, ofx_statement) in file.statements.iter().enumerate() {
                         if let Ok(account) =
                             statement_ofx::resolve_account(ofx_statement, &account_refs)
@@ -4415,7 +4418,6 @@ impl RoomScreen for CsvImportRoom {
                 .profile
                 .as_ref()
                 .and_then(statement_csv::CsvProfile::to_saved);
-            self.import_rows = Self::preview_rows(&parsed);
             if let Some(question) = parsed.question.as_ref() {
                 blocks_out.push(blocks::prose(&words::csv_choose_date_order(EN)));
                 let options = question
@@ -4446,7 +4448,17 @@ impl RoomScreen for CsvImportRoom {
                     .find(|account| account.id == self.account_id)
                     .map_or("", |account| account.title.as_str());
                 self.import_into = (account_title.to_owned(), currency.clone());
-                let known = known_lines(b, &self.account_id);
+                let rows = Self::preview_rows(&parsed);
+                let known = match known_lines(b, &self.account_id, &rows) {
+                    Ok(known) => known,
+                    Err(refused) => {
+                        return room(wire::RoomKind::Sheet, IMPORT_CSV)
+                            .title(&words::csv_title(EN))
+                            .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                            .build();
+                    }
+                };
+                self.import_rows = rows;
                 new_row_count = u64::try_from(
                     self.import_rows
                         .iter()
@@ -4504,7 +4516,7 @@ impl RoomScreen for CsvImportRoom {
                             .into_block(),
                     );
                 }
-                can_import = !Self::preview_rows(&parsed).is_empty() && !self.account_id.is_empty();
+                can_import = !self.import_rows.is_empty() && !self.account_id.is_empty();
             }
             if parsed
                 .warnings

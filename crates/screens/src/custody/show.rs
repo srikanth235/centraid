@@ -52,10 +52,14 @@ pub struct Show {
     seed_held: bool,
     /// The vault in front, when it is on its own words (R-1047-E18).
     own_name: Option<String>,
-    /// A check failed: ASK is drawn with why, and a primary to try again.
-    failed: bool,
-    /// The failed check was a phone with no passcode: ASK says how to unblock it.
-    no_passcode: bool,
+    failure: Option<Failure>,
+}
+
+#[derive(Clone, Copy)]
+enum Failure {
+    NoPasscode,
+    Verification,
+    Store,
 }
 
 impl fmt::Debug for Show {
@@ -82,8 +86,7 @@ impl Show {
             words: Vec::new(),
             seed_held: false,
             own_name: None,
-            failed: false,
-            no_passcode: false,
+            failure: None,
         }
     }
 
@@ -95,8 +98,7 @@ impl Show {
 
     /// The owner check, raised at once: "Show recovery key" was already the ask.
     fn ask(&mut self, locale: Locale) -> Vec<wire::Effect> {
-        self.failed = false;
-        self.no_passcode = false;
+        self.failure = None;
         self.gate.begin(locale, Leaving::Reveal)
     }
 
@@ -144,6 +146,11 @@ impl Show {
             ),
             _ => (self.secrets.words(), self.secrets.seed().is_some(), None),
         };
+        if !self.secrets.device_loaded() || (words.is_none() && !self.secrets.loaded()) {
+            self.phase = Phase::Ask;
+            self.failure = Some(Failure::Store);
+            return;
+        }
         self.own_name = own_name;
         match words {
             Some(words) if words.len() == WORDS => {
@@ -188,8 +195,11 @@ impl Show {
             }
             // Any other failure draws ASK with why, and a primary to try again.
             Some(Answer::Refused(_)) => {
-                self.failed = true;
-                self.no_passcode = unavailable;
+                self.failure = Some(if unavailable {
+                    Failure::NoPasscode
+                } else {
+                    Failure::Verification
+                });
                 Vec::new()
             }
             None => Vec::new(),
@@ -215,7 +225,7 @@ impl Show {
             }
             // ASK's primary, after a failed check: ask again.
             Some(K::Primary(_))
-                if self.phase == Phase::Ask && self.failed && !self.gate.asking() =>
+                if self.phase == Phase::Ask && self.failure.is_some() && !self.gate.asking() =>
             {
                 self.ask(ctx.locale())
             }
@@ -239,7 +249,7 @@ impl Show {
         let show = phase == Phase::Show && !self.finished;
         // ASK BEFORE ANY FAILURE IS NOT A SCREEN: the owner check is up and
         // nothing is drawn until it answers.
-        let check_now = phase == Phase::Ask && !self.failed;
+        let check_now = phase == Phase::Ask && self.failure.is_none();
         let own = self.own_name.as_deref();
         let name = own.unwrap_or_default();
         let title = match phase {
@@ -269,14 +279,11 @@ impl Show {
             Phase::Show | Phase::NoneHere => words::done(locale),
             _ => String::new(),
         };
-        let notice = if self.failed && phase == Phase::Ask {
-            if self.no_passcode {
-                words::show_again_no_passcode(locale)
-            } else {
-                words::show_again_verify_failed(locale)
-            }
-        } else {
-            String::new()
+        let notice = match self.failure {
+            Some(Failure::NoPasscode) => words::show_again_no_passcode(locale),
+            Some(Failure::Verification) => words::show_again_verify_failed(locale),
+            Some(Failure::Store) => words::read_key_failed(locale),
+            None => String::new(),
         };
         wire::WordsShowState {
             groups: if show {

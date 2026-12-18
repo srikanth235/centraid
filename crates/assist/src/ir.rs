@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use centraid_domain::action::{field_label, slot_prompt};
@@ -25,7 +26,7 @@ pub enum Handle {
 
 impl Handle {
     #[must_use]
-    pub fn as_str(&self) -> String {
+    pub fn token(&self) -> Cow<'_, str> {
         match self {
             Self::Date(s)
             | Self::Money(s)
@@ -35,8 +36,8 @@ impl Handle {
             | Self::Entity(s)
             | Self::Ambiguous(s)
             | Self::Set(s)
-            | Self::Reply(s) => s.clone(),
-            Self::ChainRef(n) => format!("${n}"),
+            | Self::Reply(s) => Cow::Borrowed(s),
+            Self::ChainRef(n) => Cow::Owned(format!("${n}")),
         }
     }
 }
@@ -178,7 +179,7 @@ impl AstGuard {
                     for value in call.slots.values() {
                         match value {
                             SlotValue::Handle(handle @ (Handle::Money(_) | Handle::Number(_)))
-                                if !seen_numeric.insert(handle.clone()) =>
+                                if !seen_numeric.insert(handle) =>
                             {
                                 return Err(AstGuardError::DuplicateNumericHandle {
                                     handle: format!("{handle:?}"),
@@ -245,17 +246,17 @@ impl AstGuard {
     pub fn score_candidate(ir: &IntentIr, grounded: &GroundedTurn) -> f32 {
         let mut live = BTreeSet::new();
         for v in &grounded.values {
-            live.insert(v.handle.clone());
+            live.insert(v.handle.as_str());
         }
         for e in grounded.entities.iter().filter(|e| !e.deleted && e.exact) {
-            live.insert(e.handle.clone());
+            live.insert(e.handle.as_str());
         }
         if live.is_empty() {
             return 0.0;
         }
         let mut used = BTreeSet::new();
         collect_handles(ir, &mut used);
-        let covered = used.iter().filter(|h| live.contains(*h)).count();
+        let covered = used.iter().filter(|h| live.contains(h.as_ref())).count();
         (covered as f32) / (live.len() as f32)
     }
 
@@ -451,7 +452,7 @@ fn check_value_handle(
     }
 }
 
-fn collect_handles(ir: &IntentIr, out: &mut BTreeSet<String>) {
+fn collect_handles<'a>(ir: &'a IntentIr, out: &mut BTreeSet<Cow<'a, str>>) {
     match ir {
         IntentIr::Do(calls) => {
             for call in calls {
@@ -462,17 +463,17 @@ fn collect_handles(ir: &IntentIr, out: &mut BTreeSet<String>) {
         }
         IntentIr::Find(q) => collect_query_handles(q, out),
         IntentIr::More { set } => {
-            out.insert(set.as_str());
+            out.insert(set.token());
         }
         IntentIr::Calc(c) => match &c.source {
             CalcSource::Set(h) => {
-                out.insert(h.as_str());
+                out.insert(h.token());
             }
             CalcSource::Find(q) => collect_query_handles(q, out),
         },
         IntentIr::Chat(c) => match &c.source {
             Some(ChatSource::Handle(h)) => {
-                out.insert(h.as_str());
+                out.insert(h.token());
             }
             Some(ChatSource::Find(q)) => collect_query_handles(q, out),
             None => {}
@@ -481,26 +482,26 @@ fn collect_handles(ir: &IntentIr, out: &mut BTreeSet<String>) {
     }
 }
 
-fn collect_query_handles(q: &QueryCall, out: &mut BTreeSet<String>) {
+fn collect_query_handles<'a>(q: &'a QueryCall, out: &mut BTreeSet<Cow<'a, str>>) {
     if let Some(h) = &q.within {
-        out.insert(h.as_str());
+        out.insert(h.token());
     }
     for h in &q.exclude {
-        out.insert(h.as_str());
+        out.insert(h.token());
     }
     for val in q.filters.values() {
         collect_slot_handles(val, out);
     }
 }
 
-fn collect_slot_handles(val: &SlotValue, out: &mut BTreeSet<String>) {
+fn collect_slot_handles<'a>(val: &'a SlotValue, out: &mut BTreeSet<Cow<'a, str>>) {
     match val {
         SlotValue::Handle(h) => {
-            out.insert(h.as_str());
+            out.insert(h.token());
         }
         SlotValue::HandleList(list) => {
             for h in list {
-                out.insert(h.as_str());
+                out.insert(h.token());
             }
         }
         SlotValue::Find(q) => collect_query_handles(q, out),
@@ -566,7 +567,7 @@ pub fn build_proposal_fields(
                         );
                         (String::new(), true, true, q, opts)
                     }
-                    Some(SlotValue::HandleList(list))
+                    Some(value @ SlotValue::HandleList(list))
                         if list.iter().any(|h| matches!(h, Handle::Ambiguous(_))) =>
                     {
                         let first_amb = list.iter().enumerate().find_map(|(i, h)| {
@@ -588,13 +589,7 @@ pub fn build_proposal_fields(
                         } else {
                             (slot_prompt(kind, &fc.name).to_owned(), Vec::new())
                         };
-                        (
-                            display_slot_value(bound.unwrap(), state),
-                            true,
-                            true,
-                            q,
-                            opts,
-                        )
+                        (display_slot_value(value, state), true, true, q, opts)
                     }
                     Some(val) => (
                         display_slot_value(val, state),
@@ -645,7 +640,7 @@ fn display_slot_value(val: &SlotValue, state: &SessionState) -> String {
             .iter()
             .find(|e| e.entity_id == *id || e.handle == *id)
             .map_or_else(|| id.clone(), |e| e.title.clone()),
-        SlotValue::Handle(h) => h.as_str(),
+        SlotValue::Handle(h) => h.token().into_owned(),
         SlotValue::HandleList(list) => list
             .iter()
             .map(|h| match h {
@@ -654,7 +649,7 @@ fn display_slot_value(val: &SlotValue, state: &SessionState) -> String {
                     .iter()
                     .find(|e| e.entity_id == *id || e.handle == *id)
                     .map_or_else(|| id.clone(), |e| e.title.clone()),
-                other => other.as_str(),
+                other => other.token().into_owned(),
             })
             .collect::<Vec<_>>()
             .join(", "),

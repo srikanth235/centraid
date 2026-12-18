@@ -82,7 +82,7 @@ impl ArchiveLease {
     /// Cancel a known job now; a not-yet-known job is cancelled by `began` when BEGIN returns.
     fn close(&self, cancel: impl FnOnce(&str)) {
         self.cancelled.store(true, Ordering::SeqCst);
-        if let Some(job_id) = self.job_id.lock().ok().and_then(|slot| slot.clone()) {
+        if let Some(job_id) = self.job_id.lock().ok().and_then(|mut slot| slot.take()) {
             cancel(&job_id);
         }
     }
@@ -226,16 +226,7 @@ impl Export {
     }
 
     fn archive_failed(&mut self, ctx: &Ctx, sentence: String) {
-        if !self.archive_job.is_empty() {
-            ctx.vault_async(
-                "export.everything.cancel",
-                centraid_core::screens::VaultRequest::Export(wire::VaultExportRequest {
-                    action: wire::vault_export_request::Action::Cancel as i32,
-                    job_id: self.archive_job.clone(),
-                    ..wire::VaultExportRequest::default()
-                }),
-            );
-        }
+        self.closing(ctx.core());
         self.archive_job.clear();
         self.archive_photo = None;
         self.stage = Stage::Choosing;
@@ -408,25 +399,24 @@ impl Export {
     fn saved(&mut self, ctx: &Ctx, result: &wire::EffectResult) {
         let locale = ctx.locale();
         if !self.archive_job.is_empty() {
-            let action = if matches!(&result.outcome, Some(wire::effect_result::Outcome::Done(_))) {
-                wire::vault_export_request::Action::Release
-            } else {
-                wire::vault_export_request::Action::Cancel
-            };
-            ctx.vault_async(
-                "export.everything.release",
-                centraid_core::screens::VaultRequest::Export(wire::VaultExportRequest {
-                    action: action as i32,
-                    job_id: self.archive_job.clone(),
-                    ..wire::VaultExportRequest::default()
-                }),
-            );
-            if action == wire::vault_export_request::Action::Release {
-                self.archive_job.clear();
+            if matches!(&result.outcome, Some(wire::effect_result::Outcome::Done(_)))
+                && ctx
+                    .vault(centraid_core::screens::VaultRequest::Export(
+                        wire::VaultExportRequest {
+                            action: wire::vault_export_request::Action::Release as i32,
+                            job_id: self.archive_job.clone(),
+                            ..wire::VaultExportRequest::default()
+                        },
+                    ))
+                    .is_ok()
+            {
                 if let Ok(mut slot) = self.archive_lease.job_id.lock() {
                     *slot = None;
                 }
+            } else {
+                self.closing(ctx.core());
             }
+            self.archive_job.clear();
         }
         self.stage = Stage::Choosing;
         match &result.outcome {
@@ -512,17 +502,7 @@ impl Screen for Export {
             }
             // Leaving withdraws a prompt that is still up, so none outlives the screen.
             Some(E::Left(_)) => {
-                if !self.archive_job.is_empty() {
-                    ctx.vault_async(
-                        "export.everything.cancel",
-                        centraid_core::screens::VaultRequest::Export(wire::VaultExportRequest {
-                            action: wire::vault_export_request::Action::Cancel as i32,
-                            job_id: self.archive_job.clone(),
-                            ..wire::VaultExportRequest::default()
-                        }),
-                    );
-                }
-                self.archive_lease.cancelled.store(true, Ordering::SeqCst);
+                self.closing(ctx.core());
                 self.archive_job.clear();
                 self.stage = Stage::Choosing;
                 self.gate.cancel()

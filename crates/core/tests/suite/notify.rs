@@ -637,14 +637,18 @@ fn screen_notify_bridge_offers_asks_and_reads_os_facts_from_core_scheduler() {
         }],
         wanted: vec!["backup-stale:bridge-test".to_owned()],
     };
+    let queue = world.handle.events();
+    while queue.depth() < centraid_core::events::EVENT_QUEUE_CAP {
+        assert!(queue.push(wire::Event::default()));
+    }
     centraid_core::screens::ScreenCtx::notify_offer(&*world.handle, "backup", offer)
         .expect("screen producer reaches the Core scheduler");
 
-    let scheduled = (0..100)
+    let scheduled = (0..=centraid_core::events::EVENT_QUEUE_CAP)
         .find_map(|_| {
             world
                 .handle
-                .next_event(std::time::Duration::from_millis(10))
+                .next_event(std::time::Duration::ZERO)
                 .expect("event queue remains open")
                 .and_then(|event| match event.kind {
                     Some(wire::event::Kind::Notify(schedule)) => Some(*schedule),
@@ -980,6 +984,25 @@ fn replaying_the_outbox_is_idempotent() {
     let before = world.set(&scheduler, NOW);
     assert_eq!(before.all.len(), 2, "the task's alert and the event's");
 
+    for invalid in [r#"{"v":2,"ids":["prior"]}"#, r#"{"v":1,"ids":[1]}"#] {
+        let raw = MemoryStore::default();
+        centraid_core::device::DeviceStore::put(&raw, "notify.applied", invalid)
+            .expect("fixture ledger");
+        let device = Checked::new(raw);
+        let refused = replay(
+            &presses,
+            &owner_vault_id,
+            NOW,
+            &runner,
+            &DeviceLedger(&device),
+        );
+        assert_eq!(outcomes(&refused), [O::Refused as i32; 2]);
+        assert_eq!(
+            device.get("notify.applied").expect("ledger").as_deref(),
+            Some(invalid)
+        );
+        assert!(world.again(&scheduler, NOW).is_none());
+    }
     let first = replay(
         &presses,
         &owner_vault_id,
@@ -1024,7 +1047,11 @@ fn replaying_the_outbox_is_idempotent() {
         after.is_none(),
         "running the presses again under their keys changed nothing: {after:?}"
     );
-    assert!(DeviceLedger(&device).has("p1"));
+    assert!(
+        DeviceLedger(&device)
+            .has("p1")
+            .expect("read applied ledger")
+    );
 }
 
 #[test]

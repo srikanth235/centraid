@@ -3,32 +3,33 @@
 //! stores the core's.
 
 use std::collections::BTreeMap;
+use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-
-static NEXT_TEMP_FILE: AtomicU64 = AtomicU64::new(1);
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::registry::{self, KeyError};
 
+static NEXT_TEMP_FILE: AtomicU64 = AtomicU64::new(1);
+
 pub trait DeviceStore: Send + Sync {
     /// # Errors
-    /// The store's own failure, in words.
-    fn get(&self, key: &str) -> Result<Option<String>, String>;
+    /// The store’s I/O failure.
+    fn get(&self, key: &str) -> io::Result<Option<String>>;
 
     /// # Errors
-    /// The store's own failure, in words.
-    fn put(&self, key: &str, value: &str) -> Result<(), String>;
+    /// The store’s I/O failure.
+    fn put(&self, key: &str, value: &str) -> io::Result<()>;
 
     /// # Errors
-    /// The store's own failure, in words.
-    fn delete(&self, key: &str) -> Result<(), String>;
+    /// The store’s I/O failure.
+    fn delete(&self, key: &str) -> io::Result<()>;
 
     /// The keys that start with `prefix`.
     ///
     /// # Errors
-    /// The store's own failure, in words.
-    fn list(&self, prefix: &str) -> Result<Vec<String>, String>;
+    /// The store’s I/O failure.
+    fn list(&self, prefix: &str) -> io::Result<Vec<String>>;
 }
 
 #[derive(Default)]
@@ -36,34 +37,32 @@ pub struct MemoryStore {
     map: Mutex<BTreeMap<String, String>>,
 }
 
-impl DeviceStore for MemoryStore {
-    fn get(&self, key: &str) -> Result<Option<String>, String> {
-        Ok(self
-            .map
-            .lock()
-            .map_err(|e| e.to_string())?
-            .get(key)
-            .cloned())
-    }
-
-    fn put(&self, key: &str, value: &str) -> Result<(), String> {
+impl MemoryStore {
+    fn values(&self) -> io::Result<std::sync::MutexGuard<'_, BTreeMap<String, String>>> {
         self.map
             .lock()
-            .map_err(|e| e.to_string())?
-            .insert(key.to_owned(), value.to_owned());
+            .map_err(|_| io::Error::other("device store lock poisoned"))
+    }
+}
+
+impl DeviceStore for MemoryStore {
+    fn get(&self, key: &str) -> io::Result<Option<String>> {
+        Ok(self.values()?.get(key).cloned())
+    }
+
+    fn put(&self, key: &str, value: &str) -> io::Result<()> {
+        self.values()?.insert(key.to_owned(), value.to_owned());
         Ok(())
     }
 
-    fn delete(&self, key: &str) -> Result<(), String> {
-        self.map.lock().map_err(|e| e.to_string())?.remove(key);
+    fn delete(&self, key: &str) -> io::Result<()> {
+        self.values()?.remove(key);
         Ok(())
     }
 
-    fn list(&self, prefix: &str) -> Result<Vec<String>, String> {
+    fn list(&self, prefix: &str) -> io::Result<Vec<String>> {
         Ok(self
-            .map
-            .lock()
-            .map_err(|e| e.to_string())?
+            .values()?
             .keys()
             .filter(|key| key.starts_with(prefix))
             .cloned()
@@ -80,9 +79,9 @@ pub struct DirStore {
 impl DirStore {
     /// # Errors
     /// The folder cannot be made.
-    pub fn open(root: impl Into<PathBuf>) -> Result<Self, String> {
+    pub fn open(root: impl Into<PathBuf>) -> io::Result<Self> {
         let root = root.into();
-        std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&root)?;
         Ok(Self { root })
     }
 
@@ -122,15 +121,15 @@ impl DirStore {
 }
 
 impl DeviceStore for DirStore {
-    fn get(&self, key: &str) -> Result<Option<String>, String> {
+    fn get(&self, key: &str) -> io::Result<Option<String>> {
         match std::fs::read_to_string(self.file(key)) {
             Ok(text) => Ok(Some(text)),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error.to_string()),
+            Err(error) => Err(error),
         }
     }
 
-    fn put(&self, key: &str, value: &str) -> Result<(), String> {
+    fn put(&self, key: &str, value: &str) -> io::Result<()> {
         let file = self.file(key);
         let (temp, mut output) = loop {
             let serial = NEXT_TEMP_FILE.fetch_add(1, Ordering::Relaxed);
@@ -145,7 +144,7 @@ impl DeviceStore for DirStore {
             {
                 Ok(output) => break (temp, output),
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(error) => return Err(error.to_string()),
+                Err(error) => return Err(error),
             }
         };
         let write = std::io::Write::write_all(&mut output, value.as_bytes())
@@ -153,11 +152,11 @@ impl DeviceStore for DirStore {
         drop(output);
         if let Err(error) = write {
             let _ = std::fs::remove_file(&temp);
-            return Err(error.to_string());
+            return Err(error);
         }
         if let Err(error) = std::fs::rename(&temp, file) {
             let _ = std::fs::remove_file(&temp);
-            return Err(error.to_string());
+            return Err(error);
         }
         #[cfg(unix)]
         if let Ok(dir) = std::fs::File::open(&self.root) {
@@ -166,26 +165,43 @@ impl DeviceStore for DirStore {
         Ok(())
     }
 
-    fn delete(&self, key: &str) -> Result<(), String> {
+    fn delete(&self, key: &str) -> io::Result<()> {
         match std::fs::remove_file(self.file(key)) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error.to_string()),
+            Err(error) => Err(error),
         }
     }
 
-    fn list(&self, prefix: &str) -> Result<Vec<String>, String> {
-        let mut keys: Vec<String> = std::fs::read_dir(&self.root)
-            .map_err(|e| e.to_string())?
-            .filter_map(Result::ok)
-            .filter_map(|entry| entry.file_name().into_string().ok())
-            .filter(|name| Path::new(name).extension().is_none_or(|ext| ext != "tmp"))
-            .filter_map(|name| Self::key_of(&name))
-            .filter(|key| key.starts_with(prefix))
-            .collect();
+    fn list(&self, prefix: &str) -> io::Result<Vec<String>> {
+        let mut keys = Vec::new();
+        for entry in std::fs::read_dir(&self.root)? {
+            let name = entry?.file_name();
+            let Some(name) = name.to_str() else { continue };
+            if name.starts_with(".centraid-device-") && name.ends_with(".tmp") {
+                continue;
+            }
+            if let Some(key) = Self::key_of(name)
+                && key.starts_with(prefix)
+            {
+                keys.push(key);
+            }
+        }
         keys.sort();
         Ok(keys)
     }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    #[error(transparent)]
+    Key(#[from] KeyError),
+    #[error("Locker values are never kept in room drafts")]
+    LockerDraft,
+    #[error("not a Core-owned device/settings value")]
+    NotCoreOwned,
+    #[error(transparent)]
+    Io(#[from] io::Error),
 }
 
 /// A store that writes only what the registry lists, and JSON only with its `"v"`.
@@ -199,76 +215,53 @@ impl<S: DeviceStore> Checked<S> {
         Self { inner }
     }
 
-    /// # Errors
-    /// The store's failure.
-    pub fn get(&self, key: &str) -> Result<Option<String>, String> {
-        self.inner.get(key)
+    pub fn get(&self, key: &str) -> Result<Option<String>, StoreError> {
+        self.inner.get(key).map_err(Into::into)
     }
 
-    /// # Errors
-    /// The registry's refusal, or the store's failure.
-    pub fn put(&self, key: &str, value: &str) -> Result<(), String> {
-        registry::check(key, value).map_err(|error: KeyError| error.to_string())?;
-        self.inner.put(key, value)
+    pub fn put(&self, key: &str, value: &str) -> Result<(), StoreError> {
+        registry::check(key, value)?;
+        self.inner.put(key, value).map_err(Into::into)
     }
 
-    /// Write a Core-owned value from trusted in-process Rust code. Native
-    /// DeviceRequest owner authorization remains in `HandleState::device_call`.
-    pub fn put_core_owned(&self, key: &str, value: &str) -> Result<(), String> {
-        if locker_draft_key(key) {
-            return Err("Locker values are never kept in room drafts".to_owned());
-        }
-        let declaration =
-            registry::find(key).ok_or_else(|| KeyError::Unlisted(key.to_owned()).to_string())?;
-        if declaration.owner != registry::Owner::Core
-            || !matches!(
-                declaration.place,
-                registry::Place::Device | registry::Place::Settings
-            )
-        {
-            return Err(format!("{key} is not a Core-owned device/settings value"));
-        }
-        registry::check(key, value).map_err(|error: KeyError| error.to_string())?;
-        self.inner.put(key, value)
+    pub fn put_core_owned(&self, key: &str, value: &str) -> Result<(), StoreError> {
+        require_core_key(key)?;
+        self.put(key, value)
     }
 
-    /// # Errors
-    /// An unlisted key, or the store's failure.
-    pub fn delete(&self, key: &str) -> Result<(), String> {
-        registry::find(key).ok_or_else(|| KeyError::Unlisted(key.to_owned()).to_string())?;
-        self.inner.delete(key)
+    pub fn delete(&self, key: &str) -> Result<(), StoreError> {
+        registry::find(key).ok_or_else(|| KeyError::Unlisted(key.to_owned()))?;
+        self.inner.delete(key).map_err(Into::into)
     }
 
-    /// Delete a Core-owned value from trusted in-process Rust code. Native
-    /// DeviceRequest owner authorization remains in `HandleState::device_call`.
-    pub fn delete_core_owned(&self, key: &str) -> Result<(), String> {
-        if locker_draft_key(key) {
-            return Err("Locker values are never kept in room drafts".to_owned());
-        }
-        let declaration =
-            registry::find(key).ok_or_else(|| KeyError::Unlisted(key.to_owned()).to_string())?;
-        if declaration.owner != registry::Owner::Core
-            || !matches!(
-                declaration.place,
-                registry::Place::Device | registry::Place::Settings
-            )
-        {
-            return Err(format!("{key} is not a Core-owned device/settings value"));
-        }
-        self.inner.delete(key)
+    pub fn delete_core_owned(&self, key: &str) -> Result<(), StoreError> {
+        require_core_key(key)?;
+        self.inner.delete(key).map_err(Into::into)
     }
 
-    /// # Errors
-    /// The store's failure.
-    pub fn list(&self, prefix: &str) -> Result<Vec<String>, String> {
-        self.inner.list(prefix)
+    pub fn list(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
+        self.inner.list(prefix).map_err(Into::into)
     }
 }
 
-fn locker_draft_key(key: &str) -> bool {
-    key.strip_prefix("draft.")
+fn require_core_key(key: &str) -> Result<(), StoreError> {
+    if key
+        .strip_prefix("draft.")
         .and_then(|tail| tail.split_once('.'))
         .is_some_and(|(_, kind)| kind == "locker" || kind.starts_with("locker_"))
+    {
+        return Err(StoreError::LockerDraft);
+    }
+    let declaration = registry::find(key).ok_or_else(|| KeyError::Unlisted(key.to_owned()))?;
+    if declaration.owner != registry::Owner::Core
+        || !matches!(
+            declaration.place,
+            registry::Place::Device | registry::Place::Settings
+        )
+    {
+        return Err(StoreError::NotCoreOwned);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -336,5 +329,14 @@ mod tests {
         store.delete_core_owned("follow.contacts").unwrap();
         assert!(store.put_core_owned("locker.key", "secret").is_err());
         assert!(store.put_core_owned("recovery-seed", "secret").is_err());
+        assert!(matches!(
+            store.put("follow.health", "bad JSON"),
+            Err(StoreError::Key(KeyError::NotJson(_)))
+        ));
+        std::fs::remove_dir_all(store.inner.root()).unwrap();
+        assert!(matches!(
+            store.put("follow.health", r#"{"v":1}"#),
+            Err(StoreError::Io(_))
+        ));
     }
 }

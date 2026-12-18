@@ -37,7 +37,7 @@ const STREAM_CHUNK_BYTES: u64 = 256 * 1024;
 /// Idle timeout while streaming a bundle upload.
 const BUNDLE_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
-async fn blocking<T: Send + 'static>(
+pub(super) async fn blocking<T: Send + 'static>(
     shared: &Handle,
     op: impl FnOnce(&mut Gateway<SqliteState>) -> Result<T, Fault> + Send + 'static,
 ) -> Result<T, Fault> {
@@ -649,7 +649,7 @@ async fn handle_get(
             return;
         }
     };
-    let (first, length) = span.map_or((0, record.size), |span| (span.first, span.len()));
+    let (first, length) = span.map_or((0, record.size), |span| (span.first(), span.len()));
     let Some(start_offset) = pack_offset.checked_add(first) else {
         let _ = write_response_header(
             send,

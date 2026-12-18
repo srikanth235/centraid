@@ -20,7 +20,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -146,9 +146,15 @@ private fun DrawerList(room: Room, onTap: (String) -> Unit, onChange: (RoomChang
             val footIndex = if (lastActions > firstActions) lastActions else -1
             Column(Modifier.fillMaxSize().testTag("drawer-list")) {
                 LazyColumn(Modifier.weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 8.dp)) {
-                    items(search?.recent.orEmpty()) { RoomRowBlock(it, onTap, hairline = false) }
-                    items(search?.containers.orEmpty()) { RoomRowBlock(it, onTap, hairline = false) }
-                    itemsIndexed(blocks) { index, block ->
+                    drawerItems("recent", search?.recent.orEmpty(), { it.selector_id }) { _, row ->
+                        RoomRowBlock(row, onTap, hairline = false)
+                    }
+                    drawerItems("container", search?.containers.orEmpty(), { it.selector_id }) { _, row ->
+                        RoomRowBlock(row, onTap, hairline = false)
+                    }
+                    drawerItems("block", blocks, {
+                        it.section?.selector_id ?: it.row?.selector_id ?: it.actions?.actions?.firstOrNull()?.selector_id.orEmpty()
+                    }) { index, block ->
                         when {
                             index == footIndex -> Unit
                             block.actions != null -> block.actions!!.actions.forEach { DrawerAction(it, bold = true, onTap) }
@@ -162,6 +168,22 @@ private fun DrawerList(room: Room, onTap: (String) -> Unit, onChange: (RoomChang
             }
         }
     }
+}
+
+private fun <T> LazyListScope.drawerItems(
+    group: String,
+    items: List<T>,
+    selector: (T) -> String,
+    content: @Composable (Int, T) -> Unit,
+) {
+    val occurrences = mutableMapOf<String, Int>()
+    val keys = items.map {
+        val id = selector(it)
+        val occurrence = occurrences.getOrDefault(id, 0)
+        occurrences[id] = occurrence + 1
+        "$group/$occurrence/$id"
+    }
+    itemsIndexed(items, key = { index, _ -> keys[index] }) { index, item -> content(index, item) }
 }
 
 @Composable
@@ -209,7 +231,7 @@ private fun DrawerSection(section: RoomSection, onTap: (String) -> Unit) {
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun DrawerRow(row: RoomRow, onTap: (String) -> Unit) {
-    var menuOpen by remember { mutableStateOf(false) }
+    var menuOpen by remember(row.selector_id) { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth().padding(horizontal = KitGeometry.GUTTER)) {
         Text(
             row.title,

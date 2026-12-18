@@ -21,6 +21,8 @@ use centraid_gateway::client::pkarr::{gateway_pkarr_client, publish_short_code};
 use centraid_gateway::client::{Client, Destination};
 use centraid_gateway::mark;
 use centraid_gateway::rules::ids::GatewayId;
+use centraid_gateway::rules::payload::PairPayload;
+use centraid_gateway::rules::short_code::ShortCode;
 use centraid_gateway::server::bonjour::{self, Announcement};
 use centraid_gateway::server::identity::Identity;
 use centraid_gateway::server::operator::{self, Verb};
@@ -66,7 +68,7 @@ enum Command {
         #[arg(long)]
         no_mdns: bool,
     },
-    /// Print a pairing QR and 8-character short code (`XXXX-XXXX`): good for one phone, once, for a day.
+    /// Print a pairing QR and 8-character code (`XXXX-XXXX`) for one use within an hour.
     Pair {
         #[arg(long, env = "CENTRAID_GATEWAY_DATA_DIR")]
         data_dir: PathBuf,
@@ -317,6 +319,26 @@ fn resolve_serve_config(
     Ok((resolved_name, normalized_announce))
 }
 
+async fn open_for_network(data_dir: &Path) -> anyhow::Result<Shared> {
+    let path = data_dir.to_owned();
+    tokio::task::spawn_blocking(move || open(&path)).await?
+}
+
+async fn mint_pairing(
+    shared: Arc<Shared>,
+    bound: SocketAddr,
+    announced: Vec<String>,
+    relay: Option<String>,
+    custom: bool,
+) -> anyhow::Result<(PairPayload, ShortCode)> {
+    tokio::task::spawn_blocking(move || {
+        let mut payload = shared.payload(addrs::advertised_with(bound, &announced), relay)?;
+        payload.relay_custom = Some(custom);
+        Ok((payload, shared.mint_short_code()?))
+    })
+    .await?
+}
+
 async fn run(
     data_dir: &Path,
     bind: &str,
@@ -331,7 +353,7 @@ async fn run(
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
         )
         .init();
-    let opened = open(data_dir)?;
+    let opened = open_for_network(data_dir).await?;
     let gateway_id = opened.identity().gateway_id();
     let bind_addr: SocketAddr = bind
         .parse()
@@ -355,7 +377,8 @@ async fn run(
             println!("{line}");
         }
     })));
-    let cleared = shared.store().clear_staged()?;
+    let held = Arc::clone(&shared);
+    let cleared = tokio::task::spawn_blocking(move || held.store().clear_staged()).await??;
     if cleared > 0 {
         tracing::info!(cleared, "removed uploads a stop left staged");
     }
@@ -385,7 +408,16 @@ async fn run(
         println!("relay     off");
     }
 
-    let pairings = shared.rules(|gateway| gateway.pairings())?;
+    let held = Arc::clone(&shared);
+    let (pairings, waiting) = tokio::task::spawn_blocking(move || {
+        let now = held.now();
+        held.rules(|gateway| {
+            let pairings = gateway.pairings()?;
+            let waiting = gateway.secrets()?.iter().any(|secret| secret.is_live(now));
+            Ok((pairings, waiting))
+        })
+    })
+    .await??;
     for pairing in &pairings {
         println!(
             "vault     {}  writer epoch {}",
@@ -394,17 +426,16 @@ async fn run(
         );
         println!("{}", report::safety_line(&pairing.vault.vault, &gateway_id));
     }
-    let now = shared.now();
-    let waiting =
-        shared.rules(|gateway| Ok(gateway.secrets()?.iter().any(|secret| secret.is_live(now))))?;
     let mut short_code_mdns = None;
     if pairings.is_empty() && !waiting {
-        let mut payload = shared.payload(
-            addrs::advertised_with(bound, &normalized_announce),
-            active_relay.clone(),
-        )?;
-        payload.relay_custom = Some(matches!(relay_cfg, RelayConfig::Custom(_)));
-        let code = shared.mint_short_code()?;
+        let (payload, code) = mint_pairing(
+            Arc::clone(&shared),
+            bound,
+            normalized_announce,
+            active_relay,
+            matches!(relay_cfg, RelayConfig::Custom(_)),
+        )
+        .await?;
         if !matches!(relay_cfg, RelayConfig::Off)
             && let Ok(pkarr) = gateway_pkarr_client()
             && let Err(error) = publish_short_code(&code, &payload, &pkarr).await
@@ -482,7 +513,7 @@ async fn pair(
     name: Option<&str>,
     announce: &[String],
 ) -> anyhow::Result<()> {
-    let shared = open(data_dir)?;
+    let shared = open_for_network(data_dir).await?;
     let persisted = last_served(data_dir);
     let mut bound = persisted
         .as_ref()
@@ -521,12 +552,14 @@ async fn pair(
             (saved, should_publish)
         }
     };
-    let mut payload = shared.payload(
-        addrs::advertised_with(bound, &effective_announce),
+    let (payload, code) = mint_pairing(
+        Arc::new(shared),
+        bound,
+        effective_announce,
         relay_url,
-    )?;
-    payload.relay_custom = Some(relay_custom);
-    let code = shared.mint_short_code()?;
+        relay_custom,
+    )
+    .await?;
     if publish_pkarr
         && let Ok(pkarr) = gateway_pkarr_client()
         && let Err(error) = publish_short_code(&code, &payload, &pkarr).await

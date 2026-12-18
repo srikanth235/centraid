@@ -307,7 +307,7 @@ fn refresh_value(
         Ok(current) => current,
         Err(reason) => {
             invalidate_snapshot(store, key);
-            return Err(CoreError::Unavailable { reason });
+            return Err(reason.into());
         }
     };
     if current.as_deref() == Some(snapshot.as_str()) {
@@ -315,7 +315,7 @@ fn refresh_value(
     }
     if let Err(reason) = store.put(key, &snapshot) {
         invalidate_snapshot(store, key);
-        return Err(CoreError::Unavailable { reason });
+        return Err(reason.into());
     }
     Ok(true)
 }
@@ -480,8 +480,7 @@ pub fn refresh_health(
 ) -> Result<bool> {
     let snapshot = (|| {
         let health_enrolled = store
-            .get("follow.health")
-            .map_err(|reason| CoreError::Unavailable { reason })?
+            .get("follow.health")?
             .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
             .and_then(|value| value.get("on").and_then(Value::as_bool))
             .unwrap_or(false);

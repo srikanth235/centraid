@@ -9,7 +9,7 @@ token ids and per-token weights, taken as they are):
 Right-padded batches for text records (all real tokens precede right-pad tokens, preserving causal attention & exact gradients); image records run one at a time, accumulated into one step.
 
 RESUME. A checkpoint is `adapter/` (peft), `optimizer.pt` and `state.json`; `run` resumes from the newest complete one under
-`job.checkpoints` whatever machine wrote it, and refuses one written for a different job file. Which records step N reads is a pure function
+`job.checkpoints` whatever machine wrote it, and refuses one written for a different job file or different input bytes. Which records step N reads is a pure function
 of (seed, N), so a resumed run sees the data a straight run would have. A SIGTERM (a Spot reclaim) is `stop`: a checkpoint is written at the
 next step boundary and `run` returns `done=False`; the launcher's restart resumes.
 
@@ -22,16 +22,17 @@ import math
 import os
 import random
 import shutil
-import sys
 import tempfile
+from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from . import checkpoints, config, record, storage
+from adapter_train import checkpoints, config, datagen, hf, record, storage, vision
 
-def _datagen():
-    from . import datagen  # noqa: PLC0415 - the record reader: one implementation of the loss's input
-
-    return datagen
+if TYPE_CHECKING:
+    import peft
+    import torch
+    import transformers
 
 
 def batch_for_step(n: int, bs: int, seed: int, step: int) -> list[int]:
@@ -51,7 +52,7 @@ def batch_for_step(n: int, bs: int, seed: int, step: int) -> list[int]:
     return out
 
 
-def lr_at(job, step: int) -> float:
+def lr_at(job: config.Job, step: int) -> float:
     """Linear warmup, then cosine down to a tenth of the learning rate."""
     s = job.schedule
     if step < s.warmup:
@@ -60,7 +61,7 @@ def lr_at(job, step: int) -> float:
     return s.lr * (0.1 + 0.9 * 0.5 * (1 + math.cos(math.pi * min(1.0, t))))
 
 
-def load_base(job, device):
+def load_base(job: config.Job, device: str, gguf_path: Path | None) -> transformers.PreTrainedModel:
     """The base model as the job names it. `q4_0_dequantised` fits the adapter to the phone's own weights (`q4_0.py`)."""
     import torch
     from transformers import AutoModelForImageTextToText
@@ -69,17 +70,17 @@ def load_base(job, device):
     model = AutoModelForImageTextToText.from_pretrained(job.base_model, revision=job.base_revision, dtype=dtype)
     if job.base_weights == "q4_0_dequantised":
         # Fit the adapter to what the phone runs: the same architecture, its language-model weights replaced by the Q4_0 file's, dequantised.
-        from . import q4_0  # noqa: PLC0415
+        from adapter_train import q4_0  # noqa: PLC0415
 
-        with tempfile.TemporaryDirectory(prefix="gguf-") as tmp:
-            local = storage.get_file(job.base_gguf, Path(tmp) / "base.gguf")
-            moved = q4_0.load_into(model, q4_0.read_tensors(local), torch=torch)
+        if gguf_path is None:
+            raise config.ConfigError("dequantised training requires the verified GGUF")
+        moved = q4_0.load_into(model, q4_0.read_tensors(gguf_path), torch=torch)
         worst = max(moved.items(), key=lambda kv: kv[1])
         print("q4_0_dequantised: %d tensors replaced; largest distance from the bf16 weights %.4g (%s)" % (len(moved), worst[1], worst[0]))
     return model.to(device)
 
 
-def wrap(model, job):
+def wrap(model: transformers.PreTrainedModel, job: config.Job) -> tuple[peft.PeftModel, list[str]]:
     """Freeze everything, put adapters on the targets, and refuse a model on which they landed nowhere."""
     import torch
     from peft import LoraConfig, get_peft_model
@@ -111,18 +112,19 @@ def wrap(model, job):
     return peft_model, adapted
 
 
-def record_loss(model, rec, device, processor=None):
+def record_loss(
+    model: torch.nn.Module, rec: dict, device: str, processor: transformers.ProcessorMixin | None = None,
+) -> tuple[torch.Tensor, int, int]:
     """Return the weighted causal loss, label count and correct-token count."""
     import torch
-    from .vision import prepare
 
-    inputs, at, count = prepare(rec, processor, device)
+    inputs, at, count = vision.prepare(rec, processor, device)
     labels, weights = list(rec["labels"]), list(rec["weights"])
     if at is not None:
-        labels[at:at + 1] = [_datagen().IGNORE] * count
+        labels[at:at + 1] = [datagen.IGNORE] * count
         weights[at:at + 1] = [0.] * count
     y = torch.tensor(labels[1:], device=device)
-    pos = torch.nonzero(y != _datagen().IGNORE).squeeze(1)
+    pos = torch.nonzero(y != datagen.IGNORE).squeeze(1)
     logits = model(**inputs, logits_to_keep=pos, use_cache=False).logits[0].float()
     tgt = y[pos]
     w = torch.tensor(weights[1:], dtype=torch.float32, device=device)[pos]
@@ -130,11 +132,13 @@ def record_loss(model, rec, device, processor=None):
     return (ce * w).sum(), int(pos.numel()), int((logits.argmax(-1) == tgt).sum())
 
 
-def batch_text_loss(model, recs, device):
+def batch_text_loss(
+    model: torch.nn.Module, recs: Sequence[dict], device: str,
+) -> tuple[torch.Tensor | None, int, int]:
     """Return the combined weighted causal loss, label count and correct-token count for a batch of text-only records."""
     import torch
 
-    ignore = _datagen().IGNORE
+    ignore = datagen.IGNORE
     active = [r for r in recs if any(lab != ignore for lab in r["labels"][1:])]
     if not active:
         return None, 0, 0
@@ -165,7 +169,10 @@ def batch_text_loss(model, recs, device):
     return loss, int(valid.sum()), int((pred_logits.argmax(-1) == tgt).sum())
 
 
-def evaluate(model, records, device, processor=None, batch_size=8) -> dict:
+def evaluate(
+    model: torch.nn.Module, records: Sequence[dict], device: str,
+    processor: transformers.ProcessorMixin | None = None, batch_size: int = 8,
+) -> dict[str, float | int | None]:
     import torch
 
     model.eval()
@@ -191,32 +198,39 @@ def evaluate(model, records, device, processor=None, batch_size=8) -> dict:
     return {"val_loss": tot / mass if mass else None, "val_token_accuracy": hit / n if n else None, "val_records": len(records)}
 
 
-def _save_checkpoint(peft_model, opt, step, job, work) -> Path:
+def _save_checkpoint(peft_model, opt, step, job, work, inputs, device) -> Path:
     import torch
 
     d = Path(tempfile.mkdtemp(prefix="ckpt-", dir=work))
     peft_model.save_pretrained(d / "adapter")
-    torch.save({"optimizer": opt.state_dict(), "rng": torch.get_rng_state()}, d / "optimizer.pt")
-    (d / "state.json").write_text(json.dumps({"step": step, "job_sha256": job.digest()}), encoding="utf-8")
+    cuda_rng = torch.cuda.get_rng_state(device) if torch.device(device).type == "cuda" else None
+    torch.save({"optimizer": opt.state_dict(), "rng": torch.get_rng_state(), "cuda_rng": cuda_rng}, d / "optimizer.pt")
+    state = {"step": step, "job_sha256": job.digest(), "inputs": inputs}
+    (d / "state.json").write_text(json.dumps(state), encoding="utf-8")
     return d
 
 
-def _load_checkpoint(peft_model, opt, d, job) -> int:
+def _load_checkpoint(peft_model, opt, d, device) -> None:
     import torch
     from peft import set_peft_model_state_dict
     from safetensors.torch import load_file
 
-    state = json.loads((d / "state.json").read_text(encoding="utf-8"))
-    if state["job_sha256"] != job.digest():
-        raise config.ConfigError("the newest checkpoint was written for a different job file; use a new checkpoints location")
     set_peft_model_state_dict(peft_model, load_file(str(d / "adapter" / "adapter_model.safetensors")))
     saved = torch.load(d / "optimizer.pt", map_location="cpu", weights_only=True)
     opt.load_state_dict(saved["optimizer"])
     torch.set_rng_state(saved["rng"])
-    return int(state["step"])
+    if saved["cuda_rng"] is not None and torch.device(device).type == "cuda":
+        torch.cuda.set_rng_state(saved["cuda_rng"], device)
 
 
-def run(job, work, *, stop=lambda: False, base_loader=None, device=None, log=print, hf_fetch=None) -> dict:
+def run(
+    job: config.Job, work: str | Path, *,
+    stop: Callable[[], bool] = lambda: False,
+    base_loader: Callable[[config.Job, str], transformers.PreTrainedModel] | None = None,
+    device: str | None = None,
+    log: Callable[[str], None] = print,
+    hf_fetch: hf.Fetch | None = None,
+) -> dict:
     """Train `job` to completion or to a `stop`. Returns `{"done": bool, "step": int, "metrics": {...}}`; on completion the adapter and
     the run record are in `job.outputs`."""
     import torch
@@ -224,13 +238,10 @@ def run(job, work, *, stop=lambda: False, base_loader=None, device=None, log=pri
     work = Path(work)
     work.mkdir(parents=True, exist_ok=True)
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
-    dg = _datagen()
 
     entries, paths, source = {}, {}, None
     if job.hf:
-        from . import hf  # noqa: PLC0415
-
-        got = hf.fetch_version(job.hf, work / "data", with_val=job.with_val, fetch=hf_fetch or hf.https_fetch)
+        got = hf.fetch_version(job.hf, work / "data", with_val=job.with_val, fetch=hf_fetch)
         paths, source = got["paths"], got["source"]
         wanted = {"train": (job.hf + "#" + hf.FILES["train"], job.train_sha256), "val": (job.hf + "#" + hf.FILES["val"], job.val_sha256)}
     else:
@@ -244,32 +255,61 @@ def run(job, work, *, stop=lambda: False, base_loader=None, device=None, log=pri
         entries[key] = record.data_entry(uri, local)
         if want and entries[key]["sha256"] != want:
             raise config.ConfigError("data.%s is %s, the job file pins %s" % (key, entries[key]["sha256"], want))
-    train, stats = dg.load(paths["train"], job.schedule.max_len)
+    inputs = {key: entry["sha256"] for key, entry in entries.items()}
+    if source:
+        inputs["manifest"] = source["manifest_sha256"]
+        if source["commit"]:
+            inputs["dataset_commit"] = source["commit"]
+    gguf_path = None
+    if job.base_gguf:
+        gguf_path = storage.get_file(job.base_gguf, work / "base.gguf")
+        inputs["gguf"] = record.sha256_file(gguf_path)
+    found = checkpoints.fetch_newest(job.checkpoints, work / "resume")
+    resumed = None
+    if found:
+        resumed, directory = found
+        state = json.loads((directory / "state.json").read_text(encoding="utf-8"))
+        if state["job_sha256"] != job.digest():
+            raise config.ConfigError("the newest checkpoint was written for a different job file")
+        if state["step"] != resumed or state.get("inputs") != inputs:
+            raise config.ConfigError("checkpoint step or input digests changed; use a new checkpoints location")
+
+    processor = None
+
+    def image_length(row: dict) -> int:
+        nonlocal processor
+        if processor is None:
+            from transformers import AutoProcessor
+
+            processor = AutoProcessor.from_pretrained(job.base_model, revision=job.base_revision)
+        return vision.expanded_length(row, processor)
+
+    train, stats = datagen.load(paths["train"], job.schedule.max_len, image_length=image_length)
     if not train:
         raise config.ConfigError("no training record fits max_len %d" % job.schedule.max_len)
     log("records: %s" % stats)
-    val = dg.load(paths["val"], job.schedule.max_len)[0] if "val" in paths else []
+    val = []
+    if "val" in paths:
+        val, val_stats = datagen.load(paths["val"], job.schedule.max_len, image_length=image_length)
+        log("validation records: %s" % val_stats)
+        if not val:
+            raise config.ConfigError("no validation record fits max_len %d" % job.schedule.max_len)
 
     torch.manual_seed(job.schedule.seed)
-    base = (base_loader or load_base)(job, device)
-    processor = None
-    if any(row.get("image_png") or row.get("image_path") for row in train + val):
-        from transformers import AutoProcessor
-        processor = AutoProcessor.from_pretrained(job.base_model, revision=job.base_revision)
+    base = base_loader(job, device) if base_loader else load_base(job, device, gguf_path)
     peft_model, adapted = wrap(base, job)
     peft_model.train()
     params = [p for p in peft_model.parameters() if p.requires_grad]
     opt = torch.optim.AdamW(params, lr=job.schedule.lr, weight_decay=0.0)
 
-    start, resumed = 0, None
-    found = checkpoints.fetch_newest(job.checkpoints, work / "resume")
     if found:
-        resumed = start = _load_checkpoint(peft_model, opt, found[1], job)
-        log("resumed from step %d" % start)
-    rec0 = record.build(job, data=entries, resumed_from=resumed, device=device, data_source=source)
+        _load_checkpoint(peft_model, opt, found[1], device)
+        log("resumed from step %d" % resumed)
+    rec0 = record.build(job, data=entries, resumed_from=resumed, device=device, data_source=source,
+                        gguf_sha256=inputs.get("gguf"))
 
     s = job.schedule
-    step = start
+    step = resumed or 0
     while step < s.steps:
         idx = batch_for_step(len(train), s.bs, s.seed, step)
         step_recs = [train[i] for i in idx]
@@ -295,11 +335,14 @@ def run(job, work, *, stop=lambda: False, base_loader=None, device=None, log=pri
         log("step %d/%d loss %.4f" % (step, s.steps, total))
         halted = stop()
         if step % s.checkpoint_every == 0 or halted or step == s.steps:
-            d = _save_checkpoint(peft_model, opt, step, job, work)
+            d = _save_checkpoint(peft_model, opt, step, job, work, inputs, device)
             checkpoints.publish(d, job.checkpoints, step, s.keep_checkpoints)
             shutil.rmtree(d, ignore_errors=True)
         if halted and step < s.steps:
             return {"done": False, "step": step, "metrics": {}}
+
+        if s.eval_every and step < s.steps and step % s.eval_every == 0:
+            log("validation step %d: %s" % (step, evaluate(peft_model, val, device, processor)))
 
     metrics = evaluate(peft_model, val, device, processor) if val else {}
     out = work / "out"

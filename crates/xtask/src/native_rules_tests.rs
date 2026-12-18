@@ -412,3 +412,13 @@ fn a_neutral_loading_placeholder_is_clean() {
     );
     assert!(skeleton_is_neutral(&root).findings.is_empty());
 }
+
+#[test]
+fn an_unreadable_source_cannot_pass_a_native_rule() {
+    let root = fixture_dir("unreadable-native-source");
+    let dir = root.join("mobile/iosApp/Sources");
+    fs::create_dir_all(&dir).expect("source directory");
+    fs::write(dir.join("Unreadable.swift"), [0xff]).expect("invalid UTF-8 fixture");
+    let report = one_keyboard_toolbar(&root);
+    assert!(findings(&report).contains("Unreadable.swift"));
+}

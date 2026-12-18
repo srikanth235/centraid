@@ -8,6 +8,10 @@ struct RoomLockerCodeBlock: View {
     let onTap: (String) -> Void
 
     @State private var arrived = Date()
+    @ScaledMetric(relativeTo: .title2) private var codeSize: CGFloat = 26
+    @ScaledMetric(relativeTo: .subheadline) private var copySize: CGFloat = 14
+    @ScaledMetric(relativeTo: .caption2) private var secondsSize: CGFloat = 11
+    @ScaledMetric(relativeTo: .caption2) private var ringSize: CGFloat = 36
 
     var body: some View {
         TimelineView(.periodic(from: arrived, by: 1)) { context in
@@ -17,33 +21,9 @@ struct RoomLockerCodeBlock: View {
     }
 
     private func card(remaining: Int) -> some View {
-        HStack(spacing: 12) {
-            ring(remaining: remaining)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(code.label)
-                    .kitType(.meta)
-                    .foregroundStyle(Surface.meta)
-                Text(code.code)
-                    .font(.system(size: 26, weight: .semibold, design: .monospaced))
-                    .kerning(2)
-                    .foregroundStyle(Surface.ink)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(code.a11YLabel)
-            Button { onTap(code.copySelectorID) } label: {
-                Text(code.copyLabel)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(StateColor.green.text)
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: 36)
-                    .background(StateColor.green.tint, in: Capsule())
-                    .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier(code.copySelectorID)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { content(remaining: remaining) }
+            VStack(alignment: .leading, spacing: 12) { content(remaining: remaining) }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
@@ -52,6 +32,36 @@ struct RoomLockerCodeBlock: View {
         .onChange(of: remaining == 0) { _, expired in
             if expired { onTap(code.refreshSelectorID) }
         }
+    }
+
+    @ViewBuilder
+    private func content(remaining: Int) -> some View {
+        ring(remaining: remaining)
+        VStack(alignment: .leading, spacing: 2) {
+            Text(code.label)
+                .kitType(.meta)
+                .foregroundStyle(Surface.meta)
+            Text(code.code)
+                .font(.system(size: codeSize, weight: .semibold, design: .monospaced))
+                .kerning(2)
+                .foregroundStyle(Surface.ink)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(code.a11YLabel)
+        Button { onTap(code.copySelectorID) } label: {
+            Text(code.copyLabel)
+                .font(.system(size: copySize, weight: .semibold))
+                .foregroundStyle(StateColor.green.text)
+                .padding(.horizontal, 14)
+                .frame(minHeight: max(36, copySize * 1.6))
+                .background(StateColor.green.tint, in: Capsule())
+                .frame(minWidth: CentraidGeometry.targetMinCoarse, minHeight: CentraidGeometry.targetMinCoarse)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(code.copySelectorID)
     }
 
     private func secondsLeft(at date: Date) -> Int {
@@ -68,11 +78,11 @@ struct RoomLockerCodeBlock: View {
                 .stroke(StateColor.green.text, style: StrokeStyle(lineWidth: 3, lineCap: .round))
                 .rotationEffect(.degrees(-90))
             Text("\(remaining)")
-                .font(.system(size: 11, weight: .bold))
+                .font(.system(size: secondsSize, weight: .bold))
                 .monospacedDigit()
                 .foregroundStyle(StateColor.green.text)
         }
-        .frame(width: 36, height: 36)
+        .frame(width: ringSize, height: ringSize)
         .accessibilityHidden(true)
     }
 }

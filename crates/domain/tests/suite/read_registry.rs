@@ -103,7 +103,27 @@ fn app_read_plans_keep_the_note_people_and_calendar_indexes_bounded() {
     let world = World::new("app-read-plans");
     let reader = world.reader();
 
-    let checks: [(&str, &ReadDecl, &[&str], &[&str]); 8] = [
+    let checks: [(&str, &ReadDecl, &[&str], &[&str]); 10] = [
+        (
+            "people.reconnect_count",
+            &people::RECONNECT_COUNT.decl,
+            &[
+                "person_by_cadence (cadence_days=?)",
+                "person_by_cadence (cadence_days>?)",
+                "edge_reverse",
+                "event_guest_by_person",
+            ],
+            &["SCAN ", "USE TEMP B-TREE"],
+        ),
+        (
+            "money.statement_known",
+            &money::STATEMENT_KNOWN.decl,
+            &[
+                "origin_one_per_home",
+                "source_key (origin_id=? AND external_id=?)",
+            ],
+            &["SCAN ", "USE TEMP B-TREE"],
+        ),
         (
             "notes.list",
             &notes::LIST.decl,
@@ -181,6 +201,59 @@ fn app_read_plans_keep_the_note_people_and_calendar_indexes_bounded() {
                 "{name}: forbidden plan operation {pattern:?}\n{details}"
             );
         }
+    }
+}
+
+#[test]
+fn reconnect_counts_only_overdue_contacts_and_seeks_the_next_cadence() {
+    use serde_json::json;
+
+    let world = World::new("reconnect-count");
+    for (name, days) in [("Due", 14), ("At cutoff", 14), ("Later", 30), ("Gone", 14)] {
+        let person = world.made("person.add", json!({ "title": name }));
+        world.ok("person.edit", json!({ "id": person, "cadence_days": days }));
+        match name {
+            "At cutoff" => {
+                world.ok(
+                    "touch.log",
+                    json!({
+                        "people": [person], "kind": "Met up", "starts": "2026-01-02T00:00:00Z"
+                    }),
+                );
+            }
+            "Gone" => {
+                world.ok("entity.trash", json!({ "id": person }));
+            }
+            _ => {}
+        }
+    }
+    let reader = world.reader();
+    let count = |days, cutoff: &str| {
+        let millis =
+            |value| centraid_vault::time::recurrence::parse_instant_ms(value).expect("instant");
+        reader
+            .run(
+                &people::RECONNECT_COUNT,
+                &Args::new()
+                    .int("now", millis("2026-01-16T12:00:00Z"))
+                    .text("now_text", "2026-01-16T12:00")
+                    .day("today", "2026-01-16")
+                    .int("cadence", days)
+                    .int("cutoff", millis(cutoff))
+                    .text("cutoff_text", cutoff),
+            )
+            .expect("reconnect count")
+            .rows
+    };
+    for (days, cutoff, due, next_cadence) in [
+        (0, "2026-01-16", 0, Some(14)),
+        (14, "2026-01-02", 1, Some(30)),
+        (30, "2025-12-17", 0, None),
+    ] {
+        assert_eq!(
+            count(days, cutoff),
+            [people::ReconnectCount { due, next_cadence }]
+        );
     }
 }
 
@@ -890,6 +963,24 @@ fn people_child_reads_page_the_complete_contact_and_date_state() {
             .cursor
             .iter()
             .any(|key| key.term == ParamTy::Int)
+    );
+    let point = Args::new().text("point", point_id(110));
+    assert_eq!(
+        reader
+            .run(
+                &people::CONTACT_VALUE,
+                &point.clone().text("person", &person)
+            )
+            .expect("copy a contact on the last page")
+            .rows,
+        ["person110@example.test"]
+    );
+    assert!(
+        reader
+            .run(&people::CONTACT_VALUE, &point.text("person", point_id(1)))
+            .expect("a different owner")
+            .rows
+            .is_empty()
     );
     let point_ids = walk_ids(
         &reader,

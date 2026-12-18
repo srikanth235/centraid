@@ -1,4 +1,5 @@
 """The trainer on a tiny random Qwen3.5 on the CPU: what it freezes, where the adapters land, what it writes, and that a resume is exact."""
+import hashlib
 import json
 import os
 import random
@@ -6,11 +7,13 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import torch
 from transformers import Qwen3_5ForCausalLM, Qwen3_5TextConfig
 
-from adapter_train import checkpoints, config, hf, trainer
+from adapter_train import checkpoints, config, datagen, hf, trainer, vision
+import test_hf
 
 VOCAB, LAYERS = 48, 4  # layers 0-2 are linear attention, layer 3 full attention (every fourth)
 
@@ -122,7 +125,20 @@ class VisionLossTest(unittest.TestCase):
         model = RecordingModel()
         pixels = Pixels()
         processor = SimpleNamespace(image_processor=pixels, tokenizer=SimpleNamespace(convert_tokens_to_ids=lambda _: 4))
-        loss, count, _ = trainer.record_loss(model, record, "cpu", processor)
+        row = {"render": {"input_ids": record["input_ids"], "weights": record["weights"]}, "image_png": record["image_png"]}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "train.jsonl"
+            write_jsonl(path, [row])
+            def length(rec):
+                return vision.expanded_length(rec, processor)
+            dropped, stats = datagen.load(path, max_len=4, image_length=length)
+            self.assertFalse(dropped)
+            self.assertEqual(stats["dropped_too_long"], 1)
+            kept, stats = datagen.load(path, max_len=7, image_length=length)
+            self.assertEqual(stats["tokens"], 7)
+            with self.assertRaisesRegex(ValueError, "exceeds max_len"):
+                trainer.record_loss(model, {**record, "max_len": 4}, "cpu", processor)
+        loss, count, _ = trainer.record_loss(model, kept[0], "cpu", processor)
         self.assertEqual(pixels.color, (255, 0, 0))
         self.assertEqual(model.inputs["input_ids"].tolist(), [[1, 4, 4, 4, 4, 2, 3]])
         self.assertEqual(model.inputs["logits_to_keep"].tolist(), [5])
@@ -163,10 +179,10 @@ class RunTest(Base):
         out = Path(job.outputs)
         self.assertTrue((out / "adapter" / "adapter_model.safetensors").is_file())
         self.assertTrue((out / "adapter" / "adapter_config.json").is_file())
-        rec = json.loads((out / "run.json").read_text())
+        rec = json.loads((out / "run.json").read_text(encoding="utf-8"))
         self.assertEqual(rec["steps_done"], 6)
         self.assertEqual(rec["base"]["revision"], "b" * 40)
-        self.assertEqual(rec["data"]["train"]["sha256"], __import__("hashlib").sha256((self.tmp / "train.jsonl").read_bytes()).hexdigest())
+        self.assertEqual(rec["data"]["train"]["sha256"], hashlib.sha256((self.tmp / "train.jsonl").read_bytes()).hexdigest())
         self.assertIsNone(rec["resumed_from_step"])
         self.assertIn("val_loss", rec["metrics"])
         self.assertEqual(set(rec["adapter_files"]), {"adapter/adapter_model.safetensors", "adapter/adapter_config.json"} | set(rec["adapter_files"]))
@@ -203,11 +219,37 @@ class RunTest(Base):
         self.assertEqual(checkpoints.newest(halted.checkpoints), (3, "ckpt-00000003"))  # written at the stop, not at the mark
         second = self.go(halted, "w-b")  # a new machine: a new scratch directory
         self.assertTrue(second["done"])
-        self.assertEqual(json.loads((Path(halted.outputs) / "run.json").read_text())["resumed_from_step"], 3)
+        self.assertEqual(json.loads((Path(halted.outputs) / "run.json").read_text(encoding="utf-8"))["resumed_from_step"], 3)
         a, b = self.adapter_weights(straight), self.adapter_weights(halted)
         self.assertEqual(sorted(a), sorted(b))
         for k in a:
             self.assertTrue(torch.equal(a[k], b[k]), k)
+
+    def test_changed_input_at_the_same_location_stops_resume_before_loading_the_model(self):
+        gguf = self.tmp / "base.gguf"
+        gguf.write_bytes(b"synthetic base")
+        raw = self.job("changed", steps=2).raw
+        job = config.parse({**raw, "base": {**raw["base"], "gguf": str(gguf), "weights": "q4_0_dequantised"}})
+        self.go(job, "first", stop=lambda: True)
+        for source in (self.tmp / "train.jsonl", self.tmp / "val.jsonl", gguf):
+            with self.subTest(source=source):
+                original = source.read_bytes()
+                source.write_bytes(original + b"changed")
+                loader = mock.Mock()
+                with self.assertRaisesRegex(config.ConfigError, "input digests"):
+                    trainer.run(job, self.tmp / "second", base_loader=loader, device="cpu")
+                loader.assert_not_called()
+                source.write_bytes(original)
+        self.go(job, "last")
+        rec = json.loads((Path(job.outputs) / "run.json").read_text(encoding="utf-8"))
+        self.assertEqual(rec["base"]["gguf_sha256"], hashlib.sha256(gguf.read_bytes()).hexdigest())
+
+    def test_requested_validation_interval_and_final_evaluation(self):
+        for every, expected in ((0, 1), (1, 4), (2, 2), (3, 2)):
+            job = self.job(f"val-{every}", steps=4, eval_every=every)
+            with self.subTest(every=every), mock.patch.object(trainer, "evaluate", wraps=trainer.evaluate) as evaluate:
+                self.go(job, f"val-{every}")
+                self.assertEqual(evaluate.call_count, expected)
 
     def test_a_checkpoint_of_another_job_is_refused(self):
         job = self.job("x")
@@ -231,7 +273,7 @@ class RunTest(Base):
         for name in ("train", "val", "test"):
             raw = (self.tmp / ("val.jsonl" if name != "train" else "train.jsonl")).read_bytes()
             (repo / ("%s.jsonl.zst" % name)).write_bytes(zstandard.ZstdCompressor().compress(raw))
-        (repo / "manifest.json").write_text('{"version": "v0.2"}')
+        manifest = test_hf.write_manifest(repo)
         asked = []
         inner = hf.local_fetch(repo)
         job = config.parse({**self.job().raw, "data": {"hf": "hf://datasets/srikanth235/centraid-assist-data@v0.2"},
@@ -239,9 +281,9 @@ class RunTest(Base):
         res = self.go(job, "wh", hf_fetch=lambda r, v, p, d: (asked.append(p), inner(r, v, p, d))[1])
         self.assertTrue(res["done"])
         self.assertNotIn("test.jsonl.zst", asked)
-        rec = json.loads((Path(job.outputs) / "run.json").read_text())
+        rec = json.loads((Path(job.outputs) / "run.json").read_text(encoding="utf-8"))
         self.assertEqual(rec["data_source"]["revision"], "v0.2")
-        self.assertEqual(rec["data_source"]["manifest"], {"version": "v0.2"})
+        self.assertEqual(rec["data_source"]["manifest"], manifest)
         self.assertEqual(rec["data"]["train"]["uri"], "hf://datasets/srikanth235/centraid-assist-data@v0.2#train.jsonl.zst")
         self.assertEqual(len(rec["data_source"]["manifest_sha256"]), 64)
 
