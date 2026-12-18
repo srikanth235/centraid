@@ -1493,6 +1493,7 @@ impl RoomScreen for MetricRoom {
             &mut b.sel,
         );
         let frame = room(wire::RoomKind::PushedPage, &self.key())
+            .plain_page()
             .title(&label_words)
             .back(&mut b.sel, &words::tab_summary(EN))
             .menu_key(

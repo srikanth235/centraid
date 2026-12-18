@@ -77,7 +77,7 @@ enum CalendarGridMath {
         formatter.calendar = Calendar(identifier: .gregorian)
         formatter.locale = locale
         formatter.timeZone = timeZone
-        let twelveHour = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: locale)?.contains("a") ?? false
+        let twelveHour = keepsTwelveHour(locale)
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
         return (0..<24).map { hour in
@@ -107,8 +107,8 @@ enum CalendarGridMath {
         return String(format: twelveHour ? "%d:%02d" : "%02d:%02d", shown, Int(minute) % 60)
     }
 
-    static var phoneKeepsTwelveHour: Bool {
-        DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current)?.contains("a") ?? false
+    static func keepsTwelveHour(_ locale: Locale = .current) -> Bool {
+        DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: locale)?.contains("a") ?? false
     }
 
     static func snapMinute(_ rawMinute: CGFloat, step: UInt32 = 15) -> UInt32 {
@@ -537,16 +537,30 @@ struct CalendarGridCanvasView: View {
                             if !grid.overdue.isEmpty {
                                 overdueLane(limit: space.size.height * 0.42)
                             }
-                            ScrollViewReader { proxy in
+                            if dynamicTypeSize >= Theme.reflowSize {
                                 ScrollView {
-                                    HStack(alignment: .top, spacing: 0) {
-                                        hourGutter
-                                        dayTimeColumn(dayLayout: dayLayout, compact: false)
+                                    VStack(spacing: 8) {
+                                        ForEach(dayLayout.timedPlacements.sorted { $0.startMinute < $1.startMinute }) { placement in
+                                            timedItemBlock(item: placement.item, compact: false)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                        }
                                     }
+                                    .padding(.horizontal, CentraidGeometry.pageMargin)
+                                    .padding(.vertical, 8)
                                     .padding(.bottom, 24)
                                 }
-                                .clipped()
-                                .onAppear { proxy.scrollTo("hour-\(openingHour)", anchor: .top) }
+                            } else {
+                                ScrollViewReader { proxy in
+                                    ScrollView {
+                                        HStack(alignment: .top, spacing: 0) {
+                                            hourGutter
+                                            dayTimeColumn(dayLayout: dayLayout, compact: false)
+                                        }
+                                        .padding(.bottom, 24)
+                                    }
+                                    .clipped()
+                                    .onAppear { proxy.scrollTo("hour-\(openingHour)", anchor: .top) }
+                                }
                             }
                         }
                     }
@@ -677,6 +691,25 @@ struct CalendarGridCanvasView: View {
                 .overlay(alignment: .bottom) { KitHairline() }
             }
 
+            if dynamicTypeSize >= Theme.reflowSize {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(dayLayouts.filter { !$0.timedPlacements.isEmpty }) { dayLayout in
+                            Text(dayLayout.day.label)
+                                .kitType(.group)
+                                .foregroundStyle(Surface.meta)
+                                .padding(.top, 8)
+                            ForEach(dayLayout.timedPlacements.sorted { $0.startMinute < $1.startMinute }) { placement in
+                                timedItemBlock(item: placement.item, compact: false)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, CentraidGeometry.pageMargin)
+                    .padding(.bottom, 24)
+                }
+            } else {
             ScrollViewReader { proxy in
             ScrollView {
                 HStack(alignment: .top, spacing: 0) {
@@ -693,6 +726,7 @@ struct CalendarGridCanvasView: View {
                 .padding(.bottom, 24)
             }
             .onAppear { proxy.scrollTo("hour-\(openingHour)", anchor: .top) }
+            }
             }
         }
     }
@@ -876,7 +910,7 @@ struct CalendarGridCanvasView: View {
                                 .fill(accent.fill)
                                 .frame(width: colWidth, height: 2)
                                 .offset(y: nowY - 1)
-                            Text(CalendarGridMath.nowLabel(minute: grid.nowMinute, twelveHour: CalendarGridMath.phoneKeepsTwelveHour))
+                            Text(CalendarGridMath.nowLabel(minute: grid.nowMinute, twelveHour: CalendarGridMath.keepsTwelveHour()))
                                 .kitType(.badge)
                                 .kitHeld()
                                 .kitStrong()
@@ -938,14 +972,14 @@ struct CalendarGridCanvasView: View {
                             .kitStrong()
                             .strikethrough(item.done)
                             .foregroundStyle(item.done ? Surface.meta : words)
-                            .lineLimit(compact ? 2 : 3)
+                            .lineLimit(dynamicTypeSize >= Theme.reflowSize ? nil : (compact ? 2 : 3))
                             .alignFirstLineCenter()
                         if !compact && !item.timeLabel.isEmpty {
                             Text(item.detail.isEmpty ? item.timeLabel : "\(item.timeLabel) · \(item.detail)")
                                 .centraidType(KitType.badge.role)
                                 .kitHeld()
                                 .foregroundStyle(item.done ? Surface.meta : words.opacity(0.85))
-                                .lineLimit(1)
+                                .lineLimit(dynamicTypeSize >= Theme.reflowSize ? nil : 1)
                         }
                     }
                 }

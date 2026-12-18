@@ -1590,7 +1590,7 @@ impl RoomScreen for CalendarRoot {
                         all_day: true,
                         start_minute: 0,
                         end_minute: 0,
-                        hue_key: String::new(),
+                        hue_key: "people".to_owned(),
                         done: false,
                         overdue: false,
                         tentative: false,
@@ -1942,11 +1942,14 @@ impl RoomScreen for CalendarRoot {
         }
 
         let year_view = lens == "year";
-        let mut frame = room(wire::RoomKind::AppPlace, CALENDAR).title(&if year_view {
-            String::new()
-        } else {
-            words::app_title(EN)
-        });
+        let mut frame =
+            room(wire::RoomKind::AppPlace, CALENDAR)
+                .plain_page()
+                .title(&if year_view {
+                    String::new()
+                } else {
+                    words::app_title(EN)
+                });
         if chrome::has_calendar_header(&lens) || !holds {
             let lead = chrome::month_chip(&mut b.sel, EN, &anchor);
             let layout = view_menu(&mut b.sel, "key/view/menu");

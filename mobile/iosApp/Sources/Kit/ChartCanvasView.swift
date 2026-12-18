@@ -38,29 +38,41 @@ enum CanvasHue {
 }
 
 extension CanvasHue {
-    /// The words on a tint of this hue: the hue pulled toward the page's ink, as the boards' `text-*-deep` roles are.
+    /// The words on a tint of this hue: its `textDeep*` role, as the boards' `text-*-deep` roles are.
     static func text(
         for hueKey: String,
         fallbackIndex: Int = 0,
         scheme: ColorScheme,
         accent: AppAccent
     ) -> Color {
-        let base = color(for: hueKey, fallbackIndex: fallbackIndex, scheme: scheme, accent: accent)
-        return Color(UIColor { traits in
-            let hue = UIColor(base).resolvedColor(with: traits)
-            let ink = UIColor(Surface.ink).resolvedColor(with: traits)
-            var (hr, hg, hb, ha): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
-            var (ir, ig, ib, ia): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
-            hue.getRed(&hr, green: &hg, blue: &hb, alpha: &ha)
-            ink.getRed(&ir, green: &ig, blue: &ib, alpha: &ia)
-            let toward: CGFloat = 0.5
-            return UIColor(
-                red: hr + (ir - hr) * toward,
-                green: hg + (ig - hg) * toward,
-                blue: hb + (ib - hb) * toward,
-                alpha: 1
-            )
-        })
+        let key = hueKey.lowercased()
+        let name: String
+        if let app = KitHue.appId(key) {
+            name = app
+        } else if KitHue.listColor(key) != nil {
+            name = key
+        } else {
+            switch key {
+            case "green", "income": name = "green"
+            case "red", "expense", "net": name = "red"
+            case "amber", "warning": name = "amber"
+            default:
+                if let wheel = KitHue.role(key), wheel.hasPrefix("c") {
+                    name = String(wheel.dropFirst()).lowercased()
+                } else {
+                    switch fallbackIndex % 6 {
+                    case 0: return accent.text
+                    case 1: name = "petrol"
+                    case 2: name = "blue"
+                    case 3: name = "mustard"
+                    case 4: name = "violet"
+                    default: name = "graphite"
+                    }
+                }
+            }
+        }
+        let role = "textDeep" + name.prefix(1).uppercased() + name.dropFirst()
+        return centraidColorRoles.contains(role) ? Theme.color(role, scheme) : accent.text
     }
 }
 

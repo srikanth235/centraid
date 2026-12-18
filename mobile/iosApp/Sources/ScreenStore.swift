@@ -258,9 +258,7 @@ final class ScreenStore: ObservableObject {
         environment.platform = "ios"
         environment.libraryDeletes = true
         // The `j` template follows the phone's 12/24-hour setting.
-        environment.hourCycle12 = DateFormatter
-            .dateFormat(fromTemplate: "j", options: 0, locale: .current)?
-            .contains("a") ?? false
+        environment.hourCycle12 = CalendarGridMath.keepsTwelveHour()
         Task { await request(.environment(environment)) }
     }
 

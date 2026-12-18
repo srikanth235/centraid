@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.draw.drawBehind
+import dev.centraid.android.theme.centraidColor
 import androidx.compose.ui.platform.LocalDensity
 import android.os.Build
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -1020,7 +1021,7 @@ private fun CalendarTimedBlock(
                         fontWeight = FontWeight.SemiBold,
                         textDecoration = if (item.done) TextDecoration.LineThrough else TextDecoration.None,
                     ),
-                    color = if (item.done) Surface.meta else calendarHueText(itemColor),
+                    color = if (item.done) Surface.meta else calendarHueText(item),
                     overflow = TextOverflow.Ellipsis,
                     maxLines = 1,
                     modifier = Modifier.weight(1f).fillMaxWidth().layout { measurable, bounds ->
@@ -1056,7 +1057,7 @@ private fun CalendarTimedBlock(
                         fontWeight = FontWeight.SemiBold,
                         textDecoration = if (item.done) TextDecoration.LineThrough else TextDecoration.None,
                     ),
-                    color = if (item.done) Surface.meta else calendarHueText(itemColor),
+                    color = if (item.done) Surface.meta else calendarHueText(item),
                     maxLines = if (isShort && !rememberLargestText()) 1 else 3,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
@@ -1074,7 +1075,7 @@ private fun CalendarTimedBlock(
                 Text(
                     text = if (item.detail.isEmpty()) item.time_label else "${item.time_label} · ${item.detail}",
                     style = kitTextStyle(KitType.Badge),
-                    color = if (item.overdue) StateColor.Red.text else calendarHueText(itemColor).copy(alpha = 0.85f),
+                    color = if (item.overdue) StateColor.Red.text else calendarHueText(item).copy(alpha = 0.85f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -1121,7 +1122,7 @@ private fun CalendarAllDayChip(
             style = kitTextStyle(KitType.Meta).copy(
                 textDecoration = if (item.done) TextDecoration.LineThrough else TextDecoration.None,
             ),
-            color = if (item.done) Surface.meta else calendarHueText(itemColor),
+            color = if (item.done) Surface.meta else calendarHueText(item),
             modifier = Modifier.weight(1f),
         )
         if (item.tentative) {
@@ -1148,7 +1149,7 @@ private fun CalendarCompactPill(
         Text(
             text = item.title,
             style = kitTextStyle(KitType.Badge),
-            color = calendarHueText(itemColor),
+            color = calendarHueText(item),
             maxLines = if (rememberLargestText()) 4 else 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -1200,7 +1201,7 @@ private fun CalendarItemRow(
                     textDecoration = if (item.done) TextDecoration.LineThrough else TextDecoration.None,
                 ),
                 color = if (item.done) Surface.meta else Surface.ink,
-                maxLines = 2,
+                maxLines = if (rememberLargestText()) Int.MAX_VALUE else 2,
                 overflow = TextOverflow.Ellipsis,
             )
             val under = listOf(item.time_label, item.detail).filter { it.isNotEmpty() }.joinToString(" · ")
@@ -1461,8 +1462,26 @@ private fun MonthCellLines(day: RoomCalendarDay) {
     }
 }
 
+private val DEEP_TEXT_HUES = setOf(
+    "calendar", "reminders", "notes", "people", "docs", "money", "locker", "health", "photos",
+    "rose", "ochre", "forest", "teal", "slate", "indigo", "violet",
+    "blue", "mustard", "petrol", "graphite", "raspberry", "orchid",
+)
+
 @Composable
-private fun calendarHueText(hue: Color): Color = androidx.compose.ui.graphics.lerp(hue, Surface.ink, 0.5f)
+private fun calendarHueText(item: RoomCalendarItem): Color {
+    val key = item.hue_key.lowercase().removePrefix("app.")
+    val name = when {
+        key in DEEP_TEXT_HUES -> key
+        key == "green" || key == "income" -> "green"
+        key == "red" || key == "expense" || key == "net" -> "red"
+        key == "amber" || key == "warning" -> "amber"
+        item.kind == RoomCalendarItemKind.ROOM_CALENDAR_ITEM_KIND_TASK -> "reminders"
+        item.kind == RoomCalendarItemKind.ROOM_CALENDAR_ITEM_KIND_PERSON_DATE -> "people"
+        else -> "calendar"
+    }
+    return centraidColor("textDeep" + name.replaceFirstChar(Char::uppercaseChar))
+}
 
 @Composable
 private fun resolveCalendarItemColor(item: RoomCalendarItem): Color {
@@ -1488,6 +1507,7 @@ internal fun resolveCanvasHueColor(hueKey: String, fallback: Color): Color = lis
     "green" -> StateColor.Green.fill
     "red" -> StateColor.Red.fill
     "amber" -> StateColor.Amber.fill
+    "rose", "ochre", "forest", "teal", "slate" -> centraidColor("c" + hueKey.lowercase().replaceFirstChar(Char::uppercaseChar))
     else -> fallback
 }
 
