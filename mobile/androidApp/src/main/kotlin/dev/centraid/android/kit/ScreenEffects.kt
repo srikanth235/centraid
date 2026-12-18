@@ -12,15 +12,21 @@ import android.view.HapticFeedbackConstants
 import android.view.Window
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.ActivityResult
 import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.health.connect.client.PermissionController
 import androidx.activity.result.IntentSenderRequest
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import centraid.core.v1.CodeScanned
 import centraid.core.v1.EffectDone
 import centraid.core.v1.EffectFailed
@@ -66,6 +72,18 @@ internal fun performOpenScreenEffect(
     return EffectResult(done = EffectDone())
 }
 
+@Composable
+internal fun <I, O> PendingUiAsk<I, O>.Host(contract: ActivityResultContract<I, O>) {
+    val pending by current.collectAsStateWithLifecycle()
+    val request = pending ?: return
+    // Reusing a launcher updates its callback even if Android still owes the previous result.
+    // Keep its saved registry key across rotation, but give each retry a fresh registration.
+    key(request) {
+        val launcher = rememberLauncherForActivityResult(contract, request::answer)
+        LaunchedEffect(request) { request.launch { launcher.launch(it) } }
+    }
+}
+
 /**
  * THE ACTIVITY'S HALF OF THE PLATFORM WORK (#1135). The session performs every effect that needs
  * only a context (`session/ShellEffects.kt`); this composition hands it the ones that need the
@@ -82,35 +100,23 @@ internal fun HostScreenEffects(
 ) {
     val context = LocalContext.current
     val view = LocalView.current
-    val asking = session.uiAsks.permission
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { asking.answer(it) }
-    val mediaAsk = session.uiAsks.media
-    val mediaLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { mediaAsk.answer(Unit) }
-    val picking = session.uiAsks.file
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { picking.answer(it) }
-    val pickingMany = session.uiAsks.files
-    val manyPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { pickingMany.answer(it) }
-    val photoPicking = session.uiAsks.photos
-    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { photoPicking.answer(it) }
-    val photoPickingSingle = session.uiAsks.photo
-    val photoPickerSingle = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { photoPickingSingle.answer(it) }
-    val deleting = session.uiAsks.delete
-    val deleteLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { deleting.answer(it.resultCode) }
-    val pickingFolder = session.uiAsks.folder
-    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { pickingFolder.answer(it) }
-    val takingScan = session.uiAsks.scan
-    val scanCamera = rememberLauncherForActivityResult(TakeScanPage()) { takingScan.answer(it) }
-    val askingHealth = session.uiAsks.health
-    val healthPermissionLauncher = rememberLauncherForActivityResult(PermissionController.createRequestPermissionResultContract()) {
-        askingHealth.answer(it)
-    }
-    val saving = SaveSheet.ask
-    val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { saving.answer(it) }
-    val scanDoor = session.uiAsks.codeScan
+    val asks = session.uiAsks
+    asks.permission.Host(ActivityResultContracts.RequestPermission())
+    asks.media.Host(ActivityResultContracts.RequestMultiplePermissions())
+    asks.file.Host(ActivityResultContracts.OpenDocument())
+    asks.files.Host(ActivityResultContracts.OpenMultipleDocuments())
+    asks.photos.Host(ActivityResultContracts.PickMultipleVisualMedia(20))
+    asks.photo.Host(ActivityResultContracts.PickVisualMedia())
+    asks.delete.Host(ActivityResultContracts.StartIntentSenderForResult())
+    asks.folder.Host(ActivityResultContracts.OpenDocumentTree())
+    asks.scan.Host(TakeScanPage())
+    asks.health.Host(PermissionController.createRequestPermissionResultContract())
+    asks.save.Host(ActivityResultContracts.CreateDocument("*/*"))
+    val scanDoor = asks.codeScan
     scanDoor.Host()
-    val previewDoor = session.uiAsks.preview
+    val previewDoor = asks.preview
     previewDoor.Host()
-    val scanNextPageDoor = session.uiAsks.scanNextPage
+    val scanNextPageDoor = asks.scanNextPage
     scanNextPageDoor.Host()
 
     val host = remember(session) {
@@ -118,7 +124,7 @@ internal fun HostScreenEffects(
             val screenshotShield = ScreenshotShieldLease()
 
         override suspend fun askMedia() {
-            withContext(Dispatchers.Main) { mediaAsk.ask { mediaLauncher.launch(mediaPermissions()) } }
+            withContext(Dispatchers.Main) { asks.media.ask(mediaPermissions()) }
         }
 
         override suspend fun followCameraRoll(askPermission: Boolean): centraid.core.v1.FollowGrant {
@@ -132,7 +138,7 @@ internal fun HostScreenEffects(
         }
 
         override suspend fun pickFollowFolder(): dev.centraid.android.session.FollowFolderPick {
-            val tree = withContext(Dispatchers.Main) { pickingFolder.ask { folderPicker.launch(null) } }
+            val tree = withContext(Dispatchers.Main) { asks.folder.ask(null) }
                 ?: return dev.centraid.android.session.FollowFolderPick(centraid.core.v1.FollowGrant.FOLLOW_GRANT_CANCELLED)
             return try {
                 context.contentResolver.takePersistableUriPermission(
@@ -146,7 +152,7 @@ internal fun HostScreenEffects(
         }
 
         override suspend fun askHealthPermissions(permissions: Set<String>): Set<String> = withContext(Dispatchers.Main) {
-            askingHealth.ask { healthPermissionLauncher.launch(permissions) }
+            asks.health.ask(permissions)
         }
 
         override suspend fun askStorePermission(system: String, askPermission: Boolean): Boolean {
@@ -160,7 +166,7 @@ internal fun HostScreenEffects(
         }
 
         override suspend fun ask(permission: String): Boolean =
-            withContext(Dispatchers.Main) { asking.ask { launcher.launch(permission) } }
+            withContext(Dispatchers.Main) { asks.permission.ask(permission) }
 
         override suspend fun performShell(effect: ShellEffect): ShellEffectResult = withContext(Dispatchers.Main) {
             when {
@@ -172,13 +178,13 @@ internal fun HostScreenEffects(
                     shellOwnerAnswer(requested.cancel, checked, noPasscode = keyguard?.isDeviceSecure == false)
                 }
                 effect.preview_file != null -> previewDoor.show(effect.preview_file!!)
-                effect.save_file != null -> saveRoomFile(context, effect.save_file!!, saving.ask { saver.launch(effect.save_file!!.name) })
+                effect.save_file != null -> saveRoomFile(context, effect.save_file!!, asks.save.ask(effect.save_file!!.name))
                 effect.pick_file != null -> {
                     val pick = effect.pick_file!!
                     val result = if (pick.multiple) {
-                        pickingMany.ask { manyPicker.launch(pickerTypes(pick.types)) }
+                        asks.files.ask(pickerTypes(pick.types))
                     } else {
-                        listOfNotNull(picking.ask { picker.launch(pickerTypes(pick.types)) })
+                        listOfNotNull(asks.file.ask(pickerTypes(pick.types)))
                     }
                     pickedItems(context, session.core, result)
                 }
@@ -189,29 +195,28 @@ internal fun HostScreenEffects(
                         else -> PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                     }
                     val result = if (pick.multiple) {
-                        photoPicking.ask { photoPicker.launch(media) }
+                        asks.photos.ask(media)
                     } else {
-                        listOfNotNull(photoPickingSingle.ask { photoPickerSingle.launch(media) })
+                        listOfNotNull(asks.photo.ask(media))
                     }
                     pickedItems(context, session.core, result, forChat = pick.for_chat)
                 }
                 effect.scan_document != null -> if (
                     ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED &&
-                    !asking.ask { launcher.launch(Manifest.permission.CAMERA) }
+                    !asks.permission.ask(Manifest.permission.CAMERA)
                 ) {
                     ShellEffectResult(failed = ShellFailed(reason = EffectReason.DENIED))
                 } else {
                     captureDocument(
                         context,
                         session.core,
-                        { launch -> takingScan.ask(launch) },
-                        { uri -> session.uiAsks.launchScanPage?.invoke(uri) ?: takingScan.answer(false) },
+                        asks.scan::ask,
                         scanNextPageDoor::ask,
                     )
                 }
                 effect.render_edit != null -> renderPhotoEdit(context, session.core, effect.render_edit!!)
                 effect.photo_delete != null -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    deletePhotos(context, session.core, effect.photo_delete!!, deleting, deleteLauncher::launch)
+                    deletePhotos(context, session.core, effect.photo_delete!!, asks.delete::ask)
                 } else {
                     ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNAVAILABLE))
                 }
@@ -255,12 +260,12 @@ internal fun HostScreenEffects(
                             .getOrElse { failed(EffectReason.FAILED) }
                     effect.save_file != null -> {
                         val file = effect.save_file!!
-                        saveFile(context, file, saving.ask { saver.launch(file.name) })
+                        saveFile(context, file, asks.save.ask(file.name))
                     }
                     effect.save_file_path != null -> {
                         val file = effect.save_file_path!!
                         try {
-                            saveFilePath(file, saving.ask { saver.launch(file.name) }, context)
+                            saveFilePath(file, asks.save.ask(file.name), context)
                         } finally {
                             withContext(NonCancellable + Dispatchers.IO) { File(file.path).delete() }
                         }
@@ -276,13 +281,11 @@ internal fun HostScreenEffects(
         }
     }
     DisposableEffect(session, host) {
-        session.uiAsks.launchScanPage = { uri -> scanCamera.launch(uri) }
         session.effects.ui = host
         onDispose {
             host.screenshotShield.release()
             if (session.effects.ui === host) {
                 session.effects.ui = null
-                session.uiAsks.launchScanPage = null
             }
         }
     }
@@ -337,12 +340,6 @@ internal fun shellOwnerAnswer(
         ),
     )
 }
-
-/** The save sheet's answer, held for the life of the process (see [HostScreenEffects]). */
-private object SaveSheet {
-    val ask = PendingUiAsk<android.net.Uri?>()
-}
-
 
 private suspend fun saveRoomFile(context: Context, file: centraid.core.v1.ShellSaveFile, uri: android.net.Uri?): ShellEffectResult {
     uri ?: return ShellEffectResult(failed = ShellFailed(reason = EffectReason.CANCELLED, cancelled = true))
@@ -405,8 +402,7 @@ private suspend fun deletePhotos(
     context: Context,
     core: CentraidCore,
     request: ShellPhotoDelete,
-    asking: PendingUiAsk<Int>,
-    launch: (IntentSenderRequest) -> Unit,
+    confirmDelete: suspend (IntentSenderRequest) -> ActivityResult,
 ): ShellEffectResult {
     if (request.items.isEmpty()) return ShellEffectResult(done = ShellDone())
     val entries = request.items.map { item ->
@@ -436,7 +432,7 @@ private suspend fun deletePhotos(
             },
             confirm = {
                 val pending = MediaStore.createDeleteRequest(context.contentResolver, entries.map { it.second })
-                asking.ask { launch(IntentSenderRequest.Builder(pending.intentSender).build()) } == android.app.Activity.RESULT_OK
+                confirmDelete(IntentSenderRequest.Builder(pending.intentSender).build()).resultCode == Activity.RESULT_OK
             },
             stillThere = { (_, uri) ->
                 withContext(Dispatchers.IO) {
