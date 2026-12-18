@@ -216,31 +216,19 @@ fn every_icon_an_app_or_the_chrome_names_resolves_and_stays_legible() {
 }
 
 fn shell_sources() -> Vec<PathBuf> {
-    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                walk(&path, out);
-            } else if path
-                .extension()
-                .is_some_and(|ext| ext == "swift" || ext == "kt")
-            {
-                out.push(path);
-            }
-        }
-    }
     let mut out = Vec::new();
     for dir in [
         "mobile/iosApp/Sources",
         "mobile/iosApp/Widgets",
         "mobile/iosApp/Shared",
+        "mobile/iosApp/ShareExtension",
         "mobile/iosApp/Design",
         "mobile/androidApp/src",
     ] {
-        walk(&root().join(dir), &mut out);
+        out.extend(
+            crate::rules::required_files(&root().join(dir), &["swift", "kt"], &[])
+                .expect("scan native sources"),
+        );
     }
     out
 }
@@ -260,7 +248,8 @@ fn no_shell_source_outside_the_catalogue_carries_path_data() {
         if emitted.iter().any(|e| relative.ends_with(e)) {
             continue;
         }
-        let text = std::fs::read_to_string(path).unwrap_or_default();
+        let text =
+            std::fs::read_to_string(path).unwrap_or_else(|err| panic!("{}: {err}", path.display()));
         // `"M…`: a silhouette in a 24 box is what a path literal IS.
         let has_path = text.match_indices("\"M").any(|(at, _)| {
             let rest = &text[at + 2..];
@@ -289,7 +278,8 @@ fn every_icon_key_a_shell_names_by_literal_resolves() {
     let mut named = 0;
     let mut missing = Vec::new();
     for path in shell_sources() {
-        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let text = std::fs::read_to_string(&path)
+            .unwrap_or_else(|err| panic!("{}: {err}", path.display()));
         for (at, _) in text.match_indices("iconKey") {
             let rest = text[at + "iconKey".len()..].trim_start();
             let Some(rest) = rest.strip_prefix([':', '=']) else {

@@ -1328,24 +1328,24 @@ pub fn emit(root: &Path) -> Result<Emitted> {
     })
 }
 
-fn list_files(root: &Path, dir: &str) -> Vec<String> {
-    fn walk(base: &Path, dir: &Path, out: &mut Vec<String>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                walk(base, &path, out);
-            } else if let Ok(relative) = path.strip_prefix(base) {
-                out.push(relative.to_string_lossy().replace('\\', "/"));
-            }
-        }
+fn list_files(root: &Path, dir: &str) -> Result<Vec<String>> {
+    let base = root.join(dir);
+    match std::fs::symlink_metadata(&base) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error).with_context(|| format!("inspect {dir}")),
+        Ok(metadata) if !metadata.is_dir() => bail!("expected a directory at {dir}"),
+        Ok(_) => {}
     }
-    let mut out = Vec::new();
-    walk(root, &root.join(dir), &mut out);
-    out.sort();
-    out
+    crate::rules::required_files(&base, &[], &[])?
+        .into_iter()
+        .map(|path| {
+            let relative = path.strip_prefix(root)?;
+            let name = relative
+                .to_str()
+                .with_context(|| format!("non-UTF-8 path {}", path.display()))?;
+            Ok(name.replace(std::path::MAIN_SEPARATOR, "/"))
+        })
+        .collect()
 }
 
 /// Write every artifact, removing a file in an owned directory that is no
@@ -1354,7 +1354,7 @@ pub fn write(root: &Path) -> Result<usize> {
     let emitted = emit(root)?;
     for dir in &emitted.owned {
         let dir_root = root.join(dir);
-        for existing in list_files(root, dir) {
+        for existing in list_files(root, dir)? {
             if !emitted.files.contains_key(&existing) {
                 let path = root.join(&existing);
                 std::fs::remove_file(&path).with_context(|| format!("remove {existing}"))?;
@@ -1392,8 +1392,7 @@ pub fn write(root: &Path) -> Result<usize> {
 /// Name every file of `emitted` that differs from the committed one: changed,
 /// missing, or present in an owned directory without being emitted. Empty means
 /// the tree is current.
-#[must_use]
-pub fn compare(emitted: &Emitted, root: &Path) -> Vec<String> {
+pub fn compare(emitted: &Emitted, root: &Path) -> Result<Vec<String>> {
     let mut drift = Vec::new();
     for (relative, bytes) in &emitted.files {
         match std::fs::read(root.join(relative)) {
@@ -1407,12 +1406,15 @@ pub fn compare(emitted: &Emitted, root: &Path) -> Vec<String> {
                 };
                 drift.push(format!("{relative}: differs from the generator{detail}"));
             }
-            Err(_) => drift.push(format!("{relative}: missing")),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                drift.push(format!("{relative}: missing"))
+            }
+            Err(error) => return Err(error).with_context(|| format!("read {relative}")),
         }
     }
     let mut stray = BTreeSet::new();
     for dir in &emitted.owned {
-        for existing in list_files(root, dir) {
+        for existing in list_files(root, dir)? {
             if !emitted.files.contains_key(&existing) {
                 stray.insert(existing);
             }
@@ -1430,12 +1432,12 @@ pub fn compare(emitted: &Emitted, root: &Path) -> Vec<String> {
             .map(|file| format!("{file}: a dark twin; dark is the light board with data-theme set by the tool that shows it, so `cargo xtask design` deletes it")),
     );
     drift.extend(emitted.lint.iter().cloned());
-    drift
+    Ok(drift)
 }
 
 /// Regenerate into memory and [`compare`] with the tree.
 pub fn check(root: &Path) -> Result<Vec<String>> {
-    Ok(compare(&emit(root)?, root))
+    compare(&emit(root)?, root)
 }
 
 /// The `cargo xtask design [--check]` entry.

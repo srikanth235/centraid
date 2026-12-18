@@ -638,36 +638,68 @@ impl SourceScan {
     pub(crate) fn files(&mut self, dir: &Path, extensions: &[&str]) -> Vec<PathBuf> {
         let mut found = Vec::new();
         if self.exists(dir) {
-            self.walk(dir, extensions, &mut found);
+            self.walk(
+                dir,
+                extensions,
+                &["target", "node_modules", ".git", "build"],
+                &mut found,
+            );
         }
         found.sort();
         found
     }
 
-    fn walk(&mut self, dir: &Path, extensions: &[&str], found: &mut Vec<PathBuf>) {
+    fn walk(
+        &mut self,
+        dir: &Path,
+        extensions: &[&str],
+        skip_dirs: &[&str],
+        found: &mut Vec<PathBuf>,
+    ) {
         for entry in self.entries(dir) {
             let path = entry.path();
             match entry.file_type() {
                 Err(error) => self.report(&path, error),
                 Ok(kind) if kind.is_dir() => {
-                    if !matches!(
-                        entry.file_name().to_str(),
-                        Some("target" | "node_modules" | ".git" | "build")
-                    ) {
-                        self.walk(&path, extensions, found);
+                    if !entry
+                        .file_name()
+                        .to_str()
+                        .is_some_and(|name| skip_dirs.contains(&name))
+                    {
+                        self.walk(&path, extensions, skip_dirs, found);
                     }
                 }
+                Ok(kind) if !kind.is_file() => self.failures.push(format!(
+                    "cannot inspect {}: expected a regular file or directory",
+                    path.display()
+                )),
                 Ok(_)
-                    if path
-                        .extension()
-                        .is_some_and(|ext| extensions.iter().any(|&x| ext == x)) =>
+                    if extensions.is_empty()
+                        || path
+                            .extension()
+                            .is_some_and(|ext| extensions.iter().any(|&x| ext == x)) =>
                 {
-                    found.push(path)
+                    found.push(path);
                 }
                 Ok(_) => {}
             }
         }
     }
+}
+
+pub(crate) fn required_files(
+    dir: &Path,
+    extensions: &[&str],
+    skip_dirs: &[&str],
+) -> anyhow::Result<Vec<PathBuf>> {
+    let mut scan = SourceScan::default();
+    let mut files = Vec::new();
+    scan.walk(dir, extensions, skip_dirs, &mut files);
+    if !scan.failures.is_empty() {
+        anyhow::bail!("{}", scan.failures.join("\n"));
+    }
+    files.sort();
+    Ok(files)
 }
 
 pub(crate) fn relative(root: &Path, path: &Path) -> String {
@@ -855,6 +887,19 @@ pub fn single_test_harness(root: &Path) -> RuleReport {
 mod tests {
     use super::*;
     use crate::testing::fixture_dir;
+
+    #[test]
+    fn a_required_tree_cannot_be_misreported_as_empty() {
+        let dir = tempfile::tempdir().expect("scratch directory");
+        let absent = dir.path().join("missing");
+        let error = required_files(&absent, &["rs"], &[]).expect_err("missing input tree");
+        assert!(error.to_string().contains("missing"));
+        assert!(
+            required_files(dir.path(), &["rs"], &[])
+                .expect("empty input tree")
+                .is_empty()
+        );
+    }
 
     #[test]
     fn string_literals_skip_comments_and_read_raw_strings() {

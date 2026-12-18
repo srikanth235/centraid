@@ -50,7 +50,7 @@ fn linked(path: &Path) -> bool {
     }
     matches!(
         path.extension().and_then(|ext| ext.to_str()),
-        Some("so" | "dylib" | "a" | "dll") | None
+        Some("so" | "dylib" | "a" | "dll" | "exe") | None
     )
 }
 
@@ -61,7 +61,7 @@ pub fn scan_release(dir: &Path) -> std::io::Result<(Vec<String>, Vec<PathBuf>)> 
     let mut looked = Vec::new();
     for entry in fs::read_dir(dir)? {
         let path = entry?.path();
-        if !path.is_file() || !linked(&path) {
+        if !linked(&path) || !path.metadata()?.is_file() {
             continue;
         }
         let bytes = fs::read(&path)?;
@@ -102,14 +102,11 @@ pub fn release_verdict(dir: &Path) -> Result<String, String> {
 
 /// Where a name is read in source and the read is not inside a function gated on
 /// `debug_assertions`.
-pub fn source_gaps(root: &Path) -> Vec<String> {
+pub fn source_gaps(root: &Path) -> anyhow::Result<Vec<String>> {
+    use anyhow::Context as _;
     let mut gaps = Vec::new();
-    let mut files = Vec::new();
-    walk(&root.join("crates"), &mut files);
-    for file in files {
-        let Ok(text) = fs::read_to_string(&file) else {
-            continue;
-        };
+    for file in crate::rules::required_files(&root.join("crates"), &["rs"], &["target", "tests"])? {
+        let text = fs::read_to_string(&file).with_context(|| format!("read {}", file.display()))?;
         let lines: Vec<&str> = text.lines().collect();
         for (at, line) in lines.iter().enumerate() {
             // a read: the name as a string literal handed to the environment or a path
@@ -119,7 +116,9 @@ pub fn source_gaps(root: &Path) -> Vec<String> {
             }) {
                 continue;
             }
-            if line.trim_start().starts_with("//") || file.ends_with("dev_paths.rs") {
+            if line.trim_start().starts_with("//")
+                || file == root.join("crates/xtask/src/dev_paths.rs")
+            {
                 continue;
             }
             // the nearest `fn` above, and the attributes right over it
@@ -148,24 +147,7 @@ pub fn source_gaps(root: &Path) -> Vec<String> {
             }
         }
     }
-    gaps
-}
-
-fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let skip = path
-            .file_name()
-            .is_some_and(|name| name == "target" || name == "tests");
-        if path.is_dir() && !skip {
-            walk(&path, out);
-        } else if path.extension().is_some_and(|ext| ext == "rs") {
-            out.push(path);
-        }
-    }
+    Ok(gaps)
 }
 
 #[cfg(test)]
@@ -175,7 +157,10 @@ mod tests {
     #[test]
     fn every_read_of_a_debug_only_name_is_in_a_debug_assertions_function() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        assert_eq!(source_gaps(&root), Vec::<String>::new());
+        assert_eq!(
+            source_gaps(&root).expect("read Rust sources"),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
@@ -196,9 +181,11 @@ mod tests {
         // the scan's own binary holds the list and is not a shipped output; any other binary is
         fs::write(dir.join("xtask"), b"xx CENTRAID_DEV_MODEL xx").unwrap();
         assert!(release_verdict(&dir).is_ok());
-        fs::write(dir.join("centraid-gateway"), b"xx CENTRAID_DEV_MODEL xx").unwrap();
-        assert!(release_verdict(&dir).unwrap_err().contains("gateway"));
-        fs::remove_file(dir.join("centraid-gateway")).unwrap();
+        for bin in ["centraid-gateway", "centraid-gateway.exe"] {
+            fs::write(dir.join(bin), b"xx CENTRAID_DEV_MODEL xx").unwrap();
+            assert!(release_verdict(&dir).unwrap_err().contains(bin));
+            fs::remove_file(dir.join(bin)).unwrap();
+        }
         fs::remove_file(dir.join("xtask")).unwrap();
         // nothing to look in is a failure, not a pass
         fs::remove_file(dir.join("libcentraid_core_ffi.so")).unwrap();

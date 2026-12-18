@@ -82,6 +82,10 @@ pub fn steps(profile: Profile) -> Vec<Step> {
                     "--",
                     "-D",
                     "warnings",
+                    "-D",
+                    "unsafe_op_in_unsafe_fn",
+                    "-D",
+                    "clippy::undocumented_unsafe_blocks",
                 ],
             )
         }),
@@ -187,7 +191,7 @@ fn run_mobile_jvm(ctx: &Ctx) -> Result<Outcome> {
 /// profile reports a day late.
 fn run_design(ctx: &Ctx) -> Result<Outcome> {
     let emitted = crate::design_emit::emit(&ctx.root)?;
-    let drift = crate::design_emit::compare(&emitted, &ctx.root);
+    let drift = crate::design_emit::compare(&emitted, &ctx.root)?;
     if drift.is_empty() {
         // THE UNTRACKED HALF of the old clean-tree assertion: `git diff` reads
         // only files git already knows, and so does a byte comparison, so a
@@ -1050,7 +1054,7 @@ fn run_release_build(ctx: &Ctx) -> Result<Outcome> {
     // proves nothing here, so the release build's own outputs are searched for their names.
     let target =
         std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| ctx.root.join("target"), PathBuf::from);
-    let gaps = crate::dev_paths::source_gaps(&ctx.root);
+    let gaps = crate::dev_paths::source_gaps(&ctx.root)?;
     if !gaps.is_empty() {
         return Ok(Outcome::Failed(gaps.join("; ")));
     }
