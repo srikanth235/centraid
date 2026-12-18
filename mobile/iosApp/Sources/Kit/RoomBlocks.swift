@@ -1312,7 +1312,13 @@ private struct RoomTrailingSwipe: ViewModifier {
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
             .overlay {
                 if isOpen {
-                    Color.clear.contentShape(Rectangle()).onTapGesture { setOpen(false) }
+                    Button {
+                        if !swiping { setOpen(false) }
+                    } label: {
+                        Color.clear.contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(KitWords.DISMISS)
                 }
             }
             .background(reach > 0 ? (inCard == .no ? Surface.page : Surface.card) : .clear)
@@ -2130,10 +2136,10 @@ struct RoomProseBlock: View {
         .padding(.horizontal, 22)
         .padding(.vertical, 20)
         .background(Surface.card, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-        .contentShape(Rectangle())
-        .onTapGesture { onTap(prose.editSelectorID) }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
+        .modifier(KitEditProse(lines: prose.rich, label: KitWords.DOC_EDITOR_BODY) {
+            onTap(prose.editSelectorID)
+        })
+        .modifier(RoomOptionalA11y(label: prose.text.isEmpty ? KitWords.DOC_EDITOR_BODY : ""))
         .accessibilityIdentifier(prose.editSelectorID)
         .padding(.horizontal, CentraidGeometry.pageMargin)
         .padding(.vertical, 8)
