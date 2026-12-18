@@ -18,7 +18,6 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
 
 use centraid_api_proto::core_v1 as wire;
 use centraid_assist::host::ModelHost;
@@ -30,10 +29,10 @@ use centraid_assist::suggest::suggest_in;
 use centraid_assist::turn::{CommitOutcome, TurnEngine, TurnEvent, TurnOutcome};
 
 use crate::error::{CoreError, Result};
+use crate::events::EventQueue;
 use crate::handle::HandleState as Handle;
 
 const MAX_SESSIONS: usize = 8;
-const EVENT_PATIENCE: Duration = Duration::from_secs(3);
 
 const VALID_SCOPES: [&str; 8] = [
     "reminders",
@@ -99,9 +98,25 @@ struct Sessions {
     slots: BTreeMap<u64, Arc<Slot>>,
 }
 
+struct ModelLoad {
+    owner: std::sync::Weak<Hub>,
+    request: wire::AssistLoadRequest,
+    delivering: Option<wire::AssistStatus>,
+}
+
+pub(crate) struct LoadDelivery<'a>(&'a Hub);
+
+impl Drop for LoadDelivery<'_> {
+    fn drop(&mut self) {
+        *locked(&self.0.loading) = None;
+    }
+}
+
 /// Handle-owned assistant sessions, model host slot, and bundle file state.
 pub struct Hub {
     host: Mutex<Arc<ModelHost>>,
+    loading: Mutex<Option<ModelLoad>>,
+    warming: Mutex<()>,
     sessions: Mutex<Sessions>,
     pub(crate) files: files::State,
     mock: AtomicBool,
@@ -118,6 +133,8 @@ impl Hub {
     pub fn new() -> Self {
         Self {
             host: Mutex::new(Arc::new(ModelHost::without_engine())),
+            loading: Mutex::new(None),
+            warming: Mutex::new(()),
             sessions: Mutex::new(Sessions::default()),
             files: files::State::with_manifest(dev_manifest::wanted()),
             mock: AtomicBool::new(mock_wanted()),
@@ -174,8 +191,16 @@ impl Hub {
         Arc::clone(&locked(&self.host))
     }
 
-    fn start_with(&self, state: SessionState, thread: Option<String>) -> u64 {
+    fn start_with(&self, state: SessionState, thread: Option<String>) -> Result<u64> {
         let mut sessions = locked(&self.sessions);
+        if sessions.slots.len() == MAX_SESSIONS {
+            let idle = sessions
+                .slots
+                .iter()
+                .find_map(|(id, slot)| locked(&slot.active).is_none().then_some(*id))
+                .ok_or_else(|| invalid("all chats are busy"))?;
+            sessions.slots.remove(&idle);
+        }
         sessions.last += 1;
         let id = sessions.last;
         sessions.slots.insert(
@@ -192,20 +217,7 @@ impl Hub {
                 last_attachments: Mutex::new(Vec::new()),
             }),
         );
-        while sessions.slots.len() > MAX_SESSIONS {
-            let idle = sessions
-                .slots
-                .iter()
-                .find(|(_, slot)| locked(&slot.active).is_none())
-                .map(|(id, _)| *id);
-            match idle {
-                Some(oldest) => {
-                    sessions.slots.remove(&oldest);
-                }
-                None => break,
-            }
-        }
-        id
+        Ok(id)
     }
 
     fn reserve(&self, id: u64) -> Result<Option<Running>> {
@@ -227,6 +239,7 @@ impl Hub {
     }
 
     pub(crate) fn cancel_all(&self) {
+        *locked(&self.loading) = None;
         for slot in locked(&self.sessions).slots.values() {
             if let Some(cancel) = locked(&slot.active).as_ref() {
                 cancel.cancel();
@@ -251,8 +264,24 @@ fn mock_wanted() -> bool {
 
 impl Handle {
     #[must_use]
-    pub const fn assist(&self) -> &Hub {
+    pub fn assist(&self) -> &Hub {
         &self.assist
+    }
+
+    pub(crate) fn begin_load_delivery(
+        &self,
+        status: &wire::AssistStatus,
+    ) -> Option<LoadDelivery<'_>> {
+        let foreground = self.foreground_if_shelved();
+        let owner = foreground.as_deref().unwrap_or(self);
+        let mut loading = locked(&self.assist.loading);
+        let current = loading.as_mut()?;
+        if owner.is_closed() || !current.owner.ptr_eq(&Arc::downgrade(&owner.assist)) {
+            *loading = None;
+            return None;
+        }
+        current.delivering = Some(*status);
+        Some(LoadDelivery(&self.assist))
     }
 }
 
@@ -355,15 +384,9 @@ fn assist_event(session_id: u64, turn_id: u64, kind: wire::assist_event::Kind) -
 }
 
 fn emit(handle: &Handle, session_id: u64, turn_id: u64, kind: wire::assist_event::Kind) {
-    let event = assist_event(session_id, turn_id, kind);
-    let queue = handle.events();
-    let started = Instant::now();
-    while !queue.push(event.clone()) {
-        if handle.is_closed() || started.elapsed() > EVENT_PATIENCE {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    handle
+        .events()
+        .respond(assist_event(session_id, turn_id, kind));
 }
 
 fn file_bytes(path: &str) -> u64 {
@@ -373,11 +396,7 @@ fn file_bytes(path: &str) -> u64 {
     std::fs::metadata(path).map_or(0, |m| m.len())
 }
 
-fn status_response(
-    host: &ModelHost,
-    model_path: &str,
-    projector_path: &str,
-) -> wire::AssistResponse {
+fn model_status(host: &ModelHost, model_path: &str, projector_path: &str) -> wire::AssistStatus {
     let model_bytes = file_bytes(model_path);
     let projector_bytes = file_bytes(projector_path);
     let engine = host.engine();
@@ -399,12 +418,12 @@ fn status_response(
     } else {
         wire::AssistVisionState::Absent
     };
-    response(wire::assist_response::Kind::Status(wire::AssistStatus {
+    wire::AssistStatus {
         state: state as i32,
         model_bytes,
         vision: vision as i32,
         projector_bytes,
-    }))
+    }
 }
 
 fn refusal_response(
@@ -462,44 +481,27 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
     };
     let hub = &handle.assist;
     match kind {
-        K::Status(asked) => Ok(status_response(
+        K::Status(asked) => Ok(response(wire::assist_response::Kind::Status(model_status(
             &hub.host(),
             &asked.model_path,
             &asked.projector_path,
-        )),
+        )))),
         K::Load(asked) if asked.detach => load_detached(handle, asked),
-        K::Load(asked) => {
-            let host = hub.host();
-            let paths = BundlePaths {
-                base_path: PathBuf::from(&asked.model_path),
-                mmproj_path: (!asked.projector_path.is_empty())
-                    .then(|| PathBuf::from(&asked.projector_path)),
-                adapter_path: (!asked.adapter_path.is_empty())
-                    .then(|| PathBuf::from(&asked.adapter_path)),
-                kv_cache_dir: (!asked.cache_dir.is_empty())
-                    .then(|| PathBuf::from(&asked.cache_dir)),
-            };
-            let loaded = hub.files.load(&host, paths).map_err(invalid)?;
-            Ok(status_response(
-                &host,
-                &loaded.base_path.to_string_lossy(),
-                loaded
-                    .mmproj_path
-                    .as_deref()
-                    .and_then(Path::to_str)
-                    .unwrap_or_default(),
-            ))
-        }
+        K::Load(asked) => Ok(response(wire::assist_response::Kind::Status(load_model(
+            hub, asked,
+        )?))),
         K::Unload(_) => {
             let host = hub.host();
             host.unload();
-            Ok(status_response(&host, "", ""))
+            Ok(response(wire::assist_response::Kind::Status(model_status(
+                &host, "", "",
+            ))))
         }
         K::Start(asked) if !asked.thread_id.is_empty() => {
             let reopened =
                 store::reopen(handle, &asked.thread_id)?.ok_or_else(|| invalid("no such chat"))?;
             let scope_app = reopened.scope.clone().unwrap_or_default();
-            let session_id = hub.start_with(reopened.state, Some(asked.thread_id.clone()));
+            let session_id = hub.start_with(reopened.state, Some(asked.thread_id.clone()))?;
             Ok(response(wire::assist_response::Kind::Started(
                 wire::AssistStarted {
                     session_id,
@@ -514,7 +516,7 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
                 scope_app: scope.clone(),
                 ..SessionState::default()
             };
-            let session_id = hub.start_with(state, None);
+            let session_id = hub.start_with(state, None)?;
             Ok(response(wire::assist_response::Kind::Started(
                 wire::AssistStarted {
                     session_id,
@@ -538,12 +540,17 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
             let facts = files::Facts::of(asked.facts.as_ref());
             let intent =
                 wire::AssistIntent::try_from(asked.intent).unwrap_or(wire::AssistIntent::Status);
-            let mut plan = hub.files.plan(
-                &asked.models_dir,
-                &facts,
-                intent,
-                files::Data::of(asked.mobile_data),
-            );
+            let mut plan = hub
+                .files
+                .plan(
+                    &asked.models_dir,
+                    &facts,
+                    intent,
+                    files::Data::of(asked.mobile_data),
+                )
+                .map_err(|error| CoreError::Unavailable {
+                    reason: format!("cannot inspect the model directory: {error}"),
+                })?;
             plan.busy = hub.turn_running();
             Ok(response(wire::assist_response::Kind::Plan(plan)))
         }
@@ -631,7 +638,7 @@ fn send(handle: &Handle, asked: &wire::AssistSendRequest) -> Result<wire::Assist
             ));
         };
         let reply = run_turn(handle, asked, &running)?;
-        return Ok(reply.finish(handle, asked, running));
+        return Ok(reply.finish(&handle.events(), asked, running));
     }
 
     if let Some(running) = running {
@@ -639,10 +646,20 @@ fn send(handle: &Handle, asked: &wire::AssistSendRequest) -> Result<wire::Assist
         let asked = asked.clone();
         std::thread::Builder::new()
             .spawn(move || {
-                let reply = run_turn(&owned, &asked, &running).unwrap_or_else(|error| {
+                let reply = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    run_turn(&owned, &asked, &running)
+                }))
+                .unwrap_or_else(|_| {
+                    Err(CoreError::Invariant {
+                        context: "chat turn panicked".to_owned(),
+                    })
+                })
+                .unwrap_or_else(|error| {
                     Reply::refused(wire::AssistRefusalReason::Unspecified, error.to_string())
                 });
-                reply.finish(&owned, &asked, running);
+                let queue = owned.events();
+                drop(owned);
+                reply.finish(&queue, &asked, running);
             })
             .map_err(|error| CoreError::Invariant {
                 context: format!("cannot start a chat turn: {error}"),
@@ -683,7 +700,7 @@ impl Reply {
 
     fn finish(
         self,
-        handle: &Handle,
+        queue: &EventQueue,
         asked: &wire::AssistSendRequest,
         running: Running,
     ) -> wire::AssistResponse {
@@ -697,25 +714,23 @@ impl Reply {
                 thread_title: saved.title.clone(),
                 assistant_ordinal: saved.assistant_ordinal,
             });
+            let event = assist_event(session, turn, event);
             if asked.detach {
-                handle
-                    .events()
-                    .publish_when_ready(assist_event(session, turn, event), || {});
+                queue.publish_when_ready(event, || {});
             } else {
-                emit(handle, session, turn, event);
+                queue.respond(event);
             }
         }
         let terminal = match &self.outcome {
             Outcome::Answered(answer) => Kind::Answer(answer.clone()),
             Outcome::Refused(refusal) => Kind::Failed(refusal.clone()),
         };
+        let terminal = assist_event(session, turn, terminal);
         if asked.detach {
-            handle
-                .events()
-                .publish_when_ready(assist_event(session, turn, terminal), move || drop(running));
+            queue.publish_when_ready(terminal, move || drop(running));
         } else {
             drop(running);
-            emit(handle, session, turn, terminal);
+            queue.respond(terminal);
         }
         let (thread_id, thread_title) = self
             .saved
@@ -729,42 +744,103 @@ impl Reply {
     }
 }
 
-fn load_detached(handle: &Handle, asked: &wire::AssistLoadRequest) -> Result<wire::AssistResponse> {
-    let owned = crate::handle::Handle::of(handle).ok_or(CoreError::Closed)?;
-    let asked = wire::AssistLoadRequest {
-        detach: false,
-        ..asked.clone()
+fn load_model(hub: &Hub, asked: &wire::AssistLoadRequest) -> Result<wire::AssistStatus> {
+    let host = hub.host();
+    let paths = BundlePaths {
+        base_path: PathBuf::from(&asked.model_path),
+        mmproj_path: (!asked.projector_path.is_empty())
+            .then(|| PathBuf::from(&asked.projector_path)),
+        adapter_path: (!asked.adapter_path.is_empty()).then(|| PathBuf::from(&asked.adapter_path)),
+        kv_cache_dir: (!asked.cache_dir.is_empty()).then(|| PathBuf::from(&asked.cache_dir)),
     };
-    std::thread::spawn(move || {
-        let status = match answer(
-            &owned,
-            &wire::AssistRequest {
-                kind: Some(wire::assist_request::Kind::Load(asked.clone())),
-            },
-        ) {
-            Ok(wire::AssistResponse {
-                kind: Some(wire::assist_response::Kind::Status(status)),
-            }) => status,
-            _ => match status_response(&owned.assist.host(), &asked.model_path, "").kind {
-                Some(wire::assist_response::Kind::Status(status)) => status,
-                _ => wire::AssistStatus::default(),
-            },
-        };
-        let ready = status.state == wire::AssistModelState::Ready as i32;
-        emit(&owned, 0, 0, wire::assist_event::Kind::Loaded(status));
-        if ready && let Some(engine) = owned.assist.host().engine() {
-            engine.warm_prefix(
-                centraid_assist::state::static_system_prefix(),
-                centraid_assist::model::LoraMode::On,
-            );
+    let loaded = hub.files.load(&host, paths).map_err(invalid)?;
+    Ok(model_status(
+        &host,
+        &loaded.base_path.to_string_lossy(),
+        loaded
+            .mmproj_path
+            .as_deref()
+            .and_then(Path::to_str)
+            .unwrap_or_default(),
+    ))
+}
+
+fn load_detached(handle: &Handle, asked: &wire::AssistLoadRequest) -> Result<wire::AssistResponse> {
+    let foreground = handle.foreground_if_shelved();
+    let owner = foreground.as_deref().unwrap_or(handle);
+    if let Some(diagnostic_id) = owner.poisoned_as() {
+        return Err(CoreError::Poisoned { diagnostic_id });
+    }
+    let mut loading = locked(&handle.assist.loading);
+    if handle.is_closed() || owner.is_closed() {
+        return Err(CoreError::Closed);
+    }
+    // Loaded is broadcast without a request id. Only identical loads can share a completion.
+    let target = Arc::downgrade(&owner.assist);
+    if let Some(current) = loading.as_ref() {
+        if !current.owner.ptr_eq(&target) || current.request != *asked {
+            return Err(invalid("a different model is already loading"));
         }
-    });
+        // A room asking during dispatch could have missed the broadcast already.
+        if let Some(status) = current.delivering {
+            return Ok(response(wire::assist_response::Kind::Status(status)));
+        }
+    } else {
+        let hub = Arc::clone(&owner.assist);
+        let queue = handle.events();
+        let owner_queue = owner.events();
+        let request = asked.clone();
+        std::thread::Builder::new()
+            .spawn(move || finish_load(&hub, &owner_queue, &queue, &request))
+            .map_err(|error| CoreError::Invariant {
+                context: format!("cannot start a model load: {error}"),
+            })?;
+        *loading = Some(ModelLoad {
+            owner: target,
+            request: asked.clone(),
+            delivering: None,
+        });
+    }
     Ok(response(wire::assist_response::Kind::Status(
         wire::AssistStatus {
             state: wire::AssistModelState::Loading as i32,
             ..wire::AssistStatus::default()
         },
     )))
+}
+
+fn finish_load(
+    hub: &Hub,
+    owner_queue: &EventQueue,
+    queue: &EventQueue,
+    asked: &wire::AssistLoadRequest,
+) {
+    if queue.is_closed() {
+        return;
+    }
+    let status = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if owner_queue.is_closed() {
+            return wire::AssistStatus::default();
+        }
+        load_model(hub, asked).unwrap_or_else(|_| model_status(&hub.host(), &asked.model_path, ""))
+    }))
+    .unwrap_or_default();
+    let ready = status.state() == wire::AssistModelState::Ready;
+    queue.publish_when_ready(
+        assist_event(0, 0, wire::assist_event::Kind::Loaded(status)),
+        || {},
+    );
+    if ready
+        && !queue.is_closed()
+        && !owner_queue.is_closed()
+        && let Ok(_warming) = hub.warming.try_lock()
+        && let Some(engine) = hub.host().engine()
+    {
+        engine.warm_prefix(
+            centraid_assist::state::static_system_prefix(),
+            centraid_assist::model::LoraMode::On,
+        );
+    }
 }
 
 fn run_turn(handle: &Handle, asked: &wire::AssistSendRequest, running: &Running) -> Result<Reply> {
@@ -1377,6 +1453,7 @@ mod tests {
     use centraid_assist::ir::{ActCall, QueryCall};
     use centraid_assist::state::{Proposal, ProposalField, ProposalOption};
     use centraid_assist::turn::VaultDoor as _;
+    use std::time::Duration;
 
     use super::*;
 
@@ -1391,9 +1468,118 @@ mod tests {
     }
 
     #[test]
+    fn a_stall_combines_only_adjacent_fragments_from_one_turn() {
+        let queue = EventQueue::new();
+        for _ in 0..crate::events::EVENT_QUEUE_CAP {
+            assert!(queue.push(wire::Event::default()));
+        }
+        let token = |session, turn, text: &str| {
+            assist_event(
+                session,
+                turn,
+                wire::assist_event::Kind::Token(wire::AssistToken {
+                    text: text.to_owned(),
+                }),
+            )
+        };
+        for _ in 0..=crate::events::EVENT_QUEUE_CAP {
+            queue.respond(token(1, 1, "a"));
+        }
+        queue.respond(token(2, 1, "b"));
+        queue.respond(token(2, 2, "c"));
+        queue.close();
+        let mut emitted = Vec::new();
+        loop {
+            match queue.next(Duration::ZERO) {
+                crate::events::Next::Closed => break,
+                crate::events::Next::Event(event) => {
+                    if matches!(event.kind, Some(wire::event::Kind::Assist(_))) {
+                        emitted.push(event);
+                    }
+                }
+                other => panic!("unexpected event queue state {other:?}"),
+            }
+        }
+        assert_eq!(
+            emitted,
+            [
+                token(1, 1, &"a".repeat(crate::events::EVENT_QUEUE_CAP + 1)),
+                token(2, 1, "b"),
+                token(2, 2, "c"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_full_chat_hub_admits_another_session_only_after_a_turn_finishes() {
+        let hub = Hub::new();
+        let start = || hub.start_with(SessionState::default(), None);
+        let mut running = Vec::new();
+        for _ in 0..MAX_SESSIONS {
+            let id = start().expect("session available");
+            running.push(hub.reserve(id).expect("known session").expect("idle"));
+        }
+        assert!(start().is_err());
+        drop(running.pop());
+        let id = start().expect("one session is now idle");
+        assert!(hub.reserve(id).expect("known session").is_some());
+        assert_eq!(locked(&hub.sessions).slots.len(), MAX_SESSIONS);
+    }
+
+    #[test]
+    fn detached_loads_share_one_completion_during_a_queue_stall() {
+        let (_dir, handle) = open_test_core();
+        let queue = handle.events();
+        for _ in queue.depth()..crate::events::EVENT_QUEUE_CAP {
+            assert!(queue.push(wire::Event::default()));
+        }
+        let mut request = wire::AssistLoadRequest {
+            detach: true,
+            ..Default::default()
+        };
+        let started = load_detached(&handle, &request).expect("admitted");
+        queue.wait_for_stall();
+        assert_eq!(
+            load_detached(&handle, &request).expect("same load"),
+            started
+        );
+        request.model_path = "different".to_owned();
+        assert!(load_detached(&handle, &request).is_err());
+
+        loop {
+            let event = handle
+                .next_event(Duration::from_secs(10))
+                .expect("queue open")
+                .expect("loaded");
+            if let Some(wire::event::Kind::Assist(event)) = event.kind {
+                let Some(wire::assist_event::Kind::Loaded(status)) = event.kind else {
+                    panic!("expected a model status");
+                };
+                assert_eq!(status.state(), wire::AssistModelState::Absent);
+                break;
+            }
+        }
+        assert!(locked(&handle.assist.loading).is_none());
+        for _ in queue.depth()..crate::events::EVENT_QUEUE_CAP {
+            assert!(queue.push(wire::Event::default()));
+        }
+        load_detached(&handle, &request).expect("next load");
+        queue.wait_for_stall();
+        handle.close();
+        assert!(locked(&handle.assist.loading).is_none());
+        assert!(matches!(
+            load_detached(&handle, &request),
+            Err(CoreError::Closed)
+        ));
+    }
+
+    #[test]
     fn a_detached_send_can_be_stopped_before_the_worker_reads_its_session() {
         let (_dir, handle) = open_test_core();
-        let session_id = handle.assist.start_with(SessionState::default(), None);
+        let session_id = handle
+            .assist
+            .start_with(SessionState::default(), None)
+            .expect("session");
         let slot = handle.assist.slot(session_id).expect("a live session");
         let paused = locked(&slot.state);
         let asked = wire::AssistSendRequest {

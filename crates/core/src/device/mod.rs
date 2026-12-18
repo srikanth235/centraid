@@ -12,9 +12,22 @@ pub mod store;
 pub mod widget;
 
 pub use registry::{DEVICE_KEYS, KeyDecl, KeyError, Owner, Place, Shape};
-pub use store::{Checked, DeviceStore, DirStore, MemoryStore};
+pub use store::{Checked, DeviceStore, DirStore, MemoryStore, StoreError};
 
 use centraid_api_proto::core_v1 as wire;
+
+impl From<StoreError> for crate::error::CoreError {
+    fn from(error: StoreError) -> Self {
+        match error {
+            StoreError::Io(error) => Self::Unavailable {
+                reason: error.to_string(),
+            },
+            refusal => Self::InvalidRequest {
+                detail: refusal.to_string(),
+            },
+        }
+    }
+}
 
 impl crate::handle::HandleState {
     /// A trusted Rust caller's write to a Core-owned Device key. Keeps the
@@ -27,12 +40,8 @@ impl crate::handle::HandleState {
     ) -> crate::error::Result<()> {
         let store = self.device()?;
         match value {
-            Some(value) => store
-                .put_core_owned(key, value)
-                .map_err(|detail| crate::error::CoreError::InvalidRequest { detail })?,
-            None => store
-                .delete_core_owned(key)
-                .map_err(|detail| crate::error::CoreError::InvalidRequest { detail })?,
+            Some(value) => store.put_core_owned(key, value)?,
+            None => store.delete_core_owned(key)?,
         }
         self.device_write_effect(key);
         Ok(())
@@ -77,7 +86,7 @@ impl crate::handle::HandleState {
         match &request.kind {
             Some(K::Get(get)) => {
                 shell_readable(&get.key)?;
-                let value = store.get(&get.key).map_err(refused)?;
+                let value = store.get(&get.key)?;
                 Ok(wire::DeviceResponse {
                     found: value.is_some(),
                     value: value.unwrap_or_default(),
@@ -85,13 +94,13 @@ impl crate::handle::HandleState {
             }
             Some(K::Put(put)) => {
                 shell_writable(&put.key)?;
-                store.put(&put.key, &put.value).map_err(refused)?;
+                store.put(&put.key, &put.value)?;
                 self.device_write_effect(&put.key);
                 Ok(wire::DeviceResponse::default())
             }
             Some(K::Delete(delete)) => {
                 shell_writable(&delete.key)?;
-                store.delete(&delete.key).map_err(refused)?;
+                store.delete(&delete.key)?;
                 self.device_write_effect(&delete.key);
                 Ok(wire::DeviceResponse::default())
             }
@@ -104,22 +113,9 @@ impl crate::handle::HandleState {
     fn device_write_effect(&self, key: &str) {
         match key {
             DETAILS_KEY => self.notify_push(),
-            "settings.appearance" => {
-                self.events().push(wire::Event {
-                    kind: Some(wire::event::Kind::Change(wire::ChangeEvent {
-                        table: "appearance".to_owned(),
-                        pk_set: Vec::new(),
-                    })),
-                });
-            }
-            "widget.today" | "widget.health" => {
-                self.events().push(wire::Event {
-                    kind: Some(wire::event::Kind::Change(wire::ChangeEvent {
-                        table: key.to_owned(),
-                        pk_set: Vec::new(),
-                    })),
-                });
-            }
+            "settings.appearance" => self.events().invalidate("appearance"),
+            "widget.today" => self.events().invalidate("widget.today"),
+            "widget.health" => self.events().invalidate("widget.health"),
             _ => {}
         }
     }

@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use centraid_api_proto::core_v1 as wire;
 
-use crate::error::Result;
+use crate::error::{CoreError, Result};
 use crate::handle::{Handle, HandleState};
 
 static ROOM_EXPORT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -114,12 +114,25 @@ pub(crate) fn clear_stale_room_exports(staging: &std::path::Path) {
     let active = room_export_files()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Ok(entries) = std::fs::read_dir(export_dir) {
-        for entry in entries.flatten() {
+    let warn = |error: std::io::Error| {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            tracing::warn!(kind = ?error.kind(), "could not clean up a room export");
+        }
+    };
+    let entries = match std::fs::read_dir(export_dir) {
+        Ok(entries) => entries,
+        Err(error) => return warn(error),
+    };
+    for entry in entries {
+        let result = entry.and_then(|entry| {
             let path = entry.path();
             if !active.contains(&path) {
-                let _ = std::fs::remove_file(path);
+                std::fs::remove_file(path)?;
             }
+            Ok(())
+        });
+        if let Err(error) = result {
+            warn(error);
         }
     }
 }
@@ -127,6 +140,8 @@ pub(crate) fn clear_stale_room_exports(staging: &std::path::Path) {
 /// The work of an off-thread job: it gets its own handle to the core and
 /// answers bytes.
 pub type OffThreadWork = Box<dyn FnOnce(&Handle) -> Vec<u8> + Send + 'static>;
+
+pub(crate) const MAX_SCREEN_JOBS: usize = 8;
 
 /// The vault lifecycle doors a screen may call: `vault.proto` and `phone.proto`
 /// request kinds, and nothing else.
@@ -341,8 +356,13 @@ pub trait ScreenCtx {
     /// `job` is the runtime's own number for it. For a door that waits on a
     /// gateway (a pass, a pairing, a restore): the runtime's lock is never held
     /// across the wait.
-    fn off_thread(&self, job: u64, work: OffThreadWork) {
-        let _ = (job, work);
+    ///
+    /// # Errors
+    /// Refuses immediately if the core cannot start another worker.
+    fn off_thread(&self, _job: u64, _work: OffThreadWork) -> Result<()> {
+        Err(CoreError::Unsupported {
+            type_url: "screen jobs".to_owned(),
+        })
     }
 
     /// The shelf, when this core is the door to a directory of vaults
@@ -682,34 +702,52 @@ impl ScreenCtx for HandleState {
         }
     }
 
-    fn off_thread(&self, job: u64, work: OffThreadWork) {
+    fn off_thread(&self, job: u64, work: OffThreadWork) -> Result<()> {
         // THE JOB GETS THE FRONT: a call on it goes to the vault in front when
         // the call is MADE, except the words and a restore, which are the
         // front's own. A job that must finish on the vault it began on binds its
         // core when it is asked (`Ctx::vault_async`, `ScreenCtx::vaults`).
-        let Some(handle) = Handle::of(self) else {
-            return;
-        };
+        let handle = Handle::of(self).ok_or(CoreError::Closed)?;
+        let slot = self
+            .screen_jobs
+            .clone()
+            .try_acquire_owned()
+            .map_err(|err| match err {
+                tokio::sync::TryAcquireError::Closed => CoreError::Closed,
+                tokio::sync::TryAcquireError::NoPermits => CoreError::InvalidRequest {
+                    detail: "too many screen jobs in progress".to_owned(),
+                },
+            })?;
         let events = self.events();
-        std::thread::spawn(move || {
-            // A job that panics still answers, with nothing: the screen waiting on it reads that as
-            // a failure instead of spinning for good.
-            let bytes = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&handle)))
-                .unwrap_or_default();
-            events.push(wire::Event {
-                kind: Some(wire::event::Kind::JobDone(wire::ScreenJobDone {
-                    job,
-                    bytes,
-                })),
-            });
-        });
+        std::thread::Builder::new()
+            .spawn(move || {
+                if handle.is_closed() {
+                    return;
+                }
+                // A job that panics still answers, with nothing: the screen waiting on it reads that as
+                // a failure instead of spinning for good.
+                let bytes =
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&handle)))
+                        .unwrap_or_default();
+                drop(handle);
+                events.publish_when_ready(
+                    wire::Event {
+                        kind: Some(wire::event::Kind::JobDone(wire::ScreenJobDone {
+                            job,
+                            bytes,
+                        })),
+                    },
+                    move || drop(slot),
+                );
+            })
+            .map_err(|error| CoreError::Invariant {
+                context: format!("cannot start a screen job: {error}"),
+            })?;
+        Ok(())
     }
 
     fn push(&self, update: wire::ScreenUpdate) {
-        // A full queue is a stall the producer waits out (`events.rs`); a view
-        // state is a whole re-render, so a refused push is retried by the next
-        // change rather than queued behind the stall.
-        self.events().push(wire::Event {
+        self.events().respond(wire::Event {
             kind: Some(wire::event::Kind::Screen(Box::new(update))),
         });
     }
@@ -721,9 +759,7 @@ impl ScreenCtx for HandleState {
         let events = self.events();
         runtime.spawn(async move {
             tokio::time::sleep(after).await;
-            events.push(wire::Event {
-                kind: Some(wire::event::Kind::Wake(wire::ScreenWake {})),
-            });
+            events.wake();
         });
     }
 }
@@ -1753,13 +1789,13 @@ impl crate::rooms::RoomCtx for HandleState {
     }
 
     fn push(&self, shown: wire::RoomShown) {
-        self.events().push(wire::Event {
+        self.events().respond(wire::Event {
             kind: Some(wire::event::Kind::Room(Box::new(shown))),
         });
     }
 
     fn push_effect(&self, effect: wire::ShellEffect) {
-        self.events().push(wire::Event {
+        self.events().respond(wire::Event {
             kind: Some(wire::event::Kind::Effect(effect)),
         });
     }
@@ -1919,6 +1955,47 @@ impl HandleState {
             });
         }
         Ok(plaintext)
+    }
+}
+
+#[cfg(test)]
+mod job_tests {
+    use super::*;
+    use crate::events::{EVENT_QUEUE_CAP, Next};
+
+    #[test]
+    fn screen_jobs_hold_their_slots_until_the_queue_accepts_each_result() {
+        let root = tempfile::tempdir().expect("tempdir");
+        let handle =
+            crate::Core::open(crate::CoreConfig::new(root.path().join("vault.db"))).expect("core");
+        let queue = handle.events();
+        for _ in 0..EVENT_QUEUE_CAP {
+            assert!(queue.push(wire::Event::default()));
+        }
+        let mut expected = std::collections::BTreeSet::new();
+        for job in 1..=MAX_SCREEN_JOBS as u64 {
+            expected.insert(job);
+            handle
+                .off_thread(job, Box::new(move |_| job.to_be_bytes().to_vec()))
+                .expect("admitted");
+        }
+        queue.wait_for_stall();
+        assert!(handle.off_thread(0, Box::new(|_| Vec::new())).is_err());
+        while !expected.is_empty() {
+            let Next::Event(event) = queue.next(Duration::from_secs(10)) else {
+                panic!("missing job completions: {expected:?}");
+            };
+            if let Some(wire::event::Kind::JobDone(done)) = event.kind {
+                assert!(expected.remove(&done.job));
+                assert_eq!(done.bytes, done.job.to_be_bytes());
+            }
+        }
+        assert_eq!(handle.screen_jobs.available_permits(), MAX_SCREEN_JOBS);
+        handle.close();
+        assert!(matches!(
+            handle.off_thread(0, Box::new(|_| Vec::new())),
+            Err(CoreError::Closed)
+        ));
     }
 }
 
