@@ -7,10 +7,18 @@ description: Use when changing an app, screen, field, command, query, setting, n
 
 Start with the [member promise](../product/promises.md) at risk. Trace one comparable working feature from its source to the member’s action and back. Read the actual declarations and tests at each affected boundary. A nearby feature is evidence of the current mechanism, never authorization for a new product choice.
 
+## Is the change justified?
+
+Before adding lasting complexity, test the assumption most likely to reverse the decision. Use the cheapest reliable comparison with the current behaviour. For a costly or irreversible choice, state the risk, simpler option and deciding evidence briefly.
+
+Remove the cause at the boundary that owns it before adding a workaround. Share logic when it enforces the same rule and changes for the same reason. Keep different lifetimes separate. Wait for a concrete second use before adding a general extension point.
+
+A refactor preserves who can act, what survives and what happens on failure. Call out any difference as a behaviour change and follow [Product](../product/SKILL.md) for unresolved decisions.
+
 ## Where does the decision belong?
 
 - **Durable fact or relationship.** Keep one [vault model](vault-model.md). Identify who owns the data, what happens on trash and restore, and what must be searchable, exportable or sealed.
-- **Write.** Reuse a typed [domain action](../../../crates/domain/src/catalogue.rs). All callers share the same validation. Express the intended state. Check stale input and failure before committing. Bulk work is atomic with one inverse. Distinguish ordinary Undo from [assistant confirmation](../assistant/SKILL.md).
+- **Write.** Reuse a typed [domain action](../../../crates/domain/src/catalogue.rs). All callers share the same validation. Express the intended state. Check stale input and failure before committing. A lost reply can follow a successful write. Verify the outcome from existing state or identity before retrying. Test interruption after commit and confirm a single effect. Bulk work is atomic with one inverse. Distinguish ordinary Undo from [assistant confirmation](../assistant/SKILL.md).
 - **Read.** Reuse a [registered read](../../../crates/domain/src/read). Derive from authoritative facts. Bound work at year-three volume. Prove page continuity, including ties, missing values and the last page, with the [query checks](../../../crates/domain/tests/suite/read_registry.rs).
 - **Screen or native effect.** Begin with [Design](../design/SKILL.md), then follow the [app boundary](app-plane.md). A new app needs an owner ruling and coverage of every shared promise.
 - **Setting.** Decide what should follow the vault and what belongs only to this installation. Use the [device registry](../../../crates/core/src/device/registry.rs) for local choices and secure storage for credentials. Prove the consumer, restart and isolation.

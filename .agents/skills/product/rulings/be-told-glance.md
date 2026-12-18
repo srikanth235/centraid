@@ -1,6 +1,6 @@
 # Time, alerts and widgets
 
-Respect the member’s civil time, device and vault zones. Preserve printed statement days and historical dates. Never turn a date into an invented appointment. Observe February 29 birthdays on February 28 in ordinary years (2026-11-28, #1214).
+Respect the member’s civil time, device and vault zones. Preserve printed statement days and historical dates. Never turn a date into an invented appointment. When local time matters, check travel and skipped or repeated hours. Observe February 29 birthdays on February 28 in ordinary years (2026-11-28, #1214).
 
 - Timed reminders alert when due. Early reminder adds an alert. None removes only the extra alert. A date alone alerts only with an explicit lead, based on 09:00 (2026-11-18).
 - Imported dates stay silent until requested. Count leads for a person's date or Locker expiry from 09:00. Always mask Locker notifications and open behind the wall (2026-11-26).

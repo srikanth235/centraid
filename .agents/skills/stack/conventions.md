@@ -4,7 +4,9 @@ Give callers a small operation named for their intent. Keep validation and lifec
 
 ## When extra complexity is justified
 
-Start with the simplest design that meets the product requirements. Before adding a special case, abstraction or cache, identify the real workflow it improves or the failure it prevents. Weigh likelihood and impact against added state, failure modes and maintenance. Keep safeguards for rare but serious outcomes such as data loss, credential exposure or inaccessible controls.
+An audit can end with no code change. Separate a broken requirement or credible risk from a style preference. If the current design meets the need, leave it alone.
+
+Choose the simplest design that meets the requirements across the whole feature. Consider what must stay in sync, what can fail and how much work falls on members. Weigh frequency, severity and reversibility. Keep safeguards against data loss, credential exposure and inaccessible controls even when the failure is rare. Give each workaround a reason and a condition for removal.
 
 For performance changes, compare the full operation with the simpler approach, including costs shifted to startup or writes. Use target hardware where possible. Report the actual workload, device and gaps against [product expectations](../product/SKILL.md#decide-what-the-member-is-owed). Use extreme inputs to test safety and resource bounds. A faster synthetic benchmark alone is insufficient reason to add complexity.
 
