@@ -14,7 +14,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -209,7 +209,7 @@ internal fun PhotoStrip(
     modifier: Modifier = Modifier,
 ) {
     val small = 48.dp
-    val large = 52.dp
+    val large = 58.dp
     val gap = 4.dp
     val density = LocalDensity.current
     val smallPx = with(density) { small.toPx() }
@@ -220,12 +220,10 @@ internal fun PhotoStrip(
         val viewportPx = with(density) { maxWidth.toPx() }
         val before = currentAt * (smallPx + gapPx)
         val shift = viewportPx / 2 - before - largePx / 2
-        val total = items.sumOf { (if (it.current) largePx else smallPx).toDouble() }.toFloat() +
-            gapPx * (items.size - 1)
         Row(
             Modifier
                 .offset { IntOffset(shift.roundToInt(), 0) }
-                .requiredWidth(with(density) { total.toDp() })
+                .wrapContentWidth(Alignment.Start, unbounded = true)
                 .pointerInput(items) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
@@ -262,7 +260,7 @@ internal fun PhotoStrip(
                         .clip(RoundedCornerShape(6.dp))
                         .background(tint.copy(alpha = 0.28f))
                         .then(
-                            if (item.current) Modifier.border(2.dp, appAccent("photos").fill, RoundedCornerShape(6.dp)) else Modifier,
+                            if (item.current) Modifier.border(2.5.dp, appAccent("photos").fill, RoundedCornerShape(6.dp)) else Modifier,
                         )
                         .clickable(enabled = !item.current) { onPage(item.index) }
                         .semantics {

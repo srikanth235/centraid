@@ -1590,7 +1590,7 @@ impl RoomScreen for CalendarRoot {
                         all_day: true,
                         start_minute: 0,
                         end_minute: 0,
-                        hue_key: String::new(),
+                        hue_key: "people".to_owned(),
                         done: false,
                         overdue: false,
                         tentative: false,
@@ -1942,11 +1942,14 @@ impl RoomScreen for CalendarRoot {
         }
 
         let year_view = lens == "year";
-        let mut frame = room(wire::RoomKind::AppPlace, CALENDAR).title(&if year_view {
-            String::new()
-        } else {
-            words::app_title(EN)
-        });
+        let mut frame =
+            room(wire::RoomKind::AppPlace, CALENDAR)
+                .plain_page()
+                .title(&if year_view {
+                    String::new()
+                } else {
+                    words::app_title(EN)
+                });
         if chrome::has_calendar_header(&lens) || !holds {
             let lead = chrome::month_chip(&mut b.sel, EN, &anchor);
             let layout = view_menu(&mut b.sel, "key/view/menu");
@@ -2473,17 +2476,17 @@ impl RoomScreen for NewCalendarForm {
             if self.followed {
                 content.push(blocks::prose(&words::calendar_phone_note(EN)));
             } else {
-                // The editor's header holds only Cancel and Save, so the trash verb is a row.
-                content.push(
-                    blocks::row(
-                        &mut b.sel,
-                        "calendar/trash",
-                        &shared::trash_move(EN),
-                        Handler::Open(format!("calendar/calendar/{id}/trash-confirm")),
-                    )
-                    .mark(blocks::glyph_mark("Trash", ""))
-                    .into_block(),
+                // The editor's header holds only Cancel and Save, so the trash verb is a red word at the foot.
+                let mut trash = blocks::action(
+                    &mut b.sel,
+                    "calendar/trash",
+                    &shared::trash_move(EN),
+                    "",
+                    Handler::Open(format!("calendar/calendar/{id}/trash-confirm")),
                 );
+                trash.link = true;
+                trash.destructive = true;
+                content.push(blocks::action_stack(vec![trash]));
             }
         }
         room(wire::RoomKind::Sheet, &self.key())
@@ -5011,7 +5014,8 @@ impl RoomScreen for EventForm {
             MAX_TEXT,
         )
         .hint(&words::field_title_hint(EN))
-        .required();
+        .required()
+        .title();
         if let Some(err) = &self.title_error {
             title = title.error(err);
         }
@@ -5075,7 +5079,11 @@ impl RoomScreen for EventForm {
                     wire::RoomMomentKind::DayTime as i32
                 },
                 value: ends_wall.clone(),
-                display: ends_wall,
+                display: if self.all_day && !ends_wall.is_empty() {
+                    crate::kit::civil::short_day(EN, &ends_wall)
+                } else {
+                    ends_wall
+                },
                 ..wire::RoomMoment::default()
             },
         );

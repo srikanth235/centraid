@@ -26,7 +26,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberDatePickerState
@@ -60,6 +59,7 @@ import androidx.compose.ui.unit.Dp
 import centraid.core.v1.RoomAutosave
 import centraid.core.v1.RoomAutosavePhase
 import centraid.core.v1.RoomChange
+import centraid.core.v1.RoomFieldGroup
 import centraid.core.v1.RoomExplicitSave
 import centraid.core.v1.RoomChoiceStyle
 import centraid.core.v1.RoomField
@@ -71,7 +71,9 @@ import centraid.core.v1.RoomMomentKind
 import centraid.core.v1.RoomMoney
 import centraid.core.v1.RoomRepeat
 import centraid.core.v1.RoomSecret
+import centraid.core.v1.RoomTextKind
 import centraid.core.v1.RoomToggle
+import dev.centraid.android.kit.rememberLargestText
 import dev.centraid.android.kit.CentraidIcon
 import dev.centraid.android.kit.ChoiceStack
 import dev.centraid.android.kit.IconKey
@@ -87,7 +89,7 @@ import dev.centraid.android.kit.SheetRoom
 import dev.centraid.android.kit.StateColor
 import dev.centraid.android.kit.Surface
 import dev.centraid.android.kit.kitCard
-import dev.centraid.android.kit.kitSwitchColors
+import dev.centraid.android.kit.KitSwitch
 import dev.centraid.android.kit.kitTextStyle
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -99,6 +101,15 @@ internal val LocalChoiceInline = compositionLocalOf<(@Composable () -> Unit)?> {
 
 internal val LocalFlatFields = compositionLocalOf { false }
 private val LocalRowsCard = compositionLocalOf { false }
+
+/** The row's label is spoken, not drawn: a repeated phone or email wears its kind and its value only. */
+internal val LocalLabelHidden = compositionLocalOf { false }
+
+/** The field is the last one of its form: its keyboard key is Done, and every field before it has Next. */
+internal val LocalLastField = compositionLocalOf { true }
+
+/** The colour the form has chosen: a glyph picker draws its chosen icon in it. */
+internal val LocalPickedHue = compositionLocalOf { "" }
 
 @Composable
 internal fun RoomFormBlock(
@@ -124,6 +135,8 @@ internal fun RoomFormBlock(
             val inside = form.fields.getOrNull(index + 1)?.takeIf { it.inline_with_previous }
             CompositionLocalProvider(
                 LocalFlatFields provides (capture || cards || LocalRowsCard.current),
+                LocalLastField provides (form.repeats.isEmpty() && index == form.fields.lastIndex),
+                LocalPickedHue provides (form.fields.firstOrNull { it.preview != null }?.preview?.hue_key ?: ""),
                 LocalChoiceInline provides inside?.let { { RoomFieldView(field = it, onTap = onTap, onChange = onChange, bringIntoViewBottomInset = bringIntoViewBottomInset) } },
             ) {
                 val isNotes = capture && field.selector_id == "field/capture_notes"
@@ -139,7 +152,21 @@ internal fun RoomFormBlock(
         val lead = if (form.lead == 0) form.fields.size else minOf(form.lead, form.fields.size)
         val lines = form.fields.indices.filterNot { it > 0 && form.fields[it].inline_with_previous }
         if (!cards) {
-            lines.filter { it < lead }.forEach { shown(it) }
+            val split = rememberLargestText()
+            formRuns(form.fields, lines.filter { it < lead }, split).forEach { run ->
+                if (run.carded) {
+                    CompositionLocalProvider(LocalRowsCard provides true) {
+                        Column(Modifier.fillMaxWidth().kitCard()) {
+                            run.indices.forEachIndexed { at, index ->
+                                Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) { shown(index) }
+                                if (at < run.indices.lastIndex) RoomHairline(startIndent = 16.dp)
+                            }
+                        }
+                    }
+                } else {
+                    run.indices.forEach { shown(it) }
+                }
+            }
         } else {
             iconCards(lines) { form.fields[it].starts_group }.forEach { card ->
                 Column(Modifier.fillMaxWidth().kitCard()) {
@@ -169,10 +196,10 @@ internal fun RoomFormBlock(
             val rows = after.takeWhile { isRowField(form.fields[it]) }
             if (rows.isNotEmpty()) {
                 CompositionLocalProvider(LocalRowsCard provides true) {
-                    Column(Modifier.fillMaxWidth().kitCard().padding(horizontal = 16.dp)) {
+                    Column(Modifier.fillMaxWidth().kitCard()) {
                         rows.forEachIndexed { at, index ->
-                            shown(index)
-                            if (at < rows.lastIndex) RoomHairline(startIndent = 0.dp)
+                            Box(Modifier.padding(horizontal = 16.dp)) { shown(index) }
+                            if (at < rows.lastIndex) RoomHairline(startIndent = 16.dp)
                         }
                     }
                 }
@@ -322,10 +349,14 @@ private fun RoomMoneyField(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = KitGeometry.ROW_MIN)
-                .clip(shape)
-                .background(Surface.card)
-                .border(KitGeometry.HAIRLINE, if (field.error.isNotEmpty()) StateColor.Red.text else Surface.border, shape)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .then(
+                    if (LocalFlatFields.current) Modifier
+                    else Modifier
+                        .clip(shape)
+                        .background(Surface.card)
+                        .border(KitGeometry.HAIRLINE, if (field.error.isNotEmpty()) StateColor.Red.text else Surface.border, shape)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -368,9 +399,10 @@ private fun RoomMomentField(
     var showTime by remember { mutableStateOf(false) }
     var pickedDay by remember(field.selector_id) { mutableStateOf<String?>(null) }
     val shape = RoundedCornerShape(KitGeometry.RADIUS)
+    val hiddenLabel = LocalLabelHidden.current
 
     Column(modifier.fillMaxWidth().testTag(field.selector_id), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (field.label.isNotEmpty()) {
+        if (field.label.isNotEmpty() && !hiddenLabel) {
             KitText(field.label, KitType.Meta, Surface.meta)
         }
         if (moment.chips) {
@@ -400,15 +432,19 @@ private fun RoomMomentField(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = KitGeometry.ROW_MIN)
-                .clip(shape)
-                .background(Surface.card)
-                .border(KitGeometry.HAIRLINE, Surface.border, shape)
+                .then(
+                    if (LocalFlatFields.current) Modifier
+                    else Modifier.clip(shape).background(Surface.card).border(KitGeometry.HAIRLINE, Surface.border, shape),
+                )
                 .clickable {
                     if (moment.kind == RoomMomentKind.ROOM_MOMENT_KIND_TIME) showTime = true else showDate = true
                 }
-                .padding(horizontal = 12.dp, vertical = 10.dp)
-                .semantics { role = Role.Button },
-            verticalAlignment = Alignment.CenterVertically,
+                .then(if (LocalFlatFields.current) Modifier else Modifier.padding(horizontal = 12.dp, vertical = 10.dp))
+                .semantics {
+                    role = Role.Button
+                    if (hiddenLabel) contentDescription = "${field.label}, ${moment.display.ifEmpty { field.hint }}"
+                },
+            verticalAlignment = if (LocalFlatFields.current && !hiddenLabel) Alignment.Top else Alignment.CenterVertically,
         ) {
             KitText(
                 moment.display.ifEmpty { field.hint },
@@ -553,7 +589,7 @@ private fun RoomToggleField(
     Row(
         modifier
             .fillMaxWidth()
-            .kitCard()
+            .then(if (LocalFlatFields.current) Modifier else Modifier.kitCard())
             .heightIn(min = KitGeometry.ROW_MIN)
             .then(if (LocalFlatFields.current) Modifier else Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
             .testTag(field.selector_id),
@@ -565,14 +601,14 @@ private fun RoomToggleField(
                 KitText(field.hint, KitType.Meta, Surface.meta)
             }
         }
-        Switch(
+        KitSwitch(
             checked = toggle.on,
             onCheckedChange = { next ->
                 seq += 1L
                 onChange(RoomChange(selector_id = field.selector_id, seq = seq, flag = next))
             },
-            colors = kitSwitchColors(),
             modifier = Modifier.testTag("${field.selector_id}-switch"),
+            label = field.label,
         )
     }
 }
@@ -589,10 +625,10 @@ private fun RoomItemPickField(
         Row(
             Modifier
                 .fillMaxWidth()
-                .kitCard()
+                .then(if (LocalFlatFields.current) Modifier else Modifier.kitCard())
                 .heightIn(min = KitGeometry.ROW_MIN)
                 .clickable { onTap(field.selector_id) }
-                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .then(if (LocalFlatFields.current) Modifier else Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
                 .semantics { role = Role.Button },
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -625,10 +661,10 @@ private fun RoomFilePickField(
         Row(
             Modifier
                 .fillMaxWidth()
-                .kitCard()
+                .then(if (LocalFlatFields.current) Modifier else Modifier.kitCard())
                 .heightIn(min = KitGeometry.ROW_MIN)
                 .clickable { onTap(field.selector_id) }
-                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .then(if (LocalFlatFields.current) Modifier else Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
                 .semantics { role = Role.Button },
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -669,10 +705,14 @@ private fun RoomSecretField(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = KitGeometry.ROW_MIN)
-                .clip(shape)
-                .background(Surface.card)
-                .border(KitGeometry.HAIRLINE, Surface.border, shape)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
+                .then(
+                    if (LocalFlatFields.current) Modifier
+                    else Modifier
+                        .clip(shape)
+                        .background(Surface.card)
+                        .border(KitGeometry.HAIRLINE, Surface.border, shape)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (secret.masked && !writeOnlyMasked) {
@@ -759,36 +799,47 @@ private fun RoomRepeatView(
         if (repeat.label.isNotEmpty()) {
             KitText(repeat.label, KitType.Group, Surface.meta, Modifier.semantics { heading() })
         }
-        repeat.rows.forEach { group ->
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .kitCard()
-                    .padding(12.dp)
-                    .testTag(group.selector_id.ifEmpty { "repeat-row" }),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (group.row && group.fields.size >= 2) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.width(IntrinsicSize.Min)) {
-                            RoomFieldView(field = group.fields[0], onTap = onTap, onChange = onChange)
+        val stacked = rememberLargestText()
+        if (repeat.rows.isNotEmpty()) {
+            CompositionLocalProvider(LocalFlatFields provides true, LocalLabelHidden provides true) {
+                Column(Modifier.fillMaxWidth().kitCard()) {
+                    repeat.rows.forEachIndexed { at, group ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp)
+                                .testTag(group.selector_id.ifEmpty { "repeat-row" }),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                if (group.row && group.fields.size >= 2) {
+                                    if (stacked) {
+                                        RoomFieldView(field = group.fields[0], onTap = onTap, onChange = onChange)
+                                        RoomFieldView(field = group.fields[1], onTap = onTap, onChange = onChange)
+                                    } else {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Box(Modifier.width(IntrinsicSize.Min)) {
+                                                RoomFieldView(field = group.fields[0], onTap = onTap, onChange = onChange)
+                                            }
+                                            Box(Modifier.weight(1f)) {
+                                                RoomFieldView(field = group.fields[1], onTap = onTap, onChange = onChange)
+                                            }
+                                        }
+                                    }
+                                }
+                                group.fields.drop(if (group.row) 2 else 0).forEach { field ->
+                                    RoomFieldView(field = field, onTap = onTap, onChange = onChange)
+                                }
+                            }
+                            if (group.remove_selector_id.isNotEmpty()) {
+                                IconKey("X", repeatDeleteLabel(group), group.remove_selector_id, bordered = false) {
+                                    onTap(group.remove_selector_id)
+                                }
+                            }
                         }
-                        Box(Modifier.weight(1f)) {
-                            RoomFieldView(field = group.fields[1], onTap = onTap, onChange = onChange)
-                        }
+                        if (at < repeat.rows.lastIndex) RoomHairline(startIndent = 16.dp)
                     }
-                }
-                group.fields.drop(if (group.row) 2 else 0).forEach { field ->
-                    RoomFieldView(field = field, onTap = onTap, onChange = onChange)
-                }
-                if (group.remove_selector_id.isNotEmpty()) {
-                    KitLink(
-                        label = KitWords.DELETE,
-                        destructive = true,
-                        onClick = { onTap(group.remove_selector_id) },
-                        dense = true,
-                        modifier = Modifier.testTag(group.remove_selector_id),
-                    )
                 }
             }
         }
@@ -802,11 +853,11 @@ private fun RoomRepeatView(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                CentraidIcon(action.icon.ifEmpty { "Plus" }, tint = appAccent().text, size = 18.dp)
+                CentraidIcon(action.icon.ifEmpty { "Plus" }, tint = Surface.ink, size = 18.dp)
                 Text(
                     action.label,
                     style = kitTextStyle(KitType.Action),
-                    color = appAccent().text,
+                    color = Surface.ink,
                 )
             }
         }
@@ -867,6 +918,30 @@ private fun RoomExplicitSaveBar(
     }
 }
 
+internal class FormRun(val carded: Boolean, val indices: List<Int>)
+
+/**
+ * THE ONE FORM RULE: fields that are a value under a label stand together in one white card with a
+ * hairline between them; a control with a track of its own (segments, colours, icons) stands bare
+ * between cards. At the largest text each field is its own card, so no row is cut to fit.
+ */
+internal fun formRuns(fields: List<RoomField>, lines: List<Int>, split: Boolean): List<FormRun> {
+    val runs = mutableListOf<Pair<Boolean, MutableList<Int>>>()
+    lines.forEach { index ->
+        val carded = isCardable(fields[index])
+        val last = runs.lastOrNull()
+        if (carded && !split && last != null && last.first) last.second.add(index) else runs.add(carded to mutableListOf(index))
+    }
+    return runs.map { FormRun(it.first, it.second) }
+}
+
+internal fun isCardable(field: RoomField): Boolean = when {
+    field.text != null -> field.text!!.kind != RoomTextKind.ROOM_TEXT_KIND_SEARCH
+    field.choice != null -> field.choice!!.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_MENU
+    else -> field.money != null || field.moment != null || field.toggle != null ||
+        field.item != null || field.file_ != null || field.secret != null
+}
+
 /** The fields' cards: each one that starts a group opens the next. */
 internal fun iconCards(lines: List<Int>, startsGroup: (Int) -> Boolean): List<List<Int>> =
     lines.fold(mutableListOf<MutableList<Int>>()) { cards, index ->
@@ -877,3 +952,14 @@ internal fun iconCards(lines: List<Int>, startsGroup: (Int) -> Boolean): List<Li
 
 private fun isRowField(field: RoomField): Boolean =
     field.choice?.style == RoomChoiceStyle.ROOM_CHOICE_STYLE_MENU || field.toggle?.disclosure == true || field.text?.row == true
+
+/** What the X deletes, spoken with it: the kind and the value of its row ("Delete mobile, +44 20 7946 0000"). */
+private fun repeatDeleteLabel(group: RoomFieldGroup): String {
+    val named = mutableListOf<String>()
+    group.fields.forEach { field ->
+        val picked = field.choice?.options?.firstOrNull { it.selected }?.label.orEmpty()
+        val typed = field.text?.value_.orEmpty().ifEmpty { field.moment?.display.orEmpty() }
+        if (picked.isNotEmpty()) named += picked else if (typed.isNotEmpty()) named += typed
+    }
+    return if (named.isEmpty()) KitWords.DELETE else "${KitWords.DELETE} ${named.joinToString(", ")}"
+}

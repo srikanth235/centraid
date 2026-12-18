@@ -4177,7 +4177,8 @@ impl RoomScreen for TaskForm {
             MAX_TEXT,
         )
         .hint(&words::field_title_hint(EN))
-        .required();
+        .required()
+        .title();
         if let Some((label, _)) = &self.date_chip {
             title = title.chip(blocks::removable_chip(
                 &mut b.sel,

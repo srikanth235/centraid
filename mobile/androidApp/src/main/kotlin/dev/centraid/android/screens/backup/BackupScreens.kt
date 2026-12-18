@@ -32,14 +32,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
 import centraid.core.v1.BackupCondition
 import centraid.core.v1.BackupLine
-import dev.centraid.android.kit.kitSwitchColors
+import dev.centraid.android.kit.KitSwitch
 import dev.centraid.android.R
 import dev.centraid.android.kit.readableColumn
 import dev.centraid.android.kit.CentraidIcon
@@ -445,11 +444,7 @@ private fun BackupPage(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Text(model.include_videos_label, style = centraidType("body"), color = Surface.ink, modifier = Modifier.weight(1f))
-                        Switch(
-                            checked = model.include_videos,
-                            onCheckedChange = null,
-                            colors = kitSwitchColors(),
-                        )
+                        KitSwitch(checked = model.include_videos, onCheckedChange = null)
                     }
                 }
             }

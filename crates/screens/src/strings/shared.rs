@@ -61,6 +61,8 @@ catalog! {
     plain autosave_saved = ("Saved", "Saved");
     plain check_done = ("{text}, done", "{text}, done");
     plain check_open = ("{text}, not done", "{text}, not done");
+    plain link_missing = ("{text}, missing", "{text}, missing");
+    plain link_trashed = ("{text}, in Trash", "{text}, in Trash");
     plain autosave_saving = ("Saving…", "Saving…");
     plain back = ("Back", "Back");
     plain clock_am = ("AM", "AM");
