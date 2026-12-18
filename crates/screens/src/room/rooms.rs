@@ -212,6 +212,20 @@ fn newest_draft_route(door: &dyn Door) -> Option<String> {
         .map(|(_, _, route)| route)
 }
 
+/// The first page of the app a room belongs to, when the room is a deeper page of it: where Back
+/// leaves a page that was opened with nothing beneath it.
+fn app_first_page(key: &str) -> Option<String> {
+    let (app, _) = key.split_once('/')?;
+    Some(
+        if app == "person" {
+            super::people::PEOPLE
+        } else {
+            app
+        }
+        .to_owned(),
+    )
+}
+
 struct Entry {
     id: u64,
     revision: AtomicU64,
@@ -807,20 +821,9 @@ impl Rooms {
                 .top(tab)
                 .ok_or_else(|| Refusal::NoRoom("the active tab has no room".to_owned()))?,
         };
-        let shown = if let Some((Some(status), undo_generation)) = replace_status {
-            if let Some(entry) = self
-                .stacks
-                .get_mut(tab)
-                .and_then(|stack| stack.iter_mut().find(|entry| entry.id == shown.instance))
-            {
-                entry.status = Some(status);
-                entry.status_undo_generation = undo_generation;
-                entry.preserve_status_on_read_failure = true;
-                rebuild(entry, door)?;
-            }
-            self.shown(tab, Move::Replace)
-        } else {
-            shown
+        let shown = match replace_status {
+            Some(carried) => self.carry_status(door, tab, carried)?.unwrap_or(shown),
+            None => shown,
         };
         if !effects.is_empty()
             && let Some(entry) = self
@@ -831,6 +834,26 @@ impl Rooms {
             entry.outbox.extend(effects);
         }
         Ok(shown)
+    }
+
+    /// The status line a room had when it was replaced, shown on the room that replaced it.
+    fn carry_status(
+        &mut self,
+        door: &dyn Door,
+        tab: &str,
+        (status, undo_generation): (Option<Status>, Option<u64>),
+    ) -> Result<Option<Shown>, Refusal> {
+        let Some(status) = status else {
+            return Ok(None);
+        };
+        let Some(entry) = self.stacks.get_mut(tab).and_then(|stack| stack.last_mut()) else {
+            return Ok(None);
+        };
+        entry.status = Some(status);
+        entry.status_undo_generation = undo_generation;
+        entry.preserve_status_on_read_failure = true;
+        rebuild(entry, door)?;
+        Ok(Some(self.shown(tab, Move::Replace)))
     }
 
     fn pop(&mut self, door: &dyn Door, tab: &str) -> Result<Shown, Refusal> {
@@ -898,6 +921,29 @@ impl Rooms {
             );
             return Ok(shown);
         }
+        let first_page = stack
+            .last()
+            .filter(|entry| {
+                entry
+                    .last
+                    .as_ref()
+                    .is_some_and(|room| room.kind() == wire::RoomKind::PushedPage)
+            })
+            .and_then(|entry| app_first_page(&entry.screen.key()))
+            .filter(|first| self.registry.make(first).is_some());
+        if let Some(first) = first_page {
+            let carried = self
+                .stacks
+                .get(tab)
+                .and_then(|stack| stack.last())
+                .map(|entry| (entry.status.clone(), entry.status_undo_generation));
+            let shown = self.open_with_term(door, &first, tab, true, None, None)?;
+            return match carried {
+                Some(carried) => Ok(self.carry_status(door, tab, carried)?.unwrap_or(shown)),
+                None => Ok(shown),
+            };
+        }
+        let stack = self.stacks.get_mut(tab).expect("popped tab exists");
         if let Some(entry) = stack.last_mut() {
             // A root editor can commit and return Pop in one event. Keep that outcome's status
             // (including Undo) visible by rebuilding the still-root room before showing it.
