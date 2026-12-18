@@ -155,7 +155,12 @@ internal class RustRoot {
 
     private fun select(tab: String) {
         val runtime = screens ?: return
-        scope?.launch { runtime.navigate(NavEvent(select_tab = NavSelectTab(tab = tab))) }
+        scope?.launch {
+            // Chat is a room, not a stack of the screen runtime, which refuses to select it.
+            val chat = tab == RoomClient.CHAT_TAB
+            runtime.navigate(NavEvent(select_tab = NavSelectTab(tab = if (chat) TAB else tab)))
+            if (chat) rooms?.open(RoomClient.CHAT_TAB)
+        }
     }
 
     @Composable
