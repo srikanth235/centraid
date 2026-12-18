@@ -479,11 +479,10 @@ internal class ShellEffects(
         return ShellEffectResult(done = ShellDone())
     }
 
-    private suspend fun releaseGrant(ref: String): ShellEffectResult = try {
-        if (!FollowFolderGrants.release(context, core, ref)) return ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNAVAILABLE))
-        ShellEffectResult(done = ShellDone())
-    } catch (_: Exception) {
-        ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNAVAILABLE))
+    private suspend fun releaseGrant(ref: String): ShellEffectResult {
+        val released = effectAttempt { FollowFolderGrants.release(context, core, ref) }.getOrDefault(false)
+        return if (released) ShellEffectResult(done = ShellDone())
+        else ShellEffectResult(failed = ShellFailed(reason = EffectReason.UNAVAILABLE))
     }
 
     private suspend fun share(share: centraid.core.v1.ShellShare): ShellEffectResult {

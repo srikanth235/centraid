@@ -2,8 +2,9 @@ package dev.centraid.android.kit
 
 import android.content.Context
 import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.net.Network
+import android.net.NetworkCapabilities
+import android.os.Build
 import centraid.core.v1.AssistFile
 import centraid.core.v1.AssistLoadRequest
 import centraid.core.v1.AssistOffer
@@ -18,17 +19,17 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.coroutineContext
-import kotlin.coroutines.resume
 
 internal object ModelFileTransfer {
     fun fromAssistFile(modelsDir: String, file: AssistFile): ModelDownload = ModelDownload(
@@ -67,13 +68,13 @@ internal object ModelFileTransfer {
     /** Bytes so far for `file_name`, and whether the transfer is held for Wi-Fi. */
     @Volatile var onProgress: ((ModelDownload, Long, Boolean) -> Unit)? = null
 
-    private val pauseFlags = ConcurrentHashMap<String, AtomicBoolean>()
+    private val pauses = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
 
     private fun key(transfer: ModelDownload) = "${transfer.models_dir}/${transfer.file_name}"
 
     /** Stop the running transfer of `fileName`, keeping what arrived so the next download resumes it. */
     fun pause(modelsDir: String, fileName: String) {
-        pauseFlags["$modelsDir/$fileName"]?.set(true)
+        pauses["$modelsDir/$fileName"]?.complete(Unit)
     }
 
     suspend fun download(context: Context, transfer: ModelDownload): Boolean =
@@ -81,32 +82,32 @@ internal object ModelFileTransfer {
 
     suspend fun downloadOutcome(context: Context, transfer: ModelDownload): Outcome {
         if (File(transfer.models_dir).canonicalFile != ChatModelStore.directory(context).canonicalFile) return Outcome.FAILED
-        val flag = AtomicBoolean(false)
-        pauseFlags[key(transfer)] = flag
+        val paused = CompletableDeferred<Unit>()
+        pauses.put(key(transfer), paused)?.complete(Unit)
         try {
-            if (!transfer.allow_cellular && onUnmeteredNetwork(context) == null) onProgress?.invoke(transfer, 0L, true)
             // Without the member's consent to mobile data every redirect and byte read is pinned to
             // the unmetered network approved here: a Wi-Fi loss fails this attempt rather than
             // silently moving the socket onto mobile data.
-            val approved = if (transfer.allow_cellular) null else awaitUnmeteredNetwork(context) ?: return Outcome.FAILED
-            if (flag.get()) return Outcome.PAUSED
+            val approved = if (transfer.allow_cellular) null else awaitUnmeteredNetwork(context, transfer, paused)
+            if (paused.isCompleted) return Outcome.PAUSED
+            if (!transfer.allow_cellular && approved == null) return Outcome.FAILED
             val kept = downloadTo(
                 transfer,
                 unmetered = transfer.allow_cellular || approved != null,
                 open = connectionOpener(
                     transfer,
-                    openApproved = { url -> (approved?.openConnection(url) ?: url.openConnection()) as HttpURLConnection },
+                    openApproved = { url -> checkNotNull(approved).openConnection(url) as HttpURLConnection },
                     openDefault = { url -> url.openConnection() as HttpURLConnection },
                 ),
-                paused = flag,
+                paused = paused,
             )
             return when {
                 kept -> Outcome.KEPT
-                flag.get() -> Outcome.PAUSED
+                paused.isCompleted -> Outcome.PAUSED
                 else -> Outcome.FAILED
             }
         } finally {
-            pauseFlags.remove(key(transfer), flag)
+            pauses.remove(key(transfer), paused)
         }
     }
 
@@ -120,7 +121,7 @@ internal object ModelFileTransfer {
     internal suspend fun downloadTo(
         transfer: ModelDownload,
         unmetered: Boolean,
-        paused: AtomicBoolean = AtomicBoolean(false),
+        paused: Deferred<Unit> = CompletableDeferred(),
         open: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
     ): Boolean = withContext(Dispatchers.IO) {
         val mutex = transferLocks.computeIfAbsent(key(transfer)) { Mutex() }
@@ -131,7 +132,7 @@ internal object ModelFileTransfer {
         transfer: ModelDownload,
         unmetered: Boolean,
         open: (URL) -> HttpURLConnection,
-        paused: AtomicBoolean,
+        paused: Deferred<Unit>,
     ): Boolean {
         val name = transfer.file_name
         val expectedBytes = transfer.bytes
@@ -168,7 +169,7 @@ internal object ModelFileTransfer {
             var finalConnection: HttpURLConnection
             while (true) {
                 coroutineContext.ensureActive()
-                if (paused.get()) { keepPartial = true; return false }
+                if (paused.isCompleted) { keepPartial = true; return false }
                 val nextConnection = open(currentUrl).apply {
                     instanceFollowRedirects = false
                     connectTimeout = 30_000
@@ -179,17 +180,14 @@ internal object ModelFileTransfer {
                 }
                 connection = nextConnection
                 val response = nextConnection.responseCode
+                coroutineContext.ensureActive()
+                if (paused.isCompleted) { keepPartial = true; return false }
                 if (response == 429) {
                     keepPartial = true
                     if (retries >= 3) return false
                     val wait = retryDelayMillis(nextConnection.getHeaderField("Retry-After"), retries++) ?: return false
                     nextConnection.disconnect()
-                    var remaining = wait
-                    while (remaining > 0 && !paused.get()) {
-                        val step = minOf(remaining, 1_000L)
-                        delay(step)
-                        remaining -= step
-                    }
+                    withTimeoutOrNull(wait) { paused.await() }
                     currentUrl = url
                     redirects = 0
                     continue
@@ -225,6 +223,8 @@ internal object ModelFileTransfer {
                 partial.inputStream().use { existing ->
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
+                        coroutineContext.ensureActive()
+                        if (paused.isCompleted) { keepPartial = true; return false }
                         val size = existing.read(buffer)
                         if (size < 0) break
                         digest.update(buffer, 0, size)
@@ -238,7 +238,7 @@ internal object ModelFileTransfer {
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
                         coroutineContext.ensureActive()
-                        if (paused.get()) {
+                        if (paused.isCompleted) {
                             keepPartial = true
                             return false
                         }
@@ -255,7 +255,8 @@ internal object ModelFileTransfer {
                     }
                 }
             }
-            if (copied < expectedBytes) { keepPartial = true; return false }
+            coroutineContext.ensureActive()
+            if (paused.isCompleted || copied < expectedBytes) { keepPartial = true; return false }
             if (digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xFF) } != expectedHash) return false
             replaceVerified(target, partial)
         } catch (cancelled: CancellationException) {
@@ -288,53 +289,44 @@ internal object ModelFileTransfer {
         return wait.takeIf { it <= 900_000L }
     }
 
-    private fun onUnmeteredNetwork(context: Context): android.net.Network? {
-        val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return null
-        val network = manager.activeNetwork ?: return null
-        val capabilities = manager.getNetworkCapabilities(network) ?: return null
-        return if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
-            (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
-        ) network else null
-    }
+    private fun NetworkCapabilities.unmetered(): Boolean =
+        hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
+            (hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
 
-    private suspend fun awaitUnmeteredNetwork(context: Context): android.net.Network? {
-        onUnmeteredNetwork(context)?.let { return it }
+    private suspend fun awaitUnmeteredNetwork(
+        context: Context,
+        transfer: ModelDownload,
+        paused: Deferred<Unit>,
+    ): Network? {
         val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return null
-        return suspendCancellableCoroutine { continuation ->
-            val finished = AtomicBoolean(false)
-            lateinit var callback: ConnectivityManager.NetworkCallback
-            fun unregister() {
-                if (finished.compareAndSet(false, true)) {
-                    runCatching { manager.unregisterNetworkCallback(callback) }
+        fun currentNetwork() = manager.activeNetwork?.takeIf { manager.getNetworkCapabilities(it)?.unmetered() == true }
+        val ready = CompletableDeferred<Network>()
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                // Before API 26 an initial capabilities callback isn't guaranteed.
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                    effectAttempt { currentNetwork() }.fold({ it?.let(ready::complete) }, ready::completeExceptionally)
                 }
             }
-            fun resumeIfUnmetered(network: android.net.Network) {
-                if (continuation.isActive && finished.compareAndSet(false, true)) {
-                    runCatching { manager.unregisterNetworkCallback(callback) }
-                    continuation.resume(network)
-                }
-            }
-            fun checkNetwork(network: Network) {
-                val capabilities = manager.getNetworkCapabilities(network) ?: return
-                if (
-                    capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
-                    (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-                        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
-                ) resumeIfUnmetered(network)
-            }
-            callback = object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) = checkNetwork(network)
 
-                override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) = checkNetwork(network)
-            }
-            try {
-                manager.registerDefaultNetworkCallback(callback)
-                continuation.invokeOnCancellation { unregister() }
-                manager.activeNetwork?.let(::checkNetwork)
-            } catch (_: Exception) {
-                if (continuation.isActive && finished.compareAndSet(false, true)) continuation.resume(null)
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                if (networkCapabilities.unmetered()) ready.complete(network)
             }
         }
+        return effectAttempt {
+            currentNetwork()?.let { return@effectAttempt it }
+            manager.registerDefaultNetworkCallback(callback)
+            try {
+                currentNetwork()?.let(ready::complete)
+                if (!ready.isCompleted && !paused.isCompleted) onProgress?.invoke(transfer, 0L, true)
+                select<Network?> {
+                    paused.onAwait { null }
+                    ready.onAwait { it }
+                }
+            } finally {
+                effectAttempt { manager.unregisterNetworkCallback(callback) }
+            }
+        }.getOrNull()
     }
 
     private fun replaceVerified(target: File, partial: File): Boolean {

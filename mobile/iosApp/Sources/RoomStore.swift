@@ -1264,10 +1264,9 @@ final class RoomStore: ObservableObject {
         return String(data: data, encoding: .utf8)
     }
 
-
     private static func contactsSnapshot(
         askPermission: Bool,
-        core: (any ScreenCore)? = nil
+        core: any ScreenCore
     ) async -> (grant: Centraid_Core_V1_FollowGrant, inputJSON: String) {
         let store = CNContactStore()
         var status = CNContactStore.authorizationStatus(for: .contacts)
@@ -1284,43 +1283,17 @@ final class RoomStore: ObservableObject {
             limited = false
         }
         guard status == .authorized || limited else { return (followGrant(status), "") }
-        guard let result = await Task.detached(priority: .utility, operation: {
-            Self.contactsRecordsPayload()
-        }).value else { return (.unavailable, "") }
-
-        var records = result.records
-        if let core {
-            for index in records.indices {
-                guard let externalID = records[index]["external_id"] as? String,
-                      let avatar = result.avatars[externalID],
-                      !avatar.isEmpty else { continue }
-                let mediaType = FileFollowMime.resolve(prefix: avatar, declared: "image/jpeg")
-                let begin = StageDoor.Begin(mediaType: mediaType)
-                if case .staged(let handle) = await StageDoor.stage(core, bytes: avatar, begin) {
-                    var fields = records[index]["fields"] as? [String: Any] ?? [:]
-                    fields["avatar"] = handle.contentHash.lowercased()
-                    fields["avatar_size"] = Int64(handle.byteSize)
-                    records[index]["fields"] = fields
-                }
-            }
+        guard !Task.isCancelled else { return (.unavailable, "") }
+        // Keep the Contacts objects and untyped JSON inside the worker. Only the encoded snapshot crosses back.
+        let work = Task.detached(priority: .utility) {
+            await Self.contactsRecordsJSON(core: core, complete: !limited)
         }
-        let payload: [String: Any] = [
-            "origin": ["ref": "contacts", "label": "Contacts"],
-            "records": records,
-            "complete": !limited,
-        ]
-        guard let payloadData = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]),
-              let inputJSON = String(data: payloadData, encoding: .utf8)
-        else { return (.unavailable, "") }
+        guard let inputJSON = await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() }),
+              !Task.isCancelled else { return (.unavailable, "") }
         return (limited ? .limited : .granted, inputJSON)
     }
 
-    private struct ContactsRecordsPayload: @unchecked Sendable {
-        let records: [[String: Any]]
-        let avatars: [String: Data]
-    }
-
-    private nonisolated static func contactsRecordsPayload() -> ContactsRecordsPayload? {
+    private nonisolated static func contactsRecordsJSON(core: any ScreenCore, complete: Bool) async -> String? {
         let store = CNContactStore()
         let baseKeys: [CNKeyDescriptor] = [
             CNContactIdentifierKey as CNKeyDescriptor,
@@ -1396,18 +1369,30 @@ final class RoomStore: ObservableObject {
         }
 
         var records: [[String: Any]] = []
-        var avatars: [String: Data] = [:]
         for contact in contacts {
             guard !Task.isCancelled else { return nil }
             let lists = listsByContactID[contact.identifier] ?? []
-            if let record = Self.contactRecord(contact, lists: lists) {
-                records.append(record)
-                if let avatar = Self.contactAvatarData(contact) {
-                    avatars[contact.identifier] = avatar
+            guard var record = Self.contactRecord(contact, lists: lists) else { continue }
+            if let avatar = Self.contactAvatarData(contact) {
+                let mediaType = FileFollowMime.resolve(prefix: avatar, declared: "image/jpeg")
+                let begin = StageDoor.Begin(mediaType: mediaType)
+                if case .staged(let handle) = await StageDoor.stage(core, bytes: avatar, begin) {
+                    var fields = record["fields"] as? [String: Any] ?? [:]
+                    fields["avatar"] = handle.contentHash.lowercased()
+                    fields["avatar_size"] = Int64(handle.byteSize)
+                    record["fields"] = fields
                 }
             }
+            records.append(record)
         }
-        return ContactsRecordsPayload(records: records, avatars: avatars)
+        let payload: [String: Any] = [
+            "origin": ["ref": "contacts", "label": "Contacts"],
+            "records": records,
+            "complete": complete,
+        ]
+        guard !Task.isCancelled, let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
+        else { return nil }
+        return String(data: data, encoding: .utf8)
     }
 
     private nonisolated static func contactAvatarData(_ contact: CNContact) -> Data? {

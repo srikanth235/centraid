@@ -10,18 +10,6 @@ struct PhotoContentLocation: Equatable, Sendable {
     var assetIdentifier: String?
 }
 
-/// A picture from the vault's store or the phone's PhotoKit library.
-///
-/// Store content stays a path rather than bytes. An original still held only by
-/// PhotoKit is requested there at the size the view needs, without a temp copy.
-///
-/// **Decoded once, kept briefly.** A SwiftUI body runs on every layout pass,
-/// and `UIImage(contentsOfFile:)` decodes the file every time it is called — a
-/// four-cell mosaic re-decoding four PNGs on each pass is four decodes per
-/// frame. `NSCache` is the right shape for this and not a dictionary: it is
-/// purged under memory pressure, which is exactly the trade a thumbnail wants.
-///
-/// An unavailable store path or library asset leaves the caller's placeholder visible.
 struct ContentImage: View {
     var path: String? = nil
     var assetIdentifier: String? = nil
@@ -29,16 +17,25 @@ struct ContentImage: View {
     /// Fitted whole, for a document's page at the head of its page; filled and clipped otherwise.
     var fit = false
 
-    @State private var libraryImage: UIImage?
-    @State private var libraryRefresh = 0
+    private struct Source: Equatable {
+        let path: String?
+        let asset: String?
+        let edge: CGFloat
+    }
+
+    @State private var loaded: (source: Source, image: UIImage)?
     @Environment(\.displayScale) private var displayScale
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         #if canImport(UIKit)
+        let source = scenePhase == .active ? Source(
+            path: path, asset: assetIdentifier,
+            edge: assetIdentifier == nil ? 0 : (targetEdge * displayScale).rounded(.up)
+        ) : nil
         Group {
-            if let image = path.flatMap({ ImageCache.shared.image(at: $0) }) ?? libraryImage {
-                Image(uiImage: image)
+            if let loaded, loaded.source == source {
+                Image(uiImage: loaded.image)
                     .resizable()
                     .aspectRatio(contentMode: fit ? .fit : .fill)
                     .allowsHitTesting(false)
@@ -47,30 +44,24 @@ struct ContentImage: View {
                 Color.clear
             }
         }
-        .task(id: "\(assetIdentifier ?? ""):\(libraryRefresh)") {
-            guard let assetIdentifier, !assetIdentifier.isEmpty else {
-                libraryImage = nil
-                return
+        .task(id: source) {
+            guard !Task.isCancelled else { return }
+            loaded = nil
+            guard let source else { return }
+            var image: UIImage?
+            if let path = source.path {
+                image = await ImageCache.shared.image(at: path)
             }
-            libraryImage = nil
-            let image = await ImageCache.shared.image(
-                forAsset: assetIdentifier,
-                targetEdge: targetEdge * displayScale
-            )
-            guard !Task.isCancelled, self.assetIdentifier == assetIdentifier else { return }
-            libraryImage = image
+            if image == nil, !Task.isCancelled, let asset = source.asset, !asset.isEmpty {
+                image = await ImageCache.shared.image(forAsset: asset, targetEdge: source.edge)
+            }
+            guard !Task.isCancelled, let image else { return }
+            loaded = (source, image)
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active {
-                libraryRefresh &+= 1
-            } else {
-                libraryImage = nil
-                ImageCache.shared.clear()
-            }
+            if phase != .active { ImageCache.shared.clear() }
         }
-        .onDisappear {
-            libraryImage = nil
-        }
+        .onDisappear { loaded = nil }
         #else
         Color.clear
         #endif
@@ -86,6 +77,8 @@ final class ImageCache {
     static let shared = ImageCache()
 
     private let cache = NSCache<NSString, UIImage>()
+    private let files = DispatchQueue(label: "dev.centraid.image-files", qos: .userInitiated)
+    private var generation = 0
 
     private init() {
         // `NSCache` drops decoded pictures under memory pressure; count and cost
@@ -94,24 +87,32 @@ final class ImageCache {
         cache.totalCostLimit = 32 * 1_024 * 1_024
     }
 
-    func image(at path: String) -> UIImage? {
+    func image(at path: String) async -> UIImage? {
         let key = path as NSString
         if let cached = cache.object(forKey: key) { return cached }
-        // FROM DATA, NOT FROM THE PATH. `UIImage(contentsOfFile:)` leans on the
-        // path EXTENSION to choose a decoder, and a content-addressed file is
-        // named by its digest and has none — so it returns nil for every
-        // photograph in the store, silently, and the mosaic draws four empty
-        // cells over bytes that are sitting right there. `UIImage(data:)`
-        // sniffs the bytes, which is the only thing that can be right when the
-        // name is a hash.
-        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
-              let image = Self.firstPage(ofPDF: data) ?? UIImage(data: data)
-        else { return nil }
+        let started = generation
+        let request = PhotoImageRequest()
+        let image: UIImage? = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                request.install(continuation)
+                files.async {
+                    guard request.pending else { return }
+                    // Content addresses have no extension. Sniff the bytes, including PDF covers.
+                    let data = try? Data(contentsOf: URL(fileURLWithPath: path))
+                    guard request.pending else { return }
+                    request.finish(data.flatMap { Self.firstPage(ofPDF: $0) ?? UIImage(data: $0) })
+                }
+            }
+        } onCancel: {
+            request.cancel()
+        }
+        guard !Task.isCancelled, started == generation, let image else { return nil }
         cache.setObject(image, forKey: key, cost: Self.cost(of: image))
         return image
     }
 
     func clear() {
+        generation &+= 1
         cache.removeAllObjects()
     }
 
@@ -128,6 +129,7 @@ final class ImageCache {
         options.deliveryMode = .highQualityFormat
         options.resizeMode = .fast
         options.isNetworkAccessAllowed = false
+        let started = generation
         let manager = PHImageManager.default()
         let request = PhotoImageRequest()
         let image: UIImage? = await withTaskCancellationHandler {
@@ -149,7 +151,7 @@ final class ImageCache {
         } onCancel: {
             request.cancel()
         }
-        guard !Task.isCancelled, Self.canReadPhotoLibrary,
+        guard !Task.isCancelled, started == generation, Self.canReadPhotoLibrary,
               let current = PHAsset.fetchAssets(withLocalIdentifiers: [identifier], options: nil).firstObject,
               "\(current.modificationDate?.timeIntervalSince1970 ?? 0):\(current.pixelWidth)x\(current.pixelHeight)" == version,
               let image else { return nil }
@@ -192,12 +194,15 @@ final class ImageCache {
     }
 }
 
+// The lock protects all state. Completion and cancellation take the continuation exactly once and resume outside the lock.
 final class PhotoImageRequest: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<UIImage?, Never>?
     private var requestID: PHImageRequestID?
     private var cancelRequest: (@Sendable (PHImageRequestID) -> Void)?
     private var completed = false
+
+    var pending: Bool { lock.withLock { !completed } }
 
     func install(_ continuation: CheckedContinuation<UIImage?, Never>) {
         lock.lock()

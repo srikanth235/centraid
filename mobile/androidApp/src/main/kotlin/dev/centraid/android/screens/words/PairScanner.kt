@@ -138,14 +138,20 @@ private fun CameraPreview(onRead: (String) -> Unit) {
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .build()
         analysis.setAnalyzer(worker) { image ->
-            val code = if (answered.get()) null else decode(reader, image)
-            image.close()
-            if (code != null && answered.compareAndSet(false, true)) main.post { read(code) }
+            val code = try {
+                if (answered.get()) null else decode(reader, image)
+            } finally {
+                image.close()
+            }
+            if (code != null) main.post {
+                if (answered.compareAndSet(false, true)) read(code)
+            }
         }
         var provider: ProcessCameraProvider? = null
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener(
             {
+                if (answered.get()) return@addListener
                 val cameras = runCatching { future.get() }.getOrNull() ?: return@addListener
                 provider = cameras
                 val selector = when {
@@ -199,7 +205,8 @@ private fun decode(reader: MultiFormatReader, image: ImageProxy): String? {
 internal fun readSquare(context: Context, uri: Uri): String? {
     val resolver = context.contentResolver
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) } ?: return null
+    resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
     var sample = 1
     while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 2048) sample *= 2
     val options = BitmapFactory.Options().apply { inSampleSize = sample }

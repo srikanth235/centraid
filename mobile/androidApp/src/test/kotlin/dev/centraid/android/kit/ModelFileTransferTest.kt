@@ -7,6 +7,7 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -110,6 +111,12 @@ class ModelFileTransferTest {
         val transfer = request("https://models.example/model", bytes)
         assertFalse(ModelFileTransfer.downloadTo(transfer, unmetered = true) { url ->
             Connection(url, 200, body = bytes.copyOf(split), declaredLength = bytes.size.toLong())
+        })
+        // A pause while the server ignores Range must not truncate the existing partial.
+        val paused = CompletableDeferred<Unit>()
+        assertFalse(ModelFileTransfer.downloadTo(transfer, unmetered = true, paused = paused) { url ->
+            paused.complete(Unit)
+            Connection(url, 200, body = bytes)
         })
         val calls = mutableListOf<Connection>()
         val kept = ModelFileTransfer.downloadTo(transfer, unmetered = true) { url ->
