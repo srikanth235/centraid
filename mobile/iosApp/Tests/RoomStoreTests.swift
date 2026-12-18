@@ -194,6 +194,18 @@ final class RoomStoreTests: XCTestCase {
         store.stop()
     }
 
+    func testAMosaicAsksForItsPicturesAgainOnlyWhileOneIsMissing() {
+        func asks(missing: Bool) -> Int {
+            var keys: Set<String> = []
+            for revision in 0..<5 {
+                keys.insert(PhotoCellsKey.resolve(scope: "s", refs: ["a", "b"], missing: missing, revision: UInt64(revision)))
+            }
+            return keys.count
+        }
+        XCTAssertEqual(asks(missing: true), 5)
+        XCTAssertEqual(asks(missing: false), 1)
+    }
+
     func testGenericCoreBridgeFailureUsesMemberCopyAndPreservesCoreSentences() {
         XCTAssertEqual(
             RoomStore.coreFailureSentence(NSError(domain: "bridge", code: 1)),

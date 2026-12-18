@@ -364,6 +364,16 @@ private struct RoomWidgetMosaic: View {
         mosaic.thumbs.map(\.ref).filter(RoomStore.isOpaquePhotoReference)
     }
 
+    private var resolveKey: String {
+        let missing = refs.contains { paths[$0] == nil }
+        return PhotoCellsKey.resolve(
+            scope: callbacks.photoScope,
+            refs: refs,
+            missing: missing,
+            revision: callbacks.roomRevision
+        )
+    }
+
     private func cell(_ index: Int) -> some View {
         Rectangle()
             .fill(Surface.line)
@@ -395,7 +405,7 @@ private struct RoomWidgetMosaic: View {
                 .padding(CentraidGeometry.widgetPad)
                 .accessibilityHidden(true)
         }
-        .task(id: "\(callbacks.photoScope)|\(refs.joined(separator: "|"))") {
+        .task(id: resolveKey) {
             guard let resolve = callbacks.photoPaths, !refs.isEmpty else { return }
             let loaded = await resolve(refs)
             guard !Task.isCancelled else { return }
