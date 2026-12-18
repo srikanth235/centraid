@@ -357,7 +357,7 @@ public fun MetaLine(
     }
 }
 
-private class MetaToken(val text: String, val color: Color)
+private data class MetaToken(val text: String, val color: Color)
 
 @Composable
 public fun StatusChipView(chip: RoomChip, modifier: Modifier = Modifier, onTap: ((String) -> Unit)? = null) {

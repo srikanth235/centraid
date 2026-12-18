@@ -10,13 +10,13 @@ struct KitMenuList: View {
     static let width: CGFloat = 262
 
     var body: some View {
+        let choice = menu.sections.contains { $0.items.contains(where: \.checked) }
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(menu.sections.enumerated()), id: \.offset) { index, section in
                     if index > 0 {
                         Rectangle().fill(Surface.line).frame(height: 6).accessibilityHidden(true)
                     }
-                    let choice = section.items.contains(where: \.checked)
                     if !section.heading.isEmpty {
                         Text(section.heading)
                             .kitType(.meta)

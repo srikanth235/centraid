@@ -33,14 +33,10 @@ import centraid.core.v1.RoomConfirmClass
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Arrangement
-import dev.centraid.android.theme.centraidDark
+import dev.centraid.android.theme.centraidColor
 
-/**
- * The scrim behind a sheet or a menu, as the boards draw it (`scrim-soft`): a light wash in light,
- * half black in dark.
- */
 internal val sheetScrim: Color
-    @Composable get() = Color.Black.copy(alpha = if (centraidDark()) 0.5f else 0.12f)
+    @Composable get() = centraidColor("sheetScrim")
 
 /**
  * THE CONFIRM (K5): a [SheetRoom] carrying the machine's finished `Confirm`. The title names the
