@@ -302,8 +302,11 @@ internal fun PhotoGridCanvas(
                 }
                 return@remember if (grid.library) packed.asReversed() else packed
             }
+            val seen = HashMap<String, Int>()
             val perSection = grid.sections.mapIndexed { sectionIndex, section ->
-                val key = section.date.ifEmpty { "$sectionIndex" }
+                val base = section.date.ifEmpty { "$sectionIndex" }
+                val nth = seen.merge(base, 1, Int::plus)!!
+                val key = if (nth == 1) base else "$base-$nth"
                 val heading = section.heading.takeIf { it.isNotEmpty() }
                     ?.let { PhotoGridLayoutItem.Heading("photo-section-$key", it, section.date) }
                 val tiles = packSquareRows(
