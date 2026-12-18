@@ -3,7 +3,8 @@
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 artifacts="${CENTRAID_IOS_ARTIFACTS:-$root/target/ios-verification}"
-mkdir -p "$artifacts"
+mkdir -p -- "$artifacts"
+artifacts="$(cd -- "$artifacts" && pwd -P)"
 CENTRAID_IOS_DEPLOYMENT_TARGET="$(cat "$root/mobile/ios-deployment-target")"
 export CENTRAID_IOS_DEPLOYMENT_TARGET
 cd "$root/mobile/iosApp"
@@ -42,14 +43,48 @@ documents_listing() {
   local container
   if container="$(xcrun simctl get_app_container "$simulator" dev.centraid.Centraid data 2>/dev/null)"; then
     echo "==> documents of dev.centraid.Centraid"
-    find "$container/Documents" -maxdepth 3 -not -name '*.sqlite3-*' | sed "s|$container/||" | head -60
+    (cd "$container" && find Documents -maxdepth 3 -not -name '*.sqlite3-*') | sed -n '1,60p'
   fi
 }
-if [ -z "${CENTRAID_IOS_SIMULATOR:-}" ]; then
-  trap 'documents_listing; xcrun simctl delete "$simulator"' EXIT
-else
-  trap documents_listing EXIT
-fi
+read_setting() {
+  local value
+  if value="$(LC_ALL=C xcrun simctl spawn "$simulator" defaults read com.apple.Accessibility "$1" 2>&1)"; then
+    case "$value" in
+      1|true) echo true; return ;;
+      0|false) echo false; return ;;
+    esac
+  elif [[ "$value" == *"does not exist"* ]]; then
+    echo unset
+    return
+  fi
+  echo "error: cannot read $1 on $simulator: $value" >&2
+  return 1
+}
+set_setting() {
+  if [ "$2" = unset ]; then
+    xcrun simctl spawn "$simulator" defaults delete com.apple.Accessibility "$1"
+  else
+    xcrun simctl spawn "$simulator" defaults write com.apple.Accessibility "$1" -bool "$2"
+  fi
+}
+staging=""
+restore_settings=false
+cleanup() {
+  local status=$?
+  documents_listing || true
+  if [ -n "$staging" ]; then rm -rf -- "$staging" || status=1; fi
+  if [ -z "${CENTRAID_IOS_SIMULATOR:-}" ]; then
+    xcrun simctl delete "$simulator" || status=1
+  elif [ "$restore_settings" = true ]; then
+    xcrun simctl bootstatus "$simulator" -b >/dev/null || status=1
+    set_setting BoldTextEnabled "$bold" || status=1
+    set_setting ReduceMotionEnabled "$motion" || status=1
+    xcrun simctl shutdown "$simulator" || status=1
+    xcrun simctl bootstatus "$simulator" -b >/dev/null || status=1
+  fi
+  exit "$status"
+}
+trap cleanup EXIT
 # THE UNIT TESTS FIRST, ON AN APP WITH NO VAULT, THEN THE ACCESSIBILITY AUDIT
 # ON THE DEMO VAULT (#1202, S4). `UITests/` drives the real app through
 # `performAccessibilityAudit()`, and an audit of a Home with nothing on it proves
@@ -76,9 +111,8 @@ xcrun simctl install "$simulator" "$artifacts/app-derived-data/Build/Products/De
 # container on this simulator, and prints the demo seed the Locker opens under;
 # the UI test hands that seed to the app itself (`TEST_RUNNER_` is stripped).
 seed_log="$artifacts/demo-vault.log"
-# The seeder refuses to overwrite a vault, so a re-run starts from nothing.
-rm -rf "$artifacts/demo-vault"
-CENTRAID_SIMULATOR="$simulator" CENTRAID_DEMO_DIR="$artifacts/demo-vault" \
+staging="$(mktemp -d "$artifacts/demo-vault.XXXXXX")"
+CENTRAID_SIMULATOR="$simulator" CENTRAID_DEMO_DIR="$staging" \
   bash "$root/mobile/scripts/demo-vault.sh" ios 2>&1 | tee "$seed_log"
 CENTRAID_DEV_SEED="$(sed -n 's/^CENTRAID_DEMO_SEED=//p' "$seed_log")"
 test -n "$CENTRAID_DEV_SEED"
@@ -116,14 +150,15 @@ if [ "$ui_status" -eq 0 ] && [ "$export_status" -ne 0 ]; then ui_status=$export_
 # preferences and it is restarted, and the one UI test that wants them says so by
 # environment. They are put back whatever the run did, since the simulator may be a
 # long-lived one (`CENTRAID_IOS_SIMULATOR`).
-restore_accessibility() {
-  xcrun simctl spawn "$simulator" defaults delete com.apple.Accessibility BoldTextEnabled 2>/dev/null || true
-  xcrun simctl spawn "$simulator" defaults delete com.apple.Accessibility ReduceMotionEnabled 2>/dev/null || true
-}
+if [ -n "${CENTRAID_IOS_SIMULATOR:-}" ]; then
+  bold="$(read_setting BoldTextEnabled)"
+  motion="$(read_setting ReduceMotionEnabled)"
+  restore_settings=true
+fi
 # Bold Text is written too, but UIKit does not report it on in a simulator, so
 # nothing here proves it (`testRootsUnderReducedMotion`).
-xcrun simctl spawn "$simulator" defaults write com.apple.Accessibility BoldTextEnabled -bool true
-xcrun simctl spawn "$simulator" defaults write com.apple.Accessibility ReduceMotionEnabled -bool true
+set_setting BoldTextEnabled true
+set_setting ReduceMotionEnabled true
 xcrun simctl shutdown "$simulator" || true
 xcrun simctl boot "$simulator"
 xcrun simctl bootstatus "$simulator" -b >/dev/null
@@ -136,6 +171,5 @@ TEST_RUNNER_CENTRAID_UI_PROOF_DIR="$artifacts/screenshots/pages" \
   -resultBundlePath "$artifacts/CentraidSystemSettings.xcresult" \
   -only-testing:CentraidUITests/AccessibilityAuditTests/testRootsUnderReducedMotion test \
   2>&1 | tee "$artifacts/centraid-system-settings-tests.log" || status=$?
-restore_accessibility
 if [ "$ui_status" -ne 0 ]; then exit "$ui_status"; fi
 exit "$status"
