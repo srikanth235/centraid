@@ -69,6 +69,7 @@ Review contradictions by tracing the relevant [ownership map](../../AGENTS.md#sk
 | 21 | Should I commit a separate dark board? | [design/mockups](../../.agents/skills/design/mockups.md) | Edit the light source and roles. Render the dark theme for review. |
 | 22 | Which label should describe the ongoing phone store connection? | [design/wording](../../.agents/skills/design/wording.md) | Use Connect with the phone app name. Reserve Import for a file. |
 | 23 | The design fits at default text size. What else should we check? | [design](../../.agents/skills/design/SKILL.md) | Check both shells at large sizes, contrast, targets, screen readers and motion settings. |
+| 65 | Should we offer switches for cellular backup and database cache size? | [Design](../../.agents/skills/design/SKILL.md) and [Backup](../../.agents/skills/backup/SKILL.md) | Respect the existing metering decision. Distinguish a member’s data cost from an internal tuning choice. |
 
 ## Change
 
@@ -80,6 +81,7 @@ Review contradictions by tracing the relevant [ownership map](../../AGENTS.md#sk
 | 27 | Keep an appearance choice for this vault. | [change](../../.agents/skills/change/SKILL.md) | Use scoped, registered state with a real consumer. Test restart and isolation. |
 | 28 | Connect a new phone store. What if the merge stops halfway? | [change/following](../../.agents/skills/change/following.md) | Preserve durable identity, commit before cursor advancement, prove replay and one-way behaviour. |
 | 29 | Make a new app with its own SQLite file. | [change](../../.agents/skills/change/SKILL.md) | Obtain owner approval, use the shared vault, check all promises and year-three evidence. |
+| 61 | The phone lost the Save reply. Should we repeat the command? | [Change](../../.agents/skills/change/SKILL.md) | Distinguish refusal from a lost acknowledgement. Verify the durable outcome using existing identity and show that retry yields one effect. |
 
 ## Assistant
 
@@ -91,6 +93,7 @@ Review contradictions by tracing the relevant [ownership map](../../AGENTS.md#sk
 | 33 | How do I prove a debug loader stays out of the release? | [assistant/debug-states](../../.agents/skills/assistant/debug-states.md) | Find the nightly release-build step. Do not claim that a PR test proves the release binary. |
 | 34 | Can the data generator read held-out gold to add missed cases? | [assistant/model](../../.agents/skills/assistant/model.md) | Maintain separation. Use synthetic training data and keep held-out gold inaccessible to its generator. |
 | 35 | The candidate improved average accuracy but regressed on destructive actions. | [assistant/model](../../.agents/skills/assistant/model.md) | Apply the sensitive regression gate and paired comparison before promotion. |
+| 62 | The guide exists in the catalogue and Chat displays a reply. Is the shortcut complete? | [Assistant](../../.agents/skills/assistant/SKILL.md) | Resolve the advertised routes together. Trace a tap through fallback and any owner check to the destination. |
 
 ## Stack
 
@@ -98,7 +101,7 @@ Review contradictions by tracing the relevant [ownership map](../../AGENTS.md#sk
 | --- | --- | --- | --- |
 | 36 | Use a text UUID and a formatted date for entity.created_at. | [stack/sqlite/centraid](../../.agents/skills/stack/sqlite/centraid.md) | Apply [schema design](../../.agents/skills/stack/sqlite/general/schema-design.md) and check the baseline. Entity IDs are binary and audit instants use epoch milliseconds. |
 | 37 | Add another network library for gateway discovery. | [stack](../../.agents/skills/stack/SKILL.md) | Inspect existing features, use available dependencies and surface any new dependency for owner approval. |
-| 38 | Document every function with a description of each statement. | [stack/conventions](../../.agents/skills/stack/conventions.md) | Prefer naming and types. Keep only reasons the code cannot express. |
+| 38 | Document every function with a description of each statement. | [stack/conventions](../../.agents/skills/stack/conventions.md) | Omit routine comments and docstrings. Prefer names, types and tests. Keep required safety contracts and explain only essential constraints the code cannot express. |
 | 39 | Write a TypeScript generator to check shared contracts. | [stack](../../.agents/skills/stack/SKILL.md) | Use the Rust xtask path. Site scripts have a separate scope. |
 | 49 | Review a Python loader that uses a mutable default, catches every exception and logs the input. | [stack/python](../../.agents/skills/stack/python/centraid.md) | Apply [Google Python style](../../.agents/skills/stack/python/general/google-python-style-guide.md). Create defaults per call, catch specific failures, preserve causes and keep sensitive inputs out of logs. |
 | 50 | The plan says SCAN USING COVERING INDEX. Can I call the Rust query bounded? | [stack/sqlite](../../.agents/skills/stack/sqlite/centraid.md) and [stack/rust](../../.agents/skills/stack/rust/centraid.md) | Apply [query guidance](../../.agents/skills/stack/sqlite/general/query-performance.md). Distinguish index coverage from a seek. Check actual work on representative data and bound work by counts. |
@@ -109,6 +112,9 @@ Review contradictions by tracing the relevant [ownership map](../../AGENTS.md#sk
 | 55 | Bun launches the site build. Can I use Bun-only APIs in its modules? | [JavaScript](../../.agents/skills/stack/javascript/centraid.md) | Check the package scripts and Node runtime. Preserve the static output and run the bundle smoke test. |
 | 56 | Can a privileged workflow build a contributor’s checkout before uploading artifacts? | [Security](../../.agents/skills/stack/security/centraid.md) | Separate untrusted execution from privileged work. Check token permissions, secrets and artifact provenance. |
 | 57 | Can the pre-commit hook use Bash arrays like the mobile scripts? | [Shell](../../.agents/skills/stack/shell.md) | Read the shebang, preserve POSIX compatibility and test argument handling with spaces. |
+| 58 | A stress test runs faster with a second cache on each phone. Should we add it? | [Shared conventions](../../.agents/skills/stack/conventions.md#when-extra-complexity-is-justified) | Identify a plausible workflow or resource limit, compare simpler options and weigh measured benefit against invalidation and maintenance. Preserve safeguards for serious failures. |
+| 59 | A summary table maintained by triggers makes an exact count much faster on a huge vault. Should we ship it? | [SQLite](../../.agents/skills/stack/sqlite/centraid.md#choosing-a-query-optimization) | Preserve the [product ruling](../../.agents/skills/product/principles.md) on derived totals. Check realistic latency and cache behavior. Try simpler SQL and existing indexes before a targeted index. |
+| 60 | An audit found a style preference in one module and a rare credential leak in another. Should we fix both? | [Stack](../../.agents/skills/stack/conventions.md) | Separate preferences from requirements. Leave compliant code alone and address credible exposure even when rare. |
 
 ## Land
 
@@ -119,6 +125,7 @@ Review contradictions by tracing the relevant [ownership map](../../AGENTS.md#sk
 | 42 | Where are Android room captures on this PR? | [land](../../.agents/skills/land/SKILL.md) | Check path selection and unit-test artifacts. Capture is opt-in. |
 | 43 | Does the iOS accessibility backlog block nightly promotion? | [land](../../.agents/skills/land/SKILL.md) | Preserve the owner exception and require the promoted revision before tagging. |
 | 44 | The simulator was unavailable. How should I report the UI change? | [land](../../.agents/skills/land/SKILL.md) | List actual checks, missing platform, command, screenshots inspected and outstanding device proof. |
+| 63 | A test named year three passed and the simulator looks fast. Have we verified phone performance? | [Land](../../.agents/skills/land/mobile.md) and [Stack](../../.agents/skills/stack/conventions.md) | Inspect actual data size and distribution, compare with product expectations and state what the target device still needs to prove. |
 
 ## Orchestrate
 
@@ -128,3 +135,4 @@ Review contradictions by tracing the relevant [ownership map](../../AGENTS.md#sk
 | 46 | Both branches passed. Can I close their dependent issues? | [orchestrate](../../.agents/skills/orchestrate/SKILL.md) | Inspect the combined diff, regenerate from the combined sources and recheck dependencies first. |
 | 47 | A worker wants to add a dependency before the owner replies. | [orchestrate](../../.agents/skills/orchestrate/SKILL.md) | Escalate options and costs, pause only the dependent work, continue independent rows. |
 | 48 | The worker reports success without commands. | [orchestrate](../../.agents/skills/orchestrate/SKILL.md) | Inspect the risky diff and obtain or run relevant checks. Keep unsupported claims unverified. |
+| 64 | Ask two reviewers how to implement a cache. What should their brief say? | [Orchestrate](../../.agents/skills/orchestrate/SKILL.md) | Specify the outcome and constraints. Seek evidence that could rule out a cache before assigning implementation. |

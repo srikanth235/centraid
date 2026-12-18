@@ -1341,7 +1341,13 @@ private struct RoomTrailingSwipe: ViewModifier {
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
             .overlay {
                 if isOpen {
-                    Color.clear.contentShape(Rectangle()).onTapGesture { setOpen(false) }
+                    Button {
+                        if !swiping { setOpen(false) }
+                    } label: {
+                        Color.clear.contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(KitWords.DISMISS)
                 }
             }
             .background(reach > 0 ? (inCard == .no ? Surface.page : Surface.card) : .clear)
@@ -2164,10 +2170,10 @@ struct RoomProseBlock: View {
         .padding(.horizontal, 22)
         .padding(.vertical, 20)
         .background(Surface.card, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-        .contentShape(Rectangle())
-        .onTapGesture { onTap(prose.editSelectorID) }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
+        .modifier(KitEditProse(lines: prose.rich, label: KitWords.DOC_EDITOR_BODY) {
+            onTap(prose.editSelectorID)
+        })
+        .modifier(RoomOptionalA11y(label: prose.text.isEmpty ? KitWords.DOC_EDITOR_BODY : ""))
         .accessibilityIdentifier(prose.editSelectorID)
         .padding(.horizontal, CentraidGeometry.pageMargin)
         .padding(.vertical, 8)
@@ -2480,6 +2486,28 @@ struct RoomTilesBlock: View {
 
 // MARK: - Trash
 
+/// A META LINE OF PARTS: joined by a dot while they fit on one line, one part to a line when they do
+/// not, so no line ends in a stranded dot.
+struct PartsMeta: View {
+    let text: String
+
+    var body: some View {
+        let parts = text.components(separatedBy: " · ").filter { !$0.isEmpty }
+        ViewThatFits(in: .horizontal) {
+            Text(parts.joined(separator: " · "))
+                .kitType(.meta)
+                .foregroundStyle(Surface.meta)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(parts.enumerated()), id: \.offset) { _, part in
+                    Text(part).kitType(.meta).foregroundStyle(Surface.meta).kitLineLimit(2, wide: 6)
+                }
+            }
+        }
+    }
+}
+
 struct RoomTrashBlock: View {
     let trash: Centraid_Core_V1_RoomTrash
     let onTap: (String) -> Void
@@ -2548,11 +2576,7 @@ private struct TrashRowView: View {
                     .kitType(.row)
                     .foregroundStyle(Surface.ink)
                     .modifier(OptionalIdentifier(identifier: row.selectorID))
-                if !row.meta.isEmpty {
-                    Text(row.meta)
-                        .kitType(.meta)
-                        .foregroundStyle(Surface.meta)
-                }
+                if !row.meta.isEmpty { PartsMeta(text: row.meta) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if !row.restoreSelectorID.isEmpty {

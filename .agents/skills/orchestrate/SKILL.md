@@ -11,7 +11,7 @@ The directing session owns scope, decisions, review and the answer to the owner.
 
 Map each acceptance condition to one responsible session, affected files, dependencies and an observable result. Assign one writer to each shared interface or generated source. Settle that contract before parallel consumers start. Give each consumer the same revision. Update every dependent brief when the interface changes.
 
-A brief names the outcome, [controlling rulings](../product/SKILL.md), edit boundaries, what is built versus targeted, required [evidence](../land/SKILL.md) and how to report blockers promptly. List by path the [language guides](../stack/SKILL.md) the session must read in full before its first edit. Pointing at the index is not enough. Start visible changes with [boards](../design/mockups.md) and plan for both phones. Avoid spending work on code a later change removes. Never delegate a denied action.
+A brief names the outcome, [controlling rulings](../product/SKILL.md), edit boundaries, what is built versus targeted, required [evidence](../land/SKILL.md) and how to report blockers promptly. List by path the [language guides](../stack/SKILL.md) the session must read in full before its first edit. Pointing at the index is not enough. Give reviewers the outcome and constraints. Invite evidence for a simpler approach or for leaving the code alone. Start visible changes with [boards](../design/mockups.md) and plan for both phones. Avoid spending work on code a later change removes. Never delegate a denied action.
 
 ## What needs the owner?
 

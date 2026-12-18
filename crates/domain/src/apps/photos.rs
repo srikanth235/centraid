@@ -335,24 +335,37 @@ pub struct StripPhoto {
     pub rank: Option<LibraryRank>,
 }
 
+macro_rules! hidden_photos {
+    () => {
+        "WITH hidden(id) AS NOT MATERIALIZED ( \
+           SELECT id FROM entity INDEXED BY entity_by_updated WHERE kind='photo' AND deleted_at IS NOT NULL \
+           UNION ALL SELECT id FROM entity INDEXED BY entity_archived WHERE kind='photo' AND archived_at IS NOT NULL \
+           UNION ALL SELECT id FROM entity INDEXED BY entity_live_kind WHERE kind='photo' AND deleted_at IS NULL AND parent_id IS NOT NULL) "
+    };
+}
+
 // Keep the rank and both seeks in one SQLite snapshot. Only the anchor carries
 // the counts. The previous strip's ranks expire on any vault write.
 pub const LIBRARY_STRIP: Read<StripPhoto> = read(
     ReadDecl {
         name: "photos.library_strip",
         shape: Shape::BoundedChild,
-        sql: "WITH anchor AS NOT MATERIALIZED ( \
+        sql: concat!(
+            hidden_photos!(),
+            ", anchor AS NOT MATERIALIZED ( \
                 SELECT p.id, p.effective_at FROM photo p CROSS JOIN entity e ON e.id=p.id \
                 WHERE p.id=:id AND e.parent_id IS NULL AND e.deleted_at IS NULL AND e.archived_at IS NULL) \
               SELECT a.id, a.effective_at, v.self_id, v.writes, \
                      CASE WHEN v.self_id=:owner AND v.writes=:writes THEN :newer ELSE \
-                       (SELECT count(*) FROM photo p INDEXED BY photo_by_effective CROSS JOIN entity e ON e.id=p.id \
-                        WHERE (p.effective_at,p.id) > (a.effective_at,a.id) \
-                          AND e.parent_id IS NULL AND e.deleted_at IS NULL AND e.archived_at IS NULL) END AS newer, \
+                       (SELECT count(*) FROM photo p INDEXED BY photo_by_effective \
+                         WHERE (p.effective_at,p.id) > (a.effective_at,a.id)) \
+                       - (SELECT count(*) FROM photo h WHERE h.id IN hidden \
+                           AND (h.effective_at,h.id) > (a.effective_at,a.id)) END AS newer, \
                      CASE WHEN v.self_id=:owner AND v.writes=:writes THEN :older ELSE \
-                       (SELECT count(*) FROM photo p INDEXED BY photo_by_effective CROSS JOIN entity e ON e.id=p.id \
-                        WHERE (p.effective_at,p.id) < (a.effective_at,a.id) \
-                          AND e.parent_id IS NULL AND e.deleted_at IS NULL AND e.archived_at IS NULL) END AS older, \
+                       (SELECT count(*) FROM photo p INDEXED BY photo_by_effective \
+                         WHERE (p.effective_at,p.id) < (a.effective_at,a.id)) \
+                       - (SELECT count(*) FROM photo h WHERE h.id IN hidden \
+                           AND (h.effective_at,h.id) < (a.effective_at,a.id)) END AS older, \
                      CASE WHEN v.self_id=:owner AND v.writes=:writes THEN :first ELSE \
                        (SELECT p.id FROM photo p INDEXED BY photo_by_effective CROSS JOIN entity e ON e.id=p.id \
                         WHERE (p.effective_at,p.id) >= (a.effective_at,a.id) AND e.parent_id IS NULL \
@@ -374,7 +387,8 @@ pub const LIBRARY_STRIP: Read<StripPhoto> = read(
                   AND e.parent_id IS NULL AND e.deleted_at IS NULL AND e.archived_at IS NULL \
                 ORDER BY p.effective_at DESC,p.id DESC \
                 LIMIT (SELECT CASE WHEN self_id=:owner AND writes=:writes AND :older BETWEEN 0 AND 6 \
-                                   THEN :older ELSE 7 END FROM vault WHERE id=1)) LIMIT 16",
+                                   THEN :older ELSE 7 END FROM vault WHERE id=1)) LIMIT 16"
+        ),
         params: &[
             param("id", ParamTy::Id),
             param("owner", ParamTy::OptId),
@@ -412,13 +426,15 @@ pub const LIBRARY_JUMP: Read<Option<String>> = read(
     ReadDecl {
         name: "photos.library_jump",
         shape: Shape::BoundedChild,
-        sql: "SELECT CASE WHEN self_id=:owner AND writes=:writes THEN :candidate ELSE \
-                       (SELECT p.id FROM photo p INDEXED BY photo_by_effective CROSS JOIN entity e ON e.id=p.id \
-                        WHERE p.effective_at >= -9223372036854775808 AND e.parent_id IS NULL \
-                          AND e.deleted_at IS NULL AND e.archived_at IS NULL \
+        sql: concat!(
+            hidden_photos!(),
+            "SELECT CASE WHEN self_id=:owner AND writes=:writes THEN :candidate ELSE \
+                       (SELECT p.id FROM photo p INDEXED BY photo_by_effective \
+                        WHERE p.effective_at >= -9223372036854775808 AND p.id NOT IN hidden \
                         ORDER BY p.effective_at DESC,p.id DESC LIMIT 1 OFFSET :target) END AS id \
               FROM vault v CROSS JOIN entity e ON e.id=:current \
-              WHERE v.id=1 AND e.parent_id IS NULL AND e.deleted_at IS NULL AND e.archived_at IS NULL LIMIT 2",
+              WHERE v.id=1 AND e.parent_id IS NULL AND e.deleted_at IS NULL AND e.archived_at IS NULL LIMIT 2"
+        ),
         params: &[
             param("current", ParamTy::Id),
             param("owner", ParamTy::OptId),

@@ -10,13 +10,13 @@ struct KitMenuList: View {
     static let width: CGFloat = 262
 
     var body: some View {
+        let choice = menu.sections.contains { $0.items.contains(where: \.checked) }
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(menu.sections.enumerated()), id: \.offset) { index, section in
                     if index > 0 {
                         Rectangle().fill(Surface.line).frame(height: 6).accessibilityHidden(true)
                     }
-                    let choice = section.items.contains(where: \.checked)
                     if !section.heading.isEmpty {
                         Text(section.heading)
                             .kitType(.meta)
@@ -30,7 +30,7 @@ struct KitMenuList: View {
                         if position > 0, !choice {
                             Rectangle().fill(Surface.line).frame(height: CentraidGeometry.hairline).accessibilityHidden(true)
                         }
-                        row(item, choice: choice)
+                        row(item, choice: choice, glyph: !section.items.contains(where: \.checked))
                     }
                 }
             }
@@ -43,7 +43,7 @@ struct KitMenuList: View {
         .accessibilityIdentifier(menu.selectorID)
     }
 
-    private func row(_ item: Centraid_Core_V1_RoomMenuItem, choice: Bool) -> some View {
+    private func row(_ item: Centraid_Core_V1_RoomMenuItem, choice: Bool, glyph: Bool) -> some View {
         let ink = !item.enabled ? Surface.meta : (item.destructive ? StateColor.red.text : Surface.ink)
         return Button { onTap(item) } label: {
             HStack(spacing: 10) {
@@ -63,7 +63,7 @@ struct KitMenuList: View {
                 if item.chevron {
                     CentraidIconView(iconKey: "ChevronRight", tint: Surface.meta, size: 14)
                         .accessibilityHidden(true)
-                } else if !choice, !item.icon.isEmpty {
+                } else if glyph, !item.icon.isEmpty {
                     CentraidIconView(iconKey: item.icon, tint: ink, size: 18)
                         .accessibilityHidden(true)
                 }

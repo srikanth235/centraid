@@ -1,54 +1,100 @@
 package dev.centraid.android.session
 
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Test
 
 class PendingUiAskTest {
     @Test
-    fun theSessionOwnedAskAcceptsAResultFromTheRecreatedActivityHost() = runBlocking {
-        val asks = UiEffectAsks()
-        val launched = async { asks.file.ask { /* ActivityResult launcher was started. */ } }
-        yield()
-        // A newly composed HostScreenEffects gets the same session registry and its launcher
-        // callback answers this pending request after Android recreates the Activity.
-        asks.file.answer(null)
+    fun recreatedHostAnswersTheOriginalLaunchExactlyOnce() = runBlocking {
+        val ask = PendingUiAsk<String, String?>()
+        val pending = async(start = CoroutineStart.UNDISPATCHED) { ask.ask("file") }
+        val original = checkNotNull(ask.current.value)
+        original.launch { assertEquals("file", it) }
 
-        assertEquals(null, launched.await())
+        val recreated = checkNotNull(ask.current.value)
+        assertSame(original, recreated)
+        recreated.launch { throw AssertionError("repeated native launch") }
+        recreated.answer(null)
+        original.answer("duplicate")
+
+        assertNull(pending.await())
+        assertNull(ask.current.value)
     }
 
     @Test
-    fun recreatedHostCannotDeliverTheSamePendingEffectTwice() = runBlocking {
-        val asks = UiEffectAsks()
-        var launches = 0
-        val pending = async { asks.permission.ask { launches += 1 } }
-        yield()
+    fun lateAnswerAfterCancellationCannotCompleteImmediateRetry() = runBlocking {
+        val ask = PendingUiAsk<String, Boolean>()
+        val cancelled = async(start = CoroutineStart.UNDISPATCHED) { ask.ask("old") }
+        val old = checkNotNull(ask.current.value)
+        old.launch { assertEquals("old", it) }
+        cancelled.cancelAndJoin()
 
-        // The first Activity is gone; the replacement host answers the session-owned ask.
-        asks.permission.answer(true)
-        // A late duplicate callback from the old host has no pending consumer to complete.
-        asks.permission.answer(false)
-
-        assertEquals(true, pending.await())
-        assertEquals(1, launches)
+        val retry = async(start = CoroutineStart.UNDISPATCHED) { ask.ask("new") }
+        val current = checkNotNull(ask.current.value)
+        current.launch { assertEquals("new", it) }
+        old.answer(false)
+        assertFalse(retry.isCompleted)
+        current.answer(true)
+        assertEquals(true, retry.await())
     }
 
     @Test
-    fun overlappingRequestsWaitUntilTheCurrentNativePromptHasAnAnswer() = runBlocking {
-        val ask = PendingUiAsk<Boolean>()
-        var launches = 0
-        val first = async { ask.ask { launches++ } }
-        val second = async { ask.ask { launches++ } }
-        yield()
+    fun cancellationBeforeCompositionPreventsAStaleLaunch() = runBlocking {
+        val ask = PendingUiAsk<String, Boolean>()
+        val pending = async(start = CoroutineStart.UNDISPATCHED) { ask.ask("cancelled") }
+        val stale = checkNotNull(ask.current.value)
+        pending.cancelAndJoin()
 
-        assertEquals(1, launches)
-        ask.answer(true)
+        stale.launch { throw AssertionError("launched a cancelled request") }
+        assertNull(ask.current.value)
+    }
+
+    @Test
+    fun overlappingRequestsWaitForTheCurrentPromptAndIgnoreItsDuplicateCallback() = runBlocking {
+        val ask = PendingUiAsk<String, Boolean>()
+        val first = async(start = CoroutineStart.UNDISPATCHED) { ask.ask("a") }
+        val original = checkNotNull(ask.current.value)
+        original.launch { assertEquals("a", it) }
+        val second = async(start = CoroutineStart.UNDISPATCHED) { ask.ask("b") }
+        assertSame(original, ask.current.value)
+
+        original.answer(true)
         assertEquals(true, first.await())
-        yield()
-        assertEquals(2, launches)
-        ask.answer(false)
+        val next = ask.current.filterNotNull().first { it !== original }
+        next.launch { assertEquals("b", it) }
+        original.answer(true)
+        next.answer(false)
         assertEquals(false, second.await())
+    }
+
+    @Test
+    fun launchFailureReachesTheCallerAndReleasesTheNextPrompt() = runBlocking {
+        val ask = PendingUiAsk<String, Boolean>()
+        val failure = IllegalStateException("no picker")
+        val failed = async(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                ask.ask("missing")
+                throw AssertionError("launcher failure lost")
+            } catch (error: IllegalStateException) {
+                error
+            }
+        }
+        checkNotNull(ask.current.value).launch { throw failure }
+        assertEquals(failure.message, failed.await().message)
+        assertNull(ask.current.value)
+
+        val retry = async(start = CoroutineStart.UNDISPATCHED) { ask.ask("available") }
+        val current = checkNotNull(ask.current.value)
+        current.launch { current.answer(true) }
+        assertEquals(true, retry.await())
     }
 }

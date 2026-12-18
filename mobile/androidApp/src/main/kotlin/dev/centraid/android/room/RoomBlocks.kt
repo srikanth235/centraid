@@ -1,6 +1,7 @@
 package dev.centraid.android.room
 
 import dev.centraid.android.kit.KitMenu
+import dev.centraid.android.kit.MetaLine
 import dev.centraid.android.kit.KitMenuItem
 import dev.centraid.android.kit.KitMenuCheck
 import dev.centraid.android.kit.OutlineButton
@@ -2176,7 +2177,7 @@ internal fun RoomTrashBlock(
                         row.mark?.let { RoomMarkView(it, onTap, size = 32.dp) }
                         Column(Modifier.weight(1f)) {
                             KitText(row.title, KitType.Row, Surface.ink, maxLines = 2)
-                            if (row.meta.isNotEmpty()) KitText(row.meta, KitType.Meta, Surface.meta, maxLines = 2)
+                            if (row.meta.isNotEmpty()) MetaLine(listOf(row.meta))
                         }
                         if (row.restore_selector_id.isNotEmpty()) {
                             KitLink(
@@ -2314,11 +2315,11 @@ internal fun RoomDropdownMenu(
                 }, onOpenSubmenu = {})
             }
         } else {
+            val choice = menu.sections.any { section -> section.items.any { it.checked } }
             menu.sections.forEachIndexed { sIndex, section ->
                 if (sIndex > 0) {
                     Spacer(Modifier.fillMaxWidth().height(6.dp).background(Surface.line))
                 }
-                val choice = section.items.any { it.checked }
                 if (section.heading.isNotEmpty()) {
                     KitText(
                         section.heading,
@@ -2332,6 +2333,7 @@ internal fun RoomDropdownMenu(
                     RoomDropdownItem(
                         item = item,
                         choice = choice,
+                        glyph = section.items.none { it.checked },
                         onTap = { onTap(item.selector_id) },
                         onOpenSubmenu = { activeSubmenu = item },
                     )
@@ -2345,6 +2347,7 @@ internal fun RoomDropdownMenu(
 internal fun RoomDropdownItem(
     item: RoomMenuItem,
     choice: Boolean = false,
+    glyph: Boolean = !choice,
     onTap: () -> Unit,
     onOpenSubmenu: () -> Unit,
 ) {
@@ -2370,7 +2373,7 @@ internal fun RoomDropdownItem(
         leadingIcon = if (choice) ({ KitMenuCheck(item.checked) }) else null,
         trailingIcon = when {
             hasSub || item.chevron -> ({ CentraidIcon("ChevronRight", tint = Surface.meta, size = 16.dp) })
-            !choice && item.icon.isNotEmpty() -> ({
+            glyph && item.icon.isNotEmpty() -> ({
                 CentraidIcon(item.icon, tint = if (item.destructive) StateColor.Red.text else Surface.ink, size = 18.dp)
             })
             else -> null
