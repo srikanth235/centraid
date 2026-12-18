@@ -456,17 +456,20 @@ impl TurnEngine {
                 };
                 (idx, name.to_owned(), field_spec.to_owned())
             } else {
-                let matched = proposal
+                proposal
                     .missing_slots
                     .iter()
-                    .find(|s| s.split_once(':').is_some_and(|(_, n)| n == field_spec))
-                    .cloned();
-                if let Some(key) = matched {
-                    let (step_str, name) = key.split_once(':').unwrap();
-                    (step_str.parse::<usize>().unwrap_or(0), name.to_owned(), key)
-                } else {
-                    (0, field_spec.to_owned(), format!("0:{field_spec}"))
-                }
+                    .find_map(|key| {
+                        let (step, name) = key.split_once(':')?;
+                        (name == field_spec).then(|| {
+                            (
+                                step.parse::<usize>().unwrap_or(0),
+                                name.to_owned(),
+                                key.clone(),
+                            )
+                        })
+                    })
+                    .unwrap_or_else(|| (0, field_spec.to_owned(), format!("0:{field_spec}")))
             };
 
         if step_idx >= proposal.calls.len() {

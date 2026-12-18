@@ -5,7 +5,7 @@ use std::path::Path;
 use std::str::FromStr;
 
 use centraid_assist::ir::{
-    AstGuard, CalcSource, ChatSource, IntentIr, QueryCall, SlotValue, parse_ir,
+    AstGuard, CalcSource, ChatSource, Handle, IntentIr, QueryCall, SlotValue, parse_ir,
 };
 use centraid_assist::manifest::PROTOCOL_HASH;
 use serde::{Deserialize, Serialize};
@@ -350,10 +350,10 @@ fn canonical_filter_name<'a>(kind: &str, name: &'a str) -> &'a str {
 fn push_query_tuples(prefix: &str, q: &QueryCall, out: &mut BTreeSet<String>) {
     out.insert(format!("{prefix}:kind={}", q.kind));
     if let Some(w) = &q.within {
-        out.insert(format!("{prefix}:within={}", w.as_str()));
+        out.insert(format!("{prefix}:within={}", w.token()));
     }
     if !q.exclude.is_empty() {
-        let mut ex: Vec<String> = q.exclude.iter().map(|h| h.as_str()).collect();
+        let mut ex: Vec<_> = q.exclude.iter().map(Handle::token).collect();
         ex.sort();
         out.insert(format!("{prefix}:exclude={}", ex.join(",")));
     }
@@ -382,7 +382,7 @@ fn extract_slot_tuples(ir: &IntentIr) -> BTreeSet<String> {
         }
         IntentIr::Find(q) => push_query_tuples("find", q, &mut out),
         IntentIr::More { set } => {
-            out.insert(format!("more:set={}", set.as_str()));
+            out.insert(format!("more:set={}", set.token()));
         }
         IntentIr::Calc(calc) => {
             out.insert(format!("calc:op={}", calc.op.as_str()));
@@ -391,7 +391,7 @@ fn extract_slot_tuples(ir: &IntentIr) -> BTreeSet<String> {
             }
             match &calc.source {
                 CalcSource::Set(set) => {
-                    out.insert(format!("calc:set={}", set.as_str()));
+                    out.insert(format!("calc:set={}", set.token()));
                 }
                 CalcSource::Find(q) => push_query_tuples("calc:find", q, &mut out),
             }
@@ -404,7 +404,7 @@ fn extract_slot_tuples(ir: &IntentIr) -> BTreeSet<String> {
                 out.insert("chat:source=none".to_owned());
             }
             Some(ChatSource::Handle(h)) => {
-                out.insert(format!("chat:source={}", h.as_str()));
+                out.insert(format!("chat:source={}", h.token()));
             }
             Some(ChatSource::Find(q)) => push_query_tuples("chat:find", q, &mut out),
         },
@@ -421,10 +421,10 @@ fn extract_slot_tuples(ir: &IntentIr) -> BTreeSet<String> {
 fn canonical_query(q: &QueryCall) -> String {
     let mut parts = vec![q.kind.clone()];
     if let Some(w) = &q.within {
-        parts.push(format!("within={}", w.as_str()));
+        parts.push(format!("within={}", w.token()));
     }
     if !q.exclude.is_empty() {
-        let mut ex: Vec<String> = q.exclude.iter().map(|h| h.as_str()).collect();
+        let mut ex: Vec<_> = q.exclude.iter().map(Handle::token).collect();
         ex.sort();
         parts.push(format!("exclude=[{}]", ex.join(",")));
     }
@@ -446,9 +446,9 @@ fn canonical_query(q: &QueryCall) -> String {
 
 fn canonical_slot(val: &SlotValue) -> String {
     match val {
-        SlotValue::Handle(h) => h.as_str(),
+        SlotValue::Handle(h) => h.token().into_owned(),
         SlotValue::HandleList(list) => {
-            let items: Vec<String> = list.iter().map(|h| h.as_str()).collect();
+            let items: Vec<_> = list.iter().map(Handle::token).collect();
             format!("[{}]", items.join(","))
         }
         SlotValue::Find(q) => canonical_query(q),
@@ -535,10 +535,10 @@ fn exec_canonical_filter_value(kind: &str, filter_key: &str, val: &SlotValue) ->
 fn exec_canonical_query(q: &QueryCall) -> String {
     let mut parts = vec![q.kind.clone()];
     if let Some(w) = &q.within {
-        parts.push(format!("within={}", w.as_str()));
+        parts.push(format!("within={}", w.token()));
     }
     if !q.exclude.is_empty() {
-        let mut ex: Vec<String> = q.exclude.iter().map(|h| h.as_str()).collect();
+        let mut ex: Vec<_> = q.exclude.iter().map(Handle::token).collect();
         ex.sort();
         parts.push(format!("exclude=[{}]", ex.join(",")));
     }
@@ -557,16 +557,8 @@ fn exec_canonical_query(q: &QueryCall) -> String {
 
 fn exec_canonical_slot(val: &SlotValue) -> String {
     match val {
-        SlotValue::Handle(h) => h.as_str(),
-        SlotValue::HandleList(list) => {
-            let items: Vec<String> = list.iter().map(|h| h.as_str()).collect();
-            format!("[{}]", items.join(","))
-        }
         SlotValue::Find(q) => exec_canonical_query(q),
-        SlotValue::Enum(s) => format!("enum:{s}"),
-        SlotValue::Bool(b) => format!("bool:{b}"),
-        SlotValue::Json(value) => format!("json:{value}"),
-        SlotValue::Text(t) => format!("text:{}", t.trim().to_ascii_lowercase()),
+        _ => canonical_slot(val),
     }
 }
 

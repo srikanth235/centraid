@@ -532,6 +532,19 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
+    fn dataset_grammar_must_advance_and_match_whole_characters() {
+        assert!(gbnf_accepts("root ::= \"München\" [α-ω]+", "Münchenβ"));
+        for grammar in [
+            "root ::= !",
+            "root ::= root",
+            "root ::= (\"x\"",
+            "root ::= \"x",
+        ] {
+            assert!(!gbnf_accepts(grammar, "x"), "{grammar}");
+        }
+    }
+
+    #[test]
     fn deterministic_byte_identical_rebuilds() {
         let catalog = CatalogManifest::compiled();
 
