@@ -358,6 +358,7 @@ private fun RoomStandardLayout(
         LocalPhotoScrollDate provides photoDate,
         LocalOverMedia provides photoLibrary,
         LocalLockupTurn provides { pull.degrees },
+        LocalOnPlainPage provides roomOnPlainPage(room),
     ) {
     Column(
         modifier
@@ -463,10 +464,12 @@ private fun RoomStandardLayout(
                                         after?.let { RoomFactsBlock(it, onTap) }
                                     }
                                 }
+                            } else if (row != null && row.box_hue.isNotEmpty()) {
+                                RoomRowBlock(row, onTap, hairline = false)
                             } else if (row != null) {
                                 // Neighbouring loose rows read as one grouped card.
-                                val first = readyBlocks.getOrNull(index - 1)?.row == null
-                                val last = readyBlocks.getOrNull(index + 1)?.row == null
+                                val first = readyBlocks.getOrNull(index - 1)?.row.let { it == null || it.box_hue.isNotEmpty() }
+                                val last = readyBlocks.getOrNull(index + 1)?.row.let { it == null || it.box_hue.isNotEmpty() }
                                 GroupedRow(
                                     first = first,
                                     last = last,

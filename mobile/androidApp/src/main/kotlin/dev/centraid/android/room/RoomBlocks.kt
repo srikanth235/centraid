@@ -259,19 +259,20 @@ internal fun RoomMarkView(
             val glyph = mark.glyph!!
             val accent = appAccent()
             val hue = glyph.hue_key.takeIf { it.isNotEmpty() }?.let { hueColor(it) }
+            val solid = glyph.filled || !glyph.tinted
             Box(
                 modifier
                     .size(size)
                     .clip(if (glyph.tinted) CircleShape else RoundedCornerShape((size.value * 0.28f).dp))
                     .background(
-                        if (glyph.filled) (hue ?: accent.fill) else hue?.copy(alpha = 0.14f) ?: accent.wash(centraidDark()),
+                        if (solid) (hue ?: accent.fill) else hue?.copy(alpha = 0.14f) ?: accent.wash(centraidDark()),
                     )
                     .clearAndSetSemantics { },
                 contentAlignment = Alignment.Center,
             ) {
                 CentraidIcon(
                     iconKey = glyph.icon.ifEmpty { "CheckCircle" },
-                    tint = if (glyph.filled) Color.White else hue ?: accent.text,
+                    tint = if (solid) Color.White else hue ?: accent.text,
                     size = (size.value * 0.52f).dp,
                 )
             }
@@ -547,11 +548,10 @@ internal fun RoomSectionBlock(
                             color = section.headingInk(Surface.ink),
                             modifier = headModifier.semantics { heading() },
                         )
-                        RoomSectionStyle.ROOM_SECTION_STYLE_EYEBROW -> Text(
-                            section.heading.uppercase(),
-                            style = kitTextStyle(KitType.Group).copy(letterSpacing = 0.4.sp),
-                            color = section.headingInk(Surface.meta),
-                            modifier = headModifier.semantics { heading() },
+                        RoomSectionStyle.ROOM_SECTION_STYLE_EYEBROW -> RoomGroupHeading(
+                            section.heading,
+                            headModifier.semantics { heading() },
+                            ink = section.headingInk(Surface.ink),
                         )
                         else -> Text(
                             text = section.heading,
@@ -597,16 +597,29 @@ internal fun RoomSectionBlock(
         // THE INLINE ADD ROW is the list's last row, drawn in the list's own card.
         val addRow = section.blocks.lastOrNull()?.form?.takeIf { it.fields.firstOrNull()?.info_selector_id == "capture/info" }
         val listed = if (addRow != null) section.blocks.dropLast(1) else section.blocks
-        val allRows = section.blocks.isNotEmpty() && listed.all { it.row != null }
+        val tagsTail = listed.lastOrNull()?.tags
+        val rowBlocks = if (tagsTail != null && listed.size > 1) listed.dropLast(1) else listed
+        val tailTags = if (rowBlocks !== listed) tagsTail else null
+        val allRows = section.blocks.isNotEmpty() && rowBlocks.all { it.row != null }
         if (allRows) {
-            val rows = listed.mapNotNull { it.row }
+            val rows = rowBlocks.mapNotNull { it.row }
             val inboxRows = section.selector_id == "section/inbox"
+            val closed = addRow == null && tailTags == null
+            CompositionLocalProvider(LocalBoxGutter provides 0.dp) {
             Column(Modifier.fillMaxWidth()) {
                 ReorderRows(rows, onChange, rowSpacing = if (inboxRows) 0.dp else GROUP_GAP) { index, lift ->
-                    if (inboxRows) {
-                        RoomRowBlock(row = rows[index], onTap = onTap, hairline = index < rows.lastIndex || addRow != null, lift = lift)
-                    } else GroupedRow(first = index == 0, last = index == rows.lastIndex && addRow == null) {
+                    if (rows[index].box_hue.isNotEmpty()) {
                         RoomRowBlock(row = rows[index], onTap = onTap, hairline = false, lift = lift)
+                    } else if (inboxRows) {
+                        RoomRowBlock(row = rows[index], onTap = onTap, hairline = index < rows.lastIndex || addRow != null, lift = lift)
+                    } else GroupedRow(first = index == 0, last = index == rows.lastIndex && closed) {
+                        RoomRowBlock(row = rows[index], onTap = onTap, hairline = false, lift = lift)
+                    }
+                }
+                if (tailTags != null) {
+                    Spacer(Modifier.height(GROUP_GAP))
+                    GroupedRow(first = false, last = addRow == null) {
+                        RoomTagsBlock(tailTags, onTap, onChange, Modifier.padding(horizontal = 16.dp, vertical = 6.dp), inset = false)
                     }
                 }
                 if (addRow != null) {
@@ -620,6 +633,7 @@ internal fun RoomSectionBlock(
                         GroupedRow(first = false, last = true) { form() }
                     }
                 }
+            }
             }
         } else {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -650,13 +664,36 @@ internal fun RoomSectionBlock(
 
 internal val GROUP_GAP = 2.dp
 
-/** One row of Android's grouped list: tonal, rounded at the group's ends (the Android boards). */
+internal val LocalOnPlainPage = compositionLocalOf { true }
+
+/** The side margin of a boxed row: none inside a section, which already stands at the gutter. */
+private val LocalBoxGutter = compositionLocalOf { KitGeometry.GUTTER }
+
+@Composable
+internal fun RoomGroupedItems(items: List<RoomRow>, onTap: (String) -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(GROUP_GAP)) {
+        items.forEachIndexed { index, row ->
+            GroupedRow(first = index == 0, last = index == items.lastIndex) {
+                RoomRowBlock(row = row, onTap = onTap, hairline = false)
+            }
+        }
+    }
+}
+
+/** THE ONE GROUP HEADING (Eyebrow sections and the footer blocks): Android's boards draw it as a bold sentence, never in capitals; iOS draws the same style as small capitals. */
+@Composable
+internal fun RoomGroupHeading(text: String, modifier: Modifier = Modifier, ink: Color = Surface.ink) {
+    KitText(text, KitType.Key, ink, modifier)
+}
+
+/** One row of Android's grouped list, rounded at the group's ends (the Android boards): tonal on a plain page, white on the grey page of facts and forms. */
 @Composable
 internal fun GroupedRow(first: Boolean, last: Boolean, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val top = if (first) 20.dp else 4.dp
     val bottom = if (last) 20.dp else 4.dp
-    Box(modifier.fillMaxWidth().clip(RoundedCornerShape(top, top, bottom, bottom)).background(Surface.fill)) {
-        CompositionLocalProvider(LocalRowGround provides Surface.fill) { content() }
+    val ground = if (LocalOnPlainPage.current) Surface.fill else Surface.card
+    Box(modifier.fillMaxWidth().clip(RoundedCornerShape(top, top, bottom, bottom)).background(ground)) {
+        CompositionLocalProvider(LocalRowGround provides ground) { content() }
     }
 }
 
@@ -743,7 +780,7 @@ internal fun RoomRowBlock(
             }
             row.mark?.let { mark ->
                 Box(Modifier.padding(start = if (inboxTask) 0.dp else 12.dp)) {
-                    RoomMarkView(mark, onTap, size = if (inboxTask) 22.dp else 34.dp, description = row.title)
+                    RoomMarkView(mark, onTap, size = if (inboxTask) 22.dp else 32.dp, description = row.title)
                 }
             }
             CentraidRow(
@@ -861,14 +898,14 @@ internal fun RoomRowBlock(
     // A boxed row is a rounded block of its own, tinted by its hue.
     val ground = when (row.box_hue) {
         "" -> null
-        "neutral" -> Surface.card
+        "neutral" -> if (LocalOnPlainPage.current) Surface.fill else Surface.card
         else -> hueColor(row.box_hue).copy(alpha = 0.14f).compositeOver(Surface.page)
     }
     @Suppress("NAME_SHADOWING")
     val modifier = if (ground == null) {
         modifier
     } else {
-        modifier.padding(horizontal = KitGeometry.GUTTER, vertical = 4.dp).clip(RoundedCornerShape(16.dp)).background(ground)
+        modifier.padding(horizontal = LocalBoxGutter.current, vertical = 4.dp).clip(RoundedCornerShape(if (LocalOnPlainPage.current) 24.dp else 16.dp)).background(ground)
     }
     CompositionLocalProvider(LocalRowGround provides (ground ?: LocalRowGround.current)) {
         if (swipeActions.isNotEmpty()) {
