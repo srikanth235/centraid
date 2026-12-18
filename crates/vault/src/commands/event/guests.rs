@@ -386,13 +386,28 @@ fn guest_canon(guest: &Json) -> Json {
     Json::Object(out)
 }
 
+// The first guest per address wins. Compare the fields themselves, with present values first.
+fn guest_order(guest: &Json) -> impl Ord + '_ {
+    let text = |key: &str| {
+        let value = guest.get(key).and_then(Json::as_str);
+        (value.is_none(), value)
+    };
+    (
+        text("email"),
+        text("name"),
+        guest.get("organizer").is_none(),
+        text("role"),
+        text("state"),
+    )
+}
+
 /// `attendees`, canonical: each guest in its one form, in a stable order.
 pub(crate) fn guests_canon(statement: &Json) -> Json {
     let Some(list) = statement.as_array() else {
         return statement.clone();
     };
     let mut guests: Vec<Json> = list.iter().map(guest_canon).collect();
-    guests.sort_by_key(Json::to_string);
+    guests.sort_by(|left, right| guest_order(left).cmp(&guest_order(right)));
     Json::Array(guests)
 }
 
@@ -616,4 +631,22 @@ pub(crate) fn guests_take(
         ctx.touch(id)?;
     }
     Ok(changed)
+}
+
+#[test]
+fn guest_order_keeps_the_same_duplicate_when_the_phone_reorders_its_list() {
+    let mut input = vec![
+        json!({"name":"No address"}),
+        json!({"email":"ada@example.test","name":"Ada","state":"accepted"}),
+        json!({"email":"ADA@example.test","name":"Ada","state":"tentative","organizer":true}),
+        json!({"email":"ada@example.test","state":"declined"}),
+    ];
+    let canonical = guests_canon(&Json::Array(input.clone()));
+    input.reverse();
+    assert_eq!(guests_canon(&Json::Array(input)), canonical);
+    assert_eq!(canonical[3]["name"], "No address");
+    let guests = guests_items(&canonical);
+    assert_eq!(guests.len(), 2);
+    assert_eq!(guests["ada@example.test"]["state"], "tentative");
+    assert_eq!(guests["ada@example.test"]["organizer"], true);
 }

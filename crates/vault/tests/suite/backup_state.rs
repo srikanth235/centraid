@@ -995,6 +995,10 @@ fn queue_restore_retry_discovery_and_owner_reads_use_indexes_without_sorting() {
     }
     for (sql, expected) in [
         (
+            "SELECT external_id FROM discovery_candidate WHERE origin_id=zeroblob(16) AND state=0 AND external_id>'x' ORDER BY external_id LIMIT 1",
+            "idx_discovery_pending",
+        ),
+        (
             "SELECT hash FROM blob_state WHERE gateway_confirmed=0 AND must_backup=1 AND retry_after_ms>0 AND retry_after_ms<=100 ORDER BY retry_after_ms LIMIT 32",
             "idx_blob_retry",
         ),

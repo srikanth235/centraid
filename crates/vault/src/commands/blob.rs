@@ -11,6 +11,16 @@ use crate::blob;
 use crate::commands::{CommandCondition, CommandCtx, CommandDefinition, Idempotency};
 use crate::error::Result;
 
+pub(super) fn bytes_refusal(ctx: &CommandCtx<'_, '_>, hash: &str) -> Result<Option<String>> {
+    let Some(store) = ctx.blobs() else {
+        return Ok(Some(
+            "this vault has nowhere to keep a file's bytes".to_owned(),
+        ));
+    };
+    let held = blob::is_hash(hash) && store.has(hash)?;
+    Ok((!held).then(|| "those bytes are not in this vault's store".to_owned()))
+}
+
 #[derive(serde::Deserialize)]
 struct StageBlobInput {
     hash: String,
