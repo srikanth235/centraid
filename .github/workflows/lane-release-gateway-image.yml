@@ -6,12 +6,6 @@ name: lane-release-gateway-image
 
 on:
   workflow_call:
-    inputs:
-      ref:
-        description: "Git ref to build (default: current)"
-        required: false
-        default: ""
-        type: string
 
 permissions:
   contents: read
@@ -24,25 +18,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.ref || github.ref }}
+          ref: ${{ github.sha }}
       - name: Image metadata
         id: meta
-        # #557 — `inputs.ref` is free-text and was interpolated straight into
-        # the shell, so its value was parsed as script rather than data. It
-        # takes repo write access to dispatch this workflow, so this is
-        # hardening rather than an open hole, but env indirection costs nothing
-        # and keeps the value a string.
-        env:
-          # release.yml passes '' on a tag push, so a non-empty value can only
-          # have come from an operator's manual run.
-          INPUT_REF: ${{ inputs.ref }}
         run: |
           REF="${GITHUB_REF_NAME}"
-          if [ -n "$INPUT_REF" ]; then
-            REF="$INPUT_REF"
-          fi
-          # Normalize refs/tags/vX → vX
-          REF="${REF#refs/tags/}"
           IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER}/centraid-gateway"
           echo "tag=${REF}" >> "$GITHUB_OUTPUT"
           echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
