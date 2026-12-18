@@ -275,8 +275,10 @@ fn buffers_are_callee_allocated_and_released_only_through_free() {
 
     // A NULL `buf` IS A NO-OP, so a shell need not branch on the timeout case.
     // SAFETY: a null pointer is explicitly permitted.
-    unsafe { centraid_free(std::ptr::null_mut(), 0) };
-    unsafe { centraid_free(std::ptr::null_mut(), 99) };
+    unsafe {
+        centraid_free(std::ptr::null_mut(), 0);
+        centraid_free(std::ptr::null_mut(), 99);
+    }
 
     // And many buffers in a row: an allocator mismatch or a double free would
     // show here rather than once in production.
@@ -545,8 +547,8 @@ fn close_unblocks_next_event_with_a_terminal_answer() {
         dir.join("vault.db").display().to_string()
     );
     let mut handle: *mut centraid_core::Handle = std::ptr::null_mut();
-    // SAFETY: live config and live out-pointer.
     assert_eq!(
+        // SAFETY: live config and live out-pointer.
         unsafe { centraid_open(config.as_ptr(), config.len(), &raw mut handle) },
         CENTRAID_OK
     );
@@ -598,8 +600,8 @@ fn close_unblocks_next_event_with_a_terminal_answer() {
     );
 
     // CLOSE ON NULL is a bad argument, not a crash.
-    // SAFETY: a null pointer is explicitly refused before any dereference.
     assert_eq!(
+        // SAFETY: a null pointer is explicitly refused before any dereference.
         unsafe { centraid_close(std::ptr::null_mut()) },
         CENTRAID_BAD_ARGUMENT
     );
@@ -782,8 +784,8 @@ fn a_panic_in_open_hands_back_no_handle() {
     );
 
     // A null out-pointer is refused before anything is allocated.
-    // SAFETY: a null out-pointer is explicitly refused.
     assert_eq!(
+        // SAFETY: a null out-pointer is explicitly refused.
         unsafe { centraid_open(config.as_ptr(), config.len(), std::ptr::null_mut()) },
         CENTRAID_BAD_ARGUMENT
     );
@@ -1630,9 +1632,9 @@ fn an_entered_event_read_keeps_its_state_after_close_releases_the_box() {
     entered_rx
         .recv_timeout(Duration::from_secs(10))
         .expect("the read entered its callback");
-    // SAFETY: the box is released exactly once; the read already entered and
-    // no new operation starts through the pointer after this close.
     assert_eq!(
+        // SAFETY: the box is released exactly once. The read already entered and
+        // no new operation starts through the pointer after this close.
         unsafe { centraid_close(pointer as *mut centraid_core::Handle) },
         CENTRAID_OK
     );

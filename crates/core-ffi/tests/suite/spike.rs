@@ -158,8 +158,8 @@ fn the_event_path_drains_through_the_abi() {
         scratch.join("vault.db").display().to_string()
     );
     let mut handle: *mut centraid_core::Handle = std::ptr::null_mut();
-    // SAFETY: `config` lives for the call and `handle` is a live local.
     assert_eq!(
+        // SAFETY: `config` lives for the call and `handle` is a live local.
         unsafe { centraid_open(config.as_ptr(), config.len(), &raw mut handle) },
         CENTRAID_OK
     );

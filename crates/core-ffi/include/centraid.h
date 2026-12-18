@@ -78,50 +78,37 @@ extern "C" {
  * Set `restoreDamaged` to true to get a recovery handle without opening the damaged
  * vault. It defaults to false.
  *
- * `expectedIdentity` is the artifact digest the SHELL's build recorded for the
- * core it intends to load. A mismatch is refused here, before a handle exists
- * and before one query is answered from the wrong schema (#1020 Artifacts,
- * D-1020-G2). Absent means the caller claimed no expectation, which is not a
- * match — it is unchecked, and a `dev` build on either side logs a warning
- * that says so. `mobile/core`'s `CentraidCore.open(dataDir, expectedIdentity)`
- * already takes it, and the handshake's `Hello.identity` is what a shell
- * compares after the fact.
+ * `expectedIdentity` checks the loaded artifact before opening. A mismatch is
+ * refused. A missing digest leaves identity unchecked. The single-vault seed
+ * comes from the shell's secure store (see `CONTRACT.md` §4b).
  *
- * `vault` is the seed the 24 words derive and this vault's index, out of the
- * shell's secure store and borrowed for this call (`CONTRACT.md` §4b).
- *
- * `role`, `pairing` and `device` are ignored: there is one kind of core, and
- * a gateway knows this phone by the token its pairing minted (#1080).
- *
- * On success writes an owned handle to `out` and returns [`CENTRAID_OK`]. The
- * handle is released **only** by [`centraid_close`].
+ * On success, release the returned handle exactly once through [`centraid_close`].
+ * On failure, `out` is untouched.
  *
  * # Safety
  *
- * `config` must point to `len` readable bytes and `out` must point to writable
- * storage for one pointer. Both are borrowed for the duration of the call
- * only; this function keeps neither.
+ * For nonzero `len`, `config` must address that many initialized bytes in
+ * one allocation, readable and unchanged through the call. A null pointer
+ * with nonzero length is refused. A non-null `out` must point to a separate,
+ * aligned, writable slot for one handle.
  */
 int32_t centraid_open(const uint8_t *config, size_t len, Handle **out);
 
 /**
  * Answer one request.
  *
- * `req`/`len` are a protobuf-encoded `centraid.core.v1.Envelope` carrying a
- * `Request`. On return `*out_buf`/`*out_len` hold a **callee-allocated**
- * `Envelope` carrying a `Response` or an `Error`, released only by
- * [`centraid_free`].
- *
- * **Reentrant across threads.** This function takes no lock of its own; two
- * concurrent calls contend only for whatever the core's own serialisation
- * requires (see `crates/core`'s `handle.rs`, D-1020-D2-9). The FFI is never the
- * bottleneck, and `tests/contract.rs` asserts it.
+ * Pass a protobuf request or cancellation envelope. Initialize output slots
+ * to null and zero. A non-null result is an owned response or error envelope.
+ * Release it once with [`centraid_free`] and the returned length, even on failure.
  *
  * # Safety
  *
- * `handle` must be a live pointer from [`centraid_open`] that has not been
- * passed to [`centraid_close`]. `req` must point to `len` readable bytes.
- * `out_buf` and `out_len` must point to writable storage.
+ * A non-null `handle` must come from [`centraid_open`] and stay live through
+ * this call. Concurrent calls are allowed. For nonzero `len`, `req` must address
+ * that many initialized bytes in one allocation, readable and unchanged
+ * through the call. A null pointer with nonzero length is refused.
+ * Non-null `out_buf` and `out_len` must point to separate, aligned, writable
+ * slots for a pointer and a size. Neither may alias the handle or request.
  */
 int32_t centraid_call(Handle *handle,
                       const uint8_t *req,
@@ -132,13 +119,16 @@ int32_t centraid_call(Handle *handle,
 /**
  * Wait for the next event, up to `timeout_ms`.
  *
- * On [`CENTRAID_OK`], `*out_buf`/`*out_len` hold an `Envelope` carrying an
- * `Event`. On [`CENTRAID_TIMEOUT`] nothing is allocated and the out-pointers are
- * left alone — a caller must not call [`centraid_free`] on them.
+ * Initialize output slots to null and zero. [`CENTRAID_TIMEOUT`] leaves them
+ * untouched. Release every non-null result with [`centraid_free`], including
+ * an error envelope returned with [`CENTRAID_PANICKED`].
  *
  * # Safety
  *
- * As [`centraid_call`], for `handle`, `out_buf` and `out_len`.
+ * The output slots follow [`centraid_call`]'s rules. Keep the handle live
+ * through entry. Once waiting, the reader owns a shared reference to the
+ * core and [`centraid_close`] may wake it. If entry cannot be synchronized,
+ * stop polling and join the reader before closing the handle.
  */
 int32_t centraid_next_event(Handle *handle,
                             uint32_t timeout_ms,
@@ -148,34 +138,27 @@ int32_t centraid_next_event(Handle *handle,
 /**
  * Release a buffer this library allocated.
  *
- * `len` must be the length the call handed back. It is required rather than
- * tracked because Rust's allocator needs the layout to deallocate, and
- * carrying a header inside the buffer would make the bytes the shell reads
- * offset from the pointer it was given — a mistake every shell would make
- * once.
- *
- * A null `buf` is a **no-op**, so a caller need not branch on the timeout case.
+ * A null pointer is a no-op.
  *
  * # Safety
  *
- * `buf` must be a pointer this library returned through an out-parameter, with
- * exactly the `len` it reported, and must not have been freed already.
+ * A non-null `buf` must be a live allocation returned by this library, with
+ * exactly the reported `len`. No borrow of the buffer may survive this call.
+ * Never free the same allocation twice.
  */
 void centraid_free(uint8_t *buf, size_t len);
 
 /**
  * Close a core and release its handle.
  *
- * Unblocks any thread parked in [`centraid_next_event`] — which returns
- * [`CENTRAID_CLOSED`] — and then drops the handle. Every later call on the same
- * pointer is undefined: the pointer is dangling, and no ABI can make a
- * use-after-free safe. A shell must null its own copy, and `CONTRACT.md` says
- * so in those words.
+ * Wake waiting event readers. Accepted events precede [`CENTRAID_CLOSED`].
  *
  * # Safety
  *
- * `handle` must be a live pointer from [`centraid_open`] that has not already
- * been closed. It must not be used afterwards.
+ * A non-null handle must come from [`centraid_open`]. Finish outstanding
+ * calls and prevent new entries before closing it. Already waiting event
+ * readers are allowed (see [`centraid_next_event`]). The pointer is consumed
+ * even on error. Clear the caller's copy and never reuse it.
  */
 int32_t centraid_close(Handle *handle);
 
