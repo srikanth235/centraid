@@ -626,52 +626,34 @@ const AROUND_FROM_AT: &[Param] = &[
 ];
 const NEAR_BOUND: usize = 4;
 
-/// The first four items of a kind that has only a date, on the day.
-macro_rules! around_first {
-    ($name:literal, $from:literal, $filter:literal, $key:literal, $params:expr, $reads:expr) => {
-        read(
-            ReadDecl {
-                name: $name,
-                shape: Shape::BoundedChild,
-                sql: concat!(
-                    "SELECT o.id AS id, NULL AS at_text, NULL AS until_text, NULL AS at_ms, \
-                     NULL AS timing FROM ",
-                    $from,
-                    " JOIN entity ce ON ce.id = o.id WHERE ",
-                    $filter,
-                    " AND ce.deleted_at IS NULL AND ce.kind <> 'locker_item' AND o.id <> :id \
-                     AND NOT EXISTS (SELECT 1 FROM edge l WHERE l.from_id = :id \
-                                     AND l.rel = 'linked' AND l.to_id = o.id) ORDER BY ",
-                    $key,
-                    ", o.id LIMIT 5"
-                ),
-                params: $params,
-                reads: $reads,
-                across: &["entity"],
-                bound: 4,
-                cursor: &[],
-            },
-            SameDay::of,
-        )
-    };
-}
-
-pub const AROUND_FIRST_TASK: Read<SameDay> = around_first!(
+pub const AROUND_FIRST_TASK: Read<SameDay> = around!(
     "entity.around_first_task",
     "task o INDEXED BY task_by_scheduled",
     "o.scheduled_on = :day",
     "o.scheduled_on",
+    "NULL AS at_text, NULL AS until_text, NULL AS at_ms, NULL AS timing",
     AROUND_DAY_PARAMS,
-    &["task", "edge"]
+    BY_TEXT,
+    &["task", "edge"],
+    &["entity"],
+    NEAR_BOUND,
+    ">",
+    ""
 );
 
-pub const AROUND_FIRST_TXN: Read<SameDay> = around_first!(
+pub const AROUND_FIRST_TXN: Read<SameDay> = around!(
     "entity.around_first_txn",
     "txn o INDEXED BY txn_by_day",
     "o.posted_on = :day",
     "o.posted_on",
+    "NULL AS at_text, NULL AS until_text, NULL AS at_ms, NULL AS timing",
     AROUND_DAY_PARAMS,
-    &["txn", "edge"]
+    BY_TEXT,
+    &["txn", "edge"],
+    &["entity"],
+    NEAR_BOUND,
+    ">",
+    ""
 );
 
 pub const AROUND_AFTER_PHOTO: Read<SameDay> = around!(

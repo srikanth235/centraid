@@ -183,3 +183,42 @@ fn five_hundred_notes_in_a_day_show_the_true_closest_and_page_in_order_without_g
     let expected: Vec<String> = (0..500).map(|index| format!("Note {index:03}")).collect();
     assert_eq!(titles, expected, "every note once, in order");
 }
+
+#[test]
+fn a_day_with_more_reminders_and_transactions_than_one_read_takes_still_opens() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "around-busy");
+    let account = command(
+        &handle,
+        "account.add",
+        json!({ "title": "Checking", "type": "checking", "currency": "USD" }),
+        "account",
+    )["id"]
+        .as_str()
+        .expect("account")
+        .to_owned();
+    for index in 0..6 {
+        command(
+            &handle,
+            "txn.add",
+            json!({ "account_id": account, "posted_on": "2026-11-26", "amount_minor": -500,
+                    "title": format!("Coffee {index}") }),
+            &format!("txn-{index}"),
+        );
+        command(
+            &handle,
+            "task.add",
+            json!({ "title": format!("Errand {index}"), "scheduled_on": "2026-11-26" }),
+            &format!("task-{index}"),
+        );
+    }
+    let here = event(&handle, "Here", "2026-11-26T10:00", "2026-11-26T10:30");
+
+    let shown = page(&handle, &here);
+    assert_eq!(around(&shown).len(), 3, "{}", rendered(&shown));
+    let mut opened = last(send(&handle, &shown, tap("around:all")));
+    while rendered(&opened).contains("Show more") {
+        opened = last(send(&handle, &opened, tap("around:more")));
+    }
+    assert_eq!(around(&opened).len(), 12, "{}", rendered(&opened));
+}
