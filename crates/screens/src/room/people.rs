@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use super::mint_uuid_v7;
 use centraid_api_proto::core_v1 as wire;
@@ -12,7 +12,7 @@ use super::door::Door;
 use super::first;
 use super::form::{self, Explicit, Save};
 use super::frame::{self, room};
-use super::screen::{Build, Event, Input, Outcome, Registry, RoomScreen, Status};
+use super::screen::{Build, Event, Input, LastPage, Outcome, Registry, RoomScreen, Status};
 use super::search_view;
 use super::selector::{Act, Handler, Sel};
 use crate::strings::{Locale, fill, home as home_words, people as words, shared};
@@ -61,23 +61,11 @@ fn read_person_pages_up_to<R: 'static>(
     base: Args,
     limit: usize,
 ) -> Result<Vec<R>, super::door::Refused> {
-    let mut args = base.clone();
-    let mut rows = Vec::new();
-    let mut seen = BTreeSet::new();
-    loop {
-        let answer = b.run(read, &args)?;
-        rows.extend(answer.rows);
-        if rows.len() > limit {
-            return Err(super::door::Refused(shared::read_failed(EN)));
-        }
-        let Some(cursor) = answer.next else {
-            return Ok(rows);
-        };
-        if !seen.insert(cursor.clone()) {
-            return Err(super::door::Refused(shared::read_failed(EN)));
-        }
-        args = base.clone().after(cursor);
+    let answer = b.pages(read, &base, limit + 1, LastPage::Keep)?;
+    if answer.rows.len() > limit {
+        return Err(super::door::Refused(shared::read_failed(EN)));
     }
+    Ok(answer.rows)
 }
 
 fn read_person_pages<R: 'static>(
@@ -87,6 +75,7 @@ fn read_person_pages<R: 'static>(
 ) -> Result<Vec<R>, super::door::Refused> {
     read_person_pages_up_to(b, read, base, MAX_PERSON_CHILDREN)
 }
+
 const PREVIEW_LIMIT: usize = 3;
 /// How many of each source the person page's timeline draws from, and how many rows it shows.
 const TIMELINE_PER_SOURCE: usize = 4;
@@ -181,7 +170,10 @@ pub fn registry() -> Registry {
                     }));
                 }
                 if let Some(id) = rest.strip_suffix("/add") {
-                    return Some(Box::new(AddToList { id: id.to_owned() }));
+                    return Some(Box::new(AddToList {
+                        id: id.to_owned(),
+                        loaded: reads::LIST_CANDIDATES.decl.bound,
+                    }));
                 }
                 return Some(Box::new(ListDetail {
                     id: rest.to_owned(),
@@ -218,7 +210,10 @@ pub fn registry() -> Registry {
                     }));
                 }
                 if let Some(id) = rest.strip_suffix("/merge") {
-                    return Some(Box::new(MergePick { id: id.to_owned() }));
+                    return Some(Box::new(MergePick {
+                        id: id.to_owned(),
+                        loaded: reads::LIST.decl.bound,
+                    }));
                 }
                 return Some(Box::new(PersonDetail {
                     id: rest.to_owned(),
@@ -466,31 +461,38 @@ fn counted_people(b: &mut Build<'_>, circle: &Circle) -> usize {
     })
 }
 
-/// Fold each person's newer contact into the roster: a past event they were a guest at, a payment
-/// with them or a photograph they are in beats an older logged touch (R6, #1219), and the row
-/// names which. A failed read leaves the logged touches as they were.
-fn with_derived_contacts(b: &mut Build<'_>, people: &mut [reads::RosterPerson]) {
+fn contact_args(b: &Build<'_>) -> Args {
     let now = b.door.now_ms();
     let today = b.door.today();
     let now_text = b
         .door
         .wall_time(&centraid_vault::clock::format_iso_ms(now))
         .unwrap_or_default();
-    let args = Args::new()
+    Args::new()
         .int("now", now)
         .text(
             "now_text",
             now_text.get(..16).unwrap_or(&now_text).replace(' ', "T"),
         )
-        .day("today", &today);
-    let Ok(rows) = read_person_pages_up_to(b, &reads::DERIVED_CONTACTS, args, MAX_ROSTER_PEOPLE)
-    else {
-        return;
+        .day("today", &today)
+}
+
+/// Fold each person's newer contact into the roster: a past event they were a guest at, a payment
+/// with them or a photograph they are in beats an older logged touch (R6, #1219), and the row
+/// names which. A failed read leaves the logged touches as they were.
+fn with_derived_contacts(b: &mut Build<'_>, people: &mut [reads::RosterPerson]) {
+    let args = contact_args(b);
+    let rows = match people {
+        [] => return,
+        [person] => b
+            .run(&reads::DERIVED_CONTACT, &args.text("person", &person.id))
+            .map(|answer| answer.rows),
+        _ => read_person_pages_up_to(b, &reads::DERIVED_CONTACTS, args, MAX_ROSTER_PEOPLE),
     };
-    let derived: BTreeMap<String, reads::DerivedContact> =
-        rows.into_iter().map(|row| (row.id.clone(), row)).collect();
+    let Ok(rows) = rows else { return };
+    let derived: BTreeMap<_, _> = rows.iter().map(|row| (row.id.as_str(), row)).collect();
     for person in people {
-        let Some(found) = derived.get(&person.id) else {
+        let Some(found) = derived.get(person.id.as_str()) else {
             continue;
         };
         for (via, at) in [
@@ -510,47 +512,30 @@ fn with_derived_contacts(b: &mut Build<'_>, people: &mut [reads::RosterPerson]) 
 }
 
 pub(super) fn reconnect_count(b: &mut Build<'_>) -> Option<usize> {
-    let now = b.door.now_ms();
     let today = b.door.today();
-    let now_text = b
-        .door
-        .wall_time(&centraid_vault::clock::format_iso_ms(now))
-        .unwrap_or_default();
-    let base = Args::new()
-        .int("now", now)
-        .text(
-            "now_text",
-            now_text.get(..16).unwrap_or(&now_text).replace(' ', "T"),
-        )
-        .day("today", &today);
-    let mut args = base.clone();
-    let mut count = 0;
+    let base = contact_args(b);
+    let mut cadence = 0;
+    let mut count = 0_usize;
     loop {
-        let answer = b.run(&reads::RECONNECT_PEOPLE, &args).ok()?;
-        for (mut person, contact) in answer.rows {
-            for at in [contact.event, contact.payment, contact.photo, contact.note]
-                .into_iter()
-                .flatten()
-            {
-                if person.last_touch.as_ref().is_none_or(|held| at > *held) {
-                    person.last_touch = Some(at);
-                }
-            }
-            let at = person.last_touch.as_deref().unwrap_or(&person.created_at);
-            let local = b.door.wall_time(at).unwrap_or_else(|| at.to_owned());
-            let since = days_between(local.get(..10).unwrap_or(&local), &today)
-                .unwrap_or(0)
-                .max(0);
-            count += usize::from(
-                person
-                    .cadence_days
-                    .is_some_and(|cadence| cadence > 0 && since > cadence),
-            );
-        }
-        let Some(next) = answer.next else {
+        let cutoff = b.door.day_start(&b.door.shift_day(&today, -cadence));
+        let millis = centraid_vault::time::recurrence::parse_instant_ms(&cutoff)?;
+        // A date or a floating minute exactly at the cutoff must compare equal.
+        let text = cutoff
+            .strip_suffix("T00:00:00.000Z")
+            .or_else(|| cutoff.strip_suffix(":00.000Z"))
+            .unwrap_or(&cutoff);
+        let args = base
+            .clone()
+            .int("cadence", cadence)
+            .int("cutoff", millis)
+            .text("cutoff_text", text);
+        let answer = b.run(&reads::RECONNECT_COUNT, &args).ok()?;
+        let row = answer.rows.first()?;
+        count = count.checked_add(usize::try_from(row.due).ok()?)?;
+        let Some(next) = row.next_cadence else {
             return Some(count);
         };
-        args = base.clone().after(next);
+        cadence = next;
     }
 }
 
@@ -1605,7 +1590,7 @@ mod person_date_tests {
 /// Message, Call and Mail, each from the person's first point of that kind.
 fn reach_actions(
     sel: &mut super::selector::Sel,
-    points: &[reads::ContactPoint],
+    points: &[&reads::ContactPoint],
 ) -> Vec<wire::RoomAction> {
     let first = |kind: &str| points.iter().find(|point| point.kind == kind);
     let dial = |value: &str| {
@@ -1929,14 +1914,14 @@ impl RoomScreen for PersonDetail {
 
         let mut actions = Vec::new();
         let points = read_person_pages(b, &reads::CONTACT_POINTS, person_arg.clone()).ok();
-        if !is_self && let Some(points) = points.as_ref().filter(|p| !p.is_empty()) {
-            let mut sorted = points.clone();
-            sorted.sort_by(|a, c| {
-                c.preferred
-                    .cmp(&a.preferred)
-                    .then_with(|| a.position.total_cmp(&c.position))
-                    .then_with(|| a.id.cmp(&c.id))
-            });
+        let mut sorted: Vec<_> = points.iter().flatten().collect();
+        sorted.sort_by(|a, c| {
+            c.preferred
+                .cmp(&a.preferred)
+                .then_with(|| a.position.total_cmp(&c.position))
+                .then_with(|| a.id.cmp(&c.id))
+        });
+        if !is_self {
             actions = reach_actions(&mut b.sel, &sorted);
         }
         actions.push(blocks::action(
@@ -1948,16 +1933,8 @@ impl RoomScreen for PersonDetail {
         ));
         blocks_out.push(blocks::round_actions(actions));
 
-        if let Ok(mut points) = read_person_pages(b, &reads::CONTACT_POINTS, person_arg.clone())
-            && !points.is_empty()
-        {
-            points.sort_by(|a, c| {
-                c.preferred
-                    .cmp(&a.preferred)
-                    .then_with(|| a.position.total_cmp(&c.position))
-                    .then_with(|| a.id.cmp(&c.id))
-            });
-            let facts: Vec<wire::RoomFact> = points
+        if !sorted.is_empty() {
+            let facts: Vec<wire::RoomFact> = sorted
                 .iter()
                 .map(|point| {
                     let label = point
@@ -1988,16 +1965,15 @@ impl RoomScreen for PersonDetail {
         }
 
         let mut about_rows = Vec::new();
-        if let Ok(dates) = read_person_pages(b, &reads::DATES, person_arg.clone())
-            && !dates.is_empty()
-        {
+        let dates = read_person_pages(b, &reads::DATES, person_arg.clone()).ok();
+        if let Some(dates) = dates.as_ref().filter(|dates| !dates.is_empty()) {
             let reminder_by_date = read_person_pages(b, &reads::DATE_REMINDERS, person_arg.clone())
                 .unwrap_or_default()
                 .into_iter()
                 .map(|reminder| (reminder.date_id, reminder.reminder_id))
                 .collect::<BTreeMap<String, String>>();
             let today = b.door.today();
-            for date in &dates {
+            for date in dates {
                 let mut label = date
                     .label
                     .as_deref()
@@ -2316,38 +2292,34 @@ impl RoomScreen for PersonDetail {
             &entity_reads::PHONE_DIFFERENCES,
             &Args::new().text("id", &person.id),
         ) {
-            let point_values = read_person_pages(b, &reads::CONTACT_POINTS, person_arg.clone())
-                .ok()
-                .map(|points| {
-                    Value::Array(
-                        points
-                            .into_iter()
-                            .map(|point| {
-                                let mut value = json!({ "kind": point.kind, "value": point.value });
-                                if let Some(label) = point.label.filter(|label| !label.is_empty()) {
-                                    value["label"] = Value::String(label);
-                                }
-                                value
-                            })
-                            .collect(),
-                    )
-                });
-            let date_values = read_person_pages(b, &reads::DATES, person_arg.clone())
-                .ok()
-                .map(|dates| {
-                    Value::Array(
-                        dates
-                            .into_iter()
-                            .map(|date| {
-                                let mut value = json!({ "kind": date.kind, "date": date.date });
-                                if let Some(label) = date.label.filter(|label| !label.is_empty()) {
-                                    value["label"] = Value::String(label);
-                                }
-                                value
-                            })
-                            .collect(),
-                    )
-                });
+            let point_values = points.map(|points| {
+                Value::Array(
+                    points
+                        .into_iter()
+                        .map(|point| {
+                            let mut value = json!({ "kind": point.kind, "value": point.value });
+                            if let Some(label) = point.label.filter(|label| !label.is_empty()) {
+                                value["label"] = Value::String(label);
+                            }
+                            value
+                        })
+                        .collect(),
+                )
+            });
+            let date_values = dates.map(|dates| {
+                Value::Array(
+                    dates
+                        .into_iter()
+                        .map(|date| {
+                            let mut value = json!({ "kind": date.kind, "date": date.date });
+                            if let Some(label) = date.label.filter(|label| !label.is_empty()) {
+                                value["label"] = Value::String(label);
+                            }
+                            value
+                        })
+                        .collect(),
+                )
+            });
             for source in differences
                 .rows
                 .iter()
@@ -2493,17 +2465,14 @@ impl RoomScreen for PersonDetail {
                 Ok(reader) => reader,
                 Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
             };
-            let points = match reader.run(
-                &reads::CONTACT_POINTS,
-                &Args::new().text("person", &self.id),
-            ) {
-                Ok(answer) => answer.rows,
-                Err(_) => return Outcome::refuse(&shared::read_failed(EN)),
+            let args = Args::new().text("person", &self.id).text("point", point_id);
+            let Ok(answer) = reader.run(&reads::CONTACT_VALUE, &args) else {
+                return Outcome::refuse(&shared::read_failed(EN));
             };
-            let Some(point) = points.iter().find(|point| point.id == point_id) else {
+            let Some(value) = answer.rows.first() else {
                 return Outcome::refuse(&words::not_found(EN));
             };
-            return super::export::copy(&point.value, &words::copied(EN));
+            return super::export::copy(value, &words::copied(EN));
         }
         if let Some(date_id) = tag.strip_prefix("rem:on:") {
             let act = Act::new(
@@ -2852,6 +2821,16 @@ impl PersonForm {
             let Some(p) = person else {
                 return;
             };
+            // Stage both lists before touching the draft. A failed page can then be retried safely.
+            let children = Args::new().text("person", &id);
+            let Ok(points) = read_person_pages(b, &reads::CONTACT_POINTS, children.clone()) else {
+                self.initialized = false;
+                return;
+            };
+            let Ok(dates) = read_person_pages(b, &reads::DATES, children) else {
+                self.initialized = false;
+                return;
+            };
             self.expected_rev = Some(head.seq);
             {
                 b.ui.fields.get_or("name", &p.title);
@@ -2883,61 +2862,37 @@ impl PersonForm {
                 .flatten()
                 .any(|s| !s.is_empty());
             }
-            let mut point_args = Args::new().text("person", &id);
-            loop {
-                let Ok(pts) = b.run(&reads::CONTACT_POINTS, &point_args) else {
-                    self.expected_rev = None;
-                    self.initialized = false;
-                    return;
-                };
-                for pt in pts.rows {
-                    let slot = self.next_slot;
-                    self.next_slot += 1;
-                    b.ui.fields.get_or(&format!("cp_{slot}_val"), &pt.value);
-                    b.ui.fields.get_or(
-                        &format!("cp_{slot}_label"),
-                        pt.label.as_deref().unwrap_or(""),
-                    );
-                    self.contacts.push(ContactDraft {
-                        slot,
-                        point_id: Some(pt.id),
-                        value: pt.value,
-                        label: pt.label.unwrap_or_default(),
-                    });
-                }
-                let Some(cursor) = pts.next else { break };
-                point_args = Args::new().text("person", &id).after(cursor);
+            for pt in points {
+                let slot = self.next_slot;
+                self.next_slot += 1;
+                b.ui.fields.get_or(&format!("cp_{slot}_val"), &pt.value);
+                b.ui.fields.get_or(
+                    &format!("cp_{slot}_label"),
+                    pt.label.as_deref().unwrap_or(""),
+                );
+                self.contacts.push(ContactDraft {
+                    slot,
+                    point_id: Some(pt.id),
+                    value: pt.value,
+                    label: pt.label.unwrap_or_default(),
+                });
             }
-            let mut date_args = Args::new().text("person", &id);
-            let mut loaded_date_ids = std::collections::BTreeSet::new();
-            loop {
-                let Ok(dts) = b.run(&reads::DATES, &date_args) else {
-                    self.expected_rev = None;
-                    self.initialized = false;
-                    return;
-                };
-                for dt in dts.rows {
-                    if !loaded_date_ids.insert(dt.id.clone()) {
-                        continue;
-                    }
-                    let slot = self.next_slot;
-                    self.next_slot += 1;
-                    b.ui.fields.get_or(&format!("dt_{slot}_val"), &dt.date);
-                    b.ui.fields.get_or(
-                        &format!("dt_{slot}_label"),
-                        dt.label.as_deref().unwrap_or(""),
-                    );
-                    self.dates.push(DateDraft {
-                        slot,
-                        date_id: Some(dt.id),
-                        kind: dt.kind,
-                        yearless: dt.date.starts_with("--"),
-                        date: dt.date,
-                        label: dt.label.unwrap_or_default(),
-                    });
-                }
-                let Some(cursor) = dts.next else { break };
-                date_args = Args::new().text("person", &id).after(cursor);
+            for dt in dates {
+                let slot = self.next_slot;
+                self.next_slot += 1;
+                b.ui.fields.get_or(&format!("dt_{slot}_val"), &dt.date);
+                b.ui.fields.get_or(
+                    &format!("dt_{slot}_label"),
+                    dt.label.as_deref().unwrap_or(""),
+                );
+                self.dates.push(DateDraft {
+                    slot,
+                    date_id: Some(dt.id),
+                    kind: dt.kind,
+                    yearless: dt.date.starts_with("--"),
+                    date: dt.date,
+                    label: dt.label.unwrap_or_default(),
+                });
             }
             self.loaded_values = self.values(&b.ui.fields);
             return;
@@ -3227,6 +3182,13 @@ impl RoomScreen for PersonForm {
         } else {
             words::new_person_title(EN)
         };
+
+        if !self.initialized {
+            return room(wire::RoomKind::Sheet, &self.key())
+                .title(&title)
+                .failed(&mut b.sel, &shared::read_failed(EN), &shared::kit_retry(EN))
+                .build();
+        }
 
         if self.confirm_discard {
             let confirm = blocks::confirm(
@@ -3754,6 +3716,7 @@ impl RoomScreen for PersonForm {
 
 struct MergePick {
     id: String,
+    loaded: usize,
 }
 
 impl RoomScreen for MergePick {
@@ -3767,8 +3730,8 @@ impl RoomScreen for MergePick {
             .ok()
             .and_then(|a| a.rows.into_iter().next())
             .map_or_else(|| words::title(EN), |p| p.title);
-        let people = match b.run(&reads::LIST, &Args::new()) {
-            Ok(a) => a.rows,
+        let mut people = match b.reload(&reads::LIST, &Args::new(), self.loaded) {
+            Ok(a) => a,
             Err(refused) => {
                 return room(wire::RoomKind::Sheet, &self.key())
                     .title(&words::merge_title(EN))
@@ -3777,9 +3740,8 @@ impl RoomScreen for MergePick {
                     .build();
             }
         };
-        let candidates: Vec<reads::PersonSummary> =
-            people.into_iter().filter(|p| p.id != self.id).collect();
-        let blocks_out = if candidates.is_empty() {
+        people.rows.retain(|p| p.id != self.id);
+        let blocks_out = if people.rows.is_empty() {
             vec![blocks::empty(
                 glyph("Users", ""),
                 &words::merge_empty_title(EN),
@@ -3787,7 +3749,8 @@ impl RoomScreen for MergePick {
                 None,
             )]
         } else {
-            let rows: Vec<wire::RoomBlock> = candidates
+            let rows: Vec<wire::RoomBlock> = people
+                .rows
                 .iter()
                 .map(|p| {
                     blocks::row(
@@ -3801,17 +3764,25 @@ impl RoomScreen for MergePick {
                 })
                 .collect();
             let heading = fill(&words::merge_pick_heading(EN), &[("name", &from_name)]);
-            vec![
-                blocks::section(&mut b.sel, "section/candidates", &heading)
-                    .blocks(rows)
-                    .into_block(),
-            ]
+            let mut section =
+                blocks::section(&mut b.sel, "section/candidates", &heading).blocks(rows);
+            if people.next.is_some() {
+                section = section.next_page(&mut b.sel, "section/candidates/next");
+            }
+            vec![section.into_block()]
         };
         room(wire::RoomKind::Sheet, &self.key())
             .title(&words::merge_title(EN))
             .back(&mut b.sel, &from_name)
             .ready(blocks_out)
             .build()
+    }
+
+    fn on(&mut self, _: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+        if tag == "next:section/candidates" {
+            self.loaded = self.loaded.saturating_add(reads::LIST.decl.bound);
+        }
+        Outcome::default()
     }
 }
 
@@ -4457,6 +4428,7 @@ impl RoomScreen for ListDetail {
 
 struct AddToList {
     id: String,
+    loaded: usize,
 }
 
 impl RoomScreen for AddToList {
@@ -4472,13 +4444,12 @@ impl RoomScreen for AddToList {
             .map_or_else(|| words::lists_title(EN), |l| l.title);
         let title = fill(&words::add_member_title(EN), &[("list", &list_name)]);
 
-        let current: std::collections::BTreeSet<String> = b
-            .run(&reads::LIST_MEMBERS, &Args::new().text("list", &self.id))
-            .ok()
-            .map(|a| a.rows.into_iter().map(|p| p.id).collect())
-            .unwrap_or_default();
-        let all = match read_person_pages(b, &reads::LIST, Args::new()) {
-            Ok(rows) => rows,
+        let available = match b.reload(
+            &reads::LIST_CANDIDATES,
+            &Args::new().text("list", &self.id),
+            self.loaded,
+        ) {
+            Ok(answer) => answer,
             Err(refused) => {
                 return room(wire::RoomKind::Sheet, &self.key())
                     .title(&title)
@@ -4487,11 +4458,7 @@ impl RoomScreen for AddToList {
                     .build();
             }
         };
-        let available: Vec<reads::PersonSummary> = all
-            .into_iter()
-            .filter(|p| !current.contains(&p.id))
-            .collect();
-        let blocks_out = if available.is_empty() {
+        let blocks_out = if available.rows.is_empty() {
             vec![blocks::empty(
                 glyph("Users", ""),
                 &words::add_member_empty(EN),
@@ -4500,6 +4467,7 @@ impl RoomScreen for AddToList {
             )]
         } else {
             let rows: Vec<wire::RoomBlock> = available
+                .rows
                 .iter()
                 .map(|p| {
                     blocks::row(
@@ -4511,11 +4479,11 @@ impl RoomScreen for AddToList {
                     .into_block()
                 })
                 .collect();
-            vec![
-                blocks::section(&mut b.sel, "section/pick", &title)
-                    .blocks(rows)
-                    .into_block(),
-            ]
+            let mut section = blocks::section(&mut b.sel, "section/pick", &title).blocks(rows);
+            if available.next.is_some() {
+                section = section.next_page(&mut b.sel, "section/pick/next");
+            }
+            vec![section.into_block()]
         };
         room(wire::RoomKind::Sheet, &self.key())
             .title(&title)
@@ -4525,6 +4493,12 @@ impl RoomScreen for AddToList {
     }
 
     fn on(&mut self, e: &mut Event<'_>, tag: &str, _: &Input) -> Outcome {
+        if tag == "next:section/pick" {
+            self.loaded = self
+                .loaded
+                .saturating_add(reads::LIST_CANDIDATES.decl.bound);
+            return Outcome::default();
+        }
         if let Some(person_id) = tag.strip_prefix("add:") {
             let act = Act::new(
                 "edge.add",

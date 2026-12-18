@@ -69,3 +69,54 @@ fn editing_a_person_saves_only_on_save_and_asks_before_discarding() {
     send(&handle, &changed, tap("form/save"));
     assert!(head() > before, "Save writes the edit");
 }
+
+#[test]
+fn people_pickers_page_candidates_and_exclude_all_existing_members() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let handle = phone(dir.path(), "person-pickers");
+    let list = command(
+        &handle,
+        "container.create",
+        json!({"kind": "list", "title": "Friends"}),
+        "friends",
+    )["id"]
+        .as_str()
+        .expect("list")
+        .to_owned();
+    let mut people = Vec::new();
+    for index in 0..102 {
+        let title = format!("Person {index:03}");
+        let person = command(
+            &handle,
+            "person.add",
+            json!({"title": title}),
+            &format!("person-{index}"),
+        )["id"]
+            .as_str()
+            .expect("person")
+            .to_owned();
+        if index < 51 {
+            command(
+                &handle,
+                "edge.add",
+                json!({"from": list, "rel": "contains", "to": person}),
+                &format!("member-{index}"),
+            );
+        }
+        people.push(person);
+    }
+
+    let merge = open(&handle, &format!("person/{}/merge", people[0]));
+    assert!(!rendered(&merge).contains("Person 090"));
+    let merged = rendered(&last(send(&handle, &merge, tap("section/candidates/next"))));
+    assert!(merged.contains("Person 090"));
+    assert!(!merged.contains(&format!("merge/{}", people[0])));
+
+    let add = open(&handle, &format!("people/list/{list}/add"));
+    assert!(!rendered(&add).contains("Person 101"));
+    let choices = rendered(&last(send(&handle, &add, tap("section/pick/next"))));
+    assert!(choices.contains("Person 051") && choices.contains("Person 101"));
+    for member in &people[..51] {
+        assert!(!choices.contains(&format!("pick/{member}")));
+    }
+}

@@ -2958,20 +2958,25 @@ impl RoomScreen for TxnRenameForm {
     }
 }
 
-fn known_lines(b: &mut Build<'_>, account: &str) -> BTreeSet<String> {
-    let args = Args::new().text("account", account);
+fn known_lines(
+    b: &mut Build<'_>,
+    account: &str,
+    rows: &[ImportRow],
+) -> Result<BTreeSet<String>, super::door::Refused> {
     let mut known = BTreeSet::new();
-    let mut after = None;
-    loop {
-        let page = match after.take() {
-            Some(after) => b.run(&reads::STATEMENT_KNOWN, &args.clone().after(after)),
-            None => b.run(&reads::STATEMENT_KNOWN, &args),
-        };
-        let Ok(page) = page else { return known };
-        known.extend(page.rows.into_iter().map(|row| row.external_id));
-        let Some(next) = page.next else { return known };
-        after = Some(next);
+    if account.is_empty() {
+        return Ok(known);
     }
+    let read = &reads::STATEMENT_KNOWN;
+    for batch in rows.chunks(read.decl.bound) {
+        let mut args = Args::new().text("account", account);
+        // Repeat keys in the final batch. IN ignores duplicates and no placeholder can match another line.
+        for (param, row) in read.decl.params[1..].iter().zip(batch.iter().cycle()) {
+            args = args.text(param.name, &row.external_id);
+        }
+        known.extend(b.run(read, &args)?.rows);
+    }
+    Ok(known)
 }
 
 #[derive(Clone, Default)]
@@ -4135,6 +4140,9 @@ impl RoomScreen for CsvImportRoom {
     }
 
     fn build(&mut self, b: &mut Build<'_>) -> wire::Room {
+        self.import_rows.clear();
+        self.import_checkpoint = None;
+        self.import_layout = None;
         let accounts = match read_all_app_pages(b, &reads::ACCOUNTS) {
             Ok(rows) => rows,
             Err(refused) => {
@@ -4152,7 +4160,6 @@ impl RoomScreen for CsvImportRoom {
                 .unwrap_or_default();
         }
         if self.profile_account_id != self.account_id {
-            self.profile_account_id.clone_from(&self.account_id);
             self.saved_profile = if self.account_id.is_empty() {
                 None
             } else {
@@ -4176,34 +4183,8 @@ impl RoomScreen for CsvImportRoom {
                     }
                 }
             };
+            self.profile_account_id.clone_from(&self.account_id);
         }
-        let account_refs =
-            match read_all_currency_pages(b, &reads::ACCOUNT_IMPORT_REFS, Args::new()) {
-                Ok(rows) => rows,
-                Err(refused) => {
-                    return room(wire::RoomKind::Sheet, IMPORT_CSV)
-                        .title(&words::csv_title(EN))
-                        .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
-                        .build();
-                }
-            }
-            .into_iter()
-            .map(|account| {
-                let mask = account.external_ref.as_deref().and_then(|reference| {
-                    let digits: String = reference
-                        .chars()
-                        .filter(char::is_ascii_alphanumeric)
-                        .collect();
-                    (digits.len() >= 4).then(|| digits[digits.len() - 4..].to_owned())
-                });
-                statement_import::AccountRef {
-                    account_id: account.account_id,
-                    currency: account.currency,
-                    external_ref: account.external_ref,
-                    mask,
-                }
-            })
-            .collect::<Vec<_>>();
         let selected_account = accounts
             .iter()
             .find(|account| account.id == self.account_id);
@@ -4229,9 +4210,6 @@ impl RoomScreen for CsvImportRoom {
             return Self::start_page(b);
         }
         let is_ofx = self.picked_kind == "ofx";
-        self.import_rows.clear();
-        self.import_checkpoint = None;
-        self.import_layout = None;
         let mut ofx_choices = Vec::<(
             usize,
             statement_import::AccountRef,
@@ -4245,6 +4223,32 @@ impl RoomScreen for CsvImportRoom {
             match statement_ofx::read_ofx(&bytes) {
                 Err(error) => parse_error = Some(error.to_string()),
                 Ok(file) => {
+                    let account_refs = match read_all_app_pages(b, &reads::ACCOUNT_IMPORT_REFS) {
+                        Ok(rows) => rows,
+                        Err(refused) => {
+                            return room(wire::RoomKind::Sheet, IMPORT_CSV)
+                                .title(&words::csv_title(EN))
+                                .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                                .build();
+                        }
+                    }
+                    .into_iter()
+                    .map(|account| {
+                        let mask = account.external_ref.as_deref().and_then(|reference| {
+                            let digits: String = reference
+                                .chars()
+                                .filter(char::is_ascii_alphanumeric)
+                                .collect();
+                            (digits.len() >= 4).then(|| digits[digits.len() - 4..].to_owned())
+                        });
+                        statement_import::AccountRef {
+                            account_id: account.account_id,
+                            currency: account.currency,
+                            external_ref: account.external_ref,
+                            mask,
+                        }
+                    })
+                    .collect::<Vec<_>>();
                     for (index, ofx_statement) in file.statements.iter().enumerate() {
                         if let Ok(account) =
                             statement_ofx::resolve_account(ofx_statement, &account_refs)
@@ -4414,7 +4418,6 @@ impl RoomScreen for CsvImportRoom {
                 .profile
                 .as_ref()
                 .and_then(statement_csv::CsvProfile::to_saved);
-            self.import_rows = Self::preview_rows(&parsed);
             if let Some(question) = parsed.question.as_ref() {
                 blocks_out.push(blocks::prose(&words::csv_choose_date_order(EN)));
                 let options = question
@@ -4445,7 +4448,17 @@ impl RoomScreen for CsvImportRoom {
                     .find(|account| account.id == self.account_id)
                     .map_or("", |account| account.title.as_str());
                 self.import_into = (account_title.to_owned(), currency.clone());
-                let known = known_lines(b, &self.account_id);
+                let rows = Self::preview_rows(&parsed);
+                let known = match known_lines(b, &self.account_id, &rows) {
+                    Ok(known) => known,
+                    Err(refused) => {
+                        return room(wire::RoomKind::Sheet, IMPORT_CSV)
+                            .title(&words::csv_title(EN))
+                            .failed(&mut b.sel, &refused.0, &shared::kit_retry(EN))
+                            .build();
+                    }
+                };
+                self.import_rows = rows;
                 new_row_count = u64::try_from(
                     self.import_rows
                         .iter()
@@ -4503,7 +4516,7 @@ impl RoomScreen for CsvImportRoom {
                             .into_block(),
                     );
                 }
-                can_import = !Self::preview_rows(&parsed).is_empty() && !self.account_id.is_empty();
+                can_import = !self.import_rows.is_empty() && !self.account_id.is_empty();
             }
             if parsed
                 .warnings

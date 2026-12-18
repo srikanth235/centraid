@@ -5,6 +5,7 @@ mod on_this_day;
 mod when;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, Mutex};
 
 use super::mint_uuid_v7;
 use super::screen::LastPage;
@@ -43,31 +44,12 @@ const EMPTY_TRASH_COUNTED: usize = 2_000;
 const EN: Locale = Locale::En;
 
 fn trashed_kind(b: &mut Build<'_>, id: &str) -> Result<Option<String>, super::door::Refused> {
-    const MAX_TRASH_ROWS: usize = 100_000;
-    let base = Args::new();
-    let mut args = base.clone();
-    let mut seen = BTreeSet::new();
-    let mut scanned = 0usize;
-    loop {
-        let answer = b.run(&reads::TRASH, &args)?;
-        scanned = scanned.saturating_add(answer.rows.len());
-        if scanned > MAX_TRASH_ROWS {
-            return Err(super::door::Refused(shared::read_failed(EN)));
-        }
-        if let Some(row) = answer.rows.into_iter().find(|row| row.id == id) {
-            return Ok(Some(row.kind));
-        }
-        let Some(cursor) = answer.next else {
-            return Ok(None);
-        };
-        if !seen.insert(cursor.clone()) {
-            return Err(super::door::Refused(shared::read_failed(EN)));
-        }
-        args = base.clone().after(cursor);
-    }
+    Ok(b.run(&reads::TRASH_KIND, &Args::new().text("id", id))?
+        .rows
+        .into_iter()
+        .next())
 }
 
-const STRIP_REACH: usize = 7;
 const SLIDESHOW_INTERVAL_MS: u32 = 4_000;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -76,75 +58,158 @@ struct Position {
     next: Option<String>,
     index: usize,
     count: usize,
-    /// The photos within [`STRIP_REACH`] of this one, current included, as (position, id).
     around: Vec<(usize, String)>,
+    rank: Option<reads::LibraryRank>,
 }
 
-fn photo_position(b: &mut Build<'_>, photo_id: &str) -> Result<Position, super::door::Refused> {
-    let base = Args::new();
-    let mut args = base.clone();
-    let mut seen_cursors = BTreeSet::new();
-    let mut before: std::collections::VecDeque<(usize, String)> = std::collections::VecDeque::new();
-    let mut around: Vec<(usize, String)> = Vec::new();
-    let mut previous_ref = None;
-    let mut next_ref = None;
-    let mut index = None;
-    let mut count = 0_usize;
-
-    loop {
-        let answer = b.run(&reads::LIBRARY_GRID, &args)?;
-        for row in &answer.rows {
-            match index {
-                None if row.id == photo_id => {
-                    index = Some(count);
-                    previous_ref = before.back().map(|(_, id)| id.clone());
-                    around.extend(before.drain(..));
-                    around.push((count, row.id.clone()));
-                }
-                None => {
-                    if before.len() == STRIP_REACH {
-                        before.pop_front();
-                    }
-                    before.push_back((count, row.id.clone()));
-                }
-                Some(at) => {
-                    if next_ref.is_none() {
-                        next_ref = Some(row.id.clone());
-                    }
-                    if count <= at + STRIP_REACH {
-                        around.push((count, row.id.clone()));
-                    }
-                }
-            }
-            count = count.saturating_add(1);
+impl Position {
+    fn target(&self, at: usize) -> Option<&str> {
+        if at == 0 {
+            return self.rank.as_ref().map(|r| r.first.as_str());
         }
-
-        let Some(cursor) = answer.next else {
-            break;
-        };
-        if !seen_cursors.insert(cursor.clone()) {
-            return Err(super::door::Refused(shared::read_failed(EN)));
-        }
-        args = base.clone().after(cursor);
+        self.around
+            .iter()
+            .find(|(index, _)| *index == at)
+            .map(|(_, id)| id.as_str())
     }
 
-    // A photo outside the Library (archived) is viewed on its own, with no neighbours.
-    let Some(index) = index else {
-        return Ok(Position {
-            previous: None,
-            next: None,
-            index: 0,
-            count: 1,
-            around: Vec::new(),
+    fn lookup(&self, id: &str) -> Option<Args> {
+        let rank = self.rank.as_ref()?;
+        let index = if id == rank.first {
+            0
+        } else {
+            self.around.iter().find(|(_, other)| other == id)?.0
+        };
+        Some(
+            Args::new()
+                .text("owner", &rank.owner)
+                .text("first", &rank.first)
+                .int("writes", rank.writes)
+                .int("newer", i64::try_from(index).ok()?)
+                .int(
+                    "older",
+                    i64::try_from(self.count.checked_sub(index + 1)?).ok()?,
+                ),
+        )
+    }
+}
+
+// Replacing the viewer creates a new screen. Share only the most recent
+// strip within this room registry, never across runtimes.
+#[derive(Default, Clone)]
+struct Gallery(Arc<Mutex<Option<Arc<Position>>>>);
+
+impl Gallery {
+    fn position(
+        &self,
+        b: &mut Build<'_>,
+        id: &str,
+        archived: bool,
+    ) -> Result<Arc<Position>, super::door::Refused> {
+        if archived {
+            return Ok(Arc::new(Position {
+                previous: None,
+                next: None,
+                index: 0,
+                count: 1,
+                around: Vec::new(),
+                rank: None,
+            }));
+        }
+        let args = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .and_then(|p| p.lookup(id))
+            .unwrap_or_else(|| {
+                Args::new()
+                    .text("owner", "")
+                    .text("first", "")
+                    .int("writes", -1)
+                    .int("newer", 0)
+                    .int("older", 0)
+            });
+        let mut rows = b.run(&reads::LIBRARY_STRIP, &args.text("id", id))?.rows;
+        rows.sort_unstable_by(|a, b| (b.at, &b.id).cmp(&(a.at, &a.id)));
+        let failed = || super::door::Refused(shared::read_failed(EN));
+        let at = rows
+            .iter()
+            .position(|row| row.rank.is_some())
+            .ok_or_else(failed)?;
+        let rank = rows[at].rank.take().ok_or_else(failed)?;
+        let index = usize::try_from(rank.newer).map_err(|_| failed())?;
+        let count = index
+            .checked_add(usize::try_from(rank.older).map_err(|_| failed())?)
+            .and_then(|n| n.checked_add(1))
+            .ok_or_else(failed)?;
+        let start = index.checked_sub(at).ok_or_else(failed)?;
+        if rows.len() > count - start {
+            return Err(failed());
+        }
+        let position = Arc::new(Position {
+            previous: at.checked_sub(1).map(|i| rows[i].id.clone()),
+            next: rows.get(at + 1).map(|r| r.id.clone()),
+            index,
+            count,
+            around: rows
+                .into_iter()
+                .enumerate()
+                .map(|(i, row)| (start + i, row.id))
+                .collect(),
+            rank: Some(rank),
         });
-    };
-    Ok(Position {
-        previous: previous_ref,
-        next: next_ref,
-        index,
-        count: count.max(1),
-        around,
-    })
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::clone(&position));
+        Ok(position)
+    }
+
+    fn page(&self, door: &dyn Door, current: &str, route: &str, index: u32) -> Outcome {
+        let cached = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let displayed = cached
+            .as_ref()
+            .filter(|p| p.target(p.index) == Some(current));
+        if displayed.is_some_and(|p| index as usize >= p.count) {
+            return Outcome::refuse(&words::not_found(EN));
+        }
+        let hint = displayed.and_then(|p| Some((p.rank.as_ref()?, p.target(index as usize)?)));
+        let args = if let Some((rank, id)) = hint {
+            Args::new()
+                .text("owner", &rank.owner)
+                .int("writes", rank.writes)
+                .text("candidate", id)
+        } else {
+            Args::new()
+                .text("owner", "")
+                .int("writes", -1)
+                .text("candidate", "")
+        };
+        let Ok(reader) = door.reader() else {
+            return Outcome::refuse(&shared::read_failed(EN));
+        };
+        let Ok(answer) = reader.run(
+            &reads::LIBRARY_JUMP,
+            &args
+                .text("current", current)
+                .int("target", i64::from(index)),
+        ) else {
+            return Outcome::refuse(&shared::read_failed(EN));
+        };
+        let Some(id) = answer.rows.into_iter().next().flatten() else {
+            return Outcome::refuse(&words::not_found(EN));
+        };
+        if id == current {
+            Outcome::default()
+        } else {
+            Outcome::replace(&format!("{route}/{id}"))
+        }
+    }
 }
 
 fn strip_items(position: &Position) -> Vec<wire::RoomPhotoStripItem> {
@@ -172,37 +237,13 @@ fn strip_items(position: &Position) -> Vec<wire::RoomPhotoStripItem> {
         .collect()
 }
 
-fn photo_at_position(
-    reader: &centraid_domain::read::Reader,
-    position: usize,
-) -> Result<Option<String>, super::door::Refused> {
-    let base = Args::new();
-    let mut args = base.clone();
-    let mut seen_cursors = BTreeSet::new();
-    let mut offset = 0_usize;
-    loop {
-        let answer = reader
-            .run(&reads::LIBRARY_GRID, &args)
-            .map_err(|error| super::door::Refused(error.to_string()))?;
-        if position < offset.saturating_add(answer.rows.len()) {
-            return Ok(answer.rows.get(position - offset).map(|row| row.id.clone()));
-        }
-        offset = offset.saturating_add(answer.rows.len());
-        let Some(cursor) = answer.next else {
-            return Ok(None);
-        };
-        if !seen_cursors.insert(cursor.clone()) {
-            return Err(super::door::Refused(shared::read_failed(EN)));
-        }
-        args = base.clone().after(cursor);
-    }
-}
 const VIEW_PREF_KEY: &str = "view.photos";
 const MAX_NAME_CHARS: usize = 200;
 const FILTER_STARRED: &str = "filter/starred";
 
 #[must_use]
 pub fn registry() -> Registry {
+    let gallery = Gallery::default();
     Registry::new()
         .exact(PHOTOS, || Box::new(LibraryPage::default()))
         .exact(COLLECTIONS, || Box::new(Collections))
@@ -217,7 +258,7 @@ pub fn registry() -> Registry {
         .exact("photos/trash/empty", || Box::new(EmptyTrashConfirm))
         .exact(FREE_SPACE, || Box::new(FreeSpaceReview::default()))
         .exact(ROLL_GONE, || Box::new(RollGoneReview))
-        .with(Box::new(|key| {
+        .with(Box::new(move |key| {
             if let Some(ids) = key.strip_prefix(DELETE_CHOICE) {
                 return Some(Box::new(DeleteChoice {
                     ids: ids.split(',').map(str::to_owned).collect(),
@@ -232,7 +273,10 @@ pub fn registry() -> Registry {
                     .map(|page| Box::new(page) as Box<dyn RoomScreen>);
             }
             if let Some(id) = key.strip_prefix("photos/slideshow/") {
-                return Some(Box::new(SlideshowStage { id: id.to_owned() }));
+                return Some(Box::new(SlideshowStage {
+                    id: id.to_owned(),
+                    gallery: gallery.clone(),
+                }));
             }
             if let Some(rest) = key.strip_prefix("photos/photo/") {
                 if let Some(id) = rest.strip_suffix("/edit") {
@@ -263,6 +307,7 @@ pub fn registry() -> Registry {
                     }));
                 }
                 return Some(Box::new(PhotoViewer {
+                    gallery: gallery.clone(),
                     id: rest.to_owned(),
                     details_open: false,
                 }));
@@ -1661,6 +1706,7 @@ fn send_copy(e: &mut Event<'_>, id: &str) -> Outcome {
 }
 
 struct PhotoViewer {
+    gallery: Gallery,
     id: String,
     details_open: bool,
 }
@@ -1694,7 +1740,7 @@ impl RoomScreen for PhotoViewer {
                 .build();
         };
 
-        let position = match photo_position(b, &self.id) {
+        let position = match self.gallery.position(b, &photo.id, photo.archived) {
             Ok(position) => position,
             Err(err) => {
                 return room(wire::RoomKind::PushedPage, &self.key())
@@ -2126,19 +2172,9 @@ impl RoomScreen for PhotoViewer {
         if tag == "photo:page"
             && let Input::Canvas(wire::room_canvas_event::Kind::PhotoPage(page)) = input
         {
-            let reader = match e.door.reader() {
-                Ok(reader) => reader,
-                Err(refused) => return Outcome::refuse(&refused.0),
-            };
-            let id = match photo_at_position(&reader, page.index as usize) {
-                Ok(Some(id)) => id,
-                Ok(None) => return Outcome::refuse(&words::not_found(EN)),
-                Err(refused) => return Outcome::refuse(&refused.0),
-            };
-            if id != self.id {
-                return Outcome::replace(&format!("photos/photo/{id}"));
-            }
-            return Outcome::default();
+            return self
+                .gallery
+                .page(e.door, &self.id, "photos/photo", page.index);
         }
         if let Some(outcome) = super::export::handle(e, tag, input) {
             return outcome;
@@ -2245,6 +2281,7 @@ impl RoomScreen for PhotoViewer {
 }
 
 struct SlideshowStage {
+    gallery: Gallery,
     id: String,
 }
 
@@ -2340,7 +2377,7 @@ impl RoomScreen for SlideshowStage {
                 )])
                 .build();
         };
-        let position = match photo_position(b, &self.id) {
+        let position = match self.gallery.position(b, &photo.id, photo.archived) {
             Ok(position) => position,
             Err(refused) => {
                 return room(wire::RoomKind::Stage, &self.key())
@@ -2374,8 +2411,8 @@ impl RoomScreen for SlideshowStage {
                 index: u32::try_from(position.index).unwrap_or(u32::MAX),
                 count: u32::try_from(position.count).unwrap_or(u32::MAX),
                 current: Some(current),
-                previous_ref: position.previous.unwrap_or_default(),
-                next_ref: position.next.unwrap_or_default(),
+                previous_ref: position.previous.clone().unwrap_or_default(),
+                next_ref: position.next.clone().unwrap_or_default(),
                 menu: None,
                 details: Vec::new(),
                 details_open: false,
@@ -2402,18 +2439,9 @@ impl RoomScreen for SlideshowStage {
         if tag == "photo:page"
             && let Input::Canvas(wire::room_canvas_event::Kind::PhotoPage(page)) = input
         {
-            let reader = match e.door.reader() {
-                Ok(reader) => reader,
-                Err(refused) => return Outcome::refuse(&refused.0),
-            };
-            let id = match photo_at_position(&reader, page.index as usize) {
-                Ok(Some(id)) => id,
-                Ok(None) => return Outcome::refuse(&words::not_found(EN)),
-                Err(refused) => return Outcome::refuse(&refused.0),
-            };
-            if id != self.id {
-                return Outcome::replace(&format!("photos/slideshow/{id}"));
-            }
+            return self
+                .gallery
+                .page(e.door, &self.id, "photos/slideshow", page.index);
         }
         Outcome::default()
     }
@@ -4908,7 +4936,7 @@ mod free_space_tests {
         let mut ui = super::super::ui::Ui::default();
         let door = ReadFailureDoor;
         let mut build = Build::new(&mut ui, &door, 2);
-        let result = photo_position(&mut build, "photo:current");
+        let result = Gallery::default().position(&mut build, "photo:current", false);
         assert_eq!(
             result,
             Err(super::super::door::Refused("read failed".to_owned()))
