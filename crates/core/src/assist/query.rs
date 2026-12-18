@@ -223,13 +223,14 @@ pub(super) fn run(
     q: &QueryCall,
     state: &SessionState,
     tz: &str,
+    twelve: bool,
     now_ms: i64,
 ) -> Result<QueryResult, String> {
     if !conn.is_autocommit() {
-        return query_rows(conn, q, state, tz, now_ms);
+        return query_rows(conn, q, state, tz, twelve, now_ms);
     }
     let transaction = conn.unchecked_transaction().map_err(|e| e.to_string())?;
-    let result = query_rows(&transaction, q, state, tz, now_ms)?;
+    let result = query_rows(&transaction, q, state, tz, twelve, now_ms)?;
     transaction.commit().map_err(|e| e.to_string())?;
     Ok(result)
 }
@@ -403,6 +404,7 @@ fn query_rows(
     q: &QueryCall,
     state: &SessionState,
     tz: &str,
+    twelve: bool,
     now_ms: i64,
 ) -> Result<QueryResult, String> {
     let (pred, base) = prepare(q, state, tz)?;
@@ -429,7 +431,7 @@ fn query_rows(
         let summary = run_aggregate(conn, &matched, op, field_name, total, &window(tz, now_ms))?;
         let mut current = base.cloned().unwrap_or(set);
         current.total_count = total;
-        let said = super::said::Said::new(tz, now_ms);
+        let said = super::said::Said::new(tz, twelve, now_ms);
         let (cards, has_more, next_page_count) = if op == "count" && total > 0 {
             fetch_page_cards(
                 conn,
@@ -495,7 +497,7 @@ fn query_rows(
         }
         None => None,
     };
-    let said = super::said::Said::new(tz, now_ms);
+    let said = super::said::Said::new(tz, twelve, now_ms);
     let (cards, has_more, next_page_count) = fetch_page_cards(
         conn,
         &matched,
@@ -932,6 +934,7 @@ pub(super) fn grounded_cards(
     context: &Handle,
     state: &SessionState,
     tz: &str,
+    twelve: bool,
 ) -> Result<Vec<Card>, String> {
     match context {
         Handle::Set(h) => {
@@ -944,7 +947,7 @@ pub(super) fn grounded_cards(
                 page: None,
                 aggregate: None,
             };
-            Ok(run(conn, &q, state, tz, 0)?.cards)
+            Ok(run(conn, &q, state, tz, twelve, 0)?.cards)
         }
         Handle::Entity(h) => {
             let ent = state
@@ -1196,14 +1199,16 @@ mod tests {
             let preview = door.dry_run_savepoint(&call, "UTC").unwrap();
             door.commit_pending(&preview.proposal, "UTC").unwrap();
         }
-        let ask = |query: QueryCall, state: &SessionState| {
-            handle
-                .with_vault(|vault| {
-                    Ok(vault.read(|conn| Ok(super::run(conn, &query, state, "UTC", NOW)))?)
-                })
-                .unwrap()
-                .unwrap()
-        };
+        let ask =
+            |query: QueryCall, state: &SessionState| {
+                handle
+                    .with_vault(|vault| {
+                        Ok(vault
+                            .read(|conn| Ok(super::run(conn, &query, state, "UTC", false, NOW)))?)
+                    })
+                    .unwrap()
+                    .unwrap()
+            };
         let mut state = SessionState::default();
         let first = ask(
             QueryCall {
@@ -1242,7 +1247,8 @@ mod tests {
         assert_eq!(titles, days[..7]);
         let starters = handle
             .with_vault(|vault| {
-                Ok(vault.read(|conn| Ok(crate::assist::starters::starters(conn, NOW, "UTC")))?)
+                Ok(vault
+                    .read(|conn| Ok(crate::assist::starters::starters(conn, NOW, "UTC", false)))?)
             })
             .unwrap();
         assert_eq!(starters[0].meta, format!("{total} reminders"));

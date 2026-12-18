@@ -228,6 +228,31 @@ impl HandleState {
         self.events().refresh_notifications();
     }
 
+    /// The phone's 12 or 24 hour setting, as the shell last said it: every time a room, a widget
+    /// or a notification words follows it. False before the shell has spoken.
+    pub(crate) fn hour_cycle_12(&self) -> bool {
+        self.notify
+            .get()
+            .is_some_and(|service| service.scheduler.hour_cycle_12())
+    }
+
+    /// The shell reported the phone's 12 or 24 hour setting (`Environment.hour_cycle_12`). When it
+    /// changed, what words a time is written again: the widgets, the pending notifications and
+    /// every open room.
+    pub(crate) fn hear_hour_cycle(&self, twelve: bool) {
+        let Some(service) = self.notify.get() else {
+            return;
+        };
+        if !service.scheduler.hear_hour_cycle(twelve) {
+            return;
+        }
+        self.widget_refresh(service);
+        self.events().refresh_notifications();
+        if let Some(rooms) = self.rooms.get() {
+            rooms.environment_changed(self);
+        }
+    }
+
     /// Write the widget snapshot when a commit changed what it shows (D6).
     fn widget_refresh(&self, service: &Service) {
         let (Ok(store), now) = (self.device(), ScreenCtx::now_ms(self).unwrap_or_default()) else {
@@ -260,6 +285,7 @@ impl HandleState {
                         &zone,
                         &self.device_vault_id(),
                         service.words.as_ref(),
+                        service.scheduler.hour_cycle_12(),
                     ))
                 })
                 .map_err(Into::into)

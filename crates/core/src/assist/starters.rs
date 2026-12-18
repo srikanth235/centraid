@@ -86,6 +86,7 @@ fn next_event(
     day: &str,
     (from, to): (i64, i64),
     now_ms: i64,
+    twelve: bool,
 ) -> Option<Starter> {
     let from_text = centraid_vault::clock::format_iso_ms(from);
     let to_text = centraid_vault::clock::format_iso_ms(to);
@@ -116,8 +117,10 @@ fn next_event(
     Some(Starter {
         question: words::starter_event_question().replace("{title}", &item.title),
         title: item.title,
-        meta: words::starter_event_meta()
-            .replace("{time}", &format!("{:02}:{:02}", wall.hour, wall.minute)),
+        meta: words::starter_event_meta().replace(
+            "{time}",
+            &words::clock(&format!("{:02}:{:02}", wall.hour, wall.minute), twelve),
+        ),
         app: "calendar".to_owned(),
     })
 }
@@ -190,12 +193,24 @@ fn spent(connection: &Connection, day: &str) -> Option<Starter> {
 /// The starters for today, `zone_name` being the member's zone: the ones the vault earns, then the
 /// general questions up to [`STARTERS`].
 #[must_use]
-pub fn starters(connection: &Connection, now_ms: i64, zone_name: &str) -> Vec<Starter> {
+pub fn starters(
+    connection: &Connection,
+    now_ms: i64,
+    zone_name: &str,
+    twelve: bool,
+) -> Vec<Starter> {
     let mut out = Vec::new();
     if let Ok(zone) = FireZone::named(zone_name).or_else(|_| FireZone::named("UTC")) {
         let (day, from, to) = super::super::device::widget::day_parts(&zone, now_ms);
         out.extend(due(connection, zone_name, &day));
-        out.extend(next_event(connection, &zone, &day, (from, to), now_ms));
+        out.extend(next_event(
+            connection,
+            &zone,
+            &day,
+            (from, to),
+            now_ms,
+            twelve,
+        ));
         out.extend(slept(connection, &day));
         out.extend(spent(connection, &day));
     }

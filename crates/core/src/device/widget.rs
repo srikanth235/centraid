@@ -43,8 +43,9 @@ pub trait Words {
     fn nothing_else(&self) -> String;
     /// The label over tomorrow's lines.
     fn tomorrow(&self) -> String;
-    /// A line's time as the member reads it: the wall clock `HH:MM`, or "All day" for `None`.
-    fn time(&self, hhmm: Option<&str>) -> String;
+    /// A line's time as the member reads it: the wall clock `HH:MM` (`9:00 AM` when `twelve`, the
+    /// phone's 12-hour setting), or "All day" for `None`.
+    fn time(&self, hhmm: Option<&str>, twelve: bool) -> String;
 }
 
 pub(crate) fn day_parts(zone: &FireZone, now_ms: i64) -> (String, i64, i64) {
@@ -78,6 +79,7 @@ pub fn today(
     zone_name: &str,
     owner_vault_id: &str,
     words: &dyn Words,
+    twelve: bool,
 ) -> Result<Value> {
     let zone = FireZone::named(zone_name)
         .or_else(|_| FireZone::named("UTC"))
@@ -108,7 +110,7 @@ pub fn today(
             "text": item.title,
             "url": open_url::link_owned(kind, &item.id, owner_vault_id),
             "kind": kind,
-            "time": words.time(wall.as_deref()),
+            "time": words.time(wall.as_deref(), twelve),
             "all_day": wall.is_none(),
             "at_ms": at_ms,
         })
@@ -507,11 +509,12 @@ pub fn refresh(
     zone: &str,
     owner_vault_id: &str,
     words: &dyn Words,
+    twelve: bool,
 ) -> Result<bool> {
     let today_result = refresh_value(
         store,
         KEY,
-        today(connection, now_ms, zone, owner_vault_id, words),
+        today(connection, now_ms, zone, owner_vault_id, words, twelve),
     );
     // Evaluate Health even when Today failed; the snapshots have independent source reads.
     let health_result = refresh_health(connection, store, now_ms, zone, owner_vault_id, words);
@@ -561,7 +564,7 @@ mod tests {
         fn tomorrow(&self) -> String {
             "Tomorrow".to_owned()
         }
-        fn time(&self, hhmm: Option<&str>) -> String {
+        fn time(&self, hhmm: Option<&str>, _twelve: bool) -> String {
             hhmm.unwrap_or("All day").to_owned()
         }
     }
@@ -798,6 +801,7 @@ mod tests {
                     "UTC",
                     "vault-test",
                     &TestWords,
+                    false,
                 ))
             })
             .expect("the outer vault read completes");

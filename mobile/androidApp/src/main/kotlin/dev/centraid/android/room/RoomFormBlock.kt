@@ -37,6 +37,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -507,7 +508,7 @@ private fun RoomMomentField(
         val timeState = rememberTimePickerState(
             initialHour = valueTime.take(2).toIntOrNull()?.coerceIn(0, 23) ?: 9,
             initialMinute = valueTime.drop(3).take(2).toIntOrNull()?.coerceIn(0, 59) ?: 0,
-            is24Hour = true,
+            is24Hour = android.text.format.DateFormat.is24HourFormat(LocalContext.current),
         )
         AccentPickers {
             AlertDialog(

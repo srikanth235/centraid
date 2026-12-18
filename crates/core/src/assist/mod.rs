@@ -594,8 +594,14 @@ pub fn answer(handle: &Handle, request: &wire::AssistRequest) -> Result<wire::As
                 handle
                     .with_vault(|vault| {
                         let now = vault.clock().now_ms();
-                        Ok(vault
-                            .read(|connection| Ok(starters::starters(connection, now, zone)))?)
+                        Ok(vault.read(|connection| {
+                            Ok(starters::starters(
+                                connection,
+                                now,
+                                zone,
+                                handle.hour_cycle_12(),
+                            ))
+                        })?)
                     })
                     .unwrap_or_default()
                     .into_iter()

@@ -509,7 +509,6 @@ private struct RoomMomentField: View {
             .overlay {
                 DatePicker("", selection: selection, displayedComponents: components)
                     .labelsHidden()
-                    .environment(\.locale, Locale(identifier: "en_GB"))
                     .colorMultiply(.clear)
                     .accessibilityLabel("\(label), \(words)")
                     .accessibilityIdentifier("\(selectorID)-\(suffix)")

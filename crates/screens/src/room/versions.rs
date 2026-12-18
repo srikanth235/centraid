@@ -72,7 +72,7 @@ pub(super) fn when(door: &dyn Door, instant: &str) -> String {
     let Some(day) = local.get(..10) else {
         return instant.to_owned();
     };
-    let time = civil::clock_for(EN, &local, civil::HourCycle::H24);
+    let time = door.clock_at(&local);
     if time.is_empty() {
         return civil::day_month(EN, day);
     }
@@ -83,9 +83,9 @@ pub(super) fn when(door: &dyn Door, instant: &str) -> String {
 }
 
 /// A wall time with no zone (a floating due), worded as it is.
-fn wall(local: &str) -> String {
+fn wall(door: &dyn Door, local: &str) -> String {
     let day = civil::day_month(EN, &local[..10]);
-    let time = civil::clock_for(EN, local, civil::HourCycle::H24);
+    let time = door.clock_at(local);
     fill(&shared::version_when(EN), &[("day", &day), ("time", &time)])
 }
 
@@ -117,7 +117,7 @@ fn readable(door: &dyn Door, column: &str, value: &Value) -> Option<String> {
             if text.ends_with('Z') || text.get(19..).is_some_and(|tail| tail.contains(['+', '-'])) {
                 Some(when(door, text))
             } else {
-                Some(wall(text))
+                Some(wall(door, text))
             }
         }
         // A code the vault keeps (`scheduled`, `floating`, `run`) is not a word for a member.
@@ -161,12 +161,11 @@ fn span(door: &dyn Door, starts: &str, ends: &str, timing: &str) -> String {
         return String::new();
     };
     let day = civil::short_day(EN, day);
-    let Some(time) = from.get(11..16) else {
-        return day;
-    };
-    match local(ends).get(11..16) {
-        Some(until) => format!("{day}, {time} – {until}"),
-        None => format!("{day}, {time}"),
+    let times = door.span_at(&from, &local(ends), false);
+    if times.is_empty() {
+        day
+    } else {
+        format!("{day}, {times}")
     }
 }
 
@@ -206,7 +205,7 @@ fn scheduled_summary(door: &dyn Door, state: &Value, current_title: &str) -> Opt
         ];
         parts.extend(leads.into_iter().flatten().filter_map(|lead| {
             let minutes = lead.get("offset_min")?.as_i64()?;
-            Some(reminders::alert_label(minutes, day_only))
+            Some(reminders::alert_label(minutes, day_only, door.hour_cycle()))
         }));
         if !rule.is_empty() {
             parts.push(super::schedule_words::repeat(EN, &rule));

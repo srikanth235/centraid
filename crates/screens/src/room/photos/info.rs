@@ -5,6 +5,7 @@ use centraid_api_proto::core_v1 as wire;
 use centraid_domain::apps::photos as reads;
 
 use super::super::blocks;
+use super::super::door::Door;
 use super::super::form;
 use super::super::screen::Build;
 use super::super::selector::Handler;
@@ -15,7 +16,7 @@ use crate::strings::{fill, photos as words};
 pub(super) const CAPTION: &str = "caption";
 const MAX_CAPTION_CHARS: usize = 500;
 
-fn when_line(local: &CaptureLocal) -> String {
+fn when_line(door: &dyn Door, local: &CaptureLocal) -> String {
     let day = short_day(&local.stamp);
     let date = match (civil::day_of_month_of(day), day.get(..4)) {
         (Some(_), Some(year)) => format!("{} {year}", civil::short_date(EN, day)),
@@ -24,7 +25,7 @@ fn when_line(local: &CaptureLocal) -> String {
     [
         civil::weekday_full(EN, day),
         date,
-        civil::clock(&local.stamp),
+        door.clock_at(&local.stamp),
     ]
     .into_iter()
     .filter(|part| !part.is_empty())
@@ -98,7 +99,7 @@ pub(super) fn build(
     .build();
     wire::RoomPhotoInfo {
         caption: Some(caption),
-        when_line: when_line(local),
+        when_line: when_line(b.door, local),
         adjust: Some(blocks::action(
             &mut b.sel,
             "fact/when",

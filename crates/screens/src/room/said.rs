@@ -63,7 +63,7 @@ pub fn moment(locale: Locale, door: &dyn Door, instant: &str) -> String {
         return instant.to_owned();
     };
     let day = crate::kit::civil::relative_day(locale, local_day, &door.today());
-    let time = crate::kit::civil::clock_for(locale, &local, crate::kit::civil::HourCycle::H24);
+    let time = crate::kit::civil::clock_for(locale, &local, door.hour_cycle());
     if time.is_empty() {
         return day;
     }

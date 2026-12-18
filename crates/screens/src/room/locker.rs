@@ -433,7 +433,9 @@ impl RoomScreen for LockerItemsRoom {
                 .ok()
                 .filter(|(count, _)| *count > 0)
                 .map(|(count, at)| {
-                    let at = at.unwrap_or_default();
+                    let at = at
+                        .map(|at| super::said::moment(EN, b.door, &at))
+                        .unwrap_or_default();
                     fill(
                         &words::wall_failed(EN),
                         &[("count", &count.to_string()), ("at", &at)],
